@@ -66,13 +66,18 @@ class Source:
         return self._git("rev-parse", self.ref or "HEAD").strip()
 
     def filament_files(self) -> dict[str, str]:
-        """``{preset name: json text}`` of every filament preset."""
+        """``{preset name: json text}`` of every filament preset, the vendor folders' (Polymaker, SUNLU ...) too.
+
+        Studio loads the presets of the whole ``BBL/filament`` tree as system
+        presets, so a Polymaker or SUNLU filament id has its drying values as a
+        Bambu one has. A preset is named by its file name, without the folder.
+        """
         out: dict[str, str] = {}
         if self.ref is None:
-            for path in sorted((self.bs / FILAMENT_DIR).glob("*.json")):
-                out[path.stem] = path.read_text(encoding="utf-8")
+            for path in sorted((self.bs / FILAMENT_DIR).rglob("*.json")):
+                _add(out, path.stem, path.read_text(encoding="utf-8"))
             return out
-        listing = self._git("ls-tree", "--name-only", f"{self.ref}:{FILAMENT_DIR}").splitlines()
+        listing = self._git("ls-tree", "-r", "--name-only", f"{self.ref}:{FILAMENT_DIR}").splitlines()
         names = sorted(n for n in listing if n.endswith(".json"))
         # One ``cat-file --batch`` for every blob — a ``git show`` per preset takes minutes.
         request = "".join(f"{self.ref}:{FILAMENT_DIR}/{name}\n" for name in names).encode("utf-8")
@@ -85,13 +90,20 @@ class Source:
             size = int(raw[pos:header_end].split()[2])
             body = raw[header_end + 1 : header_end + 1 + size]
             pos = header_end + 1 + size + 1
-            out[name[: -len(".json")]] = body.decode("utf-8")
+            _add(out, name.rsplit("/", 1)[-1][: -len(".json")], body.decode("utf-8"))
         return out
 
     def read(self, rel: str) -> str:
         if self.ref is None:
             return (self.bs / rel).read_text(encoding="utf-8")
         return self._git("show", f"{self.ref}:{rel}")
+
+
+def _add(out: dict[str, str], name: str, text: str) -> None:
+    """One preset by its name; two files of one name would make ``inherits`` ambiguous."""
+    if name in out:
+        raise SystemExit(f"two filament presets are named {name!r}")
+    out[name] = text
 
 
 def _numbers(values: object) -> list:

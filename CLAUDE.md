@@ -141,7 +141,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **Manual jog mirrors BambuStudio, never disables endstops.** `bed_jog` sends BS's exact sequence, never `M211 S0`. The bed-slinger Z flip lives ONLY in `move_axis`; `/jog` and `/bed-jog` use opposite sign conventions; the frontend never flips a sign.
 - **H2C: the rack is extruder 0, and a rack position is the operator's.** An extruder index never reaches `nozzle_mapping` untranslated; `background_dispatch._rack_dispatch` resolves docks after upload and before preheat. Vault: `inv-h2c-rack-is-extruder-0`.
 - **Preheat / heat-soak stage.** Opt-in (`preheat_enabled`), `services/preheat.preheat_and_soak` between upload and `start_print`; the chamber target comes from the feeds the job's mapping names; a derived 0 skips the stage.
-- **Drying while printing.** Allowlist `_DRY_WHILE_PRINTING_MIN_FIRMWARE`; never add a model without Bambu's wiki confirmation; keep the `max(40, preset − 5)` cap.
+- **Drying while printing.** Allowlist `_DRY_WHILE_PRINTING_MIN_FIRMWARE`; never add a model without Bambu's wiki confirmation. Mid-print temperature is per tray (`drying_plan.plan_tray`): a Studio filament the lowest of print / softening / heat distortion, a tag or table row `max(40, preset − 5)` — keep that floor.
 - **Scheduled drying has one writer, yields to every print and holds its own unit** (`services/scheduled_drying.py`). An empty printer state is waited for, never judged. Vault: `inv-scheduled-drying-yields-and-holds`.
 - **VP nozzle authority follows the target binding**, never bridge connectivity. Vault: `inv-vp-nozzle-follows-binding`.
 - **VP FTP needs the asyncio loop.** Every native launch path passes `--loop asyncio`; never drop it.

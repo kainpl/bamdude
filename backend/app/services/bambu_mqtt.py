@@ -33,6 +33,7 @@ from backend.app.utils.direct_rack import (
     NO_RACK,
     RackState,
     build_rack_state,
+    dry_zone_slots,
     filament_setting_ids,
     project_file_entry,
 )
@@ -1541,6 +1542,11 @@ class DryingCycleEnd:
     was cut off while the printer was out of sight (a power loss, #3662), or
     BamDude sent its stop. A countdown that was all but run out when the stop
     went is still a stopped cycle, never a finished one.
+
+    ``slots`` are the slots the cycle dried (upstream #3891). None is the whole
+    unit, as on every AMS but a rack AMS: an AMS 3H dries only the two slots of
+    its drying zone, an AMS 3P only those of the P3C's dryer. An empty tuple is
+    a rack AMS whose dryer never reported its slots: no slot is known dried.
     """
 
     ams_id: int
@@ -1550,6 +1556,7 @@ class DryingCycleEnd:
     target_temp: int | None = None
     target_hours: int | None = None
     interrupted: bool = False
+    slots: tuple[int, ...] | None = None
 
 
 @dataclass
@@ -11352,11 +11359,16 @@ class BambuMQTTClient:
                         # a first sighting already counting down is not.
                         "start_seen": seen_before,
                         "target": self._drying_targets.get(ams_id),
+                        # On a rack AMS, the slots its dryer holds while the
+                        # cycle runs (upstream #3891).
+                        "slots": dry_zone_slots(ams_unit),
                     }
                 else:
                     cycle["last"] = current
                     if current > int(cycle["peak"]):
                         cycle["peak"] = current
+                    if not cycle.get("slots"):
+                        cycle["slots"] = dry_zone_slots(ams_unit)
                 continue
             self._dry_cycles[ams_id] = None
             interrupted = ams_id in self._dry_cut_off or ams_id in self._drying_stops_sent
@@ -11381,8 +11393,23 @@ class BambuMQTTClient:
                     target_temp=target_temp,
                     target_hours=target_hours,
                     interrupted=interrupted,
+                    slots=self._drying_cycle_slots(ams_id, ams_unit, cycle),
                 )
             )
+
+    def _drying_cycle_slots(self, ams_id: int, ams_unit: dict, cycle: dict) -> tuple[int, ...] | None:
+        """The slots an ended cycle dried: None for a unit that dries whole (upstream #3891).
+
+        A rack AMS dries only its dryer's slots: the ones seen while the cycle
+        ran, else the ones reported at its end; with neither, the empty tuple
+        says no slot is known to have been dried.
+        """
+        if not is_zmulti(self.tray_layout().ams_type(ams_id)):
+            return None
+        seen = cycle.get("slots")
+        if isinstance(seen, tuple) and seen:
+            return seen
+        return dry_zone_slots(ams_unit)
 
     @staticmethod
     def _drying_cooling_temp(unit: dict | None, ams_type: AmsType, filament: str) -> int:

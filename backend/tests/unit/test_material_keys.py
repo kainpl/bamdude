@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.app.services.drying_plan import plan_drying
 from backend.app.services.preheat import _target_for_type
 from backend.app.services.print_scheduler import PrintScheduler
 from backend.app.utils.material_keys import MATERIAL_KEY_ALIASES, resolve_material_key
@@ -34,8 +35,8 @@ def test_resolve_material_key(tray_type, key):
 
 def test_auto_drying_dries_a_composite_as_its_base():
     presets = {"PA": {"n3f": 65, "n3s": 85, "n3f_hours": 12, "n3s_hours": 8}}
-    params = PrintScheduler()._get_conservative_drying_params([{"tray_type": "PA6-CF"}], "n3s", presets)
-    assert params == (85, 8, "PA")
+    plan = plan_drying({"module_type": "n3s", "tray": [{"tray_type": "PA6-CF"}]}, presets, printing=False)
+    assert (plan.temp, plan.hours, plan.filament) == (85, 8, "PA")
 
 
 def test_humidity_threshold_applies_to_composites():

@@ -548,6 +548,7 @@ class AMSUnit(BaseModel):
     dry_sf_reason: list[int] = []  # Cannot-dry reasons from firmware (see CannotDryReason)
     dry_target_temp: int | None = None  # Active-cycle target °C (Bambu doesn't echo this)
     dry_filament: str | None = None  # Active-cycle filament name we sent
+    dry_duration_hours: int | None = None  # Active-cycle length we sent; None when unknown (upstream #3892)
     module_type: str = ""  # "ams", "n3f", "n3s"
     # Studio's ``DevAmsType`` (``info`` bits 0-3; utils/tray_ids.AmsType): 1 AMS,
     # 2 Lite, 3 AMS 2 Pro, 4 AMS-HT, 5 A2L Lite, 6 AMS 3H, 7 AMS 3P.
@@ -557,6 +558,52 @@ class AMSUnit(BaseModel):
     drying_zones: list[AMSDryingZone] = []  # rack AMS only
     # A rack AMS with its dryer: an AMS 3H's two-slot zone, an AMS 3P's P3C "ht" module.
     rack_dryer: bool = False
+
+
+class DryingPlanTray(BaseModel):
+    """One tray of an AMS dryer in its drying plan (upstream #3892); see services/drying_plan.TrayDrying."""
+
+    slot: int  # 0-based slot in the unit (a rack AMS's 0-8)
+    material: str | None = None  # tray_type's first word, upper case; None for an empty slot
+    filament_id: str | None = None  # tray_info_idx
+    name: str | None = None  # Studio's preset name for filament_id, else the tray's own name
+    filament: str | None = None  # the material the start command would name
+    source: Literal["studio", "tag", "material"] | None = None  # None: no settings, adds nothing
+    temp: int | None = None  # °C this spool takes in this dryer (capped while printing)
+    hours: int | None = None
+    fully_dryable: bool | None = None  # Studio: this AMS type dries it completely; None when unknown
+    heat_distortion_temp: int | None = None  # Studio's, for this AMS type; None when unknown
+    opted_out: bool = False  # the material table's empty row for this material: never dried automatically
+    limiting: bool = False  # set the plan's temperature
+    longest: bool = False  # set the plan's time
+    # The printer reports the slot empty; the inventory spool assigned to it
+    # (put in without feeding the filament) was planned instead.
+    assigned_not_loaded: bool = False
+    # A rack AMS slot the printer reports empty whose filament is fed to the
+    # same hotend through its bypass inlet: planned from that external input.
+    bypass: bool = False
+
+
+class DryingPlanResponse(BaseModel):
+    """What an AMS dryer should dry at, as auto-drying would (upstream #3892)."""
+
+    printer_id: int
+    ams_id: int
+    dryer: str  # the dryer: "n3f" AMS 2 Pro, "n3s" AMS HT, "n10a" AMS 3H, "n11a" AMS 3P
+    printing: bool  # whether the values are the ones for drying while printing
+    # The slots the dryer heats; None when it heats the whole unit, empty when
+    # a rack AMS has not reported its dryer's slots yet.
+    dryer_slots: list[int] | None = None
+    temp: int | None = None  # None when no tray in the dryer has settings
+    hours: int | None = None
+    filament: str | None = None
+    # Studio's recommendation needs these slots' filament ends out of the inlet
+    # (heat distortion temp below temp); inlet_safe_temp needs none. Auto-drying uses it.
+    inlet_safe_temp: int | None = None
+    pull_out_slots: list[int] = []
+    limiting_slots: list[int] = []
+    longest_slots: list[int] = []
+    trays: list[DryingPlanTray] = []
 
 
 class NozzleInfoResponse(BaseModel):

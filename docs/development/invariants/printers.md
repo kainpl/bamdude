@@ -74,7 +74,7 @@ Between FTP upload and `start_print`, `services/preheat.py::preheat_and_soak` (i
 
 ## Drying while printing (opt-in, deny-by-default)
 
-`supports_drying_while_printing(model, firmware)` in `printer_manager.py` gates the mid-print path against an explicit allowlist `_DRY_WHILE_PRINTING_MIN_FIRMWARE` (H2D 01.03+, H2D Pro/H2C/H2S/P2S 01.02+, X2D/A2L 01.01+, X1C 01.11.02+); every other model returns False. The gate only hides UI — firmware is the arbiter (rejects with `dry_sf_reason=[0]` TaskOccupied). **Never add a model without a Bambu wiki "Print While Drying" confirmation.** Mid-print drying temp is capped `max(40, preset - 5)` (`print_scheduler.py`) — never remove the floor.
+`supports_drying_while_printing(model, firmware)` in `printer_manager.py` gates the mid-print path against an explicit allowlist `_DRY_WHILE_PRINTING_MIN_FIRMWARE` (H2D 01.03+, H2D Pro/H2C/H2S/P2S 01.02+, X2D/A2L 01.01+, X1C 01.11.02+); every other model returns False. The gate only hides UI — firmware is the arbiter (rejects with `dry_sf_reason=[0]` TaskOccupied). **Never add a model without a Bambu wiki "Print While Drying" confirmation.** Mid-print drying temperature is decided per tray by `services/drying_plan.plan_tray`, which auto-drying and the drying popover share (upstream #3892): a filament Bambu Studio has drying settings for (`filament_dev_params.studio_drying`) dries at the lowest of its print-while-drying, softening and heat-distortion temperatures; a tag or material-table row is capped `max(40, preset - 5)` — never remove the floor. The unit dries at its coolest tray's temperature.
 
 ## Scheduled drying has one writer, yields to every print and holds its own unit (m184)
 

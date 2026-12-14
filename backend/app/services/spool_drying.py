@@ -4,7 +4,21 @@ An AMS drying cycle dries every spool in that unit, but the AMS humidity only
 describes the unit, so once a spool is moved the fact is lost. When a cycle
 ends, every spool ASSIGNED to a slot of that printer + AMS unit is stamped with
 the time, the target temperature and the hours the cycle actually ran, in
-whichever inventory holds the slot assignments.
+whichever inventory holds the slot assignments. A rack AMS dries only the
+slots of its dryer (an AMS 3H's drying zone, the P3C's dryer on an AMS 3P), so
+there only the spools in those slots are stamped (upstream #3891).
+
+A spool in a rack slot can have its filament fed through the hotend's bypass
+inlet (soft TPU on a direct rack). The printer then reports the slot empty and
+the filament on that hotend's external input, and the spool is assigned to the
+input (``(255, n)``), not the slot (upstream #3892). When the cycle ends, a
+dryer slot the printer's live status still reports physically empty, with that
+input loaded, also stamps the spool assigned to the input: the rule the drying
+plan dries it by (``drying_plan.bypass_trays``). An input fed from a holder
+outside the AMS while the slot is empty reads the same, so the input has to be
+loaded right then, not merely assigned. Without a live status no input spool
+is stamped. A slot that has a spool of its own keeps it: the input's spool is
+then somewhere else.
 
 A cycle counts when it ran at least ``DRIED_MIN_FRACTION`` of its length or
 ended with its countdown all but exhausted. One stopped a few minutes in — by
@@ -30,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services.bambu_mqtt import DryingCycleEnd
+from backend.app.utils.tray_ids import EXTERNAL_AMS_ID, external_for_print_tool, external_slot_index
 
 logger = logging.getLogger(__name__)
 
@@ -99,22 +114,73 @@ def spoolman_extra(dried_at: datetime | None, record: DryingRecord | None = None
     }
 
 
-async def _spoolman_owns_slots(db: AsyncSession) -> bool:
+async def spoolman_owns_slots(db: AsyncSession) -> bool:
+    """Whether Spoolman holds the slot assignments (Spoolman mode), else the built-in inventory does."""
     from backend.app.api.routes.settings import get_setting
 
     return ((await get_setting(db, "spoolman_enabled")) or "").lower() == "true"
 
 
-async def _stamp_internal(db: AsyncSession, printer_id: int, ams_id: int, record: DryingRecord) -> int:
+def _bypass_fed_slots(printer_id: int, cycle: DryingCycleEnd) -> tuple[int, ...]:
+    """The dried slots whose filament the printer's live status shows fed through the hotend's bypass inlet.
+
+    ``drying_plan.bypass_trays`` decides, as for the drying plan: the slot
+    physically empty, the external input feeding its hotend loaded. Only a
+    rack AMS (``cycle.slots`` set) has per-hotend inputs.
+    """
+    if not cycle.slots:
+        return ()
+    from backend.app.services.drying_plan import bypass_trays
+    from backend.app.services.printer_manager import find_ams_unit, printer_manager
+
+    state = printer_manager.get_status(printer_id)
+    unit = find_ams_unit(state.raw_data if state is not None else None, cycle.ams_id)
+    if state is None or unit is None:
+        logger.info(
+            "Printer %d AMS %d: no live status at the end of drying, so no spool fed through a bypass inlet is marked",
+            printer_id,
+            cycle.ams_id,
+        )
+        return ()
+    fed = bypass_trays(unit, state.raw_data.get("vt_tray"))
+    return tuple(slot for slot in cycle.slots if slot in fed)
+
+
+def _bypass_inputs(bypass_slots: tuple[int, ...], assigned_slots: set[int]) -> tuple[int, ...]:
+    """The external inputs (as stored, ``(255, n)``) feeding the bypass-fed slots that have no spool assigned.
+
+    Rack slot ``k`` feeds PrintTool ``k + 1``, whose external input is
+    ``external_for_print_tool(k + 1)``.
+    """
+    return tuple(
+        external_slot_index(external_for_print_tool(slot + 1)) for slot in bypass_slots if slot not in assigned_slots
+    )
+
+
+async def _stamp_internal(
+    db: AsyncSession,
+    printer_id: int,
+    ams_id: int,
+    record: DryingRecord,
+    slots: tuple[int, ...] | None = None,
+    bypass_slots: tuple[int, ...] = (),
+) -> int:
     from backend.app.models.spool import Spool
     from backend.app.models.spool_assignment import SpoolAssignment
 
-    result = await db.execute(
-        select(Spool)
-        .join(SpoolAssignment, SpoolAssignment.spool_id == Spool.id)
-        .where(SpoolAssignment.printer_id == printer_id, SpoolAssignment.ams_id == ams_id)
-    )
-    spools = list(result.scalars().unique().all())
+    def assigned(unit: int, trays: tuple[int, ...] | None):
+        query = (
+            select(SpoolAssignment.tray_id, Spool)
+            .join(Spool, SpoolAssignment.spool_id == Spool.id)
+            .where(SpoolAssignment.printer_id == printer_id, SpoolAssignment.ams_id == unit)
+        )
+        return query.where(SpoolAssignment.tray_id.in_(trays)) if trays is not None else query
+
+    rows = list((await db.execute(assigned(ams_id, slots))).unique().all())
+    inputs = _bypass_inputs(bypass_slots, {tray_id for tray_id, _ in rows})
+    if inputs:
+        rows += (await db.execute(assigned(EXTERNAL_AMS_ID, inputs))).unique().all()
+    spools = list({spool.id: spool for _, spool in rows}.values())
     if not spools:
         return 0
     # The rows were read by printer id, and the id may name the next printer by
@@ -135,18 +201,35 @@ async def _stamp_internal(db: AsyncSession, printer_id: int, ams_id: int, record
     return len(spools)
 
 
-async def _stamp_spoolman(db: AsyncSession, printer_id: int, ams_id: int, record: DryingRecord) -> int:
+async def _stamp_spoolman(
+    db: AsyncSession,
+    printer_id: int,
+    ams_id: int,
+    record: DryingRecord,
+    slots: tuple[int, ...] | None = None,
+    bypass_slots: tuple[int, ...] = (),
+) -> int:
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
     from backend.app.services import spoolman, spoolman_spool_identity
 
-    result = await db.execute(
-        select(SpoolmanSlotAssignment.spoolman_spool_id, SpoolmanSlotAssignment.spool_registered).where(
+    def assigned(unit: int, trays: tuple[int, ...] | None):
+        query = select(
+            SpoolmanSlotAssignment.tray_id,
+            SpoolmanSlotAssignment.spoolman_spool_id,
+            SpoolmanSlotAssignment.spool_registered,
+        ).where(
             SpoolmanSlotAssignment.printer_id == printer_id,
-            SpoolmanSlotAssignment.ams_id == ams_id,
+            SpoolmanSlotAssignment.ams_id == unit,
         )
-    )
+        return query.where(SpoolmanSlotAssignment.tray_id.in_(trays)) if trays is not None else query
+
+    rows = list((await db.execute(assigned(ams_id, slots))).all())
+    # Spoolman holds an external input's assignment like any slot's ((255, n)).
+    inputs = _bypass_inputs(bypass_slots, {tray_id for tray_id, _, _ in rows})
+    if inputs:
+        rows += (await db.execute(assigned(EXTERNAL_AMS_ID, inputs))).all()
     # A row names its spool by stamp too (m266): number → the stamp the binding holds.
-    stamps = dict(result.all())
+    stamps = {spool_id: stamp for _, spool_id, stamp in rows}
     spool_ids = sorted(stamps)
     if not spool_ids:
         return 0
@@ -210,11 +293,22 @@ async def record_drying_cycle(db: AsyncSession, printer_id: int, cycle: DryingCy
             max(cycle.peak_minutes, (cycle.target_hours or 0) * 60),
         )
         return 0
+    if cycle.slots == ():
+        # A rack AMS whose dryer never reported its slots: no slot is known to
+        # have been dried, and stamping the whole unit is what #3891 reported.
+        logger.info(
+            "Printer %d AMS %d drying finished, but the AMS never reported which slots it dries: "
+            "no spool marked as dried",
+            printer_id,
+            cycle.ams_id,
+        )
+        return 0
 
-    if await _spoolman_owns_slots(db):
-        stamped = await _stamp_spoolman(db, printer_id, cycle.ams_id, record)
+    bypass_slots = _bypass_fed_slots(printer_id, cycle)
+    if await spoolman_owns_slots(db):
+        stamped = await _stamp_spoolman(db, printer_id, cycle.ams_id, record, cycle.slots, bypass_slots)
     else:
-        stamped = await _stamp_internal(db, printer_id, cycle.ams_id, record)
+        stamped = await _stamp_internal(db, printer_id, cycle.ams_id, record, cycle.slots, bypass_slots)
 
     logger.info(
         "Printer %d AMS %d drying finished (%s °C, %s h): marked %d spool(s) as dried",

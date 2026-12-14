@@ -25,6 +25,15 @@ MATERIAL_KEY_ALIASES: dict[str, str] = {
 }
 
 
+def normalize_material(tray_type: str | None) -> str:
+    """The tray's material as the tables spell it: its first word, upper case ("PLA Basic" -> "PLA"); "" for none.
+
+    "PA-CF" stays "PA-CF": there is no space to split on.
+    """
+    words = (tray_type or "").split()
+    return words[0].upper() if words else ""
+
+
 def resolve_material_key(tray_type: str | None, table: Mapping[str, object]) -> str | None:
     """The key in ``table`` that answers for this material, or ``None``.
 
@@ -32,10 +41,9 @@ def resolve_material_key(tray_type: str | None, table: Mapping[str, object]) -> 
     without its suffix, each through the alias map. ``None`` rather than a default:
     only the caller knows whether "no row" means skip or fall back.
     """
-    text = (tray_type or "").strip()
-    if not text:
+    raw = normalize_material(tray_type)
+    if not raw:
         return None
-    raw = text.split()[0].upper()
     for candidate in (raw, raw.split("-")[0]):
         key = MATERIAL_KEY_ALIASES.get(candidate, candidate)
         if key in table:

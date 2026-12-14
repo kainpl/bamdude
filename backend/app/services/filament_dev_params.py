@@ -12,12 +12,16 @@ values are mirrored in ``data/filament_dev_params.json`` by
 * the chamber check before a load without one — 43 °C (BS62
   ``check_chamber_soft_temp``: "an unknown filament counts as 43").
 
-There is no "generic profile of the material" step: Studio has none.
+There is no "generic profile of the material" step: Studio has none. The
+drying plan (``services/drying_plan.py``) asks ``studio_drying``, which answers
+only for the exact id: its own fallbacks (the spool's tag, the material table)
+come after Studio's profile, not Bambu PLA Basic's.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -93,25 +97,74 @@ def softening(filament_id: str | None, ams_type: AmsType) -> int:
     return value if value is not None else 50
 
 
-def drying_defaults(filament_id: str | None, ams_type: AmsType, *, printing: bool = False) -> tuple[int, int] | None:
-    """``(temperature, hours)`` Studio proposes for drying this filament in this AMS type; None when it has none."""
-    indexes = _DRYING_INDEX.get(ams_type)
-    if indexes is None:
-        return None
-    index = indexes[1] if printing else indexes[0]
-    preset = _drying_entry(filament_id)
-    temp = _at(preset.get("filament_dev_ams_drying_temperature"), index)
-    hours = _at(preset.get("filament_dev_ams_drying_time"), index)
-    if temp is None or hours is None:
-        return None
-    return temp, hours
-
-
 def dries_completely(filament_id: str | None, ams_type: AmsType) -> bool:
     """Whether the preset lists this AMS type in ``filament_dev_ams_drying_ams_limitations`` (else Studio warns)."""
     code = _LIMITATION_CODE.get(ams_type)
     listed = _drying_entry(filament_id).get("filament_dev_ams_drying_ams_limitations")
     return code is None or not isinstance(listed, list) or code in listed
+
+
+@dataclass(frozen=True)
+class StudioDrying:
+    """Studio's drying settings of one filament in one AMS type, as its drying window reads them (BS62 ``DevDryer``).
+
+    ``idle_*`` while the printer is idle, ``print_*`` while it prints; the
+    softening and heat distortion temperatures are the AMS type's own.
+    """
+
+    idle_temp: int
+    idle_hours: int
+    print_temp: int
+    print_hours: int
+    softening: int
+    heat_distortion: int
+    fully_dryable: bool
+
+
+def studio_drying(filament_id: str | None, ams_type: AmsType) -> StudioDrying | None:
+    """The drying settings of exactly this filament id's preset in this AMS type; None without one.
+
+    No Bambu PLA Basic fallback here, unlike the softening temperature: a
+    filament Studio has no profile for is dried by what the drying plan knows
+    of it instead (its tag, the material table).
+    """
+    found = entry(filament_id)
+    indexes = _DRYING_INDEX.get(ams_type)
+    if found is None or indexes is None:
+        return None
+    per_type = _PER_TYPE_INDEX[ams_type]
+    values = (
+        _at(found.get("filament_dev_ams_drying_temperature"), indexes[0]),
+        _at(found.get("filament_dev_ams_drying_time"), indexes[0]),
+        _at(found.get("filament_dev_ams_drying_temperature"), indexes[1]),
+        _at(found.get("filament_dev_ams_drying_time"), indexes[1]),
+        _at(found.get("filament_dev_drying_softening_temperature"), per_type),
+        _at(found.get("filament_dev_ams_drying_heat_distortion_temperature"), per_type),
+    )
+    if any(value is None for value in values):
+        return None
+    idle_temp, idle_hours, print_temp, print_hours, soft, distortion = (int(value) for value in values)
+    return StudioDrying(
+        idle_temp, idle_hours, print_temp, print_hours, soft, distortion, dries_completely(filament_id, ams_type)
+    )
+
+
+@lru_cache(maxsize=8)
+def max_idle_drying_temp(ams_type: AmsType) -> int | None:
+    """The hottest idle drying temperature Studio gives any filament in this AMS type; None for a type it has none for."""
+    temps = [
+        found.idle_temp
+        for filament_id in _table()["filaments"]
+        if (found := studio_drying(filament_id, ams_type)) is not None
+    ]
+    return max(temps, default=None)
+
+
+def preset_name(filament_id: str | None) -> str | None:
+    """The preset's name as Studio shows it ("Bambu PLA Basic"), None without its preset."""
+    found = entry(filament_id)
+    name = str(found.get("preset") or "").split(" @", 1)[0].strip() if found else ""
+    return name or None
 
 
 def preset_type(filament_id: str | None) -> str | None:

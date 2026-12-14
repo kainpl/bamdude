@@ -2870,6 +2870,14 @@ def ams_units_for(
         target = (drying_targets or {}).get(ams_id_int) or {}
         dry_target_temp: int | None = None
         dry_filament: str | None = None
+        # The cycle's length as sent, for the drying popover's progress bar
+        # (upstream #3892). Unknown, like the temperature, for a cycle started
+        # at the printer or before BamDude restarted.
+        dry_duration_hours: int | None = None
+        try:
+            dry_duration_hours = int(target["duration_hours"]) if target.get("duration_hours") else None
+        except (TypeError, ValueError):
+            dry_duration_hours = None
         temp_val = target.get("temp")
         fil_val = target.get("filament") or ""
         if temp_val is not None:
@@ -2910,6 +2918,7 @@ def ams_units_for(
                 dry_sf_reason=list(ams_data.get("dry_sf_reason") or []),
                 dry_target_temp=dry_target_temp,
                 dry_filament=dry_filament,
+                dry_duration_hours=dry_duration_hours,
                 # Module type: "ams", "n3f", "n3s" (from get_version)
                 module_type=str(ams_data.get("module_type") or ""),
                 ams_type=ams_type,
