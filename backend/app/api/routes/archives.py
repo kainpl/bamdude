@@ -64,6 +64,7 @@ from backend.app.utils.threemf_tools import (
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
+    slice_filament_is_used,
 )
 
 logger = logging.getLogger(__name__)
@@ -3928,7 +3929,7 @@ async def get_filament_requirements(
                                 except (ValueError, TypeError):
                                     used_grams = 0
 
-                                if used_grams > 0 and filament_id:
+                                if slice_filament_is_used(filament_elem, used_grams) and filament_id:
                                     filaments.append(
                                         {
                                             "slot_id": int(filament_id),
@@ -3942,7 +3943,7 @@ async def get_filament_requirements(
                                     )
                             break
                 else:
-                    # No plate_id specified - extract all filaments with used_g > 0
+                    # No plate_id specified - extract all used filaments (slice_filament_is_used)
                     # This is the legacy behavior for single-plate files
                     for filament_elem in root.findall(".//filament"):
                         filament_id = filament_elem.get("id")
@@ -3953,13 +3954,13 @@ async def get_filament_requirements(
 
                         tray_info_idx = filament_elem.get("tray_info_idx", "")
 
-                        # Only include filaments that are actually used
+                        # Only include filaments the plate uses: weighed, or a 0 g one the slicer marks used
                         try:
                             used_grams = float(used_g)
                         except (ValueError, TypeError):
                             used_grams = 0
 
-                        if used_grams > 0 and filament_id:
+                        if slice_filament_is_used(filament_elem, used_grams) and filament_id:
                             filaments.append(
                                 {
                                     "slot_id": int(filament_id),

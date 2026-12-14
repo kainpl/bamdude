@@ -10,7 +10,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
-from backend.app.utils.threemf_tools import extract_nozzle_mapping_from_3mf
+from backend.app.utils.threemf_tools import extract_nozzle_mapping_from_3mf, slice_filament_is_used
 
 logger = logging.getLogger("backend.app.services.archive")
 
@@ -192,7 +192,11 @@ class ThreeMFParser:
                     if colors:
                         self.metadata["_slice_filament_color"] = ",".join(colors)
 
-                    # Collect per-slot filament usage for tracking & notifications
+                    # Collect per-slot filament usage for tracking & notifications: the filaments
+                    # the plate uses, a support filament weighed at 0.00 g that the slicer marks
+                    # used among them (upstream #3939) -- the requirements and AutoQueue read
+                    # this list, and a mapping without that filament fails on the printer. The
+                    # type and colour summary above stays on the weighed ones.
                     filament_slots = []
                     nozzle_mapping = extract_nozzle_mapping_from_3mf(zf, self.metadata.get("_plate_index")) or {}
                     for f in filaments:
@@ -202,7 +206,7 @@ class ThreeMFParser:
                             used_g = float(used_g_str)
                         except (ValueError, TypeError):
                             used_g = 0
-                        if used_g > 0 and slot_id:
+                        if slice_filament_is_used(f, used_g) and slot_id:
                             filament_slots.append(
                                 {
                                     "slot_id": int(slot_id),
@@ -210,6 +214,7 @@ class ThreeMFParser:
                                     # Routing must not turn a small positive
                                     # consumption into an unused channel.
                                     "used_g_raw": used_g,
+                                    "slicer_used": True,
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
                                     # The slicer's spool identity for this slot
@@ -229,10 +234,14 @@ class ThreeMFParser:
             pass  # Skip unparseable slice_info metadata
 
     def _first_used_filament_index(self) -> int:
-        """0-based index of the first filament the printed plate consumes; 0 when unknown."""
+        """0-based index of the first filament the printed plate consumes; 0 when unknown.
+
+        A weighed one: a support filament the slicer marks used at 0.00 g is listed too
+        (upstream #3939), and its few millimetres do not set the plate's nozzle temperature.
+        """
         for slot in self.metadata.get("filament_slots") or []:
             slot_id = slot.get("slot_id")
-            if isinstance(slot_id, int) and slot_id >= 1:
+            if isinstance(slot_id, int) and slot_id >= 1 and (slot.get("used_g_raw") or 0) > 0:
                 return slot_id - 1
         return 0
 
@@ -1267,7 +1276,9 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                         used_grams = float(used_g)
                     except (ValueError, TypeError):
                         used_grams = 0
-                    if used_grams > 0 and filament_id:
+                    # The filaments the plate uses: a support filament weighed at 0.00 g that the
+                    # slicer marks used is one of them (upstream #3939).
+                    if slice_filament_is_used(filament_elem, used_grams) and filament_id:
                         plate_info["filaments"].append(
                             {
                                 "slot_id": int(filament_id),
@@ -1275,6 +1286,7 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                                 "color": filament_color,
                                 "used_grams": round(used_grams, 1),
                                 "used_meters": float(used_m) if used_m else 0,
+                                "slicer_used": True,
                             }
                         )
                 plate_info["filaments"].sort(key=lambda x: x["slot_id"])

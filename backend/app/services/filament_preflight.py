@@ -523,8 +523,10 @@ async def ranked_feed(db, printer_id, policy, prefer_lowest=None):
             for source in snapshot.sources
         ]
         remaining = await scheduler._build_inventory_remain_overrides(db, printer_id, loaded)
+        # The key without its slot position: trays with the same remaining are equals, and the
+        # routing breaks the tie by the nearest colour, then the tray number (C28, #3917).
         source_priority = {
-            source["global_tray_id"]: scheduler._prefer_lowest_sort_key(source, remaining) for source in loaded
+            source["global_tray_id"]: scheduler._prefer_lowest_sort_key(source, remaining)[:2] for source in loaded
         }
         snapshot = printer_manager.get_feed_snapshot(printer_id)
     return snapshot, prefer_lowest, source_priority

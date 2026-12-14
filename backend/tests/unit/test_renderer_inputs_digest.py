@@ -34,7 +34,10 @@ RENDER_INPUTS = (
 # file, which does not reach the changed method, so no pixel moves and the version stays.
 # Re-pinned under 3: G-code analysis is opt-in in the browser. The renderer uses the original
 # parse path without metrics; the Bambu/Orca probe outputs match byte for byte.
-PINNED = {3: "2f068342eeed861d43429abd98ac87d83ebc533e15d8840d82ecdb92e0cc57e3"}
+# Re-pinned under 3 in G03 (2026-12-14): gcodeToolpath's ``layersByFilament`` (the 16th filament keeps its own type)
+# is read by the G-code viewer only, and threemf_parser_core's filament lists now take a filament the slicer weighs
+# at 0 g but marks used -- the renderer reads only ``discover_plate_objects``, which neither reaches. No pixel moves.
+PINNED = {3: "d4d0ebede7a13b1d96d752353b58e39e1a02feb516f8eb0c8be75a63cb69c442"}
 
 
 def digest() -> str:

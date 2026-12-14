@@ -553,7 +553,9 @@ export interface FilamentMappingProps {
   /** Pre-fetched filament requirements data */
   filamentReqs: FilamentReqsData | undefined;
   manualMappings: Record<number, number>;
-  onManualMappingChange: (mappings: Record<number, number>) => void;
+  /** The person's own slot choices, and the plan the panel showed when they made them
+   *  (the server preview's, for `mappingIntent.handSetSeed`). */
+  onManualMappingChange: (mappings: Record<number, number>, shown?: number[] | null) => void;
   currencySymbol: string;
   defaultCostPerKg: number;
   /** Per-slot force-color-match flags. Upstream #1717 surfaces this checkbox in

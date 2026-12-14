@@ -46,6 +46,7 @@ def test_publishes_every_plan_field_and_registers_verification():
         setting_id="GFSG99_00",
         cols=["000000FF", "112233FF"],
         ctype=1,
+        weight_follows=True,  # an H3C / P3C gets the spool's remaining weight once the setting is accepted
     )
     client.register_assignment_verification.assert_called_once_with(
         ams_id=0, tray_id=2, tray_info_idx="GFG99", tray_color="000000FF", cali_idx=None

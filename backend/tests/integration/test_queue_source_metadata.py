@@ -109,7 +109,7 @@ async def test_publish_copies_metadata_from_previous_version_record(sessions, tm
                 file_hash=old_sha,
                 file_size=old.stat().st_size,
                 file_type="3mf",
-                file_metadata={"plates": PLATES},
+                file_metadata={"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION, "hash": old_sha}},
                 origin="upload",
             )
         )
@@ -128,6 +128,60 @@ async def test_publish_leaves_metadata_null_without_a_match(sessions, tmp_path):
 
     assert source.plate_metadata is None
     assert source.metadata_version is None
+
+
+async def test_publish_does_not_copy_a_reading_by_an_older_extractor(sessions, tmp_path):
+    """G03 §H1 (C26): a library row read before the extractor learnt the 0 g support filament is not
+    copied; the describer reads the source's own bytes."""
+    path = tmp_path / "lid.3mf"
+    sha = make_3mf(path)
+    await a_library_row(
+        sessions, path, sha, {"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION - 1, "hash": sha}}
+    )
+
+    source = await reread(sessions, (await publish(sessions, path)).id)
+
+    assert source.plate_metadata is None
+
+
+async def test_a_source_read_by_an_older_extractor_is_read_again(sessions, tmp_path):
+    """G03 §H1 (C26): a source keeps its older description until the describer has read its bytes again."""
+    path = tmp_path / "old.3mf"
+    make_3mf(path)
+    source = await publish(sessions, path)
+    async with sessions() as db:
+        row = await db.get(QueueSource, source.id)
+        row.plate_metadata = {"plates": [{"index": 1}]}
+        row.metadata_version = EXTRACTION_VERSION - 1
+        await db.commit()
+    newer = {"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION, "hash": "x"}}
+
+    async def prepare(_path: Path) -> dict:
+        assert (await reread(sessions, source.id)).plate_metadata == {"plates": [{"index": 1}]}
+        return newer
+
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=prepare) == 1
+    described = await reread(sessions, source.id)
+    assert described.plate_metadata == {"plates": PLATES}
+    assert described.metadata_version == EXTRACTION_VERSION
+    # Read once: a current reading is not taken again.
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=prepare) == 0
+
+
+async def test_a_reading_by_an_older_extractor_is_not_written_and_not_retried(sessions, tmp_path):
+    path = tmp_path / "a.3mf"
+    make_3mf(path)
+    source = await publish(sessions, path)
+    calls = []
+
+    async def stale(_path: Path) -> dict:
+        calls.append(1)
+        return {"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION - 1, "hash": "x"}}
+
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=stale) == 0
+    assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=stale) == 0
+    assert calls == [1]
+    assert (await reread(sessions, source.id)).plate_metadata is None
 
 
 async def test_backfill_describes_pinned_source_and_skips_deleting(sessions, tmp_path):

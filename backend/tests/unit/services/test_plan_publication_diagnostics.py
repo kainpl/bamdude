@@ -31,7 +31,10 @@ async def test_failure_has_closed_reason_and_sanitized_operation_diagnostics(mon
         ),
     )
     monkeypatch.setattr(service.authority, "fresh", AsyncMock(return_value=(None, "all", None)))
-    result = await service.execute(AsyncMock(), 1, "operation-1", SimpleNamespace(), AsyncMock(side_effect=error))
+    # The plan's filaments are judged before its first part (N52 r1): allowed here, so publication fails.
+    monkeypatch.setattr(service, "filament_refusal", AsyncMock(return_value=None))
+    access = SimpleNamespace(actor=SimpleNamespace(capture=None))
+    result = await service.execute(AsyncMock(), 1, "operation-1", access, AsyncMock(side_effect=error))
     assert result["error"] == reason
     assert result["error_entry_id"] == "entry-1"
     assert "operation-1" in caplog.text and "entry-1" in caplog.text

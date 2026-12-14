@@ -74,3 +74,9 @@ class ActivePrintSession(Base):
     # no archive has claimed -- proof of nothing, never lent. NULL marks a row an earlier version wrote: only
     # those keep the exact-name rule (Codex USO-3).
     owner_tracked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+
+    # What stood in each tray when the print started (m308, G03 §H8): presence, declared type, colour and
+    # preset, and feed path per tray, with ``start_seen`` -- ``usage_attribution.start_tray_snapshot``.
+    # Written once by ``usage_tracker.on_print_start`` for both inventory writers; NULL on a row written
+    # before it, which proves no feed path.
+    tray_snapshot_start: Mapped[dict | None] = mapped_column(JSON, nullable=True)

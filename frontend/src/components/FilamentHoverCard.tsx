@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, type 
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Droplets, Copy, Check, Settings2, Package, Repeat, Unlink, Tag } from 'lucide-react';
+import { Droplets, Copy, Check, Settings2, Package, Repeat, Unlink, Tag, ExternalLink } from 'lucide-react';
 import { isLightColor, resolveSpoolColorName } from '../utils/colors';
 import { buildFilamentBackground, parseStops } from './filamentSwatchHelpers';
 import { Modal } from './Modal';
@@ -273,6 +273,30 @@ interface InventoryConfig {
   unavailableReason?: string;
 }
 
+/** An external input's own page (a dryer, a feeder) – a person's link (upstream #3874). */
+interface ExternalInputLink {
+  /** Already checked by `safeExternalLink` (utils/externalInput). */
+  href: string;
+  label: string;
+}
+
+/** "Open <name>": the link opens in a new tab and never hands this page to the one it opens. */
+function ExternalInputLinkItem({ link, onOpen }: { link: ExternalInputLink; onOpen: () => void }) {
+  return (
+    <a
+      href={link.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => { e.stopPropagation(); onOpen(); }}
+      className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-dark-tertiary/60 hover:bg-bambu-dark-tertiary text-white"
+      data-testid="external-input-open-link"
+    >
+      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+      <span className="truncate">{link.label}</span>
+    </a>
+  );
+}
+
 interface ConfigureSlotConfig {
   enabled: boolean;
   onConfigure?: () => void;
@@ -286,13 +310,15 @@ interface FilamentHoverCardProps {
   spoolman?: SpoolmanConfig;
   inventory?: InventoryConfig;
   configureSlot?: ConfigureSlotConfig;
+  /** An external input's own page (#3874): "Open <name>" in a new tab. */
+  externalLink?: ExternalInputLink;
 }
 
 /**
  * A hover card that displays filament details when hovering over AMS slots.
  * Replaces the basic browser tooltip with a styled popover.
  */
-export function FilamentHoverCard({ data, children, disabled, className = '', spoolman, inventory, configureSlot }: FilamentHoverCardProps) {
+export function FilamentHoverCard({ data, children, disabled, className = '', spoolman, inventory, configureSlot, externalLink }: FilamentHoverCardProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { isVisible, triggerRef, cardRef, cardId, triggerProps, hoverProps, dismiss } = useSlotCard(disabled);
@@ -742,6 +768,12 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                   </button>
                 </div>
               )}
+
+              {externalLink && (
+                <div className="pt-2 mt-2 border-t border-bambu-dark-tertiary">
+                  <ExternalInputLinkItem link={externalLink} onOpen={dismiss} />
+                </div>
+              )}
             </div>
           </div>
 
@@ -809,6 +841,8 @@ interface EmptySlotHoverCardProps {
   className?: string;
   configureSlot?: ConfigureSlotConfig;
   onAssignSpool?: () => void;
+  /** An external input's own page (#3874): "Open <name>" in a new tab. */
+  externalLink?: ExternalInputLink;
   /** 'reset' ⇒ a spool is loaded but its type isn't configured; the header
    *  reads "slot not configured" instead of "empty slot" (#1694). */
   emptyKind?: 'physical' | 'reset' | null;
@@ -820,7 +854,7 @@ interface EmptySlotHoverCardProps {
   assigned?: { label: string; colorHex?: string | null; notLoaded?: boolean; onUnassign?: () => void } | null;
 }
 
-export function EmptySlotHoverCard({ children, className = '', configureSlot, onAssignSpool, emptyKind, assigned }: EmptySlotHoverCardProps) {
+export function EmptySlotHoverCard({ children, className = '', configureSlot, onAssignSpool, emptyKind, assigned, externalLink }: EmptySlotHoverCardProps) {
   const { t } = useTranslation();
   const { isVisible, triggerRef, cardRef, cardId, triggerProps, hoverProps, dismiss } = useSlotCard();
   const placement = useCardPlacement(isVisible, triggerRef, cardRef);
@@ -888,7 +922,7 @@ export function EmptySlotHoverCard({ children, className = '', configureSlot, on
               </div>
             )}
             {/* Configure slot button */}
-            {(configureSlot?.enabled || onAssignSpool || assigned?.onUnassign) && (
+            {(configureSlot?.enabled || onAssignSpool || assigned?.onUnassign || externalLink) && (
               <div className="px-2 pb-2 space-y-1">
                 {/* ⚠️ Assign BEFORE Configure, matching the filled-slot card
                     above. The two cards are separate render paths and had
@@ -926,6 +960,7 @@ export function EmptySlotHoverCard({ children, className = '', configureSlot, on
                     {t('ams.configure')}
                   </button>
                 )}
+                {externalLink && <ExternalInputLinkItem link={externalLink} onOpen={dismiss} />}
               </div>
             )}
           </div>

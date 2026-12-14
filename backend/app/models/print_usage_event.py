@@ -28,6 +28,12 @@ EVENT_RESUME = "resume"
 # existing string fields.
 EVENT_TAIL_START = "tail_start"
 EVENT_FEED_RETURN = "feed_return"
+# An observation gap (G03 §H7): BamDude did not watch the printer for a while during the
+# print — a restart's seed, a seed that never came, a new MQTT client, a paho reconnect.
+# No tray and no reels; ``layer_num`` is the first layer seen again, and its id precedes
+# every fact seen after it. Two in a row with nothing between are one gap. The accounting
+# readers pass over it; only the chronology rules ask what came before or after it.
+EVENT_OBSERVATION_GAP = "observation_gap"
 
 KIND_PAUSE = "pause"
 KIND_AUTOSWITCH = "autoswitch"

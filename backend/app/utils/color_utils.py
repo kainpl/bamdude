@@ -1,5 +1,7 @@
 """Color comparison utilities for RFID/firmware color matching."""
 
+import math
+
 # Alpha byte that means "fully opaque". Bambu firmware reports every opaque
 # spool as RRGGBBFF, so this is the overwhelmingly common value.
 _OPAQUE_ALPHA = "FF"
@@ -62,3 +64,103 @@ def colors_similar(hex_a: str, hex_b: str, threshold: int = 50) -> bool:
         return False
     dist = ((ra - rb) ** 2 + (ga - gb) ** 2 + (ba - bb) ** 2) ** 0.5
     return dist <= threshold
+
+
+# --- Perceptual colour difference (CIEDE2000) --------------------------------------------
+#
+# The routing's colour preference among trays without an exact match (upstream #3917). The
+# same algorithm as the frontend's ``utils/amsHelpers.colorDistance`` – sRGB under D65 to
+# L*a*b*, CIEDE2000 with kL = kC = kH = 1 – so the print dialog's provisional mapping and the
+# server's plan agree (``test_perceptual_color_distance.py`` holds the two to the same figures).
+
+_D65_WHITE = (0.95047, 1.0, 1.08883)
+_LAB_DELTA = 6 / 29
+
+
+def _hex_to_lab(hex_color: str | None) -> tuple[float, float, float] | None:
+    cleaned = (hex_color or "").replace("#", "").strip().lower()
+    if len(cleaned) < 6:
+        return None
+    try:
+        channels = [int(cleaned[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    except ValueError:
+        return None
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
+    y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b
+    z = 0.0193339 * r + 0.119192 * g + 0.9503041 * b
+
+    def f(t: float) -> float:
+        return t ** (1 / 3) if t > _LAB_DELTA**3 else t / (3 * _LAB_DELTA * _LAB_DELTA) + 4 / 29
+
+    fx, fy, fz = (f(v / _D65_WHITE[i]) for i, v in enumerate((x, y, z)))
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def _ciede2000(lab1: tuple[float, float, float], lab2: tuple[float, float, float]) -> float:
+    l1, a1, b1 = lab1
+    l2, a2, b2 = lab2
+    c1 = math.hypot(a1, b1)
+    c2 = math.hypot(a2, b2)
+    c_bar7 = ((c1 + c2) / 2) ** 7
+    g_factor = 0.5 * (1 - math.sqrt(c_bar7 / (c_bar7 + 25**7)))
+    a1p = (1 + g_factor) * a1
+    a2p = (1 + g_factor) * a2
+    c1p = math.hypot(a1p, b1)
+    c2p = math.hypot(a2p, b2)
+
+    def hue(ap: float, bp: float) -> float:
+        if ap == 0 and bp == 0:
+            return 0.0
+        deg = math.degrees(math.atan2(bp, ap))
+        return deg + 360 if deg < 0 else deg
+
+    h1p = hue(a1p, b1)
+    h2p = hue(a2p, b2)
+    dlp = l2 - l1
+    dcp = c2p - c1p
+    chroma_product = c1p * c2p
+    dhp = 0.0
+    if chroma_product != 0:
+        dhp = h2p - h1p
+        if dhp > 180:
+            dhp -= 360
+        elif dhp < -180:
+            dhp += 360
+    dhp_big = 2 * math.sqrt(chroma_product) * math.sin(math.radians(dhp) / 2)
+    l_bar = (l1 + l2) / 2
+    c_bar = (c1p + c2p) / 2
+    if chroma_product == 0:
+        h_bar = h1p + h2p
+    elif abs(h1p - h2p) <= 180:
+        h_bar = (h1p + h2p) / 2
+    elif h1p + h2p < 360:
+        h_bar = (h1p + h2p + 360) / 2
+    else:
+        h_bar = (h1p + h2p - 360) / 2
+    t = (
+        1
+        - 0.17 * math.cos(math.radians(h_bar - 30))
+        + 0.24 * math.cos(math.radians(2 * h_bar))
+        + 0.32 * math.cos(math.radians(3 * h_bar + 6))
+        - 0.2 * math.cos(math.radians(4 * h_bar - 63))
+    )
+    c_bar_p7 = c_bar**7
+    rc = 2 * math.sqrt(c_bar_p7 / (c_bar_p7 + 25**7))
+    sl = 1 + (0.015 * (l_bar - 50) ** 2) / math.sqrt(20 + (l_bar - 50) ** 2)
+    sc = 1 + 0.045 * c_bar
+    sh = 1 + 0.015 * c_bar * t
+    rt = -math.sin(math.radians(2 * (30 * math.exp(-(((h_bar - 275) / 25) ** 2))))) * rc
+    dl_term = dlp / sl
+    dc_term = dcp / sc
+    dh_term = dhp_big / sh
+    return math.sqrt(dl_term**2 + dc_term**2 + dh_term**2 + rt * dc_term * dh_term)
+
+
+def perceptual_color_distance(hex_a: str | None, hex_b: str | None) -> float | None:
+    """CIEDE2000 ΔE between two ``RRGGBB(AA)`` colours (alpha ignored), or None when either is unusable."""
+    lab_a = _hex_to_lab(hex_a)
+    lab_b = _hex_to_lab(hex_b)
+    if lab_a is None or lab_b is None:
+        return None
+    return _ciede2000(lab_a, lab_b)

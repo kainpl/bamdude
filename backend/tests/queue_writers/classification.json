@@ -2187,6 +2187,16 @@
   "r3": "n/a",
   "rule": "slice job (candidate)"
  },
+ "backend/app/services/spool_csv.py::persist_import": {
+  "candidates": {
+   "orm-attr:AutoQueueItem|PrintQueueItem|PrinterQueue[status]@row": "other: a CSV import row result (ImportRowResult)"
+  },
+  "class": "n/a",
+  "lock": "n/a",
+  "owner": "-",
+  "r3": "n/a",
+  "rule": "import row result, not a row (candidate)"
+ },
  "backend/app/services/swap_job_refresh.py::refresh": {
   "candidates": {
    "orm-attr:AutoQueueItem|PrintQueueItem[source_snapshot]@row": "target"

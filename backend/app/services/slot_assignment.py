@@ -33,6 +33,7 @@ from backend.app.services.filament_identity import (
     resolve_tray,
 )
 from backend.app.utils import filament_catalog as catalog
+from backend.app.utils.ams_slot_colors import spool_stops
 from backend.app.utils.filament_types import (
     SUPPORT_SLOT_TYPES,
     filament_types_compatible,
@@ -67,6 +68,11 @@ class SlotAssignmentPlan:
     # slot's previous K index back read it: that index was chosen under whatever
     # the slot held before, and is this family's only when the printer says so.
     from_stored_preset: bool = False
+    # The slot is told the material's stand-in because nothing the spool names
+    # resolved — a spool that names no family, or one whose family nobody knows
+    # (then ``degraded`` says so too). The tag-preset check (``services/tag_preset``)
+    # reads it: a stand-in is no preset of the spool's own.
+    stand_in: bool = False
 
 
 def _candidate_printer_names(printer_model: str | None, nozzle_diameter: str) -> list[str]:
@@ -249,6 +255,7 @@ async def build_slot_assignment(
     temp_overrides: tuple[int | None, int | None] = (None, None),
     scope_cloud_presets: bool = False,
     preset_owner_identity: str | None = None,
+    multi_color_direction: str | None = None,
 ) -> SlotAssignmentPlan:
     owner_user_id = None
     owner_identity = None
@@ -313,6 +320,7 @@ async def build_slot_assignment(
 
     # No family -> a system profile for the spool's material, warning-logged.
     # ⚠️ The TYPE is the spool's: only the profile is borrowed (_stand_in).
+    used_stand_in = False
     if not resolved or not resolved.family:
         stand_in, fam_type = _stand_in(material_override or "")
         if stand_in is None:
@@ -321,6 +329,7 @@ async def build_slot_assignment(
         if named_family:
             degraded = "family_unresolved"
         family_id = stand_in.filament_id
+        used_stand_in = True
     else:
         family_id = resolved.family.filament_id
         fam_type = support_slot_type(fam_type, family_id)
@@ -417,12 +426,16 @@ async def build_slot_assignment(
         or 240
     )
 
-    cols: list[str] = []
-    ctype = 0
-    stops = [c.strip() for c in (extra_colors or "").split(",") if c.strip()]
-    if stops:
-        cols = [color_rgba] + [c if len(c) == 8 else c + "FF" for c in stops]
-        ctype = 1
+    # The spool's colours when it has several (its swatch's stops) and their
+    # kind; one colour is ``tray_color`` alone (``utils/ams_slot_colors``).
+    cols, ctype = spool_stops(
+        extra_colors,
+        subtype=getattr(spool, "subtype", None),
+        effect_type=getattr(spool, "effect_type", None),
+        multi_color_direction=multi_color_direction,
+    )
+    if not cols:
+        ctype = 0  # no stops: the wire sends tray_color alone, as one colour (ctype 2)
 
     for note in warnings:
         logger.info("slot assignment: %s", note)
@@ -438,4 +451,5 @@ async def build_slot_assignment(
         warnings=warnings,
         degraded=degraded,
         from_stored_preset=from_stored_preset,
+        stand_in=used_stand_in,
     )

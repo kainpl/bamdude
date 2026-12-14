@@ -405,6 +405,21 @@ def _no_dialect_check_leaks():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_slot_weight_sender():
+    """The slot-weight sender (``services/slot_filament_weight``) remembers slots per process.
+
+    A slot one test marked stayed marked for the next test in the same worker, and that
+    test's start snapshot then left the tray out. Here rather than in one test module,
+    because the leak crosses files.
+    """
+    from backend.app.services import slot_filament_weight
+
+    slot_filament_weight.reset()
+    yield
+    slot_filament_weight.reset()
+
+
+@pytest.fixture(autouse=True)
 def _clean_zigbee_process_state():
     """The Zigbee subsystem keeps three process-global caches. They leak.
 

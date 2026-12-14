@@ -213,14 +213,14 @@ async def project_slot_assignment(
         if generic is None:
             reasons.append(REASON_BASE_MATERIAL)
         else:
-            # The gradient comes off the ACTUAL plan, not off the caller. The
-            # builder writes cols as ``[base] + stops``, so the stops are
-            # already there; asking a caller to hand them over a second time is
-            # a two-arguments-in-sync footgun that fails silently — the rebuilt
-            # plan would come back flat (cols=[], ctype=0) and the printer would
-            # simply be told a one-colour tray, with colour mode off.
+            # The colours come off the ACTUAL plan, not off the caller: its
+            # cols are the spool's stops already, and their kind (gradient or
+            # multi-colour) is known only there. Asking a caller to hand them
+            # over a second time is a two-arguments-in-sync footgun that fails
+            # silently — the rebuilt plan would come back flat and the printer
+            # would be told a one-colour tray, with colour mode off.
             if extra_colors is None and len(actual.cols) > 1:
-                extra_colors = ",".join(actual.cols[1:])
+                extra_colors = ",".join(actual.cols)
             try:
                 # A whole rebuild, not a field swap: the generic family carries
                 # its OWN setting_id and per-printer temps, and a tray whose
@@ -241,7 +241,7 @@ async def project_slot_assignment(
             if rebuilt is None or not rebuilt.setting_id:
                 reasons.append(REASON_GENERIC_PRESET)
             else:
-                advertised = rebuilt
+                advertised = replace(rebuilt, cols=list(actual.cols), ctype=actual.ctype)
                 applied.append(APPLIED_GENERIC)
 
     if policy.normalize_color:

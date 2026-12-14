@@ -26,6 +26,29 @@ import defusedxml.ElementTree as ET
 logger = logging.getLogger(__name__)
 _ZIP_FILE_TYPE = zipfile.ZipFile
 
+# Flags newer Bambu Studio writes on each plate filament in slice_info. Any one
+# "true" means the G-code switches to that filament, however little it prints.
+_SLICER_USED_FLAGS = ("directly_used", "used_for_object", "used_for_support")
+
+
+def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool:
+    """Does the printed plate feed this slice_info ``<filament>``? (upstream #3939)
+
+    Weighed above 0 g, or marked used by the slicer: a support filament can
+    print so little that ``used_g`` rounds to 0.00 while the G-code still
+    switches to it, and an AMS mapping without it fails on the printer with
+    "Failed to get AMS mapping table". A 0 g filament the slicer does not mark
+    is one the plate does not use.
+
+    The readers that ask what the plate needs and shows (requirements, mapping,
+    routing, the preview colours, the plate lists) take this; the readers that
+    weigh (``printed_weight``, the archive's colour and type summaries) keep
+    ``used_g``.
+    """
+    if used_grams > 0:
+        return True
+    return any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS)
+
 
 # Keys in ``Metadata/project_settings.config`` that Bambu Studio writes an
 # "inherit / unset" marker into, mapped to the marker it uses for that key. The
@@ -211,6 +234,8 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
     G-code commands parsed:
         - M73 L<layer>: Layer change marker
         - M620 S<filament>: Filament/tool change (S255 = unload)
+        - M82/M83: Absolute or relative E coordinates (default: relative)
+        - G92 E<position>: Set the E coordinate without feeding filament
         - G0/G1/G2/G3 E<amount>: Extrusion moves
         - M400 U1 / M73 R<minutes>: slicer pauses (see ``GcodeLayerScan``)
     """
@@ -223,6 +248,7 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
     comparable_layers = True  # False once the numbers restart or the file says "by object"
     slicer_minutes_left: int | None = None
     absolute_extrusion = False
+    e_position = 0.0  # the E coordinate, for absolute extrusion (M82)
     current_layer = 0
     active_filament: int | None = None
     cumulative_extrusion: dict[int, float] = {}  # filament_id -> total mm
@@ -266,7 +292,7 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
                     try:
                         new_layer = int(part[1:])
                         # Save current state before layer change
-                        if cumulative_extrusion and not absolute_extrusion:
+                        if cumulative_extrusion:
                             layer_filaments[current_layer] = cumulative_extrusion.copy()
                         if seen_layer and new_layer < current_layer:
                             comparable_layers = False
@@ -294,13 +320,19 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
                 paused_layers.add(current_layer)
                 pauses.append((current_layer, slicer_minutes_left))
 
-        # Absolute extrusion (M82): cumulative E-sums would be garbage — every
-        # move's E is a position, not a delta. Bambu-sliced G-code is always
-        # relative (M83); anything else falls back to the linear estimate.
-        # The pass goes on only for the pauses.
-        elif cmd == "M82":
-            absolute_extrusion = True
-            layer_filaments.clear()
+        # Absolute extrusion (M82): a move's E is a position, so what it feeds is
+        # the step from the last position (G92 sets it without feeding). Bambu
+        # G-code is relative (M83); other slicers' absolute files used to fall
+        # back to the linear estimate (upstream #3716).
+        elif cmd in ("M82", "M83"):
+            absolute_extrusion = cmd == "M82"
+        elif cmd == "G92":
+            for part in parts[1:]:
+                if part.upper().startswith("E"):
+                    try:
+                        e_position = float(part[1:])
+                    except ValueError:
+                        pass  # An unparseable reset keeps the last position
 
         # Filament change: M620 S<filament>
         # Bambu uses M620 for AMS filament switching
@@ -325,22 +357,23 @@ def parse_gcode_layer_filament_usage(gcode_content: str | Iterable[str]) -> Gcod
         # Extrusion moves: G0/G1/G2/G3 with E parameter
         # Only G1 typically has extrusion, but check all for safety
         elif cmd in ("G0", "G1", "G2", "G3"):
-            if active_filament is None or absolute_extrusion:
-                continue
             for part in parts[1:]:
                 part_upper = part.upper()
                 if part_upper.startswith("E"):
                     try:
-                        extrusion = float(part[1:])
-                        # Only count positive extrusion (not retractions)
-                        if extrusion > 0:
-                            current = cumulative_extrusion.get(active_filament, 0)
-                            cumulative_extrusion[active_filament] = current + extrusion
+                        value = float(part[1:])
                     except ValueError:
-                        pass  # Skip G-code lines with unparseable extrusion values
+                        continue  # Skip G-code lines with unparseable extrusion values
+                    # The E coordinate advances whether or not a filament is selected.
+                    extrusion = value - e_position if absolute_extrusion else value
+                    e_position = value if absolute_extrusion else e_position + value
+                    # Only count positive extrusion (not retractions)
+                    if active_filament is not None and extrusion > 0:
+                        current = cumulative_extrusion.get(active_filament, 0)
+                        cumulative_extrusion[active_filament] = current + extrusion
 
     # Save final layer state
-    if cumulative_extrusion and not absolute_extrusion:
+    if cumulative_extrusion:
         layer_filaments[current_layer] = cumulative_extrusion.copy()
 
     if comparable_layers:
@@ -978,11 +1011,14 @@ def _group_extruder_indices(plates: list[XmlElement]) -> dict[int, int] | None:
 
 
 def _known_unused_filament(filament: XmlElement) -> bool:
-    """Only explicit zero usage proves a channel irrelevant to nozzle routing."""
+    """Only explicit zero usage proves a channel irrelevant to nozzle routing -- and not even
+    that when the slicer marks the filament used: a support filament weighed at 0.00 g is still
+    switched to by the G-code, so its nozzle is part of the plan (upstream #3939)."""
     try:
-        return float(filament.get("used_g")) == 0
+        used = float(filament.get("used_g"))
     except (TypeError, ValueError):
         return False
+    return used == 0 and not slice_filament_is_used(filament, used)
 
 
 def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = None) -> dict[int, int] | None:
@@ -1160,7 +1196,12 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
 
     Returns:
         List of filament usage dictionaries:
-        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000"}, ...]
+        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000", "tray_info_idx": "GFA00",
+          "slicer_used": True}, ...]
+        ``tray_info_idx`` is the slot's preset id — what ``usage_attribution.filament_of_slicer``
+        reads as the slot's material (G03 §H0).
+        ``slicer_used`` is ``slice_filament_is_used``: a support filament weighed at
+        0.00 g that the G-code still switches to is marked used (upstream #3939).
     """
     filament_usage = []
     try:
@@ -1196,6 +1237,8 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                             "used_g": used_amount,
                                             "type": f.get("type", ""),
                                             "color": f.get("color", ""),
+                                            "tray_info_idx": f.get("tray_info_idx", ""),
+                                            "slicer_used": slice_filament_is_used(f, used_amount),
                                         }
                                     )
                             except (ValueError, TypeError):
@@ -1215,6 +1258,8 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                     "used_g": used_amount,
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
+                                    "tray_info_idx": f.get("tray_info_idx", ""),
+                                    "slicer_used": slice_filament_is_used(f, used_amount),
                                 }
                             )
                     except (ValueError, TypeError):

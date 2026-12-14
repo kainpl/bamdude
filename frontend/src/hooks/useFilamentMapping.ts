@@ -3,6 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { getColorName } from '../utils/colors';
 import {
   sortByRemainAscending,
+  remainSortKey,
+  colorQuality,
+  COLOR_QUALITY_MAX,
   normalizeColor,
   normalizeColorForCompare,
   formatSlotLabel,
@@ -15,7 +18,8 @@ import {
   isAmsHtUnit,
 } from '../utils/amsHelpers';
 import { api } from '../api/client';
-import type { PrinterStatus } from '../api/client';
+import type { ExternalInputSettings, PrinterStatus } from '../api/client';
+import { externalInputName } from '../utils/externalInput';
 import { NO_LAYOUT, externalSlotIndex, layoutGlobalTrayId, rackLabel, trayLayoutOf } from '../utils/trayIds';
 import type { TrayLayout } from '../utils/trayIds';
 import type { RackGroupInfo } from '../components/PrintModal/types';
@@ -24,7 +28,11 @@ import type { RackGroupInfo } from '../components/PrintModal/types';
  * Build loaded filaments list from printer status (non-hook version).
  * Extracts filaments from all AMS units (regular and HT) and external spool.
  */
-export function buildLoadedFilaments(printerStatus: PrinterStatus | undefined): LoadedFilament[] {
+export function buildLoadedFilaments(
+  printerStatus: PrinterStatus | undefined,
+  /** A person's names of the printer's external inputs (#3874): display only, for the slot labels. */
+  externalInputs?: ExternalInputSettings,
+): LoadedFilament[] {
   const filaments: LoadedFilament[] = [];
   const amsExtruderMap = printerStatus?.ams_extruder_map;
   // A direct-connected rack (H3C, P3C): one toolhead, never "two nozzles" — its
@@ -97,7 +105,8 @@ export function buildLoadedFilaments(printerStatus: PrinterStatus | undefined): 
         trayId: externalSlotIndex(trayId),
         isHt: false,
         isExternal: true,
-        label: rackLabel(layout, trayId) ?? (hasDualNozzle ? (trayId === 254 ? 'Ext-L' : 'Ext-R') : 'External'),
+        label: externalInputName(externalInputs, trayId)
+          ?? rackLabel(layout, trayId) ?? (hasDualNozzle ? (trayId === 254 ? 'Ext-L' : 'Ext-R') : 'External'),
         globalTrayId: trayId,
         trayInfoIdx: extTray.tray_info_idx || '',
         traySubBrands: extTray.tray_sub_brands || '',
@@ -258,11 +267,12 @@ interface UseFilamentMappingResult {
  * module needs the bare loaded-list view.
  */
 function useLoadedFilaments(
-  printerStatus: PrinterStatus | undefined
+  printerStatus: PrinterStatus | undefined,
+  externalInputs?: ExternalInputSettings,
 ): LoadedFilament[] {
   return useMemo(() => {
-    return buildLoadedFilaments(printerStatus);
-  }, [printerStatus]);
+    return buildLoadedFilaments(printerStatus, externalInputs);
+  }, [printerStatus, externalInputs]);
 }
 
 /**
@@ -312,7 +322,13 @@ export function buildFilamentComparison(
   // First, mark all manually assigned trays as used
   const usedTrayIds = new Set<number>(Object.values(manualMappings));
 
-  return filamentReqs.filaments.map((req) => {
+  // Manual overrides first, then two passes (C28, upstream #3917): every slot takes its good
+  // match (the extruder's own tray, the exact colour) before any slot falls back, so a
+  // fallback can never take the tray a later slot matches exactly. A fallback takes, in the
+  // owner's order the server ranks by, the lowest remaining when that is on, then the
+  // nearest colour, then the tray order – a similar colour has no rank above the remaining
+  // (G03 R6-L1).
+  const results: (FilamentComparison | undefined)[] = filamentReqs.filaments.map((req) => {
     const slotId = req.slot_id || 0;
 
     // Check if there's a manual override for this slot
@@ -360,18 +376,12 @@ export function buildFilamentComparison(
         };
       }
     }
+    return undefined;
+  });
 
-    // Auto-match: Find a loaded filament
-    // Priority: unique tray_info_idx match > exact color match > similar color match > type-only match
-    // IMPORTANT: Exclude trays that are already assigned (manually or auto)
-    //
-    // ⚠️ `ignore_profile` drops the idx out of the search entirely, which skips
-    // the preference branch below: once the operator has allowed a base-material
-    // match the profile is neither a condition nor a priority — the backend
-    // ranks by colour among material-compatible trays and so must this, or the
-    // dialog pins a spool the dispatcher would have passed over.
-    const reqTrayInfoIdx = req.ignore_profile ? '' : req.tray_info_idx || '';
-
+  // The trays a slot may take now, in the order ties are broken by.
+  // IMPORTANT: Exclude trays that are already assigned (manually or auto)
+  const availableFor = (req: FilamentRequirement): LoadedFilament[] => {
     // Get available trays (not already used)
     let available = routableFilaments.filter((f) => !usedTrayIds.has(f.globalTrayId));
 
@@ -392,17 +402,46 @@ export function buildFilamentComparison(
     if (preferLowest) {
       available = sortByRemainAscending(available);
     }
+    return available;
+  };
+
+  // Among the trays of one tier: «lowest remaining first» when it is on (the list is
+  // already in that order), then the nearest colour (C28), then tray order – the order the
+  // server's routing ranks by.
+  const nearest = (req: FilamentRequirement, candidates: LoadedFilament[]): LoadedFilament | undefined => {
+    let best: LoadedFilament | undefined;
+    let bestRemain = 0;
+    let bestQuality = 0;
+    for (const f of candidates) {
+      const remain = preferLowest ? remainSortKey(f) : 0;
+      const quality = trayColorQuality(req, f);
+      if (!best || remain < bestRemain || (remain === bestRemain && quality > bestQuality)) {
+        best = f;
+        bestRemain = remain;
+        bestQuality = quality;
+      }
+    }
+    return best;
+  };
+
+  // Pass 1. Priority: the extruder's own tray (one-colour print) > exact colour, with the
+  // slicer's tray_info_idx first. A similar colour is pass 2's: the server ranks it below
+  // «lowest remaining first», and so must this (G03 R6-L1).
+  //
+  // ⚠️ `ignore_profile` drops the idx out of the search entirely, which skips
+  // the preference branch below: once the operator has allowed a base-material
+  // match the profile is neither a condition nor a priority — the backend
+  // ranks by colour among material-compatible trays and so must this, or the
+  // dialog pins a spool the dispatcher would have passed over.
+  const goodMatch = (req: FilamentRequirement, available: LoadedFilament[]): LoadedFilament | undefined => {
+    const reqTrayInfoIdx = req.ignore_profile ? '' : req.tray_info_idx || '';
 
     const extruderTray = isSingleFilament
       ? matchLoadedExtruderTray(req, available, trayNow, layout)
       : undefined;
-    const compatibleExtruderTray = extruderTray && loadedFilamentMatches(req, extruderTray) && filamentColorMatches(req, extruderTray)
-      ? extruderTray
-      : undefined;
-
-    let exactMatch: LoadedFilament | undefined;
-    let similarMatch: LoadedFilament | undefined;
-    let typeOnlyMatch: LoadedFilament | undefined;
+    if (extruderTray && loadedFilamentMatches(req, extruderTray) && filamentColorMatches(req, extruderTray)) {
+      return extruderTray;
+    }
 
     // Trays carrying the slicer's tray_info_idx.
     //
@@ -419,55 +458,29 @@ export function buildFilamentComparison(
     // uniqueness was trusted to imply it. Every idx candidate is classified the
     // same way now, so the variant still decides *selection* among colour-
     // agreeing trays (#2650 — Basic is not Matte) without deciding the verdict.
-    let idxTypeOnly: LoadedFilament | undefined;
-    if (reqTrayInfoIdx) {
+    const tiers = (pool: LoadedFilament[]) =>
       // В1 (owner, 2026-09-30): the profile and colour the operator DECLARED
       // for AMS backup rank a tray as exact — the server does the same.
-      const idxMatches = available.filter((f) => declaredTrayInfoIdx(f) === reqTrayInfoIdx);
-      exactMatch = idxMatches.find(
+      pool.find(
         (f) =>
           loadedFilamentMatches(req, f) &&
           normalizeColorForCompare(declaredColor(f)) === normalizeColorForCompare(req.color)
       );
-      if (!exactMatch) {
-        similarMatch = idxMatches.find(
-          (f) =>
-            loadedFilamentMatches(req, f) &&
-            filamentColorMatches(req, f)
-        );
-      }
-      if (!exactMatch && !similarMatch) {
-        // Right variant, wrong colour. Held back as a last resort so it cannot
-        // block the search below from finding a correctly-coloured tray.
-        idxTypeOnly = req.strict_color_match
-          ? undefined
-          : idxMatches.find((f) => loadedFilamentMatches(req, f));
-      }
-    }
+    return (
+      (reqTrayInfoIdx ? tiers(available.filter((f) => declaredTrayInfoIdx(f) === reqTrayInfoIdx)) : undefined) ??
+      tiers(available)
+    );
+  };
 
-    // If no idx match, do standard type/color matching on all available trays
-    if (!exactMatch && !similarMatch && !typeOnlyMatch) {
-      exactMatch = available.find(
-        (f) =>
-          loadedFilamentMatches(req, f) &&
-          normalizeColorForCompare(declaredColor(f)) === normalizeColorForCompare(req.color)
-      );
-      if (!exactMatch) {
-        similarMatch = available.find(
-          (f) =>
-            loadedFilamentMatches(req, f) &&
-            filamentColorMatches(req, f)
-        );
-      }
-      if (!exactMatch && !similarMatch) {
-        typeOnlyMatch = req.strict_color_match
-          ? undefined
-          : available.find((f) => loadedFilamentMatches(req, f));
-      }
-    }
+  // Pass 2: no exact colour – the lowest remaining when that is on, then the nearest colour of
+  // the type, never under a strict colour match (exact only, pass 1's). The right variant in
+  // another colour has no rank of its own: the server's routing gives the profile none either.
+  const fallbackMatch = (req: FilamentRequirement, available: LoadedFilament[]): LoadedFilament | undefined =>
+    req.strict_color_match ? undefined : nearest(req, available.filter((f) => loadedFilamentMatches(req, f)));
 
-    const loaded =
-      compatibleExtruderTray || exactMatch || similarMatch || typeOnlyMatch || idxTypeOnly || undefined;
+  const autoResult = (
+    req: FilamentRequirement, loaded: LoadedFilament | undefined, available: LoadedFilament[],
+  ): FilamentComparison => {
     // Keep the colour reason visible while still leaving the mapping empty.
     // Otherwise strict-colour mode would correctly unassign the black spool
     // but misleadingly claim that PETG itself was missing.
@@ -506,7 +519,30 @@ export function buildFilamentComparison(
       status,
       isManual: false,
     };
+  };
+
+  const deferred: number[] = [];
+  filamentReqs.filaments.forEach((req, i) => {
+    if (results[i]) return;
+    const available = availableFor(req);
+    const good = goodMatch(req, available);
+    if (good) results[i] = autoResult(req, good, available);
+    else deferred.push(i);
   });
+  deferred.forEach((i) => {
+    const req = filamentReqs.filaments[i];
+    const available = availableFor(req);
+    results[i] = autoResult(req, fallbackMatch(req, available), available);
+  });
+  return results as FilamentComparison[];
+}
+
+/** C28: how close a tray's declared colour looks to the slot's, as the server ranks it. */
+function trayColorQuality(req: FilamentRequirement, source: LoadedFilament): number {
+  return colorQuality(
+    normalizeColorForCompare(req.color) || undefined,
+    normalizeColorForCompare(declaredColor(source)) || undefined,
+  );
 }
 
 /** Complete assignment for routing-aware callers. A flexible channel must not
@@ -516,10 +552,15 @@ function buildPolicyComparison(
   requirements: FilamentRequirement[], loaded: LoadedFilament[], manual: Record<number, number>,
   fts: boolean, preferLowest: boolean,
 ): FilamentComparison[] {
-  const ranked = preferLowest ? sortByRemainAscending(loaded) : loaded;
+  // The server's score (`filament_routing.resolve_filament_routing`): an exact colour, then
+  // «lowest remaining first» by the remaining itself (equal spools are equals, never told
+  // apart by their position), then the nearest colour (C28, #3917) – a whole number below
+  // one unit of the rest – and the tray number last.
+  const colorUnit = COLOR_QUALITY_MAX * requirements.length + 1;
   const score = (req: FilamentRequirement, source: LoadedFilament) =>
-    (normalizeColorForCompare(req.color) === normalizeColorForCompare(declaredColor(source)) ? 1 : 0) *
-      ((ranked.length + 1) * requirements.length + 1) - (preferLowest ? ranked.indexOf(source) : 0);
+    ((normalizeColorForCompare(req.color) === normalizeColorForCompare(declaredColor(source)) ? 1 : 0) *
+      (102 * requirements.length + 1) - (preferLowest ? remainSortKey(source) : 0)) * colorUnit +
+    trayColorQuality(req, source);
   const candidates = requirements.map(req => loaded.filter(source =>
     (manual[req.slot_id] === undefined || manual[req.slot_id] === source.globalTrayId) &&
     (!fts || !source.isExternal) &&
@@ -592,9 +633,11 @@ export function buildAmsMapping(comparisons: FilamentComparison[]): number[] | u
 export function useFilamentMapping(
   filamentReqs: FilamentRequirementsResponse | undefined,
   printerStatus: PrinterStatus | undefined,
-  manualMappings: Record<number, number>
+  manualMappings: Record<number, number>,
+  /** A person's names of the printer's external inputs (#3874), from `useExternalInputs`. */
+  externalInputs?: ExternalInputSettings,
 ): UseFilamentMappingResult {
-  const loadedFilaments = useLoadedFilaments(printerStatus);
+  const loadedFilaments = useLoadedFilaments(printerStatus, externalInputs);
   // Provisional display honours the preference too; the server preview adds
   // inventory weights and hardware policy before the dialog grants a verdict.
   const { data: settings } = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });

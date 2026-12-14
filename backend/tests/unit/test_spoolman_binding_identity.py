@@ -340,6 +340,26 @@ class TestChargeCheck:
         await check.settle()
         assert await _rows(db_session, SpoolmanSlotAssignment) == []
 
+    async def test_the_reel_behind_a_journal_number_is_read_only_when_the_binding_meant_it(
+        self, db_session, printer_factory
+    ):
+        """G03 §H0's third tier (r2 N-2): "the same filament" reads the spool a frozen number names only
+        when no binding's stamp refutes it, and reading it judges, adopts and removes nothing."""
+        await _spoolman_on(db_session)
+        printer = await printer_factory()
+        await _bind(db_session, printer.id)  # stamped OLD
+
+        refuted = identity.ChargeCheck(_Spoolman({"id": NUMBER, "registered": NEW}), printer.id)
+        assert await refuted.bound_spool(NUMBER) is None
+        meant = identity.ChargeCheck(_Spoolman({"id": NUMBER, "registered": OLD}), printer.id)
+        assert (await meant.bound_spool(NUMBER))["registered"] == OLD
+        no_row = identity.ChargeCheck(_Spoolman({"id": NUMBER + 1, "registered": NEW}), printer.id)
+        assert (await no_row.bound_spool(NUMBER + 1))["id"] == NUMBER + 1
+
+        await refuted.settle()
+        assert refuted.changed == []
+        assert [row.spool_registered for row in await _rows(db_session, SpoolmanSlotAssignment)] == [OLD]
+
 
 class TestArchivedInSpoolman:
     """A spool archived in Spoolman itself leaves its slot after a print's tail (upstream 23d04c864).

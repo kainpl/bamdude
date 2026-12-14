@@ -794,6 +794,14 @@
     },
     {
       "site": [
+        "api/routes/printers.py::save_external_input",
+        "db.delete",
+        "existing"
+      ],
+      "owner_policy": "Outside C parent purge: api/routes/printers.py::save_external_input clears one external input's name and link in its own transaction (empty name and link = default label); nothing references the row and the printer delete removes the rest through PRINTER_CASCADE_MODELS"
+    },
+    {
+      "site": [
         "api/routes/product_categories.py::delete_product_category",
         "db.delete",
         "category"

@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { PrinterStatus, Printer, PrinterRoutingChannel } from '../api/client';
+import type { ExternalInputSettings, PrinterStatus, Printer, PrinterRoutingChannel } from '../api/client';
+import { externalInputsQueryKey } from '../utils/externalInput';
 import {
   buildLoadedFilaments,
   buildFilamentComparison,
@@ -26,6 +27,9 @@ export interface PerPrinterConfig {
   manualMappings: Record<number, number>;
   /** Whether this mapping was auto-configured */
   autoConfigured: boolean;
+  /** The plan the printer's card showed when its first slot was set by hand: the slots
+   *  nobody touched keep it (`mappingIntent.handSetSeed`, G03 R6-M1 / R7-L2). */
+  seedMapping?: number[];
 }
 
 /**
@@ -40,6 +44,8 @@ export interface PrinterMappingResult {
   isLoading: boolean;
   /** List of loaded filaments in this printer */
   loadedFilaments: LoadedFilament[];
+  /** A person's names of the printer's external inputs (#3874), for slot labels */
+  externalInputs?: ExternalInputSettings;
   /** Auto-computed AMS mapping for this printer */
   autoMapping: number[] | undefined;
   /** Final AMS mapping (considering manual overrides) */
@@ -147,6 +153,15 @@ export function useMultiPrinterFilamentMapping(
     })),
   });
 
+  // The printers' external input names (#3874): display only, for the slot labels.
+  const externalInputQueries = useQueries({
+    queries: selectedPrinterIds.map((printerId) => ({
+      queryKey: externalInputsQueryKey(printerId),
+      queryFn: () => api.getExternalInputs(printerId),
+      staleTime: 60_000,
+    })),
+  });
+
   // Build results for each printer
   const printerResults = useMemo((): PrinterMappingResult[] => {
     return selectedPrinterIds.map((printerId, index) => {
@@ -155,7 +170,8 @@ export function useMultiPrinterFilamentMapping(
       const printer = printers?.find((p) => p.id === printerId);
       const printerName = printer?.name || `Printer ${printerId}`;
 
-      const loadedFilaments = buildLoadedFilaments(printerStatus);
+      const externalInputs = externalInputQueries[index]?.data;
+      const loadedFilaments = buildLoadedFilaments(printerStatus, externalInputs);
       const config = perPrinterConfigs[printerId] || DEFAULT_PRINTER_CONFIG;
 
       // Compute auto mapping for this printer
@@ -192,6 +208,7 @@ export function useMultiPrinterFilamentMapping(
         status: printerStatus,
         isLoading: query?.isLoading ?? false,
         loadedFilaments,
+        externalInputs,
         autoMapping,
         finalMapping,
         matchStatus: matchDetails.status,
@@ -202,7 +219,7 @@ export function useMultiPrinterFilamentMapping(
         config,
       };
     });
-  }, [selectedPrinterIds, statusQueries, printers, filamentReqs, perPrinterConfigs, defaultMappings, preferLowest]);
+  }, [selectedPrinterIds, statusQueries, externalInputQueries, printers, filamentReqs, perPrinterConfigs, defaultMappings, preferLowest]);
 
   const isLoading = statusQueries.some((q) => q.isLoading);
 
@@ -237,6 +254,7 @@ export function useMultiPrinterFilamentMapping(
     updatePrinterConfig(printerId, {
       useDefault: false,
       manualMappings,
+      seedMapping: undefined,
       autoConfigured: true,
     });
   };

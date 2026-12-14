@@ -19,7 +19,17 @@ from backend.app.services.queue_sources import current_epoch
 from backend.app.utils.usage_attribution import UNKNOWN_FEED
 
 HISTORY_BUDGET = 2000
-USAGE_EVENTS = {"start", "tray_change", "tail_start", "feed_return", "runout", "spool_loaded", "pause", "resume"}
+USAGE_EVENTS = {
+    "start",
+    "tray_change",
+    "tail_start",
+    "feed_return",
+    "runout",
+    "spool_loaded",
+    "pause",
+    "resume",
+    "observation_gap",
+}
 USAGE_KINDS = {"pause", "autoswitch", "external", "ambiguous", "manual", "gap"}
 RECOVERY_ACTIONS = {
     "align_terminal_item",

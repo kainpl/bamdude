@@ -20,6 +20,7 @@ import backend.app.models.printer_location  # noqa: F401 — resolves Printer's 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_usage_event import (
     EVENT_FEED_RETURN,
+    EVENT_OBSERVATION_GAP,
     EVENT_RUNOUT,
     EVENT_SPOOL_LOADED,
     EVENT_START,
@@ -1478,6 +1479,7 @@ async def test_a_held_assignment_is_journaled_in_its_place_between_the_held_repo
     db_session.expire_all()
     events = await journal.load_events(db_session, printer.id, archive.id)
     assert [(e.event, e.spool_id) for e in events if e.event != EVENT_START] == [
+        (EVENT_OBSERVATION_GAP, None),  # the restart's gap comes first (G03 §H7)
         (EVENT_TAIL_START, old.id),
         (EVENT_FEED_RETURN, old.id),
         (EVENT_SPOOL_LOADED, new.id),
@@ -1891,6 +1893,7 @@ async def test_every_kind_of_replayed_fact_is_written_in_order_with_the_reel_of_
     db_session.expire_all()
     events = [e for e in await journal.load_events(db_session, printer.id, archive.id) if e.event != EVENT_START]
     assert [(e.event, e.layer_num, (e.spool_id, e.spoolman_spool_id)) for e in events] == [
+        (EVENT_OBSERVATION_GAP, 30, (None, None)),  # the restart's gap, at the first layer seen again
         (EVENT_TRAY_CHANGE, 40, ids(first)),
         (EVENT_TAIL_START, 60, ids(first)),
         (EVENT_SPOOL_LOADED, 60, ids(second)),
@@ -1939,7 +1942,7 @@ async def test_a_batch_interrupted_at_any_fact_is_written_once_and_whole(db_sess
         ]
 
     whole = await run(fail_at=0)
-    assert len(whole) == 4
+    assert len(whole) == 5 and whole[0][0] == EVENT_OBSERVATION_GAP  # the gap is a fact of the batch too
     for k in range(1, len(whole) + 1):
         assert await run(fail_at=k) == whole, k
 
@@ -2543,6 +2546,7 @@ async def test_a_live_fact_never_lands_ahead_of_a_replay_still_waiting(db_sessio
     events = [(e, layer) for e, layer, _s, _k in await rows(db_session, printer.id, archive.id) if e != EVENT_START]
     if second_try == "works":
         assert events == [
+            (EVENT_OBSERVATION_GAP, 40),
             (EVENT_TAIL_START, 40),
             (EVENT_SPOOL_LOADED, 40),
             (EVENT_FEED_RETURN, 45),

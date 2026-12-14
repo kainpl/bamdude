@@ -44,11 +44,14 @@ from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.archive import ArchivePartRow
 from backend.app.schemas.printer import (
+    EXTERNAL_INPUT_INDEXES,
     AmsLabelBody,
     BackupCompatibilityApplyRequest,
     DiagnosticRequest,
     DryingPlanResponse,
     DryingPlanTray,
+    ExternalInputBody,
+    ExternalInputSetting,
     FilaSwitchResponse,
     HmsActionBody,
     HmsMuteBody,
@@ -1613,6 +1616,7 @@ def _printer_cascade_models() -> tuple[type, ...]:
     from backend.app.models.calibration_audit import CalibrationAudit
     from backend.app.models.calibration_session import CalibrationSession
     from backend.app.models.cloud_link import CloudLinkPrinter
+    from backend.app.models.external_input_setting import ExternalInputSetting
     from backend.app.models.filament_calibration import FilamentCalibration
     from backend.app.models.firmware import FirmwareBatchItem
     from backend.app.models.hms_mute import HMSMutedEntry
@@ -1632,6 +1636,7 @@ def _printer_cascade_models() -> tuple[type, ...]:
         CalibrationAudit,
         CalibrationSession,
         CloudLinkPrinter,
+        ExternalInputSetting,
         FilamentCalibration,
         FirmwareBatchItem,
         HMSMutedEntry,
@@ -1727,6 +1732,23 @@ async def get_ams_labels_batch(
     key's list is left out.
     """
     return {pid: await _ams_labels_for(pid, db) for pid in sorted({p for p in ids if in_request_scope(request, p)})}
+
+
+@router.get("/external-inputs/batch")
+async def get_external_inputs_batch(
+    ids: list[int] = Query(min_length=1, max_length=100),
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+) -> dict[int, dict[int, ExternalInputSetting]]:
+    """The external input names and links of several printers in one answer, for a page of cards.
+
+    Each value is exactly what the single-printer route answers. A printer outside the caller's
+    printer scope is left out.
+    """
+    return {
+        pid: await _external_inputs_for(pid, db) for pid in sorted({p for p in ids if in_request_scope(request, p)})
+    }
 
 
 @router.get("/status/batch", response_model=dict[int, PrinterStatus])
@@ -4045,6 +4067,8 @@ async def _write_slot_filament(
         setting_id=effective_setting_id,
         cols=plan.cols,
         ctype=plan.ctype,
+        # The assigned spool's weight follows the accepted setting (G03 §W4, services/slot_filament_weight).
+        weight_follows=True,
     )
 
     if not success:
@@ -4267,6 +4291,64 @@ async def delete_ams_label(
     await db.commit()
 
     return {"success": True}
+
+
+@router.get("/{printer_id}/external-inputs")
+async def get_external_inputs(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+) -> dict[int, ExternalInputSetting]:
+    """A person's names and links of this printer's external inputs, keyed by the stored index 0..8.
+
+    Only inputs that have a name or a link are listed; the others keep their default label.
+    """
+    return await _external_inputs_for(printer_id, db)
+
+
+async def _external_inputs_for(printer_id: int, db: AsyncSession) -> dict[int, ExternalInputSetting]:
+    from backend.app.models.external_input_setting import ExternalInputSetting as ExternalInputRow
+
+    rows = (await db.execute(select(ExternalInputRow).where(ExternalInputRow.printer_id == printer_id))).scalars()
+    return {row.ext_index: ExternalInputSetting(name=row.name, link=row.link) for row in rows if row.name or row.link}
+
+
+@router.put("/{printer_id}/external-inputs/{ext_index}")
+async def save_external_input(
+    printer_id: int,
+    ext_index: int,
+    body: ExternalInputBody,
+    _=RequirePermission(Permission.PRINTERS_UPDATE),
+    db: AsyncSession = Depends(get_db),
+) -> ExternalInputSetting:
+    """Set the display name and link of one external input (upstream #3874).
+
+    ``ext_index`` is the input's stored index, 0..8 (``utils/tray_ids``), checked statically: an
+    offline printer reports no layout. An empty name and link clear it back to the default label.
+    """
+    from backend.app.models.external_input_setting import ExternalInputSetting as ExternalInputRow
+
+    if ext_index not in EXTERNAL_INPUT_INDEXES:
+        raise HTTPException(422, "Not an external input")
+    if (await db.execute(select(Printer.id).where(Printer.id == printer_id))).scalar_one_or_none() is None:
+        raise HTTPException(404, "Printer not found")
+    existing = (
+        await db.execute(
+            select(ExternalInputRow).where(
+                ExternalInputRow.printer_id == printer_id, ExternalInputRow.ext_index == ext_index
+            )
+        )
+    ).scalar_one_or_none()
+    if not body.name and not body.link:
+        if existing is not None:
+            await db.delete(existing)
+    elif existing is not None:
+        existing.name = body.name
+        existing.link = body.link
+    else:
+        db.add(ExternalInputRow(printer_id=printer_id, ext_index=ext_index, name=body.name, link=body.link))
+    await db.commit()
+    return ExternalInputSetting(name=body.name, link=body.link)
 
 
 @router.post("/{printer_id}/debug/simulate-print-complete")
@@ -5770,7 +5852,8 @@ async def refresh_ams_slot(
             raise HTTPException(400, f"The printer refused to re-read the RFID tag: {reason}")
         raise HTTPException(400, "The printer refused to re-read the RFID tag")
 
-    # Apply PA profile after delay (RFID re-read takes a few seconds)
+    # After a delay (the RFID re-read takes a few seconds): the spool's own preset over the
+    # tag's profile (C33, upstream #3514), else the PA profile alone.
     spawn_background_task(
         _apply_pa_after_refresh(printer_id, ams_id, slot_id),
         name=f"apply-pa-refresh-{printer_id}",
@@ -6047,6 +6130,32 @@ async def ams_unload_filament(
     return {"success": True}
 
 
+@router.post("/{printer_id}/ams/unload-all")
+async def ams_unload_all(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """Unload every loaded hotend of a direct rack (H3C, P3C) at once – Bambu Studio's Unload (upstream #3531, #3737).
+
+    The trays are the ones Studio's batch Unload lets the operator pick, asked
+    of the same verdict the slot buttons show (``direct_rack_actions.unload_all``),
+    sent as one ``multi_slot_ams_change_filament``. The printer unloads them one
+    after another and then asks for the filament to be pulled out by hand.
+    """
+    from backend.app.services import direct_rack_actions
+
+    if not tray_layout_of(printer_id, printer_manager).direct_rack:
+        raise HTTPException(422, "Unload all is only for a printer with a hotend rack")
+    client = await _connected_client(printer_id, db)
+    trays, code = direct_rack_actions.unload_all(client)
+    if code is not None:
+        raise direct_rack_actions.refusal(code)
+    if not client.rack_unload_trays(trays):
+        raise HTTPException(400, "Failed to send unload command")
+    return {"success": True, "trays": trays}
+
+
 @router.post("/{printer_id}/ams/{ams_id}/read-all")
 async def read_all_ams_rfid(
     printer_id: int,
@@ -6106,16 +6215,122 @@ async def control_filament_change(
     return {"success": True}
 
 
-async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
-    """Apply active calibration after RFID re-read completes.
+async def _apply_tag_preset_after_refresh(printer_id: int, ams_id: int, slot_id: int) -> bool:
+    """The spool's own preset over the tag's profile after a Re-read RFID (C33, upstream #3514).
 
-    Sleeps 5 s for the printer to finish processing the RFID data, then defers
-    to :func:`apply_active_calibration_to_slot` which resolves the spool link
-    → cache row → live ``cali_idx``. Does NOT re-send
-    ``ams_set_filament_setting`` (that would overwrite RFID-provided
-    filament state, flipping the slicer's eye icon to a pen).
+    Decided although the slot's filament id may not have changed: the spool can have been
+    given its preset while the slot was already on the tag's profile. A re-read still running
+    when this looks is decided by the AMS report that brings the tag's profile back
+    (``services/tag_preset``). Under the printer's assignment lock, as every AMS-report caller
+    of the check. A Spoolman binding is confirmed first, as every writer from a binding does
+    (m266): another spool or a gone one sends nothing, a row from before m266 adopts the stamp.
+    Returns True when the preset went out (its K-profile with it). Never raises.
+    """
+    try:
+        from backend.app.api.routes.inventory import _find_tray_in_ams_data
+        from backend.app.api.routes.settings import get_setting
+        from backend.app.core.database import async_session
+        from backend.app.main import _get_ams_assignment_lock
+        from backend.app.models.spool import Spool
+        from backend.app.models.spool_assignment import SpoolAssignment as SA
+        from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+        from backend.app.services import spoolman_spool_identity, tag_preset
+        from backend.app.services.spool_tag_matcher import is_bambu_tag
+
+        state = printer_manager.get_status(printer_id)
+        if not state or not state.raw_data:
+            return False
+        ams_data = state.raw_data.get("ams", {})
+        ams_list = (
+            ams_data.get("ams", []) if isinstance(ams_data, dict) else ams_data if isinstance(ams_data, list) else []
+        )
+        tray = _find_tray_in_ams_data(ams_list, ams_id, slot_id)
+        if not tray or not tray.get("tray_type") or not tray.get("tray_info_idx"):
+            return False
+        if not is_bambu_tag(tray.get("tag_uid", ""), tray.get("tray_uuid", ""), tray.get("tray_info_idx", "")):
+            return False
+
+        async with _get_ams_assignment_lock(printer_id), async_session() as db:
+            if (await get_setting(db, "spoolman_enabled") or "").lower() == "true":
+                row = (
+                    await db.execute(
+                        select(SpoolmanSlotAssignment).where(
+                            SpoolmanSlotAssignment.printer_id == printer_id,
+                            SpoolmanSlotAssignment.ams_id == ams_id,
+                            SpoolmanSlotAssignment.tray_id == slot_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    return False
+                number, stored = row.spoolman_spool_id, row.spool_registered
+                await db.commit()  # no read transaction is carried into the network read
+                from backend.app.services.spoolman import SpoolmanNotFoundError, get_spoolman_client
+                from backend.app.services.spoolman_pending_config import reads_another_reel
+
+                client = await get_spoolman_client()
+                if client is None:
+                    return False
+                try:
+                    spoolman_spool = await client.get_spool(number)
+                except SpoolmanNotFoundError:
+                    spoolman_spool = None
+                judged = spoolman_spool_identity.verdict(stored, spoolman_spool)
+                if judged in (spoolman_spool_identity.OTHER, spoolman_spool_identity.GONE):
+                    return False
+                if spoolman_spool.get("archived") or reads_another_reel(tray, spoolman_spool):
+                    return False
+                if judged == spoolman_spool_identity.UNKNOWN:
+                    await spoolman_spool_identity.adopt(db, number, spoolman_spool_identity.stamp_of(spoolman_spool))
+                    await db.commit()
+                return await tag_preset.apply_spoolman_spool_preset(
+                    db,
+                    printer_id=printer_id,
+                    ams_id=ams_id,
+                    tray_id=slot_id,
+                    spoolman_spool=spoolman_spool,
+                    current_tray_info_idx=str(tray.get("tray_info_idx") or ""),
+                    new_load=False,
+                    tag_read=True,
+                )
+            assignment = (
+                await db.execute(
+                    select(SA)
+                    .options(selectinload(SA.spool).selectinload(Spool.k_profiles))
+                    .where(SA.printer_id == printer_id, SA.ams_id == ams_id, SA.tray_id == slot_id)
+                )
+            ).scalar_one_or_none()
+            if assignment is None or assignment.spool is None:
+                return False
+            return await tag_preset.apply_internal_spool_preset(
+                db,
+                printer_id=printer_id,
+                ams_id=ams_id,
+                tray_id=slot_id,
+                spool=assignment.spool,
+                current_tray=tray,
+                new_load=False,
+                owner_identity=assignment.preset_owner_identity,
+                tag_read=True,
+            )
+    except Exception as e:  # noqa: BLE001 — the PA re-apply still runs
+        logger.warning("Spool preset not applied after RFID re-read on AMS%d-T%d: %s", ams_id, slot_id, e)
+        return False
+
+
+async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
+    """Apply the spool's own preset, else the active calibration, after an RFID re-read.
+
+    Sleeps 5 s for the printer to finish processing the RFID data. A spool whose own
+    preset differs from the tag's profile gets it, its K-profile included
+    (:func:`_apply_tag_preset_after_refresh`, C33). Otherwise only the K-profile goes
+    out: :func:`apply_active_calibration_to_slot` resolves the spool link → cache row →
+    live ``cali_idx``, and the tag's own filament setting is left alone (re-sending it
+    would turn the slicer's eye icon into a pen).
     """
     await asyncio.sleep(5)
+    if await _apply_tag_preset_after_refresh(printer_id, ams_id, slot_id):
+        return
     try:
         from backend.app.api.routes.inventory import _find_tray_in_ams_data
         from backend.app.core.database import async_session

@@ -849,6 +849,8 @@ class PrinterManager:
         # The runout tail's journal facts (post-rebuild F-R2). Receives ``(printer_id, event,
         # origin_tray, layer_num, after_gap, subtask_id)``; see ``set_feed_event_callback``.
         self._on_feed_event: Callable[..., None] | None = None
+        # A gap in the watch of a running print (G03 §H7); see ``set_observation_gap_callback``.
+        self._on_observation_gap: Callable[..., None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         # Track who started the current print (Issue #206)
         self._current_print_user: dict[int, dict] = {}  # {printer_id: {"user_id": int, "username": str}}
@@ -1403,6 +1405,16 @@ class PrinterManager:
         """
         self._on_feed_event = callback
 
+    def set_observation_gap_callback(self, callback: Callable[..., None]):
+        """Set callback for a gap in the watch of a running print (G03 §H7).
+
+        Receives ``(printer_id, generation, subtask_id, layer_num)`` — the client's journal
+        ``generation`` and ``subtask_id`` when the gap was noted (a new client, a reconnect),
+        and the first layer seen again. Scheduled in arrival order with the tray-change and
+        usage callbacks, ahead of the facts of the frame that reported it.
+        """
+        self._on_observation_gap = callback
+
     def _schedule_async(self, coro):
         """Schedule an async coroutine from a sync context.
 
@@ -1510,6 +1522,14 @@ class PrinterManager:
             if self._on_spool_inserted:
                 self._schedule_for_client(printer_id, session_life, self._on_spool_inserted(printer_id, event))
 
+        def on_setting_accepted(ams_id: int, tray_id: int):
+            # The slot's weight follows its accepted filament setting (G03 §W4): the one sender.
+            from backend.app.services import slot_filament_weight
+
+            self._schedule_for_client(
+                printer_id, session_life, slot_filament_weight.setting_accepted(printer_id, ams_id, tray_id)
+            )
+
         def on_layer_change(layer_num: int, previous_layer: int):
             if self._on_layer_change:
                 self._schedule_for_client(
@@ -1555,6 +1575,14 @@ class PrinterManager:
                     printer_id,
                     session_life,
                     self._on_feed_event(printer_id, event, origin, layer_num, after_gap, subtask_id, generation),
+                )
+
+        def on_observation_gap(generation: int, subtask_id: str | None, layer_num: int):
+            if self._on_observation_gap:
+                self._schedule_for_client(
+                    printer_id,
+                    session_life,
+                    self._on_observation_gap(printer_id, generation, subtask_id, layer_num),
                 )
 
         def on_macro_complete(macro_name: str, status: str):
@@ -1630,9 +1658,11 @@ class PrinterManager:
             on_tray_change=on_tray_change,
             on_usage_event=on_usage_event,
             on_feed_event=on_feed_event,
+            on_observation_gap=on_observation_gap,
             on_kprofile_tables_due=on_kprofile_tables_due,
             request_topic_refused_firmware=getattr(printer, "request_topic_refused_firmware", None),
             on_request_topic_verdict=on_request_topic_verdict,
+            on_setting_accepted=on_setting_accepted,
         )
 
         # Carry print-tracking state across the client recreation so a
@@ -3110,9 +3140,9 @@ def vt_trays_for(state: PrinterState, resolve_slot_k=None) -> list[AMSTray]:
 
 
 def _direct_rack_status_fields(printer_id: int | None, layout: TrayLayout) -> dict:
-    """``rack_slot_actions`` / ``filament_change`` of a direct rack's status; empty ones elsewhere."""
+    """``rack_slot_actions`` / ``rack_unload_all`` / ``filament_change`` of a direct rack's status; empty elsewhere."""
     if not layout.direct_rack or printer_id is None:
-        return {"rack_slot_actions": [], "filament_change": None}
+        return {"rack_slot_actions": [], "rack_unload_all": None, "filament_change": None}
     from backend.app.services import direct_rack_actions
 
     return direct_rack_actions.status_fields(printer_manager.get_client(printer_id))
@@ -3265,6 +3295,8 @@ def printer_state_to_dict(
         # A direct rack: each tray's load / unload / RFID verdict and the running
         # filament change (``services/direct_rack_actions`` — the routes refuse by it).
         "rack_slot_actions": rack_status["rack_slot_actions"],
+        # What an Unload all takes now, or why nothing (``direct_rack_actions.unload_all``).
+        "rack_unload_all": rack_status["rack_unload_all"],
         "filament_change": rack_status["filament_change"],
         # AMS Filament Backup (auto_switch_filament): True/False/None (#1766)
         "ams_auto_switch_filament": state.ams_auto_switch_filament,

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Circle, Check, AlertTriangle, RefreshCw, ChevronDown, ChevronUp, Palette, Info } from 'lucide-react';
 import { api } from '../../api/client';
 import { useFilamentMapping } from '../../hooks/useFilamentMapping';
+import { useExternalInputs } from '../../utils/externalInput';
 import { useSlotSpoolFacts, useSlotSpoolNames, useSlotSpoolSwatches } from '../../hooks/useSlotSpoolNames';
 import { filamentColorMatches, filamentRequirementMatches, filamentTypesCompatible } from '../../utils/amsHelpers';
 import { disambiguateColorNames, getColorName } from '../../utils/colors';
@@ -53,8 +54,11 @@ export function FilamentMapping({
     enabled: !!printerId,
   });
 
+  // A person's names of the external inputs (#3874), for the slot labels
+  const { data: externalInputs } = useExternalInputs(printerId);
+
   const { loadedFilaments, filamentComparison: rawFilamentComparison, hasTypeMismatch: rawTypeMismatch, hasColorMismatch: rawColorMismatch } =
-    useFilamentMapping(filamentReqs, printerStatus, manualMappings);
+    useFilamentMapping(filamentReqs, printerStatus, manualMappings, externalInputs);
   // The global exact-colour rule is a routing rule, not merely a warning.  The
   // old panel still painted it yellow, which made the checkbox look inert even
   // though dispatch would subsequently reject that selection.
@@ -241,12 +245,14 @@ export function FilamentMapping({
         // Clear manual override
         const next = { ...manualMappings };
         delete next[slotId];
-        onManualMappingChange(next);
+        onManualMappingChange(next, resolvedMapping);
       } else {
+        // The slots nobody touched keep the server's plan the panel showed: the
+        // parent keeps it beside the choice (`mappingIntent.handSetSeed`, G03 R6-M1).
         onManualMappingChange({
           ...manualMappings,
           [slotId]: parseInt(value, 10),
-        });
+        }, resolvedMapping);
       }
     }
   };
