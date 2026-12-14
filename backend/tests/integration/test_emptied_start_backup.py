@@ -173,7 +173,7 @@ def _state(chronology):
     )
 
 
-async def _internal(db, printer_id, archive_id, chronology, snapshot):
+async def _internal(db, printer_id, archive_id, chronology, snapshot, *, stopped_at=None):
     from backend.app.services.usage_tracker import _track_from_3mf
     from backend.app.utils.tray_split import CompletionSnapshot
 
@@ -183,7 +183,7 @@ async def _internal(db, printer_id, archive_id, chronology, snapshot):
         result = await _track_from_3mf(
             printer_id=printer_id,
             archive_id=archive_id,
-            status="completed",
+            status="completed" if stopped_at is None else "failed",
             print_name="plate",
             handled_trays=handled,
             printer_manager=SimpleNamespace(get_status=lambda _pid: state),
@@ -193,7 +193,11 @@ async def _internal(db, printer_id, archive_id, chronology, snapshot):
             analysis_attempted=True,
             uncharged=[],
             journal_events=[],
-            completion=CompletionSnapshot(layer_num=100, total_layers=100),
+            completion=(
+                CompletionSnapshot(layer_num=100, total_layers=100)
+                if stopped_at is None
+                else CompletionSnapshot(layer_num=stopped_at, total_layers=100, progress=stopped_at)
+            ),
             start_snapshot=snapshot,
         )
     return {row["spool_id"]: row["weight_used"] for row in result}, handled
@@ -215,13 +219,22 @@ class TestTheInternalWriter:
 
         assert charged == {spools[A]: 10.0}
 
+    async def test_a_stopped_print_is_the_backups_too(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
 
-async def _spoolman(chronology, snapshot):
-    from backend.app.services.spoolman_tracking import report_usage
+        charged, _handled = await _internal(db_session, printer_id, archive_id, [(B, 5)], _snapshot(), stopped_at=50)
+
+        assert charged == {spools[B]: 5.0}
+
+
+async def _spoolman(chronology, snapshot, *, stopped_at=None):
+    from backend.app.services import spoolman_charge
+    from backend.app.services.spoolman_tracking import _report_partial_usage, report_usage
     from backend.app.utils.tray_split import CompletionSnapshot
     from backend.tests.unit.services.test_spoolman_tray_split import _AsyncCtx, _make_db
 
     tracking = SimpleNamespace(
+        archive_id=143,
         filament_usage=[dict(SLOT)],
         ams_trays={
             A: {"tray_uuid": "AAAA", "tag_uid": "", "tray_type": ""},
@@ -250,10 +263,21 @@ async def _spoolman(chronology, snapshot):
         patch("backend.app.services.spoolman_tracking._load_journal_events", AsyncMock(return_value=[])),
         patch("backend.app.services.spoolman_tracking._apply_spool_colors_to_archive", AsyncMock()),
         patch("backend.app.services.spoolman_tracking._apply_spool_types_to_archive", AsyncMock()),
+        patch("backend.app.services.spoolman_tracking._settle_charges", AsyncMock()),
         patch("backend.app.services.usage_tracker.start_snapshot_of", AsyncMock(return_value=snapshot)),
         patch("backend.app.services.printer_manager.printer_manager", pm),
     ):
-        await report_usage(printer_id=1, archive_id=143, completion=CompletionSnapshot(layer_num=100, total_layers=100))
+        if stopped_at is None:
+            await report_usage(
+                printer_id=1, archive_id=143, completion=CompletionSnapshot(layer_num=100, total_layers=100)
+            )
+        else:
+            await _report_partial_usage(
+                charge=await spoolman_charge.admit("test"),
+                printer_id=1,
+                tracking=tracking,
+                completion=CompletionSnapshot(layer_num=stopped_at, total_layers=100),
+            )
     return {c.args[0]: round(c.args[1], 2) for c in client.use_spool.await_args_list}
 
 
@@ -263,3 +287,8 @@ class TestTheSpoolmanWriter:
 
     async def test_an_unseen_start_keeps_the_mapped_tray(self):
         assert await _spoolman([(B, 5)], _snapshot(seen=False)) == {8: 10.0}
+
+    async def test_a_stopped_print_is_the_backups_too(self):
+        """r1 H-1: the stopped writer asks §H5 as the completed one does."""
+        assert await _spoolman([(B, 5)], _snapshot(), stopped_at=50) == {7: 5.0}
+        assert await _spoolman([(B, 5)], _snapshot(seen=False), stopped_at=50) == {8: 5.0}

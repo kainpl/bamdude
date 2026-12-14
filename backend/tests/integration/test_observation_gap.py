@@ -420,6 +420,46 @@ def test_every_reader_answers_the_same_with_the_gap():
         assert journal_boundaries_for_tray(gapped, tray) == journal_boundaries_for_tray(plain, tray)
 
 
+def test_the_remaining_readers_answer_the_same_with_the_gap():
+    """r1 H-7: the readers outside the chronology — what the remain% path leaves alone, the reconcile's
+    unseen runout, the re-arm seed — read the gap row as nothing."""
+    from backend.app.services.usage_tracker import (
+        journal_touched_trays,
+        unobserved_autoswitch_runouts,
+        unobserved_autoswitch_trays,
+    )
+    from backend.tests.unit.services.test_usage_tracker_runout import _switched_raw
+
+    plain, gapped = JOURNAL, _with_gaps()
+    assert journal_touched_trays(gapped) == journal_touched_trays(plain)
+    state = SimpleNamespace(raw_data=_switched_raw())
+    assert journal.stale_runouts_to_seed(gapped, state) == journal.stale_runouts_to_seed(plain, state)
+
+    # Tray 0's reel ran out unseen: no runout journaled, the printer's mapping moved to tray 1.
+    unseen = [_ev(1, EVENT_START, 0, 0, spool=10), _ev(2, EVENT_TRAY_CHANGE, 7, 0, spool=10)]
+    unseen_gapped = [unseen[0], _ev(1.5, EVENT_OBSERVATION_GAP, 3), unseen[1], _ev(2.5, EVENT_OBSERVATION_GAP, 7)]
+
+    def trays(events):
+        return unobserved_autoswitch_trays(
+            journal_events=events, dispatched_mapping=[0], raw_data=_switched_raw(), layout=None
+        )
+
+    def reels(events):
+        found = unobserved_autoswitch_runouts(
+            printer_id=1,
+            archive_id=1,
+            trays=trays(events),
+            journal_events=events,
+            charged=[],
+            layout=None,
+            spool_assignments={},
+        )
+        return [(r.global_tray_id, r.spool_id) for r in found]
+
+    assert trays(unseen_gapped) == trays(unseen) == [(0, 1)]
+    assert reels(unseen_gapped) == reels(unseen) == [(0, 10)]
+
+
 def test_the_diagnostics_timeline_names_the_gap():
     from backend.app.services.farm_diagnostics.timeline import USAGE_EVENTS
 

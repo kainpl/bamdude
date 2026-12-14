@@ -684,6 +684,20 @@ def filament_of_reel(*, idx, material, rgba=None, extra_colors=None) -> Filament
     return _facts(idx, material, _rgb_stops(stops if len(stops) > 1 else [rgba]) if (stops or rgba) else None)
 
 
+def frozen_reels(journal_events: list | None, *, spoolman: bool) -> dict[int, int]:
+    """The one reel the journal froze for each tray (G03 §H0's third tier): inventory ids, or Spoolman's.
+
+    A tray whose rows name two reels (a reel changed in it), or none, is left out: its filament is
+    the snapshot's or unknown, never one of its reels picked."""
+    named: dict[int, set[int]] = {}
+    for event in journal_events or []:
+        tray = getattr(event, "global_tray_id", None)
+        reel = getattr(event, "spoolman_spool_id" if spoolman else "spool_id", None)
+        if isinstance(tray, int) and tray >= 0 and reel:
+            named.setdefault(tray, set()).add(int(reel))
+    return {tray: next(iter(reels)) for tray, reels in named.items() if len(reels) == 1}
+
+
 def _catalog_family(idx: str | None):
     if not idx:
         return None
@@ -779,17 +793,11 @@ def first_observation_gap(journal_events: list | None):
     return min(gaps, key=lambda e: e.id) if gaps else None
 
 
-def after_observation_gap(entry: tuple[int, int], journal_events: list | None) -> bool:
-    """Whether a chronology entry ``(tray, layer)`` may have been seen after the first gap (G03 §H7).
-
-    The memory's entries carry no journal id, so the order is conservative: an entry on a layer
-    at or past the gap's is after it, unless the journal holds that very feed before the gap.
-    """
+def _seen_after(entry: tuple[int, int], gap, journal_events: list | None) -> bool:
+    """The memory's entries carry no journal id, so the order is conservative: an entry on a layer
+    at or past the gap's is after it, unless the journal holds that very feed before the gap."""
     from backend.app.models.print_usage_event import EVENT_START, EVENT_TRAY_CHANGE
 
-    gap = first_observation_gap(journal_events)
-    if gap is None:
-        return False
     tray, layer = entry
     if layer < gap.layer_num:
         return False
@@ -802,6 +810,23 @@ def after_observation_gap(entry: tuple[int, int], journal_events: list | None) -
     )
 
 
+def after_observation_gap(entry: tuple[int, int], journal_events: list | None) -> bool:
+    """Whether a chronology entry ``(tray, layer)`` may have been seen after the first gap (G03 §H7)
+    — so not before every gap, which is what a start's proof needs (H5, the #3840 predecessor) and
+    what makes an unmapped tray's first sighting unexplained (H2)."""
+    gap = first_observation_gap(journal_events)
+    return gap is not None and _seen_after(entry, gap, journal_events)
+
+
+def observation_epoch(entry: tuple[int, int], journal_events: list | None) -> int:
+    """How many of the print's gaps an entry may have been seen after (G03 §H7): two sightings of
+    one slot in different epochs have a gap between them, and its tray must not change across it."""
+    from backend.app.models.print_usage_event import EVENT_OBSERVATION_GAP
+
+    gaps = [e for e in journal_events or [] if e.event == EVENT_OBSERVATION_GAP]
+    return sum(1 for gap in gaps if _seen_after(entry, gap, journal_events))
+
+
 def emptied_start_backup(
     raw_chronology: list[tuple[int, int]] | None,
     *,
@@ -811,6 +836,7 @@ def emptied_start_backup(
     snapshot: dict | None,
     journal_events: list | None,
     journal_answered: bool,
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> int | None:
     """The backup that fed a single-filament print from its start, the mapped reel empty (#3840, G03 §H5).
 
@@ -826,12 +852,15 @@ def emptied_start_backup(
       always seeds ``(tray_now, 0)``, and without proof that is the last print's remnant);
     * the same filament, as the start declared it (``trays_hold_same_filament``: the firmware backs
       up nothing else; the emptied tray is its slot's slicer material, its colour never compared);
-    * neither tray an external input, the backup no other slot's mapped tray, both on one feed
-      path when both are known;
+    * neither tray an external input, the backup no other slot's mapped tray (any slot of the
+      mapping, fed or not: a reel waiting in an unused slot's tray is never taken for a backup),
+      both on one feed path when both are known;
     * the journal has not already answered for the mapped tray (``journal_answered``: its runout
       rescue, ``usage_tracker.journal_boundaries_for_tray``).
 
-    Both writers call it with what they hold — the mapping stored at the start, the fed slot.
+    Both writers call it with what they hold — the mapping stored at the start, the fed slot. The
+    tray's spool is then resolved as a ``sole_feeding_tray``'s is (the assignment ladder), not
+    from the journal: the two differ only when B's reel changed between its load and the booking.
     """
     if not start_mapping or journal_answered:
         return None
@@ -856,7 +885,7 @@ def emptied_start_backup(
     path_a, path_b = path_at_start(snapshot, mapped), path_at_start(snapshot, tray)
     if path_a is not None and path_b is not None and path_a != path_b:
         return None
-    if trays_hold_same_filament(mapped, tray, snapshot=snapshot, slicer={mapped: fed_slot}) is not True:
+    if trays_hold_same_filament(mapped, tray, snapshot=snapshot, slicer={mapped: fed_slot}, reels=reels) is not True:
         return None
     return tray
 
@@ -902,6 +931,7 @@ def without_passing_external(
     live_raw,
     journal_events: list | None,
     slicer: dict[int, dict] | None = None,
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> list[tuple[int, int]]:
     """The raw chronology without an external input that only passed (G03 §H4, upstream #3860).
 
@@ -941,7 +971,7 @@ def without_passing_external(
                 and before != UNKNOWN_FEED
                 and not _journal_names_a_spool(tray, layer, journal_events)
                 and _external_reported_empty(tray, snapshot=snapshot, live_raw=live_raw)
-                and trays_hold_same_filament(before, after, snapshot=snapshot, slicer=slicer) is True
+                and trays_hold_same_filament(before, after, snapshot=snapshot, slicer=slicer, reels=reels) is True
             ):
                 continue
         kept.append((tray, layer))
@@ -956,6 +986,7 @@ def print_chronology(
     snapshot: dict | None,
     live_raw,
     journal_events: list | None,
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> list[tuple[int, int]]:
     """The raw chronology both paths of both writers read (G03 §H4): ``without_passing_external``
     asked with the fed slots' mapping and their slicer filaments."""
@@ -968,6 +999,7 @@ def print_chronology(
         live_raw=live_raw,
         journal_events=journal_events,
         slicer={tray: slicer_of_slot[slot] for slot, tray in mapped.items()},
+        reels=reels,
     )
 
 
@@ -1013,6 +1045,7 @@ def slot_chronologies(
     start_mapping: bool,
     snapshot: dict | None,
     journal_events: list | None,
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> SlotChronologies:
     """Each fed slot's own tray changes in a multi-filament print (G03 §H2; upstream ``slot_tray_changes``, #3650).
 
@@ -1021,7 +1054,7 @@ def slot_chronologies(
     first time it appears, continues the slot of the entry before it ON THE SAME FEED PATH and stays
     that slot's. Its filament is asked of ``trays_hold_same_filament`` against the slot's mapped
     tray: a known mismatch refuses the path, and unknown passes only with one fed slot on the path
-    (N16). The #3840 predecessor — a tray loaded before any mapped one on the path — takes the slot
+    (N16; a slot refused for its mapping still counts — it still loads its trays). The #3840 predecessor — a tray loaded before any mapped one on the path — takes the slot
     whose mapped tray the path never names, on a seen start, before every gap, past layer 0 or with
     the mapped tray empty at the start; its list is ``[(backup, 0)]`` (N7).
 
@@ -1029,7 +1062,8 @@ def slot_chronologies(
     unknown path, or a slot of no tray — the whole print; an unmapped tray with no single slot
     before it, a filament mismatch, leading entries that outlived the start layer, an unmapped tray
     first seen after a gap — the slots of that path; a tray two slots share — both; a slot
-    alternating between two trays, or a slot whose tray changed across a gap — that slot.
+    alternating between two trays, or a slot whose tray changed across a gap (any of the print's
+    gaps, ``observation_epoch``) — that slot.
     """
     mapped, refused, unknown_slot = _mapped_slots(fed, slot_to_tray)
     every = sorted({int(u.get("slot_id") or 0) for u in fed})
@@ -1064,7 +1098,7 @@ def slot_chronologies(
     lists: dict[int, list[tuple[int, int]]] = {slot: [(tray, 0)] for slot, tray in mapped.items()}
     current: dict[int, int] = dict(mapped)
     predecessor: dict[int, int] = {}
-    seen: dict[int, list[tuple[int, bool]]] = {slot: [] for slot in mapped}
+    seen: dict[int, list[tuple[int, int]]] = {slot: [] for slot in mapped}  # (tray, observation epoch)
     slots_of_path: dict[int | None, list[int]] = {}
     for slot, tray in mapped.items():
         slots_of_path.setdefault(path_at_start(snapshot, tray), []).append(slot)
@@ -1096,6 +1130,7 @@ def slot_chronologies(
                 snapshot=snapshot,
                 journal_events=journal_events,
                 slicer=slicer,
+                reels=reels,
             )
             if taken is not None:
                 if any(other_layer != layer for _t, other_layer in leading[:-1]):
@@ -1118,6 +1153,7 @@ def slot_chronologies(
         for tray, layer in path_entries[lead:]:
             slot = owner.get(tray)
             after_gap = after_observation_gap((tray, layer), journal_events)
+            epoch = observation_epoch((tray, layer), journal_events) if after_gap else 0
             if slot is None:
                 if after_gap:
                     refuse_path("a tray outside the mapping first fed after a gap in the watch")
@@ -1130,12 +1166,15 @@ def slot_chronologies(
                 if prev in refused or prev not in mapped:
                     owner[tray] = prev  # the backup of a refused slot: today's attribution, with it
                     continue
-                same = trays_hold_same_filament(mapped[prev], tray, snapshot=snapshot, slicer=mapped_filament(prev))
+                same = trays_hold_same_filament(
+                    mapped[prev], tray, snapshot=snapshot, slicer=mapped_filament(prev), reels=reels
+                )
                 if same is False:
                     refuse_path(f"tray {tray} holds another filament than slot {prev}'s")
                     failed = True
                     break
-                if same is None and len(on_path) > 1:
+                # N16 counts every fed slot the path feeds, a refused one too: it still loads its trays.
+                if same is None and len(slots_of_path.get(path, [])) > 1:
                     refuse_path(f"tray {tray}'s filament is unknown and its path feeds several slots")
                     failed = True
                     break
@@ -1144,7 +1183,7 @@ def slot_chronologies(
             if slot is _SHARED or slot in refused:
                 prev = slot
                 continue
-            seen[slot].append((tray, after_gap))
+            seen[slot].append((tray, epoch))
             if tray != current[slot]:
                 if any(earlier == tray for earlier, _l in lists[slot]):
                     returns[slot] = returns.get(slot, 0) + 1
@@ -1158,14 +1197,16 @@ def slot_chronologies(
         if failed:
             continue
 
+    # Every gap, not only the first: a slot's tray must be the same either side of each one.
     for slot, sightings in seen.items():
-        if slot in refused or not any(after for _t, after in sightings):
+        if slot in refused:
             continue
-        before = [tray for tray, after in sightings if not after]
-        last_before = before[-1] if before else lists[slot][0][0]
-        first_after = next(tray for tray, after in sightings if after)
-        if first_after != last_before:
-            refused[slot] = "its tray changed across a gap in the watch"
+        tray_before, epoch_before = lists[slot][0][0], 0
+        for tray, epoch in sightings:
+            if epoch != epoch_before and tray != tray_before:
+                refused[slot] = "its tray changed across a gap in the watch"
+                break
+            tray_before, epoch_before = tray, epoch
 
     accepted = {slot: chron for slot, chron in lists.items() if slot not in refused}
     return SlotChronologies(accepted, refused, mapped, {s: t for s, t in predecessor.items() if s in accepted})
@@ -1180,6 +1221,7 @@ def _predecessor_slot(
     snapshot: dict | None,
     journal_events: list | None,
     slicer: dict[int, dict],
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> int | None:
     """The slot a tray loaded before any mapped one on its path fed from the start (#3840), or None."""
     if is_external_id(tray) or tray == UNKNOWN_FEED or not candidates:
@@ -1192,7 +1234,8 @@ def _predecessor_slot(
     if not eligible:
         return None
     answers = {
-        s: trays_hold_same_filament(mapped[s], tray, snapshot=snapshot, slicer={mapped[s]: slicer[s]}) for s in eligible
+        s: trays_hold_same_filament(mapped[s], tray, snapshot=snapshot, slicer={mapped[s]: slicer[s]}, reels=reels)
+        for s in eligible
     }
     if len(eligible) == 1:
         return None if answers[eligible[0]] is False else eligible[0]
@@ -1210,7 +1253,12 @@ class JournalSearch:
     peaks: dict[int, object] = field(default_factory=dict)
 
     def is_candidate(self, tray, runout_tray: int) -> bool:
-        """A tray of the runout tray's feed path the mapping gives no other fed slot (H3)."""
+        """A tray of the runout tray's feed path the mapping gives no other fed slot (H3).
+
+        A tray whose path the snapshot does not know passes, as every tray does with no snapshot:
+        the journal named it right after the runout, and refusing it would refuse the runout's only
+        witness. A slot it reaches is judged by H2b against its chronology all the same, and an
+        entry of unknown path in the chronology refuses the whole print (H2)."""
         if not isinstance(tray, int) or tray in (runout_tray, UNKNOWN_FEED):
             return False
         others = {t for t in self.mapped.values() if t != runout_tray}
@@ -1228,7 +1276,8 @@ class SlotPlan:
 
     ``changes``: an accepted slot whose own normalized list moved — split by ``feed_intervals``.
     ``sole``: an accepted slot whose list is one unmapped tray (the #3840 predecessor) — the slot
-    is that tray's, as a ``sole_feeding_tray``. Every other fed slot keeps today's attribution:
+    is that tray's, as a ``sole_feeding_tray`` (its spool resolved as that tray's is, not from the
+    journal). Every other fed slot keeps today's attribution:
     the journal (``journal_boundaries_for_tray`` with ``search``), else its mapping. ``owners`` is
     the frozen H2a table; no remain% fallback charges a tray in it. ``purge_slot`` names the one
     slot each autoswitch runout's purge goes to.
@@ -1317,10 +1366,10 @@ def _fed_trays(fed: list[dict], slot_to_tray: list | None) -> list:
     return [trays[s - 1] if 0 < s <= len(trays) else None for s in slots]
 
 
-def _all_pairs_same(trays: list[int], snapshot, slicer: dict[int, dict]) -> bool:
+def _all_pairs_same(trays: list[int], snapshot, slicer: dict[int, dict], reels=None) -> bool:
     for i, a in enumerate(trays):
         for b in trays[i + 1 :]:
-            if a != b and trays_hold_same_filament(a, b, snapshot=snapshot, slicer=slicer) is not True:
+            if a != b and trays_hold_same_filament(a, b, snapshot=snapshot, slicer=slicer, reels=reels) is not True:
                 return False
     return True
 
@@ -1334,6 +1383,7 @@ def slot_plan(
     snapshot: dict | None,
     journal_events: list | None,
     live_raw=None,
+    reels: dict[int, FilamentFacts | None] | None = None,
 ) -> SlotPlan:
     """A multi-filament print's attribution plan (G03 §H2–H4): one per print, built before any charge.
 
@@ -1346,7 +1396,13 @@ def slot_plan(
     mapped_all, _r, _u = _mapped_slots(fed, slot_to_tray)
     slicer = {tray: slicer_of_slot[slot] for slot, tray in mapped_all.items()}
     raw = print_chronology(
-        raw_chronology, fed=fed, slot_to_tray=slot_to_tray, snapshot=snapshot, live_raw=live_raw, journal_events=events
+        raw_chronology,
+        fed=fed,
+        slot_to_tray=slot_to_tray,
+        snapshot=snapshot,
+        live_raw=live_raw,
+        journal_events=events,
+        reels=reels,
     )
     found = slot_chronologies(
         raw,
@@ -1355,6 +1411,7 @@ def slot_plan(
         start_mapping=start_mapping,
         snapshot=snapshot,
         journal_events=events,
+        reels=reels,
     )
     refused = dict(found.refused)
     lists = {slot: list(chron) for slot, chron in found.lists.items()}
@@ -1385,12 +1442,16 @@ def slot_plan(
         claimants = {slot for _r, slot, _p in tray_claims}
         owners = set(table.get(tray, set()))
         parties = claimants | owners
-        if len(parties) == 1:
+        # Slots mapped to one tray (two filaments on one spool, #3230) are one party: they share that
+        # tray's runouts and its backup, as the purge's lowest-slot rule already treats them.
+        party_trays = {mapped_all.get(slot) for slot in parties}
+        if len(parties) == 1 or (len(party_trays) == 1 and None not in party_trays):
             table.setdefault(tray, set()).update(claimants)
             continue
         mapped_trays = [mapped_all[s] for s in sorted(parties) if s in mapped_all]
-        if _all_pairs_same(mapped_trays, snapshot, slicer) and all(
-            trays_hold_same_filament(tray, mapped_all[c], snapshot=snapshot, slicer=slicer) is True for c in claimants
+        if _all_pairs_same(mapped_trays, snapshot, slicer, reels) and all(
+            trays_hold_same_filament(tray, mapped_all[c], snapshot=snapshot, slicer=slicer, reels=reels) is True
+            for c in claimants
         ):
             table.setdefault(tray, set()).update(claimants)
             shared_agreed[tray] = parties

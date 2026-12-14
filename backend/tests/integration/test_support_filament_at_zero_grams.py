@@ -308,6 +308,19 @@ class TestTheInternalWriter:
         assert charged == {spools[MAIN]: 10.0}
         assert (SUPPORT // 4, SUPPORT % 4) not in handled  # never settled on the tray_now override
 
+    async def test_a_tray_only_the_position_names_is_never_settled(self, db_session, printer_factory):
+        """r1 M25: the mapping names slot 1's tray only; slot 2's by position is a guess — left open."""
+        printer_id, archive_id, spools = await _setup(db_session, printer_factory)
+        client = _client([(MAIN, 0)])
+        client.state.raw_data["ams"] = client.state.raw_data["ams"]["ams"]  # the client's own list form
+
+        charged, handled = await _internal(
+            db_session, printer_id, archive_id, client, SUPPORT_USAGE, ams_mapping=[MAIN]
+        )
+
+        assert charged == {spools[MAIN]: 10.0}
+        assert (SUPPORT // 4, SUPPORT % 4) not in handled
+
 
 class TestTheSpoolmanWriter:
     async def test_the_weighed_slot_is_not_split_and_the_support_tray_is_settled(self):

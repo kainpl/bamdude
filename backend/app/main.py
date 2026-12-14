@@ -163,6 +163,7 @@ from backend.app.services.spoolman import (
     init_spoolman_client,
 )
 from backend.app.services.spoolman_tracking import (
+    ClosingMemory as _SpoolmanClosingMemory,
     cleanup_tracking as _cleanup_spoolman_tracking,
     report_usage as _report_spoolman_usage,
     store_print_data as _store_spoolman_print_data,
@@ -11606,6 +11607,9 @@ async def _on_print_complete_impl(
     from backend.app.utils.tray_split import CompletionSnapshot
 
     completion = CompletionSnapshot.from_event(data)
+    # The client's tray chronology and live state of this print, taken now: the Spoolman report reads
+    # them after the queue has freed the printer and after its own network waits (G03 §H6).
+    spoolman_closing = _SpoolmanClosingMemory.of(printer_manager.get_status(printer_id))
 
     # A stopped print's weight is its own, from its file and where it stopped -- whether or not any
     # spool is charged for it (owner 2026-12-12). Before the booking, so the inventory writers price
@@ -11666,7 +11670,7 @@ async def _on_print_complete_impl(
     try:
         if data.get("status") == "completed":
             try:
-                await _report_spoolman_usage(printer_id, archive_id, completion=completion)
+                await _report_spoolman_usage(printer_id, archive_id, completion=completion, closing=spoolman_closing)
                 log_timing("Spoolman usage report")
             except Exception as e:
                 logger.warning("Spoolman usage reporting failed: %s", e)
@@ -11682,6 +11686,7 @@ async def _on_print_complete_impl(
                         last_progress=data.get("last_progress"),
                         completion=completion,
                         status=data.get("status") or "failed",
+                        closing=spoolman_closing,
                     )
             except Exception as e:
                 logger.debug("[SPOOLMAN] Cleanup failed: %s", e)

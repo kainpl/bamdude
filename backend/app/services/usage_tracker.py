@@ -2438,7 +2438,14 @@ _START_MAPPING_SOURCES = frozenset({"print_cmd", "queue", "print_cmd+queue_exter
 
 
 def emptied_start_backup_of(
-    raw_tray_log: list, fed_slot: dict, slot_to_tray, *, start_mapping: bool, start_snapshot, journal_events
+    raw_tray_log: list,
+    fed_slot: dict,
+    slot_to_tray,
+    *,
+    start_mapping: bool,
+    start_snapshot,
+    journal_events,
+    reels=None,
 ) -> int | None:
     """``usage_attribution.emptied_start_backup`` (G03 §H5) as both writers ask it."""
     from backend.app.utils.usage_attribution import emptied_start_backup
@@ -2457,7 +2464,30 @@ def emptied_start_backup_of(
         snapshot=start_snapshot,
         journal_events=journal_events,
         journal_answered=answered,
+        reels=reels,
     )
+
+
+async def journal_reels(db: AsyncSession, journal_events: list | None) -> dict:
+    """The inventory reels the journal froze for each tray, as filaments (G03 §H0's third tier)."""
+    from backend.app.utils.usage_attribution import filament_of_reel, frozen_reels
+
+    ids = frozen_reels(journal_events, spoolman=False)
+    if not ids:
+        return {}
+    rows = {
+        spool.id: spool for spool in (await db.execute(select(Spool).where(Spool.id.in_(set(ids.values()))))).scalars()
+    }
+    return {
+        tray: filament_of_reel(
+            idx=rows[spool_id].slicer_filament,
+            material=rows[spool_id].material,
+            rgba=rows[spool_id].rgba,
+            extra_colors=rows[spool_id].extra_colors,
+        )
+        for tray, spool_id in ids.items()
+        if spool_id in rows
+    }
 
 
 def _closing_print_memory(printer_id: int, archive_id: int, state, *, owner_only: bool):
@@ -2684,6 +2714,8 @@ async def _track_from_3mf(
         if single_filament or (not slot_to_tray and len(nonzero_slots) == 1)
         else None
     )
+    # The reels the journal froze, for "the same filament" where the start snapshot is silent (G03 §H0).
+    reels = await journal_reels(db, journal_events) if fed else {}
     if single_filament:
         # Normalized: an entry followed by another on the same layer fed nothing
         # the layer number can see (a BMCU reports tray_now=254 for a moment on
@@ -2708,6 +2740,7 @@ async def _track_from_3mf(
             snapshot=start_snapshot,
             live_raw=live_raw,
             journal_events=journal_events,
+            reels=reels,
         )
         tray_changes = normalize_tray_changes(raw_tray_log)
         sole_tray = sole_feeding_tray(raw_tray_log)
@@ -2719,6 +2752,7 @@ async def _track_from_3mf(
                 start_mapping=mapping_source in _START_MAPPING_SOURCES,
                 start_snapshot=start_snapshot,
                 journal_events=journal_events,
+                reels=reels,
             )
             if backup is not None:
                 # #3840 (G03 §H5): the mapped reel was empty and its backup fed from the start.
@@ -2742,6 +2776,7 @@ async def _track_from_3mf(
             snapshot=start_snapshot,
             journal_events=journal_events or [],
             live_raw=live_raw,
+            reels=reels,
         )
         _log_slot_plan("[UsageTracker]", archive_id, plan)
 
@@ -2859,6 +2894,9 @@ async def _track_from_3mf(
         # A multi-filament print splits a slot by its own chronology (G03 §H2), never the print's.
         slot_changes = plan.changes.get(slot_id, []) if plan is not None else tray_changes
         if used_g > 0 and chronology_splits(slot_changes):
+            if slot_id in charged_slots:
+                continue  # the same file slot listed again (the plate unknown): split once
+            charged_slots.add(slot_id)
             # Compute total weight for this slot (same logic as normal path)
             if layer_grams and slot_id in layer_grams:
                 total_weight = layer_grams[slot_id]
