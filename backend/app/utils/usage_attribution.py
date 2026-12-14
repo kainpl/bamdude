@@ -27,6 +27,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from backend.app.utils.direct_rack import hotend_of_tray
+from backend.app.utils.tray_ids import EXTERNAL_DEPUTY_ID, EXTERNAL_MAIN_ID, as_int
+
 #: A tray chronology entry for a stretch nobody observed (post-rebuild F-R4): tray reports
 #: lost while a joined print's journal waited for its seed, or a seed that never came. From
 #: its layer to the next entry the feed is unknown — an explicitly unattributed interval,
@@ -467,3 +470,150 @@ def add_autoswitch_purge(
             charged.append(FeedInterval(runout.layer_num, runout.global_tray_id, None, None, True))
         out.append(purge_grams)
     return charged, out
+
+
+# ── Where a tray feeds, and what stood in the trays when the print started (G03 §H0, §H8) ──
+
+#: The shape of ``start_tray_snapshot``, stored with it.
+START_SNAPSHOT_VERSION = 1
+
+
+def feed_path(
+    tray: int | None,
+    *,
+    layout,
+    rack=None,
+    extruder_map: dict | None = None,
+    dual_nozzle: bool = False,
+    fts_installed: bool = False,
+) -> int | None:
+    """Where tray ``tray`` feeds: the one answer to "the same feed path" (G03 §H0).
+
+    A backup, the tray before a tray and a runout's predecessor are looked for only among the trays of
+    one path, because the printer switches between those alone:
+
+    - a direct rack (H3C, P3C): the dock of the tray's hotend -- rack slot k is dock k, external input v
+      dock ``255 - v``, a tray of a sub-AMS the hotend whose ``bind_ams`` names its unit
+      (``direct_rack.hotend_of_tray``). Not the extruder: on a direct rack every tray is extruder 0;
+    - a multi-nozzle printer (H2D, X2D...): the tray's extruder -- an AMS by the printer's extruder map,
+      the external holders by their id (254 Ext-L feeds 1, 255 Ext-R 0). An AMS behind a Filament Track
+      Switch has none: the switch leads a tray to either nozzle;
+    - any other printer: one path, 0, the external holder's too. The extruder map is filled from every
+      unit's ``info`` whatever the nozzle count, so it is read on a multi-nozzle printer only.
+
+    None is unknown: no tray (``UNKNOWN_FEED``), a sub-AMS no hotend names, an AMS the map does not name
+    or one behind the switch.
+    """
+    if tray is None or isinstance(tray, bool) or tray < 0:
+        return None
+    if layout.direct_rack:
+        rack_slot = layout.rack_slot(tray)
+        if rack_slot is not None:
+            return rack_slot[1]
+        if layout.is_external(tray):
+            return EXTERNAL_MAIN_ID - tray
+        hotend = hotend_of_tray(rack, layout, tray) if rack is not None else None
+        return hotend.addr if hotend is not None else None
+    if not dual_nozzle:
+        return 0
+    if layout.is_external(tray):
+        return 1 if tray == EXTERNAL_DEPUTY_ID else 0
+    if fts_installed or not extruder_map:
+        return None
+    return as_int(extruder_map.get(str(layout.slot_key(tray)[0])))
+
+
+def _units_of(raw_data) -> list:
+    units = raw_data.get("ams") if isinstance(raw_data, dict) else None
+    if isinstance(units, dict):  # some pushes nest it as {"ams": {"ams": [...]}}
+        units = units.get("ams")
+    return units if isinstance(units, list) else []
+
+
+def _snapshot_entry(tray: dict, present: bool | None, path: int | None) -> dict:
+    entry = {
+        "present": present,
+        "type": str(tray.get("tray_type") or ""),
+        "color": str(tray.get("tray_color") or ""),
+        "idx": str(tray.get("tray_info_idx") or ""),
+        "path": path,
+    }
+    cols = tray.get("cols")
+    if isinstance(cols, list) and len(cols) > 1:
+        entry["cols"] = [str(c) for c in cols]
+    return entry
+
+
+def start_tray_snapshot(
+    raw_data,
+    *,
+    start_seen: bool,
+    presence: dict[int, bool],
+    layout,
+    rack=None,
+    extruder_map: dict | None = None,
+    dual_nozzle: bool = False,
+    fts_installed: bool = False,
+) -> dict:
+    """What stood in each tray when the print started (G03 §H8): the one home of "what was there at the start".
+
+    For every tray the printer reports -- each AMS slot and each external input -- its presence, declared
+    type, colour and preset (``tray_info_idx``) and its feed path (``feed_path``). ``presence`` is
+    ``print_usage_journal.slot_presence_by_tray``: AMS slots only, and a slot it does not answer for is
+    unknown (``None``), never empty. ``start_seen`` marks a session the start boundary made on a start it
+    saw before any layer was printed (H0); only such a snapshot proves a layer-0 state.
+    """
+    paths = {
+        "layout": layout,
+        "rack": rack,
+        "extruder_map": extruder_map,
+        "dual_nozzle": dual_nozzle,
+        "fts_installed": fts_installed,
+    }
+    trays: dict[str, dict] = {}
+    for unit in _units_of(raw_data):
+        if not isinstance(unit, dict):
+            continue
+        ams_id = as_int(unit.get("id"))
+        if ams_id is None:
+            continue
+        for tray in unit.get("tray") or []:
+            slot = as_int(tray.get("id")) if isinstance(tray, dict) else None
+            if slot is None:
+                continue
+            gid = layout.global_tray_id(ams_id, slot)
+            trays[str(gid)] = _snapshot_entry(tray, presence.get(gid), feed_path(gid, **paths))
+    externals = raw_data.get("vt_tray") if isinstance(raw_data, dict) else None
+    for tray in externals if isinstance(externals, list) else [externals]:
+        gid = as_int(tray.get("id")) if isinstance(tray, dict) else None
+        if gid is None or not layout.is_external(gid):
+            continue
+        # The external holder's own presence flag is never read (``slot_presence_by_tray``): unknown.
+        trays[str(gid)] = _snapshot_entry(tray, None, feed_path(gid, **paths))
+    return {"version": START_SNAPSHOT_VERSION, "start_seen": bool(start_seen), "trays": trays}
+
+
+def snapshot_tray(snapshot: dict | None, tray: int | None) -> dict | None:
+    """The start snapshot's entry for ``tray``; None when there is no snapshot or it does not know the tray."""
+    if not isinstance(snapshot, dict) or tray is None:
+        return None
+    entry = (snapshot.get("trays") or {}).get(str(tray))
+    return entry if isinstance(entry, dict) else None
+
+
+def start_seen_of(snapshot: dict | None) -> bool:
+    """Whether the snapshot was taken on a start seen before any layer (H0); no snapshot never is."""
+    return isinstance(snapshot, dict) and snapshot.get("start_seen") is True
+
+
+def path_at_start(snapshot: dict | None, tray: int | None) -> int | None:
+    """Tray ``tray``'s feed path as the snapshot recorded it; unknown without a snapshot (H2 then refuses)."""
+    entry = snapshot_tray(snapshot, tray)
+    path = entry.get("path") if entry is not None else None
+    return path if isinstance(path, int) and not isinstance(path, bool) else None
+
+
+def empty_at_start(snapshot: dict | None, tray: int | None) -> bool:
+    """True only when the slot's own presence bit said "no reel" at the start; anything else is unknown."""
+    entry = snapshot_tray(snapshot, tray)
+    return entry is not None and entry.get("present") is False

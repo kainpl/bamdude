@@ -10,6 +10,7 @@ AMS remain% delta is the fallback for trays not covered by 3MF data.
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -288,6 +289,9 @@ class PrintSession:
     # a restore -- in Spoolman mode too, where no in-memory session exists (Codex USO-3). Without an
     # ``archive_identity`` it is a start no archive has claimed: nothing proves its execution.
     owner_tracked: bool = False
+    # What stood in each tray at the start (G03 §H8, ``usage_attribution.start_tray_snapshot``); None for a
+    # session persisted before m308.
+    tray_snapshot_start: dict | None = None
 
 
 def session_belongs_to(session: PrintSession, *, archive_identity: str | None, archive_print_name: str | None) -> bool:
@@ -438,6 +442,7 @@ async def persist_session(
     row.tray_change_log = [list(entry) for entry in (tray_change_log or [])] or None
     row.archive_identity = session.archive_identity
     row.owner_tracked = session.owner_tracked
+    row.tray_snapshot_start = session.tray_snapshot_start
 
     await db.commit()
 
@@ -659,6 +664,7 @@ async def restore_session(
         ams_mapping=ams_ht_from_flat_mapping(list(row.ams_mapping)) if row.ams_mapping else None,
         archive_identity=row.archive_identity,
         owner_tracked=bool(row.owner_tracked),
+        tray_snapshot_start=row.tray_snapshot_start if isinstance(row.tray_snapshot_start, dict) else None,
     )
     if register_active:
         _active_sessions[printer_id] = session
@@ -698,6 +704,50 @@ async def restore_session(
         log,
     )
     return log
+
+
+async def start_snapshot_of(db: AsyncSession, printer_id: int, archive_identity: str | None) -> dict | None:
+    """The start snapshot of the execution ``archive_identity`` names, from its persisted row (G03 §H8).
+
+    The Spoolman writer keeps no in-memory session, so it reads the row -- but only one stamped with this
+    execution: a row a newer start wrote meanwhile is another print's. None without an identity, a row of
+    another execution, or a row written before m308.
+    """
+    if not archive_identity:
+        return None
+    from backend.app.models.active_print_session import ActivePrintSession as S
+
+    value = (
+        await db.execute(
+            select(S.tray_snapshot_start).where(S.printer_id == printer_id, S.archive_identity == archive_identity)
+        )
+    ).scalar_one_or_none()
+    return value if isinstance(value, dict) else None
+
+
+def _capture_start_snapshot(printer_id: int, state, printer_manager, start_seen: bool) -> dict | None:
+    """``usage_attribution.start_tray_snapshot`` of the printer as it stands at the start boundary."""
+    from backend.app.services.print_usage_journal import slot_presence_by_tray
+    from backend.app.services.printer_manager import rack_state_of, tray_layout_of
+    from backend.app.utils.usage_attribution import start_tray_snapshot
+
+    try:
+        client = printer_manager.get_client(printer_id) if hasattr(printer_manager, "get_client") else None
+        extruder_map = getattr(state, "ams_extruder_map", None)
+        fila_switch = getattr(state, "fila_switch", None)
+        return start_tray_snapshot(
+            state.raw_data,
+            start_seen=start_seen,
+            presence=slot_presence_by_tray(state.raw_data),
+            layout=tray_layout_of(printer_id, printer_manager),
+            rack=rack_state_of(printer_id, printer_manager),
+            extruder_map=extruder_map if isinstance(extruder_map, dict) else None,
+            dual_nozzle=getattr(client, "dual_nozzle", False) is True,
+            fts_installed=getattr(fila_switch, "installed", False) is True,
+        )
+    except Exception:
+        logger.exception("[UsageTracker] Start tray snapshot failed for printer %d", printer_id)
+        return None
 
 
 async def clear_persisted_session(db: AsyncSession, printer_id: int) -> None:
@@ -742,16 +792,39 @@ def discard_active_session_of(printer_id: int, archive_identity: str | None) -> 
     return True
 
 
-async def discard_session(db: AsyncSession, printer_id: int) -> None:
-    """Forget a printer's print-start context, in memory and on disk.
+async def forget_finished_session(
+    db: AsyncSession,
+    printer_id: int,
+    archive_identity: str | None,
+    *,
+    still_current: Callable[[], bool],
+) -> None:
+    """Forget a finished print's start context, in memory and on disk, once both writers have read it.
 
-    The completion path calls this for every print, including the ones whose
-    usage Spoolman owns: the context is captured for both backends, but only
-    the internal tracker's ``on_print_complete`` consumes (and pops) it.
+    The live end calls this for every print, after the Spoolman report too: the context is captured for
+    both backends, only the internal tracker's ``on_print_complete`` pops it, and the Spoolman writer reads
+    the start tray snapshot from the row (G03 §H8).
+
+    By the print's identity, never by printer: the Spoolman report does network I/O after the queue has
+    freed the printer, and a newer start may have written its own row and session by then. A print with no
+    identity (no bound run, no proven archive) is forgotten by printer only while ``still_current`` -- the
+    completion's effect token -- says no newer start was seen. The row is read first; then, with no await
+    in between, the fence is asked and the memory cleared; then only the row that was read goes. A start that
+    wrote its row before the read has moved the fence on; one that writes after it has another
+    ``started_at``. The tray-change lock goes only with this print's session.
     """
+    if archive_identity:
+        if discard_active_session_of(printer_id, archive_identity):
+            _tray_change_locks.pop(printer_id, None)
+        await clear_persisted_session_of(db, printer_id, archive_identity)
+        return
+    snapshot = await read_persisted_snapshot(db, printer_id)
+    if not still_current():
+        return
     _active_sessions.pop(printer_id, None)
     _tray_change_locks.pop(printer_id, None)
-    await clear_persisted_session(db, printer_id)
+    if snapshot is not None:
+        await clear_persisted_snapshot(db, printer_id, snapshot)
 
 
 def _to_epoch_seconds(value: datetime | None) -> float | None:
@@ -1659,6 +1732,7 @@ async def on_print_start(
     db: AsyncSession | None = None,
     spoolman_owns_usage: bool = False,
     archive_identity: str | None = None,
+    start_seen: bool = False,
 ) -> datetime | None:
     """Capture AMS tray remain% and spool assignments at print start.
 
@@ -1678,6 +1752,10 @@ async def on_print_start(
     running, so skip the remain%-based weight sync because the internal tracker
     will deduct precisely" flag; registering a session the internal tracker will
     never complete would suppress a sync those users still need.
+
+    ``start_seen`` is the start boundary's own answer (``PrintObservation.start_seen``, G03 §H0), stored on
+    the start tray snapshot (§H8); an adoption passes False. The live layer is never read for it: several
+    awaits lie between the frame and this handler.
     """
     # A new print is a new question: no completion mark of an earlier print outlives this start.
     _completing.pop(printer_id, None)
@@ -1712,6 +1790,8 @@ async def on_print_start(
 
     # Capture tray_now at print start (reliable, unlike at completion where it's 255)
     tray_now_at_start = state.tray_now if state else -1
+    # What stood in each tray, at the same moment and before any await (G03 §H8).
+    tray_snapshot_start = _capture_start_snapshot(printer_id, state, printer_manager, start_seen)
 
     # --- Diagnostic logging: dump mapping-related MQTT fields at print start ---
     # This helps us understand what each printer model reports for slot-to-tray mapping.
@@ -1767,6 +1847,7 @@ async def on_print_start(
         ams_mapping=data.get("ams_mapping"),
         archive_identity=archive_identity,
         owner_tracked=True,
+        tray_snapshot_start=tray_snapshot_start,
     )
     if spoolman_owns_usage:
         _active_sessions.pop(printer_id, None)

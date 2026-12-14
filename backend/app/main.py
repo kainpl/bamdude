@@ -6059,6 +6059,8 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 printer_manager,
                 db=db,
                 spoolman_owns_usage=bool(_spoolman_on) and _spoolman_on.lower() == "true",
+                # The boundary's own answer, decided on its frame (G03 §H0): never the live layer now.
+                start_seen=getattr(data.get("_print_observation"), "start_seen", False) is True,
             )
     except Exception as e:
         logger.warning("Usage tracker on_print_start failed: %s", e)
@@ -11624,41 +11626,48 @@ async def _on_print_complete_impl(
     except Exception as e:
         logger.warning("Usage tracker on_print_complete failed: %s", e)
 
-    # Drop the print-start context unconditionally — the Spoolman branch above
-    # skips the internal tracker entirely, so nothing else would clear what print
-    # start captured, and a row surviving its print would be restored onto the
-    # next one after a restart.
-    try:
-        from backend.app.services.usage_tracker import discard_session
-
-        async with async_session() as db:
-            await discard_session(db, printer_id)
-    except Exception as e:
-        logger.warning("Failed to clear persisted print session for printer %s: %s", printer_id, e)
-
     # Report filament usage to Spoolman if print completed successfully. Both writers divide by
     # the event's own figures (``completion`` above), never the printer's state now.
-    if data.get("status") == "completed":
+    try:
+        if data.get("status") == "completed":
+            try:
+                await _report_spoolman_usage(printer_id, archive_id, completion=completion)
+                log_timing("Spoolman usage report")
+            except Exception as e:
+                logger.warning("Spoolman usage reporting failed: %s", e)
+        else:
+            # Report partial usage if tracking data exists (only stored when weight sync is disabled)
+            try:
+                async with async_session() as db:
+                    await _cleanup_spoolman_tracking(
+                        printer_id,
+                        archive_id,
+                        db,
+                        last_layer_num=data.get("last_layer_num"),
+                        last_progress=data.get("last_progress"),
+                        completion=completion,
+                        status=data.get("status") or "failed",
+                    )
+            except Exception as e:
+                logger.debug("[SPOOLMAN] Cleanup failed: %s", e)
+    finally:
+        # The print-start context goes once BOTH writers have read it: the Spoolman writer reads the start
+        # tray snapshot from its row (G03 §H8), and nothing else would clear what the start captured -- a
+        # row surviving its print would be restored onto the next one after a restart. By this print's
+        # identity: the Spoolman report above does network I/O after the queue freed the printer, and a
+        # newer start may have written its own row by now.
         try:
-            await _report_spoolman_usage(printer_id, archive_id, completion=completion)
-            log_timing("Spoolman usage report")
-        except Exception as e:
-            logger.warning("Spoolman usage reporting failed: %s", e)
-    else:
-        # Report partial usage if tracking data exists (only stored when weight sync is disabled)
-        try:
+            from backend.app.services.usage_tracker import forget_finished_session
+
             async with async_session() as db:
-                await _cleanup_spoolman_tracking(
-                    printer_id,
-                    archive_id,
+                await forget_finished_session(
                     db,
-                    last_layer_num=data.get("last_layer_num"),
-                    last_progress=data.get("last_progress"),
-                    completion=completion,
-                    status=data.get("status") or "failed",
+                    printer_id,
+                    terminal_archive_identity,
+                    still_current=lambda: print_effect_is_current(printer_manager, effect_token),
                 )
         except Exception as e:
-            logger.debug("[SPOOLMAN] Cleanup failed: %s", e)
+            logger.warning("Failed to clear persisted print session for printer %s: %s", printer_id, e)
 
     if silent_run:
         # A calibration print's filament is charged now: its 3MF goes once its session is over too

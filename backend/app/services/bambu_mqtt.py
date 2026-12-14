@@ -2942,6 +2942,11 @@ class BambuMQTTClient:
         # would become THIS print's layer, and the 0 after it this print's last valid layer —
         # a print failing before its first layer was then charged as nearly whole. 0 = unarmed.
         self._stale_layer_num: int = 0
+        # The printer state of the last status frame on THIS connection (G03 §H0). Not carried to a
+        # replacement client and cleared by ``_on_connect``: unlike ``_previous_gcode_state`` it says
+        # what this connection itself saw, so a start boundary without a layer counts as seen only when
+        # the connection watched the PREPARE / SLICING before it.
+        self._connection_status_state: str | None = None
         self._startup_reconcile_done: bool = False  # one-shot guard for reconcile_printer_prints
         self._is_dual_nozzle: bool = False  # Set when device.extruder.info has >= 2 entries
         # Last suppressed runout-tail (tray, origin) — repeats of the same
@@ -3301,6 +3306,11 @@ class BambuMQTTClient:
         return TrayLayout.from_state(self.state, self.model)
 
     @property
+    def dual_nozzle(self) -> bool:
+        """Two nozzles: the printer listed two extruders (``device.extruder.info``) or its model has them."""
+        return self._is_dual_nozzle or is_dual_nozzle_model(self.model)
+
+    @property
     def direct_rack(self) -> bool:
         """Whether this printer has a direct-connected nozzle rack (H3C, P3C): one toolhead, never "two nozzles"."""
         rack_type = getattr(self.state, "direct_rack_type", None)
@@ -3568,6 +3578,7 @@ class BambuMQTTClient:
             self.state.feed_telemetry = FeedTelemetry()
             self.state.fila_switch = FilaSwitchState()
             self.state.fts_pending_confirmation = previous_fts
+            self._connection_status_state = None
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
             self.builtin_camera_skip_logged = False
             self.state.connected = True
@@ -7213,6 +7224,23 @@ class BambuMQTTClient:
         ):
             self._last_known_run_id = current_run_id
             self._retired_run_id = None
+        # Whether this boundary saw its print start before any layer (G03 §H0), on this frame's OWN layer:
+        # the boundary sets ``state.layer_num`` to 0 before it applies the frame's, and only when the frame
+        # has one, so a sparse frame would read as layer 0. The previous print's last layer is no layer of
+        # this one -- the same expression the boundary below keeps as ``_stale_layer_num``. A frame with no
+        # layer counts only right after a PREPARE / SLICING this connection watched: a reconnect's first
+        # frame can be a sparse RUNNING long after the start.
+        start_seen = False
+        if observed_start:
+            if "layer_num" in data:
+                try:
+                    frame_layer = int(data["layer_num"])
+                except (TypeError, ValueError):
+                    frame_layer = None
+                stale = self.state.layer_num if self.state.layer_num > 1 else 0
+                start_seen = frame_layer is not None and (frame_layer <= 1 or bool(stale and frame_layer == stale))
+            else:
+                start_seen = self._connection_status_state in ("PREPARE", "SLICING")
         observation = PrintObservation(
             verdict,
             previous_run_id,
@@ -7221,6 +7249,7 @@ class BambuMQTTClient:
             self._run_boundary_generation,
             self._print_lineage,
             self._layer_identity_revision,
+            start_seen=start_seen,
         )
         self._layer_frame_observation = observation
         if observed_start:
@@ -9051,6 +9080,8 @@ class BambuMQTTClient:
         if self.state.state in ("IDLE", "FINISH", "FAILED"):
             self._run_id_unresolved = False
         self._previous_gcode_state = self.state.state
+        if is_printer_status_frame(data):
+            self._connection_status_state = self.state.state
         if current_file:
             self._previous_gcode_file = current_file
 
