@@ -1502,9 +1502,14 @@ def slot_plan(
         elif len(normalized) == 1 and normalized[0][0] != found.mapped[slot]:
             sole[slot] = normalized[0][0]
 
-    # One purge per autoswitch runout, to the lowest slot the table or the mapping gives its tray.
+    # One purge per autoswitch runout, to the lowest slot the table or the mapping gives its tray that
+    # weighs something: a slot at 0.00 g (a support filament, C26) is charged nothing, and a purge given
+    # to it would be charged to no one.
     purge_slot: dict[int, int] = {}
     from backend.app.models.print_usage_event import EVENT_RUNOUT, KIND_AUTOSWITCH
+
+    def weighs_nothing(slot: int) -> bool:
+        return float((slicer_of_slot.get(slot) or {}).get("used_g") or 0) <= 0
 
     for e in events:
         if e.event == EVENT_RUNOUT and e.kind == KIND_AUTOSWITCH and e.global_tray_id is not None:
@@ -1512,7 +1517,7 @@ def slot_plan(
                 s for s, t in mapped_all.items() if t == e.global_tray_id
             }
             if holders:
-                purge_slot[e.id] = min(holders)
+                purge_slot[e.id] = min(holders, key=lambda s: (weighs_nothing(s), s))
 
     return SlotPlan(
         changes=changes,

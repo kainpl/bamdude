@@ -48,14 +48,30 @@ class ClosingMemory:
     chronology: list | None
     live_raw: dict | None
 
+    # How many times the copy is tried while paho's thread writes to the live state.
+    COPY_ATTEMPTS = 3
+
     @classmethod
-    def of(cls, state) -> "ClosingMemory":
+    def of(cls, state) -> "ClosingMemory | None":
+        """The memory of ``state`` now; None when it could not be copied — the report then reads the client,
+        as it did before. Never raises.
+
+        Paho's thread writes ``raw_data`` while the loop copies it. The shallow copy and the list are taken
+        in C, so no key is added in the middle of them; the deep copy then walks our own dict, and a nested
+        value changed in place during that walk is a RuntimeError, tried again."""
         if state is None:
             return cls(None, None)
-        raw = getattr(state, "raw_data", None)
-        return cls(
-            list(getattr(state, "tray_change_log", []) or []), copy.deepcopy(raw) if isinstance(raw, dict) else None
-        )
+        for _attempt in range(cls.COPY_ATTEMPTS):
+            try:
+                raw = getattr(state, "raw_data", None)
+                live_raw = copy.deepcopy(dict(raw)) if isinstance(raw, dict) else None
+                return cls(list(getattr(state, "tray_change_log", []) or []), live_raw)
+            except RuntimeError:
+                continue
+            except Exception:  # noqa: BLE001 - the completion goes on; the report reads the client
+                break
+        logger.warning("[SPOOLMAN] The printer's state could not be copied at completion; the report reads it later")
+        return None
 
 
 # Zero UUID used by Bambu printers for empty/unset tray_uuid
@@ -2196,8 +2212,10 @@ async def _attribution(
     if not fed:
         return [], None, None
     memory, live_raw = _closing_memory(printer_id, closing)
-    snapshot = await _start_snapshot(db, printer_id, archive_id)
+    # Spoolman first, then the snapshot: a session that has read nothing yet holds no transaction while
+    # Spoolman answers (the stopped report's own session).
     reels = await _spoolman_reels(identity, journal_events)
+    snapshot = await _start_snapshot(db, printer_id, archive_id)
     chronology = chronology_with_journal(memory, journal_events)
     if len(fed) > 1:
         plan = slot_plan(

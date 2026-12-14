@@ -519,6 +519,89 @@ class TestTheFrozenReels:
         assert frozen_reels(journal, spoolman=False) == {A: 11}
         assert frozen_reels(journal, spoolman=True) == {C: 40}
 
+    # r2 N-2: every place that asks "the same filament" hands on the reels.
+    SILENT = _tray(ftype="", idx="", color="")
+
+    def test_they_prove_the_backup_of_a_reel_empty_at_the_start(self):
+        """§H5: A empty at the start and B silent too — only the reels name B's filament."""
+        from backend.app.utils.usage_attribution import emptied_start_backup
+
+        snapshot = _snap(t0=_tray(present=False, ftype="", idx="", color=""), t1=self.SILENT)
+
+        def backup(reels):
+            return emptied_start_backup(
+                [(B, 3)],
+                fed_slot=_fed(1)[0],
+                slot_to_tray=[A],
+                start_mapping=True,
+                snapshot=snapshot,
+                journal_events=[],
+                journal_answered=False,
+                reels=reels,
+            )
+
+        assert backup({}) is None
+        assert backup({A: self._reel(), B: self._reel()}) == B
+
+    def test_they_prove_a_passing_external_between_two_trays(self):
+        """§H4: the empty external holder showed A's tail until B took over; A and B silent at the start,
+        their reels the same filament — the external is A's tail."""
+        snapshot = _snap(t0=self.SILENT, t1=self.SILENT)
+
+        def chronology(reels):
+            return without_passing_external(
+                [(A, 0), (EXT, 10), (B, 12)],
+                fed_trays=[A],
+                snapshot=snapshot,
+                live_raw=None,
+                journal_events=[],
+                slicer={A: _fed(1)[0]},
+                reels=reels,
+            )
+
+        assert chronology({}) == [(A, 0), (EXT, 10), (B, 12)]
+        assert chronology({A: self._reel(), B: self._reel()}) == [(A, 0), (B, 12)]
+
+    def test_they_refute_a_predecessor_of_another_filament(self):
+        """#3840: A empty, B first reported at layer 3, both silent at the start. Nothing else knows B's
+        filament, so the slot would be B's whole; B's reel is PETG and A's PLA, so it is not."""
+        snapshot = _snap(t0=self.SILENT, t1=self.SILENT)
+
+        def plan(reels):
+            return slot_plan(
+                [(B, 3), (C, 3), (B, 4), (C, 4)],
+                fed=_fed(1, 2),
+                slot_to_tray=[A, C],
+                start_mapping=True,
+                snapshot=snapshot,
+                journal_events=[],
+                reels=reels,
+            )
+
+        assert plan({}).sole == {1: B}
+        assert plan({A: self._reel(), B: self._reel("PETG", "GFG00")}).sole == {}
+
+    def test_they_agree_a_backup_two_slots_share(self):
+        """r5 N-L2 with A, C and D silent at the start: their reels are one filament, so D feeds both
+        slots; without the reels it is a dispute."""
+        snapshot = _snap(t0=self.SILENT, t2=self.SILENT, t3=self.SILENT)
+
+        def plan(reels):
+            return slot_plan(
+                list(SHARED_RAW),
+                fed=_fed(1, 2),
+                slot_to_tray=[A, C],
+                start_mapping=True,
+                snapshot=snapshot,
+                journal_events=_journal_shared(),
+                reels=reels,
+            )
+
+        assert set(plan({}).search.peaks.values()) == {None}
+        agreed = plan({A: self._reel(), C: self._reel(), D: self._reel()})
+        assert agreed.changes == {1: [(A, 0), (D, 10)], 2: [(C, 0), (D, 20)]}
+        assert agreed.owners[D] == {1, 2}
+
 
 # ── both writers ─────────────────────────────────────────────────────────────
 
@@ -845,6 +928,7 @@ async def _spoolman_report(
     stopped_at=None,
     closing=None,
     spools=None,
+    remain_start=None,
 ):
     """The Spoolman writer's real entry points, Spoolman and the database faked: ``report_usage``,
     or ``_report_partial_usage`` for a print stopped at ``stopped_at`` (layer, of 40)."""
@@ -858,7 +942,7 @@ async def _spoolman_report(
         filament_usage=[dict(u) for u in usage],
         ams_trays={t: {"tray_uuid": f"T{t}", "tag_uid": "", "tray_type": "PLA"} for t in (A, B, C, D)},
         slot_to_tray=list(mapping),
-        tray_remain_start={},
+        tray_remain_start=dict(remain_start or {}),
         layer_usage={},
         filament_properties={},
     )
@@ -985,6 +1069,140 @@ class TestTheSharedTrayPurge:
         # half of each estimate (layer 20 of 40), split at layer 10 of 20: 2.5 / 2.5 and 1.5 / 1.5
         assert charged == {100 + A: 4.0, 100 + D: 9.0}
 
+    # r2: the lowest slot on the tray is a support filament at 0.00 g (C26) — charged nothing, so the
+    # purge goes to the next slot, not with it.
+    ZERO_FIRST = [{**USAGE[0], "used_g": 0.0}, {**USAGE[1], "color": "#000000"}]
+
+    def test_the_plan_skips_a_slot_at_zero_grams(self):
+        journal = [_ev(1, EVENT_START, A, 0, spool=11), _runout(2, A, 10, spool=11), _ev(3, EVENT_TRAY_CHANGE, D, 10)]
+        plan = slot_plan(
+            [(A, 0), (D, 10)],
+            fed=[dict(u) for u in self.ZERO_FIRST],
+            slot_to_tray=[A, A],
+            start_mapping=True,
+            snapshot=_snap(t3=_tray()),
+            journal_events=journal,
+        )
+
+        assert plan.purge_runouts(2) == {2} and plan.purge_runouts(1) == frozenset()
+
+    async def test_a_lowest_slot_at_zero_grams_leaves_the_purge_to_the_next_internal(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup_with_d(db_session, printer_factory)
+
+        charged = await _internal_charge(
+            db_session,
+            printer_id,
+            archive_id,
+            self.ZERO_FIRST,
+            mapping=(A, A),
+            chronology=[(A, 0), (D, 10)],
+            journal=_shared_tray_journal(spools.get),
+            snapshot=None,
+            runout_purge_grams=5.0,
+        )
+
+        assert charged == {spools[A]: 3.0, spools[D]: 8.0}
+
+    async def test_a_lowest_slot_at_zero_grams_leaves_the_purge_to_the_next_spoolman(self):
+        charged = await _spoolman_report(
+            self.ZERO_FIRST,
+            mapping=(A, A),
+            chronology=[(A, 0), (D, 10)],
+            journal=_shared_tray_journal(lambda t: None),
+            settings={"runout_purge_grams": "5"},
+        )
+
+        assert charged == {100 + A: 3.0, 100 + D: 8.0}
+
+
+def _two_backups_journal(spool_of):
+    """A runs out at 10 and B (black) takes over slot 1; C runs out at 15 and D (white) slot 2."""
+    return [
+        _ev(1, EVENT_START, A, 0, spool=spool_of(A), spoolman=100 + A),
+        _ev(2, EVENT_TRAY_CHANGE, C, 0, spool=spool_of(C), spoolman=100 + C),
+        _ev(3, EVENT_TRAY_CHANGE, A, 5, spool=spool_of(A), spoolman=100 + A),
+        _ev(4, EVENT_RUNOUT, A, 10, kind=KIND_AUTOSWITCH, spool=spool_of(A), spoolman=100 + A),
+        _ev(5, EVENT_TRAY_CHANGE, B, 10, spool=spool_of(B), spoolman=100 + B),
+        _ev(6, EVENT_TRAY_CHANGE, C, 12, spool=spool_of(C), spoolman=100 + C),
+        _ev(7, EVENT_RUNOUT, C, 15, kind=KIND_AUTOSWITCH, spool=spool_of(C), spoolman=100 + C),
+        _ev(8, EVENT_TRAY_CHANGE, D, 15, spool=spool_of(D), spoolman=100 + D),
+    ]
+
+
+TWO_BACKUPS = [(A, 0), (C, 0), (A, 5), (B, 10), (C, 12), (D, 15)]
+
+
+class TestThePlanSplitPurge:
+    """r2 N-2: a slot split by its own chronology takes the purge of its own runouts, once each —
+    never the other slot's (``SlotPlan.purge_runouts``), finished or stopped."""
+
+    async def test_the_internal_writer(self, db_session, printer_factory):
+        printer_id, archive_id, spools = await _setup_with_d(db_session, printer_factory)
+        db_session.add(
+            SpoolAssignment(
+                spool_id=spools[D],
+                printer_id=printer_id,
+                ams_id=0,
+                tray_id=D,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+        await db_session.commit()
+
+        charged = await _internal_charge(
+            db_session,
+            printer_id,
+            archive_id,
+            USAGE,
+            mapping=(A, C),
+            chronology=TWO_BACKUPS,
+            journal=_two_backups_journal(spools.get),
+            snapshot=_snap(),
+            runout_purge_grams=5.0,
+        )
+
+        # slot 1: 10 g split at layer 10 of 20, the purge on B; slot 2: 6 g split at 15, the purge on D
+        assert charged == {spools[A]: 5.0, spools[B]: 10.0, spools[C]: 4.5, spools[D]: 6.5}
+
+    async def test_the_spoolman_writer(self):
+        charged = await _spoolman_report(
+            USAGE,
+            mapping=(A, C),
+            chronology=TWO_BACKUPS,
+            journal=_two_backups_journal(lambda t: None),
+            snapshot=_snap(),
+            settings={"runout_purge_grams": "5"},
+        )
+
+        assert charged == {100 + A: 5.0, 100 + B: 10.0, 100 + C: 4.5, 100 + D: 6.5}
+
+    async def test_a_stopped_print_with_spoolman(self):
+        charged = await _spoolman_report(
+            USAGE,
+            mapping=(A, C),
+            chronology=TWO_BACKUPS,
+            journal=_two_backups_journal(lambda t: None),
+            snapshot=_snap(),
+            settings={"runout_purge_grams": "5"},
+            stopped_at=20,
+        )
+
+        # half of each estimate (layer 20 of 40), split as above, each purge once
+        assert charged == {100 + A: 2.5, 100 + B: 7.5, 100 + C: 2.25, 100 + D: 5.75}
+
+    async def test_a_stopped_one_filament_print_with_spoolman(self):
+        charged = await _spoolman_report(
+            USAGE[:1],
+            mapping=(A,),
+            chronology=[(A, 0), (B, 10)],
+            journal=_two_backups_journal(lambda t: None)[:5],
+            snapshot=_snap(),
+            settings={"runout_purge_grams": "5"},
+            stopped_at=20,
+        )
+
+        assert charged == {100 + A: 2.5, 100 + B: 7.5}
+
 
 class TestAStoppedPrint:
     """r1 H-1: a stopped print is attributed as a completed one — the per-slot plan and §H5 alike."""
@@ -1065,6 +1283,62 @@ class TestTheClosingMemory:
         assert len(closing.live_raw["ams"][0]["tray"]) == 4
         assert ClosingMemory.of(None) == ClosingMemory(None, None)
 
+    def test_a_copy_paho_interrupts_is_taken_again_and_never_raises(self):
+        """r2 N-1: paho's thread writes ``raw_data`` while the loop copies it. A copy that fails is taken
+        again; one that keeps failing leaves the report to read the client, and the completion goes on."""
+        import copy
+
+        from backend.app.services.spoolman_tracking import ClosingMemory
+
+        state = _state(BACKUP_AT_10)
+        real = copy.deepcopy
+        calls: list[int] = []
+
+        def interrupted_once(value, *args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("dictionary changed size during iteration")
+            return real(value, *args, **kwargs)
+
+        with patch("copy.deepcopy", interrupted_once):
+            assert ClosingMemory.of(state).chronology == BACKUP_AT_10
+        with patch("copy.deepcopy", side_effect=RuntimeError("dictionary changed size during iteration")):
+            assert ClosingMemory.of(state) is None
+
+    def test_the_completion_captures_it_once_and_hands_it_to_both_reports(self):
+        """r2 N-2: ``_on_print_complete_impl`` takes the memory at the event, before the reports' waits,
+        and gives it to the completed report and to the stopped one alike."""
+        import ast
+        import inspect
+        import textwrap
+
+        from backend.app import main
+
+        tree = ast.parse(textwrap.dedent(inspect.getsource(main._on_print_complete_impl)))
+        captures = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "spoolman_closing" for target in node.targets)
+        ]
+        assert len(captures) == 1
+        assert ast.unparse(captures[0].value) == "_SpoolmanClosingMemory.of(printer_manager.get_status(printer_id))"
+
+        reports = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and ast.unparse(node.func) in ("_report_spoolman_usage", "_cleanup_spoolman_tracking")
+        ]
+        assert sorted(ast.unparse(node.func) for node in reports) == [
+            "_cleanup_spoolman_tracking",
+            "_report_spoolman_usage",
+        ]
+        for node in reports:
+            closing = [keyword.value for keyword in node.keywords if keyword.arg == "closing"]
+            assert [ast.unparse(value) for value in closing] == ["spoolman_closing"], ast.unparse(node.func)
+            assert node.lineno > captures[0].lineno
+
 
 class TestTheOwnerTableIsHandled:
     async def test_a_free_peak_of_refused_slots_closes_its_tray_to_the_remain_fallback(
@@ -1095,6 +1369,21 @@ class TestTheOwnerTableIsHandled:
         )
 
         assert (0, B) in handled
+
+    async def test_the_spoolman_writer_closes_a_tray_only_the_table_names(self):
+        """r1 M8b: D fed slot 1 for no layer between A and B. No interval charges it and the journal does
+        not name it, but the owner table does, so the remain% fallback must not charge D's drop."""
+        fallback = AsyncMock(return_value=0)
+        with patch("backend.app.services.spoolman_tracking._report_remain_delta_for_slots", fallback):
+            await _spoolman_report(
+                USAGE,
+                mapping=(A, C),
+                chronology=[(A, 0), (C, 0), (A, 5), (D, 10), (B, 10), (C, 12)],
+                snapshot=_snap(t3=_tray()),
+                remain_start={f"0-{D}": {"remain": 80, "tray_uuid": f"T{D}"}},
+            )
+
+        assert D in fallback.await_args.kwargs["handled_global_tray_ids"]
 
 
 class TestTheFrozenReelsInTheWriters:
@@ -1147,3 +1436,39 @@ class TestTheFrozenReelsInTheWriters:
         )
 
         assert charged == {100 + A: 5.0, 100 + B: 5.0, 100 + C: 6.0}
+
+    async def test_a_stopped_print_asks_spoolman_before_its_session_reads(self):
+        """r2 N-3: the stopped report's own session holds no transaction while Spoolman answers — the
+        reels are read first, the start snapshot after."""
+        order: list[str] = []
+
+        class _Recorded(dict):
+            def __getitem__(self, number):
+                order.append("spoolman")
+                return super().__getitem__(number)
+
+        async def snapshot(*_args):
+            order.append("snapshot")
+            return TestTheFrozenReels.SILENT_B
+
+        records = _Recorded(
+            {
+                100 + t: {
+                    "id": 100 + t,
+                    "filament": {"material": "PLA", "color_hex": "000000"},
+                    "extra": {"bambu_slicer_filament": '"GFA00"'},
+                }
+                for t in (A, B, C)
+            }
+        )
+        with patch("backend.app.services.spoolman_tracking._start_snapshot", snapshot):
+            await _spoolman_report(
+                USAGE,
+                mapping=(A, C),
+                chronology=BACKUP_AT_10,
+                journal=self._journal(lambda t: None, lambda t: 100 + t),
+                spools=records,
+                stopped_at=20,
+            )
+
+        assert "snapshot" in order and order.index("spoolman") < order.index("snapshot")

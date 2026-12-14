@@ -573,3 +573,38 @@ async def test_a_spoolman_load_marks_the_slots_weight_due_too(db_session):
 
     assert sent is False
     assert slot_filament_weight.weight_pending(3, 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_tag_read_marks_nothing_on_a_model_that_takes_no_weight(db_session):
+    """The mark is the sender's own gate (r2 N-2): an X1C tray marked once would stay out of every
+    start snapshot, with nothing to ever send its weight and clear it."""
+    from backend.app.services import slot_filament_weight
+
+    printer, spool, state, client = await _fixture(db_session)
+    client.model = "X1C"
+
+    async def read(**kwargs):
+        return await tag_preset.apply_internal_spool_preset(
+            db_session, printer_id=printer.id, ams_id=0, tray_id=1, spool=spool, current_tray=TAG_TRAY, **kwargs
+        )
+
+    with (
+        patch.object(printer_manager, "get_client", return_value=client),
+        patch.object(printer_manager, "get_status", return_value=state),
+        patch.object(printer_manager, "get_model", return_value="X1C"),
+    ):
+        await read(new_load=False)
+        await read(new_load=False, tag_read=True)
+
+    assert not slot_filament_weight.weight_pending(printer.id, 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_spoolman_load_marks_nothing_on_a_model_that_takes_no_weight(db_session):
+    from backend.app.services import slot_filament_weight
+
+    with patch.object(printer_manager, "get_client", return_value=None):
+        await _apply_spoolman(db_session, _spoolman_spool(None), model="P1S")
+
+    assert not slot_filament_weight.weight_pending(3, 0, 1)
