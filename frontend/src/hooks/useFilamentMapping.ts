@@ -323,9 +323,11 @@ export function buildFilamentComparison(
   const usedTrayIds = new Set<number>(Object.values(manualMappings));
 
   // Manual overrides first, then two passes (C28, upstream #3917): every slot takes its good
-  // match (the extruder's own tray, the exact colour, a similar one) before any slot falls
-  // back to another colour, so a fallback can never take the tray a later slot matches
-  // exactly. A fallback takes the nearest colour, not the first tray of the type.
+  // match (the extruder's own tray, the exact colour) before any slot falls back, so a
+  // fallback can never take the tray a later slot matches exactly. A fallback takes, in the
+  // owner's order the server ranks by, the lowest remaining when that is on, then the
+  // nearest colour, then the tray order – a similar colour has no rank above the remaining
+  // (G03 R6-L1).
   const results: (FilamentComparison | undefined)[] = filamentReqs.filaments.map((req) => {
     const slotId = req.slot_id || 0;
 
@@ -422,8 +424,9 @@ export function buildFilamentComparison(
     return best;
   };
 
-  // Pass 1. Priority: the extruder's own tray (one-colour print) > exact colour > similar
-  // colour – each with the slicer's tray_info_idx first.
+  // Pass 1. Priority: the extruder's own tray (one-colour print) > exact colour, with the
+  // slicer's tray_info_idx first. A similar colour is pass 2's: the server ranks it below
+  // «lowest remaining first», and so must this (G03 R6-L1).
   //
   // ⚠️ `ignore_profile` drops the idx out of the search entirely, which skips
   // the preference branch below: once the operator has allowed a base-material
@@ -462,17 +465,16 @@ export function buildFilamentComparison(
         (f) =>
           loadedFilamentMatches(req, f) &&
           normalizeColorForCompare(declaredColor(f)) === normalizeColorForCompare(req.color)
-      ) ??
-      nearest(req, pool.filter((f) => loadedFilamentMatches(req, f) && filamentColorMatches(req, f)));
+      );
     return (
       (reqTrayInfoIdx ? tiers(available.filter((f) => declaredTrayInfoIdx(f) === reqTrayInfoIdx)) : undefined) ??
       tiers(available)
     );
   };
 
-  // Pass 2: no tray close to the slot's colour – the nearest colour of the type, never under
-  // a strict colour match. The right variant in another colour has no rank of its own: the
-  // server's routing gives the profile none either.
+  // Pass 2: no exact colour – the lowest remaining when that is on, then the nearest colour of
+  // the type, never under a strict colour match (exact only, pass 1's). The right variant in
+  // another colour has no rank of its own: the server's routing gives the profile none either.
   const fallbackMatch = (req: FilamentRequirement, available: LoadedFilament[]): LoadedFilament | undefined =>
     req.strict_color_match ? undefined : nearest(req, available.filter((f) => loadedFilamentMatches(req, f)));
 

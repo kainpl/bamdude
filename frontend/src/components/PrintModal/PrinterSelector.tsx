@@ -25,6 +25,7 @@ import { useSlotSpoolNames, useSlotSpoolSwatches } from '../../hooks/useSlotSpoo
 import { SlotPicker } from './SlotPicker';
 import { RoutingChannelDetails } from './RoutingChannelDetails';
 import { checkedSlotStatus } from './feasibility';
+import { handSetStart } from './mappingIntent';
 import { modelCompatibility } from '../../utils/modelCompatibility';
 
 interface PrinterSelectorWithMappingProps extends PrinterSelectorProps {
@@ -63,9 +64,11 @@ function InlineMappingEditor({
   const handleSlotChange = (slotId: number, value: string) => {
     if (slotId <= 0) return;
 
-    const newMappings: Record<number, number> = printerResult.config.autoConfigured
-      ? Object.fromEntries((printerResult.finalMapping ?? []).flatMap((tray, index) => tray >= 0 ? [[index + 1, tray]] : []))
-      : { ...printerResult.config.manualMappings };
+    // A printer with no hand-set slot yet (auto-configured, or on the default) keeps
+    // what its card showed for the slots nobody touched: the server's plan (G03 R6-M1).
+    const manual = printerResult.config.manualMappings ?? {};
+    const newMappings = handSetStart(manual, printerResult.finalMapping,
+      printerResult.config.autoConfigured || Object.keys(manual).length === 0);
     if (value === '') {
       delete newMappings[slotId];
     } else {

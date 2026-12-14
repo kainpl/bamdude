@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { mappingWithManualChoices, targetHasManualMapping } from '../../../components/PrintModal/mappingIntent';
+import { handSetStart, mappingWithManualChoices, targetHasManualMapping } from '../../../components/PrintModal/mappingIntent';
 const base = { printerCount: 2, multiPlate: false, plateId: 1, manual: { 1: 0 }, byPlate: {}, storedPinned: false };
 describe('manual intent belongs to one target', () => {
   it('keeps an explicitly rejected tray in the request for authoritative validation', () => {
@@ -21,5 +21,20 @@ describe('manual intent belongs to one target', () => {
     expect(targetHasManualMapping(plates)).toBe(true);
     expect(targetHasManualMapping({ ...plates, plateId: 2 })).toBe(false);
     expect(targetHasManualMapping({ ...plates, printerCount: 2 })).toBe(false);
+  });
+});
+describe('a hand-set slot keeps the server plan for the rest (G03 R6-M1)', () => {
+  it('starts from every slot the panel showed while nothing was set by hand', () => {
+    expect(handSetStart({}, [3, 1])).toEqual({ 1: 3, 2: 1 });
+  });
+  it('keeps slots already set by hand', () => {
+    expect(handSetStart({ 1: 2 }, [3, 1])).toEqual({ 1: 2 });
+  });
+  it('pins nothing the server left unmapped, nor anything without its answer', () => {
+    expect(handSetStart({}, [-1, 1])).toEqual({ 2: 1 });
+    expect(handSetStart({}, undefined)).toEqual({});
+  });
+  it('an auto-configured printer starts from its card, whatever it stored', () => {
+    expect(handSetStart({ 1: 0 }, [3, 1], true)).toEqual({ 1: 3, 2: 1 });
   });
 });

@@ -9,6 +9,24 @@ export function mappingWithManualChoices(mapping: number[] | undefined, manual: 
   return result;
 }
 
+/** What a person's slot choice starts from (G03 R6-M1).
+ *
+ * The first slot set by hand pins the whole target, so the slots nobody touched
+ * take what the panel showed for them -- the server's plan once it has answered,
+ * never this dialog's own provisional match, which ranks differently. Until then
+ * the panel shows nothing of the server's and the touched slot is pinned alone;
+ * the provisional match fills the rest at submit, as it is what was shown. Slots
+ * already set by hand are kept as they are. A slot the plan left unmapped (-1) is
+ * not pinned.
+ */
+export function handSetStart(
+  manual: Record<number, number>, shown: number[] | null | undefined,
+  fromShown: boolean = Object.keys(manual).length === 0,
+): Record<number, number> {
+  if (!fromShown) return { ...manual };
+  return Object.fromEntries((shown ?? []).flatMap((tray, index) => tray >= 0 ? [[index + 1, tray]] : []));
+}
+
 /** Physical tray IDs have meaning only inside the target where they were picked. */
 export function targetHasManualMapping(input: {
   printerCount: number; multiPlate: boolean; plateId: number | null;

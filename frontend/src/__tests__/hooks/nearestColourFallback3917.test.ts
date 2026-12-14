@@ -48,6 +48,25 @@ describe('nearest colour after every good match (#3917)', () => {
   it('leaves a strict-colour slot without a tray rather than falling back', () => {
     expect(mapping([req(1, '#FF0000', { strict_color_match: true })], [tray(0, '#0000FF')])).toEqual([-1]);
   });
+
+  // G03 R6-L1: a similar colour (within the match tolerance) is no rank above «lowest
+  // remaining first» – the server's own figures (test_nearest_colour_routing_3917.py).
+  it('drains the emptiest spool before a merely similar colour', () => {
+    expect(mapping([req(1, '#FF0000')], [tray(0, '#FE0101', 80), tray(1, '#0000FF', 20)], true)).toEqual([1]);
+  });
+
+  it('without the preference a similar colour is the nearest and wins', () => {
+    expect(mapping([req(1, '#FF0000')], [tray(0, '#FE0101', 80), tray(1, '#0000FF', 20)])).toEqual([0]);
+  });
+
+  it('an exact colour stays above the emptiest spool', () => {
+    expect(mapping([req(1, '#FF0000')], [tray(0, '#FF0000', 80), tray(1, '#0000FF', 20)], true)).toEqual([0]);
+  });
+
+  it('a strict-colour slot takes no merely similar colour', () => {
+    const strict = req(1, '#FF0000', { strict_color_match: true });
+    expect(mapping([strict], [tray(0, '#FE0101', 80), tray(1, '#0000FF', 20)], true)).toEqual([-1]);
+  });
 });
 
 describe('the policy comparison ranks as the server does', () => {

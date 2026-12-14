@@ -3,10 +3,12 @@
  * The print dialog must pick the same spool the scheduler would.
  *
  * Ported from upstream #2804 / #2823 with its #2804 follow-up folded in. Two
- * halves, and both matter for the same reason: **what this dialog shows is what
- * gets dispatched**, because the backend will not re-derive a mapping the
- * dialog already pinned. A badge that disagrees with the scheduler is not a
- * cosmetic bug — it is a promise about which spool will be used.
+ * halves, and both matter for the same reason: until the server's preview
+ * answers, **what this dialog shows is what a person pins** by setting a slot
+ * by hand, and the backend will not re-derive a pinned mapping. Once it has
+ * answered, the panel shows the server's plan and a hand-set slot keeps it for
+ * the other slots (G03 R6-M1). A badge that disagrees with the scheduler is not
+ * a cosmetic bug — it is a promise about which spool will be used.
  *
  * ⚠️ The server has the twin again: the routing ranks the trays without an
  * exact colour match by `utils/color_utils.perceptual_color_distance` (C28,

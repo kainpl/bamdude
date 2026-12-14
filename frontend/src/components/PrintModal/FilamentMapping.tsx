@@ -15,6 +15,7 @@ import { SlotPicker, type SlotOption } from './SlotPicker';
 import { useFilamentLabels } from './useFilamentLabels';
 import { RoutingChannelDetails } from './RoutingChannelDetails';
 import { checkedSlotStatus } from './feasibility';
+import { handSetStart } from './mappingIntent';
 import type { FilamentMappingProps, RackGroupInfo } from './types';
 
 /**
@@ -247,8 +248,9 @@ export function FilamentMapping({
         delete next[slotId];
         onManualMappingChange(next);
       } else {
+        // The slots nobody touched keep the server's plan the panel showed (G03 R6-M1).
         onManualMappingChange({
-          ...manualMappings,
+          ...handSetStart(manualMappings, resolvedMapping),
           [slotId]: parseInt(value, 10),
         });
       }
