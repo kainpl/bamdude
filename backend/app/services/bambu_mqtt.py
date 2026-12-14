@@ -2731,6 +2731,7 @@ class BambuMQTTClient:
         on_tray_change: Callable[[int, int], None] | None = None,
         on_usage_event: Callable[[str, str | None, int | None, int], None] | None = None,
         on_feed_event: Callable[[str, int, int, bool], None] | None = None,
+        on_observation_gap: Callable[[int, str | None, int], None] | None = None,
         on_lights_report: Callable[[bool], None] | None = None,
         on_kprofile_tables_due: Callable[[list[str]], None] | None = None,
         on_spool_inserted: Callable[[dict], None] | None = None,
@@ -2819,6 +2820,9 @@ class BambuMQTTClient:
         # this client joined the print or reconnected — a return seen then may have
         # happened while nobody was watching.
         self.on_feed_event = on_feed_event
+        # A gap in BamDude's watch of a running print (G03 §H7): ``(journal generation,
+        # subtask_id, layer)`` — the print the gap was noted in and the first layer seen again.
+        self.on_observation_gap = on_observation_gap
         # Runout dedup: tray → fired kind, cleared on new print. The firmware
         # repeats HMS codes in every push until the fault clears; the journal
         # wants ONE boundary per tray per print (kind may upgrade
@@ -2977,6 +2981,12 @@ class BambuMQTTClient:
         self._journal_generation: int = 0
         # The next tray observation of a print is the first after joining it or reconnecting.
         self._journal_after_gap: bool = False
+        # A gap waiting for the next status frame (G03 §H7): set by a new client of a running print
+        # (``carry_print_lifecycle_from``) or a reconnect of this one (``_on_connect``), holding the
+        # print it was noted in — ``(journal generation, subtask_id)``. One per client: a second
+        # door before the frame adds none. Separate from ``_journal_after_gap``, whose use by the
+        # next ``feed_return`` must not lose the gap.
+        self._observation_gap: tuple[int, str | None] | None = None
         # While the journal waits for its seed, its tray reports and the binding changes made
         # meanwhile keep their arrival order (post-rebuild F-R3): each held report gets the next
         # ``_journal_held_seq``; ``note_held_binding_change`` records, per tray, how many reports
@@ -3253,6 +3263,13 @@ class BambuMQTTClient:
             self._held_changes = {tray: list(changes) for tray, changes in prior._held_changes.items()}
             self._replay_batches = list(prior._replay_batches)
             self._journal_lost_from = prior._journal_lost_from
+            # The swap is a gap of the print the prior client was on (G03 §H7): its generation and
+            # its subtask — this client's state is still empty. A gap the prior had not reported
+            # yet is the same gap.
+            gap = prior._observation_gap
+            if gap is None and prior._was_running:
+                gap = (prior._journal_generation, prior.state.subtask_id or None)
+            self._observation_gap = gap
         self._journal_after_gap = True
 
     @property
@@ -3579,6 +3596,12 @@ class BambuMQTTClient:
             self.state.fila_switch = FilaSwitchState()
             self.state.fts_pending_confirmation = previous_fts
             self._connection_status_state = None
+            if self._was_running:
+                # A reconnect during a print is a gap of it (G03 §H7); a new client's first
+                # connect already has the one its swap noted.
+                with self._journal_lock:
+                    if self._observation_gap is None:
+                        self._observation_gap = (self._journal_generation, self.state.subtask_id or None)
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
             self.builtin_camera_skip_logged = False
             self.state.connected = True
@@ -3998,6 +4021,9 @@ class BambuMQTTClient:
         """Process incoming MQTT message from printer."""
         self.state.feed_telemetry.observe(payload, self.model, self.tray_layout())
         self._snow_in_frame = frozenset()
+        status = payload.get("print", payload)
+        if self._observation_gap is not None and is_printer_status_frame(status):
+            self._report_observation_gap(status)
         # Handle top-level AMS data (comes outside of "print" key)
         # Wrap in try/except to prevent breaking the MQTT connection
         if "ams" in payload:
@@ -9652,6 +9678,18 @@ class BambuMQTTClient:
             self._journal_fact("tray_change", tn, layer, False)
         self.state.last_loaded_tray = tn
 
+    def _report_observation_gap(self, status: dict) -> None:
+        """The first status frame after a gap (G03 §H7): the gap goes to the journal before the
+        frame's own facts, for the print it was noted in — never by the tray-change path, which
+        takes the newest printing archive whatever print it is."""
+        with self._journal_lock:
+            gap, self._observation_gap = self._observation_gap, None
+        if gap is None or not self.on_observation_gap:
+            return
+        layer = _packet_layer(status)
+        generation, subtask_id = gap
+        self.on_observation_gap(generation, subtask_id, self.state.layer_num if layer is None else layer)
+
     def journal_generation(self) -> int:
         """The print this client's journal currently belongs to (see ``seed_usage_journal``)."""
         with self._journal_lock:
@@ -9882,6 +9920,18 @@ class BambuMQTTClient:
         stamps += [row[4] for rows in self._held_changes.values() for row in rows]
         self._replay_facts = []
         try:
+            if of_this_print or (self._was_running and not self._completion_triggered):
+                # The gap is a fact of its own (G03 §H7), first in the batch: the batch goes out
+                # even when nothing else was held. It is the gap a pending flag would report.
+                self._observation_gap = None
+                seen_again = next((known for _tn, known, _e, _s in pending if known is not None), None)
+                self._journal_fact(
+                    "observation_gap",
+                    None,
+                    self.state.layer_num if seen_again is None else seen_again,
+                    True,
+                    ids=(None, None),
+                )
             if self._journal_lost_from is not None:
                 lost_from, self._journal_lost_from = self._journal_lost_from, None
                 if self.state.tray_change_log:

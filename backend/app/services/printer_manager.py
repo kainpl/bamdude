@@ -849,6 +849,8 @@ class PrinterManager:
         # The runout tail's journal facts (post-rebuild F-R2). Receives ``(printer_id, event,
         # origin_tray, layer_num, after_gap, subtask_id)``; see ``set_feed_event_callback``.
         self._on_feed_event: Callable[..., None] | None = None
+        # A gap in the watch of a running print (G03 §H7); see ``set_observation_gap_callback``.
+        self._on_observation_gap: Callable[..., None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         # Track who started the current print (Issue #206)
         self._current_print_user: dict[int, dict] = {}  # {printer_id: {"user_id": int, "username": str}}
@@ -1403,6 +1405,16 @@ class PrinterManager:
         """
         self._on_feed_event = callback
 
+    def set_observation_gap_callback(self, callback: Callable[..., None]):
+        """Set callback for a gap in the watch of a running print (G03 §H7).
+
+        Receives ``(printer_id, generation, subtask_id, layer_num)`` — the client's journal
+        ``generation`` and ``subtask_id`` when the gap was noted (a new client, a reconnect),
+        and the first layer seen again. Scheduled in arrival order with the tray-change and
+        usage callbacks, ahead of the facts of the frame that reported it.
+        """
+        self._on_observation_gap = callback
+
     def _schedule_async(self, coro):
         """Schedule an async coroutine from a sync context.
 
@@ -1557,6 +1569,14 @@ class PrinterManager:
                     self._on_feed_event(printer_id, event, origin, layer_num, after_gap, subtask_id, generation),
                 )
 
+        def on_observation_gap(generation: int, subtask_id: str | None, layer_num: int):
+            if self._on_observation_gap:
+                self._schedule_for_client(
+                    printer_id,
+                    session_life,
+                    self._on_observation_gap(printer_id, generation, subtask_id, layer_num),
+                )
+
         def on_macro_complete(macro_name: str, status: str):
             self._schedule_for_client(
                 printer_id, session_life, self._broadcast_macro_complete(printer_id, macro_name, status)
@@ -1630,6 +1650,7 @@ class PrinterManager:
             on_tray_change=on_tray_change,
             on_usage_event=on_usage_event,
             on_feed_event=on_feed_event,
+            on_observation_gap=on_observation_gap,
             on_kprofile_tables_due=on_kprofile_tables_due,
             request_topic_refused_firmware=getattr(printer, "request_topic_refused_firmware", None),
             on_request_topic_verdict=on_request_topic_verdict,

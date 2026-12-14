@@ -14108,6 +14108,22 @@ async def _application_lifespan(app: FastAPI):
 
     printer_manager.set_feed_event_callback(on_feed_event)
 
+    async def on_observation_gap(printer_id: int, generation: int, subtask_id: str | None, layer_num: int):
+        """Journal a gap in the watch of a running print (G03 §H7): a new client or a reconnect."""
+        try:
+            from backend.app.services.print_usage_journal import handle_observation_gap, journal_lock
+
+            async with journal_lock(printer_id), async_session() as db:
+                await handle_observation_gap(
+                    db, printer_id=printer_id, layer_num=layer_num, generation=generation, subtask_id=subtask_id
+                )
+        except Exception as e:
+            logging.getLogger(__name__).warning(
+                "Failed to journal an observation gap for printer %d (layer=%d): %s", printer_id, layer_num, e
+            )
+
+    printer_manager.set_observation_gap_callback(on_observation_gap)
+
     # Initialize MQTT relay from settings
     async with async_session() as db:
         from backend.app.api.routes.settings import get_setting

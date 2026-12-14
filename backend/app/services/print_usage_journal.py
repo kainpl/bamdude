@@ -288,7 +288,14 @@ async def _state_unrecorded(printer_id: int, entry: _PendingReplay, *, reason: s
     from backend.app.utils.usage_attribution import UNKNOWN_FEED
 
     batch = entry.batch
-    layer = min(fact.layer for fact in batch.facts)
+    observed = [fact.layer for fact in batch.facts if fact.kind != "observation_gap"]
+    if not observed:
+        # Only the gap itself (G03 §H7): it observed no feed, so nothing is stated unknown.
+        logger.warning(
+            "[UsageJournal] Printer %d: the observation gap of a restart was not journaled (%s)", printer_id, reason
+        )
+        return
+    layer = min(observed)
     client, generation, _subtask = _observed_print(printer_id)
     stated = False
     if client is not None and generation == batch.generation:
@@ -336,6 +343,9 @@ async def _state_unrecorded(printer_id: int, entry: _PendingReplay, *, reason: s
 async def _write_replay_fact(db: AsyncSession, printer_id: int, archive_id: int, fact) -> None:
     """One replayed fact with the reel the replay named — or, from a seed without a binding
     snapshot, the binding now, read under the journal lock before anyone can rewrite it."""
+    if fact.kind == "observation_gap":
+        await record_observation_gap(db, printer_id=printer_id, archive_id=archive_id, layer_num=fact.layer)
+        return
     ids = tuple(fact.ids) if fact.ids is not None else await freeze_spool_ids(db, printer_id, fact.tray)
     if fact.kind == "tray_change":
         await record_tray_change(
@@ -681,6 +691,59 @@ async def record_feed_return(
         spoolman_spool_id,
     )
     return True
+
+
+async def record_observation_gap(db: AsyncSession, *, printer_id: int, archive_id: int, layer_num: int) -> bool:
+    """Journal a gap in BamDude's observation of the print (G03 §H7); False when the journal's
+    newest row is a gap already — two with nothing between are one. Does not commit."""
+    from backend.app.models.print_usage_event import EVENT_OBSERVATION_GAP
+
+    newest = (
+        await db.execute(
+            select(PrintUsageEvent.event)
+            .where(PrintUsageEvent.archive_id == archive_id)
+            .order_by(PrintUsageEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if newest == EVENT_OBSERVATION_GAP:
+        return False
+    await _append(
+        db,
+        printer_id=printer_id,
+        archive_id=archive_id,
+        layer_num=layer_num,
+        event=EVENT_OBSERVATION_GAP,
+        global_tray_id=None,
+        spool_id=None,
+        spoolman_spool_id=None,
+    )
+    logger.info(
+        "[UsageJournal] Printer %d: observation gap in archive %d, watched again from layer %d",
+        printer_id,
+        archive_id,
+        layer_num,
+    )
+    return True
+
+
+async def handle_observation_gap(
+    db: AsyncSession, *, printer_id: int, layer_num: int, generation: int | None, subtask_id: str | None
+) -> bool:
+    """Journal the gap a client noted (a new client, a reconnect) for the print it noted it in.
+
+    ``generation`` and ``subtask_id`` are the client's when the gap was noted, so the print is
+    found by the tail rule (``tail_archive``): a gap of a print the client has left is dropped,
+    never written into the next one. The caller holds ``journal_lock``; commits what it writes.
+    """
+    archive_id = await tail_archive(db, printer_id, generation=generation, subtask_id=subtask_id)
+    if archive_id is None:
+        logger.debug("Observation gap on printer %d has no matching active archive, dropped", printer_id)
+        return False
+    written = await record_observation_gap(db, printer_id=printer_id, archive_id=archive_id, layer_num=layer_num)
+    if written:
+        await db.commit()
+    return written
 
 
 async def active_tail_archive(db: AsyncSession, printer_id: int, subtask_id: str | None):
