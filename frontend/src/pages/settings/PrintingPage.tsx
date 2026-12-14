@@ -752,6 +752,25 @@ export function PrintingPage() {
                 </div>
               </div>
 
+              {/* Read new AMS spools before a job (upstream #3131, G02 C25): an idle printer a waiting job could
+                  take reads the spools the AMS holds but has not read, before the job is matched. */}
+              <div className="flex items-center justify-between gap-4 pt-4 border-t border-bambu-dark-tertiary" data-testid="queue-reread-spools">
+                <div>
+                  <label htmlFor="queue-reread-spools" className="block text-sm text-white">{t('settings.queueRereadSpools')}</label>
+                  <p className="text-xs text-bambu-gray mt-0.5">{t('settings.queueRereadSpoolsDescription')}</p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    id="queue-reread-spools"
+                    type="checkbox"
+                    checked={localSettings.queue_reread_unidentified_spools ?? false}
+                    onChange={(e) => updateSetting('queue_reread_unidentified_spools', e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                </label>
+              </div>
+
               {/* ETA forecast allowances (vault 60-specs/farm-forecast-v2-spec 7).
                   Stagger, preheat and each printer's plate-clear setting are read
                   from their own places; these two are the only figures the

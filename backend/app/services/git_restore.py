@@ -423,6 +423,7 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "queue_shortest_first",
         "queue_loaded_filament_first",
         "queue_max_wait_hours",
+        "queue_reread_unidentified_spools",
         "queue_group_batches",
         "auto_queue_rebalance_models",
         "auto_queue_compatible_models",

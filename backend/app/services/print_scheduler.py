@@ -32,6 +32,7 @@ from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
 from backend.app.schemas.calibration_mode import derive_mode
 from backend.app.services import (
     ams_advertised_overlay as overlay,
+    ams_rfid_reread as spool_reads,
     chamber_history,
     filament_first as loaded_first,
     queue_sources,
@@ -527,6 +528,13 @@ class PrintScheduler:
         # ("start" / "priority"). In memory on purpose: a restart judges every head again before anything behind it.
         self._filament_passed_over: set[int] = set()
         self._filament_wait_notified: dict[int, str] = {}
+        # «Read new AMS spools before a job» (upstream #3131, G02 C25): printer_id -> the read running there; the
+        # slots each printer was asked to read that are still unread -- not tried again before every pass,
+        # forgotten once they read or empty, and a printer's all once it prints again (spools loaded during that
+        # print are new); and the loop's wake when a read ends, so its jobs are matched without waiting a pass.
+        self._spool_reads: dict[int, asyncio.Task] = {}
+        self._spool_reads_tried: dict[int, set[tuple[int, int]]] = {}
+        self._wake = asyncio.Event()
 
     def _cooling_item_ids(self) -> set[int]:
         """The jobs still waiting out a busy-spool cooldown -- expired entries are dropped here, never kept."""
@@ -560,11 +568,13 @@ class PrintScheduler:
 
             # Re-check quickly after a productive pass so a draining batch doesn't
             # stall behind the idle interval; otherwise sleep normally (#2555).
-            await asyncio.sleep(self._fast_check_interval if dispatched else self._check_interval)
+            await self._sleep_or_wake(self._fast_check_interval if dispatched else self._check_interval)
 
     def stop(self):
         """Stop the scheduler."""
         self._running = False
+        for task in list(self._spool_reads.values()):
+            task.cancel()
         logger.info("Print scheduler stopped")
 
     async def check_queue(self) -> bool:
@@ -621,6 +631,10 @@ class PrintScheduler:
                 # even when the dispatched print was the LAST queued item and no
                 # pending rows remain to drive the full seeding path.
                 busy_seed = await active_claim_printer_ids(db)
+                # «Read new AMS spools» (C25): AutoQueue work may still want a printer, and a print seen now
+                # resets what was tried. A reading AMS is moving: drying leaves it alone.
+                await self._start_spool_reads(db, set(), busy_seed)
+                busy_seed = set(busy_seed) | set(self._spool_reads)
                 await self._tick_scheduled_drying(busy_seed)
                 await self._check_auto_drying(db, [], busy_seed)
                 return False
@@ -722,7 +736,26 @@ class PrintScheduler:
             # the whole set as "is printing" is what put a plate-held printer
             # down the mid-print path, capping its drying temperature and
             # logging the cycle as (mid-print) while the machine stood idle.
-            dispatching_printers: set[int] = set(busy_printers)
+            # «Read new AMS spools before a job» (upstream #3131, G02 C25): before any job is matched, an idle
+            # printer a waiting job could take reads the spools it holds but has not read -- its own queue's
+            # runnable rows count here, the AutoQueue's in ``_start_spool_reads``. Started before the snapshot
+            # below: a reading AMS is moving, and drying leaves it alone like a printer about to print.
+            now_utc = datetime.now(timezone.utc)
+            own_heads = {
+                item.queue.printer_id
+                for item in items
+                if item.queue
+                and item.queue.printer_id
+                and item.queue.status not in ("paused", "error")
+                and not item.queue.is_paused
+                and not item.manual_start
+                and not scheduled_for_later(item.scheduled_time, now_utc)
+                and item.queue.printer_id not in in_maintenance
+                and item.queue.printer_id not in plates_empty
+                and item.queue.printer_id not in ha_interlocks
+            }
+            await self._start_spool_reads(db, own_heads, busy_printers)
+            dispatching_printers: set[int] = set(busy_printers) | set(self._spool_reads)
 
             # Cache per-printer require_plate_clear setting
             _plate_clear_cache: dict[int, bool] = {}
@@ -921,6 +954,10 @@ class PrintScheduler:
                         _POWERING_ON_REASON if self._power_on_phase(printer_id) == "booting" else "Printer offline"
                     )
                     reason_code = "printer_offline"
+                elif printer_id in self._spool_reads:
+                    # Its AMS reads the spools loaded during a print (C25); the job is matched to them once read.
+                    new_reason = spool_reads.WAIT_TEXT
+                    reason_code = spool_reads.WAIT_CODE
                 elif not printer_idle:
                     if self._drying_holds_queue(printer_id):
                         new_reason = "Drying in progress"
@@ -944,6 +981,10 @@ class PrintScheduler:
                     continue
                 if offline_wait is not None:
                     await hold_for_filament(item, printer_id, offline_wait, written=True)
+                    continue
+                if reason_code == spool_reads.WAIT_CODE:
+                    mark_busy(printer_id, "reading_spools")
+                    skip_reasons["reading_spools"] = skip_reasons.get("reading_spools", 0) + 1
                     continue
 
                 # If printer not connected, switch it on via its smart plug(s) — and
@@ -1152,6 +1193,147 @@ class PrintScheduler:
             # Auto-drying: start drying on idle printers that have no pending queue items
             await self._check_auto_drying(db, items, dispatching_printers)
             return dispatched
+
+    async def _sleep_or_wake(self, seconds: float) -> None:
+        """Sleep ``seconds``, or less when ``_wake`` is set meanwhile (a spool read ended, C25)."""
+        if not self._wake.is_set():
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=seconds)
+        self._wake.clear()
+
+    async def _start_spool_reads(self, db: AsyncSession, own_heads: set[int], busy: set[int]) -> None:
+        """Read the AMS spools loaded during a print, before a job is matched (upstream #3131, G02 C25).
+
+        With ``queue_reread_unidentified_spools`` on: on every connected, idle printer a waiting job could take --
+        its own queue's runnable row (``own_heads``), or an AutoQueue job the router could place there
+        (``printers_for_item``, the one answer to "which printers can this job run on") -- the slots the AMS
+        reports as holding a spool it has not read are read in the background. The printer's queue waits meanwhile
+        and is matched against the read slots afterwards. A printer that is busy, drying or not idle is left alone;
+        one whose AMS cannot read now (filament loaded, a rack tray that refuses) is not tried.
+        """
+        if not await self._get_bool_setting(db, spool_reads.SETTING_KEY):
+            self._spool_reads_tried.clear()
+            return
+        rows = (
+            await db.execute(
+                select(Printer.id, Printer.require_plate_clear).where(
+                    Printer.is_active.is_(True), Printer.archived.is_(False)
+                )
+            )
+        ).all()
+        candidates: dict[int, list[tuple[int, int]]] = {}
+        for printer_id, require_plate_clear in rows:
+            client = printer_manager.get_client(printer_id)
+            if client is None or not client.state.connected:
+                continue
+            tried = self._spool_reads_tried.setdefault(printer_id, set())
+            if client.state.state in _ACTIVE_PRINT_STATES:
+                tried.clear()
+                continue
+            unread = spool_reads.unread_slots(client)
+            # Forget the slots that have read or emptied since they were tried.
+            tried &= set(unread)
+            slots = [slot for slot in unread if slot not in tried]
+            if (
+                not slots
+                or printer_id in busy
+                or printer_id in self._spool_reads
+                # A drying AMS is left alone; it is read once the cycle ends.
+                or self._drying_holds_queue(printer_id)
+                or not self._is_printer_idle(printer_id, True if require_plate_clear is None else require_plate_clear)
+            ):
+                continue
+            candidates[printer_id] = slots
+        if not candidates:
+            return
+        wanted = candidates.keys() & own_heads
+        if candidates.keys() - wanted:
+            wanted |= await self._auto_queue_could_take(db, set(candidates) - wanted)
+        for printer_id in sorted(wanted):
+            client = printer_manager.get_client(printer_id)
+            if client is None:
+                continue
+            slots = spool_reads.readable_now(client, candidates[printer_id])
+            if not slots:
+                logger.debug(
+                    "Printer %s: unread AMS slots %s, but the AMS cannot read now (%s)",
+                    printer_id,
+                    candidates[printer_id],
+                    spool_reads.describe_masks(client),
+                )
+                continue
+            logger.info(
+                "AMS check on printer %s before the queue uses it: %s, reading slots %s",
+                printer_id,
+                spool_reads.describe_masks(client),
+                slots[: spool_reads.MAX_SLOTS],
+            )
+            slots = slots[: spool_reads.MAX_SLOTS]
+            # Tried from now on: a slot that does not read is not read again before every pass. The read gives
+            # back the ones the printer never took.
+            self._spool_reads_tried[printer_id].update(slots)
+            task = spawn_background_task(self._run_spool_read(printer_id, slots), name=f"queue-spool-read-{printer_id}")
+            self._spool_reads[printer_id] = task
+            task.add_done_callback(lambda _task, pid=printer_id: self._end_spool_read(pid))
+
+    async def _auto_queue_could_take(self, db: AsyncSession, printer_ids: set[int]) -> set[int]:
+        """The printers of ``printer_ids`` a waiting AutoQueue job could be placed on (C25)."""
+        from backend.app.models.auto_queue import AutoQueueItem
+        from backend.app.services.auto_queue_eligibility import printers_for_item, router_view_conditions
+
+        items = (
+            (
+                await db.execute(
+                    select(AutoQueueItem).where(
+                        *router_view_conditions(datetime.now(timezone.utc)), AutoQueueItem.target_model.is_not(None)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        found: set[int] = set()
+        for item in items:
+            printers, _model, _suffix = await printers_for_item(db, item)
+            found |= {printer.id for printer in printers} & printer_ids
+            if found == printer_ids:
+                break
+        return found
+
+    def _end_spool_read(self, printer_id: int) -> None:
+        self._spool_reads.pop(printer_id, None)
+        self._wake.set()
+
+    async def _run_spool_read(self, printer_id: int, slots: list[tuple[int, int]]) -> None:
+        """Read ``slots`` on ``printer_id``, then re-apply each read slot's K-profile as Re-read RFID does (C25)."""
+        client = printer_manager.get_client(printer_id)
+        if client is None:
+            return
+        from backend.app.api.routes.printers import _apply_pa_after_refresh
+
+        read: list[tuple[int, int]] = []
+        result = await spool_reads.reread_slots(
+            client,
+            slots,
+            is_printing=lambda: client.state.state in _ACTIVE_PRINT_STATES,
+            on_read=lambda ams_id, slot: read.append((ams_id, slot)),
+        )
+        # A slot the printer never took (refused, stopped, out of time) is tried again on a later pass.
+        tried = self._spool_reads_tried.get(printer_id)
+        if tried is not None:
+            tried.difference_update(set(slots) - set(result.sent))
+        # Awaited, not spawned as Re-read RFID does: the queue waits until each read slot has its K-profile.
+        if read:
+            await asyncio.gather(*(_apply_pa_after_refresh(printer_id, ams_id, slot) for ams_id, slot in read))
+        logger.info(
+            "AMS read on printer %s done: %d read, %d timed out, %d emptied%s%s",
+            printer_id,
+            result.read,
+            result.timed_out,
+            result.emptied,
+            f", refused: {result.refused}" if result.refused else "",
+            f", stopped: {result.stopped}" if result.stopped else "",
+        )
 
     @staticmethod
     def _log_busy_printers(busy_printers: set[int], busy_reasons: dict[int, str]) -> None:

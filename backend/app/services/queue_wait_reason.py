@@ -25,6 +25,8 @@ WaitCode = Literal[
     # «Loaded filament first» (G02 N12): no tray for the job's filament, or a planned spool too short for it.
     "filament_wait",
     "filament_short",
+    # «Read new AMS spools before a job» (G02 C25): the printer's AMS reads the spools loaded during a print.
+    "reading_spools",
 ]
 
 

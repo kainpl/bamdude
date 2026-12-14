@@ -5797,6 +5797,7 @@ export interface AppSettings {
   queue_shortest_first: boolean;  // SJF + been_jumped guard for the auto-queue scheduler
   queue_loaded_filament_first: boolean;  // Printer queues: a job waiting for filament lets the jobs behind it run (upstream #3587)
   queue_max_wait_hours: number | null;  // ...until it has waited this long and its queue holds for it again; null = no limit
+  queue_reread_unidentified_spools: boolean;  // Read the AMS spools loaded during a print before a queued job (upstream #3131)
   queue_group_batches: boolean;  // Queues: a batch's copies standing together are one group that moves whole (default on)
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;

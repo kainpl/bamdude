@@ -7,7 +7,7 @@ export type WaitingItem = {
 };
 
 /** The waits whose text the frontend owns; every other one is the backend's own sentence. */
-const TRANSLATED_WAITS = new Set(['dispatch_runtime_conflict', 'maintenance', 'plate_changer_empty']);
+const TRANSLATED_WAITS = new Set(['dispatch_runtime_conflict', 'maintenance', 'plate_changer_empty', 'reading_spools']);
 
 export function queueWaitText(item: WaitingItem, t: TFunction): string | null {
   const code = item.waiting_reason_code;

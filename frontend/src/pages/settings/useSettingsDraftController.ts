@@ -228,6 +228,7 @@ export function useSettingsDraftController() {
       (baseline.queue_loaded_filament_first ?? false) !== (localSettings.queue_loaded_filament_first ?? false) ||
       (baseline.queue_max_wait_hours === undefined ? 48 : baseline.queue_max_wait_hours) !==
         (localSettings.queue_max_wait_hours === undefined ? 48 : localSettings.queue_max_wait_hours) ||
+      (baseline.queue_reread_unidentified_spools ?? false) !== (localSettings.queue_reread_unidentified_spools ?? false) ||
       (baseline.queue_group_batches ?? true) !== (localSettings.queue_group_batches ?? true) ||
       (baseline.auto_queue_rebalance_models ?? false) !== (localSettings.auto_queue_rebalance_models ?? false) ||
       (baseline.auto_queue_compatible_models ?? false) !== (localSettings.auto_queue_compatible_models ?? false) ||
@@ -363,6 +364,7 @@ export function useSettingsDraftController() {
         queue_shortest_first: localSettings.queue_shortest_first,
         queue_loaded_filament_first: localSettings.queue_loaded_filament_first,
         queue_max_wait_hours: localSettings.queue_max_wait_hours,
+        queue_reread_unidentified_spools: localSettings.queue_reread_unidentified_spools,
         queue_group_batches: localSettings.queue_group_batches,
         auto_queue_rebalance_models: localSettings.auto_queue_rebalance_models,
         auto_queue_compatible_models: localSettings.auto_queue_compatible_models,

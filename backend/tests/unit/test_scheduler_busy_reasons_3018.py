@@ -51,6 +51,8 @@ class TestEverySiteSaysWhy:
             # G03 B, A8: the row changed since the pass loaded it, or a verdict's proof refused.
             "item_changed",
             "verdict_changed",
+            # G02 C25: its AMS reads the spools loaded during a print.
+            "reading_spools",
         }
 
 

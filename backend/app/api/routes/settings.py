@@ -522,6 +522,7 @@ def _parse_stored(key: str, value: str):
         "prefer_lowest_filament",
         "queue_shortest_first",
         "queue_loaded_filament_first",
+        "queue_reread_unidentified_spools",
         "queue_group_batches",
         "forecast_operator_absence_enabled",
         "auto_queue_rebalance_models",

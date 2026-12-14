@@ -75,6 +75,7 @@ NOT_A_PRINTER = {
     "queue_printer_view": "an installation setting: the layout of Queue → By printer (classic or conveyor)",
     "queue_loaded_filament_first": "an installation setting: a printer queue passes over a job waiting for filament",
     "queue_max_wait_hours": "an installation setting: how long a job waiting for filament is passed over",
+    "queue_reread_unidentified_spools": "an installation setting: read new AMS spools before a queued job",
     "virtual_printer_access_code": "an installation setting",
     "virtual_printer_archive_name_source": "an installation setting",
     "virtual_printer_enabled": "an installation setting",
