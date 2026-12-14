@@ -2521,6 +2521,11 @@ class NotificationService:
             elif archive_data.get("filament_slots"):
                 parts = []
                 for slot in archive_data["filament_slots"]:
+                    raw_grams = slot.get("used_g_raw")
+                    if raw_grams is not None and raw_grams <= 0:
+                        # A support filament the slice weighs at 0.00 g (upstream #3939): listed
+                        # for the mapping, nothing to report by weight.
+                        continue
                     ftype = slot.get("type", "Unknown") or "Unknown"
                     used = slot.get("used_g", 0)
                     parts.append(f"{ftype}: {used:.1f}g")

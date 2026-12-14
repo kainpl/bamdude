@@ -55,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -1090,7 +1090,7 @@ async def publish(
                     await session.flush()
                 else:
                     row = await _reuse_or_repair(existing, receipt, publication)
-                if row.plate_metadata is None:
+                if _undescribed(row):
                     # What the bytes hold, for the plan (library-file-new-version §3): copied from a library
                     # row or a previous version of the same bytes; otherwise the describer reads it later.
                     await describe_from_library(session, row)
@@ -1140,7 +1140,7 @@ async def publish(
     _unpin_staging(receipt.staging_path)
     # Reuse leaves the staged duplicate behind; an install already moved it.
     await _file_work(_drop, receipt.staging_path)
-    if row.plate_metadata is None:
+    if _undescribed(row):
         wake_describer()
     return row
 
@@ -1172,15 +1172,25 @@ def _extraction_version(meta: Any) -> int:
     return version if isinstance(version, int) else 0
 
 
+def _undescribed(source: QueueSource) -> bool:
+    """No metadata yet, or a reading by an older extractor (``EXTRACTION_VERSION``).
+
+    An older reading stays the source's description until the describer has read the bytes
+    again: a job is planned by what it had, never by nothing.
+    """
+    return source.plate_metadata is None or (source.metadata_version or 0) < EXTRACTION_VERSION
+
+
 async def describe_from_library(db: AsyncSession, source: QueueSource) -> bool:
     """Copy the metadata of a library row or a previous version holding the same bytes. No file is read.
 
     Runs in the caller's transaction (``publish`` calls it under the storage guard). Returns whether it wrote.
+    Only a reading by the current extractor is copied; an older one leaves the source to the describer.
     """
     from backend.app.models.library import LibraryFile
     from backend.app.models.library_file_version import LibraryFileVersion
 
-    if source.plate_metadata is not None or source.format != FORMAT_3MF:
+    if not _undescribed(source) or source.format != FORMAT_3MF:
         return False
     candidates = list(
         (
@@ -1199,7 +1209,7 @@ async def describe_from_library(db: AsyncSession, source: QueueSource) -> bool:
     )
     for meta in candidates:
         described = _described(meta)
-        if described:
+        if described and _extraction_version(meta) >= EXTRACTION_VERSION:
             source.plate_metadata = described
             source.metadata_version = _extraction_version(meta)
             return True
@@ -1233,7 +1243,11 @@ async def _describe_pass(
         query = (
             select(QueueSource.id, QueueSource.sha256, QueueSource.format)
             .where(
-                QueueSource.plate_metadata.is_(None),
+                # Undescribed, or read by an older extractor (``_undescribed``).
+                or_(
+                    QueueSource.plate_metadata.is_(None),
+                    func.coalesce(QueueSource.metadata_version, 0) < EXTRACTION_VERSION,
+                ),
                 QueueSource.state == STATE_READY,
                 QueueSource.format == FORMAT_3MF,
             )
@@ -1264,18 +1278,22 @@ async def _describe_pass(
             async with storage_mutation(), factory() as db:
                 current = await db.get(QueueSource, source_id)
                 kept = _described(meta)
+                version = _extraction_version(meta) or EXTRACTION_VERSION
                 if (
                     current is None
                     or current.state != STATE_READY
                     or current.sha256 != sha256
-                    or current.plate_metadata is not None
+                    or not _undescribed(current)
                     or not kept
+                    or version < EXTRACTION_VERSION
                 ):
-                    if not kept:
+                    if not kept or version < EXTRACTION_VERSION:
+                        # Unreadable, or read by an older extractor: set aside for this process, so the
+                        # pass does not take it again and again.
                         _describe_failed.add(source_id)
                     continue
                 current.plate_metadata = kept
-                current.metadata_version = _extraction_version(meta) or EXTRACTION_VERSION
+                current.metadata_version = version
                 await db.commit()
                 described += 1
     return len(rows), described

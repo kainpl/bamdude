@@ -52,6 +52,27 @@ class FeedInterval:
     frozen: bool
 
 
+def fed_slots(filament_usage: list[dict] | None) -> list[dict]:
+    """The ``filament_usage`` entries the print feeds, in order (upstream #3939).
+
+    Those the slicer weighs above 0 g, and those it lists at 0.00 g while
+    marking them used (``slicer_used``, ``threemf_tools.slice_filament_is_used``):
+    a support filament the G-code switches to for a few millimetres is a
+    filament of the print, so a plate with one weighed filament and such a
+    support filament is not a single-filament print. Empty when nothing is
+    weighed: a slice with no weights at all says nothing about which filaments
+    it feeds.
+
+    The one answer to "one slot or several" in both writers. The ``tray_now``
+    fallback of a print with no mapping stays on the weighed slots alone, as
+    upstream's: without a mapping a 0 g support slot names no tray.
+    """
+    usage = [u for u in filament_usage or [] if isinstance(u, dict)]
+    if not any((u.get("used_g") or 0) > 0 for u in usage):
+        return []
+    return [u for u in usage if (u.get("used_g") or 0) > 0 or u.get("slicer_used")]
+
+
 def chronology_splits(tray_changes: list[tuple[int, int]] | None) -> bool:
     """Does a NORMALIZED chronology decide the print's attribution interval by interval?
 

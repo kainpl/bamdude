@@ -19,7 +19,11 @@ from defusedxml import ElementTree
 
 from backend.app.services.library_helpers import SLICED_GCODE_META_KEY, detect_file_type, names_carry_sliced_gcode
 
-EXTRACTION_VERSION = 1
+#: Raised when what the extractor reads changes, so a stored reading is read again: the library scan
+#: and the objects backfill re-read a file whose marker is older, and the queue-source describer a
+#: source whose ``metadata_version`` is. 2: the plate lists name a support filament the slicer weighs
+#: at 0.00 g and marks used (upstream #3939).
+EXTRACTION_VERSION = 2
 EXTRACTION_KEY = "_library_extraction"
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"})
 SCANNABLE_EXTENSIONS = frozenset(

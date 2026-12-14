@@ -26,6 +26,29 @@ import defusedxml.ElementTree as ET
 logger = logging.getLogger(__name__)
 _ZIP_FILE_TYPE = zipfile.ZipFile
 
+# Flags newer Bambu Studio writes on each plate filament in slice_info. Any one
+# "true" means the G-code switches to that filament, however little it prints.
+_SLICER_USED_FLAGS = ("directly_used", "used_for_object", "used_for_support")
+
+
+def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool:
+    """Does the printed plate feed this slice_info ``<filament>``? (upstream #3939)
+
+    Weighed above 0 g, or marked used by the slicer: a support filament can
+    print so little that ``used_g`` rounds to 0.00 while the G-code still
+    switches to it, and an AMS mapping without it fails on the printer with
+    "Failed to get AMS mapping table". A 0 g filament the slicer does not mark
+    is one the plate does not use.
+
+    The readers that ask what the plate needs and shows (requirements, mapping,
+    routing, the preview colours, the plate lists) take this; the readers that
+    weigh (``printed_weight``, the archive's colour and type summaries) keep
+    ``used_g``.
+    """
+    if used_grams > 0:
+        return True
+    return any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS)
+
 
 # Keys in ``Metadata/project_settings.config`` that Bambu Studio writes an
 # "inherit / unset" marker into, mapped to the marker it uses for that key. The
@@ -988,11 +1011,14 @@ def _group_extruder_indices(plates: list[XmlElement]) -> dict[int, int] | None:
 
 
 def _known_unused_filament(filament: XmlElement) -> bool:
-    """Only explicit zero usage proves a channel irrelevant to nozzle routing."""
+    """Only explicit zero usage proves a channel irrelevant to nozzle routing -- and not even
+    that when the slicer marks the filament used: a support filament weighed at 0.00 g is still
+    switched to by the G-code, so its nozzle is part of the plan (upstream #3939)."""
     try:
-        return float(filament.get("used_g")) == 0
+        used = float(filament.get("used_g"))
     except (TypeError, ValueError):
         return False
+    return used == 0 and not slice_filament_is_used(filament, used)
 
 
 def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = None) -> dict[int, int] | None:
@@ -1170,7 +1196,9 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
 
     Returns:
         List of filament usage dictionaries:
-        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000"}, ...]
+        [{"slot_id": 1, "used_g": 50.5, "type": "PLA", "color": "#FF0000", "slicer_used": True}, ...]
+        ``slicer_used`` is ``slice_filament_is_used``: a support filament weighed at
+        0.00 g that the G-code still switches to is marked used (upstream #3939).
     """
     filament_usage = []
     try:
@@ -1206,6 +1234,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                             "used_g": used_amount,
                                             "type": f.get("type", ""),
                                             "color": f.get("color", ""),
+                                            "slicer_used": slice_filament_is_used(f, used_amount),
                                         }
                                     )
                             except (ValueError, TypeError):
@@ -1225,6 +1254,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                     "used_g": used_amount,
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
+                                    "slicer_used": slice_filament_is_used(f, used_amount),
                                 }
                             )
                     except (ValueError, TypeError):

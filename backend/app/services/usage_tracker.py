@@ -2493,11 +2493,24 @@ async def _track_from_3mf(
     # fallback case (slot_to_tray populated by every print_cmd) silently
     # double-credited.
     nonzero_slots = [u for u in filament_usage if u.get("used_g", 0) > 0]
+    # One slot or several is asked of the slots the print FEEDS: a support filament the slicer
+    # weighs at 0.00 g and marks used is one of them, and with it the chronology also holds
+    # that tray's loads -- splitting the weighed slot over it charged the support spool part of
+    # it (upstream #3939, C26). The tray_now fallback without a mapping stays on the weighed
+    # slots, as upstream's: without a mapping a 0 g slot names no tray.
+    from backend.app.utils.usage_attribution import fed_slots
+
+    fed = fed_slots(filament_usage)
+    single_filament = len(fed) == 1
     tray_now_override: int | None = None
     tray_changes: list[tuple[int, int]] = []  # [(global_tray_id, layer_num), ...]
     sole_tray: int | None = None
-    state = printer_manager.get_status(printer_id) if len(nonzero_slots) == 1 else None
-    if len(nonzero_slots) == 1:
+    state = (
+        printer_manager.get_status(printer_id)
+        if single_filament or (not slot_to_tray and len(nonzero_slots) == 1)
+        else None
+    )
+    if single_filament:
         # Normalized: an entry followed by another on the same layer fed nothing
         # the layer number can see (a BMCU reports tray_now=254 for a moment on
         # every load). Read at full resolution, those blips sent a same-tray
@@ -2515,7 +2528,7 @@ async def _track_from_3mf(
         raw_tray_log = chronology_with_journal(memory, journal_events)
         tray_changes = normalize_tray_changes(raw_tray_log)
         sole_tray = sole_feeding_tray(raw_tray_log)
-    elif len(nonzero_slots) > 1:
+    elif len(fed) > 1:
         # Multi-material print: every filament change moves tray_now, so the log
         # can't be read as "this slot moved to that tray" and splitting would
         # attribute worse than the mapping does. Say so rather than silently
@@ -2527,7 +2540,7 @@ async def _track_from_3mf(
                 "[UsageTracker] 3MF: %d tray changes observed but %d filament slots used — "
                 "splitting needs a single slot, attributing by mapping alone (printer %d, archive %s)",
                 len(_multi_state.tray_change_log),
-                len(nonzero_slots),
+                len(fed),
                 printer_id,
                 archive_id,
             )
@@ -2627,10 +2640,12 @@ async def _track_from_3mf(
     # Trays some earlier writer covered before this pass: never charged again here, whatever names them.
     covered_before = frozenset(handled_trays)
 
-    for usage in filament_usage:
+    # Weighed rows first: with the plate unknown every plate's rows are listed, and a slot at 0 g
+    # on one plate must not take the place of the slot another plate weighs (upstream #3939).
+    for usage in sorted(filament_usage, key=lambda u: (u.get("used_g") or 0) <= 0):
         slot_id = usage.get("slot_id", 0)
         used_g = usage.get("used_g", 0)
-        if used_g <= 0:
+        if used_g < 0:
             continue
 
         # --- Mid-print tray switch: split weight across feed intervals ---
@@ -2641,7 +2656,7 @@ async def _track_from_3mf(
         # is charged exactly once — a tray the print returns to is charged
         # again for its new stretch, to the reel that sat in it then; skipping
         # it as "already handled" lost that stretch (BMCU refill, 2026-10-21).
-        if chronology_splits(tray_changes):
+        if used_g > 0 and chronology_splits(tray_changes):
             # Compute total weight for this slot (same logic as normal path)
             if layer_grams and slot_id in layer_grams:
                 total_weight = layer_grams[slot_id]
@@ -2912,6 +2927,30 @@ async def _track_from_3mf(
         key = (ams_id, tray_id)
         if slot_id in charged_slots or key in covered_before:
             continue  # the same file slot listed again, or a tray covered before this pass
+        if used_g <= 0:
+            # The slicer lists the slot but weighs it at 0.00 g: a support filament used for a
+            # few millimetres (upstream #3939, C26). Nothing to charge, and that is the answer for
+            # its tray too: left open, the remain% fallback charged the tray from its AMS reading
+            # at the end, which after the firmware cleared the tray was 0% -- half a spool. Only
+            # a tray the mapping names is settled: never a guess by position or by colour, never
+            # the single-filament tray_now override (another slot's), and only beside a weighed
+            # slot (a slice that weighs nothing gives no estimate). The slot itself is never
+            # taken (``charged_slots``): a plate that weighs it is still charged.
+            if (
+                usage.get("slicer_used")
+                and nonzero_slots
+                and not tray_is_a_guess
+                and tray_now_override is None
+                and mapping_source != "color_match"
+            ):
+                handled_trays.add(key)
+            logger.info(
+                "[UsageTracker] 3MF: slot_id=%d weighs 0 g in the slice, nothing charged to AMS%d-T%d",
+                slot_id,
+                ams_id,
+                tray_id,
+            )
+            continue
         tray_already_charged = key in handled_trays
         if tray_already_charged and tray_is_a_guess:
             # Nothing names this slot's tray; its position among the loaded trays is a guess, and the

@@ -174,6 +174,16 @@ async def _get_printer_serial(printer_id: int) -> str:
         return serial_number or ""
 
 
+def _mapped_global_tray_id(slot_id: int, slot_to_tray: list | None) -> int | None:
+    """The tray the print's mapping names for a 1-based slot, or None when it names none
+    (no mapping, too short, a negative entry): never a guess by position (upstream #3939)."""
+    if slot_to_tray and 0 < slot_id <= len(slot_to_tray):
+        mapped_tray = slot_to_tray[slot_id - 1]
+        if isinstance(mapped_tray, int) and mapped_tray >= 0:
+            return mapped_tray
+    return None
+
+
 def _resolve_global_tray_id(slot_id: int, slot_to_tray: list | None, ams_trays: dict | None = None) -> int:
     """Map a 1-based slot_id to a global_tray_id using optional custom mapping.
 
@@ -1783,6 +1793,7 @@ async def _report_partial_usage(
     from backend.app.utils.usage_attribution import (
         chronology_splits,
         chronology_with_journal,
+        fed_slots,
         normalize_tray_changes,
         sole_feeding_tray,
     )
@@ -1798,7 +1809,10 @@ async def _report_partial_usage(
     # is reported as not recorded — never charged to the mapped reel (post-rebuild F2-R1).
     partial_tray_changes: list[tuple[int, int]] = []
     partial_sole_tray: int | None = None
-    if len([u for u in filament_usage if u.get("used_g", 0) > 0]) == 1:
+    # One slot or several is asked of the slots the print feeds: a support filament weighed at
+    # 0.00 g that the slicer marks used is one, and its tray's loads are in the chronology too
+    # (upstream #3939, C26).
+    if len(fed_slots(filament_usage)) == 1:
         # The journal's unknown feed governs a memory that never heard of it (post-rebuild F5) —
         # and with no printer state at all, the journal is the chronology (F6).
         memory = list(getattr(state, "tray_change_log", []) or []) if state is not None else None
@@ -1820,7 +1834,7 @@ async def _report_partial_usage(
             mapping_source,
             slot_to_tray,
         )
-    elif mapping_source == "positional" and any(u.get("used_g", 0) > 0 for u in filament_usage):
+    elif mapping_source == "positional" and fed_slots(filament_usage):
         logger.warning(
             "[SPOOLMAN] Archive %s (stopped): no mapping and no tray named by the printer — charging by tray "
             "position (right only for an AMS loaded in slicer order)",
@@ -2029,6 +2043,9 @@ def _completion_slot_to_tray(
     default (``positional``) — right for an AMS loaded in slicer order, but a
     guess, and the caller treats it as one.
     """
+    # The weighed slots. ``sole_tray`` is worked out only for a print of one FED slot
+    # (``usage_attribution.fed_slots``); the tray the printer named is asked for a print of one
+    # weighed slot, as upstream's: without a mapping a 0 g support slot names no tray (C26).
     used = [u for u in filament_usage if (u.get("used_g") or 0) > 0]
     if sole_tray is not None and len(used) == 1:
         slot_id = int(used[0].get("slot_id") or 1)
@@ -2140,6 +2157,13 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
         # through to the existing single-tray path (which uses the stable
         # ``slot_to_tray`` mapping).
         nonzero_slots = [u for u in filament_usage if u.get("used_g", 0) > 0]
+        # One slot or several is asked of the slots the print FEEDS: a support filament weighed
+        # at 0.00 g that the slicer marks used is one, and its tray's loads are in the
+        # chronology too (upstream #3939, C26). The tray the printer named, for a print with no
+        # mapping, is still asked of the weighed slots alone.
+        from backend.app.utils.usage_attribution import fed_slots
+
+        fed = fed_slots(filament_usage)
         tray_changes: list[tuple[int, int]] = []
         sole_tray: int | None = None
         _state = None
@@ -2158,6 +2182,7 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
             from backend.app.services.printer_manager import printer_manager as _pm
 
             _state = _pm.get_status(printer_id)
+        if len(fed) == 1:
             # Normalized the same way as usage_tracker: a same-layer blip
             # (BMCU tray_now=254 on every load) fed nothing. The journal's
             # unknown feed governs the memory (F5); with no printer state at
@@ -2337,6 +2362,18 @@ async def _report_usage(printer_id: int, archive_id: int, completion: Completion
                 for slot_id, used in usage_items:
                     if used > 0:
                         handled_global_tray_ids.add(_resolve_global_tray_id(slot_id, slot_to_tray, ams_trays))
+                # Except a slot the slicer marks used at 0.00 g beside weighed ones, on a tray the
+                # dispatched mapping names: a support filament used for a few millimetres
+                # (upstream #3939, C26). That is the answer for its tray, and Path 2 charged the
+                # tray the printer had cleared from 51% to 0% -- half a spool. Never on a guess:
+                # the tray the printer named and the positional default belong to another slot.
+                if mapping_source == "dispatched" and nonzero_slots:
+                    for u in filament_usage:
+                        if (u.get("used_g") or 0) > 0 or not u.get("slicer_used"):
+                            continue
+                        zero_slot = u.get("slot_id", 0)
+                        if _mapped_global_tray_id(zero_slot, slot_to_tray) is not None:
+                            handled_global_tray_ids.add(_resolve_global_tray_id(zero_slot, slot_to_tray, ams_trays))
 
         # Belt-and-braces against the multicolour runout double-count: every
         # tray the journal names is off-limits to the remain%-delta path.

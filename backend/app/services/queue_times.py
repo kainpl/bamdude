@@ -368,8 +368,10 @@ def filaments_for_row(
 def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None] | None:
     """``(types, colours)`` of the filaments a plate uses: a queue card's filament line.
 
-    The parser's own rule for an archive (``ThreeMFParser``): only filaments with a
-    positive usage, each type and each colour once, in the order listed; types
+    Only filaments the plate uses -- a positive usage, or a support filament the slicer
+    weighs at 0.00 g and marks used (``slicer_used``, upstream #3939, which lists it on the
+    queue card; the archive's own summary stays on the weighed ones) -- each type and
+    each colour once, in the order listed; types
     joined ``", "``, colours ``","``. Both readers' keys are taken — the 3MF on disk
     says ``used_g``, a library row's stored plate ``used_grams``.
 
@@ -380,7 +382,9 @@ def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None
     colors: list[str] = []
     for filament in filaments or ():
         grams = filament.get("used_g", filament.get("used_grams"))
-        if type(grams) not in (int, float) or not grams > 0:
+        # A support filament the slicer weighs at 0.00 g and marks used is one the plate uses
+        # (upstream #3939: the queue card lists it).
+        if type(grams) not in (int, float) or not (grams > 0 or (grams == 0 and filament.get("slicer_used"))):
             continue
         kind = str(filament.get("type") or "").strip()
         color = str(filament.get("color") or "").strip()

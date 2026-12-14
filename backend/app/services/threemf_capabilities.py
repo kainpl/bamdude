@@ -26,6 +26,7 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 
 from backend.app.services.library_helpers import names_carry_sliced_gcode
+from backend.app.utils.threemf_tools import slice_filament_is_used
 
 # X1/P1/A1 family default. Matches the slicer's curr_bed_type fallback —
 # a sensible "if we couldn't read it, assume the most common Bambu" guess.
@@ -150,7 +151,9 @@ def _parse_slice_info_colors(zf: zipfile.ZipFile, names: list[str]) -> list[str]
             used_amount = float(f.get("used_g", "0"))
         except (ValueError, TypeError):
             used_amount = 0
-        if fid is None or not fcolor or used_amount <= 0:
+        # The preview colours of what the G-code switches to: a support filament the slicer
+        # weighs at 0.00 g and marks used keeps its colour (upstream #3939).
+        if fid is None or not fcolor or not slice_filament_is_used(f, used_amount):
             continue
         try:
             tool_id = int(fid) - 1
