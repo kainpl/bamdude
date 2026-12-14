@@ -17,7 +17,9 @@ from backend.app.utils.direct_rack import (
     DIRECT_RACK_MESSAGES,
     SlotActions,
     TrayFacts,
+    hotend_of_tray,
     slot_actions,
+    tray_in_nozzle,
 )
 from backend.app.utils.tray_ids import TrayLayout, as_int, as_layout, bit_is_set, parse_mask, tray_flag_bit
 
@@ -85,6 +87,26 @@ def actions_of(client) -> dict[int, SlotActions]:
     )
 
 
+def unload_all(client) -> tuple[list[int], str | None]:
+    """The trays an Unload all takes now, or why it takes none (upstream #3531, #3737).
+
+    Bambu Studio's batch Unload offers every hotend whose filament is loaded
+    (``BatchUnloadModeBuilder``: its line ``loaded``, its nozzle not blocked):
+    here every tray in its hotend's nozzle that ``slot_actions`` lets unload.
+    With none, the refusal of the first loaded tray, else ``nothing_loaded``.
+    """
+    actions = actions_of(client)
+    if not actions:
+        return [], "nothing_loaded"
+    layout = as_layout(client.tray_layout())
+    rack = client.rack_state()
+    loaded = [tray for tray in sorted(actions) if tray_in_nozzle(hotend_of_tray(rack, layout, tray), tray)]
+    trays = [tray for tray in loaded if actions[tray].unload_refusal is None]
+    if trays:
+        return trays, None
+    return [], actions[loaded[0]].unload_refusal if loaded else "nothing_loaded"
+
+
 def filament_change_payload(client) -> dict | None:
     """A direct rack's running filament change for the printer card, else None.
 
@@ -120,10 +142,16 @@ def filament_change_payload(client) -> dict | None:
 
 
 def status_fields(client) -> dict:
-    """The printer status's direct-rack keys: ``rack_slot_actions`` and ``filament_change`` (REST and live)."""
+    """The printer status's direct-rack keys (REST and live).
+
+    ``rack_slot_actions``, ``rack_unload_all`` (the trays an Unload all takes,
+    or its refusal code) and ``filament_change``.
+    """
     actions = actions_of(client)
+    trays, refusal = unload_all(client)
     return {
         "rack_slot_actions": [actions[tray].to_dict() for tray in sorted(actions)],
+        "rack_unload_all": {"trays": trays, "refusal": refusal},
         "filament_change": filament_change_payload(client),
     }
 

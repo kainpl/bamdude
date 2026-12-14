@@ -1789,6 +1789,8 @@ export interface PrinterStatus {
    * rule, `services/direct_rack_actions`) — the backend refuses by the same answer.
    */
   rack_slot_actions?: RackSlotAction[];
+  /** A direct rack: the trays an Unload all takes now, or its refusal code (`direct_rack_actions.unload_all`). */
+  rack_unload_all?: { trays: number[]; refusal: string | null } | null;
   /** A direct rack's running filament change: its trays, the hand step it waits for, its two buttons. */
   filament_change?: FilamentChangeStatus | null;
   // Runout / filament-replacement guidance. Populated only while PAUSED.
@@ -13135,6 +13137,8 @@ export const api = {
     request<{ success: boolean }>(`/printers/${printerId}/ams/filament-change/${action}`, { method: 'POST' }),
   // trayId names the slot to unload — what tells a dual-nozzle printer which
   // hotend to act on. Omitted: whatever the printer-wide tray_now names.
+  amsUnloadAll: (printerId: number) =>
+    request<{ success: boolean; trays: number[] }>(`/printers/${printerId}/ams/unload-all`, { method: 'POST' }),
   amsUnloadFilament: (printerId: number, trayId?: number) =>
     request<{ success: boolean }>(
       `/printers/${printerId}/ams/unload` + (trayId !== undefined ? `?tray_id=${trayId}` : ''),

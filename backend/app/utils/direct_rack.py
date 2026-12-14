@@ -567,6 +567,7 @@ DIRECT_RACK_MESSAGES = {
     ),
     "no_slot": "This printer has no such slot",
     "unload_needs_source": "No hotend is loaded from that slot",
+    "nothing_loaded": "No hotend is loaded",
 }
 
 
@@ -805,6 +806,29 @@ def slot_actions(
             read_refusal=read_refusal,
         )
     return out
+
+
+def multi_unload_request(trays: Iterable[int], layout: TrayLayout) -> list[dict[str, int]] | None:
+    """The ``request_array`` of a direct rack's ``multi_slot_ams_change_filament`` unload; None elsewhere.
+
+    Bambu Studio's Unload of several hotends at once (``AFH/PageFilament.cpp``
+    ``batch_run`` → ``DeviceManager::command_multi_slot_ams_change_filament``):
+    ``{ams_id, slot_id}`` per tray, a rack AMS slot k as ``255 - k`` and every
+    other tray — an external input, a sub-AMS tray — as 255, "unload whatever
+    is loaded" on that feed. The order is the caller's.
+    """
+    if not layout.direct_rack:
+        return None
+    request: list[dict[str, int]] = []
+    for tray in trays:
+        rack_slot = layout.rack_slot(tray)
+        if rack_slot is not None:
+            request.append({"ams_id": rack_slot[0], "slot_id": 255 - rack_slot[1]})
+        elif layout.is_external(tray):
+            request.append({"ams_id": tray, "slot_id": 255})
+        else:
+            request.append({"ams_id": layout.slot_key(tray)[0], "slot_id": 255})
+    return request
 
 
 def change_filament_fields(tray: int, layout: TrayLayout, *, load: bool) -> dict[str, int] | None:

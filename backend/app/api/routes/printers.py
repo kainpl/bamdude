@@ -5987,6 +5987,32 @@ async def ams_unload_filament(
     return {"success": True}
 
 
+@router.post("/{printer_id}/ams/unload-all")
+async def ams_unload_all(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_CONTROL),
+    db: AsyncSession = Depends(get_db),
+):
+    """Unload every loaded hotend of a direct rack (H3C, P3C) at once – Bambu Studio's Unload (upstream #3531, #3737).
+
+    The trays are the ones Studio's batch Unload lets the operator pick, asked
+    of the same verdict the slot buttons show (``direct_rack_actions.unload_all``),
+    sent as one ``multi_slot_ams_change_filament``. The printer unloads them one
+    after another and then asks for the filament to be pulled out by hand.
+    """
+    from backend.app.services import direct_rack_actions
+
+    if not tray_layout_of(printer_id, printer_manager).direct_rack:
+        raise HTTPException(422, "Unload all is only for a printer with a hotend rack")
+    client = await _connected_client(printer_id, db)
+    trays, code = direct_rack_actions.unload_all(client)
+    if code is not None:
+        raise direct_rack_actions.refusal(code)
+    if not client.rack_unload_trays(trays):
+        raise HTTPException(400, "Failed to send unload command")
+    return {"success": True, "trays": trays}
+
+
 @router.post("/{printer_id}/ams/{ams_id}/read-all")
 async def read_all_ams_rfid(
     printer_id: int,

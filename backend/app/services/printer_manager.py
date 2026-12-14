@@ -3062,9 +3062,9 @@ def vt_trays_for(state: PrinterState, resolve_slot_k=None) -> list[AMSTray]:
 
 
 def _direct_rack_status_fields(printer_id: int | None, layout: TrayLayout) -> dict:
-    """``rack_slot_actions`` / ``filament_change`` of a direct rack's status; empty ones elsewhere."""
+    """``rack_slot_actions`` / ``rack_unload_all`` / ``filament_change`` of a direct rack's status; empty elsewhere."""
     if not layout.direct_rack or printer_id is None:
-        return {"rack_slot_actions": [], "filament_change": None}
+        return {"rack_slot_actions": [], "rack_unload_all": None, "filament_change": None}
     from backend.app.services import direct_rack_actions
 
     return direct_rack_actions.status_fields(printer_manager.get_client(printer_id))
@@ -3217,6 +3217,8 @@ def printer_state_to_dict(
         # A direct rack: each tray's load / unload / RFID verdict and the running
         # filament change (``services/direct_rack_actions`` — the routes refuse by it).
         "rack_slot_actions": rack_status["rack_slot_actions"],
+        # What an Unload all takes now, or why nothing (``direct_rack_actions.unload_all``).
+        "rack_unload_all": rack_status["rack_unload_all"],
         "filament_change": rack_status["filament_change"],
         # AMS Filament Backup (auto_switch_filament): True/False/None (#1766)
         "ams_auto_switch_filament": state.ams_auto_switch_filament,

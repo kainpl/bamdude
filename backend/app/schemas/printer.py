@@ -838,6 +838,8 @@ class PrinterStatus(BaseModel):
     # (``services/direct_rack_actions`` — Bambu Studio's per-tray rule, the routes
     # refuse by it) and the running filament change with its hand-step prompt.
     rack_slot_actions: list[dict] = []
+    # ``{"trays": [...], "refusal": code | None}``: what an Unload all takes now (one command).
+    rack_unload_all: dict | None = None
     filament_change: dict | None = None
     # Runout / filament-replacement guidance (upstream #2587). Populated only while
     # the print is PAUSED. Both are global tray IDs (utils/tray_ids) so the

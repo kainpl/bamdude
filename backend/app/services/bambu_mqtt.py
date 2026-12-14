@@ -13522,6 +13522,41 @@ class BambuMQTTClient:
         self._client.publish(self.topic_publish, command_json, qos=1)
         return True
 
+    def rack_unload_trays(self, trays: list[int]) -> bool:
+        """Unload several hotends of a direct rack at once, as Bambu Studio's Unload (upstream #3531, #3737).
+
+        One ``multi_slot_ams_change_filament`` naming every tray
+        (``direct_rack.multi_unload_request``); with one tray Studio sends the
+        single ``ams_change_filament``, and so does this. No ``temper_check``:
+        Studio sends it only as false, and only for a load. The printer unloads
+        the hotends one after another and asks for the hand pull at the end.
+        """
+        from backend.app.utils.direct_rack import multi_unload_request
+
+        if len(trays) == 1:
+            return self._rack_change_filament(trays[0], load=False)
+        layout = self.tray_layout()
+        request = multi_unload_request(trays, layout)
+        if not request or not all(_rack_reaches(layout, tray) for tray in trays):
+            logger.info("[%s] Unload of trays %s not sent: no such slot", self.serial_number, trays)
+            return False
+        if not self._client or not self.state.connected:
+            logger.warning("[%s] Cannot unload filament: not connected", self.serial_number)
+            return False
+        self._sequence_id += 1
+        command = {
+            "print": {
+                "command": "multi_slot_ams_change_filament",
+                "sequence_id": str(self._sequence_id),
+                "is_load": False,
+                "request_array": request,
+            }
+        }
+        command_json = json.dumps(command)
+        logger.info("[%s] Publishing multi_slot_ams_change_filament (unload): %s", self.serial_number, command_json)
+        self._client.publish(self.topic_publish, command_json, qos=1)
+        return True
+
     def ams_load_filament(self, tray_id: int, extruder_id: int | None = None, *, temper_check: bool = True) -> bool:
         """Load filament from a specific AMS tray.
 
