@@ -575,6 +575,8 @@ export default {
       "printer_offline": "Printer offline",
       "maintenance": "Printer in maintenance mode",
       "plate_changer_empty": "Plate changer empty",
+      "filament_wait": "Waiting for filament",
+      "filament_short": "Not enough filament on the spool",
       "plate_not_cleared": "Plate not cleared",
       "drying": "Waiting for drying",
       "scheduled": "Scheduled start",

@@ -585,6 +585,8 @@ export default {
       "printer_offline": "Немає зв’язку з принтером",
       "maintenance": "Принтер у режимі обслуговування",
       "plate_changer_empty": "Змінювач пластин порожній",
+      "filament_wait": "Чекає на філамент",
+      "filament_short": "Замало філаменту на котушці",
       "plate_not_cleared": "Стіл не очищено",
       "drying": "Очікує завершення сушіння",
       "scheduled": "Запуск за розкладом",
