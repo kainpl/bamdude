@@ -23,8 +23,6 @@ import {
   COLOR_QUALITY_MAX,
   colorDistance,
   colorQuality,
-  nearerColour,
-  autoMatchFilament,
   filamentTypesCompatible,
 } from '../../utils/amsHelpers';
 
@@ -77,82 +75,6 @@ describe('colorDistance', () => {
     const green = colorDistance('1E4821', '007040')!;
     const purple = colorDistance('1E4821', '301020')!;
     expect(green).toBeLessThan(purple / 3);
-  });
-});
-
-describe('nearerColour', () => {
-  it('takes the first candidate when there is no incumbent', () => {
-    const only = { color: '2FA04F' };
-    expect(nearerColour(undefined, only, '30A050')).toBe(only);
-  });
-
-  it('prefers the closer of two', () => {
-    const far = { color: '1E9040' };
-    const near = { color: '2FA04F' };
-    expect(nearerColour(far, near, '30A050')).toBe(near);
-    expect(nearerColour(near, far, '30A050')).toBe(near);
-  });
-
-  it('keeps the incumbent when the candidate has no readable colour', () => {
-    // Unreadable is not "far", but it is not evidence of nearness either.
-    const incumbent = { color: '2FA04F' };
-    expect(nearerColour(incumbent, { color: '' }, '30A050')).toBe(incumbent);
-  });
-
-  it('takes an unreadable incumbent over nothing, then loses to a readable one', () => {
-    const unreadable = { color: '' };
-    const readable = { color: '2FA04F' };
-    expect(nearerColour(undefined, unreadable, '30A050')).toBe(unreadable);
-    expect(nearerColour(unreadable, readable, '30A050')).toBe(readable);
-  });
-});
-
-describe('autoMatchFilament', () => {
-  const tray = (globalTrayId: number, color: string, type = 'PLA') => ({ globalTrayId, color, type });
-
-  it('takes the nearest eligible spool, not the first', () => {
-    const picked = autoMatchFilament(
-      { type: 'PLA', color: '30A050' },
-      [tray(1, '1E9040'), tray(2, '2FA04F')],
-      new Set(),
-    );
-    expect(picked?.globalTrayId).toBe(2);
-  });
-
-  it('and the earlier slot when that one is nearer', () => {
-    const picked = autoMatchFilament(
-      { type: 'PLA', color: '30A050' },
-      [tray(1, '2FA04F'), tray(2, '1E9040')],
-      new Set(),
-    );
-    expect(picked?.globalTrayId).toBe(1);
-  });
-
-  it('never lets a near match overtake an exact one', () => {
-    const picked = autoMatchFilament(
-      { type: 'PLA', color: '30A050' },
-      [tray(1, '2FA04F'), tray(2, '30A050')],
-      new Set(),
-    );
-    expect(picked?.globalTrayId).toBe(2);
-  });
-
-  it('still prefers a near match over a type-only fallback', () => {
-    const picked = autoMatchFilament(
-      { type: 'PLA', color: '30A050' },
-      [tray(1, 'FF0000'), tray(2, '2FA04F')],
-      new Set(),
-    );
-    expect(picked?.globalTrayId).toBe(2);
-  });
-
-  it('does not match a different type however close the colour', () => {
-    const picked = autoMatchFilament(
-      { type: 'PETG', color: '30A050' },
-      [tray(1, '30A050', 'PLA')],
-      new Set(),
-    );
-    expect(picked).toBeUndefined();
   });
 });
 

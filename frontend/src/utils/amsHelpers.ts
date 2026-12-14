@@ -546,80 +546,6 @@ export function sortByRemainAscending<T extends { remain?: number }>(items: T[])
 }
 
 /**
- * Auto-match a filament requirement to a loaded filament, respecting nozzle constraints.
- * Used by both single-printer (FilamentMapping) and multi-printer (InlineMappingEditor) paths.
- *
- * ``preferLowest`` mirrors the ``prefer_lowest_filament`` setting. It matters
- * here because the dispatcher will NOT re-derive a mapping the Print dialog
- * already pinned — a stored mapping is consumed as it stands by the routing
- * plan and its preflight — so if this function ignores the setting, the setting
- * is simply ignored on the whole Print → pick printer → Add to queue path.
- */
-export function autoMatchFilament(
-  req: FilamentMatchRequirement & { nozzle_id?: number | null },
-  loadedFilaments: {
-    globalTrayId: number;
-    type?: string;
-    color?: string;
-    trayInfoIdx?: string;
-    extruderId?: number;
-    remain?: number;
-    advertisedColor?: string;
-    advertisedTrayInfoIdx?: string;
-  }[],
-  usedTrayIds: Set<number>,
-  preferredTrayId?: number | null,
-  preferLowest = false,
-): typeof loadedFilaments[number] | undefined {
-  const byNozzle = filterFilamentsByNozzle(loadedFilaments, req.nozzle_id);
-  const nozzleFilaments = preferLowest ? sortByRemainAscending(byNozzle) : byNozzle;
-
-  // One-colour print: prefer the spool already loaded in the extruder
-  // (tray_now) over an AMS swap. Type still gates. See matchLoadedExtruderTray.
-  if (preferredTrayId != null) {
-    const extruderTray = matchLoadedExtruderTray(
-      req,
-      nozzleFilaments.filter((f) => !usedTrayIds.has(f.globalTrayId)),
-      preferredTrayId,
-    );
-    if (extruderTray && filamentColorMatches(req, extruderTray)) return extruderTray;
-  }
-
-  const exactMatch = nozzleFilaments.find(
-    (f) =>
-      !usedTrayIds.has(f.globalTrayId) &&
-      filamentRequirementMatches(req, f) &&
-      // В1 (owner, 2026-09-30): a colour declared for AMS backup ranks as exact.
-      normalizeColorForCompare(declaredColor(f)) === normalizeColorForCompare(req.color)
-  );
-  // ⚠️ `reduce`, not `find`: among the spools the tolerance admits, take the
-  // one that LOOKS closest rather than the one that happens to sit first. The
-  // scheduler does the same, and the two must agree or this dialog promises a
-  // spool the dispatch would not pick.
-  const similarMatch = exactMatch || req.strict_color_match
-    ? undefined
-    : nozzleFilaments
-        .filter(
-          (f) =>
-            !usedTrayIds.has(f.globalTrayId) &&
-            filamentRequirementMatches(req, f) &&
-            filamentColorMatches(req, f)
-        )
-        .reduce<typeof loadedFilaments[number] | undefined>(
-          (best, f) => nearerColour(best, f, req.color),
-          undefined
-        );
-  const typeOnlyMatch = req.strict_color_match
-    ? undefined
-    : exactMatch || similarMatch
-      ? undefined
-      : nozzleFilaments.find(
-          (f) => !usedTrayIds.has(f.globalTrayId) && filamentRequirementMatches(req, f)
-        );
-  return exactMatch ?? similarMatch ?? typeOnlyMatch;
-}
-
-/**
  * For a single-filament (one-colour) print, return the spool currently
  * loaded into the extruder (`tray_now`) when it is among the available
  * candidates and type-compatible with the requirement.
@@ -1079,25 +1005,4 @@ export function colorQuality(wanted: string | undefined, offered: string | undef
   const distance = wanted && offered ? colorDistance(wanted, offered) : null;
   if (distance === null) return 0;
   return COLOR_QUALITY_MAX - Math.min(Math.floor(distance * 100 + 0.5), COLOR_QUALITY_MAX);
-}
-
-/**
- * Whichever of two candidates looks closer to `required`.
- *
- * ⚠️ Among the spools the tolerance already admits, the FIRST in tray order used
- * to win — and tray order is where spools happen to sit in the AMS, not how
- * close they look. Eligibility is untouched (still `colorsAreSimilar`); this
- * only reorders candidates that already qualified.
- */
-export function nearerColour<T extends { color?: string }>(
-  incumbent: T | undefined,
-  candidate: T,
-  required: string | undefined,
-): T {
-  if (!incumbent) return candidate;
-  const incumbentDistance = colorDistance(incumbent.color, required);
-  const candidateDistance = colorDistance(candidate.color, required);
-  if (candidateDistance === null) return incumbent;
-  if (incumbentDistance === null) return candidate;
-  return candidateDistance < incumbentDistance ? candidate : incumbent;
 }
