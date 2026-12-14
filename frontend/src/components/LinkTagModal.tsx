@@ -6,6 +6,7 @@ import { api, ApiError } from '../api/client';
 import type { InventorySpool, SpoolAssignment } from '../api/client';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { Select } from './Select';
 import { SpoolLinkPicker } from './SpoolLinkPicker';
 import { useToast } from '../contexts/ToastContext';
 import { useLinkableSpools } from '../hooks/useLinkableSpools';
@@ -167,8 +168,8 @@ export function LinkTagModal({ target, onClose, onLinked }: LinkTagModalProps) {
         {assignments && assignments.length > 1 && (
           <label className="block text-sm text-white">
             {t('inventory.rfidLink.selectSlot')}
-            <select
-              className="mt-1 w-full rounded border border-bambu-dark-tertiary bg-bambu-dark p-2"
+            <Select
+              className="mt-1 w-full min-w-0"
               value={assignmentId ?? ''}
               disabled={pending}
               onChange={(event) => setAssignmentId(Number(event.target.value))}
@@ -181,7 +182,7 @@ export function LinkTagModal({ target, onClose, onLinked }: LinkTagModalProps) {
                   {assignmentLabel(row)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         <SpoolLinkPicker
