@@ -9,7 +9,7 @@
  * Everything here is pure arithmetic, which is why it is a module rather than
  * hooks inside the canvas — it is the part worth testing.
  */
-import type { LabelTemplateElement } from '../../api/client';
+import type { LabelSubject, LabelTemplateElement } from '../../api/client';
 
 /** Nothing may be smaller than this. Below it a box cannot be grabbed again. */
 export const MIN_SIDE_MM = 1;
@@ -164,6 +164,13 @@ export const boxOf = (element: LabelTemplateElement): Box => ({
   h_mm: element.h_mm,
 });
 
+/** What a new element shows, in each subject's vocabulary – a spool field on an
+ *  order design would print its braces. */
+const STARTING_FIELDS: Record<LabelSubject, Record<LabelTemplateElement['type'], string>> = {
+  spool: { qr: '{deeplink}', barcode: '{ean}', swatch: '{color_hex_all}', text: '{display_name}' },
+  order: { qr: '{order_link}', barcode: '{order_code}', swatch: '{order_color}', text: '{order_name}' },
+};
+
 /**
  * A new element, sized to something usable on this label rather than to a
  * constant — a 12 mm QR is most of a 20 mm label and a corner of a 75 mm one.
@@ -172,7 +179,9 @@ export function newElement(
   type: LabelTemplateElement['type'],
   widthMm: number,
   heightMm: number,
+  subject: LabelSubject = 'spool',
 ): LabelTemplateElement {
+  const fields = STARTING_FIELDS[subject];
   const shortest = Math.min(widthMm, heightMm);
   const box = {
     x_mm: roundMm(widthMm * 0.1),
@@ -184,7 +193,7 @@ export function newElement(
   switch (type) {
     case 'qr': {
       const side = roundMm(Math.min(shortest * 0.5, 16));
-      return { type: 'qr', ...box, w_mm: side, h_mm: side, content: '{deeplink}' };
+      return { type: 'qr', ...box, w_mm: side, h_mm: side, content: fields.qr };
     }
     case 'barcode':
       return {
@@ -192,17 +201,18 @@ export function newElement(
         ...box,
         w_mm: roundMm(widthMm * 0.7),
         h_mm: roundMm(Math.max(MIN_SIDE_MM, heightMm * 0.25)),
-        content: '{ean}',
-        symbology: 'ean13',
+        content: fields.barcode,
+        // An order code is letters and digits: EAN-13 takes twelve digits only.
+        symbology: subject === 'order' ? 'code128' : 'ean13',
       };
     case 'swatch':
-      return { type: 'swatch', ...box, w_mm: roundMm(shortest * 0.2), content: '{color_hex_all}', shape: 'rect' };
+      return { type: 'swatch', ...box, w_mm: roundMm(shortest * 0.2), content: fields.swatch, shape: 'rect' };
     case 'text':
     default:
       return {
         type: 'text',
         ...box,
-        content: '{display_name}',
+        content: fields.text,
         size_mm: box.h_mm,
         bold: false,
         italic: false,

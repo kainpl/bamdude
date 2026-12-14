@@ -37,6 +37,7 @@ import {
   type LabelTemplate,
   type LabelTemplateElement,
   type LabelTemplateInput,
+  type LabelSubject,
   type LabelTarget,
 } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
@@ -74,6 +75,7 @@ const asInput = (template: LabelTemplate): LabelTemplateInput => ({
   height_mm: template.height_mm,
   shape: template.shape,
   target: template.target,
+  subject: template.subject ?? 'spool',
   elements: template.elements,
 });
 
@@ -218,7 +220,7 @@ export function LabelTemplateEditor() {
 
   const addElement = (type: LabelTemplateElement['type']) => {
     if (!draft) return;
-    const element = newElement(type, draft.width_mm, draft.height_mm);
+    const element = newElement(type, draft.width_mm, draft.height_mm, draft.subject ?? 'spool');
     commit({ ...draft, elements: [...draft.elements, element] });
     setSelected(draft.elements.length);
   };
@@ -310,6 +312,7 @@ export function LabelTemplateEditor() {
         // colour is available until somebody says this is for a thermal
         // head, and taking it away is the deliberate act.
         target: 'driver',
+        subject: 'spool',
         elements: [newElement('text', 50, 30)],
       }),
     onSuccess: (row) => {
@@ -387,6 +390,10 @@ export function LabelTemplateEditor() {
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{row.name}</span>
+                  {/* A design about an order says so: it is not offered beside a spool. */}
+                  {row.subject === 'order' && (
+                    <span className="block truncate text-xs text-bambu-green">{t('labelEditor.subject.order')}</span>
+                  )}
                   {row.description && <span className="block truncate text-xs opacity-70">{row.description}</span>}
                 </span>
                 <span className="text-xs shrink-0">
@@ -451,6 +458,26 @@ export function LabelTemplateEditor() {
                   </Select>
                   <span className="text-xs text-bambu-gray">
                     {draft.target === 'thermal' ? t('labelEditor.target.thermalHint') : t('labelEditor.target.driverHint')}
+                  </span>
+                </div>
+
+                {/* What the label is about: which fields it may show, and which
+                    print dialog offers it – a spool's or an order's. */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs text-bambu-gray" htmlFor="label-subject">
+                    {t('labelEditor.subject.label')}
+                  </label>
+                  <Select
+                    size="sm"
+                    id="label-subject"
+                    value={draft.subject ?? 'spool'}
+                    onChange={(e) => commit({ ...draft, subject: e.target.value as LabelSubject })}
+                  >
+                    <option value="spool">{t('labelEditor.subject.spool')}</option>
+                    <option value="order">{t('labelEditor.subject.order')}</option>
+                  </Select>
+                  <span className="text-xs text-bambu-gray">
+                    {draft.subject === 'order' ? t('labelEditor.subject.orderHint') : t('labelEditor.subject.spoolHint')}
                   </span>
                 </div>
 
@@ -565,6 +592,7 @@ export function LabelTemplateEditor() {
                 element={draft.elements[selected]}
                 widthMm={draft.width_mm}
                 heightMm={draft.height_mm}
+                subject={draft.subject ?? 'spool'}
                 onChange={(next) => setElement(selected, next)}
                 onDelete={() => removeElement(selected)}
               />

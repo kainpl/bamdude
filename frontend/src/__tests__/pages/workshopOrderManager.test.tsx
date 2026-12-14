@@ -67,7 +67,7 @@ describe('an order manager – orders:*, products:read, customers:read + create,
   it('the order menu offers completing, never issuing or banking', () => {
     const actions = orderMenuItems(
       { status: 'active', bankable_surplus: 3 },
-      { update: true, create: true, remove: true, issue: false },
+      { update: true, create: true, remove: true, issue: false, label: true },
       'detail',
     ).map((i) => i.action);
     expect(actions).toContain('complete');

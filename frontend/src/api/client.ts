@@ -514,6 +514,40 @@ async function sendForm<T>(
   return response.json();
 }
 
+/**
+ * POST a JSON body and take a file back (a PDF, a PNG, a ZIP), with the headers every call
+ * carries: the time zone and the interface language, as `request()` sends them, and the
+ * token, refreshed once on a 401. A refusal is an `ApiError` with the server's sentence.
+ */
+async function postForFile(endpoint: string, body: unknown, signal?: AbortSignal, __isRetry = false): Promise<Response> {
+  if (authToken && !__isRetry && isTokenNearExpiry()) {
+    await refreshAccessToken();
+  }
+  const interfaceLanguage = getInterfaceLanguage();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
+  };
+  if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+    cache: 'no-store',
+    credentials: 'include',
+  });
+  if (response.status === 401 && !__isRetry && (await refreshAccessToken())) {
+    return postForFile(endpoint, body, signal, true);
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new ApiError(formatErrorDetail(error.detail, response.status), response.status);
+  }
+  return response;
+}
+
 /** Extensions the desktop slicers open over the handoff. */
 const SLICER_URL_EXTENSIONS = ['3mf', 'stl', 'step', 'stp'];
 
@@ -9830,6 +9864,9 @@ export interface LabelTemplate {
    *  use colour — it could be landing on an inkjet or a laser; `thermal` goes
    *  to a one-bit head, where a colour element is refused rather than dropped. */
   target: LabelTarget;
+  /** What the label is about – its text resolves in that subject's vocabulary,
+   *  and only that subject's print dialog offers it. */
+  subject: LabelSubject;
   elements: LabelTemplateElement[];
   /** Set on the designs that shipped with BamDude. It resolves the names the
    *  print API accepts and records where the row came from.
@@ -9851,10 +9888,15 @@ export interface LabelTemplateInput {
   height_mm: number;
   shape: 'rect' | 'round';
   target: LabelTarget;
+  /** Omitted on a save, a design keeps its own; a new one is a spool's. */
+  subject?: LabelSubject;
   elements: LabelTemplateElement[];
 }
 
 export type LabelTarget = 'driver' | 'thermal';
+
+/** What a label is about: a spool on the shelf, or an order's bag of parts. */
+export type LabelSubject = 'spool' | 'order';
 
 export interface LabelPlaceholder {
   key: string;
@@ -9994,6 +10036,8 @@ export interface LabelJob {
   id: number;
   device_id: number;
   spool_id: number | null;
+  /** The order an order label was drawn for (G04 · N30); kept after the order is gone. */
+  project_id: number | null;
   template_id: number | null;
   width_mm: number;
   height_mm: number;
@@ -10020,6 +10064,24 @@ export interface LabelCassette {
   width_mm: number;
   height_mm: number;
   name: string | null;
+}
+
+/** One order to label, and what this bag holds – typed when printing, never stored. */
+export interface OrderLabelEntry {
+  project_id: number;
+  quantity?: number | null;
+  note?: string | null;
+}
+
+/** Order labels as a PDF: one label a page, or laid onto a sheet. */
+export interface OrderLabelRequest {
+  orders: OrderLabelEntry[];
+  /** An order design; omitted, the one BamDude seeds. */
+  template_id?: number;
+  sheet_id?: number;
+  starting_position?: number;
+  /** The same label again for each order, side by side. */
+  copies?: number;
 }
 
 export interface SpoolLabelRequest {
@@ -15281,7 +15343,9 @@ export const api = {
     request<LabelTemplate>(`/label-templates/${id}/duplicate`, { method: 'POST' }),
   deleteLabelTemplate: (id: number) =>
     request<void>(`/label-templates/${id}`, { method: 'DELETE' }),
-  getLabelPlaceholders: () => request<LabelPlaceholder[]>('/label-templates/placeholders'),
+  // ⚠️ The subject is REQUIRED: called as a bare `queryFn` TanStack would hand it the query context.
+  getLabelPlaceholders: (subject: LabelSubject) =>
+    request<LabelPlaceholder[]>(`/label-templates/placeholders?subject=${subject}`),
   getLabelSheets: () => request<LabelSheet[]>('/label-templates/sheets'),
   createLabelSheet: (body: LabelSheetInput) =>
     request<LabelSheet>('/label-templates/sheets', { method: 'POST', body: JSON.stringify(body) }),
@@ -15422,6 +15486,29 @@ export const api = {
     }
     return response.blob();
   },
+
+  // ── Order labels (G04 · N30) ──────────────────────────────────────────
+  // Binary answers through postForFile: it sends the time zone (the last print is
+  // dated in the reader's day) and the language a refusal comes back in.
+  printOrderLabels: async (body: OrderLabelRequest): Promise<Blob> =>
+    (await postForFile('/order-labels', body)).blob(),
+  renderOrderLabelPictures: async (
+    body: OrderLabelRequest & { dpi: LabelPictureDpi },
+    signal?: AbortSignal,
+  ): Promise<LabelPictures> => {
+    const response = await postForFile('/order-labels/png', body, signal);
+    return {
+      blob: await response.blob(),
+      filename: parseContentDispositionFilename(response.headers.get('Content-Disposition')),
+      warnings: parseLabelWarnings(response.headers.get('X-Label-Warnings')),
+    };
+  },
+  createOrderLabelJobs: (body: { device_id: number; orders: OrderLabelEntry[]; template_id?: number; copies?: number }) =>
+    request<LabelJob[]>('/order-labels/jobs', { method: 'POST', body: JSON.stringify(body) }),
+  previewOrderDeviceLabel: async (
+    body: { device_id: number; order: OrderLabelEntry; template_id?: number },
+    signal?: AbortSignal,
+  ): Promise<Blob> => (await postForFile('/order-labels/jobs/preview', body, signal)).blob(),
 
   // Filament family catalog (spec A)
   getFilamentFamilies: (q = '', limit = 200) =>

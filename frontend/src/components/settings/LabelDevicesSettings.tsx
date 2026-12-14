@@ -649,6 +649,7 @@ function RecentJobs() {
           <span className="text-bambu-gray truncate">
             #{job.id} · {t(`labelDevices.status.${job.status}`, job.status)}
             {job.spool_id !== null && ` · ${t('labelDevices.forSpool', { id: job.spool_id })}`}
+            {job.project_id !== null && ` · ${t('labelDevices.forOrder', { id: job.project_id })}`}
             {/* The device's own words, not a paraphrase — it is the only
                 diagnosis there is. */}
             {job.error && ` – ${job.error}`}

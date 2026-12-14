@@ -261,4 +261,20 @@ describe('a label printer on the network (upstream #3612)', () => {
       }),
     );
   });
+
+  it('names what each recent job was printed for – a spool or an order (G04 · N30)', async () => {
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ device_labels_enabled: true } as never);
+    vi.spyOn(api, 'getLabelDevices').mockResolvedValue([networkPrinter()]);
+    const job = { device_id: 2, template_id: 11, width_mm: 58, height_mm: 22, copies: 1, status: 'done', attempts: 1, error: null, claimed_at: null, created_at: null };
+    vi.spyOn(api, 'getLabelJobs').mockResolvedValue([
+      { ...job, id: 8, spool_id: null, project_id: 12 },
+      { ...job, id: 7, spool_id: 3, project_id: null },
+    ]);
+
+    renderPanel();
+
+    expect(await screen.findByText(/#8 .* labelDevices\.forOrder/)).toBeInTheDocument();
+    expect(screen.getByText(/#7 .* labelDevices\.forSpool/)).toBeInTheDocument();
+    expect(screen.queryByText(/#7 .* labelDevices\.forOrder/)).not.toBeInTheDocument();
+  });
 });

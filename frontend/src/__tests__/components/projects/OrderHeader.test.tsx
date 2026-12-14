@@ -259,6 +259,7 @@ describe('OrderHeader · actions', () => {
       'Mark completed',
       'Cancel',
       'Cover…',
+      'Print label…',
       'Delete',
     ]);
     expect(within(menu).queryByRole('menuitem', { name: /auto/i })).toBeNull();
@@ -279,11 +280,11 @@ describe('OrderHeader · actions', () => {
     expect(run).toHaveBeenCalledWith('cover', expect.objectContaining({ id: 1 }), expect.objectContaining({ order: expect.anything() }));
   });
 
-  it('gives a reader no actions at all – no buttons and no menu', () => {
+  it('gives a reader no writing action – no buttons, and a menu with the order label only (G04 · N30)', () => {
     auth.granted = new Set(['orders:read', 'products:read', 'customers:read', 'stock:read']);
     mount(makeOrder());
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Order actions OR-0001' })).toBeNull();
+    expect(within(openMenu()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Print label…']);
   });
 
   it('opens the full page from the workspace, with a name that says so', () => {

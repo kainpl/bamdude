@@ -66,7 +66,7 @@ const row = (over: Partial<OrderListItem> = {}): OrderListItem => ({
   ...over,
 });
 
-const ALL = { update: true, create: true, remove: true, issue: true };
+const ALL = { update: true, create: true, remove: true, issue: true, label: true };
 
 describe('orderMenuItems', () => {
   it('offers an active order every action, in the agreed order', () => {
@@ -78,18 +78,19 @@ describe('orderMenuItems', () => {
       { action: 'bank' },
       { action: 'complete' },
       { action: 'cancel' },
+      { action: 'label' },
       { action: 'delete', danger: true, separatorBefore: true },
     ]);
   });
 
   it('offers a closed order reopening, never completing or cancelling', () => {
     const actions = orderMenuItems(toOrderRef(row({ status: 'completed' })), ALL, 'list').map((i) => i.action);
-    expect(actions).toEqual(['open', 'edit', 'duplicate', 'reopen', 'delete']);
+    expect(actions).toEqual(['open', 'edit', 'duplicate', 'reopen', 'label', 'delete']);
   });
 
   it('gives the detail the cover and no «open»', () => {
     const actions = orderMenuItems(toOrderRef(row()), ALL, 'detail').map((i) => i.action);
-    expect(actions).toEqual(['edit', 'duplicate', 'fulfil', 'complete', 'cancel', 'cover', 'delete']);
+    expect(actions).toEqual(['edit', 'duplicate', 'fulfil', 'complete', 'cancel', 'cover', 'label', 'delete']);
   });
 
   it('offers the surplus only while there is some to bank', () => {
@@ -100,12 +101,22 @@ describe('orderMenuItems', () => {
     ).toContain('bank');
   });
 
-  it('gives a reader no menu at all – «open» alone is not a menu (R06)', () => {
-    expect(orderMenuItems(toOrderRef(row()), { update: false, create: false, remove: false, issue: false }, 'list')).toEqual([]);
+  it('gives no menu at all to a caller with no action – «open» alone is not a menu (R06)', () => {
+    expect(
+      orderMenuItems(toOrderRef(row()), { update: false, create: false, remove: false, issue: false, label: false }, 'list'),
+    ).toEqual([]);
+  });
+
+  it('gives a reader the order label, and so a menu (G04 · N30)', () => {
+    const reader = { update: false, create: false, remove: false, issue: false, label: true };
+    expect(orderMenuItems(toOrderRef(row()), reader, 'list')).toEqual([{ action: 'open' }, { action: 'label' }]);
+    expect(orderMenuItems(toOrderRef(row()), reader, 'detail')).toEqual([{ action: 'label' }]);
   });
 
   it('keeps «open» and the separator beside a lone delete', () => {
-    expect(orderMenuItems(toOrderRef(row()), { update: false, create: false, remove: true, issue: false }, 'list')).toEqual([
+    expect(
+      orderMenuItems(toOrderRef(row()), { update: false, create: false, remove: true, issue: false, label: false }, 'list'),
+    ).toEqual([
       { action: 'open' },
       { action: 'delete', danger: true, separatorBefore: true },
     ]);
@@ -350,9 +361,27 @@ describe('the order action host', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a reader no menu trigger at all (R06)', () => {
+  it('shows a reader «open» and the order label, nothing that writes (R06, G04 · N30)', () => {
     auth.granted = new Set(['orders:read', 'products:read', 'customers:read', 'stock:read']);
     render(<Page initial={[row()]} />);
+    openMenu();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Open', 'Print label…']);
+  });
+
+  it('shows no menu trigger to a caller with no action at all (R06)', () => {
+    auth.granted = new Set(['products:read']);
+    render(<Page initial={[row()]} />);
     expect(screen.queryByRole('button', { name: 'Order actions OR-0001' })).not.toBeInTheDocument();
+  });
+
+  it('opens the order label dialog from the menu (G04 · N30)', async () => {
+    vi.spyOn(api, 'getLabelTemplates').mockResolvedValue([]);
+    vi.spyOn(api, 'getLabelSheets').mockResolvedValue([]);
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({} as never);
+    render(<Page initial={[row()]} />);
+    openMenu();
+    pick('Print label…');
+    const dialog = await screen.findByRole('dialog', { name: 'Order label' });
+    expect(dialog).toHaveTextContent('OR-0001 · Ten flasks');
   });
 });

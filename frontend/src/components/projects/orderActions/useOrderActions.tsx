@@ -14,6 +14,7 @@ import { PlateFitDialog, type PlateFitDoor } from '../PlateFitDialog';
 import { OrderPrinterResourcesDialog } from '../OrderPrinterResourcesDialog';
 import type { OrderResourceDoor } from '../OrderPrinterResources';
 import { OrderPartRecountDialog, type RecountDoor } from '../OrderPartRecountDialog';
+import { OrderLabelDialog } from '../OrderLabelDialog';
 
 /** What a door can add to an action: the full source it has, the issue dialog's start. */
 export interface RunExtra {
@@ -44,7 +45,8 @@ type Active =
   | { kind: 'fulfil'; ref: OrderRef; mode: FulfilmentMode; complete: boolean }
   | { kind: 'confirm'; which: OrderConfirmKind; ref: OrderRef; onDeleted?: () => void }
   | { kind: 'bank'; ref: OrderRef; order: Order | undefined }
-  | { kind: 'cover'; order: Order };
+  | { kind: 'cover'; order: Order }
+  | { kind: 'label'; ref: OrderRef };
 
 /**
  * The ONE host of an order's dialogs (WS-13 E6 B01): the form, the duplicate, the
@@ -144,6 +146,9 @@ export function useOrderActions({
       case 'cover':
         if (isDetail(extra.order)) open({ kind: 'cover', order: extra.order });
         return;
+      case 'label':
+        open({ kind: 'label', ref });
+        return;
     }
   };
 
@@ -199,6 +204,10 @@ export function useOrderActions({
     dialogs = <BankSurplusDialog order={active.ref} detail={active.order} onClose={close} />;
   } else if (active?.kind === 'cover') {
     dialogs = <OrderCoverDialog order={active.order} onClose={close} />;
+  } else if (active?.kind === 'label') {
+    dialogs = (
+      <OrderLabelDialog orders={[{ id: active.ref.id, code: active.ref.code, name: active.ref.name }]} onClose={close} />
+    );
   }
 
   return { run, create, dialogs, plateFit: (door) => open({ kind: 'plateFit', door }),

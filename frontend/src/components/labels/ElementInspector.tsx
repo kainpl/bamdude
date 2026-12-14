@@ -9,7 +9,13 @@ import { useTranslation } from 'react-i18next';
 import { NumberInput } from '../NumberInput';
 import { useQuery } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import { api, type LabelPlaceholder, type LabelSwatchShape, type LabelTemplateElement } from '../../api/client';
+import {
+  api,
+  type LabelPlaceholder,
+  type LabelSubject,
+  type LabelSwatchShape,
+  type LabelTemplateElement,
+} from '../../api/client';
 import { Button } from '../Button';
 import { MIN_SIDE_MM, roundMm } from './labelGeometry';
 import { Select } from '../Select';
@@ -18,6 +24,8 @@ interface ElementInspectorProps {
   element: LabelTemplateElement;
   widthMm: number;
   heightMm: number;
+  /** Whose vocabulary the field buttons offer – the design's subject. */
+  subject?: LabelSubject;
   onChange: (next: LabelTemplateElement) => void;
   onDelete: () => void;
 }
@@ -28,6 +36,7 @@ export function ElementInspector({
   element,
   widthMm,
   heightMm,
+  subject = 'spool',
   onChange,
   onDelete,
 }: ElementInspectorProps) {
@@ -36,8 +45,8 @@ export function ElementInspector({
   // ⚠️ Served, not duplicated. The picker and the renderer have to agree about
   // what `{remaining_g}` means, and a second hand-kept list is how they stop.
   const { data: placeholders } = useQuery({
-    queryKey: ['label-placeholders'],
-    queryFn: api.getLabelPlaceholders,
+    queryKey: ['label-placeholders', subject],
+    queryFn: () => api.getLabelPlaceholders(subject),
     staleTime: Infinity,
   });
 
