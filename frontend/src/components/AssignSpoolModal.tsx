@@ -319,16 +319,18 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
         tray_id: trayId,
         mid_print_replacement: midPrintReplacement,
       }),
-    onSuccess: (_data, variables) => {
+    onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['spoolman-inventory-spools'] });
       queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
+      // As the built-in assign: an offline printer got nothing, and its slot is
+      // configured once it is back online (upstream #3771).
       showToast(
         currentSpool
-          ? t('inventory.replaceSuccess', {
+          ? t(data.printer_offline ? 'inventory.replacePendingOnline' : 'inventory.replaceSuccess', {
               old: currentSpool.displayName,
               new: pickedDisplayName(variables.spoolmanSpoolId, spoolmanSpools),
             })
-          : t('inventory.assignSuccess'),
+          : t(data.printer_offline ? 'inventory.assignPendingOnline' : 'inventory.assignSuccess'),
         'success',
       );
       onAssigned?.();

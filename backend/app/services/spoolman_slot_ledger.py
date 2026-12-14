@@ -30,24 +30,91 @@ from sqlalchemy import text
 
 _SLOT = "printer_id = :printer_id AND ams_id = :ams_id AND tray_id = :tray_id"
 
-_UPSERT = text(
+# Puts a spool in a slot, the row's own or a new one -- every writer of the ledger but the
+# Spoolman assign route, which writes the pending state itself. A configuration still
+# pending for the spool before (m303, upstream #3771) is kept only while the row names the
+# same spool: the same number and the same stamp, a row without one taking its first, and a
+# writer that read no stamp refuting nothing (``spoolman_spool_identity.verdict``). Another
+# spool in the slot ends it.
+UPSERT_SLOT = (
     "INSERT INTO spoolman_slot_assignments (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
     " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
     " ON CONFLICT(printer_id, ams_id, tray_id)"
-    " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id, spool_registered = excluded.spool_registered"
+    " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id, spool_registered = excluded.spool_registered,"
+    " pending_config = CASE WHEN spoolman_slot_assignments.spoolman_spool_id = excluded.spoolman_spool_id"
+    " AND (spoolman_slot_assignments.spool_registered IS NULL OR excluded.spool_registered IS NULL"
+    " OR spoolman_slot_assignments.spool_registered = excluded.spool_registered)"
+    " THEN spoolman_slot_assignments.pending_config ELSE FALSE END"
+)
+_UPSERT = text(UPSERT_SLOT)
+# The Spoolman assign route and ``link_spool`` with a slot: the pending state is the writer's
+# own -- the printer could not be reached when the row was written (m303, upstream #3771).
+ASSIGN_SLOT = (
+    "INSERT INTO spoolman_slot_assignments"
+    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered, pending_config)"
+    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp, :pending)"
+    " ON CONFLICT(printer_id, ams_id, tray_id)"
+    " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id, spool_registered = excluded.spool_registered,"
+    " pending_config = excluded.pending_config"
 )
 _INSERT_IF_STILL_EMPTY = text(
     "INSERT INTO spoolman_slot_assignments (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
     " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
     " ON CONFLICT(printer_id, ams_id, tray_id) DO NOTHING"
 )
+# Another spool than the row names -- another number, or the same number with another stamp:
+# a configuration pending for the spool before ends (m303).
 _REPOINT_IF_UNCHANGED = text(
-    "UPDATE spoolman_slot_assignments SET spoolman_spool_id = :spool_id, spool_registered = :stamp"
-    f" WHERE {_SLOT} AND spoolman_spool_id = :read"
+    "UPDATE spoolman_slot_assignments SET spoolman_spool_id = :spool_id, spool_registered = :stamp,"
+    f" pending_config = FALSE WHERE {_SLOT} AND spoolman_spool_id = :read"
 )
 _STAMP_OF = text(f"SELECT spool_registered FROM spoolman_slot_assignments WHERE {_SLOT} AND spoolman_spool_id = :read")
 _DELETE_IF_UNCHANGED = text(f"DELETE FROM spoolman_slot_assignments WHERE {_SLOT} AND spoolman_spool_id = :read")
 _DELETE = text(f"DELETE FROM spoolman_slot_assignments WHERE {_SLOT}")
+
+
+async def set_pending(
+    db,
+    *,
+    slot: tuple[int, int, int],
+    spoolman_spool_id: int,
+    spool_registered: str | None,
+    pending: bool,
+) -> bool:
+    """Write a slot row's pending state, only while it names that spool; commits (m303).
+
+    The same number and the same stamp -- a row without one is the same spool, as a writer
+    that read none refutes nothing. A row another writer has given another spool meanwhile
+    keeps its own state. Returns whether a row was written.
+    """
+    from sqlalchemy import or_, true, update  # noqa: PLC0415
+
+    from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment as Row  # noqa: PLC0415
+
+    printer_id, ams_id, tray_id = slot
+    same_stamp = (
+        true()
+        if spool_registered is None
+        else or_(Row.spool_registered.is_(None), Row.spool_registered == spool_registered)
+    )
+    try:
+        result = await db.execute(
+            update(Row)
+            .where(
+                Row.printer_id == printer_id,
+                Row.ams_id == ams_id,
+                Row.tray_id == tray_id,
+                Row.spoolman_spool_id == spoolman_spool_id,
+                same_stamp,
+            )
+            .values(pending_config=pending)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return bool(result.rowcount)
 
 
 class SyncChange(NamedTuple):

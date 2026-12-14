@@ -9505,6 +9505,15 @@ export interface InventorySpool {
   replaced_spoolman_spool_id?: number | null;
 }
 
+/** The Spoolman slot assign's answer: the spool, and whether the slot was
+ *  configured. An offline printer's slot is configured once it is back
+ *  (upstream #3771), as the built-in assign answers. */
+export interface SpoolmanSlotAssignResult extends InventorySpool {
+  configured?: boolean;
+  pending_config?: boolean;
+  printer_offline?: boolean;
+}
+
 // ── Server-driven spool list (task 4, 2026-08-29 server-driven-lists) ────────
 // Params for the paged GET /inventory/spools surface (tasks 1-3). Consumed
 // by paged inventory and bounded local pickers; legacy flat getSpools remains
@@ -15582,7 +15591,7 @@ export const api = {
     // journals a usage-split boundary at the current layer (409 unless paused).
     mid_print_replacement?: boolean;
   }) =>
-    request<InventorySpool>('/spoolman/inventory/slot-assignments', {
+    request<SpoolmanSlotAssignResult>('/spoolman/inventory/slot-assignments', {
       method: 'POST',
       body: JSON.stringify(data),
     }),

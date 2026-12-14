@@ -4392,6 +4392,13 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     except Exception as e:
         logger.warning("Spool assignment cleanup failed: %s", e, exc_info=True)
 
+    # A Spoolman slot assigned while the printer was offline is configured on the first
+    # report that shows it loaded (upstream #3771, m303) — the Spoolman ledger's twin of the
+    # pre-config replay above. Spoolman mode only; under this printer's lock. Never raises.
+    from backend.app.services import spoolman_pending_config
+
+    await spoolman_pending_config.replay(printer_id, ams_data, printing_now=printing_now)
+
     # Auto-manage inventory spools from AMS tray data (skip if Spoolman
     # manages AMS). Serialised per-printer via _ams_assignment_locks: MQTT
     # bursts can deliver two AMS pushes ~30 ms apart, and without the lock

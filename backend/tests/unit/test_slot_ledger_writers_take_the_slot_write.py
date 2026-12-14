@@ -19,6 +19,9 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[2] / "app"
 MODELS = {"SpoolAssignment", "SpoolmanSlotAssignment"}
 LEDGER_SQL = ("INSERT INTO spoolman_slot_assignments", "INSERT INTO spool_assignments")
+# The ledger module's shared upserts (m303): a function that names one writes a row as if it
+# held the SQL itself.
+LEDGER_STATEMENTS = {"UPSERT_SLOT", "ASSIGN_SLOT"}
 
 # Where a ledger row is inserted: (file, enclosing function). The ledger module's statements are
 # module constants, used by ``write_sync_results`` alone.
@@ -116,6 +119,10 @@ def test_every_insert_of_a_slot_ledger_is_known():
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if any(sql in node.value for sql in LEDGER_SQL):
                     found.add((rel, scope))
+            if (isinstance(node, ast.Attribute) and node.attr in LEDGER_STATEMENTS) or (
+                isinstance(node, ast.Name) and node.id in LEDGER_STATEMENTS
+            ):
+                found.add((rel, scope))
     assert found == INSERTS, "a new writer of a slot ledger: list it with the door that takes its slot write"
 
 

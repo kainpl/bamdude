@@ -514,6 +514,28 @@ describe('AssignSpoolModal', () => {
       await waitFor(() => expect(slotsCall.mock.calls.length).toBeGreaterThan(before));
     });
 
+    it('says a Spoolman slot waits for the printer when it was offline (upstream #3771)', async () => {
+      (api.getSpoolmanInventorySpools as ReturnType<typeof vi.fn>).mockResolvedValue([freeSpool]);
+      (api.getSpoolmanSlotAssignments as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+      (api.assignSpoolmanSlot as ReturnType<typeof vi.fn>).mockResolvedValue({
+        configured: false,
+        pending_config: true,
+        printer_offline: true,
+      });
+
+      render(<AssignSpoolModal {...defaultProps} spoolmanEnabled />);
+
+      await waitFor(() => expect(screen.getByText(/Overture/)).toBeInTheDocument());
+      fireEvent.click(screen.getByText(/Overture/));
+      fireEvent.click(screen.getByRole('button', { name: /Assign Spool/ }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByText('Spool assigned. The slot will be configured when the printer is back online.')
+        ).toBeInTheDocument()
+      );
+    });
+
     it('without a current spool it is still the assign dialog', async () => {
       render(<AssignSpoolModal {...defaultProps} />);
 

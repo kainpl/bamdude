@@ -122,6 +122,8 @@ async def run_route(
         patch.object(link_routes, "get_spoolman_client", new=AsyncMock(return_value=stub)),
         patch.object(link_routes, "_clear_stale_tag_links", new=AsyncMock()),
         patch.object(module, "printer_manager") as pm,
+        # The link configures the slot through the assign route's body (#3771): one manager.
+        patch.object(assign_routes, "printer_manager", new=pm),
         k_half as k_pm,
     ):
         if real_k:
