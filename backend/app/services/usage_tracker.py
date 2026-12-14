@@ -2865,6 +2865,18 @@ async def _track_from_3mf(
             except Exception:
                 pass  # Fall back to linear scaling
 
+    if plan is not None:
+        # Each runout's purge to the lowest slot of its tray this booking charges grams (G03 §H2, N5): a
+        # slot a stopped print had not reached by its stop is charged nothing, and the purge with it.
+        from backend.app.utils.usage_attribution import slice_grams
+
+        plan = plan.charged_as(
+            {
+                slot: layer_grams[slot] if layer_grams and slot in layer_grams else grams * scale
+                for slot, grams in slice_grams(fed).items()
+            }
+        )
+
     results = []
     # File slots this pass has charged (or split): every slot is charged its own grams exactly once.
     # A multi-plate file whose plate is unknown lists a slot once per plate, and only its first listing
@@ -3260,10 +3272,11 @@ async def _track_from_3mf(
                 seg_grams = list(split.grams)
                 if split.unknown_start > 0 and uncharged is not None:
                     uncharged.append((global_tray_id, round(split.unknown_start, 2)))
-            # The emergency-swap purge is the tray's, once: not again for a second slot sharing it.
+            # The emergency-swap purge is the tray's, once: not again for a second slot sharing it. With
+            # a plan its owner takes it, whichever slot of the tray came first (G03 §H2, N5).
             _purge = (
                 0.0
-                if tray_already_charged
+                if tray_already_charged and plan is None
                 else _autoswitch_purge_for_tray(
                     journal_events or [],
                     global_tray_id,

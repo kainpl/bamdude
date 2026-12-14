@@ -1006,6 +1006,8 @@ async def _report_journal_splits(
     updated = 0
     handled: set[int] = set()
     leftovers: list[tuple[int, float]] = []
+    # With a plan, a slot listed twice (the plate unknown) takes its runouts' purge once (G03 §H2, N5).
+    purged_slots: set[int] = set()
     for usage in filament_usage:
         slot_id = usage.get("slot_id", 0)
         used_g = usage.get("used_g", 0)
@@ -1045,14 +1047,14 @@ async def _report_journal_splits(
                 uncharged_out.append((global_tray_id, round(split.unknown_start, 2)))
         from backend.app.services.usage_tracker import _autoswitch_purge_for_tray
 
-        _purge = _autoswitch_purge_for_tray(
-            journal_events or [],
-            global_tray_id,
-            runout_purge_grams,
-            plan.purge_runouts(slot_id) if plan is not None else None,
-        )
+        if plan is None:
+            purge_runouts = None
+        else:
+            purge_runouts = frozenset() if slot_id in purged_slots else plan.purge_runouts(slot_id)
+        _purge = _autoswitch_purge_for_tray(journal_events or [], global_tray_id, runout_purge_grams, purge_runouts)
         if _purge > 0 and len(seg_grams) > 1:
             seg_grams[1] += _purge
+            purged_slots.add(slot_id)
         for (seg_start, _spool_id, spoolman_id), grams in zip(boundaries, seg_grams, strict=True):
             if grams <= 0:
                 continue
@@ -1880,7 +1882,7 @@ async def _report_partial_usage(
 
     # The print's journal: runout boundaries on any slot's tray, and the tray chronology's unknown
     # feeds and identities. Read whatever the slot count.
-    from backend.app.utils.usage_attribution import chronology_splits, fed_slots
+    from backend.app.utils.usage_attribution import chronology_splits, fed_slots, slice_grams
 
     partial_journal: list = []
     try:
@@ -1893,17 +1895,23 @@ async def _report_partial_usage(
     # print to its backup, a multi-filament slot is split by its own chronology, and a stretch nobody
     # saw fed is reported as not recorded — never charged to the mapped reel (post-rebuild F2-R1).
     # One slot or several is asked of the slots the print feeds (upstream #3939, C26).
-    async with async_session() as attribution_db:
-        partial_tray_changes, partial_sole_tray, plan = await _attribution(
-            attribution_db,
-            printer_id,
-            partial_archive_id,
-            fed_slots(filament_usage),
-            slot_to_tray,
-            partial_journal,
-            closing=closing,
-            identity=identity,
-        )
+    # The start snapshot first, in a session of its own closed before Spoolman is asked for the reels:
+    # read early, before a next print's start can replace it, and no transaction waits on Spoolman.
+    partial_fed = fed_slots(filament_usage)
+    partial_snapshot = None
+    if partial_fed:
+        async with async_session() as snapshot_db:
+            partial_snapshot = await _start_snapshot(snapshot_db, printer_id, partial_archive_id)
+    partial_tray_changes, partial_sole_tray, plan = await _attribution(
+        partial_snapshot,
+        printer_id,
+        partial_archive_id,
+        partial_fed,
+        slot_to_tray,
+        partial_journal,
+        closing=closing,
+        identity=identity,
+    )
 
     # Which tray each slot came from — the completion writer's own ladder, so a print charges
     # the same spool whether it finished or stopped (upstream 991d2caca): the dispatched / queue
@@ -1951,11 +1959,13 @@ async def _report_partial_usage(
         rows = [{"slot_id": slot_id, "used_g": grams} for slot_id, grams in usage_items]
         updated = 0
         charge_mapping = slot_to_tray
-        if plan is not None:
+        # Each runout's purge to the lowest slot of its tray charged grams up to the stop (G03 §H2, N5).
+        charge_plan = plan.charged_as(slice_grams(rows)) if plan is not None else None
+        if charge_plan is not None:
             # A multi-filament slot split by its own chronology (G03 §H2), as at completion.
             updated, _handled, rows, charge_mapping = await _charge_slot_plan(
                 client,
-                plan,
+                charge_plan,
                 rows,
                 slot_to_tray,
                 ams_trays,
@@ -1985,7 +1995,7 @@ async def _report_partial_usage(
             cost_out=print_cost,
             uncharged_out=uncharged,
             identity=identity,
-            plan=plan,
+            plan=charge_plan,
         )
         return (
             updated
@@ -2191,7 +2201,7 @@ async def _spoolman_reels(identity, journal_events) -> dict:
 
 
 async def _attribution(
-    db, printer_id: int, archive_id: int, fed, slot_to_tray, journal_events, *, closing, identity
+    snapshot, printer_id: int, archive_id: int, fed, slot_to_tray, journal_events, *, closing, identity
 ) -> tuple[list[tuple[int, int]], int | None, object]:
     """How this print's fed slots map onto its trays (G03 §H2–§H6), the same for a completed and a
     stopped print: a one-filament print's chronology (§H4 a passing external input, §H5 a reel empty at
@@ -2212,10 +2222,8 @@ async def _attribution(
     if not fed:
         return [], None, None
     memory, live_raw = _closing_memory(printer_id, closing)
-    # Spoolman first, then the snapshot: a session that has read nothing yet holds no transaction while
-    # Spoolman answers (the stopped report's own session).
+    # ``snapshot`` was read before this, by the caller: no session of the report waits on Spoolman here.
     reels = await _spoolman_reels(identity, journal_events)
-    snapshot = await _start_snapshot(db, printer_id, archive_id)
     chronology = chronology_with_journal(memory, journal_events)
     if len(fed) > 1:
         plan = slot_plan(
@@ -2509,8 +2517,18 @@ async def _report_usage(
         identity = ChargeCheck(client, printer_id, async_session) if client else None
         # The chronology as the completion event left it (G03 §H6), split per slot or collapsed to the
         # tray that fed the print (§H2-§H5) — as for a stopped print.
+        # The start snapshot before Spoolman is asked for the reels: read before a next print's start can
+        # replace it (G03 §H8).
+        start_snapshot = await _start_snapshot(db, printer_id, archive_id) if fed else None
         tray_changes, sole_tray, plan = await _attribution(
-            db, printer_id, archive_id, fed, slot_to_tray, journal_events, closing=closing, identity=identity
+            start_snapshot,
+            printer_id,
+            archive_id,
+            fed,
+            slot_to_tray,
+            journal_events,
+            closing=closing,
+            identity=identity,
         )
         # The boundary every split divides up to, from the completion event: the plate's layer
         # count, else — P1S firmware resets it at print end — the terminal or captured layer.

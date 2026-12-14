@@ -25,7 +25,7 @@ this module's question: the journal's own per-tray boundaries
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from backend.app.utils.direct_rack import hotend_of_tray
 from backend.app.utils.tray_ids import EXTERNAL_DEPUTY_ID, EXTERNAL_MAIN_ID, as_int, is_external_id
@@ -1280,7 +1280,8 @@ class SlotPlan:
     journal). Every other fed slot keeps today's attribution:
     the journal (``journal_boundaries_for_tray`` with ``search``), else its mapping. ``owners`` is
     the frozen H2a table; no remain% fallback charges a tray in it. ``purge_slot`` names the one
-    slot each autoswitch runout's purge goes to.
+    slot each autoswitch runout's purge goes to: the lowest of its tray's slots (``purge_holders``,
+    ascending) that the booking charges grams — by the slice until ``charged_as`` says otherwise.
     """
 
     changes: dict[int, list[tuple[int, int]]]
@@ -1289,9 +1290,32 @@ class SlotPlan:
     owners: dict[int, frozenset[int]]
     search: JournalSearch
     purge_slot: dict[int, int]
+    purge_holders: dict[int, tuple[int, ...]] = field(default_factory=dict)
 
     def purge_runouts(self, slot: int) -> frozenset[int]:
         return frozenset(rid for rid, owner in self.purge_slot.items() if owner == slot)
+
+    def charged_as(self, grams: dict[int, float]) -> SlotPlan:
+        """This plan with each runout's purge given to the lowest slot of its tray that the booking
+        charges grams (``grams``: slot -> what it is charged; a stopped print's own, up to the stop).
+        A slot charged nothing would take the purge with it (r3 R3-1)."""
+        return replace(self, purge_slot=_purge_owners(self.purge_holders, grams))
+
+
+def _purge_owners(holders: dict[int, tuple[int, ...]], grams: dict[int, float]) -> dict[int, int]:
+    """Each runout's purge to the lowest holder charged grams, else the lowest holder (charged by no one,
+    as when every slot of the tray weighs nothing)."""
+    return {rid: next((s for s in slots if (grams.get(s) or 0) > 0), slots[0]) for rid, slots in holders.items()}
+
+
+def slice_grams(fed: list[dict]) -> dict[int, float]:
+    """Each fed slot's grams by the slice: the most any of its rows weighs. With the plate unknown every
+    plate's rows are listed, and a slot at 0 g on one plate is charged by the plate that weighs it."""
+    grams: dict[int, float] = {}
+    for u in fed:
+        slot = int(u.get("slot_id") or 0)
+        grams[slot] = max(grams.get(slot, 0.0), float(u.get("used_g") or 0))
+    return grams
 
 
 def h3_peak(events: list, runout, search: JournalSearch):
@@ -1443,7 +1467,7 @@ def slot_plan(
         owners = set(table.get(tray, set()))
         parties = claimants | owners
         # Slots mapped to one tray (two filaments on one spool, #3230) are one party: they share that
-        # tray's runouts and its backup, as the purge's lowest-slot rule already treats them.
+        # tray's runouts and its backup, as the purge's one-owner-per-runout rule already treats them.
         party_trays = {mapped_all.get(slot) for slot in parties}
         if len(parties) == 1 or (len(party_trays) == 1 and None not in party_trays):
             table.setdefault(tray, set()).update(claimants)
@@ -1503,13 +1527,11 @@ def slot_plan(
             sole[slot] = normalized[0][0]
 
     # One purge per autoswitch runout, to the lowest slot the table or the mapping gives its tray that
-    # weighs something: a slot at 0.00 g (a support filament, C26) is charged nothing, and a purge given
-    # to it would be charged to no one.
-    purge_slot: dict[int, int] = {}
+    # is charged grams: a slot at 0.00 g (a support filament, C26) is charged nothing, and a purge given
+    # to it would be charged to no one. By the slice here; a stopped print's writer says again with its
+    # own grams (``SlotPlan.charged_as``).
+    purge_holders: dict[int, tuple[int, ...]] = {}
     from backend.app.models.print_usage_event import EVENT_RUNOUT, KIND_AUTOSWITCH
-
-    def weighs_nothing(slot: int) -> bool:
-        return float((slicer_of_slot.get(slot) or {}).get("used_g") or 0) <= 0
 
     for e in events:
         if e.event == EVENT_RUNOUT and e.kind == KIND_AUTOSWITCH and e.global_tray_id is not None:
@@ -1517,7 +1539,7 @@ def slot_plan(
                 s for s, t in mapped_all.items() if t == e.global_tray_id
             }
             if holders:
-                purge_slot[e.id] = min(holders, key=lambda s: (weighs_nothing(s), s))
+                purge_holders[e.id] = tuple(sorted(holders))
 
     return SlotPlan(
         changes=changes,
@@ -1525,5 +1547,6 @@ def slot_plan(
         refused=refused,
         owners={tray: frozenset(slots) for tray, slots in table.items()},
         search=search,
-        purge_slot=purge_slot,
+        purge_slot=_purge_owners(purge_holders, slice_grams(fed)),
+        purge_holders=purge_holders,
     )
