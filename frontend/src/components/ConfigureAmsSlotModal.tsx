@@ -235,13 +235,6 @@ export function ConfigureAmsSlotModal({
   const kprofilesUnreadRef = useRef(false);
   kprofilesUnreadRef.current = kprofilesUnread;
 
-  // Fetch color catalog
-  // Canonical Bambu printer-model registry ("Bambu Lab X1 Carbon" → "X1C").
-  // Drives the @-suffix long-form matcher and the body-scan in
-  // extractPresetModel, plus the reverse short-code → long-name lookup that
-  // builds this slot's full printer-preset name for the local-preset
-  // ``compatible_printers`` filter (#1623). Long staleTime: the registry only
-  // changes across backend releases.
   // Configure slot mutation — ONE identity path (spec A §5.2): the family id
   // goes out as tray_info_idx and the backend's slot-assignment builder
   // resolves the versioned setting_id, temps and type from the catalog.

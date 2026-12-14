@@ -203,11 +203,12 @@ class AppSettings(BaseModel):
     # so without these there is no way to configure Zigbee short of writing to
     # the database by hand. The phase-4 UI binds to the same three.
     zigbee_enabled: bool = Field(default=False, description="Run the built-in Zigbee coordinator")
-    # Off by default: it needs a desktop bridge running somewhere, so a farm
-    # that has none must not be shown a queue nothing will ever drain.
+    # Off by default: a farm with no label printer must not be shown a queue
+    # nothing will ever drain.
     device_labels_enabled: bool = Field(
         default=False,
-        description="Print spool labels directly on a printer attached to a desktop bridge",
+        description="Print spool and order labels directly on label printers: a Brother QL on the network "
+        "or a printer attached to a desktop bridge",
     )
     # On by default: a reset asks first and takes an optional comment. Off, the Maintenance
     # page resets at once and the history entry has no comment.

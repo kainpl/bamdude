@@ -227,6 +227,8 @@ class Permission(StrEnum):
     # Cloud Auth (admin-level)
     CLOUD_AUTH = "cloud:auth"
     ORCA_CLOUD_AUTH = "orca_cloud:auth"
+    # Connect a 3D Filament Profiles account and look filaments up with it (upstream #2981)
+    THREEDFP_AUTH = "threedfp:auth"
     # Cloud Link — pairing this instance with the BamDude portal. A different
     # question from CLOUD_AUTH: that one signs us in to somebody else's cloud,
     # this one decides that somebody else's cloud may reach in here.
@@ -442,6 +444,7 @@ PERMISSION_CATEGORIES = {
     "Cloud": [
         Permission.CLOUD_AUTH,
         Permission.ORCA_CLOUD_AUTH,
+        Permission.THREEDFP_AUTH,
         Permission.CLOUD_LINK_MANAGE,
     ],
     "API Keys": [
@@ -525,6 +528,9 @@ DEFAULT_GROUPS = {
             # Orca Cloud preset picker populates. Bambu Cloud (CLOUD_AUTH)
             # stays admin-only (more sensitive account binding).
             Permission.ORCA_CLOUD_AUTH.value,
+            # 3D Filament Profiles (upstream #2981): operators add spools, and the
+            # lookup in the spool form runs on their own connected account.
+            Permission.THREEDFP_AUTH.value,
             # Workshop - full access (orders, catalog, customers, stock)
             Permission.ORDERS_READ.value,
             Permission.ORDERS_CREATE.value,

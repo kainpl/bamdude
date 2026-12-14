@@ -130,6 +130,8 @@ const LABEL_OVERRIDES: Record<string, string> = {
   'Ams Rfid Printers': 'amsRfid',
   'Clear Plate Printers': 'clearPlate',
   'Options Printers': 'printerOptions',
+  // threedfp:auth – the backend names it itself (groups.py _LABEL_OVERRIDES).
+  'Connect 3D Filament Profiles': 'threedfpAuth',
   'Update Own Archives': 'updateOwnArchives',
   'Update All Archives': 'updateAllArchives',
   'Delete Own Archives': 'deleteOwnArchives',

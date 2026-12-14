@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { FilamentSectionProps } from './types';
 import { KNOWN_VARIANTS } from './constants';
+import { GroupHeading } from './GroupHeading';
 
 /** Emit a "Suggested" / "All" heading when the ranked list crosses from the
  * catalog-paired entries to the rest. The two groups are a hint about which
@@ -17,11 +18,7 @@ function groupHeading(
   if (!isFirstOfGroup) return null;
   // A single ungrouped run needs no heading at all.
   if (entries.every((e) => e.suggested === entries[0].suggested)) return null;
-  return (
-    <div className="px-3 pt-2 pb-1 text-[11px] uppercase tracking-wide text-bambu-gray/70">
-      {entries[index].suggested ? t('inventory.suggested', 'Suggested') : t('inventory.allOptions', 'All')}
-    </div>
-  );
+  return <GroupHeading label={entries[index].suggested ? t('inventory.suggested', 'Suggested') : t('inventory.allOptions', 'All')} />;
 }
 
 /** Rank the entries the catalog knows to pair with the other field's value
@@ -52,9 +49,13 @@ export function FilamentSection({
   suggestedMaterials,
   detailsRequired,
   quickAdd,
+  showQuantity,
   quantity,
   onQuantityChange,
   errors,
+  nozzleTemps,
+  onNozzleTempsChange,
+  nozzleTempsError,
 }: FilamentSectionProps) {
   const { t } = useTranslation();
   const [brandDropdownOpen, setBrandDropdownOpen] = useState(false);
@@ -334,8 +335,70 @@ export function FilamentSection({
         </div>
       </div>
 
-      {/* Quantity - only in quick-add mode */}
-      {quickAdd && (
+      {/* Nozzle temperature range (upstream #3769). Optional; filled in from the
+          chosen filament ("from preset") and saved only once the user has typed
+          in it or picked that filament. Not offered in Quick Add, nor in
+          Spoolman mode, where the temperature is one value on the filament that
+          this dialog does not edit (the modal passes no range there). */}
+      {!quickAdd && nozzleTemps && onNozzleTempsChange && (
+        <div>
+          <label className="block text-sm font-medium text-bambu-gray mb-1" htmlFor="spool-nozzle-temp-min">
+            <span className="flex items-center gap-2">
+              {t('inventory.nozzleTemp')}
+              {nozzleTemps.source === 'preset' && (
+                <span className="text-xs font-normal text-bambu-green">{t('inventory.nozzleTempFromPreset')}</span>
+              )}
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                id="spool-nozzle-temp-min"
+                type="number"
+                inputMode="numeric"
+                aria-label={t('inventory.nozzleTempMin')}
+                aria-invalid={!!nozzleTempsError}
+                className="w-full px-3 py-2 pr-8 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:outline-none focus:border-bambu-green"
+                placeholder={t('inventory.nozzleTempMin')}
+                value={nozzleTemps.min}
+                min={1}
+                max={500}
+                step={1}
+                onChange={(e) => onNozzleTempsChange(e.target.value, nozzleTemps.max)}
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-bambu-gray pointer-events-none">°C</span>
+            </div>
+            <span className="text-bambu-gray" aria-hidden="true">–</span>
+            <div className="relative flex-1">
+              <input
+                id="spool-nozzle-temp-max"
+                type="number"
+                inputMode="numeric"
+                aria-label={t('inventory.nozzleTempMax')}
+                aria-invalid={!!nozzleTempsError}
+                className="w-full px-3 py-2 pr-8 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:outline-none focus:border-bambu-green"
+                placeholder={t('inventory.nozzleTempMax')}
+                value={nozzleTemps.max}
+                min={1}
+                max={500}
+                step={1}
+                onChange={(e) => onNozzleTempsChange(nozzleTemps.min, e.target.value)}
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-bambu-gray pointer-events-none">°C</span>
+            </div>
+          </div>
+          {nozzleTempsError ? (
+            <p className="text-xs text-red-700 dark:text-red-400 mt-1" role="alert">
+              {nozzleTempsError === 'nozzleTempIncomplete' ? t('inventory.nozzleTempIncomplete') : t('inventory.nozzleTempInvalid')}
+            </p>
+          ) : (
+            <p className="text-xs text-bambu-gray mt-1">{t('inventory.nozzleTempHelp')}</p>
+          )}
+        </div>
+      )}
+
+      {/* Quantity — quick-add mode and copy mode */}
+      {showQuantity && (
         <div>
           <label className="block text-sm font-medium text-bambu-gray mb-1">{t('inventory.quantity')}</label>
           <NumberInput

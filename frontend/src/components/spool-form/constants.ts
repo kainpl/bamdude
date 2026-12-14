@@ -105,4 +105,18 @@ export const ALL_COLORS: ColorPreset[] = [...QUICK_COLORS, ...EXTENDED_COLORS];
 
 // Local storage keys
 export const RECENT_COLORS_KEY = 'bamdude-recent-colors';
+
+// Order of the catalog colours in the spool form: 'name' (default) or 'color'
+// (upstream #3633). Remembered in this browser.
+export const CATALOG_COLOR_ORDER_KEY = 'bamdude-catalog-color-order';
+
+// The last created spool, which the next Add Spool starts from (upstream #3619).
+// Separate keys: the two inventories have different catalogues and ids.
+export const LAST_SPOOL_KEY = 'bamdude-last-spool';
+export const LAST_SPOOL_SPOOLMAN_KEY = 'bamdude-last-spool-spoolman';
+
+// «Print a label after saving» and the label printer it goes to (upstream #3612).
+// Remembered in this browser.
+export const PRINT_LABEL_AFTER_SAVE_KEY = 'bamdude-print-label-after-save';
+export const LABEL_DEVICE_KEY = 'bamdude-label-device';
 export const MAX_RECENT_COLORS = 8;

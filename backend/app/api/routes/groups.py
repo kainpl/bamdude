@@ -30,8 +30,14 @@ from backend.app.schemas.group import (
 router = APIRouter(prefix="/groups", tags=["groups"])
 
 
+# Labels the "Action Resource" pattern would make meaningless ("Auth Threedfp").
+_LABEL_OVERRIDES = {Permission.THREEDFP_AUTH: "Connect 3D Filament Profiles"}
+
+
 def _permission_label(perm: Permission) -> str:
     """Convert permission enum to human-readable label."""
+    if perm in _LABEL_OVERRIDES:
+        return _LABEL_OVERRIDES[perm]
     # e.g., "printers:read" -> "Read Printers"
     parts = perm.value.split(":")
     if len(parts) == 2:

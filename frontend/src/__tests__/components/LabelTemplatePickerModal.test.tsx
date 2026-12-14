@@ -907,6 +907,39 @@ describe('when a label printer is set up', () => {
     await waitFor(() => expect(api.createLabelJobs).toHaveBeenCalled());
   });
 
+  it('names the tape of a network printer, not a cassette, and calls it offline only once asked', async () => {
+    // A network printer is asked when a label goes out: until then nothing says
+    // it is offline, and its stock is the tape a person set.
+    vi.mocked(api.getLabelDevices).mockResolvedValue([
+      { ...DEVICE, name: 'Shelf printer', network: true, media: '62x29', printer_reachable: false },
+    ] as never);
+    show();
+
+    fireEvent.click(await screen.findByText(/On a label printer/i));
+
+    expect(await screen.findByText(/Tape: 62 × 29 mm die-cut labels/)).toBeInTheDocument();
+    expect(screen.queryByText(/printer not answering/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cassette size not known/)).not.toBeInTheDocument();
+  });
+
+  it('refuses a design that fits a network printer’s tape neither way round, naming the tape', async () => {
+    vi.mocked(api.getLabelTemplates).mockResolvedValue([
+      design({ id: 9, name: 'Big roll', target: 'thermal', width_mm: 70, height_mm: 70 }),
+    ] as never);
+    vi.mocked(api.getLabelDevices).mockResolvedValue([
+      { ...DEVICE, name: 'Shelf printer', network: true, media: '62', fitting_design_ids: [] },
+    ] as never);
+    show();
+
+    fireEvent.click(await screen.findByText(/On a label printer/i));
+    await choose(DESIGN, /Big roll/);
+
+    expect(screen.getByText(/62 mm continuous tape/)).toBeInTheDocument();
+    expect(screen.getByText(/neither way round/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Shelf printer'));
+    expect(api.createLabelJobs).not.toHaveBeenCalled();
+  });
+
   it('skips the question entirely when no device is adopted', async () => {
     vi.mocked(api.getLabelDevices).mockResolvedValue([] as never);
     show();

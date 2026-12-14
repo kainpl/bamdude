@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, type 
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Droplets, Copy, Check, Settings2, Package, Repeat, Unlink } from 'lucide-react';
+import { Droplets, Copy, Check, Settings2, Package, Repeat, Unlink, Tag } from 'lucide-react';
 import { isLightColor, resolveSpoolColorName } from '../utils/colors';
 import { buildFilamentBackground, parseStops } from './filamentSwatchHelpers';
 import { Modal } from './Modal';
@@ -236,6 +236,12 @@ interface SpoolmanConfig {
 interface InventoryConfig {
   onAssignSpool?: () => void;
   onUnassignSpool?: () => void;
+  /** An RFID slot no spool is assigned to: link its tag to a spool already in
+   *  the inventory, e.g. after the unknown-tag prompt was missed (upstream #3658). */
+  onLinkExistingSpool?: () => void;
+  /** The assigned spool got the slot's tag by an automatic match: give the tag
+   *  to the right spool instead (upstream #3658). */
+  onMoveTag?: () => void;
   assignedSpool?: {
     id: number;
     material: string;
@@ -647,6 +653,19 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                           {t('inventory.replaceSpool')}
                         </button>
                       )}
+                      {inventory.onMoveTag && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dismiss();
+                            inventory.onMoveTag?.();
+                          }}
+                          className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-blue/20 hover:bg-bambu-blue/40 text-bambu-blue"
+                        >
+                          <Tag className="w-3.5 h-3.5" />
+                          {t('inventory.rfidLink.wrongSpoolMoveTag')}
+                        </button>
+                      )}
                       {inventory.onUnassignSpool && (
                         <button
                           onClick={(e) => {
@@ -672,6 +691,21 @@ export function FilamentHoverCard({ data, children, disabled, className = '', sp
                       </button>
                       <p className="text-[10px] text-bambu-gray">{inventory.unavailableReason}</p>
                     </>
+                  ) : inventory.onLinkExistingSpool ? (
+                    // An RFID slot takes no plain assignment (its tag decides
+                    // the spool), so the disabled Assign button gives way to the
+                    // action that links the tag.
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dismiss();
+                        inventory.onLinkExistingSpool?.();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-medium rounded transition-colors bg-bambu-blue/20 hover:bg-bambu-blue/40 text-bambu-blue"
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      {t('inventory.rfidLink.linkExisting')}
+                    </button>
                   ) : inventory.onAssignSpool ? (
                     <button
                       onClick={inventory.isAssigned ? undefined : (e) => {

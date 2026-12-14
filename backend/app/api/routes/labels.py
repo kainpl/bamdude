@@ -59,6 +59,7 @@ from backend.app.services.label_context import spool_context, spoolman_context
 from backend.app.services.label_gate import (
     checked_design,
     checked_sheet,
+    checked_subject,
     design_of,
     draw,
     sheet_of,
@@ -176,7 +177,7 @@ async def _resolve_design(db: AsyncSession, body: LabelRequest) -> tuple[LabelTe
         row = await db.get(LabelTemplate, body.template_id)
         if row is None:
             raise HTTPException(404, f"Label template {body.template_id} not found")
-        spec = design_of(row)
+        spec = checked_subject(design_of(row), "spool")
 
         if body.sheet_id is None:
             return spec, None
@@ -195,7 +196,13 @@ async def _resolve_design(db: AsyncSession, body: LabelRequest) -> tuple[LabelTe
 
     if body.template in _LABEL_NAMES:
         row = (
-            await db.execute(select(LabelTemplate).where(LabelTemplate.builtin_key == body.template))
+            await db.execute(
+                # A seeded spool design somebody turned into an order one answers no
+                # spool name: the shipped definition stands in for it (G04 · N30).
+                select(LabelTemplate).where(
+                    LabelTemplate.builtin_key == body.template, LabelTemplate.subject == "spool"
+                )
+            )
         ).scalar_one_or_none()
         raw: dict[str, Any] = (
             {

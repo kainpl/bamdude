@@ -1,9 +1,14 @@
-"""Printing a label on a printer attached to somebody's desktop.
+"""Printing a label on a printer attached to somebody's desktop, or on the farm's network.
 
 A container cannot reach a USB printer, but the desktop process can reach the
 container. So the server owns a queue and the bridge asks for work over plain
 HTTP — there is no inbound connection to a desktop anywhere in this design, and
 no device protocol here at all.
+
+A network label printer (upstream #3612) is a device of the farm, like its 3D
+printers: a person adds it here, and the server delivers its queue itself
+(``services/label_sender``). A bridge can never speak for one — the poll and the
+result report refuse a network printer's id and transport.
 
 The subsystem is off by default. Every route in this module refuses with 409
 while it is, because a queue nothing will ever drain is worse than an absent
@@ -40,19 +45,27 @@ from backend.app.schemas.label_device import (
     LabelJobOut,
     LabelJobPreview,
     LabelJobResult,
+    LabelNetworkDeviceCreate,
+    LabelNetworkMedia,
+    LabelNetworkOptions,
 )
+from backend.app.services import label_network
 from backend.app.services.inventory_service import spool_display_template
 from backend.app.services.label_dispatch import (
-    DOTS_PER_MM,
+    BRIDGE_REFUSED,
     build_contexts,
     claim_next_job,
+    device_dots_per_mm,
     enqueue_jobs,
     render_job_png,
+    render_options,
     resolve_cassette,
     resolve_template,
     upsert_device,
 )
 from backend.app.services.label_gate import draw, warning_headers
+from backend.app.services.label_printers import brother_ql_media
+from backend.app.services.label_printers.brother_ql import DEFAULT_PORT
 from backend.app.services.label_template import fitting_ids
 
 logger = logging.getLogger(__name__)
@@ -97,7 +110,30 @@ async def _design_sizes(db: AsyncSession) -> list[tuple[int, float, float]]:
     return [(row.id, row.width_mm, row.height_mm) for row in rows]
 
 
-def _device_out(device: LabelDevice, designs: list[tuple[int, float, float]], queued: int = 0) -> LabelDeviceOut:
+def _may_manage(user: User | None) -> bool:
+    """A person with ``label_devices:manage`` (an API key is never shown a network address)."""
+    return user is not None and user.has_permission(Permission.LABEL_DEVICES_MANAGE.value)
+
+
+def _fitting(device: LabelDevice, designs: list[tuple[int, float, float]]) -> list[int] | None:
+    """The designs this device takes: the network medium's, or the reported cassette's.
+    ``None`` when it has said nothing to judge by."""
+    if label_network.is_network(device):
+        space = label_network.medium_of(device)
+        return label_network.fitting_ids(designs, space) if space is not None else None
+    if device.cassette_width_mm and device.cassette_height_mm:
+        return fitting_ids(designs, device.cassette_width_mm, device.cassette_height_mm)
+    return None
+
+
+def _device_out(
+    device: LabelDevice,
+    designs: list[tuple[int, float, float]],
+    queued: int = 0,
+    *,
+    show_address: bool = True,
+) -> LabelDeviceOut:
+    network = label_network.is_network(device)
     return LabelDeviceOut(
         id=device.id,
         installation_id=device.installation_id,
@@ -105,7 +141,9 @@ def _device_out(device: LabelDevice, designs: list[tuple[int, float, float]], qu
         model=device.model,
         protocol_version=device.protocol_version,
         transport=device.transport,
-        address=device.address,
+        # ⚠️ A network printer's address is for those who manage devices; the rest see
+        # its name, model, media and state.
+        address=device.address if (show_address or not network) else None,
         name=device.name,
         enabled=device.enabled,
         density=device.density,
@@ -117,12 +155,11 @@ def _device_out(device: LabelDevice, designs: list[tuple[int, float, float]], qu
         paper_state=device.paper_state,
         power_level=device.power_level,
         printer_reachable=device.printer_reachable,
+        dots_per_mm=device_dots_per_mm(device),
+        media=device.media,
+        network=network,
         queued=queued,
-        fitting_design_ids=(
-            fitting_ids(designs, device.cassette_width_mm, device.cassette_height_mm)
-            if device.cassette_width_mm and device.cassette_height_mm
-            else None
-        ),
+        fitting_design_ids=_fitting(device, designs),
     )
 
 
@@ -131,6 +168,7 @@ def _job_out(job: LabelJob) -> LabelJobOut:
         id=job.id,
         device_id=job.device_id,
         spool_id=job.spool_id,
+        project_id=job.project_id,
         template_id=job.template_id,
         width_mm=job.width_mm,
         height_mm=job.height_mm,
@@ -149,7 +187,7 @@ def _job_out(job: LabelJob) -> LabelJobOut:
 @router.get("/label-devices", response_model=list[LabelDeviceOut])
 async def list_devices(
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.LABEL_DEVICES_READ),
+    user: User | None = RequirePermission(Permission.LABEL_DEVICES_READ),
 ) -> list[LabelDeviceOut]:
     """Every bridge that has ever introduced itself, adopted or not.
 
@@ -167,7 +205,65 @@ async def list_devices(
         ).all()
     )
     designs = await _design_sizes(db)
-    return [_device_out(device, designs, counts.get(device.id, 0)) for device in devices]
+    show_address = _may_manage(user)
+    return [_device_out(device, designs, counts.get(device.id, 0), show_address=show_address) for device in devices]
+
+
+@router.get("/label-devices/network-options", response_model=LabelNetworkOptions)
+async def network_options(
+    _: User | None = RequirePermission(Permission.LABEL_DEVICES_READ),
+) -> LabelNetworkOptions:
+    """The models and media a network label printer can be set to."""
+    return LabelNetworkOptions(
+        models=list(brother_ql_media.MODELS),
+        media=[LabelNetworkMedia(**row) for row in brother_ql_media.catalogue()],
+        default_port=DEFAULT_PORT,
+    )
+
+
+def _checked_network_fields(address: str | None, model: str | None, media: str | None) -> dict[str, str]:
+    """The network fields given, checked; 422 with the reason otherwise."""
+    fields: dict[str, str] = {}
+    try:
+        if address is not None:
+            host, port = label_network.parse_address(address)
+            fields["address"] = label_network.format_address(host, port)
+        if model is not None:
+            fields["model"] = label_network.check_model(model)
+        if media is not None:
+            fields["media"] = label_network.check_media(media)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return fields
+
+
+@router.post("/label-devices/network", response_model=LabelDeviceOut, status_code=201)
+async def create_network_device(
+    body: LabelNetworkDeviceCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.LABEL_DEVICES_MANAGE),
+) -> LabelDeviceOut:
+    """Add a label printer on the farm's network (Brother QL, TCP 9100).
+
+    A person added it, so it is adopted at once; the server reaches it itself, and
+    its id carries the ``net:`` mark no bridge may use.
+    """
+    fields = _checked_network_fields(body.address, body.model, body.media)
+    device = LabelDevice(
+        installation_id=label_network.new_installation_id(),
+        driver=label_network.NETWORK_DRIVER,
+        transport=label_network.NETWORK_TRANSPORT,
+        name=(body.name or "").strip() or None,
+        enabled=True,
+        density=3,
+        dots_per_mm=brother_ql_media.DOTS_PER_MM,
+        printer_reachable=False,
+        **fields,
+    )
+    db.add(device)
+    await db.commit()
+    await db.refresh(device)
+    return _device_out(device, await _design_sizes(db))
 
 
 @router.patch("/label-devices/{device_id}", response_model=LabelDeviceOut)
@@ -185,6 +281,11 @@ async def update_device(
     receive our labels.
     """
     device = await _load_device(db, device_id)
+    network_fields = (body.address, body.model, body.media)
+    if any(value is not None for value in network_fields) and not label_network.is_network(device):
+        raise HTTPException(422, "Only a network label printer has its address, model and media set here")
+    for key, value in _checked_network_fields(*network_fields).items():
+        setattr(device, key, value)
     if body.name is not None:
         device.name = body.name.strip() or None
     if body.enabled is not None:
@@ -193,6 +294,10 @@ async def update_device(
         device.density = body.density
     await db.commit()
     await db.refresh(device)
+    if label_network.is_network(device) and device.enabled:
+        from backend.app.services.label_sender import label_sender
+
+        label_sender.wake()
     return _device_out(device, await _design_sizes(db))
 
 
@@ -276,11 +381,57 @@ async def preview_job(
     naming = await spool_display_template(db)
     contexts = await build_contexts(db, [body.spool], deeplink_base=deeplink_base, naming_template=naming)
 
-    png, warnings = await draw(render_job_png, spec, contexts[0])
+    png, warnings = await draw(render_job_png, spec, contexts[0], **render_options(device))
     headers = {"Content-Length": str(len(png)), "Cache-Control": "no-store"}
     if warnings:
         headers.update(warning_headers(warnings))
     return StreamingResponse(io.BytesIO(png), media_type="image/png", headers=headers)
+
+
+@router.post("/label-devices/{device_id}/test", response_model=LabelJobOut, status_code=201)
+async def test_network_device(
+    device_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User | None = RequirePermission(Permission.LABEL_DEVICES_MANAGE),
+) -> LabelJobOut:
+    """A small test label on a network printer, through the same queue as every label.
+
+    Its outcome is the job's: a printer that is off, has its cover open or holds other
+    tape says so there. No transaction is held while the server talks to the printer.
+    """
+    await _require_subsystem(db)
+    device = await _load_device(db, device_id)
+    if not label_network.is_network(device):
+        raise HTTPException(
+            409, "A test label is printed here only on a network label printer – use the design editor's test print"
+        )
+    if not device.enabled:
+        raise HTTPException(
+            409,
+            f"'{device.name or device.installation_id}' has not been adopted – enable it before printing to it",
+        )
+    space = label_network.medium_of(device)
+    if space is None:
+        raise HTTPException(409, "This label printer has no media set – choose its tape in Settings")
+    png, _warnings = await draw(label_network.render_sample, device.model or "", space.tape)
+    job = LabelJob(
+        device_id=device.id,
+        spool_id=None,
+        template_id=None,
+        width_mm=round(space.width_mm, 1),
+        height_mm=round(space.length_mm or label_network.SAMPLE_LENGTH_MM, 1),
+        copies=1,
+        image_png=png,
+        status="queued",
+        created_by=user.id if user else None,
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    from backend.app.services.label_sender import label_sender
+
+    label_sender.wake()
+    return _job_out(job)
 
 
 @router.get("/label-jobs", response_model=list[LabelJobOut])
@@ -406,6 +557,11 @@ async def poll(
             headers={"Retry-After": str(DISABLED_BACKOFF_SECONDS)},
         )
 
+    # ⚠️ A bridge never speaks for a network printer (its id mark or its transport);
+    # ``upsert_device`` refuses a stored network row as well.
+    if label_network.is_network_report(report):
+        raise HTTPException(403, BRIDGE_REFUSED, headers={"Retry-After": str(DISABLED_BACKOFF_SECONDS)})
+
     barcode = report.cassette.barcode if report.cassette else None
     cassette = await resolve_cassette(db, barcode)
     device = await upsert_device(db, report, cassette=cassette)
@@ -431,8 +587,8 @@ async def poll(
     return LabelJobHandout(
         job_id=job.id,
         image_png=base64.b64encode(job.image_png).decode("ascii"),
-        width_px=round(job.width_mm * DOTS_PER_MM),
-        height_px=round(job.height_mm * DOTS_PER_MM),
+        width_px=round(job.width_mm * device_dots_per_mm(device)),
+        height_px=round(job.height_mm * device_dots_per_mm(device)),
         width_mm=job.width_mm,
         height_mm=job.height_mm,
         copies=job.copies,
@@ -455,11 +611,16 @@ async def report_result(
     the latter would confirm that the job exists, which is more than the caller
     is entitled to know.
     """
+    if installation_id.startswith(label_network.NETWORK_ID_PREFIX):
+        raise HTTPException(403, BRIDGE_REFUSED)
     device = (
         await db.execute(select(LabelDevice).where(LabelDevice.installation_id == installation_id))
     ).scalar_one_or_none()
     if device is None:
         raise HTTPException(404, f"Label job {job_id} not found")
+    # A network printer's outcome is the server's own send to write, never a bridge's.
+    if label_network.is_network(device):
+        raise HTTPException(403, BRIDGE_REFUSED)
 
     job = (
         await db.execute(select(LabelJob).where(LabelJob.id == job_id, LabelJob.device_id == device.id))

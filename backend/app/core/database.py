@@ -509,6 +509,7 @@ def import_all_models() -> None:
         stock_write_off,
         swap_source_declaration_audit,
         telegram_chat,
+        threedfp_spool_link,
         user,
         user_email_pref,
         user_filament,

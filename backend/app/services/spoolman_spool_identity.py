@@ -471,30 +471,42 @@ async def adopt_now(number: int, stamp: str | None) -> None:
         logger.exception("[SPOOLMAN] Could not stamp the bindings of spool %s", number)
 
 
-async def binding_counts(db: AsyncSession) -> tuple[int, int]:
-    """``(slot bindings, K links)`` a change of the Spoolman database would remove."""
+async def binding_counts(db: AsyncSession) -> tuple[int, int, int]:
+    """``(slot bindings, K links, 3DFP links)`` a change of the Spoolman database would remove."""
     from backend.app.models.spoolman_k_profile import SpoolmanKProfile  # noqa: PLC0415
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment  # noqa: PLC0415
+    from backend.app.models.threedfp_spool_link import ThreeDfpSpoolLink  # noqa: PLC0415
 
     slots = await db.scalar(select(func.count()).select_from(SpoolmanSlotAssignment)) or 0
     links = await db.scalar(select(func.count()).select_from(SpoolmanKProfile)) or 0
-    return int(slots), int(links)
+    filaments = (
+        await db.scalar(
+            select(func.count()).select_from(ThreeDfpSpoolLink).where(ThreeDfpSpoolLink.spoolman_spool_id.is_not(None))
+        )
+        or 0
+    )
+    return int(slots), int(links), int(filaments)
 
 
-async def clear_all(db: AsyncSession) -> tuple[int, int]:
-    """Remove every binding and K link: the Spoolman database changed (owner decision D2).
+async def clear_all(db: AsyncSession) -> tuple[int, int, int]:
+    """Remove every binding, K link and 3DFP link of a Spoolman number: the Spoolman database
+    changed (owner decision D2).
 
     The caller's transaction — ``SourceChange.decide`` — under its source guard; its door
     forgets the overlay after its last refusal. Returns what was removed.
     """
     from backend.app.models.spoolman_k_profile import SpoolmanKProfile  # noqa: PLC0415
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment  # noqa: PLC0415
+    from backend.app.models.threedfp_spool_link import ThreeDfpSpoolLink  # noqa: PLC0415
 
-    # Two literal statements, one per table: the content-delete census names each site.
+    # One literal statement per table: the content-delete census names each site.
     slots = await db.execute(delete(SpoolmanSlotAssignment))
     links = await db.execute(delete(SpoolmanKProfile))
-    counts = (int(slots.rowcount or 0), int(links.rowcount or 0))
-    logger.info("Cleared %d Spoolman slot bindings and %d K links: the Spoolman database changed", counts[0], counts[1])
+    filaments = await db.execute(delete(ThreeDfpSpoolLink).where(ThreeDfpSpoolLink.spoolman_spool_id.is_not(None)))
+    counts = (int(slots.rowcount or 0), int(links.rowcount or 0), int(filaments.rowcount or 0))
+    logger.info(
+        "Cleared %d Spoolman slot bindings, %d K links and %d 3DFP links: the Spoolman database changed", *counts
+    )
     return counts
 
 

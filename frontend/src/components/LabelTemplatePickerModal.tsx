@@ -13,6 +13,8 @@ import { useToast } from '../contexts/ToastContext';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { LabelDevice } from '../api/client';
 import { DEFAULT_SPOOL_DISPLAY_TEMPLATE, formatSpoolDisplayName } from '../utils/spoolName';
+import { labelMediaName } from '../utils/labelMedia';
+import { claimTab, saveFile, showPdfInTab } from '../utils/labelOutput';
 
 /** Subset of InventorySpool the modal needs. The label name is composed via
  *  ``formatSpoolDisplayName`` against ``spoolDisplayTemplate`` so the bold
@@ -84,49 +86,6 @@ function remember(print: RememberedPrint): void {
   }
 }
 
-/**
- * Show the finished PDF in a tab. What happens to it is the person's call —
- * print it, save it, or look and close it.
- *
- * ⚠️ **The tab is opened by the CLICK, not by the response.** Rendering a sheet
- * takes a round trip, and by the time it lands the user gesture has expired: a
- * ``window.open`` there is a popup, blocked by default, and the code fell
- * through to a download nobody asked for. So the blank tab is claimed
- * synchronously and pointed at the blob when it arrives.
- *
- * ⚠️ Do NOT pass `noopener,noreferrer`: per the WindowFeatures spec, `noopener`
- * forces window.open to return `null` even on success, which made the popup
- * fallback fire on EVERY click — the blob tab opened AND a second copy
- * downloaded as bamdude-labels.pdf. Two identical PDFs per click, issue #1628.
- * The blob is same-origin, the destination is a passive PDF tab with no script
- * context, and `noreferrer` is a no-op for blob URLs.
- */
-function claimTab(): Window | null {
-  return window.open('', '_blank');
-}
-
-function showPdfInTab(tab: Window | null, blob: Blob): void {
-  // A blob with no type is downloaded rather than displayed, whatever the
-  // response said — Content-Disposition describes the response, not a blob URL
-  // built from its bytes.
-  const pdf = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
-  const url = window.URL.createObjectURL(pdf);
-
-  if (tab) {
-    tab.location.href = url;
-  } else {
-    // Popups blocked even for the click itself. A download is worse than a tab
-    // but much better than nothing happening at all.
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'bamdude-labels.pdf';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  }
-  setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
-}
-
 /** The resolutions a label is saved as a picture at: the two thermal heads in
  *  common use and an office printer. The server takes exactly these. */
 const PICTURE_DPIS: LabelPictureDpi[] = [203, 300, 600];
@@ -134,19 +93,6 @@ const PICTURE_DPIS: LabelPictureDpi[] = [203, 300, 600];
 /** What the dialog's preview is drawn at: 8 dots per millimetre, a thermal
  *  head's own resolution and plenty for a screen. */
 const PREVIEW_DPI: LabelPictureDpi = 203;
-
-/** Hand a finished file to the browser's downloads. Nothing to look at first —
- *  a picture is for another program — so no tab is involved. */
-function saveFile(blob: Blob, filename: string): void {
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
-}
 
 // Thin wrapper over ``getSwatchStyle`` from utils/colors so the modal's render
 // sites keep their existing call shape. Transparent (alpha=00) spools now
@@ -279,7 +225,10 @@ export function LabelTemplatePickerModal({
   const routeIsAChoice = deviceLabels && devices.length > 0;
   const effectiveRoute: PrintRoute | null = routeIsAChoice ? route : 'driver';
   const wantedTarget = effectiveRoute === 'device' ? 'thermal' : 'driver';
-  const designs = (templates ?? []).filter((row) => row.target === wantedTarget);
+  // A spool's designs only: an order design here would print its fields as braces.
+  const designs = (templates ?? []).filter(
+    (row) => row.target === wantedTarget && (row.subject ?? 'spool') === 'spool',
+  );
   const sheet = (sheets ?? []).find((row) => row.id === sheetId) ?? null;
 
   /** Why this printer cannot take the chosen design, or null if it can.
@@ -298,14 +247,21 @@ export function LabelTemplatePickerModal({
     const design = designs.find((row) => row.id === deviceTemplateId);
     if (!design || device.fitting_design_ids === null) return null;
     const fits = device.fitting_design_ids.includes(design.id);
-    return fits
-      ? null
-      : t('inventory.labels.doesNotFitCassette', {
-          w: design.width_mm,
-          h: design.height_mm,
-          cw: device.cassette_width_mm,
-          ch: device.cassette_height_mm,
-        });
+    if (fits) return null;
+    // A network printer's stock is the tape a person set, turned or not.
+    if (device.network) {
+      return t('inventory.labels.doesNotFitMedia', {
+        w: design.width_mm,
+        h: design.height_mm,
+        media: labelMediaName(device.media, t),
+      });
+    }
+    return t('inventory.labels.doesNotFitCassette', {
+      w: design.width_mm,
+      h: design.height_mm,
+      cw: device.cassette_width_mm,
+      ch: device.cassette_height_mm,
+    });
   };
 
   /** Why this design cannot go on the chosen paper, or null if it can.
@@ -375,7 +331,10 @@ export function LabelTemplatePickerModal({
       const cell = Number(last.start);
       if (Number.isInteger(cell) && cell >= 1 && cell <= paper.cols * paper.rows) setStartInput(last.start);
     }
-    const drawn = templates.find((row) => row.id === last.templateId && row.target === 'driver') ?? null;
+    const drawn =
+      templates.find(
+        (row) => row.id === last.templateId && row.target === 'driver' && (row.subject ?? 'spool') === 'spool',
+      ) ?? null;
     if (drawn && (!paper || paper.fitting_design_ids.includes(drawn.id))) setDriverTemplateId(drawn.id);
   }, [isOpen, templates, sheets]);
 
@@ -1058,13 +1017,18 @@ export function LabelTemplatePickerModal({
                         }`}
                       >
                         {complaint ??
-                          (device.cassette_width_mm && device.cassette_height_mm
-                            ? t('inventory.labels.deviceCassette', {
-                                width: device.cassette_width_mm,
-                                height: device.cassette_height_mm,
-                              })
-                            : t('inventory.labels.deviceCassetteUnknown'))}
-                        {!complaint && !device.printer_reachable && ` – ${t('inventory.labels.deviceOffline')}`}
+                          (device.network
+                            ? t('inventory.labels.deviceMedia', { media: labelMediaName(device.media, t) })
+                            : device.cassette_width_mm && device.cassette_height_mm
+                              ? t('inventory.labels.deviceCassette', {
+                                  width: device.cassette_width_mm,
+                                  height: device.cassette_height_mm,
+                                })
+                              : t('inventory.labels.deviceCassetteUnknown'))}
+                        {/* A network printer is asked when a label goes out; until then
+                            nothing says it is offline. */}
+                        {!complaint && !device.network && !device.printer_reachable &&
+                          ` – ${t('inventory.labels.deviceOffline')}`}
                       </div>
                     </div>
                     {sending === device.id && (

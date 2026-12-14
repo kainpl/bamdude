@@ -281,6 +281,10 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
       section('filament', 'card-spoolman', 'settings.filamentTracking', {
         keywords: 'spoolman tracking inventory sync remote integration mode',
       }),
+      section('filament', 'card-threedfp', 'settings.threedfp.title', {
+        keywords: '3d filament profiles 3dfp barcode lookup price reorder connect account',
+        visible: can('threedfp:auth'),
+      }),
       section('filament', 'card-filament-checks', 'settings.filamentChecks', {
         keywords: 'filament checks warning runout remaining print modal custom mapping',
       }),

@@ -698,7 +698,7 @@ async def get_filament_info(
         _filament_cache = {}
         _filament_cache_time = time.time()
 
-    from backend.app.services.cloud_credentials import current, snapshot
+    from backend.app.services.cloud_credentials import changed, current, snapshot
 
     captured = await snapshot(db, current_user, "bambu") if current_user is not None else None
     namespace = captured.namespace if captured is not None else ("public",)
@@ -886,7 +886,7 @@ async def get_filament_info(
                         # The service's snapshot: it follows a token renewed
                         # by this very request.
                         if not await current(db, cloud.credential_snapshot):
-                            raise HTTPException(409, {"code": "cloud_credentials_changed"})
+                            raise changed()
                         await db.commit()
                         _filament_cache[namespace, setting_id] = info
                         result[setting_id] = info
@@ -926,7 +926,7 @@ async def get_filament_info(
         result = await _enrich_from_local_presets(unresolved_ids, result, db)
 
     if captured is not None and not await current(db, captured):
-        raise HTTPException(409, {"code": "cloud_credentials_changed"})
+        raise changed()
     return result
 
 
@@ -1237,7 +1237,7 @@ async def get_filament_id_map(
     current_user = current_user or api_key_cloud_owner
     import time
 
-    from backend.app.services.cloud_credentials import current, snapshot
+    from backend.app.services.cloud_credentials import changed, current, snapshot
 
     if current_user is None:
         return {}
@@ -1246,7 +1246,7 @@ async def get_filament_id_map(
     cached = _filament_id_name_cache.get(namespace)
     if cached and time.time() - cached[0] < FILAMENT_CACHE_TTL:
         if not await current(db, captured):
-            raise HTTPException(409, {"code": "cloud_credentials_changed"})
+            raise changed()
         return dict(cached[1])
 
     cloud = await build_authenticated_cloud(db, current_user)
@@ -1282,7 +1282,7 @@ async def get_filament_id_map(
                 pass
 
         if not await current(db, cloud.credential_snapshot):
-            raise HTTPException(409, {"code": "cloud_credentials_changed"})
+            raise changed()
         # Bound account/generation namespaces; expiration is not authorization.
         if len(_filament_id_name_cache) >= 256:
             _filament_id_name_cache.pop(next(iter(_filament_id_name_cache)))

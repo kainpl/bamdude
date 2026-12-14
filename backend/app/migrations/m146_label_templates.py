@@ -43,18 +43,78 @@ English.
 Both of those arrived as their own migrations while this one was still
 unreleased, and were folded back in here: a column added to a table nobody has
 yet is that table's column.
+
+Amended after release (owner, 2026-12-14 -- an exception to the frozen-migration
+rule, as m041's was): the seed used to insert through the CURRENT
+``LabelTemplate`` / ``LabelSheet`` models. Once m306 gave ``label_templates`` a
+column with a Python-side default (``subject``), that INSERT named it, and on a
+database this migration had just built -- the PostgreSQL import of a file below
+m146, where ``create_all`` does not run first -- the chain stopped here ("no
+column named subject"). The rows now go in through lightweight tables of this
+migration's own columns, with the defaults the models filled given explicitly,
+and the group update names the columns it touches. The rows are the same.
 """
 
 from __future__ import annotations
 
 import logging
 
-from sqlalchemy import select, text, update
+from sqlalchemy import JSON, column, func, select, table, text, update
 
 from backend.app.core.db_dialect import is_sqlite
 from backend.app.migrations.helpers import table_exists
 
 logger = logging.getLogger(__name__)
+
+# This migration's own columns, frozen: the seed never reaches the live models.
+_templates = table(
+    "label_templates",
+    column("id"),
+    column("name"),
+    column("description"),
+    column("width_mm"),
+    column("height_mm"),
+    column("shape"),
+    column("target"),
+    column("elements", JSON),
+    column("builtin_key"),
+    column("created_by"),
+)
+_sheets = table(
+    "label_sheets",
+    column("id"),
+    column("name"),
+    column("builtin_key"),
+    column("page_size"),
+    column("cell_width_mm"),
+    column("cell_height_mm"),
+    column("cols"),
+    column("rows"),
+    column("margin_top_mm"),
+    column("margin_left_mm"),
+    column("gap_x_mm"),
+    column("gap_y_mm"),
+)
+_groups = table(
+    "groups",
+    column("id"),
+    column("name"),
+    column("is_system"),
+    column("permissions", JSON),
+    column("updated_at"),
+)
+# What the models filled when a seeded row left a column out. A fresh install's
+# tables come from ``create_all``, where ``shape`` and the sheet margins have no
+# server default, so these are given explicitly.
+_TEMPLATE_DEFAULTS = {"description": "", "shape": "rect", "target": "driver", "builtin_key": None, "created_by": None}
+_SHEET_DEFAULTS = {
+    "builtin_key": None,
+    "page_size": "A4",
+    "margin_top_mm": 0.0,
+    "margin_left_mm": 0.0,
+    "gap_x_mm": 0.0,
+    "gap_y_mm": 0.0,
+}
 
 version = 146
 name = "label_templates"
@@ -127,12 +187,10 @@ async def upgrade(conn):
 async def seed(session_factory):
     """Insert the built-ins, the sheets, the starters and the permissions.
 
-    Column-explicit reads and Core updates, per the seed discipline: an
-    entity-wide ``select(Model)`` would emit columns a later migration has not
-    added yet and break an upgrade chain that runs this migration first.
+    Through lightweight tables of this migration's columns, per the seed
+    discipline: a model would name columns a later migration adds, and break an
+    upgrade chain that runs this migration first.
     """
-    from backend.app.models.group import Group
-    from backend.app.models.label_template import LabelSheet, LabelTemplate
     from backend.app.services.label_seed import (
         BUILTIN_SHEETS,
         BUILTIN_TEMPLATES,
@@ -143,16 +201,16 @@ async def seed(session_factory):
         existing_keys = {
             key
             for (key,) in (
-                await db.execute(select(LabelTemplate.builtin_key).where(LabelTemplate.builtin_key.is_not(None)))
+                await db.execute(select(_templates.c.builtin_key).where(_templates.c.builtin_key.is_not(None)))
             ).all()
         }
-        existing_names = {name_ for (name_,) in (await db.execute(select(LabelTemplate.name))).all()}
+        existing_names = {name_ for (name_,) in (await db.execute(select(_templates.c.name))).all()}
 
         added = 0
         for row in BUILTIN_TEMPLATES:
             if row["builtin_key"] in existing_keys:
                 continue
-            db.add(LabelTemplate(**row))
+            await db.execute(_templates.insert().values(**{**_TEMPLATE_DEFAULTS, **row}))
             added += 1
 
         for row in STARTER_TEMPLATES:
@@ -160,22 +218,22 @@ async def seed(session_factory):
             # a second run duplicating them, and they stay deletable.
             if row["name"] in existing_names:
                 continue
-            db.add(LabelTemplate(**row))
+            await db.execute(_templates.insert().values(**{**_TEMPLATE_DEFAULTS, **row}))
             added += 1
 
         sheet_keys = {
             key
             for (key,) in (
-                await db.execute(select(LabelSheet.builtin_key).where(LabelSheet.builtin_key.is_not(None)))
+                await db.execute(select(_sheets.c.builtin_key).where(_sheets.c.builtin_key.is_not(None)))
             ).all()
         }
         for row in BUILTIN_SHEETS:
             if row["builtin_key"] in sheet_keys:
                 continue
-            db.add(LabelSheet(**row))
+            await db.execute(_sheets.insert().values(**{**_SHEET_DEFAULTS, **row}))
             added += 1
 
-        result = await db.execute(select(Group.id, Group.name, Group.is_system, Group.permissions))
+        result = await db.execute(select(_groups.c.id, _groups.c.name, _groups.c.is_system, _groups.c.permissions))
         dirty = 0
         for row in result.all():
             existing = set(row.permissions or [])
@@ -189,8 +247,11 @@ async def seed(session_factory):
             to_add = [p for p in wanted if p not in existing]
             if not to_add:
                 continue
+            # ``updated_at`` as the model's onupdate stamped it.
             await db.execute(
-                update(Group).where(Group.id == row.id).values(permissions=list(row.permissions or []) + to_add)
+                update(_groups)
+                .where(_groups.c.id == row.id)
+                .values(permissions=list(row.permissions or []) + to_add, updated_at=func.now())
             )
             dirty += 1
 

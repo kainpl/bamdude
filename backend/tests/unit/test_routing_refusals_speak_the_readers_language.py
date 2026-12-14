@@ -158,6 +158,11 @@ _TRANSLATORS = {"translate_sentence", "translate_detail"}
 # Text stored for everyone: the system language, on purpose.
 _STORED = {
     ("backend/app/services/virtual_printer/lifecycle.py", "VPDrainRefused.__init__"): "a Git restore logs str(exc)",
+    # G04 · N29: the network sender is a background worker; what it writes into label_jobs.error is
+    # read by everyone who sees Recent labels, so it is stored in the system's language.
+    ("backend/app/services/label_sender.py", "bad_settings_text"): "a network label job's stored failure",
+    ("backend/app/services/label_sender.py", "failure_text"): "a network label job's stored failure",
+    ("backend/app/services/label_sender.py", "interrupted_text"): "a network label job's stored failure",
 }
 
 

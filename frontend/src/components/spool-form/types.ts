@@ -18,6 +18,9 @@ export interface CatalogDisplayColor {
   // to a flat solid swatch.
   extra_colors?: string | null;
   effect_type?: string | null;
+  // Catalog hex incl. alpha (RRGGBBAA) for ordering: `hex` has the alpha
+  // stripped, which would hide a Clear entry from the colour sort (upstream #3633).
+  sortHex?: string;
 }
 
 // Form data structure
@@ -71,6 +74,26 @@ export interface SpoolFormData {
   // this ID directly.
   spoolman_filament_id: number | null;
 }
+
+// The optional nozzle temperature range of a spool (upstream #3769). Kept apart
+// from SpoolFormData: where it came from matters more than what it holds,
+// because only a range the user typed or a picked filament filled in is sent on
+// save. One the dialog merely loaded from the spool is left out of an edit
+// (upstream #3768), so the save keeps what a tag, the API or an import set.
+//   none   -- empty, nothing to send
+//   own    -- loaded from the spool being edited or copied
+//   typed  -- the user changed it
+//   preset -- filled in from the chosen filament ("from preset")
+export type NozzleTempSource = 'none' | 'own' | 'typed' | 'preset';
+
+export interface NozzleTemps {
+  // Input text, so a half-typed number is not rounded away.
+  min: string;
+  max: string;
+  source: NozzleTempSource;
+}
+
+export const emptyNozzleTemps: NozzleTemps = { min: '', max: '', source: 'none' };
 
 export const defaultFormData: SpoolFormData = {
   material: '',
@@ -158,9 +181,17 @@ export interface FilamentSectionProps extends SectionProps {
   // a requirement it will not enforce (#1905).
   detailsRequired: boolean;
   quickAdd: boolean;
+  // Show the Quantity field: quick-add mode and copy mode (upstream #3748).
+  showQuantity: boolean;
   quantity: number;
   onQuantityChange: (value: number) => void;
   errors?: Partial<Record<keyof SpoolFormData, string>>;
+  // Optional nozzle temperature range (upstream #3769). Left out in Spoolman
+  // mode, where the temperature is one value on the filament.
+  nozzleTemps?: NozzleTemps;
+  onNozzleTempsChange?: (min: string, max: string) => void;
+  // Why the range cannot be saved (see readNozzleTemps); shown under the field.
+  nozzleTempsError?: 'nozzleTempIncomplete' | 'nozzleTempInvalid' | null;
 }
 
 // Color section props
@@ -212,6 +243,11 @@ export interface AdditionalSectionProps extends SectionProps {
   weightLocked?: boolean;
   unlockWeight?: boolean;
   onUnlockWeightChange?: (unlock: boolean) => void;
+  // Chosen brand: empty spools named after it are listed first (upstream #3619).
+  brand?: string;
+  // Colour catalog: tells which product lines / manufacturer the brand goes by,
+  // so spool names of those are suggested too. Without it only the brand matches.
+  catalogColors?: ColorSectionProps['catalogColors'];
 }
 
 // PA Profile section props

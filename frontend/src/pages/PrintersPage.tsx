@@ -175,6 +175,8 @@ import { FilamentHoverCard, EmptySlotHoverCard } from '../components/FilamentHov
 import { builtinAssignments, slotInventoryMode } from '../utils/slotInventoryMode';
 import { LinkSpoolModal } from '../components/LinkSpoolModal';
 import { AssignSpoolModal } from '../components/AssignSpoolModal';
+import { hasRfidTag, type RfidTag } from '../utils/rfidTagLink';
+import { LinkTagModal, type LinkTagTarget } from '../components/LinkTagModal';
 import { ConfigureAmsSlotModal } from '../components/ConfigureAmsSlotModal';
 import { AMSSettingsModal } from '../components/AMSSettingsModal';
 import { AmsBackupModal } from '../components/AmsBackupModal';
@@ -2117,6 +2119,7 @@ const PrinterCard = memo(function PrinterCard({
   spoolmanEnabled = false,
   spoolmanUnreachable = false,
   inventoryModeUnknown = false,
+  rfidActionsReady = false,
   linkedSpools,
   spoolmanUrl,
   spoolmanSyncMode,
@@ -2158,6 +2161,8 @@ const PrinterCard = memo(function PrinterCard({
   spoolmanUnreachable?: boolean;
   /** The Spoolman status has not answered yet: neither inventory's Assign is offered. */
   inventoryModeUnknown?: boolean;
+  /** Built-in inventory, its slot rows loaded, and the rights to link a tag (upstream #3658). */
+  rfidActionsReady?: boolean;
   hasUnlinkedSpools?: boolean;
   linkedSpools?: Record<string, LinkedSpoolInfo>;
   spoolmanUrl?: string | null;
@@ -2382,6 +2387,34 @@ const PrinterCard = memo(function PrinterCard({
      *  assigned, the dialog only presents it. Undefined on an empty slot. */
     currentSpool?: { id: number; displayName: string; source: 'inventory' | 'spoolman' };
   } | null>(null);
+  // Linking an RFID slot's tag to a spool, or moving it to the right one (upstream #3658).
+  const [linkTagTarget, setLinkTagTarget] = useState<LinkTagTarget | null>(null);
+  // The slot card's tag actions for a slot the AMS read an RFID tag in, in
+  // built-in inventory: link the tag when no spool is assigned (the
+  // unknown-tag prompt was missed or dismissed), or move it when the assigned
+  // spool got it from an automatic match. Not the external holders: they have
+  // no reader, and the link refuses them.
+  const rfidTagActions = (
+    assignment: SpoolAssignment | undefined,
+    tray: (RfidTag & { tray_type?: string | null; tray_color?: string | null }) | null | undefined,
+    amsId: number,
+    trayId: number,
+    slotLabel: string,
+  ): { onLinkExistingSpool?: () => void; onMoveTag?: () => void } => {
+    if (!rfidActionsReady || amsId === 255 || !tray || !hasRfidTag(tray)) return {};
+    const target: LinkTagTarget = {
+      tag: tray,
+      slot: { printerId: printer.id, amsId, trayId },
+      location: `${printer.name} • ${slotLabel}`,
+      material: tray.tray_type ?? null,
+      colorHex: tray.tray_color ?? null,
+    };
+    if (!assignment) return { onLinkExistingSpool: () => setLinkTagTarget(target) };
+    if (assignment.spool?.data_origin === 'rfid_linked') {
+      return { onMoveTag: () => setLinkTagTarget({ ...target, holder: assignment.spool }) };
+    }
+    return {};
+  };
   const [configureSlotModal, setConfigureSlotModal] = useState<{
     amsId: number;
     trayId: number;
@@ -5986,6 +6019,7 @@ const PrinterCard = memo(function PrinterCard({
                                               } : undefined,
                                             }) : undefined,
                                             onUnassignSpool: assignment && filamentData.vendor !== 'Bambu Lab' ? () => onUnassignSpool?.(printer.id, ams.id, slotIdx) : undefined,
+                                            ...rfidTagActions(assignment, tray, ams.id, slotIdx, t('configureAmsSlot.slotLabel', { ams: getAmsLabel(ams.id, ams.tray.length), slot: slotIdx + 1 })),
                                           };
                                         })()}
                                         configureSlot={{
@@ -6476,6 +6510,7 @@ const PrinterCard = memo(function PrinterCard({
                                           } : undefined,
                                         }) : undefined,
                                         onUnassignSpool: assignment && filamentData.vendor !== 'Bambu Lab' ? () => onUnassignSpool?.(printer.id, ams.id, htSlotId) : undefined,
+                                        ...rfidTagActions(assignment, tray, ams.id, htSlotId, getAmsLabel(ams.id, ams.tray.length)),
                                       };
                                     })()}
                                     configureSlot={{
@@ -7969,6 +8004,8 @@ const PrinterCard = memo(function PrinterCard({
           spoolmanEnabled={!!spoolmanEnabled}
         />
       )}
+
+      {linkTagTarget && <LinkTagModal target={linkTagTarget} onClose={() => setLinkTagTarget(null)} />}
 
       {/* Configure AMS Slot Modal */}
       {configureSlotModal && (
@@ -10236,12 +10273,16 @@ export function PrintersPage() {
   const linkedSpools = linkedSpoolsData?.linked;
 
   // Fetch spool assignments for inventory feature
-  const { data: spoolAssignments } = useQuery({
+  const { data: spoolAssignments, isSuccess: assignmentsReady } = useQuery({
     queryKey: ['spool-assignments'],
     queryFn: () => api.getAssignments(),
     enabled: hasPermission('inventory:view_assignments'),
     staleTime: 30 * 1000,
   });
+  // A tag is linked in the built-in inventory only, and only where the card
+  // knows which slots are taken (upstream #3658).
+  const rfidActionsReady = inventoryMode === 'builtin' && assignmentsReady &&
+    hasPermission('inventory:view_assignments') && hasPermission('inventory:read') && hasPermission('inventory:update');
 
   const unassignMutation = useMutation({
     mutationFn: ({ printerId, amsId, trayId }: { printerId: number; amsId: number; trayId: number }) =>
@@ -11159,6 +11200,7 @@ export function PrintersPage() {
       spoolmanEnabled={spoolmanEnabled}
       spoolmanUnreachable={spoolmanUnreachable}
       inventoryModeUnknown={inventoryModeUnknown}
+      rfidActionsReady={rfidActionsReady}
       hasUnlinkedSpools={hasUnlinkedSpools}
       linkedSpools={linkedSpools}
       spoolmanUrl={spoolmanStatus?.url}
@@ -11435,6 +11477,7 @@ export function PrintersPage() {
               spoolmanEnabled={spoolmanEnabled}
               spoolmanUnreachable={spoolmanUnreachable}
               inventoryModeUnknown={inventoryModeUnknown}
+              rfidActionsReady={rfidActionsReady}
               hasUnlinkedSpools={hasUnlinkedSpools}
               linkedSpools={linkedSpools}
               spoolmanUrl={spoolmanStatus?.url}

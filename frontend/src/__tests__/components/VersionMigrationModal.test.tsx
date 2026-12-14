@@ -191,4 +191,11 @@ describe('VersionMigrationModal', () => {
 
     expect(await screen.findByText('3 jobs on printers outside your reach stay as they are')).toBeInTheDocument();
   });
+
+  it('«Move jobs to another file» opens with the file ID box focused', async () => {
+    // The Modal shell focuses its panel on open; an `autoFocus` on the box lost
+    // that race, so the dialog opened with nothing to type into.
+    render(<VersionMigrationModal {...props()} focusReplacement />);
+    await waitFor(() => expect(screen.getByLabelText(/file id|replacement/i)).toHaveFocus());
+  });
 });

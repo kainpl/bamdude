@@ -8,13 +8,17 @@ the renderer and the API cannot disagree about it.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.services.label_template import LabelElement
 
 
-class LabelTemplateIn(BaseModel):
+class LabelTemplateIn(IgnoresNullForRequiredColumns):
+    __orm_table__ = "label_templates"
+
     name: str = Field(min_length=1, max_length=120)
     #: One line saying what the label is for. Shown beside the name wherever a
     #: design is offered — the print dialog used to hard-code six of these.
@@ -26,6 +30,11 @@ class LabelTemplateIn(BaseModel):
     #: (a one-bit label printer, where a colour element is refused rather than
     #: silently dropped). Defaults to driver — see m146.
     target: str = "driver"
+    #: What the label is about – ``spool`` or ``order`` (G04 · N30); its text
+    #: resolves in that subject's vocabulary. Omitted: a new design is a spool's,
+    #: and a saved one keeps its own – a client that predates the field must not
+    #: turn an order design into a spool one by saving it.
+    subject: Literal["spool", "order"] | None = None
     elements: list[LabelElement] = Field(default_factory=list)
 
 
@@ -37,6 +46,7 @@ class LabelTemplateOut(BaseModel):
     height_mm: float
     shape: str
     target: str
+    subject: str = "spool"
     elements: list[LabelElement]
     #: Present for the designs that shipped with BamDude. It resolves the names
     #: ``POST /inventory/labels`` accepts, and marks where a row came from.

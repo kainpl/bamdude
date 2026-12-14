@@ -10,6 +10,7 @@ import {
   PackagePlus,
   Pencil,
   RotateCcw,
+  Tag,
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ const ICONS: Record<OrderAction, LucideIcon> = {
   cancel: Ban,
   reopen: RotateCcw,
   cover: ImageIcon,
+  label: Tag,
   delete: Trash2,
 };
 
@@ -60,6 +62,7 @@ export function OrderActionMenu({
       create: hasPermission('orders:create'),
       remove: hasPermission('orders:delete'),
       issue: canIssue(hasPermission),
+      label: hasPermission('orders:read'),
     },
     context,
   );

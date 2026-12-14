@@ -19,6 +19,9 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[2] / "app"
 MODELS = {"SpoolAssignment", "SpoolmanSlotAssignment"}
 LEDGER_SQL = ("INSERT INTO spoolman_slot_assignments", "INSERT INTO spool_assignments")
+# The ledger module's shared upserts (m303): a function that names one writes a row as if it
+# held the SQL itself.
+LEDGER_STATEMENTS = {"UPSERT_SLOT", "ASSIGN_SLOT"}
 
 # Where a ledger row is inserted: (file, enclosing function). The ledger module's statements are
 # module constants, used by ``write_sync_results`` alone.
@@ -35,7 +38,11 @@ INSERTS = {
 # Every caller of a function that inserts (or leads to one), by name.
 CALLERS = {
     "_assign_spool": {("api/routes/inventory.py", "assign_spool")},
-    "auto_assign_spool": {("api/routes/inventory.py", "create_spool_from_slot"), ("main.py", "_on_ams_change")},
+    "auto_assign_spool": {
+        ("api/routes/inventory.py", "create_spool_from_slot"),
+        ("api/routes/inventory.py", "_link_tag_in_slot"),
+        ("main.py", "_on_ams_change"),
+    },
     "_on_ams_change": {("main.py", "on_ams_change")},
     "claim_on_insertion": {
         ("main.py", "on_stock_spool_inserted"),
@@ -51,6 +58,9 @@ CALLERS = {
 DOORS = {
     ("api/routes/inventory.py", "assign_spool"),
     ("api/routes/inventory.py", "create_spool_from_slot"),
+    # The link of a tag read in a slot (upstream #3658): its slot write when it names the slot,
+    # the only case that assigns.
+    ("api/routes/inventory.py", "_link_tag_in_slot"),
     ("main.py", "on_ams_change"),
     ("main.py", "on_stock_spool_inserted"),
     ("main.py", "_handle_resume_edge"),
@@ -109,6 +119,10 @@ def test_every_insert_of_a_slot_ledger_is_known():
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if any(sql in node.value for sql in LEDGER_SQL):
                     found.add((rel, scope))
+            if (isinstance(node, ast.Attribute) and node.attr in LEDGER_STATEMENTS) or (
+                isinstance(node, ast.Name) and node.id in LEDGER_STATEMENTS
+            ):
+                found.add((rel, scope))
     assert found == INSERTS, "a new writer of a slot ledger: list it with the door that takes its slot write"
 
 

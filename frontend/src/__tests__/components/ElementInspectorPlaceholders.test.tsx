@@ -68,4 +68,29 @@ describe('the label editor\'s field chips', () => {
       }
     }
   });
+
+  it('asks the server for the vocabulary of the design\'s subject (G04 · N30)', async () => {
+    const asked = vi.spyOn(api, 'getLabelPlaceholders').mockResolvedValue([served('order_code', 'Order code')] as never);
+    render(
+      <ElementInspector element={TEXT} widthMm={40} heightMm={20} onChange={vi.fn()} onDelete={vi.fn()} subject="order" />,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Order code' })).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith('order');
+  });
+
+  it('names every order field in both languages', () => {
+    const orderFields = [
+      'order_id', 'order_code', 'order_name', 'customer', 'due_date', 'quantity',
+      'order_note', 'parts_printed', 'parts_ordered', 'last_print_date', 'order_link', 'order_color',
+    ];
+    for (const locale of [en, uk]) {
+      const named = (locale as { labelEditor: { placeholders: Record<string, { label: string; description: string }> } })
+        .labelEditor.placeholders;
+      for (const key of orderFields) {
+        expect(named[key]?.label, key).toBeTruthy();
+        expect(named[key]?.description, key).toBeTruthy();
+      }
+    }
+  });
 });

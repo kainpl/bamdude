@@ -11,6 +11,7 @@ export type OrderAction =
   | 'cancel'
   | 'reopen'
   | 'cover'
+  | 'label'
   | 'delete';
 
 export interface OrderMenuItem {
@@ -26,6 +27,8 @@ export interface OrderMenuRights {
   remove: boolean;
   /** `orders:update` + `stock:move` — issuing and banking move the shelf (WS-13 E13 O06). */
   issue: boolean;
+  /** `orders:read` — an order label prints what the order page shows (G04 · N30). */
+  label: boolean;
 }
 
 /**
@@ -37,6 +40,8 @@ export interface OrderMenuRights {
  *   menu, the card itself is the link (R06).
  * - `bank` — whatever the status, as the server banks it; only while there is some.
  * - `cover` — the detail only (its dialog needs the full order, E3-C05).
+ * - `label` — the order's label (G04 · N30), to whoever may read the order: a reader's
+ *   card gets a menu for it.
  */
 export function orderMenuItems(
   order: Pick<OrderRef, 'status' | 'bankable_surplus'>,
@@ -52,6 +57,7 @@ export function orderMenuItems(
   if (can.update && active) items.push({ action: 'complete' }, { action: 'cancel' });
   if (can.update && !active) items.push({ action: 'reopen' });
   if (can.update && context === 'detail') items.push({ action: 'cover' });
+  if (can.label) items.push({ action: 'label' });
   if (context === 'list' && (items.length > 0 || can.remove)) items.unshift({ action: 'open' });
   if (can.remove) items.push({ action: 'delete', danger: true, separatorBefore: items.length > 0 });
   return items;

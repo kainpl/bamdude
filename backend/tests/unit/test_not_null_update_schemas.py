@@ -21,6 +21,7 @@ NOT_A_ROW_UPDATE = {
     "ManyfoldConnectionUpdate": "stored as settings through the credential resolver",
     "LinkTagRequest": "links a tag through its own rules; a null is its own 'no value'",
     "SpoolTagLinkRequest": "a Spoolman spool, not a database row",
+    "ThreeDfpSpoolLinkBody": "null unlinks: the link row is deleted, never a null written into filament_id",
     "SpoolmanInventoryUpdate": "a Spoolman spool, not a database row",
     "SpoolmanFilamentPatch": "a Spoolman filament, not a database row",
     "SlicerSettingUpdate": "a Bambu Cloud setting, not a database row",

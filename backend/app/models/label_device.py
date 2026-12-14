@@ -19,7 +19,10 @@ from backend.app.core.database import Base
 
 
 class LabelDevice(Base):
-    """A label printer attached to somebody's desktop, reached through a bridge."""
+    """A label printer: attached to somebody's desktop and reached through a bridge,
+    or on the farm's network and reached by the server itself (``transport="network"``,
+    ``installation_id="net:<uuid>"``, upstream #3612 — ``services/label_network``).
+    """
 
     __tablename__ = "label_devices"
 
@@ -50,6 +53,12 @@ class LabelDevice(Base):
     #: The bridge is answering but the printer behind it is not. Two different
     #: failures with two different fixes, so they are two different fields.
     printer_reachable: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: The resolution the device prints at: 8 for every Niimbot a bridge speaks to,
+    #: 300 dpi for a Brother QL. A label is drawn at the device's own resolution (m305).
+    dots_per_mm: Mapped[float] = mapped_column(Float, default=8.0, server_default="8")
+    #: A network printer's medium, a code of ``label_printers.brother_ql_media.TAPES``;
+    #: a bridge reports its cassette instead (m305).
+    media: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -61,6 +70,10 @@ class LabelJob(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     device_id: Mapped[int] = mapped_column(Integer, ForeignKey("label_devices.id", ondelete="CASCADE"), index=True)
     spool_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The order an order label was drawn for (m306, G04 · N30). ⚠️ No foreign key,
+    #: like ``spool_id``: the picture is already drawn, and deleting the order must
+    #: neither take the queued label away nor change it.
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: Which design drew it. ⚠️ Informational: the PNG below is what prints, and
     #: a template edited after the job was queued must not change it. Nullable
     #: because the row survives the template being deleted.

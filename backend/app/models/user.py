@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, BigInteger, DateTime, String, func
+from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
@@ -34,6 +34,7 @@ class User(Base):
     session_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     bambu_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     orca_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    threedfp_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     username: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -91,6 +92,19 @@ class User(Base):
     orca_cloud_pending_verifier: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     orca_cloud_pending_state: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     orca_cloud_pending_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+
+    # Per-user 3D Filament Profiles connection (upstream #2981, m304). The device flow issues one
+    # token with no expiry and no refresh token: the token, the base it was issued by (it is never
+    # sent to another), the account's email for the settings card, and the device-code attempt held
+    # between /threedfp/device/start and /threedfp/device/poll with the base that issued it. Written
+    # only through ``services/cloud_credentials`` (provider ``threedfp``).
+    threedfp_token: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    threedfp_token_base: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    threedfp_email: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    threedfp_pending_device_code: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    threedfp_pending_interval: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    threedfp_pending_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    threedfp_pending_base: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
 
     # Relationship to groups through association table
     groups: Mapped[list[Group]] = relationship(

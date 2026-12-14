@@ -132,7 +132,7 @@ def draw_template(canvas: LabelCanvas, spec: LabelTemplateSpec, context: dict[st
         ):
             warnings.append(f"element {index + 1} ({element.type}) extends past the label edge and will be clipped")
 
-        content = resolve(element.content, context)
+        content = resolve(element.content, context, subject=spec.subject)
         if not content:
             # Not a warning: an empty note or an unset lot is ordinary, and
             # saying so on every label would bury the warnings that matter.

@@ -371,6 +371,7 @@ describe('SpoolmanSettings', () => {
         base_change: true,
         slot_bindings: 4,
         k_links: 2,
+        threedfp_links: 3,
         blocked: false,
         printing: [],
       });
@@ -416,6 +417,7 @@ describe('SpoolmanSettings', () => {
       expect(await screen.findByText('Save the Spoolman address?')).toBeInTheDocument();
       expect(screen.getByText('4 slot assignments will be removed.')).toBeInTheDocument();
       expect(screen.getByText('2 K-profile links will be removed.')).toBeInTheDocument();
+      expect(screen.getByText('3 3D Filament Profiles links will be removed.')).toBeInTheDocument();
       expect(api.getSpoolmanAddressChangePreview).toHaveBeenCalledWith('http://spoolman.lan:7912');
       expect(api.updateSpoolmanSettings).not.toHaveBeenCalled();
 
@@ -442,6 +444,7 @@ describe('SpoolmanSettings', () => {
         base_change: false,
         slot_bindings: 0,
         k_links: 0,
+        threedfp_links: 0,
         blocked: false,
         printing: [],
       });

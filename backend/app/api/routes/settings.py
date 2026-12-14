@@ -1265,7 +1265,7 @@ async def spoolman_address_change_preview(
     """What saving this Spoolman address would take away (spec ``spoolman-binding-identity`` §9).
 
     A new non-empty address is another Spoolman database to BamDude — the API names no
-    database — so the save removes every Spoolman slot binding and K link
+    database — so the save removes every Spoolman slot binding, K link and 3DFP link
     (``SourceChange.decide`` → ``spoolman_spool_identity.clear_all``). The settings page
     asks first with this. ``blocked`` — a print is accounted in Spoolman, so the save will
     be refused (409 ``spoolman_print_in_progress``); ``printing`` names the printers
@@ -1282,8 +1282,15 @@ async def spoolman_address_change_preview(
     new_url = normalize_url(url)
     base_change = bool(new_url) and new_url != normalize_url(await get_setting(db, "spoolman_url"))
     if not base_change:
-        return {"base_change": False, "slot_bindings": 0, "k_links": 0, "blocked": False, "printing": []}
-    slot_bindings, k_links = await spoolman_spool_identity.binding_counts(db)
+        return {
+            "base_change": False,
+            "slot_bindings": 0,
+            "k_links": 0,
+            "threedfp_links": 0,
+            "blocked": False,
+            "printing": [],
+        }
+    slot_bindings, k_links, threedfp_links = await spoolman_spool_identity.binding_counts(db)
     printers = (
         await db.execute(select(Printer.id, Printer.name).where(Printer.archived.is_(False)).order_by(Printer.name))
     ).all()
@@ -1291,6 +1298,7 @@ async def spoolman_address_change_preview(
         "base_change": True,
         "slot_bindings": slot_bindings,
         "k_links": k_links,
+        "threedfp_links": threedfp_links,
         "blocked": await protected_print_exists(db),
         "printing": [name for printer_id, name in printers if printer_manager.is_print_active(printer_id)],
     }
@@ -1882,6 +1890,7 @@ async def _restore_backup(
                 from backend.app.services.cloud_credentials import close_admission as close_cloud_admission
                 from backend.app.services.credential_rollout import credential_rollout
                 from backend.app.services.git_backup import git_backup_service
+                from backend.app.services.label_sender import label_sender
                 from backend.app.services.notification_service import notification_service
                 from backend.app.services.print_scheduler import scheduler as print_scheduler
                 from backend.app.services.slice_dispatch import slice_dispatch
@@ -1903,6 +1912,7 @@ async def _restore_backup(
 
                 spoolman_delete_runtime.close_admission()
                 git_backup_service.close_admission()
+                label_sender.close_admission()
                 farm_startup_guard.hold("restore")
                 from backend.app.services.farm_startup_guard import notify_change
 
@@ -1923,6 +1933,8 @@ async def _restore_backup(
                     raise HTTPException(409, "AutoQueue return work has not stopped; restart before restoring")
                 if not await git_backup_service.quiesce_for_restore():
                     raise HTTPException(409, "Git backup work has not stopped; restart before restoring")
+                if not await label_sender.quiesce_for_restore():
+                    raise HTTPException(409, "Label printing has not stopped; restart before restoring")
                 if not await slice_dispatch.quiesce_for_restore():
                     raise HTTPException(409, "Slicing work has not stopped; restart before restoring")
                 from backend.app.services.assembly.runtime import assembly_quiesced

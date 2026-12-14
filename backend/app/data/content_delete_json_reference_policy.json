@@ -403,5 +403,20 @@
     "table": "queue_sources",
     "column": "plate_metadata",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "groups.filament_rules": {
+    "table": "groups",
+    "column": "filament_rules",
+    "policy": "A group's filament rules (N52, m292): materials and slicer filament ids, read only by core/filament_scope. Names, never local ids; row deletion follows the group's existing owner."
+  },
+  "notification_providers.photo_skip_events": {
+    "table": "notification_providers",
+    "column": "photo_skip_events",
+    "policy": "Event types a provider sends without the camera frame (m296): names, never local ids; row deletion follows the provider's existing owner."
+  },
+  "printers.filament_low_announced": {
+    "table": "printers",
+    "column": "filament_low_announced",
+    "policy": "Global tray ids and tray identities of the Spoolman-bound slots already announced low (services/filament_low.py, m298): device facts, never local parent ids; the printer deletion owner removes the row."
   }
 }

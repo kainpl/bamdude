@@ -1,8 +1,9 @@
 import { api } from '../../api/client';
 import type { SlicerSetting, LocalPreset, BuiltinFilament } from '../../api/client';
 import { installedNozzleDiameters } from '../../utils/amsHelpers';
-import type { CalibrationProfile, ColorPreset, FilamentOption } from './types';
-import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, MAX_RECENT_COLORS } from './constants';
+import type { CalibrationProfile, ColorPreset, FilamentOption, NozzleTemps } from './types';
+import type { CatalogColorOrder } from './catalogColors';
+import { KNOWN_VARIANTS, DEFAULT_BRANDS, RECENT_COLORS_KEY, CATALOG_COLOR_ORDER_KEY, LAST_SPOOL_KEY, LAST_SPOOL_SPOOLMAN_KEY, MAX_RECENT_COLORS } from './constants';
 
 /**
  * Fetch a printer's K-profiles across every nozzle it actually has installed
@@ -402,6 +403,184 @@ export function loadRecentColors(): ColorPreset[] {
     // Ignore errors
   }
   return [];
+}
+
+// The last created spool (upstream #3619). Only what describes the product
+// and where it lives is carried: the filament family and its name, brand,
+// material, subtype, label and empty-spool weight, location, price and
+// category. Colour, note, usage, tag data, drying date, lot, material number
+// and threshold are the spool's own.
+export interface LastSpool {
+  brand?: string;
+  material?: string;
+  subtype?: string;
+  filament_family_id?: string;
+  slicer_filament?: string;
+  slicer_filament_name?: string;
+  label_weight?: number;
+  core_weight?: number;
+  core_weight_catalog_id?: number | null;
+  location_id?: number | null;
+  cost_per_kg?: number | null;
+  category?: string;
+}
+
+export type LastSpoolMode = 'builtin' | 'spoolman';
+
+const lastSpoolKey = (mode: LastSpoolMode) => (mode === 'spoolman' ? LAST_SPOOL_SPOOLMAN_KEY : LAST_SPOOL_KEY);
+
+const isRecordId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+
+/** Reads the remembered spool; every field is type-checked, anything else is ignored. */
+export function loadLastSpool(mode: LastSpoolMode): LastSpool | null {
+  try {
+    const raw = localStorage.getItem(lastSpoolKey(mode));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const o = parsed as Record<string, unknown>;
+    if (o.v !== 1) return null;
+    const out: LastSpool = {};
+    for (const key of ['brand', 'material', 'subtype', 'filament_family_id', 'slicer_filament', 'slicer_filament_name', 'category'] as const) {
+      const value = o[key];
+      if (typeof value === 'string' && value.trim()) out[key] = value;
+    }
+    if (typeof o.label_weight === 'number' && Number.isFinite(o.label_weight) && o.label_weight > 0) {
+      out.label_weight = o.label_weight;
+    }
+    if (typeof o.core_weight === 'number' && Number.isFinite(o.core_weight) && o.core_weight >= 0) {
+      out.core_weight = o.core_weight;
+    }
+    if (typeof o.cost_per_kg === 'number' && Number.isFinite(o.cost_per_kg) && o.cost_per_kg >= 0) {
+      out.cost_per_kg = o.cost_per_kg;
+    }
+    if (isRecordId(o.core_weight_catalog_id)) out.core_weight_catalog_id = o.core_weight_catalog_id;
+    if (isRecordId(o.location_id)) out.location_id = o.location_id;
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers a just-created spool for the next Add Spool. Never throws. */
+export function saveLastSpool(mode: LastSpoolMode, data: LastSpool): void {
+  try {
+    localStorage.setItem(lastSpoolKey(mode), JSON.stringify({
+      v: 1,
+      brand: data.brand ?? '',
+      material: data.material ?? '',
+      subtype: data.subtype ?? '',
+      filament_family_id: data.filament_family_id ?? '',
+      slicer_filament: data.slicer_filament ?? '',
+      slicer_filament_name: data.slicer_filament_name ?? '',
+      label_weight: data.label_weight ?? null,
+      core_weight: data.core_weight ?? null,
+      core_weight_catalog_id: data.core_weight_catalog_id ?? null,
+      location_id: data.location_id ?? null,
+      cost_per_kg: data.cost_per_kg ?? null,
+      category: data.category ?? '',
+    }));
+  } catch {
+    // Storage unavailable: the next form just starts empty.
+  }
+}
+
+// Catalog colour order (upstream #3633): anything but 'color' means 'name'.
+export function loadCatalogColorOrder(): CatalogColorOrder {
+  try {
+    return localStorage.getItem(CATALOG_COLOR_ORDER_KEY) === 'color' ? 'color' : 'name';
+  } catch {
+    return 'name';
+  }
+}
+
+export function saveCatalogColorOrder(order: CatalogColorOrder): void {
+  try {
+    localStorage.setItem(CATALOG_COLOR_ORDER_KEY, order);
+  } catch {
+    // Storage unavailable: the order is kept for this form only.
+  }
+}
+
+// Split a dropdown's options into the ones the catalog pairs with the other
+// field's current value and everything else (upstream #1905, #3619). Suggestions
+// are only a sort order — nothing is ever hidden. `key` lets non-string options
+// be matched by a text key.
+export function splitSuggested<T = string>(
+  options: T[],
+  suggested: string[],
+  key: (option: T) => string = (o) => String(o),
+): { top: T[]; rest: T[] } {
+  if (suggested.length === 0) return { top: [], rest: options };
+  const keys = new Set(suggested.map(s => s.toLowerCase()));
+  return {
+    top: options.filter(o => keys.has(key(o).toLowerCase())),
+    rest: options.filter(o => !keys.has(key(o).toLowerCase())),
+  };
+}
+
+// Catalog entries whose name starts with the brand, or one of its aliases (see
+// catalogColors.brandAliases), as a whole word: brand "Polymaker" →
+// "PolyMaker - Cardboard" and "PolyTerra PLA - Cardboard", brand "PolyTerra" →
+// both as well (upstream #3619). Returns the matching names (case-insensitive).
+export function brandSuggestedNames(names: string[], brand: string, aliases: string[] = []): string[] {
+  const prefixes = [brand, ...aliases].map(p => p.trim().toLowerCase()).filter(Boolean);
+  if (!brand.trim()) return [];
+  return names.filter(n => {
+    const l = n.trim().toLowerCase();
+    return prefixes.some(b => l.startsWith(b) && (l.length === b.length || !/[a-z0-9]/.test(l[b.length])));
+  });
+}
+
+// Nozzle temperature range (upstream #3769) ------------------------------------
+
+// What a nozzle can be set to, with room above the hottest filaments (PEEK, PEI).
+const NOZZLE_TEMP_MAX_C = 500;
+
+export interface ReadNozzleTemps {
+  min: number | null;
+  max: number | null;
+  // An i18n key under `inventory.`, or null when the range can be saved.
+  error: 'nozzleTempIncomplete' | 'nozzleTempInvalid' | null;
+}
+
+/**
+ * The range as numbers, or why it cannot be saved. Both empty is no range; one
+ * alone is not a range, and neither is a pair that does not ascend.
+ */
+export function readNozzleTemps(temps: NozzleTemps): ReadNozzleTemps {
+  const rawMin = temps.min.trim();
+  const rawMax = temps.max.trim();
+  if (!rawMin && !rawMax) return { min: null, max: null, error: null };
+  if (!rawMin || !rawMax) return { min: null, max: null, error: 'nozzleTempIncomplete' };
+  const min = Number(rawMin);
+  const max = Number(rawMax);
+  const whole = (n: number) => Number.isInteger(n) && n > 0 && n <= NOZZLE_TEMP_MAX_C;
+  if (!whole(min) || !whole(max) || min > max) return { min: null, max: null, error: 'nozzleTempInvalid' };
+  return { min, max, error: null };
+}
+
+/**
+ * The nozzle range a save carries. A range the user typed, or a picked filament
+ * filled in, is sent (empty included: it clears the stored one). Without that an
+ * edit sends nothing, so it keeps what a tag, the API or an import set (upstream
+ * #3768); a copy takes the source spool's. Spoolman keeps the range on the
+ * filament and Quick Add has no field for it: neither sends one.
+ */
+export function nozzleTempsPayload(
+  temps: NozzleTemps,
+  { isCopying, omit }: { isCopying: boolean; omit: boolean },
+): { nozzle_temp_min?: number | null; nozzle_temp_max?: number | null } {
+  if (omit) return {};
+  if (temps.source === 'own') {
+    // Handed on exactly as stored, whatever it holds: the user did not enter it.
+    if (!isCopying) return {};
+    const stored = (raw: string) => (raw.trim() ? Number(raw) : null);
+    return { nozzle_temp_min: stored(temps.min), nozzle_temp_max: stored(temps.max) };
+  }
+  if (temps.source === 'none') return {};
+  const { min, max } = readNozzleTemps(temps);
+  return { nozzle_temp_min: min, nozzle_temp_max: max };
 }
 
 export function saveRecentColor(color: ColorPreset, currentRecent: ColorPreset[]): ColorPreset[] {

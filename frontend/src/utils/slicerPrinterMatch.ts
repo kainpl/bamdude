@@ -147,13 +147,27 @@ export function stripUserClonePrefix(name: string): string {
 // 0.4 printer preset, which DOES carry the suffix.
 const DEFAULT_NOZZLE = '0.4';
 
-// Strip a trailing "<size> nozzle" segment, returning the nozzle string
-// (e.g. "0.6") or null when absent. Used by both BBL-token and printer-
-// preset extractors so the suffix is parsed identically on both sides.
+// Nozzle sizes Bambu ships run 0.2 – 0.8. The range guard keeps a tag that
+// merely looks numeric ("PLA @2026") from being read as a nozzle and branded
+// incompatible with every printer.
+const MIN_NOZZLE_MM = 0.1;
+const MAX_NOZZLE_MM = 2.0;
+
+// Strip a trailing nozzle size, returning it (e.g. "0.6") or null when
+// absent. Used by both BBL-token and printer-preset extractors so the suffix
+// is parsed identically on both sides. Bambu writes "0.6 nozzle", but
+// third-party profiles also write "0.6mm nozzle", "0.6mm" or a bare "0.6"
+// (upstream #3731): a model kept with the size still attached ("A1 0.2mm
+// nozzle") matched no printer and hid the preset. A bare number needs a
+// decimal point and every form must be a plausible nozzle size, so a model
+// name ending in a number is never cut.
 function takeNozzleSuffix(s: string): { stripped: string; nozzle: string | null } {
-  const m = s.match(/^(.*?)\s+([\d.]+)\s*nozzle\s*$/i);
-  if (!m) return { stripped: s.trim(), nozzle: null };
-  return { stripped: m[1].trim(), nozzle: m[2] };
+  const m = s.match(/^(.*?)\s+(\d+(?:\.\d+)?)\s*(mm)?\s*(nozzle)?\s*$/i);
+  if (m && (m[3] || m[4] || m[2].includes('.'))) {
+    const size = Number.parseFloat(m[2]);
+    if (size >= MIN_NOZZLE_MM && size <= MAX_NOZZLE_MM) return { stripped: m[1].trim(), nozzle: m[2] };
+  }
+  return { stripped: s.trim(), nozzle: null };
 }
 
 // Pull the model token and nozzle out of a "@BBL <token> [<size> nozzle]"
@@ -185,12 +199,6 @@ function extractPrinterPresetModel(printerPresetName: string): { model: string; 
 function stripTrailingParenthetical(s: string): string {
   return s.replace(/\s*\([^)]*\)\s*$/, '').trim();
 }
-
-// Nozzle sizes Bambu ships run 0.2 – 0.8. The range guard keeps a tag that
-// merely looks numeric ("PLA @2026") from being read as a nozzle and branded
-// incompatible with every printer.
-const MIN_NOZZLE_MM = 0.1;
-const MAX_NOZZLE_MM = 2.0;
 
 // Compare two nozzle strings numerically, so "0.20" and "0.2" are the same
 // size. Unparseable values never match — a size we can't read is not evidence.

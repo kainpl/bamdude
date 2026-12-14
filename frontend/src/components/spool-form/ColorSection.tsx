@@ -1,7 +1,10 @@
 import { useState, useEffect, useMemo, type CSSProperties } from 'react';
-import { Search, Clock, ChevronDown, ChevronUp } from 'lucide-react';
+import { Search, Clock, ChevronDown, ChevronUp, ArrowDownAZ, Palette } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ColorSectionProps, CatalogDisplayColor } from './types';
+import { matchCatalogColors, allBrandCatalogColors, sortCatalogColors } from './catalogColors';
+import type { CatalogColorOrder } from './catalogColors';
+import { loadCatalogColorOrder, saveCatalogColorOrder } from './utils';
 import { QUICK_COLORS, ALL_COLORS } from './constants';
 import { getSwatchStyle } from '../../utils/colors';
 
@@ -75,121 +78,56 @@ export function ColorSection({
     onColorUsed({ name, hex });
   };
 
-  // Filter catalog colors by the selected brand + material + subtype
-  // Brand matching is word-based: "mz - Bambu" matches "Bambu Lab" because both contain "Bambu"
-  // Material matching: try exact "PETG Basic" first, fall back to base material "PETG" prefix
-  const matchedCatalogColors = useMemo<CatalogDisplayColor[]>(() => {
-    if (catalogColors.length === 0) return [];
-    const brand = formData.brand?.trim();
-    const material = formData.material?.toLowerCase().trim();
-    const subtype = formData.subtype?.toLowerCase().trim();
-    if (!brand && !material) return [];
+  // Filter catalog colors by the selected brand + material + subtype (see
+  // catalogColors.ts): the brand's product lines count as the brand (upstream
+  // #3619), and a "+" subtype keeps the look of the colour it falls back to.
+  const matchedCatalogColors = useMemo<CatalogDisplayColor[]>(
+    () => matchCatalogColors(catalogColors, formData.brand, formData.material, formData.subtype),
+    [catalogColors, formData.brand, formData.material, formData.subtype],
+  );
 
-    // Split brand into words (>= 2 chars) for word-based matching
-    const brandWords = brand
-      ? brand.toLowerCase().split(/[\s\-_]+/).filter(w => w.length >= 2)
-      : [];
-
-    const brandMatches = (manufacturer: string) => {
-      if (brandWords.length === 0) return true; // no brand filter
-      const mfrLower = manufacturer.toLowerCase();
-      // Any significant brand word found in manufacturer name
-      return brandWords.some(w => mfrLower.includes(w));
-    };
-
-    // If only brand is provided, return all colors for that manufacturer
-    if (brand && !material) {
-      const byBrand = catalogColors.filter(c => brandMatches(c.manufacturer));
-      if (byBrand.length > 0) {
-        return byBrand.map(c => ({
-          name: c.color_name,
-          hex: c.hex_color.replace('#', '').substring(0, 6),
-          manufacturer: c.manufacturer,
-          material: typeof c.material === 'string' ? c.material : undefined,
-          // #1340: propagate gradient + effect so the catalog click
-          // applies the full preset look, not just hex + name.
-          extra_colors: c.extra_colors ?? null,
-          effect_type: c.effect_type ?? null,
-        }));
-      }
-    }
-
-    // Build the combined material+subtype string to match catalog entries
-    const fullMaterial = material && subtype ? `${material} ${subtype}` : '';
-
-    // First pass: try exact fullMaterial match (e.g. "PETG Basic")
-    if (fullMaterial) {
-      const exact = catalogColors.filter(c =>
-        brandMatches(c.manufacturer) &&
-        c.material?.toLowerCase() === fullMaterial,
-      );
-      if (exact.length > 0) {
-        return exact.map(c => ({
-          name: c.color_name,
-          hex: c.hex_color.replace('#', '').substring(0, 6),
-          manufacturer: c.manufacturer,
-          material: typeof c.material === 'string' ? c.material : undefined,
-          // #1340: propagate gradient + effect so the catalog click
-          // applies the full preset look, not just hex + name.
-          extra_colors: c.extra_colors ?? null,
-          effect_type: c.effect_type ?? null,
-        }));
-      }
-      // Try without trailing "+" (e.g. "PLA Silk+" -> "PLA Silk")
-      const normalized = fullMaterial.replace(/\+$/, '');
-      if (normalized !== fullMaterial) {
-        const normMatch = catalogColors.filter(c =>
-          brandMatches(c.manufacturer) &&
-          c.material?.toLowerCase() === normalized,
-        );
-        if (normMatch.length > 0) {
-          return normMatch.map(c => ({
-            name: c.color_name,
-            hex: c.hex_color.replace('#', '').substring(0, 6),
-            manufacturer: c.manufacturer,
-            material: typeof c.material === 'string' ? c.material : undefined,
-          }));
-        }
-      }
-    }
-
-    // Second pass: match base material prefix (e.g. "PETG" matches "PETG Basic", "PETG-HF")
-    if (material) {
-      const byMaterial = catalogColors.filter(c =>
-        brandMatches(c.manufacturer) &&
-        (!c.material || c.material.toLowerCase().startsWith(material)),
-      );
-      if (byMaterial.length > 0) {
-        return byMaterial.map(c => ({
-          name: c.color_name,
-          hex: c.hex_color.replace('#', '').substring(0, 6),
-          manufacturer: c.manufacturer,
-          material: typeof c.material === 'string' ? c.material : undefined,
-          // #1340: propagate gradient + effect so the catalog click
-          // applies the full preset look, not just hex + name.
-          extra_colors: c.extra_colors ?? null,
-          effect_type: c.effect_type ?? null,
-        }));
-      }
-    }
-
-    return [];
-  }, [catalogColors, formData.brand, formData.material, formData.subtype]);
+  // "Show all colours" widens the list to every catalog colour of the brand,
+  // matching ones first (upstream #3619). Only offered when that adds colours.
+  const [showAllCatalog, setShowAllCatalog] = useState(false);
+  // Order of the catalog colours, remembered in this browser (upstream #3633).
+  const [catalogOrder, setCatalogOrder] = useState<CatalogColorOrder>(loadCatalogColorOrder);
+  const chooseCatalogOrder = (order: CatalogColorOrder) => {
+    setCatalogOrder(order);
+    saveCatalogColorOrder(order);
+  };
+  const allBrandColors = useMemo<CatalogDisplayColor[]>(
+    () => allBrandCatalogColors(catalogColors, formData.brand, matchedCatalogColors),
+    [catalogColors, formData.brand, matchedCatalogColors],
+  );
+  const canShowAllCatalog = allBrandColors.length > matchedCatalogColors.length;
+  const showingAllCatalog = showAllCatalog && canShowAllCatalog;
+  // The matching colours stay ahead of the brand's other product lines; each
+  // block is sorted on its own.
+  const visibleCatalogColors = useMemo<CatalogDisplayColor[]>(() => {
+    const matched = sortCatalogColors(matchedCatalogColors, catalogOrder);
+    if (!showingAllCatalog) return matched;
+    return [...matched, ...sortCatalogColors(allBrandColors.slice(matchedCatalogColors.length), catalogOrder)];
+  }, [showingAllCatalog, matchedCatalogColors, allBrandColors, catalogOrder]);
+  // A new product starts with its own colours again.
+  useEffect(() => {
+    setShowAllCatalog(false);
+  }, [formData.brand, formData.material]);
 
   const catalogSearchResults = useMemo<CatalogDisplayColor[]>(() => {
-    if (!colorSearch) return matchedCatalogColors;
-    if (matchedCatalogColors.length === 0) return [];
+    if (!colorSearch) return visibleCatalogColors;
+    if (visibleCatalogColors.length === 0) return [];
     const q = colorSearch.toLowerCase();
-    const matches = matchedCatalogColors.filter(c =>
+    const matches = visibleCatalogColors.filter(c =>
       c.name.toLowerCase().includes(q) ||
       (c.manufacturer?.toLowerCase().includes(q) ?? false) ||
       (c.material?.toLowerCase().includes(q) ?? false),
     );
     return matches;
-  }, [colorSearch, matchedCatalogColors]);
+  }, [colorSearch, visibleCatalogColors]);
 
-  // Only show catalog section if there are matched catalog colors
-  const showCatalogSection = matchedCatalogColors.length > 0;
+  // The catalog section shows the matched colours, or all of the brand's when
+  // the user asked for them although none matches the material.
+  const showCatalogSection = matchedCatalogColors.length > 0 || showingAllCatalog;
 
   // Fallback hardcoded colors for search/expand
   const filteredFallbackColors = useMemo(() => {
@@ -246,13 +184,61 @@ export function ColorSection({
       {showCatalogSection ? (
         /* Catalog colors matching selected brand/material */
         <div className="space-y-1.5">
-          <span className="text-xs text-bambu-gray">
-            {colorSearch ? t('inventory.searchResults') : `${formData.brand}${formData.material ? ` ${formData.material}` : ''}`}
-          </span>
+          <div className="flex items-center justify-between gap-2 text-xs text-bambu-gray">
+            <span>
+              {colorSearch
+                ? t('inventory.searchResults')
+                : showingAllCatalog
+                  ? t('inventory.catalogColors.allBrand', { brand: formData.brand.trim() })
+                  : `${formData.brand}${formData.material ? ` ${formData.material}` : ''}`}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                role="group"
+                aria-label={t('inventory.catalogColors.sortBy')}
+                className="flex items-center rounded border border-bambu-dark-tertiary overflow-hidden"
+              >
+                {([
+                  { order: 'name', Icon: ArrowDownAZ, label: t('inventory.catalogColors.sortByName') },
+                  { order: 'color', Icon: Palette, label: t('inventory.catalogColors.sortByColor') },
+                ] as const).map(({ order, Icon, label }) => (
+                  <button
+                    key={order}
+                    type="button"
+                    onClick={() => chooseCatalogOrder(order)}
+                    aria-pressed={catalogOrder === order}
+                    aria-label={label}
+                    data-hint={label}
+                    data-testid={`catalog-color-order-${order}`}
+                    className={`flex items-center justify-center w-8 h-8 sm:w-6 sm:h-6 transition-colors ${
+                      catalogOrder === order ? 'bg-bambu-green/20 text-bambu-green' : 'hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  </button>
+                ))}
+              </div>
+              {!colorSearch && canShowAllCatalog && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCatalog(!showAllCatalog)}
+                  aria-expanded={showingAllCatalog}
+                  className="flex items-center gap-1 hover:text-white transition-colors"
+                  data-testid="catalog-colors-toggle"
+                >
+                  {showAllCatalog ? (
+                    <>{matchedCatalogColors.length > 0 ? t('inventory.catalogColors.showMatching') : t('inventory.showLess')} <ChevronUp className="w-3 h-3" /></>
+                  ) : (
+                    <>{t('inventory.catalogColors.showAll')} <ChevronDown className="w-3 h-3" /></>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {catalogSearchResults.map(color => (
               <ColorSwatch
-                key={`${color.hex}-${color.name}-${color.manufacturer ?? ''}`}
+                key={`${color.hex}-${color.name}-${color.manufacturer ?? ''}-${color.material ?? ''}`}
                 label={
                   color.manufacturer && color.material
                     ? `${color.name} (${color.manufacturer} - ${color.material})`
@@ -279,17 +265,32 @@ export function ColorSection({
           <div className="flex items-center justify-between text-xs text-bambu-gray">
             <span>{colorSearch ? t('inventory.searchResults') : (showAllColors ? t('inventory.allColors') : t('inventory.commonColors'))}</span>
             {!colorSearch && (
-              <button
-                type="button"
-                onClick={() => setShowAllColors(!showAllColors)}
-                className="flex items-center gap-1 hover:text-white transition-colors"
-              >
-                {showAllColors ? (
-                  <>{t('inventory.showLess')} <ChevronUp className="w-3 h-3" /></>
-                ) : (
-                  <>{t('inventory.showAll')} <ChevronDown className="w-3 h-3" /></>
+              <span className="flex items-center gap-3">
+                {/* No colour matches the material, but the brand has catalog colours (upstream #3619). */}
+                {canShowAllCatalog && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCatalog(true)}
+                    aria-expanded={false}
+                    className="flex items-center gap-1 hover:text-white transition-colors"
+                    data-testid="catalog-colors-toggle"
+                  >
+                    {t('inventory.catalogColors.allBrand', { brand: formData.brand.trim() })} <ChevronDown className="w-3 h-3" />
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAllColors(!showAllColors)}
+                  aria-expanded={showAllColors}
+                  className="flex items-center gap-1 hover:text-white transition-colors"
+                >
+                  {showAllColors ? (
+                    <>{t('inventory.showLess')} <ChevronUp className="w-3 h-3" /></>
+                  ) : (
+                    <>{t('inventory.showAll')} <ChevronDown className="w-3 h-3" /></>
+                  )}
+                </button>
+              </span>
             )}
           </div>
           <div className="flex flex-wrap gap-1.5">

@@ -39,7 +39,39 @@ def admission_open() -> bool:
 
 
 def changed() -> HTTPException:
-    return HTTPException(409, {"code": "cloud_credentials_changed"})
+    """The credential this request captured is no longer the stored one (all providers)."""
+    return HTTPException(
+        409,
+        {
+            "error": "cloud_credentials_changed",
+            "message": "The cloud sign-in changed while this request ran. Try again.",
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _Provider:
+    """What the seam needs of a provider: the right that holds it and its generation column."""
+
+    permission: str
+    generation: str
+    # Whether a new or cleared sign-in replaces the provider's pushed filament presets.
+    has_presets: bool
+
+
+_PROVIDERS = {
+    "bambu": _Provider("cloud:auth", "bambu_cloud_generation", True),
+    "orca": _Provider("orca_cloud:auth", "orca_cloud_generation", True),
+    # 3D Filament Profiles (upstream #2981): an account to look filaments up with; no presets.
+    "threedfp": _Provider("threedfp:auth", "threedfp_cloud_generation", False),
+}
+
+
+def _provider(name: str) -> _Provider:
+    try:
+        return _PROVIDERS[name]
+    except KeyError:
+        raise ValueError("Unknown cloud provider") from None
 
 
 @dataclass(frozen=True)
@@ -58,9 +90,7 @@ class CredentialSnapshot:
 
 
 def _generation(provider: str):
-    if provider not in ("bambu", "orca"):
-        raise ValueError("Unknown cloud provider")
-    return getattr(User, f"{provider}_cloud_generation")
+    return getattr(User, _provider(provider).generation)
 
 
 async def _storage_epoch(db) -> str | None:
@@ -76,7 +106,7 @@ async def snapshot(db, user: User | None, provider: str, *, allow_global: bool =
         # No authenticated request is allowed to infer this mode from an absent owner.
         if not allow_global:
             raise HTTPException(401, "Cloud credentials require an active owner")
-        value = await db.scalar(select(Settings.value).where(Settings.key == f"{provider}_cloud_generation"))
+        value = await db.scalar(select(Settings.value).where(Settings.key == _provider(provider).generation))
         generation = int(value or "0")
         identity, user_id = "configured-global", None
     else:
@@ -109,6 +139,7 @@ async def _guard_snapshot(db, captured: CredentialSnapshot):
     """Take lifetime first, then compare credential/restore generation in this writer."""
     if not _open or captured.runtime_epoch != _epoch:
         raise changed()
+    provider = _provider(captured.provider)
     if captured.user_id is not None:
         actor = captured.authority or AccountCapture(captured.account_identity, None, captured.user_id)
         proof = await guard_accounts(db, [actor])
@@ -116,7 +147,7 @@ async def _guard_snapshot(db, captured: CredentialSnapshot):
             await validate_captured(
                 db,
                 captured.authority,
-                required_permissions=("cloud:auth" if captured.provider == "bambu" else "orca_cloud:auth",),
+                required_permissions=(provider.permission,),
                 proof=proof,
             )
         user = await db.scalar(
@@ -125,15 +156,14 @@ async def _guard_snapshot(db, captured: CredentialSnapshot):
             .options(selectinload(User.groups))
             .execution_options(populate_existing=True)
         )
-        permission = "cloud:auth" if captured.provider == "bambu" else "orca_cloud:auth"
-        if user is None or not user.is_active or not user.has_permission(permission):
+        if user is None or not user.is_active or not user.has_permission(provider.permission):
             raise changed()
-        generation = getattr(user, f"{captured.provider}_cloud_generation")
+        generation = getattr(user, provider.generation)
     else:
         from backend.app.core.credential_config import lock_credential_config
 
         await lock_credential_config(db)
-        key = f"{captured.provider}_cloud_generation"
+        key = provider.generation
         row = await db.scalar(select(Settings).where(Settings.key == key).with_for_update())
         generation = int(row.value or "0") if row else 0
         user = None
@@ -145,7 +175,11 @@ async def _guard_snapshot(db, captured: CredentialSnapshot):
 async def write(
     db, captured: CredentialSnapshot, values: dict, *, commit: bool = True, replace_binding: bool = False
 ) -> CredentialSnapshot:
-    """CAS a provider replacement/clear/refresh; callers must capture BEFORE network I/O."""
+    """CAS a provider replacement/clear/refresh; callers must capture BEFORE network I/O.
+
+    ``replace_binding`` drops the presets pushed under the old sign-in; a provider without
+    presets (``threedfp``) has none, and the flag does nothing for it.
+    """
     await guard_snapshot(db, captured)
     next_generation = captured.generation + 1
     if captured.user_id is not None:
@@ -162,7 +196,7 @@ async def write(
         )
         if result.rowcount != 1:
             raise changed()
-        if replace_binding:
+        if replace_binding and _provider(captured.provider).has_presets:
             from backend.app.models.user_filament import UserFilamentPreset
 
             owner_column = getattr(UserFilamentPreset, f"{captured.provider}_pushed_owner_identity")
@@ -191,7 +225,7 @@ async def write(
             )
     else:
         # Only explicit configured-global captures reach this branch.
-        for key, value in {**values, f"{captured.provider}_cloud_generation": str(next_generation)}.items():
+        for key, value in {**values, _provider(captured.provider).generation: str(next_generation)}.items():
             row = await db.scalar(select(Settings).where(Settings.key == key))
             if row is None:
                 db.add(Settings(key=key, value=value))
@@ -211,14 +245,14 @@ async def current(db, captured: CredentialSnapshot) -> bool:
             await validate_captured(
                 db,
                 captured.authority,
-                required_permissions=("cloud:auth" if captured.provider == "bambu" else "orca_cloud:auth",),
+                required_permissions=(_provider(captured.provider).permission,),
             )
         except HTTPException as exc:
             if exc.status_code == 503:
                 raise
             return False
     if captured.user_id is None:
-        value = await db.scalar(select(Settings.value).where(Settings.key == f"{captured.provider}_cloud_generation"))
+        value = await db.scalar(select(Settings.value).where(Settings.key == _provider(captured.provider).generation))
         generation = int(value or "0")
     else:
         generation = await db.scalar(

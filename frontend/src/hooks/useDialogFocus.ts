@@ -39,6 +39,13 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
  * ⚠️ The element to return focus TO is read at OPEN, not at close: by the time
  * the overlay unmounts `document.activeElement` is whatever the overlay left
  * focused, i.e. the overlay itself.
+ *
+ * ⚠️ A field that should have the focus when a modal opens is focused in an
+ * effect of the component that renders the Modal, never with `autoFocus`. That
+ * component is the shell's parent, so its passive effect runs after this hook
+ * has focused the panel. `autoFocus` loses to that focus, and React applies it
+ * in the layout phase, before the opener is read above — the field itself
+ * became the place focus returned to.
  */
 export function useDialogFocus<T extends HTMLElement>(open: boolean) {
   const ref = useRef<T | null>(null);

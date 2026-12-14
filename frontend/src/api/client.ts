@@ -218,7 +218,8 @@ export class ApiError extends Error {
    * `print_accounting` (a print accounts in Spoolman, after it ends). A caller picks its text by it.
    */
   reason?: string;
-  /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound). */
+  /** The spool a refusal names (C047 S37 `spool_created_not_bound`: created in Spoolman, not bound;
+   *  `tag_already_linked`: the spool that carries the tag). */
   spoolId?: number;
   /** `stock_changed` (write-off / manual issue): each row whose shelf no longer shows what the
    *  dialog read — `expected` what it read, `current` what is there now. */
@@ -511,6 +512,40 @@ async function sendForm<T>(
     return undefined as T;
   }
   return response.json();
+}
+
+/**
+ * POST a JSON body and take a file back (a PDF, a PNG, a ZIP), with the headers every call
+ * carries: the time zone and the interface language, as `request()` sends them, and the
+ * token, refreshed once on a 401. A refusal is an `ApiError` with the server's sentence.
+ */
+async function postForFile(endpoint: string, body: unknown, signal?: AbortSignal, __isRetry = false): Promise<Response> {
+  if (authToken && !__isRetry && isTokenNearExpiry()) {
+    await refreshAccessToken();
+  }
+  const interfaceLanguage = getInterfaceLanguage();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
+  };
+  if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+    cache: 'no-store',
+    credentials: 'include',
+  });
+  if (response.status === 401 && !__isRetry && (await refreshAccessToken())) {
+    return postForFile(endpoint, body, signal, true);
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new ApiError(formatErrorDetail(error.detail, response.status), response.status);
+  }
+  return response;
 }
 
 /** Extensions the desktop slicers open over the handoff. */
@@ -830,7 +865,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (reasons) refusal.reasons = reasons;
   const detail = error.detail && typeof error.detail === 'object' && !Array.isArray(error.detail) ? error.detail : null;
   if (detail && typeof detail.reason === 'string') refusal.reason = detail.reason;
-  if (code === 'spool_created_not_bound' && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
+  if ((code === 'spool_created_not_bound' || code === 'tag_already_linked') && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
     refusal.spoolId = detail.spool_id;
   }
   if (code === 'stock_changed' && Array.isArray(detail?.rows)) {
@@ -6172,6 +6207,61 @@ export type OrcaDevicePollStatus =
   | 'expired_token'
   | 'complete';
 
+// 3D Filament Profiles (upstream #2981): a person's device-flow connection, the
+// filament lookup and the 3DFP filament a spool is linked to.
+export interface ThreeDfpDeviceStartResponse {
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  interval: number;
+  expires_in: number;
+}
+
+export type ThreeDfpDevicePollStatus = OrcaDevicePollStatus;
+
+export interface ThreeDfpStatusResponse {
+  connected: boolean;
+  email: string | null;
+  /** A token is stored for another 3DFP address than this server's: connect again. */
+  reconnect: boolean;
+}
+
+export interface ThreeDfpAccount {
+  email: string | null;
+  plan: string | null;
+  active_scopes: string[];
+  quota: { limit: number | null; remaining: number | null; resets_at: string | null } | null;
+  upgrade_url: string | null;
+}
+
+export interface ThreeDfpStore {
+  region: string | null;
+  price: number | null;
+  currency: string | null;
+  availability: string | null;
+  updated_at: string | null;
+  url: string;
+}
+
+export interface ThreeDfpFilament {
+  id: number;
+  brand_name: string | null;
+  material: string | null;
+  material_type: string | null;
+  color: string | null;
+  rgb: string | null;
+  bambu_filament_id: string | null;
+  discontinued: boolean;
+  url: string | null;
+  nominal_weight: number | null;
+  spool_weight: number | null;
+  temp_min: number | null;
+  temp_max: number | null;
+  stores: ThreeDfpStore[];
+}
+
+export type ThreeDfpInventory = 'inventory' | 'spoolman';
+
 export interface OrcaDevicePollResponse {
   status: OrcaDevicePollStatus;
   connected: boolean;
@@ -6476,6 +6566,13 @@ export interface MakerworldImportsListParams {
 }
 
 // Local preset types (OrcaSlicer imports)
+// The nozzle range a spool's filament carries (upstream #3769).
+export interface PresetNozzleRange {
+  nozzle_temp_min: number | null;
+  nozzle_temp_max: number | null;
+  source: 'system' | 'cloud' | 'local' | null;
+}
+
 export interface FilamentFamily {
   filament_id: string;
   ecosystem: string;
@@ -9497,6 +9594,15 @@ export interface InventorySpool {
   replaced_spoolman_spool_id?: number | null;
 }
 
+/** The Spoolman slot assign's answer: the spool, and whether the slot was
+ *  configured. An offline printer's slot is configured once it is back
+ *  (upstream #3771), as the built-in assign answers. */
+export interface SpoolmanSlotAssignResult extends InventorySpool {
+  configured?: boolean;
+  pending_config?: boolean;
+  printer_offline?: boolean;
+}
+
 // ── Server-driven spool list (task 4, 2026-08-29 server-driven-lists) ────────
 // Params for the paged GET /inventory/spools surface (tasks 1-3). Consumed
 // by paged inventory and bounded local pickers; legacy flat getSpools remains
@@ -9758,6 +9864,9 @@ export interface LabelTemplate {
    *  use colour — it could be landing on an inkjet or a laser; `thermal` goes
    *  to a one-bit head, where a colour element is refused rather than dropped. */
   target: LabelTarget;
+  /** What the label is about – its text resolves in that subject's vocabulary,
+   *  and only that subject's print dialog offers it. */
+  subject: LabelSubject;
   elements: LabelTemplateElement[];
   /** Set on the designs that shipped with BamDude. It resolves the names the
    *  print API accepts and records where the row came from.
@@ -9779,10 +9888,15 @@ export interface LabelTemplateInput {
   height_mm: number;
   shape: 'rect' | 'round';
   target: LabelTarget;
+  /** Omitted on a save, a design keeps its own; a new one is a spool's. */
+  subject?: LabelSubject;
   elements: LabelTemplateElement[];
 }
 
 export type LabelTarget = 'driver' | 'thermal';
+
+/** What a label is about: a spool on the shelf, or an order's bag of parts. */
+export type LabelSubject = 'spool' | 'order';
 
 export interface LabelPlaceholder {
   key: string;
@@ -9873,21 +9987,57 @@ export interface LabelDevice {
   /** 0 = the printer says it has none; null = it did not say. */
   paper_state: number | null;
   power_level: number | null;
-  /** The bridge answered but the printer behind it did not. */
+  /** The bridge answered but the printer behind it did not. For a network
+   *  printer: whether it answered the last label sent to it. */
   printer_reachable: boolean;
   queued: number;
+  /** The resolution it prints at. */
+  dots_per_mm: number;
+  /** A network printer's tape (a code of the media catalogue); null for a bridge. */
+  media: string | null;
+  /** Reached by the server over the network, not through a bridge (upstream #3612).
+   *  Its ``address`` is null for whoever may not manage devices. */
+  network: boolean;
 }
 
 export interface LabelDeviceUpdate {
   name?: string | null;
   enabled?: boolean;
   density?: number;
+  /** A network printer only: ``host`` or ``host:port``. */
+  address?: string;
+  model?: string;
+  media?: string;
+}
+
+export interface LabelNetworkDeviceCreate {
+  name?: string | null;
+  address: string;
+  model: string;
+  media: string;
+}
+
+export interface LabelNetworkMedia {
+  id: string;
+  die_cut: boolean;
+  tape_mm: number;
+  length_mm: number | null;
+  printable_width_mm: number;
+  printable_length_mm: number | null;
+}
+
+export interface LabelNetworkOptions {
+  models: string[];
+  media: LabelNetworkMedia[];
+  default_port: number;
 }
 
 export interface LabelJob {
   id: number;
   device_id: number;
   spool_id: number | null;
+  /** The order an order label was drawn for (G04 · N30); kept after the order is gone. */
+  project_id: number | null;
   template_id: number | null;
   width_mm: number;
   height_mm: number;
@@ -9914,6 +10064,24 @@ export interface LabelCassette {
   width_mm: number;
   height_mm: number;
   name: string | null;
+}
+
+/** One order to label, and what this bag holds – typed when printing, never stored. */
+export interface OrderLabelEntry {
+  project_id: number;
+  quantity?: number | null;
+  note?: string | null;
+}
+
+/** Order labels as a PDF: one label a page, or laid onto a sheet. */
+export interface OrderLabelRequest {
+  orders: OrderLabelEntry[];
+  /** An order design; omitted, the one BamDude seeds. */
+  template_id?: number;
+  sheet_id?: number;
+  starting_position?: number;
+  /** The same label again for each order, side by side. */
+  copies?: number;
 }
 
 export interface SpoolLabelRequest {
@@ -10116,6 +10284,9 @@ export interface SpoolAssignment {
   spool?: InventorySpool | null;
   configured: boolean;
   pending_config?: boolean;  // Slot was empty at assign time; will configure on insert
+  // The printer was not connected: nothing was sent, the slot is configured
+  // once it is back (upstream #3771). pending_config is true with it.
+  printer_offline?: boolean;
   // A code when the slot was told a generic profile instead of the spool's own
   // filament ('family_unresolved' | 'user_preset_unsupported'); worded by the UI.
   slot_degraded?: string | null;
@@ -11224,7 +11395,7 @@ export type Permission =
   | 'farm:resume'
   | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
   | 'git:backup' | 'git:restore'
-  | 'cloud:auth' | 'orca_cloud:auth' | 'cloud_link:manage'
+  | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
   | 'manyfold:view' | 'manyfold:import'
   | 'api_keys:read' | 'api_keys:create' | 'api_keys:update' | 'api_keys:delete'
@@ -14085,6 +14256,23 @@ export const api = {
     request<OrcaDeviceStartResponse>('/orca-cloud/device/start', {
       method: 'POST',
     }),
+  threedfpDeviceStart: () =>
+    request<ThreeDfpDeviceStartResponse>('/threedfp/device/start', { method: 'POST' }),
+  threedfpDevicePoll: () =>
+    request<{ status: ThreeDfpDevicePollStatus; connected: boolean }>('/threedfp/device/poll', { method: 'POST' }),
+  threedfpStatus: () => request<ThreeDfpStatusResponse>('/threedfp/status'),
+  threedfpAccount: () => request<ThreeDfpAccount>('/threedfp/account'),
+  threedfpDisconnect: () => request<{ success: boolean }>('/threedfp/disconnect', { method: 'POST' }),
+  threedfpLookup: (query: string) =>
+    request<{ results: ThreeDfpFilament[] }>(`/threedfp/lookup?q=${encodeURIComponent(query)}`),
+  threedfpGetFilament: (id: number) => request<ThreeDfpFilament>(`/threedfp/filaments/${id}`),
+  getThreedfpSpoolLink: (inventory: ThreeDfpInventory, spoolId: number) =>
+    request<{ filament_id: number | null }>(`/threedfp/spool-links/${inventory}/${spoolId}`),
+  setThreedfpSpoolLink: (inventory: ThreeDfpInventory, spoolId: number, filamentId: number | null) =>
+    request<{ filament_id: number | null }>(`/threedfp/spool-links/${inventory}/${spoolId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ filament_id: filamentId }),
+    }),
   orcaCloudDevicePoll: async () => {
     const result = await request<OrcaDevicePollResponse>('/orca-cloud/device/poll', {
       method: 'POST',
@@ -15045,7 +15233,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  createSpoolFromSlot: (data: { printer_id: number; ams_id: number; tray_id: number }) =>
+  // tag_uid / tray_uuid: the tag the person was shown; another one in the slot now is a 409 (upstream #3658).
+  createSpoolFromSlot: (data: { printer_id: number; ams_id: number; tray_id: number; tag_uid?: string; tray_uuid?: string }) =>
     request<InventorySpool>(`/inventory/spools/from-slot`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -15061,7 +15250,14 @@ export const api = {
   // What saving this Spoolman address would take away — a new address is another
   // Spoolman database, so the save removes every slot binding and K link.
   getSpoolmanAddressChangePreview: (url: string) =>
-    request<{ base_change: boolean; slot_bindings: number; k_links: number; blocked: boolean; printing: string[] }>(
+    request<{
+      base_change: boolean;
+      slot_bindings: number;
+      k_links: number;
+      threedfp_links: number;
+      blocked: boolean;
+      printing: string[];
+    }>(
       `/settings/spoolman/address-change-preview?url=${encodeURIComponent(url)}`,
     ),
   updateSpoolmanSettings: (data: { spoolman_enabled?: string; spoolman_url?: string; spoolman_sync_mode?: string; spoolman_disable_weight_sync?: string; spoolman_report_partial_usage?: string; auto_add_unknown_rfid?: string; }) =>
@@ -15147,7 +15343,9 @@ export const api = {
     request<LabelTemplate>(`/label-templates/${id}/duplicate`, { method: 'POST' }),
   deleteLabelTemplate: (id: number) =>
     request<void>(`/label-templates/${id}`, { method: 'DELETE' }),
-  getLabelPlaceholders: () => request<LabelPlaceholder[]>('/label-templates/placeholders'),
+  // ⚠️ The subject is REQUIRED: called as a bare `queryFn` TanStack would hand it the query context.
+  getLabelPlaceholders: (subject: LabelSubject) =>
+    request<LabelPlaceholder[]>(`/label-templates/placeholders?subject=${subject}`),
   getLabelSheets: () => request<LabelSheet[]>('/label-templates/sheets'),
   createLabelSheet: (body: LabelSheetInput) =>
     request<LabelSheet>('/label-templates/sheets', { method: 'POST', body: JSON.stringify(body) }),
@@ -15251,6 +15449,10 @@ export const api = {
     request<LabelDevice>(`/label-devices/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteLabelDevice: (id: number) =>
     request<void>(`/label-devices/${id}`, { method: 'DELETE' }),
+  getLabelNetworkOptions: () => request<LabelNetworkOptions>('/label-devices/network-options'),
+  createNetworkLabelDevice: (body: LabelNetworkDeviceCreate) =>
+    request<LabelDevice>('/label-devices/network', { method: 'POST', body: JSON.stringify(body) }),
+  testLabelDevice: (id: number) => request<LabelJob>(`/label-devices/${id}/test`, { method: 'POST' }),
   getLabelJobs: (deviceId?: number) =>
     request<LabelJob[]>(deviceId ? `/label-jobs?device_id=${deviceId}` : '/label-jobs'),
   createLabelJobs: (body: LabelJobCreate) =>
@@ -15284,6 +15486,29 @@ export const api = {
     }
     return response.blob();
   },
+
+  // ── Order labels (G04 · N30) ──────────────────────────────────────────
+  // Binary answers through postForFile: it sends the time zone (the last print is
+  // dated in the reader's day) and the language a refusal comes back in.
+  printOrderLabels: async (body: OrderLabelRequest): Promise<Blob> =>
+    (await postForFile('/order-labels', body)).blob(),
+  renderOrderLabelPictures: async (
+    body: OrderLabelRequest & { dpi: LabelPictureDpi },
+    signal?: AbortSignal,
+  ): Promise<LabelPictures> => {
+    const response = await postForFile('/order-labels/png', body, signal);
+    return {
+      blob: await response.blob(),
+      filename: parseContentDispositionFilename(response.headers.get('Content-Disposition')),
+      warnings: parseLabelWarnings(response.headers.get('X-Label-Warnings')),
+    };
+  },
+  createOrderLabelJobs: (body: { device_id: number; orders: OrderLabelEntry[]; template_id?: number; copies?: number }) =>
+    request<LabelJob[]>('/order-labels/jobs', { method: 'POST', body: JSON.stringify(body) }),
+  previewOrderDeviceLabel: async (
+    body: { device_id: number; order: OrderLabelEntry; template_id?: number },
+    signal?: AbortSignal,
+  ): Promise<Blob> => (await postForFile('/order-labels/jobs/preview', body, signal)).blob(),
 
   // Filament family catalog (spec A)
   getFilamentFamilies: (q = '', limit = 200) =>
@@ -15343,6 +15568,15 @@ export const api = {
   /** Distinct dropdown values under one archived tab (task 2). */
   getSpoolFacets: (archived?: 'active' | 'archived') =>
     request<SpoolFacets>(`/inventory/spools/facets${archived ? `?archived=${archived}` : ''}`),
+  /**
+   * The nozzle temperature range of the filament `slicerFilament` names (upstream #3769):
+   * its family's, when all of the family's presets agree on one. All fields are null when
+   * the filament is unknown, states no range or its presets disagree; nothing is stored.
+   */
+  getPresetNozzleRange: (slicerFilament: string) =>
+    request<PresetNozzleRange>(
+      `/inventory/preset-nozzle-range?${new URLSearchParams({ slicer_filament: slicerFilament })}`,
+    ),
   getSpoolFamilyColors: (filamentFamilyId: string) =>
     request<{ hex_color: string; color_name: string }[]>(
       `/inventory/spools/family-colors?filament_family_id=${encodeURIComponent(filamentFamilyId)}`,
@@ -15561,7 +15795,7 @@ export const api = {
     // journals a usage-split boundary at the current layer (409 unless paused).
     mid_print_replacement?: boolean;
   }) =>
-    request<InventorySpool>('/spoolman/inventory/slot-assignments', {
+    request<SpoolmanSlotAssignResult>('/spoolman/inventory/slot-assignments', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -15671,7 +15905,19 @@ export const api = {
     request<ColorLookupResult>(`/inventory/colors/lookup?manufacturer=${encodeURIComponent(manufacturer)}&color_name=${encodeURIComponent(colorName)}${material ? `&material=${encodeURIComponent(material)}` : ''}`),
   searchColors: (manufacturer?: string, material?: string) =>
     request<ColorCatalogEntry[]>(`/inventory/colors/search?${manufacturer ? `manufacturer=${encodeURIComponent(manufacturer)}` : ''}${manufacturer && material ? '&' : ''}${material ? `material=${encodeURIComponent(material)}` : ''}`),
-  linkTagToSpool: (spoolId: number, data: { tag_uid?: string; tray_uuid?: string; tag_type?: string; data_origin?: string }) =>
+  // move: take the tag from the spool that has it instead of a 409. A slot:
+  // also assign the spool there, as an RFID match does (upstream #3658).
+  linkTagToSpool: (spoolId: number, data: {
+    tag_uid?: string;
+    tray_uuid?: string;
+    tag_type?: string;
+    data_origin?: string;
+    move?: boolean;
+    source_spool_id?: number;
+    printer_id?: number;
+    ams_id?: number;
+    tray_id?: number;
+  }) =>
     request<InventorySpool>(`/inventory/spools/${spoolId}/link-tag`, {
       method: 'PATCH',
       body: JSON.stringify(data),

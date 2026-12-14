@@ -76,6 +76,7 @@ from backend.app.api.routes import (
     obico,
     octoeverywhere,
     orca_cloud,
+    order_labels,
     overlay_branding,
     part_images as part_images_routes,
     print_options_preferences,
@@ -108,6 +109,7 @@ from backend.app.api.routes import (
     support,
     system,
     telegram,
+    threedfp,
     updates,
     user_notifications,
     users,
@@ -1105,8 +1107,16 @@ async def _broadcast_unknown_tag(
     tray_color: str | None = None,
     tray_sub_brands: str | None = None,
     tray_count: int | None = None,
+    candidate_spool_ids: list[int] | None = None,
+    tray_info_idx: str | None = None,
 ) -> None:
-    """Broadcast unknown_tag, deduped so repeated MQTT pushes for the same slot+tag don't spam the UI."""
+    """Broadcast unknown_tag, deduped so repeated MQTT pushes for the same slot+tag don't spam the UI.
+
+    ``candidate_spool_ids`` lists the untagged spools that match the tag when
+    the matcher would not choose between them (upstream #3658), so the prompt
+    can ask which one it is. The dedup lives in memory: after a restart the
+    question comes again.
+    """
     _logger = logging.getLogger(__name__)
     slot_key = (ams_id, tray_id)
     tag_key = (tag_uid or "", tray_uuid or "")
@@ -1144,6 +1154,8 @@ async def _broadcast_unknown_tag(
             "tray_color": tray_color,
             "tray_sub_brands": tray_sub_brands,
             "tray_count": tray_count,
+            "candidate_spool_ids": candidate_spool_ids or [],
+            "tray_info_idx": tray_info_idx,
         }
     )
     per_printer[slot_key] = tag_key
@@ -4079,12 +4091,18 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                         )
                         continue
                     if not fp_type.strip() and loaded and assignment.spool:
+                        # The fingerprint ends this replay. Not recorded when nothing could be
+                        # sent (no client, or a printer not connected), so the next AMS change
+                        # tries again (upstream #3771). An attempt that raised is recorded as
+                        # before: it may have sent part of the commands and would raise again
+                        # on every change, remain% steps included.
+                        configured: bool | None
                         try:
                             from backend.app.api.routes.inventory import (
                                 apply_spool_to_slot_via_mqtt,
                             )
 
-                            await apply_spool_to_slot_via_mqtt(
+                            configured = await apply_spool_to_slot_via_mqtt(
                                 db=db,
                                 current_user=None,
                                 spool=assignment.spool,
@@ -4095,16 +4113,28 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 current_tray_type=cur_type,
                                 preset_owner_identity=assignment.preset_owner_identity,
                             )
-                            logger.info(
-                                "Pre-config applied on insert: spool %d → printer %d AMS%d-T%d",
+                        except Exception:
+                            logger.exception(
+                                "Pre-config apply failed for spool %d on printer %d AMS%d-T%d",
                                 assignment.spool_id,
                                 printer_id,
                                 assignment.ams_id,
                                 assignment.tray_id,
                             )
-                        except Exception:
-                            logger.exception(
-                                "Pre-config apply failed for spool %d on printer %d AMS%d-T%d",
+                            configured = None
+                        if configured is False:
+                            logger.warning(
+                                "Pre-config not sent for spool %d on printer %d AMS%d-T%d (printer not connected); "
+                                "retrying on the next AMS change",
+                                assignment.spool_id,
+                                printer_id,
+                                assignment.ams_id,
+                                assignment.tray_id,
+                            )
+                            continue
+                        if configured:
+                            logger.info(
+                                "Pre-config applied on insert: spool %d → printer %d AMS%d-T%d",
                                 assignment.spool_id,
                                 printer_id,
                                 assignment.ams_id,
@@ -4364,6 +4394,13 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     except Exception as e:
         logger.warning("Spool assignment cleanup failed: %s", e, exc_info=True)
 
+    # A Spoolman slot assigned while the printer was offline is configured on the first
+    # report that shows it loaded (upstream #3771, m303) — the Spoolman ledger's twin of the
+    # pre-config replay above. Spoolman mode only; under this printer's lock. Never raises.
+    from backend.app.services import spoolman_pending_config
+
+    await spoolman_pending_config.replay(printer_id, ams_data, printing_now=printing_now)
+
     # Auto-manage inventory spools from AMS tray data (skip if Spoolman
     # manages AMS). Serialised per-printer via _ams_assignment_locks: MQTT
     # bursts can deliver two AMS pushes ~30 ms apart, and without the lock
@@ -4380,12 +4417,13 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
             from backend.app.services.spool_tag_matcher import (
                 auto_assign_spool,
                 create_spool_from_tray,
-                find_matching_untagged_spool,
+                find_untagged_candidates,
                 get_archived_spool_by_tag,
                 get_spool_by_tag,
                 is_bambu_tag,
                 is_valid_tag,
                 link_tag_to_inventory_spool,
+                untagged_match_is_ambiguous,
             )
 
             _spoolman_on = await get_setting(db, "spoolman_enabled")
@@ -4604,14 +4642,58 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 # auto-switch. Not unknown: no create, no tag moved onto
                                 # another spool, no "+ Add" prompt.
                                 continue
+                            tag_lock_taken = False
                             if not spool:
                                 # Try matching an untagged inventory spool (same material/color)
-                                spool = await find_matching_untagged_spool(db, tray)
+                                candidates = await find_untagged_candidates(db, tray)
+                                if not untagged_match_is_ambiguous(candidates) and (candidates or _auto_add_unknown):
+                                    # About to write the tag: the manual tag doors' serialization
+                                    # (``begin_tag_write``), then the decision again from what it lets
+                                    # us read -- a person may have just linked this tag, or tagged
+                                    # the candidate. What the pass had is committed first, so it waits
+                                    # holding no row; the lock lasts until this slot's commit.
+                                    from backend.app.models.printer import Printer as _TagLockPrinter
+                                    from backend.app.services.spool_tag_matcher import begin_tag_write
+
+                                    await db.commit()
+                                    await begin_tag_write(db, _TagLockPrinter.__table__, printer_id)
+                                    tag_lock_taken = True
+                                    spool = await get_spool_by_tag(db, tag_uid, tray_uuid)
+                                    if not spool:
+                                        candidates = await find_untagged_candidates(db, tray)
+                            if not spool:
+                                if untagged_match_is_ambiguous(candidates):
+                                    if tag_lock_taken:
+                                        await db.commit()  # nothing written; ends the tag-write lock
+                                    # Several spools match and they differ: only a
+                                    # person knows which one is in the slot. Ask,
+                                    # whatever the auto-add setting says, and leave
+                                    # the slot unassigned until they answer
+                                    # (upstream #3658). A print from it meanwhile is
+                                    # recorded uncharged; the answer, an assignment,
+                                    # takes the print over by the live-assignment rule.
+                                    await _broadcast_unknown_tag(
+                                        printer_id=printer_id,
+                                        ams_id=ams_id,
+                                        tray_id=tray_id,
+                                        tag_uid=tag_uid,
+                                        tray_uuid=tray_uuid,
+                                        tray_type=tray.get("tray_type"),
+                                        tray_color=tray.get("tray_color"),
+                                        tray_sub_brands=tray.get("tray_sub_brands"),
+                                        tray_info_idx=tray_info_idx,
+                                        tray_count=len(ams_unit.get("tray", [])),
+                                        candidate_spool_ids=[s.id for s in candidates],
+                                    )
+                                    continue
+                                spool = candidates[0] if candidates else None
                                 if spool:
                                     await link_tag_to_inventory_spool(db, spool, tray)
                                 elif _auto_add_unknown:
                                     spool = await create_spool_from_tray(db, tray)
                                 else:
+                                    if tag_lock_taken:
+                                        await db.commit()  # nothing written; ends the tag-write lock
                                     # Auto-add disabled: surface the slot so the
                                     # user can add it manually via the UI.
                                     await _broadcast_unknown_tag(
@@ -4623,6 +4705,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                         tray_type=tray.get("tray_type"),
                                         tray_color=tray.get("tray_color"),
                                         tray_sub_brands=tray.get("tray_sub_brands"),
+                                        tray_info_idx=tray_info_idx,
                                         tray_count=len(ams_unit.get("tray", [])),
                                     )
                                     continue
@@ -4671,6 +4754,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 tray_type=tray.get("tray_type"),
                                 tray_color=tray.get("tray_color"),
                                 tray_sub_brands=tray.get("tray_sub_brands"),
+                                tray_info_idx=tray_info_idx,
                                 tray_count=len(ams_unit.get("tray", [])),
                             )
                         # No-tag slots (generic non-RFID filament) are left alone:
@@ -13642,6 +13726,10 @@ async def _application_lifespan(app: FastAPI):
 
     _shared_cloud_http_client = _httpx.AsyncClient(timeout=30.0)
     set_shared_http_client(_shared_cloud_http_client)
+    # 3D Filament Profiles (upstream #2981) shares the pool: no state is stored on it.
+    from backend.app.services.threedfp import set_shared_http_client as _set_shared_threedfp_http_client
+
+    _set_shared_threedfp_http_client(_shared_cloud_http_client)
 
     # Slicer-API sidecar HTTP pool (Phase 1 of 0.5.x slicer cycle). Separate
     # pool because slice_with_profiles can block for several minutes on
@@ -14243,6 +14331,10 @@ async def _application_lifespan(app: FastAPI):
     # registered but on_print_start never fires)
     start_expected_prints_cleanup()
     start_label_reclaim()
+    # Network label printers (upstream #3612): the server delivers their queue itself.
+    from backend.app.services.label_sender import label_sender
+
+    label_sender.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14666,6 +14758,9 @@ async def _application_lifespan(app: FastAPI):
     stop_telemetry()
     stop_expected_prints_cleanup()
     stop_label_reclaim()
+    from backend.app.services.label_sender import label_sender
+
+    await label_sender.stop()
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 
@@ -14716,6 +14811,7 @@ async def _application_lifespan(app: FastAPI):
 
     # Drop the shared Bambu Cloud HTTP client we registered at startup.
     set_shared_http_client(None)
+    _set_shared_threedfp_http_client(None)
     await _shared_cloud_http_client.aclose()
 
     # Cancel any in-flight slice jobs + drop the shared slicer HTTP client.
@@ -15612,9 +15708,12 @@ app.include_router(statistics.router, prefix=app_settings.api_prefix)
 app.include_router(inventory.router, prefix=app_settings.api_prefix)
 app.include_router(filament_families_routes.router, prefix=app_settings.api_prefix)
 app.include_router(orca_cloud.router, prefix=app_settings.api_prefix)
+app.include_router(threedfp.router, prefix=app_settings.api_prefix)
+app.include_router(threedfp.links_router, prefix=app_settings.api_prefix)
 app.include_router(labels.router, prefix=app_settings.api_prefix)
 app.include_router(label_templates.router, prefix=app_settings.api_prefix)
 app.include_router(label_devices.router, prefix=app_settings.api_prefix)
+app.include_router(order_labels.router, prefix=app_settings.api_prefix)
 app.include_router(settings_routes.router, prefix=app_settings.api_prefix)
 app.include_router(cloud.router, prefix=app_settings.api_prefix)
 app.include_router(cloud_link.router, prefix=app_settings.api_prefix)

@@ -945,13 +945,16 @@ export function SpoolmanSettings() {
           onCancel={() => setAddressPreview(null)}
         >
           <div className="space-y-2 text-sm text-bambu-gray">
-            {addressPreview.slot_bindings > 0 || addressPreview.k_links > 0 ? (
+            {addressPreview.slot_bindings > 0 || addressPreview.k_links > 0 || addressPreview.threedfp_links > 0 ? (
               <>
                 {addressPreview.slot_bindings > 0 && (
                   <p>{t('settings.spoolmanAddress.slotBindings', { count: addressPreview.slot_bindings })}</p>
                 )}
                 {addressPreview.k_links > 0 && (
                   <p>{t('settings.spoolmanAddress.kLinks', { count: addressPreview.k_links })}</p>
+                )}
+                {addressPreview.threedfp_links > 0 && (
+                  <p>{t('settings.spoolmanAddress.threedfpLinks', { count: addressPreview.threedfp_links })}</p>
                 )}
               </>
             ) : (

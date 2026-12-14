@@ -1,5 +1,8 @@
 """Default spool and color catalog entries."""
 
+import re
+from typing import NamedTuple
+
 # (name, weight_in_grams)
 DEFAULT_SPOOL_CATALOG: list[tuple[str, int]] = [
     ("3D FilaPrint - Cardboard", 210),
@@ -177,20 +180,22 @@ DEFAULT_COLOR_CATALOG: list[tuple[str, str, str, str]] = [
     ("Bambu Lab", "Ash Gray", "#9B9EA0", "PLA Matte"),
     ("Bambu Lab", "Nardo Gray", "#757575", "PLA Matte"),
     ("Bambu Lab", "Charcoal", "#000000", "PLA Matte"),
-    # Bambu Lab PLA Silk+ (from store page)
-    ("Bambu Lab", "Gold", "#F4A925", "PLA Silk"),
-    ("Bambu Lab", "Silver", "#C8C8C8", "PLA Silk"),
-    ("Bambu Lab", "Titan Gray", "#5F6367", "PLA Silk"),
-    ("Bambu Lab", "Blue", "#008BDA", "PLA Silk"),
-    ("Bambu Lab", "Purple", "#8671CB", "PLA Silk"),
-    ("Bambu Lab", "Candy Red", "#D02727", "PLA Silk"),
-    ("Bambu Lab", "Candy Green", "#018814", "PLA Silk"),
-    ("Bambu Lab", "Rose Gold", "#BA9594", "PLA Silk"),
-    ("Bambu Lab", "Baby Blue", "#A8C6EE", "PLA Silk"),
-    ("Bambu Lab", "Pink", "#F7ADA6", "PLA Silk"),
-    ("Bambu Lab", "Mint", "#96DCB9", "PLA Silk"),
-    ("Bambu Lab", "Champagne", "#F3CFB2", "PLA Silk"),
-    ("Bambu Lab", "White", "#FFFFFF", "PLA Silk"),
+    # Bambu Lab PLA Silk+ (from store page). Filed under "PLA Silk+", the line
+    # the AMS reports for these rolls; "PLA Silk" is what it reports for the
+    # Dual/Tri Color silk (upstream 517439f85; m302 moves an existing install's).
+    ("Bambu Lab", "Gold", "#F4A925", "PLA Silk+"),
+    ("Bambu Lab", "Silver", "#C8C8C8", "PLA Silk+"),
+    ("Bambu Lab", "Titan Gray", "#5F6367", "PLA Silk+"),
+    ("Bambu Lab", "Blue", "#008BDA", "PLA Silk+"),
+    ("Bambu Lab", "Purple", "#8671CB", "PLA Silk+"),
+    ("Bambu Lab", "Candy Red", "#D02727", "PLA Silk+"),
+    ("Bambu Lab", "Candy Green", "#018814", "PLA Silk+"),
+    ("Bambu Lab", "Rose Gold", "#BA9594", "PLA Silk+"),
+    ("Bambu Lab", "Baby Blue", "#A8C6EE", "PLA Silk+"),
+    ("Bambu Lab", "Pink", "#F7ADA6", "PLA Silk+"),
+    ("Bambu Lab", "Mint", "#96DCB9", "PLA Silk+"),
+    ("Bambu Lab", "Champagne", "#F3CFB2", "PLA Silk+"),
+    ("Bambu Lab", "White", "#FFFFFF", "PLA Silk+"),
     # Bambu Lab PLA Sparkle (from store page)
     ("Bambu Lab", "Classic Gold Sparkle", "#CEA629", "PLA Sparkle"),
     ("Bambu Lab", "Slate Gray Sparkle", "#8E9089", "PLA Sparkle"),
@@ -849,3 +854,42 @@ DEFAULT_COLOR_CATALOG: list[tuple[str, str, str, str]] = [
     ("Sakata3D", "Silk Sunset", "#F49545", "PLA"),
     ("Sakata3D", "Surf Green", "#00C1A8", "PLA"),
 ]
+
+
+class DefaultColor(NamedTuple):
+    manufacturer: str
+    color_name: str
+    hex_color: str
+    material: str
+    extra_colors: str | None = None
+    effect_type: str | None = None
+
+
+def default_colors() -> list[DefaultColor]:
+    """Every default colour: the hand-kept list, then Bambu Studio's that it lacks (upstream #3850).
+
+    ``STUDIO_COLOR_CATALOG`` is generated without the colours above
+    (``scripts/generate_studio_colors.py``), so the two never name the same
+    colour, and the hand-kept names and hexes stay as they are. «Reset to
+    defaults» writes these; an existing install took the Studio ones in m302.
+    """
+    from backend.app.core.catalog_studio_colors import STUDIO_COLOR_CATALOG
+
+    return [DefaultColor(*entry) for entry in DEFAULT_COLOR_CATALOG] + [
+        DefaultColor(*entry) for entry in STUDIO_COLOR_CATALOG
+    ]
+
+
+def color_key(manufacturer: str | None, material: str | None, color_name: str | None) -> tuple[str, str, str]:
+    """What makes a catalogue colour the same colour: manufacturer, material and name (upstream #3850).
+
+    Case and spacing do not count, nor a space before a bracket, so a row added
+    by hand as "TPU 75A (2.85mm)" is the default "TPU 75A(2.85mm)". The
+    generator leaves out what the hand-kept list has by this key, and a
+    migration that adds defaults skips a row the catalogue already holds by it.
+    """
+
+    def norm(value: str | None) -> str:
+        return re.sub(r"\s+\(", "(", " ".join((value or "").split())).casefold()
+
+    return norm(manufacturer), norm(material), norm(color_name)

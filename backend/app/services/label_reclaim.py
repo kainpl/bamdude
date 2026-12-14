@@ -3,6 +3,11 @@
 ``claimed`` reads on screen as "printing". A bridge that dies mid-job is exactly
 the case where no further poll arrives, so nothing else will ever notice — which
 is why this is a background sweep and not a check on the next poll.
+
+⚠️ Bridge jobs only. A network printer's job is the server's own send
+(``services/label_sender``): it ends printed or failed, and one left claimed by a
+process that stopped fails at the next start — never back to the queue, since the
+tape may already have come out.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.label_device import LabelJob
+from backend.app.models.label_device import LabelDevice, LabelJob
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +45,10 @@ async def reclaim_stale_jobs(db: AsyncSession, *, older_than_seconds: int, max_a
     way out of it: a job handed out and printed successfully never passes
     through here, so counting at hand-out time would punish the healthy path.
     """
+    from backend.app.services.label_sender import network_device_clause
+
     cutoff = _now() - timedelta(seconds=older_than_seconds)
+    network_devices = select(LabelDevice.id).where(network_device_clause())
     stale = (
         (
             await db.execute(
@@ -48,6 +56,7 @@ async def reclaim_stale_jobs(db: AsyncSession, *, older_than_seconds: int, max_a
                     LabelJob.status == "claimed",
                     LabelJob.claimed_at.is_not(None),
                     LabelJob.claimed_at < cutoff,
+                    LabelJob.device_id.not_in(network_devices),
                 )
             )
         )

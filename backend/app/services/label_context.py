@@ -1,4 +1,4 @@
-"""What a placeholder resolves to, for one spool.
+"""What a placeholder resolves to, for one spool – or one order (G04 · N30).
 
 ⚠️ **Built here and nowhere else.** The preview endpoint, the PDF path and the
 device path all print the same label, so they must all fill it in the same way
@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.app.models.spool import Spool
 from backend.app.services.label_barcode import BarcodeError, spool_ean13
-from backend.app.services.label_template import PLACEHOLDERS
+from backend.app.services.label_template import ORDER_PLACEHOLDERS, PLACEHOLDERS
 from backend.app.services.spool_label_identity import local_spool_label_link
 from backend.app.services.spoolman_weights import spool_net_weight, spool_price_per_gram
 
@@ -231,17 +231,68 @@ def spoolman_context(
     }
 
 
-def example_context(*, deeplink_base: str = "https://bamdude.local") -> dict[str, str]:
-    """What the editor shows before a spool is picked.
+def order_link(order_id: int, *, deeplink_base: str) -> str:
+    """Where a phone scanning an order label lands: the order's own page."""
+    return f"{deeplink_base}/projects/{order_id}"
+
+
+def order_context(
+    *,
+    order_id: int,
+    code: str,
+    name: str,
+    customer: str | None,
+    color: str | None,
+    due_date: Any,
+    quantity: int | None,
+    note: str | None,
+    parts_printed: int | None,
+    parts_ordered: int | None,
+    last_print_day: str,
+    deeplink_base: str,
+) -> dict[str, str]:
+    """Every order placeholder for one order, as a label prints it.
+
+    The facts are read by the caller (``services/order_labels``) – this only
+    formats them, so the preview, the PDF and the device fill a label one way.
+
+    ⚠️ ``due_date`` is a CALENDAR date: the order form writes the day a person
+    picked as midnight, and the order page prints that day as it is. Moving it
+    into a time zone would print the day before for anybody west of UTC, so its
+    first ten characters are the date. ``last_print_day`` is a moment, and the
+    caller has already turned it into the printing person's day.
+    """
+    return {
+        "order_id": str(order_id),
+        "order_code": code,
+        "order_name": name or "",
+        "customer": customer or "",
+        "due_date": _day(due_date),
+        "quantity": "" if quantity is None else str(quantity),
+        "order_note": (note or "").strip(),
+        "parts_printed": "" if parts_printed is None else str(parts_printed),
+        "parts_ordered": "" if parts_ordered is None else str(parts_ordered),
+        "last_print_date": last_print_day,
+        "order_link": order_link(order_id, deeplink_base=deeplink_base),
+        "order_color": (color or "").strip().lstrip("#"),
+    }
+
+
+def example_context(*, deeplink_base: str = "https://bamdude.local", subject: str = "spool") -> dict[str, str]:
+    """What the editor shows before a spool – or an order – is picked.
 
     The placeholders carry their own examples so the picker and the preview
     agree — an editor that previewed with invented values would teach a layout
     against text nothing ever produces.
     """
+    if subject == "order":
+        context = {p.key: p.example for p in ORDER_PLACEHOLDERS}
+        context["order_link"] = order_link(12, deeplink_base=deeplink_base)
+        return context
     context = {p.key: p.example for p in PLACEHOLDERS}
     context["deeplink"] = f"{deeplink_base}/inventory?spool=42"
     context.setdefault("color_hex_all", "FF3300")
     return context
 
 
-__all__ = ["example_context", "spool_context", "spoolman_context"]
+__all__ = ["example_context", "order_context", "order_link", "spool_context", "spoolman_context"]

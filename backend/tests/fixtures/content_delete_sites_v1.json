@@ -1826,6 +1826,14 @@
     },
     {
       "site": [
+        "services/mqtt_relay.py::carry_stale_scopes_into",
+        "raw SQL",
+        "DELETE FROM settings WHERE key = ?"
+      ],
+      "owner_policy": "Outside C parent purge: services/mqtt_relay.py::carry_stale_scopes_into rewrites the one settings row of Home Assistant discovery prefixes still to sweep, in a full restore's prepared SQLite copy, as a delete + insert in one transaction (G08 review r2); not content deletion; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/notification_inbox.py::prune_older_than",
         "sqlalchemy.delete",
         "backend.app.models.user_notification.UserNotification"
@@ -1839,6 +1847,14 @@
         "entry"
       ],
       "owner_policy": "Outside C parent purge: services/notification_service.py::NotificationService.send_digest retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/notification_service.py::NotificationService.send_digest",
+        "sqlalchemy.delete",
+        "backend.app.models.notification.NotificationDigestQueue"
+      ],
+      "owner_policy": "Outside C parent purge: services/notification_service.py::NotificationService.send_digest drops what was queued for a provider that became a Home Assistant action (upstream #2778), which has no digest, in its own transaction; any new or changed locator requires adjudication"
     },
     {
       "site": [
@@ -2394,6 +2410,14 @@
     },
     {
       "site": [
+        "services/spoolman_spool_identity.py::clear_all",
+        "sqlalchemy.delete",
+        "backend.app.models.threedfp_spool_link.ThreeDfpSpoolLink"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_spool_identity.py::clear_all also empties the 3D Filament Profiles links of Spoolman numbers when the Spoolman database changes (G04 N25), inside SourceChange.decide's transaction under the source guard; built-in spools' links stay; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/spoolman_spool_identity.py::release_archived_slots",
         "db.delete",
         "row"
@@ -2479,6 +2503,38 @@
         ""
       ],
       "owner_policy": "Outside C parent purge: services/telegram_handlers/skip_objects_scene.py::cb_back retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/threedfp_links.py::_judge",
+        "sqlalchemy.delete",
+        "backend.app.models.threedfp_spool_link.ThreeDfpSpoolLink"
+      ],
+      "owner_policy": "Outside C parent purge: services/threedfp_links.py::_judge removes a Spoolman spool's 3D Filament Profiles link whose stamp Spoolman refutes (verdict other / gone, m266), only the judged row (same number and stamp), under the source guard at the generation the spool was read under (G04 N25); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/threedfp_links.py::_store",
+        "db.delete",
+        "link"
+      ],
+      "owner_policy": "Outside C parent purge: services/threedfp_links.py::_store removes a spool's 3D Filament Profiles link when a person unlinks it (PUT with null, inventory:update) in the route's transaction (G04 N25); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/threedfp_links.py::delete_for_spoolman",
+        "sqlalchemy.delete",
+        "backend.app.models.threedfp_spool_link.ThreeDfpSpoolLink"
+      ],
+      "owner_policy": "Outside C parent purge: services/threedfp_links.py::delete_for_spoolman removes a deleted Spoolman spool's 3D Filament Profiles link in spoolman_delete._clean_up's transaction under the source guard (G04 N25); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/threedfp_links.py::delete_for_spools",
+        "sqlalchemy.delete",
+        "backend.app.models.threedfp_spool_link.ThreeDfpSpoolLink"
+      ],
+      "owner_policy": "Outside C parent purge: services/threedfp_links.py::delete_for_spools removes the 3D Filament Profiles links of built-in spools in the transaction of the door that deletes them (DELETE /inventory/spools/{id}, POST /inventory/spools/bulk-delete), before the spools go; SQLite enforces no foreign key (G04 N25); any new or changed locator requires adjudication"
     },
     {
       "site": [

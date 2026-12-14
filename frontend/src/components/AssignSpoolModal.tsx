@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Package, QrCode, Search } from 'lucide-react';
@@ -62,6 +62,20 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
+  // Searching is what the dialog is usually opened for, so the search box takes
+  // focus on open (upstream #3093). Only with a mouse or trackpad: on a touch
+  // screen (a phone, a tablet) focusing it would pop the on-screen keyboard
+  // over the spool list before the user asked to type. Focused in an effect of
+  // this component, which renders the Modal: it runs after the shell has
+  // focused its panel, and `autoFocus` would run before the shell reads where
+  // to give focus back (see useDialogFocus).
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches) {
+      searchRef.current?.focus();
+    }
+  }, [isOpen]);
   const { showToast } = useToast();
   const [showScanner, setShowScanner] = useState(false);
   const [scannedSpool, setScannedSpool] = useState<ScannedSpool | null>(null);
@@ -254,6 +268,18 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
       });
       queryClient.invalidateQueries({ queryKey: ['spool-assignments'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-spools', 'assign-modal'] });
+      // An offline printer got nothing either: its slot is configured once it
+      // is back online (upstream #3771), which is not "insert the filament".
+      const replaceKey = newAssignment.printer_offline
+        ? 'inventory.replacePendingOnline'
+        : newAssignment.pending_config
+          ? 'inventory.replacePendingInsert'
+          : 'inventory.replaceSuccess';
+      const assignKey = newAssignment.printer_offline
+        ? 'inventory.assignPendingOnline'
+        : newAssignment.pending_config
+          ? 'inventory.assignPendingInsert'
+          : 'inventory.assignSuccess';
       showToast(
         currentSpool
           ? // A replace over a slot whose filament is not loaded is still a
@@ -261,11 +287,11 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
             // string, not `replaceSuccess` + `assignPendingInsert`, which opens
             // with "Spool assigned." and would contradict the sentence before
             // it.
-            t(newAssignment.pending_config ? 'inventory.replacePendingInsert' : 'inventory.replaceSuccess', {
+            t(replaceKey, {
               old: currentSpool.displayName,
               new: pickedDisplayName(variables.spoolId, spools),
             })
-          : t(newAssignment.pending_config ? 'inventory.assignPendingInsert' : 'inventory.assignSuccess'),
+          : t(assignKey),
         'success',
       );
       // The slot was told a generic profile instead of the spool's own filament
@@ -293,16 +319,18 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
         tray_id: trayId,
         mid_print_replacement: midPrintReplacement,
       }),
-    onSuccess: (_data, variables) => {
+    onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['spoolman-inventory-spools'] });
       queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
+      // As the built-in assign: an offline printer got nothing, and its slot is
+      // configured once it is back online (upstream #3771).
       showToast(
         currentSpool
-          ? t('inventory.replaceSuccess', {
+          ? t(data.printer_offline ? 'inventory.replacePendingOnline' : 'inventory.replaceSuccess', {
               old: currentSpool.displayName,
               new: pickedDisplayName(variables.spoolmanSpoolId, spoolmanSpools),
             })
-          : t('inventory.assignSuccess'),
+          : t(data.printer_offline ? 'inventory.assignPendingOnline' : 'inventory.assignSuccess'),
         'success',
       );
       onAssigned?.();
@@ -602,6 +630,7 @@ export function AssignSpoolModal({ isOpen, onClose, printerId, amsId, trayId, tr
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder={t('inventory.searchSpools')}
+              ref={searchRef}
               className="w-full pl-9 pr-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray focus:outline-none focus:border-bambu-green"
             />
           </div>

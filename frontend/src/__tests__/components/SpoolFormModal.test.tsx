@@ -18,6 +18,9 @@ vi.mock('../../api/client', () => ({
   setAuthToken: vi.fn(),
   getAuthToken: vi.fn(() => 'test-admin-token'),
   api: {
+    // The spool's 3D Filament Profiles link (upstream #2981): none here.
+    getThreedfpSpoolLink: vi.fn().mockResolvedValue({ filament_id: null }),
+    threedfpStatus: vi.fn().mockResolvedValue({ connected: false, email: null, reconnect: false }),
     getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', is_admin: true, permissions: [] }),
     getSpoolFacets: vi.fn().mockResolvedValue({ categories: [] }),
     getSpoolmanInventoryFilaments: vi.fn().mockResolvedValue([]),
@@ -43,6 +46,10 @@ vi.mock('../../api/client', () => ({
     createSpool: vi.fn().mockResolvedValue({ id: 99 }),
     updateSpool: vi.fn().mockResolvedValue({ id: 1 }),
     saveSpoolKProfiles: vi.fn().mockResolvedValue([]),
+    getAssignments: vi.fn().mockResolvedValue([]),
+    getSpoolmanStatus: vi.fn().mockResolvedValue({ enabled: false, connected: false }),
+    getSpoolsPaged: vi.fn().mockResolvedValue({ items: [], meta: { total: 0, current_page: 1, per_page: 0, last_page: 1 } }),
+    linkTagToSpool: vi.fn().mockResolvedValue({ id: 73 }),
   },
 }));
 
@@ -504,16 +511,18 @@ describe('SpoolFormModal copy mode', () => {
     });
   });
 
-  it('exposes the Quick Add (batch) toggle in copy mode', async () => {
-    // Copy can now batch-clone N fresh spools (usage fields stay cleared). The
-    // toggle is create+copy only — never in edit.
+  it('offers its own Quantity in copy mode instead of the Quick Add toggle', async () => {
+    // Copy batch-clones N fresh spools (usage fields stay cleared) through its
+    // own Quantity, and the button names the count (upstream #3748); the Quick
+    // Add toggle is for adding only.
     render(
       <SpoolFormModal isOpen={true} onClose={vi.fn()} spool={existingSpool} mode="copy" currencySymbol="$" />
     );
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Copy Spool' })).toBeInTheDocument();
     });
-    expect(screen.getByText('Quick Add (Stock)')).toBeInTheDocument();
+    expect(screen.queryByText('Quick Add (Stock)')).not.toBeInTheDocument();
+    expect(screen.getByText('Quantity')).toBeInTheDocument();
   });
 
   it('hides the Quick Add (batch) toggle in edit mode', async () => {
@@ -684,6 +693,86 @@ describe('SpoolFormModal Clear RFID Tag (upstream #3109)', () => {
   });
 });
 
+describe('SpoolFormModal — Move Tag (upstream #3658)', () => {
+  const tagged = {
+    ...existingSpool,
+    id: 61,
+    material: 'PETG',
+    rgba: '179CB0FF',
+    tag_uid: 'AABBCCDD11223344',
+    tray_uuid: 'AABBCCDDEEFF4011AABBCCDDEEFF0011',
+    tag_type: 'bambulab',
+    data_origin: 'rfid_linked',
+  } as InventorySpool;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getSpoolmanStatus).mockResolvedValue({ enabled: false, connected: false } as never);
+  });
+
+  it('moves the tag, and the slot it holds, to the spool picked; the form stays open', async () => {
+    vi.mocked(api.getAssignments).mockResolvedValue([
+      { id: 1, spool_id: 61, printer_id: 3, ams_id: 0, tray_id: 1 },
+    ] as never);
+    const other = { ...tagged, id: 73, tag_uid: null, tray_uuid: null, tag_type: null, data_origin: null, weight_used: 175, archived_at: null };
+    vi.mocked(api.getSpoolsPaged).mockResolvedValue({
+      items: [tagged, other],
+      meta: { total: 2, current_page: 1, per_page: 2, last_page: 1 },
+    } as never);
+    const onClose = vi.fn();
+    render(<SpoolFormModal isOpen={true} onClose={onClose} spool={tagged} mode="edit" currencySymbol="$" />);
+
+    const trigger = await screen.findByRole('button', { name: 'Move Tag…' });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByText(/already booked to #61 stays with #61/);
+    // Esc closes the chooser only, and gives focus back to its button.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(/already booked to #61/)).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('radio'));
+    fireEvent.click(screen.getByRole('button', { name: 'Move to #73' }));
+
+    await waitFor(() =>
+      expect(api.linkTagToSpool).toHaveBeenCalledWith(73, {
+        tag_uid: 'AABBCCDD11223344',
+        tray_uuid: 'AABBCCDDEEFF4011AABBCCDDEEFF0011',
+        tag_type: 'bambulab',
+        data_origin: 'rfid_linked',
+        move: true,
+        source_spool_id: 61,
+        printer_id: 3,
+        ams_id: 0,
+        tray_id: 1,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText(/already booked to #61/)).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    // The tag is gone from this spool: nothing more to move or clear here.
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).toBeNull();
+    expect(screen.getByRole('button', { name: /clear rfid tag/i })).toBeDisabled();
+  });
+
+  it('is not offered in Spoolman mode', async () => {
+    render(<SpoolFormModal isOpen={true} onClose={vi.fn()} spool={tagged} mode="edit" currencySymbol="$" spoolmanMode={true} />);
+
+    await screen.findByRole('button', { name: /clear rfid tag/i });
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).not.toBeInTheDocument();
+  });
+
+  it('is not offered for a spool with no tag', async () => {
+    render(<SpoolFormModal isOpen={true} onClose={vi.fn()} spool={existingSpool} mode="edit" currencySymbol="$" />);
+
+    await screen.findByRole('button', { name: /clear rfid tag/i });
+    await waitFor(() => expect(api.getSpoolmanStatus).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Move Tag…' })).not.toBeInTheDocument();
+  });
+});
+
 describe('SpoolFormModal preset identity', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -792,13 +881,11 @@ describe('SpoolFormModal preset identity', () => {
     fireEvent.click(await screen.findByRole('button', { name: /spoolman filament catalog/i }));
     fireEvent.click(await screen.findByText('Bambu Lab – PLA Basic'));
     if (quantity > 1) {
-      const toggle = screen.getByText('Quick Add (Stock)').parentElement!.parentElement!.querySelector('button')!;
-      fireEvent.click(toggle);
       const quantityInput = screen.getByText('Quantity').parentElement!.querySelector('input')!;
       fireEvent.change(quantityInput, { target: { value: String(quantity) } });
       fireEvent.blur(quantityInput);
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Spool' }));
+    fireEvent.click(screen.getByRole('button', { name: quantity > 1 ? `Create ${quantity} copies` : 'Copy Spool' }));
     const expected = expect.objectContaining({
       spoolman_filament_id: 7, filament_family_id: null, slicer_filament: null, slicer_filament_name: expectedName,
     });

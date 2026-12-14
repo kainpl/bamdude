@@ -3587,6 +3587,10 @@ class BambuMQTTClient:
             self._stale_reconnecting = False  # Clear stale-reconnect flag on successful connect
             # Reset per-connection warning state so warnings fire once per (re)connection
             self._ams_version_warned = set()
+            # The first AMS push after a reconnect fires on_ams_change even when nothing in
+            # the AMS changed, as on startup, so a spool assigned while the printer was
+            # offline gets its slot configured (upstream #3771).
+            self._previous_ams_hash = None
             # Reset developer mode probe tracking (don't clear developer_mode itself -
             # it may still be valid from a previous connection, avoids reprobe loop #887)
             self._dev_mode_probed = False

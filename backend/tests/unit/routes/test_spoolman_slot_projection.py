@@ -150,6 +150,8 @@ async def test_spoolman_link_publishes_todays_payload_byte_for_byte(db_session):
         patch.object(spoolman_routes, "get_spoolman_client", new=AsyncMock(return_value=_spoolman_stub())),
         patch.object(spoolman_routes, "_clear_stale_tag_links", new=AsyncMock()),
         patch.object(spoolman_routes, "printer_manager") as pm,
+        # The link configures the slot through the assign route's body (#3771): one manager.
+        patch("backend.app.api.routes.spoolman_inventory.printer_manager", new=pm),
         patch(
             "backend.app.services.calibration_service.apply_active_calibration_to_slot",
             new=AsyncMock(return_value=(False, None)),

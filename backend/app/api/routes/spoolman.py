@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes._spoolman_helpers import _map_spoolman_spool
-from backend.app.api.routes.spoolman_inventory import _clear_stale_tag_links
+from backend.app.api.routes.spoolman_inventory import (
+    _clear_stale_tag_links,
+    apply_spoolman_spool_to_slot,
+    spoolman_slot_unreachable,
+)
 from backend.app.core.auth import RequireAdmin, RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -25,10 +29,11 @@ from backend.app.schemas.spoolman import SlotAmsId, SlotTrayId, slot_tray_in_ran
 from backend.app.services import (
     spoolman_activity,
     spoolman_binding_fence,
+    spoolman_slot_ledger,
     spoolman_source_changes,
     spoolman_spool_identity,
 )
-from backend.app.services.ams_slot_presence import spool_present, tray_definitely_empty
+from backend.app.services.ams_slot_presence import spool_present
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.spoolman import (
     ArchivedTagIndex,
@@ -41,11 +46,9 @@ from backend.app.services.spoolman import (
     init_spoolman_client,
     native_tag_uids,
 )
-from backend.app.services.spoolman_kprofile_link import resolve_spoolman_slot_kprofile
 from backend.app.services.spoolman_slot_ledger import SyncChange, write_sync_results
 from backend.app.services.spoolman_weights import spool_net_weight
 from backend.app.services.tag_conflict import native_tag_refused
-from backend.app.utils.slot_nozzle import slot_nozzle
 
 logger = logging.getLogger(__name__)
 
@@ -1061,6 +1064,8 @@ async def link_spool(
             # empties this ledger. Switched off since the check above: nothing is saved, the
             # native tag goes back as below.
             async with spoolman_activity.slot_write("spoolman_link"):
+                # Whether the configure after the commit can reach the printer, as it looks now.
+                expect_offline = spoolman_slot_unreachable(p_id)
                 if not await spoolman_source_changes.mode_on(db):
                     await client.take_back_native_tags(spool_id, added_native)
                     raise spoolman_source_changes.source_changed()
@@ -1072,20 +1077,16 @@ async def link_spool(
                             db, spool_id, proved_stamp, own_slot=printer_context
                         )
                         await db.execute(
-                            text(
-                                "INSERT INTO spoolman_slot_assignments"
-                                " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
-                                " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
-                                " ON CONFLICT(printer_id, ams_id, tray_id)"
-                                " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id,"
-                                " spool_registered = excluded.spool_registered"
-                            ),
+                            text(spoolman_slot_ledger.ASSIGN_SLOT),
                             {
                                 "printer_id": p_id,
                                 "ams_id": a_id,
                                 "tray_id": t_id,
                                 "spool_id": spool_id,
                                 "stamp": proved_stamp,
+                                # As the assign route: pending when the configure below
+                                # cannot reach the printer (#3771).
+                                "pending": expect_offline,
                             },
                         )
                         # Its other ledger rows go with the same commit (rows only). A slot
@@ -1146,196 +1147,49 @@ async def link_spool(
             ),
         )
 
-        # Auto-configure AMS slot via MQTT (best-effort; tag link and slot assignment already persisted)
+        # Configure the slot (best-effort; tag link and slot assignment already persisted), as the
+        # assign route does: nothing sent leaves the row pending for the replay, and only an
+        # outcome that differs from what the row was written with is written again (#3771).
         if printer_context:
             p_id, a_id, t_id = printer_context
+            configured = False
+            raised = False
             try:
                 spool_data = await client.get_spool(spool_id)
-                mapped = _map_spoolman_spool(spool_data)
-
-                mqtt_client = printer_manager.get_client(p_id)
-                if mqtt_client:
-                    tray_type = mapped.get("material") or ""
-                    brand = mapped.get("brand") or ""
-                    subtype = mapped.get("subtype") or ""
-                    if brand:
-                        tray_sub_brands = f"{brand} {tray_type} {subtype}".strip()
-                    elif subtype:
-                        tray_sub_brands = f"{tray_type} {subtype}".strip()
-                    else:
-                        tray_sub_brands = tray_type
-
-                    tray_color = (mapped.get("rgba") or "808080FF").upper()
-                    if len(tray_color) == 6:
-                        tray_color = tray_color + "FF"
-
-                    # Pull printer state via printer_manager (mqtt_client.printer_state
-                    # was a non-existent attribute — the hasattr check silently
-                    # returned None, defeating every state-based lookup below).
-                    state = printer_manager.get_status(p_id)
-                    # The nozzle THIS slot feeds — diameter, hotend and flow type.
-                    nozzle = slot_nozzle(state, a_id, t_id)
-                    nozzle_diameter = nozzle.diameter
-                    slot_extruder = nozzle.extruder_or_default
-                    nozzle_dia_float = nozzle.diameter_float
-
-                    # Pick link by matching nozzle on the joined filament_calibration.
-                    matching_fc = await resolve_spoolman_slot_kprofile(
-                        db,
-                        printer_id=p_id,
-                        spoolman_spool_id=spool_id,
-                        spool_registered=spoolman_spool_identity.stamp_of(spool_data),
-                        nozzle_diameter=nozzle_dia_float,
-                        slot_extruder=nozzle.extruder,
-                        nozzle_flow=nozzle.flow,
-                    )
-
-                    # ONE identity path (spec A §5.2): the family catalog builds the
-                    # payload. The Spoolman spool's identity is the family of its
-                    # linked calibration when one exists; otherwise the preset
-                    # stored on the spool, otherwise a stand-in for the material —
-                    # resolved inside the builder, no hand-rolled realignment.
-                    from backend.app.services.ams_backup_compatibility import (  # noqa: PLC0415
-                        kprofile_allowed,
-                        live_tray_for,
-                    )
-                    from backend.app.services.slot_assignment import build_slot_assignment  # noqa: PLC0415
-                    from backend.app.services.slot_assignment_publish import (  # noqa: PLC0415
-                        publish_projected_slot,
-                    )
-
-                    supports_user_preset = bool(getattr(state, "support_user_preset", False))
-                    # Model cache, not PrinterInfo — see configure_ams_slot.
-                    printer_model = printer_manager.get_model(p_id)
-                    plan = await build_slot_assignment(
-                        db,
-                        family_id=matching_fc.filament_id if matching_fc else None,
-                        stored_preset=mapped.get("slicer_filament"),
-                        material_override=tray_type,
-                        color_rgba=tray_color,
-                        temp_overrides=(mapped.get("nozzle_temp_min"), None),
-                        printer_model=printer_model,
-                        nozzle_diameter=nozzle_diameter,
-                        supports_user_preset=supports_user_preset,
-                    )
-                    for note in plan.warnings:
-                        logger.info("Spoolman link: %s", note)
-                    # The K half below keys off the ACTUAL family, never the advertised one.
-                    effective_tray_info_idx = plan.tray_info_idx
-
-                    # Project under the printer's policy, publish, remember what was
-                    # masked — the one helper all three assignment paths share. The
-                    # actual plan stays the spool's truth; only what the printer is
-                    # told changes.
-                    printer_row = (await db.execute(select(Printer).where(Printer.id == p_id))).scalar_one_or_none()
-                    # A slot the firmware calls empty will not echo the filament back, so it is
-                    # published (this path has no replay on insert) but not verified; and a
-                    # publish that went out asks for a fresh report, so the verification has
-                    # current telemetry instead of an idle printer's next push (upstream 53ef17dc5).
-                    slot_live_tray = live_tray_for(state, a_id, t_id)
-                    sent, projection = await publish_projected_slot(
-                        db,
-                        mqtt_client,
-                        printer=printer_row,
-                        printer_id=p_id,
-                        ams_id=a_id,
-                        tray_id=t_id,
-                        actual_plan=plan,
-                        live_tray=slot_live_tray,
-                        spool_tag_uid=mapped.get("tag_uid"),
-                        spool_tray_uuid=mapped.get("tray_uuid"),
-                        material=tray_type,
-                        extra_colors=None,
-                        printer_model=printer_model,
-                        nozzle_diameter=nozzle_diameter,
-                        supports_user_preset=supports_user_preset,
-                        tray_sub_brands=tray_sub_brands,
-                        tray_type_fallback=tray_type,
-                        source="spoolman",
-                        verify=not tray_definitely_empty(slot_live_tray),
-                    )
-                    if sent:
-                        mqtt_client.request_status_update()
-
-                    from backend.app.services.calibration_service import (  # noqa: PLC0415
-                        apply_active_calibration_to_slot,
-                    )
-
-                    fired = False
-                    if matching_fc and kprofile_allowed(projection):
-                        fired, _ = await apply_active_calibration_to_slot(
-                            db=db,
-                            printer_id=p_id,
-                            ams_id=a_id,
-                            slot_id=t_id,
-                            filament_id=matching_fc.filament_id,
-                            nozzle_diameter=nozzle_dia_float,
-                            nozzle_volume_type=matching_fc.nozzle_volume_type,
-                            extruder_id=slot_extruder,
-                        )
-                    elif not matching_fc and effective_tray_info_idx and kprofile_allowed(projection):
-                        # As the assign route: no link made by hand, so the spool
-                        # gets its K by default through its filament — the ACTIVE
-                        # calibration of the slot's combo, through the same helper
-                        # the built-in inventory uses.
-                        fired, _ = await apply_active_calibration_to_slot(
-                            db=db,
-                            printer_id=p_id,
-                            ams_id=a_id,
-                            slot_id=t_id,
-                            filament_id=effective_tray_info_idx,
-                            nozzle_diameter=nozzle_dia_float,
-                            nozzle_volume_type=nozzle.flow_or_standard,
-                            extruder_id=nozzle.extruder_or_default,
-                        )
-                    if not fired:
-                        from backend.app.api.routes.inventory import _find_tray_in_ams_data  # noqa: PLC0415
-
-                        live_tray = None
-                        if state and state.raw_data:
-                            ams_raw = state.raw_data.get("ams", [])
-                            if isinstance(ams_raw, dict):
-                                ams_raw = ams_raw.get("ams", [])
-                            live_tray = _find_tray_in_ams_data(ams_raw, a_id, t_id)
-                        live_cali_idx = (live_tray or {}).get("cali_idx")
-                        # As the assign route: a family from the stored preset keeps
-                        # the slot's index only when the printer's own table files
-                        # that index under this filament.
-                        from backend.app.utils.kprofile_lookup import slot_profile_filament_ids  # noqa: PLC0415
-
-                        if plan.from_stored_preset and slot_profile_filament_ids(state, live_cali_idx, a_id, t_id) != {
-                            effective_tray_info_idx
-                        }:
-                            live_cali_idx = None
-                        if live_cali_idx is not None and live_cali_idx >= 0:
-                            mqtt_client.extrusion_cali_sel(
-                                ams_id=a_id,
-                                tray_id=t_id,
-                                cali_idx=live_cali_idx,
-                                filament_id=effective_tray_info_idx,
-                                nozzle_diameter=nozzle_diameter,
-                            )
-
-                    logger.info(
-                        "Auto-configured AMS slot ams=%d tray=%d after linking Spoolman spool %d on printer %d",
-                        a_id,
-                        t_id,
-                        spool_id,
-                        p_id,
-                    )
+                configured = await apply_spoolman_spool_to_slot(
+                    db,
+                    mapped=_map_spoolman_spool(spool_data),
+                    spoolman_spool_id=spool_id,
+                    spool_registered=spoolman_spool_identity.stamp_of(spool_data),
+                    printer_id=p_id,
+                    ams_id=a_id,
+                    tray_id=t_id,
+                    source="link",
+                )
             except (SpoolmanNotFoundError, SpoolmanUnavailableError) as e:
+                raised = True
                 logger.warning(
                     "Could not fetch Spoolman spool %d for MQTT configure after tag link: %s",
                     spool_id,
                     e,
                 )
             except Exception:
+                raised = True
                 logger.exception(
                     "Failed to auto-configure AMS slot after linking Spoolman spool %d (printer=%d ams=%d tray=%d)",
                     spool_id,
                     p_id,
                     a_id,
                     t_id,
+                )
+            printer_offline = not configured and not raised
+            if printer_offline != expect_offline:
+                await spoolman_slot_ledger.set_pending(
+                    db,
+                    slot=printer_context,
+                    spoolman_spool_id=spool_id,
+                    spool_registered=proved_stamp,
+                    pending=printer_offline,
                 )
 
         # Sent last, like the assign route: everything a refetch reads — the tag,
@@ -1574,15 +1428,10 @@ async def _create_spool_from_slot(req: CreateSpoolFromSlotRequest, db: AsyncSess
                     refuted = await spoolman_spool_identity.writer_proved(
                         db, sync_result["id"], stamp, own_slot=(req.printer_id, req.ams_id, req.tray_id)
                     )
+                    # The slot holds this filament already: nothing is sent, and a setting
+                    # still pending for the spool before ends unless it is this one (m303).
                     await db.execute(
-                        text(
-                            "INSERT INTO spoolman_slot_assignments"
-                            " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
-                            " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
-                            " ON CONFLICT(printer_id, ams_id, tray_id)"
-                            " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id,"
-                            " spool_registered = excluded.spool_registered"
-                        ),
+                        text(spoolman_slot_ledger.UPSERT_SLOT),
                         {
                             "printer_id": req.printer_id,
                             "ams_id": req.ams_id,

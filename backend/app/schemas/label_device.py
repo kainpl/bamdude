@@ -40,6 +40,8 @@ class LabelJobOut(BaseModel):
     id: int
     device_id: int
     spool_id: int | None
+    #: The order an order label was drawn for (G04 · N30).
+    project_id: int | None = None
     template_id: int | None
     width_mm: float
     height_mm: float
@@ -70,6 +72,12 @@ class LabelDeviceOut(BaseModel):
     paper_state: int | None
     power_level: int | None
     printer_reachable: bool
+    #: The resolution it prints at (m305).
+    dots_per_mm: float = 8.0
+    #: A network printer's tape (``label_printers.brother_ql_media.TAPES``); None for a bridge.
+    media: str | None = None
+    #: Reached by the server over the network, not through a bridge (upstream #3612).
+    network: bool = False
     #: How many of its jobs are still waiting. The one number somebody looking
     #: at a device list actually wants.
     queued: int = 0
@@ -80,13 +88,49 @@ class LabelDeviceOut(BaseModel):
 
 
 class LabelDeviceUpdate(IgnoresNullForRequiredColumns):
-    """What a person may change about a device. Everything else is reported."""
+    """What a person may change about a device. Everything else is reported.
+
+    ``address``, ``model`` and ``media`` belong to a network printer only (a bridge
+    reports its own); null in them is "not sent" — a network printer cannot lose them.
+    """
 
     __orm_table__ = "label_devices"
 
     name: str | None = None
     enabled: bool | None = None
     density: int | None = Field(default=None, ge=1, le=5)
+    address: str | None = Field(default=None, max_length=128)
+    model: str | None = Field(default=None, max_length=64)
+    media: str | None = Field(default=None, max_length=16)
+
+
+class LabelNetworkDeviceCreate(BaseModel):
+    """A label printer on the farm's network, added by a person (upstream #3612).
+
+    ``address`` is ``host`` or ``host:port`` (9100 when no port is given).
+    """
+
+    name: str | None = Field(default=None, max_length=128)
+    address: str = Field(min_length=1, max_length=128)
+    model: str = Field(min_length=1, max_length=64)
+    media: str = Field(min_length=1, max_length=16)
+
+
+class LabelNetworkMedia(BaseModel):
+    id: str
+    die_cut: bool
+    tape_mm: int
+    length_mm: int | None
+    printable_width_mm: float
+    printable_length_mm: float | None
+
+
+class LabelNetworkOptions(BaseModel):
+    """What the form for a network printer offers."""
+
+    models: list[str]
+    media: list[LabelNetworkMedia]
+    default_port: int
 
 
 class LabelCassetteReport(BaseModel):
@@ -162,5 +206,8 @@ __all__ = [
     "LabelJobOut",
     "LabelJobResult",
     "LabelJobPreview",
+    "LabelNetworkDeviceCreate",
+    "LabelNetworkMedia",
+    "LabelNetworkOptions",
     "LabelSpoolEntry",
 ]

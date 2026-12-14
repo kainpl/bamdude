@@ -441,6 +441,20 @@ class SpoolAssignmentCreate(BaseModel):
     mid_print_replacement: bool = False
 
 
+class PresetNozzleRangeResponse(BaseModel):
+    """The nozzle temperature range a spool's filament preset carries (upstream #3769).
+
+    All three are ``None`` when the filament is unknown, states no range, or its
+    presets disagree (see ``services/preset_nozzle_range``). ``source`` says
+    where it came from: the bundled catalogue, a cloud preset mirror or a local
+    preset.
+    """
+
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
+    source: Literal["system", "cloud", "local"] | None = None
+
+
 class SpoolAssignmentResponse(BaseModel):
     id: int
     spool_id: int
@@ -459,6 +473,10 @@ class SpoolAssignmentResponse(BaseModel):
     # for unloaded slots (no filament context for cali_idx to attach to), so
     # pre-load assignment must skip the publish and arm a replay.
     pending_config: bool = False
+    # The printer was not connected: nothing was sent, and the slot is configured
+    # on its first AMS report once it is back (upstream #3771). pending_config is
+    # True with it.
+    printer_offline: bool = False
     # A code when the slot was told a generic profile INSTEAD of the filament
     # the spool names (``family_unresolved`` / ``user_preset_unsupported``);
     # None when it was configured as itself. The UI words it — the fallback

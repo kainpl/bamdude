@@ -11,7 +11,7 @@ the inventory route picks one based on ``settings.inventory_backend``.
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
@@ -30,6 +30,11 @@ class SpoolmanSlotAssignment(Base):
     # row from before m266, stamped by the first confirming reader.
     spool_registered: Mapped[str | None] = mapped_column(String(40), nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # Nothing reached the printer when the spool was assigned (it was offline): the slot
+    # is configured on its first AMS report with the slot loaded (upstream #3771, m303).
+    # Kept only while the row names the same spool -- number and stamp; every writer
+    # that puts another spool here writes it false (``spoolman_slot_ledger.UPSERT_SLOT``).
+    pending_config: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     printer: Mapped["Printer"] = relationship()  # noqa: F821
 
