@@ -159,3 +159,38 @@ def test_either_mark_makes_a_network_row():
     assert label_network.medium_of(_Row(transport="network", media="62")) is not None
     assert label_network.medium_of(_Row(transport="network", media="bogus")) is None
     assert label_network.medium_of(_Row(transport="serial", media="62")) is None
+
+
+async def test_one_printer_named_two_ways_takes_one_conversation_at_a_time(monkeypatch):
+    """A QL named by its IP on one row and by its name on another shares the lock of that IP (review r1, I2)."""
+    import socket
+
+    from backend.app.services import label_sender
+
+    stream = socket.SOCK_STREAM
+    resolved = {
+        "printer.local": [
+            (socket.AF_INET6, stream, 6, "", ("FE80::1", 9100, 0, 0)),
+            (socket.AF_INET, stream, 6, "", ("192.168.1.40", 9100)),
+        ],
+        "192.168.1.40": [(socket.AF_INET, stream, 6, "", ("192.168.1.40", 9100))],
+    }
+
+    async def fake_getaddrinfo(host, port):
+        if host.lower() not in resolved:
+            raise socket.gaierror("not known")
+        return resolved[host.lower()]
+
+    monkeypatch.setattr(label_sender, "_getaddrinfo", fake_getaddrinfo)
+    sender = label_sender.LabelSender()
+
+    by_name = await sender._conversation_keys("Printer.local", 9100)
+    by_ip = await sender._conversation_keys("192.168.1.40", 9100)
+    assert by_name == [("192.168.1.40", 9100), ("fe80::1", 9100)]
+    assert by_ip == [("192.168.1.40", 9100)]
+    # A name that does not resolve is held by its spelling; its connection says why it fails.
+    assert await sender._conversation_keys("Gone.local", 9100) == [("gone.local", 9100)]
+
+    for key in by_name:
+        await sender._lock(key).acquire()
+    assert all(sender._lock(key).locked() for key in by_ip)

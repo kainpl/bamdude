@@ -27,8 +27,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -146,6 +148,10 @@ class _Claim:
     address: str
     model: str
     media: str
+
+
+async def _getaddrinfo(host: str, port: int) -> list:
+    return await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
 
 
 class LabelSender:
@@ -302,9 +308,24 @@ class LabelSender:
                 return None
             return _Claim(job.id, device_id, job.image_png, job.copies, address, model, media)
 
-    def _lock(self, host: str, port: int) -> asyncio.Lock:
-        # Two rows may name one printer; it takes one conversation at a time.
-        return self._locks.setdefault((host.lower(), port), asyncio.Lock())
+    def _lock(self, key: tuple[str, int]) -> asyncio.Lock:
+        return self._locks.setdefault(key, asyncio.Lock())
+
+    async def _conversation_keys(self, host: str, port: int) -> list[tuple[str, int]]:
+        """Every address ``host`` reaches now, sorted: the locks one conversation holds.
+
+        Two rows may name one printer, by its IP and by its name, and a QL takes one
+        conversation at a time. A name is held at each address it resolves to, so it
+        shares a lock with a row naming any of them; sorted, so every lane takes its
+        locks in one order. A name that does not resolve in time is held by its
+        spelling, and its connection says why it failed.
+        """
+        try:
+            infos = await asyncio.wait_for(_getaddrinfo(host, port), brother_ql.CONNECT_TIMEOUT_S)
+        except (OSError, TimeoutError, UnicodeError):
+            return [(host.lower(), port)]
+        keys = sorted({(str(info[4][0]).lower(), port) for info in infos})
+        return keys or [(host.lower(), port)]
 
     async def _deliver(self, claim: _Claim) -> None:
         started = time.monotonic()
@@ -322,7 +343,9 @@ class LabelSender:
         if self._executor is None:
             self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="label_send")
         try:
-            async with self._lock(host, port):
+            async with AsyncExitStack() as held:
+                for key in await self._conversation_keys(host, port):
+                    await held.enter_async_context(self._lock(key))
                 job = await asyncio.get_running_loop().run_in_executor(
                     self._executor,
                     functools.partial(
