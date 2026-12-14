@@ -7917,6 +7917,11 @@ async def _restore_usage_tracking_session_locked(
                     restored.append(tuple(entry))
             log = restored
 
+        # The pushall's tray_now was read before the print's mapping was known: an
+        # external-only print may still show the idle AMS slot (#3832).
+        joined_client = printer_manager.get_client(printer_id)
+        if joined_client is not None:
+            joined_client.apply_external_feed()
         tray_now = state.tray_now
         # A loaded source: 0-254, or 255 on a direct rack whose snow said PrintTool 1's input.
         from backend.app.utils.tray_ids import names_loaded_source

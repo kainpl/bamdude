@@ -3084,6 +3084,9 @@ class BambuMQTTClient:
         # slicer's own dispatch on the request topic, or the printer's echo of
         # it on the report topic. Both say what the print was told to use.
         self._captured_ams_mapping: list[int] | None = None
+        # ``tray_now`` as the firmware last reported it, before it was made a global tray (an A2L
+        # AMS-Lite slot is kept as 24-27): the external-feed rule reads the reported slot (#3832).
+        self._reported_tray_now: int = 255
         # Nozzles whose ``snow`` the frame being processed carried itself (``_parse_extruder_position``).
         self._snow_in_frame: frozenset[int] = frozenset()
         # The tray a direct rack's toolhead ``snow`` named last (``_store_direct_rack_snow``); a frame
@@ -5633,6 +5636,7 @@ class BambuMQTTClient:
                         parsed_tray_now = 255
                 else:
                     parsed_tray_now = raw_tray_now if raw_tray_now is not None else 255
+                self._reported_tray_now = parsed_tray_now
 
                 # H2D dual-nozzle printers report only slot number (0-3), not global tray ID
                 # Use active_extruder + ams_extruder_map to determine which AMS the slot belongs to
@@ -5833,15 +5837,10 @@ class BambuMQTTClient:
                                     )
                                     unresolved = True
                 elif not self._is_dual_nozzle and 0 <= parsed_tray_now <= 3:
-                    # #1822: on an all-external-spool print the slicer maps every slot to -1;
-                    # the firmware still reports tray_now = the physical slot, which stuck the
-                    # H2S active-tray highlight on AMS slot 1. Promote to 254 (external spool)
-                    # so the highlight lands on the external spool. Narrow scope — only the
-                    # all-external mapping (every entry 254 as the capture resolves it from
-                    # ams_mapping2, or -1 when the command carried none); AMS-only [5] and
-                    # mixed [5,254] mappings fall through.
-                    captured = self._captured_ams_mapping
-                    if captured and all(s in (-1, 254, 255) for s in captured):
+                    # #1822: on an all-external-spool print the firmware still reports an AMS
+                    # slot as tray_now (H2S, A2L); see ``_external_feed_tray``. The print-start
+                    # seed of the tray log applies the same rule (#3832).
+                    if self._external_feed_tray(parsed_tray_now) == 254:
                         if self.state.tray_now != 254:
                             logger.debug(
                                 f"[{self.serial_number}] tray_now external-spool override (#1822): "
@@ -8807,6 +8806,9 @@ class BambuMQTTClient:
             self._last_valid_progress = 0.0
             # Clear and seed tray change log for mid-print usage splitting
             self.state.tray_change_log.clear()
+            # The stored tray_now may be the idle slot from before this print's
+            # mapping was captured (#3832).
+            self.apply_external_feed()
             tn = self.state.tray_now
             if self._is_journal_tray(tn):
                 self.state.tray_change_log.append((tn, 0))
@@ -9382,6 +9384,48 @@ class BambuMQTTClient:
             return 255
         resolved = self.tray_layout().raw_slot_to_global(raw)
         return current if resolved is None else resolved
+
+    def _external_feed_tray(self, tray_now: int) -> int:
+        """The tray a single-nozzle print really feeds from, given the reported ``tray_now`` (#1822).
+
+        H2S and A2L firmware report an AMS slot (typically 0) as ``tray_now``
+        while the external spool feeds, even on an A2L without any AMS. When the
+        print's captured ``ams_mapping`` maps every filament to the external
+        spool (254 as the capture resolves it from ``ams_mapping2``, or -1 when
+        the command carried none), the slot can only be the external spool: 254.
+        Mixed and AMS-only mappings, prints without a captured mapping, two
+        nozzles and a direct rack keep the firmware's value.
+        """
+        captured = self._captured_ams_mapping
+        if (
+            not self.direct_rack
+            and not self._is_dual_nozzle
+            and 0 <= tray_now <= 3
+            and captured
+            and all(s in (-1, 254, 255) for s in captured)
+        ):
+            return 254
+        return tray_now
+
+    def apply_external_feed(self) -> None:
+        """The external-feed rule on the ``tray_now`` already stored (upstream #3832).
+
+        The rule otherwise runs only when a frame carries ``tray_now``, and the
+        printer sends it only when it changes. At a print start the mapping is
+        captured after the last ``tray_now`` frame, so the stored value can be
+        the idle slot from before it: seeding the tray log from it put every
+        layer until the next ``tray_now`` frame on that slot.
+        """
+        if self._external_feed_tray(self._reported_tray_now) != 254 or self.state.tray_now == 254:
+            return
+        logger.info(
+            "[%s] tray_now %s -> 254: the print maps only to the external spool (reported slot %s)",
+            self.serial_number,
+            self.state.tray_now,
+            self._reported_tray_now,
+        )
+        self.state.tray_now = 254
+        self.state.last_loaded_tray = 254
 
     def _direct_rack_fed_ams_tray(self, raw: int) -> int | None:
         """The regular AMS / AMS-HT tray a direct rack's bare ``tray_now`` slot names, else None (upstream #3906).
