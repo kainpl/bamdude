@@ -363,6 +363,28 @@ def test_a_p3c_module_report_in_a_frame_of_its_own_still_counts(rack):
     assert [cycle.interrupted for cycle in client._ended] == [True]
 
 
+@pytest.mark.parametrize("plug_off", [False, True], ids=["drop", "plug-off-then-drop"])
+def test_a_p3c_module_report_from_before_the_gap_does_not_answer_for_it(rack, plug_off):
+    # The module's last tick came in a frame of its own just before the drop:
+    # the first AMS block after the gap must not read it as a report for the gap.
+    client = rack("P3C")
+    _rack_report(client, "P3C", 600)
+    client._process_message({"print": {"command": "push_status", "device": {"ht": {"remain_time": 599, "state": 2}}}})
+    if plug_off:
+        client.note_power_off()
+    _drop(client)
+    _minutes(client, 31)
+    client.state.connected = True
+    frame = _rack_frame("P3C", 0)
+    del frame["device"]["ht"]
+    client._process_message({"print": frame})
+    assert 33 in client._dry_unseen
+
+    _rack_report(client, "P3C", 0)
+    assert client._completed == []
+    assert [(cycle.ams_id, cycle.interrupted) for cycle in client._ended] == [(33, True)]
+
+
 @pytest.mark.parametrize(("model", "ams_id"), RACKS)
 def test_a_parked_rack_countdown_is_seen(rack, model, ams_id):
     # A countdown that holds still in no live phase is a parked timer, on a

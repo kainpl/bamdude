@@ -5559,8 +5559,10 @@ class BambuMQTTClient:
         Called when the MQTT connection drops or goes stale, and when BamDude
         presumes the power gone because it switched the printer's plug off
         (``note_power_off``). The first of these in a gap wins: it holds the
-        last report before it.
+        last report before it. A P3C module's report not yet read by an AMS
+        block is from before the gap, so it can never answer for it.
         """
+        self._ht_dry_time_fresh = False
         now = time.monotonic()
         for ams_id, remaining in self._previous_dry_times.items():
             if remaining > 0 and ams_id not in self._dry_unseen:

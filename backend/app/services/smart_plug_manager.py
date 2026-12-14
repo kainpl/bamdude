@@ -69,7 +69,8 @@ def _cooled_down(temps: dict, temp_source: str, nozzle_threshold: int, bed_thres
 # How often a postponed auto-off looks whether drying is over (upstream #3660),
 # how long it waits for a printer that has not reported yet (just after a
 # restart) before switching off without knowing, and how long past the
-# countdown it last showed a cycle the wait saw is still waited for while the
+# countdown it last showed a cycle (seen by the wait, or by the printer's last
+# report when the wait begins out of sight) is still waited for while the
 # printer is out of sight.
 _DRYING_POLL_SECONDS = 30
 _DRYING_UNKNOWN_WAIT_SECONDS = 120
@@ -85,12 +86,16 @@ def _printer_drying(printer_id: int) -> int | None:
     Bambu Handy counts as much as one BamDude started. A parked timer is not
     drying (``utils/ams_drying.is_drying_active``).
     """
-    from backend.app.utils.ams_drying import is_drying_active
-
     status = printer_manager.get_status(printer_id)
     if status is None or not status.connected or not status.raw_data:
         return None
-    units = status.raw_data.get("ams")
+    return _drying_minutes(status.raw_data.get("ams"))
+
+
+def _drying_minutes(units: object) -> int:
+    """How many more minutes the reported AMS units may dry: 0 when none does, at least 1 while one does."""
+    from backend.app.utils.ams_drying import is_drying_active
+
     left = 0
     for unit in units if isinstance(units, list) else []:
         if not is_drying_active(unit):
@@ -101,6 +106,27 @@ def _printer_drying(printer_id: int) -> int | None:
             minutes = 0
         left = max(left, minutes, 1)
     return left
+
+
+def _unseen_drying_seconds(printer_id: int) -> int:
+    """How long the cycle an out-of-sight printer last showed may still run, plus the slack, in seconds.
+
+    For a wait whose first look finds the printer already out of sight (a
+    Wi-Fi drop just before the print ended): the countdown of its last report,
+    still held by its client, counted from when that report arrived
+    (``PrinterState.last_ams_update``). 0 when that report showed no cycle,
+    or when the printer has not reported since BamDude started.
+    """
+    state, _received_at, _stale = printer_manager.peek_status(printer_id)
+    raw = getattr(state, "raw_data", None)
+    if not isinstance(raw, dict):
+        return 0
+    minutes = _drying_minutes(raw.get("ams"))
+    seen_at = getattr(state, "last_ams_update", 0.0) or 0.0
+    if not minutes or seen_at <= 0:
+        return 0
+    age = max(0, int(time.time() - seen_at))
+    return max(0, minutes * 60 + _DRYING_UNSEEN_SLACK_SECONDS - age)
 
 
 def _after_drying_seconds(plug) -> int:
@@ -932,15 +958,29 @@ class SmartPlugManager:
         still run by the countdown it last showed, plus
         ``_DRYING_UNSEEN_SLACK_SECONDS``: a drop never spends the allowance of
         a printer that has not reported, and only after that time does it count.
+        A printer already out of sight at the wait's first look is given the
+        same by the last report its client holds, counted from its arrival
+        (``_unseen_drying_seconds``).
         """
         waited_unknown = 0
         # Seconds the cycle last seen may still run while the printer is out of sight.
         unseen_left = 0
+        first_look = True
         while True:
             postponed = False
             while True:
                 drying = _printer_drying(printer_id)
+                if drying is None and first_look:
+                    unseen_left = _unseen_drying_seconds(printer_id)
+                first_look = False
                 if drying is None and unseen_left > 0:
+                    if not postponed:
+                        logger.info(
+                            "Postponing auto-off for plug %s: printer %s is out of sight under an AMS drying cycle",
+                            plug_id,
+                            printer_id,
+                        )
+                        postponed = True
                     await asyncio.sleep(_DRYING_POLL_SECONDS)
                     unseen_left -= _DRYING_POLL_SECONDS
                     continue
