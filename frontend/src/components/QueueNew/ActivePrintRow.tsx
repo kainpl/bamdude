@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Layers, Pause, Play, Square, Timer } from 'lucide-react';
+import { Copy, Layers, Pause, Play, Square, Timer } from 'lucide-react';
 import { api, withMediaToken } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatDuration, type TimeFormat } from '../../utils/date';
+import { keepsOrderOnCopy } from '../../utils/workshopRights';
 import { ConfirmModal } from '../ConfirmModal';
 import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
@@ -53,6 +54,10 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
   const ownName = item.archive_name || item.library_file_name;
   const name = ownName || (live && (status?.subtask_name || status?.current_print)) || rowName(item);
   const canControl = hasPermission('printers:control');
+  // A copy of the print running now waits at the end of this printer's queue; a virtual row has no job to copy.
+  const canClone = hasPermission('queue:create') && item.id > 0;
+  const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission, (item.project_status ?? 'active') === 'active');
+  const cloneHint = `${t('queueCard.actions.clone')}${keepOrder ? '' : t('orderFiling.copySuffix')}`;
   const printerId = queue.printer_id;
 
   return (
@@ -121,26 +126,35 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
         {t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
       </span>
       </>}
-      {canControl && (
+      {(canClone || canControl) && (
         <div className="flex shrink-0 items-center gap-0.5">
-          {paused ? (
-            <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
-              className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
-              data-hint={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
-              <Play className="h-4 w-4" />
-            </button>
-          ) : (
-            <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
-              className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
-              data-hint={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
-              <Pause className="h-4 w-4" />
+          {canClone && (
+            <button type="button" disabled={actions.busy} onClick={() => actions.clone.mutate({ id: item.id, keepOrder })}
+              className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
+              data-hint={cloneHint} aria-label={cloneHint}>
+              <Copy className="h-4 w-4" />
             </button>
           )}
-          <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
-            className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
-            data-hint={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
-            <Square className="h-4 w-4" />
-          </button>
+          {canControl && <>
+            {paused ? (
+              <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
+                className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
+                data-hint={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
+                <Play className="h-4 w-4" />
+              </button>
+            ) : (
+              <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
+                className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
+                data-hint={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
+                <Pause className="h-4 w-4" />
+              </button>
+            )}
+            <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
+              className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
+              data-hint={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
+              <Square className="h-4 w-4" />
+            </button>
+          </>}
         </div>
       )}
       {confirmStop && (

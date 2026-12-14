@@ -14,13 +14,13 @@ from sqlalchemy import func, inspect as sa_inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload, load_only, selectinload
 
+from backend.app.api.routes._queue_clone_rights import ensure_may_clone as _ensure_may_clone
 from backend.app.api.routes._workshop_rights import ensure_may_file_future
 from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
     request_credentials,
     require_ownership_permission,
-    require_permission,
 )
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
@@ -2049,31 +2049,6 @@ async def bump_item_bottom(
         await update_queue_counters(db, queue_id)
         await db.commit()
     return {"shifted": shifted, "block_size": len(block_ids)}
-
-
-_QUEUE_READ_ALL = require_permission(Permission.QUEUE_READ_ALL)
-
-
-async def _ensure_may_clone(
-    db: AsyncSession,
-    creds: RequestCredentials,
-    user: User | None,
-    rows: list[PrintQueueItem],
-    keep_order: bool,
-) -> None:
-    """A clone is new work made from someone's rows (WS-13 E13 Q-02): the rows must be the
-    caller's own or readable with ``queue:read_all`` (404 otherwise — like a missing id), and an
-    inherited order asks the Workshop's filing right and an open order. ``keep_order=false`` is
-    the explicit choice to clone without it."""
-    if not await creds.allows(_QUEUE_READ_ALL) and any(user is None or row.created_by_id != user.id for row in rows):
-        raise HTTPException(404, "Queue item not found")
-    links = {(row.project_id, row.project_line_id) for row in rows} - {(None, None)}
-    if keep_order and links:
-        from backend.app.services.order_filing import resolve_link
-
-        await ensure_may_file_future(creds)
-        for project_id, project_line_id in sorted(links, key=str):
-            await resolve_link(db, project_id, project_line_id)
 
 
 @router.post("/{item_id}/clone", response_model=PrintQueueItemResponse)

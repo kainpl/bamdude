@@ -928,6 +928,7 @@
   "One or more queue items not found": "Один або кілька елементів черги не знайдено",
   "Only 3MF files can be planned": "Планувати можна лише 3MF-файли",
   "Only a completed print can be marked as checked": "Позначити перевіреним можна лише завершений друк",
+  "Only a job that is still waiting for a printer can be cloned in the AutoQueue.": "Клонувати в авточерзі можна лише завдання, яке ще чекає на принтер.",
   "Only a network label printer has its address, model and media set here": "Адресу, модель і носій тут задають лише мережевому принтеру етикеток",
   "Only a part of the same kind on this printer can be replaced": "Замінити можна лише запчастину того самого виду на цьому принтері",
   "Only a pending, running, failed or skipped drying can be cancelled": "Скасувати можна лише сушку, що чекає, йде, завершилась збоєм або пропущена",

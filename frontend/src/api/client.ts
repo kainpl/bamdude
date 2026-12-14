@@ -14968,6 +14968,9 @@ export const api = {
     request<AutoQueueItem>(`/auto-queue/${id}/assign-now`, { method: 'POST' }),
   retryAutoQueue: (id: number) =>
     request<AutoQueueItem>(`/auto-queue/${id}/retry`, { method: 'POST' }),
+  /** A waiting AutoQueue job's copy, last in the AutoQueue; `keepOrder: false` as for a printer-queue clone. */
+  cloneAutoQueueItem: (id: number, keepOrder = true) =>
+    request<AutoQueueItem>(`/auto-queue/${id}/clone${keepOrder ? '' : '?keep_order=false'}`, { method: 'POST' }),
   /**
    * Rebalance the named rows across printer models (spec 2026-09-10).
    *

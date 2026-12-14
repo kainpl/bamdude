@@ -7,6 +7,8 @@ import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInv
 
 type Act<V> = { mutate: (variables: V) => void };
 type Order = { id: number; position: number }[];
+/** One selected job to copy: its own queue's Clone, with or without its order. */
+export type CloneEntry = { kind: 'printer' | 'auto'; id: number; keepOrder: boolean };
 
 /** The page's commands. */
 export interface QueueActions {
@@ -31,7 +33,10 @@ export interface QueueActions {
   pausePrint: Act<number>;
   resumePrint: Act<number>;
   stopPrint: Act<number>;
+  /** The selection's Clone: each job copied into its own queue, one toast for all. */
+  cloneSelected: Act<CloneEntry[]>;
   autoCancel: Act<number>;
+  autoClone: Act<{ id: number; keepOrder: boolean }>;
   autoAssign: Act<AutoQueueItem>;
   autoRebalance: Act<number[]>;
   reorderAuto: Act<Order>;
@@ -111,6 +116,30 @@ export function useQueueActions(): QueueActions {
     onSuccess: done('queueCard.batch.grouped'),
     onError: fail,
   });
+  // One request per job, in order: a copy goes last in its queue, so the copies keep the selection's order.
+  const cloneSelected = useMutation({
+    mutationFn: async (entries: CloneEntry[]) => {
+      let cloned = 0;
+      let reason: string | null = null;
+      for (const entry of entries) {
+        try {
+          if (entry.kind === 'printer') await api.cloneQueueItem(entry.id, 'single', entry.keepOrder);
+          else await api.cloneAutoQueueItem(entry.id, entry.keepOrder);
+          cloned += 1;
+        } catch (err) {
+          reason ??= err instanceof Error ? err.message : String(err);
+        }
+      }
+      return { cloned, total: entries.length, reason };
+    },
+    onSuccess: ({ cloned, total, reason }) => {
+      refreshQueues();
+      refreshAuto();
+      if (reason == null) showToast(t('queueNew.selection.cloned', { count: cloned }), 'success');
+      else showToast(t('queueNew.selection.clonedSome', { cloned, total, reason }), 'error');
+    },
+    onError: fail,
+  });
   const reorderPrinter = useMutation({
     mutationFn: (entries: { id: number; position: number }[]) => api.reorderQueue(entries),
     onSuccess: refreshQueues,
@@ -150,6 +179,14 @@ export function useQueueActions(): QueueActions {
     onSuccess: () => {
       refreshAuto();
       showToast(t('autoQueue.cancelled'));
+    },
+    onError: fail,
+  });
+  const autoClone = useMutation({
+    mutationFn: ({ id, keepOrder }: { id: number; keepOrder: boolean }) => api.cloneAutoQueueItem(id, keepOrder),
+    onSuccess: () => {
+      refreshAuto();
+      showToast(t('queueCard.toast.cloned'), 'success');
     },
     onError: fail,
   });
@@ -198,10 +235,11 @@ export function useQueueActions(): QueueActions {
   });
 
   const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
-    ungroup, group, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto].some((m) => m.isPending);
+    ungroup, group, cloneSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance,
+    reorderAuto].some((m) => m.isPending);
 
   return {
     start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
-    reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto, busy,
+    cloneSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance, reorderAuto, busy,
   };
 }

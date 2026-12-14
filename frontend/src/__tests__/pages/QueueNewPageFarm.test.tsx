@@ -579,3 +579,70 @@ describe('a farm of a hundred printers', () => {
     await waitFor(() => expect(batches).toBe(1));
   });
 });
+
+describe('cloning jobs (#3441, #3440)', () => {
+  let calls: string[];
+  beforeEach(() => {
+    calls = [];
+    const record = async ({ request }: { request: Request }) => {
+      const url = new URL(request.url);
+      calls.push(url.pathname + url.search);
+      return HttpResponse.json({});
+    };
+    server.use(
+      http.post('/api/v1/queue/:id/clone', record),
+      http.post('/api/v1/auto-queue/:id/clone', record),
+    );
+  });
+
+  it('copies the print running now into its printer’s queue', async () => {
+    serve({ queues: [queue(2, 'P1S')], rows: { printing: [job(30, 2, 'Current print', { status: 'printing' })] } });
+    render(<QueueNewPage />);
+    fireEvent.click(await findByHint('Clone'));
+    await waitFor(() => expect(calls).toEqual(['/api/v1/queue/30/clone?scope=single']));
+  });
+
+  it('copies a waiting AutoQueue job, and offers no copy of a failed one', async () => {
+    serve({
+      auto: [
+        routerRow({ id: 1, project_id: null, project_line_id: null }),
+        routerRow({ id: 2, status: 'failed', project_id: null, project_line_id: null, library_file_name: 'failed.gcode.3mf' }),
+      ],
+    });
+    render(<QueueNewPage />);
+    await screen.findByText('failed.gcode.3mf');
+    const clones = await findAllByHint('Clone');
+    expect(clones).toHaveLength(1);
+    fireEvent.click(clones[0]);
+    await waitFor(() => expect(calls).toEqual(['/api/v1/auto-queue/1/clone']));
+  });
+
+  it('«Clone selected» copies each job into its own queue, in its queue’s order, with one toast', async () => {
+    serve({
+      queues: [queue(7, 'A1-07')],
+      rows: { pending: [job(1, 7, 'First.3mf'), job(2, 7, 'Second.3mf')] },
+      auto: [routerRow({ id: 5, position: 3, project_id: null, project_line_id: null })],
+    });
+    render(<QueueNewPage />);
+    await screen.findByText('Second.3mf');
+    const selects = await findAllByHint('Select for grouping');
+    expect(selects).toHaveLength(3);
+    for (const button of [...selects].reverse()) fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('queue-selection-clone'));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls).toEqual(['/api/v1/queue/1/clone?scope=single', '/api/v1/queue/2/clone?scope=single', '/api/v1/auto-queue/5/clone']);
+    expect(await screen.findByText('Jobs cloned: 3')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-selection-clone')).not.toBeInTheDocument();
+  });
+
+  it('says how many were cloned and why one was not', async () => {
+    serve({ queues: [queue(7, 'A1-07')], rows: { pending: [job(1, 7, 'First.3mf'), job(2, 7, 'Second.3mf')] } });
+    server.use(http.post('/api/v1/queue/2/clone', () => HttpResponse.json({ detail: 'The source file is missing.' }, { status: 422 })));
+    render(<QueueNewPage />);
+    await screen.findByText('Second.3mf');
+    for (const button of await findAllByHint('Select for grouping')) fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('queue-selection-clone'));
+    expect(await screen.findByText('Jobs cloned: 1 of 2 – The source file is missing.')).toBeInTheDocument();
+    expect(calls).toEqual(['/api/v1/queue/1/clone?scope=single']);
+  });
+});

@@ -384,6 +384,8 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
   const canAssign = hasPermission('queue:reorder');
   const canDelete = hasPermission('queue:delete_all');
   const canEdit = hasPermission('queue:update_all');
+  const canCreate = hasPermission('queue:create');
+  const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission);
   const filamentTypes = [...new Set([
     ...(item.required_filament_types ?? []),
     ...(item.filament_overrides ?? []).flatMap((override) => override.type ? [override.type] : []),
@@ -454,6 +456,12 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
       </div>
       <StatusPill kind={failed ? 'failed' : item.waiting_reason ? 'held' : 'queued'} />
       <div className="flex shrink-0 items-center gap-0.5">
+        {canCreate && !failed && (
+          <IconButton title={`${t('queueCard.actions.clone')}${keepOrder ? '' : t('orderFiling.copySuffix')}`} disabled={actions.busy}
+            onClick={() => actions.autoClone.mutate({ id: item.id, keepOrder })}>
+            <Copy className="h-4 w-4" />
+          </IconButton>
+        )}
         {canAssign && (
           <IconButton title={t(failed ? 'autoQueue.retry' : 'autoQueue.assignNow')} tone="green" disabled={actions.busy}
             onClick={() => actions.autoAssign.mutate(item)}>

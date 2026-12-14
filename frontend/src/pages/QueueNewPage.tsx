@@ -5,12 +5,13 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, FileText, Group as GroupIcon, List, Printer, Snail, X } from 'lucide-react';
+import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, Printer, Snail, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { keepsOrderOnCopy } from '../utils/workshopRights';
 import { FarmQueueScope } from '../hooks/FarmQueueScope';
 import { useMountedPrinterPriority } from '../hooks/useMountedPrinterPriority';
 import { aBoolean, aStringList, oneOf, usePersistedPrefs, type PrefsSchema } from '../hooks/usePersistedPrefs';
@@ -433,6 +434,20 @@ export function QueueNewPage() {
     }
     setSelected(new Set());
   };
+  // Each job is copied into its own queue, in its queue's order, with its order where the person may keep it.
+  const canClone = hasPermission('queue:create');
+  const cloneSelected = () => {
+    actions.cloneSelected.mutate([...selectedRows]
+      .sort((a, b) => (a.item.position ?? 0) - (b.item.position ?? 0))
+      .map((row) => ({
+        kind: row.kind,
+        id: row.item.id,
+        keepOrder: row.kind === 'printer'
+          ? keepsOrderOnCopy(row.item.project_id, hasPermission, (row.item.project_status ?? 'active') === 'active')
+          : keepsOrderOnCopy(row.item.project_id, hasPermission),
+      })));
+    setSelected(new Set());
+  };
 
   // ---- groups ----
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -760,12 +775,14 @@ export function QueueNewPage() {
                 count={selected.size}
                 groupable={groupable && canUpdate}
                 canCancel={selectedRows.every((row) => row.kind === 'printer' ? canUpdate : canDelete)}
+                canClone={canClone}
                 busy={actions.busy}
                 onGroup={() => {
                   actions.group.mutate(selectedRows.map((row) => row.item.id));
                   setSelected(new Set());
                 }}
                 onCancel={() => setConfirmCancelSelected(true)}
+                onClone={cloneSelected}
                 onClear={() => setSelected(new Set())}
               />
             )}
@@ -866,13 +883,15 @@ export function QueueNewPage() {
   );
 }
 
-function SelectionBar({ count, groupable, canCancel, busy, onGroup, onCancel, onClear }: {
+function SelectionBar({ count, groupable, canCancel, canClone, busy, onGroup, onCancel, onClone, onClear }: {
   count: number;
   groupable: boolean;
   canCancel: boolean;
+  canClone: boolean;
   busy: boolean;
   onGroup: () => void;
   onCancel: () => void;
+  onClone: () => void;
   onClear: () => void;
 }) {
   const { t } = useTranslation();
@@ -885,6 +904,13 @@ function SelectionBar({ count, groupable, canCancel, busy, onGroup, onCancel, on
         <GroupIcon className="h-3.5 w-3.5" />
         {t('queueNew.selection.group')}
       </button>
+      {canClone && (
+        <button type="button" disabled={busy} onClick={onClone} data-testid="queue-selection-clone"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
+          <Copy className="h-3.5 w-3.5" />
+          {t('queueNew.selection.clone')}
+        </button>
+      )}
       <button type="button" disabled={!canCancel || busy} onClick={onCancel}
         className="inline-flex items-center gap-1 rounded px-2 py-1 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400">
         <X className="h-3.5 w-3.5" />
