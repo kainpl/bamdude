@@ -13,7 +13,10 @@ from backend.app.core.spool_id_bound import CARRIERS, SpoolIdBoundError, json_sp
 
 # FK carriers the models gained after C047 would go here: their numbers already come
 # from an AUTOINCREMENT counter, so they never need to raise it (spec §E). None so far.
-ADDED_AFTER_C047: set[tuple[str, str]] = set()
+ADDED_AFTER_C047: set[tuple[str, str]] = {
+    # G04 · N25 (m304): a 3D Filament Profiles link, ON DELETE CASCADE.
+    ("threedfp_spool_links", "spool_id"),
+}
 # Columns that hold spool numbers without a foreign key — the registry's own list.
 WITHOUT_FK = {("print_usage_events", "spool_id"), ("label_jobs", "spool_id")}
 
