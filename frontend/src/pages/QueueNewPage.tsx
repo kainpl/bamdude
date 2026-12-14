@@ -5,7 +5,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, Printer, Snail, Tag, X } from 'lucide-react';
+import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, ListChecks, Printer, Snail, Tag, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
@@ -24,6 +24,8 @@ import { PrintModal } from '../components/PrintModal';
 import { QueueTimeline } from '../components/QueueNew/QueueTimeline';
 import { StaggerBanner } from '../components/Queue/StaggerBanner';
 import { ListViewToggle } from '../components/ListViewToggle';
+import { QueueTodoList } from '../components/QueueTodoList';
+import { useQueueTodo } from '../hooks/useQueueTodo';
 
 import { OpenMonitorButton } from '../features/monitor/OpenMonitorButton';
 import { useMonitorTarget } from '../features/monitor/useMonitorTarget';
@@ -50,13 +52,18 @@ import { LabelSelectionModal } from '../components/QueueNew/LabelSelectionModal'
 import { useQueueActions } from '../components/QueueNew/useQueueActions';
 import { rowName } from '../components/QueueNew/format';
 
-type View = 'list' | 'printer' | 'timeline';
+type View = 'list' | 'printer' | 'timeline' | 'todo';
+/** The views a viewer's choice is kept for: «To do» is empty again once its work is done, so it is never restored. */
+type KeptView = Exclude<View, 'todo'>;
 const VIEWS: { id: View; icon: typeof List; label: string }[] = [
   { id: 'list', icon: List, label: 'queueNew.view.list' },
   { id: 'printer', icon: Printer, label: 'queueNew.view.byPrinter' },
   { id: 'timeline', icon: Activity, label: 'queueNew.view.timeline' },
+  // What the waiting queues need a person for (upstream #3615, G02 N15); a link may name it (?view=todo).
+  { id: 'todo', icon: ListChecks, label: 'queueTodo.title' },
 ];
-const parseView = oneOf<View>(['list', 'printer', 'timeline']);
+const parseView = oneOf<View>(['list', 'printer', 'timeline', 'todo']);
+const parseKeptView = oneOf<KeptView>(['list', 'printer', 'timeline']);
 
 /** A link into the AutoQueue: `#auto-queue` (the section) or `#auto-job-N` (a job, as a returned job names it). */
 const isAutoAnchor = (hash: string) => hash === '#auto-queue' || hash.startsWith('#auto-job-');
@@ -81,7 +88,7 @@ interface Block {
  * here, in `PREFS_DEFAULTS` and in `PREFS_SCHEMA` — nothing else reads or writes the storage.
  */
 interface QueuePagePrefs extends Record<string, unknown> {
-  view: View;
+  view: KeptView;
   /** The sections «By printer» shows folded to their header: a printer queue's id, or `auto`. */
   collapsed: string[];
   conveyorOpen: string[];
@@ -112,7 +119,7 @@ const PREFS_DEFAULTS: QueuePagePrefs = {
   listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
 };
 const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
-  view: parseView, collapsed: aStringList, conveyorOpen: aStringList, timelineAuto: aBoolean,
+  view: parseKeptView, collapsed: aStringList, conveyorOpen: aStringList, timelineAuto: aBoolean,
   search: (raw) => (typeof raw === 'string' ? raw : undefined),
   searchMode: oneOf<SearchMode>(['printers', 'jobs']),
   statusFilter: oneOf<StatusFilter>(['all', 'printing', 'paused', 'idle', 'error']),
@@ -171,8 +178,9 @@ export function QueueNewPage() {
   }, [view, searchParams, hash, navigate]);
   const changeView = (next: View) => {
     setView(next);
-    updatePrefs({ view: next });
+    if (next !== 'todo') updatePrefs({ view: next });
   };
+  const { data: todo, isLoading: todoLoading } = useQueueTodo();
 
   // Expected start times move with the clock.
   const [now, setNow] = useState(() => Date.now());
@@ -264,7 +272,7 @@ export function QueueNewPage() {
       .map((row) => ({ id: row.id, label: row.name, depth: row.depth, path: row.path })),
     [locationRows],
   );
-  const filtering = view !== 'timeline';
+  const filtering = view !== 'timeline' && view !== 'todo';
   const filteredQueues = useMemo(() => {
     const all = queues ?? [];
     if (monitorTarget) return all.filter((queue) => queue.printer_id === monitorTarget);
@@ -653,7 +661,7 @@ export function QueueNewPage() {
       followedAnchor.current = null;
       return;
     }
-    if (followedAnchor.current === hash || !autoItems || view === 'timeline') return;
+    if (followedAnchor.current === hash || !autoItems || view === 'timeline' || view === 'todo') return;
     followedAnchor.current = hash;
     if (view === 'printer' && isCollapsed('auto')) toggleCollapsed('auto');
     const job = anchoredAutoJob(hash);
@@ -712,7 +720,7 @@ export function QueueNewPage() {
           </div>
         </div>
 
-        {view !== 'timeline' && queues && queues.length > 0 && (
+        {filtering && queues && queues.length > 0 && (
           <QueueToolbar<ListSort>
             search={prefs.search}
             onSearchChange={(search) => updatePrefs({ search })}
@@ -782,7 +790,15 @@ export function QueueNewPage() {
             : <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
         )}
 
-        {!isLoading && view !== 'timeline' && (
+        {view === 'todo' && (
+          todoLoading
+            ? <LoadingBlock label={t('common.loading')} />
+            : todo && todo.count > 0
+              ? <QueueTodoList todo={todo} onOpenQueue={() => changeView('list')} />
+              : <p className="py-12 text-center text-bambu-gray" data-testid="queue-todo-empty">{t('queueTodo.empty')}</p>
+        )}
+
+        {!isLoading && view !== 'timeline' && view !== 'todo' && (
           <>
 
             {selected.size > 0 && (

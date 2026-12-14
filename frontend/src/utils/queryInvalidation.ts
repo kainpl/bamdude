@@ -138,6 +138,8 @@ export function invalidateQueueViews(qc: QueryClient): void {
   // An order's queue section lists these very rows (spec workshop-order-queue);
   // the order's figures follow the section when its rows change (OrderQueue).
   qc.invalidateQueries({ queryKey: ['project-queue'] });
+  // The «To do» list reads the same rows (G02 N15).
+  qc.invalidateQueries({ queryKey: ['queue-todo'] });
 }
 
 /** A spool was written, used or synced: the shelf moved, and with it every «need vs shelf» figure. */

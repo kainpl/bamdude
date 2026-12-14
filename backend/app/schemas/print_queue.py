@@ -490,3 +490,80 @@ class PrintQueueBulkDeleteResponse(BaseModel):
     deleted_count: int
     skipped_count: int
     message: str
+
+
+class QueueTodoShortTray(BaseModel):
+    """The tray of a spool that holds too little for the job (upstream #3137, G02 N15)."""
+
+    # The slot as the printer card names it ("A2", "HT-A", "Ext-L"), labelled by the server.
+    slot: str
+    # What the spool has left; None when the amount is not known.
+    remaining_grams: float | None = None
+
+
+class QueueTodoFilament(BaseModel):
+    """One filament a waiting job needs loaded (G02 N15). ``color`` is "#RRGGBB" or empty."""
+
+    # What the waiting reason asks for ("PLA", "PLA Basic").
+    type: str
+    color: str = ""
+    # The colour's name -- saved with the job, else the catalogue's; empty when only the hex is known.
+    color_name: str = ""
+    # No spool in the inventory has any of it left (G02 N16): it has to be bought, not loaded.
+    no_stock: bool = False
+    # The filament is loaded, but its spool holds less than the job needs («Loaded filament first», G02 N12).
+    short: bool = False
+    # The tray of that spool. Empty when the entry lists several printers.
+    short_trays: list[QueueTodoShortTray] = []
+    # What the job prints of a short filament, in grams; None when it is not short.
+    required_grams: float | None = None
+
+
+class QueueTodoJob(BaseModel):
+    # The queue the job is in: a printer's own, or the AutoQueue -- two id sequences.
+    queue: Literal["printer", "auto"]
+    id: int
+    name: str
+    # Whether the caller may start it now; only meaningful for a staged job.
+    can_start: bool = False
+
+
+class QueueTodoPrinter(BaseModel):
+    id: int
+    name: str
+
+
+class QueueTodoEntry(BaseModel):
+    kind: Literal[
+        "plate_clear",
+        "plate_changer_empty",
+        "load_filament",
+        "start_staged",
+        "sensor_interlock",
+        "power_on_failed",
+    ]
+    jobs: list[QueueTodoJob]
+    # What a load_filament entry waits for: filaments to load, or spools that are too short.
+    filaments: list[QueueTodoFilament] = []
+    # Printers where loading ``filaments`` lets an AutoQueue job start; empty for other kinds.
+    printers: list[QueueTodoPrinter] = []
+    # sensor_interlock: the sensors holding the printer.
+    detail: str | None = None
+    # plate_changer_empty: the count a refill resets the plate changer to (G02 N14).
+    plate_capacity: int | None = None
+
+
+class QueueTodoGroup(BaseModel):
+    # A printer's group; None for an AutoQueue group («Any <model>»).
+    printer_id: int | None = None
+    printer_name: str
+    target_model: str | None = None
+    target_location: str | None = None
+    entries: list[QueueTodoEntry]
+
+
+class QueueTodoResponse(BaseModel):
+    """What the waiting queues need a person for (upstream #3615, G02 N15): ``count`` entries in ``groups``."""
+
+    count: int
+    groups: list[QueueTodoGroup]

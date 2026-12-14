@@ -208,6 +208,9 @@ class AutoQueueScheduler:
         # (item id, channel, filament) a «Filament Out of Stock» notice went out for (G02 N16): an observed
         # fact like the waiting keys, replaced only by a complete projection, cleared by stop.
         self._active_out_of_stock: set[tuple] = set()
+        # The «To do» list's filament holds of waiting jobs (G02 N15): item id -> (the row's revision as the pass
+        # judged it, the holds). The list takes them only while the row still has that revision.
+        self._todo_holds: dict[int, tuple[tuple, tuple]] = {}
         self._notification_generation = 0
         self._wake_cooldowns: dict[int, float] = {}
         self._confirmed_wakes: dict[int, float] = {}
@@ -224,12 +227,21 @@ class AutoQueueScheduler:
                 logger.exception("AutoQueueScheduler tick failed")
             await asyncio.sleep(self._check_interval)
 
+    def todo_holds(self, item) -> list:
+        """The «To do» list's filament holds of a pending AutoQueue job (G02 N15): what the last pass that judged it
+        recorded, while the row is still the revision it judged -- an edit since lists nothing until the next pass."""
+        recorded = self._todo_holds.get(item.id)
+        if recorded is None or recorded[0] != router_row_revision(item):
+            return []
+        return list(recorded[1])
+
     def stop(self) -> None:
         self._running = False
         self._notification_generation += 1
         self._active_waiting_facts.clear()
         self._waiting_contributors.clear()
         self._active_out_of_stock.clear()
+        self._todo_holds.clear()
         self._confirmed_wakes.clear()
         self._wake_cooldowns.clear()
         logger.info("Auto-queue scheduler stopped")
@@ -279,6 +291,7 @@ class AutoQueueScheduler:
             fetched_reasons = {item.id: item.waiting_reason for item in items}
             await db.commit()
             if not items:
+                self._todo_holds.clear()
                 if notification_generation == self._notification_generation:
                     self._active_waiting_facts.clear()
                     self._waiting_contributors.clear()
@@ -295,6 +308,7 @@ class AutoQueueScheduler:
             blocked: list[str] = []
             observations = {}
             stock_observations: dict[int, tuple] = {}
+            todo_observed: dict[int, tuple[tuple, tuple]] = {}
             complete = True
             exclusion_reasons: dict[int, str] = {}
             woken_printer_ids: set[int] = set()
@@ -394,6 +408,7 @@ class AutoQueueScheduler:
                         blocked.append(reason or "no reason reported")
                         observations[view.id] = (router_row_revision(item), facts)
                         stock_observations[view.id] = eligible.out_of_stock
+                        todo_observed[view.id] = (router_row_revision(item), eligible.todo_holds)
                         break
 
                     # A placement that fails rolls its transaction back, which expires every row the pass's session
@@ -531,6 +546,13 @@ class AutoQueueScheduler:
                             moved.moved_parts,
                         )
 
+            # The «To do» list's holds (G02 N15): this pass's word for every job it judged; a pending job it did
+            # not reach keeps the last pass's, and a job no longer pending none.
+            pending_ids = {view.id for view in views}
+            self._todo_holds = {
+                **{item_id: kept for item_id, kept in self._todo_holds.items() if item_id in pending_ids},
+                **todo_observed,
+            }
             await db.commit()
             if complete and notification_generation == self._notification_generation:
                 try:

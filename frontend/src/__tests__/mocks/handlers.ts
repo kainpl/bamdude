@@ -148,6 +148,8 @@ export const handlers = [
         total: 1, compatible: 1, incompatible: 0, unknown: 0, ready: 1, reasons: [] }],
     })) });
   }),
+  // The «To do» list (G02 N15): the nav launcher asks it on every page; nothing to do by default.
+  http.get('/api/v1/queue/todo', () => HttpResponse.json({ count: 0, groups: [] })),
   // ========================================================================
   // Smart Plugs
   // ========================================================================

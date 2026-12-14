@@ -82,6 +82,14 @@ from backend.app.services.printer_occupancy import (
 )
 from backend.app.services.queue_ops import queue_claim_scope
 from backend.app.services.queue_row_basis import row_basis
+from backend.app.services.queue_todo import (
+    LOAD_REASONS,
+    FilamentHold,
+    ShortTray,
+    TodoFilament,
+    filament_from_facts,
+    normalize_hex,
+)
 from backend.app.services.queue_wait_reason import write_wait_reason
 from backend.app.services.smart_plug_manager import is_monitor_only, smart_plug_manager
 from backend.app.services.source_io import SOURCE_FAILURES, SourceUnavailable, require_source_file
@@ -214,6 +222,28 @@ _canonical_filament_type = canonical_filament_type
 #: channel's colour by name) and a direct rack's PrintTools. What the trays hold stays out -- it changes from
 #: pass to pass, and the row's line with it.
 _WAIT_FACTS = ("slot", "wanted", "colour", "colour_hex", "colour_variant", "print_tools")
+
+#: The row codes a filament wait is written with: a routing refusal, and «Loaded filament first»'s two.
+TODO_WAIT_CODES = frozenset({"filament_unavailable"}) | loaded_first.CODES
+
+
+def _short_spool_filaments(shortfalls, loaded: list[dict]) -> tuple[TodoFilament, ...]:
+    """The short spools of a «Loaded filament first» wait as the «To do» list names them (G02 N15): the tray's
+    filament and colour, its slot as the printer card labels it, what is left and what the job needs."""
+    by_tray = {int(slot["global_tray_id"]): slot for slot in loaded if isinstance(slot.get("global_tray_id"), int)}
+    filaments = []
+    for shortfall in shortfalls:
+        slot = by_tray.get(shortfall.global_tray_id, {})
+        filaments.append(
+            TodoFilament(
+                type=(slot.get("type") or "").strip(),
+                color=normalize_hex(slot.get("color")),
+                short=True,
+                short_trays=(ShortTray(shortfall.slot_label, shortfall.available_grams),),
+                required_grams=shortfall.needed_grams,
+            )
+        )
+    return tuple(filaments)
 
 
 def _installed_nozzle_diameters(status) -> list[float]:
@@ -541,6 +571,13 @@ class PrintScheduler:
         self._colour_names = ColourNames()
         self._stock: StockLookup | None = None
         self._out_of_stock_noticed: dict[int, frozenset] = {}
+        # The «To do» list's filament holds (upstream #3615, G02 N15): what a row waiting for filament waits
+        # for, as structured facts beside the words the pass writes. A draft is made where the words are built
+        # and kept by ``_wait`` with the code and text it wrote -- the list takes it only while the row still
+        # carries that very code and text, so a wait the row no longer shows lists nothing. In memory, as
+        # upstream: after a restart the first pass records them again.
+        self._todo_draft: dict[int, tuple[TodoFilament, ...]] = {}
+        self._todo_holds: dict[int, tuple[str, str, tuple[TodoFilament, ...]]] = {}
 
     def _cooling_item_ids(self) -> set[int]:
         """The jobs still waiting out a busy-spool cooldown -- expired entries are dropped here, never kept."""
@@ -622,6 +659,7 @@ class PrintScheduler:
                 self._filament_passed_over.clear()
                 self._filament_wait_notified.clear()
                 self._out_of_stock_noticed.clear()
+                self._todo_holds.clear()
                 # A stale stagger slot must not survive just because its print
                 # was the final queue item.  The normal path below performs
                 # this maintenance before inspecting pending work, but this
@@ -662,6 +700,8 @@ class PrintScheduler:
             self._out_of_stock_noticed = {
                 item_id: keys for item_id, keys in self._out_of_stock_noticed.items() if item_id in pending_now
             }
+            self._todo_holds = {item_id: hold for item_id, hold in self._todo_holds.items() if item_id in pending_now}
+            self._todo_draft.clear()
             max_wait_hours = (
                 loaded_first.parse_max_wait(await self._get_setting_value(db, loaded_first.MAX_WAIT_KEY))
                 if filament_first
@@ -3325,6 +3365,7 @@ class PrintScheduler:
         facts = {key: params[key] for key in _WAIT_FACTS if params.get(key)}
         if keep_loaded and "loaded" in params:
             facts["loaded"] = params["loaded"]
+        raw_facts = facts
         facts = await self._colour_names.named(db, facts)
         found = None
         if self._stock is not None and facts.get("wanted"):
@@ -3342,6 +3383,11 @@ class PrintScheduler:
                     found,
                     text=wanted_phrase({k: facts[k] for k in ("wanted", "colour") if k in facts}, routing_language()),
                 )
+        filament = filament_from_facts(facts, raw_facts) if code in LOAD_REASONS else None
+        if filament is not None:
+            self._todo_draft[item.id] = (filament,)
+        else:
+            self._todo_draft.pop(item.id, None)
         name = (await db.execute(select(Printer.name).where(Printer.id == printer_id))).scalar_one_or_none()
         if name:
             facts["printer"] = name
@@ -3368,11 +3414,35 @@ class PrintScheduler:
         except Exception:
             logger.exception("Failed to send the filament_out_of_stock notification for queue item %s", item.id)
 
+    def todo_holds(self, item: PrintQueueItem) -> list[FilamentHold]:
+        """The «To do» list's filament hold of a printer-queue row (G02 N15): what the last pass recorded for the
+        wait the row carries now -- nothing when the row's code or text is no longer the one recorded."""
+        recorded = self._todo_holds.get(item.id)
+        if recorded is None or recorded[0] != item.waiting_reason_code or recorded[1] != item.waiting_reason:
+            return []
+        return [FilamentHold(item.queue_id, recorded[2])]
+
+    def power_on_failed_printers(self) -> set[int]:
+        """The printers this tier switched on that did not connect, inside their cool-off (G02 N15): the queue
+        will not switch them on again until it ends. Read only -- ``_power_on_phase`` drops expired records and those
+        of a printer that connected; one that connected since the last pass is not listed meanwhile."""
+        now = time.monotonic()
+        return {
+            pid
+            for pid, wake in self._power_on_wakes.items()
+            if wake.grace_until <= now < wake.cooloff_until and not printer_manager.is_connected(pid)
+        }
+
     async def _wait(self, db: AsyncSession, item: PrintQueueItem, code, message) -> bool:
         """A waiting diagnostic of the pass (G03 B, A8): addressed to the pending row the pass loaded, never a flush
         of its copy. False: the row changed since it was loaded and the pass writes nothing else for it."""
         changed = not (item.waiting_reason == message and getattr(item, "waiting_reason_code", None) == code)
         holds = await write_wait_reason(db, item, code, message, queue_id=item.queue_id)
+        draft = self._todo_draft.pop(item.id, None)
+        if holds and draft and code in TODO_WAIT_CODES and message:
+            self._todo_holds[item.id] = (code, message, draft)
+        else:
+            self._todo_holds.pop(item.id, None)
         if changed:
             # Ends the statement's transaction either way: an UPDATE that matched nothing still took SQLite's
             # writer. A commit, never a rollback — a rollback would expire every copy the pass still reads.
@@ -3525,6 +3595,7 @@ class PrintScheduler:
             return None
         if not shortfalls:
             return None
+        self._todo_draft[item.id] = _short_spool_filaments(shortfalls, loaded)
         lang = current_language()
         slots = loaded_first.describe_shortfalls(shortfalls, loaded, lang)
         printer = await db.get(Printer, printer_id)

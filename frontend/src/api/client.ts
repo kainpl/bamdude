@@ -8615,6 +8615,66 @@ export interface QueueIssuesPage {
   next_cursor: number | null;
 }
 
+/** What the waiting queues need a person for (upstream #3615, G02 N15): `GET /queue/todo`. */
+export type QueueTodoKind =
+  | 'plate_clear'
+  | 'plate_changer_empty'
+  | 'load_filament'
+  | 'start_staged'
+  | 'sensor_interlock'
+  | 'power_on_failed';
+
+export interface QueueTodoFilament {
+  /** What the waiting reason asks for ("PLA", "PLA Basic"). */
+  type: string;
+  /** "#RRGGBB" or empty. */
+  color: string;
+  /** Saved with the job, else the colour catalogue's; empty when only the hex is known. */
+  color_name: string;
+  /** No spool in the inventory has any of it left (G02 N16). */
+  no_stock: boolean;
+  /** Loaded, but the spool holds less than the job needs («Loaded filament first»). */
+  short: boolean;
+  /** The tray of that spool, labelled by the server as the printer card names it. Empty across several printers. */
+  short_trays: { slot: string; remaining_grams: number | null }[];
+  required_grams: number | null;
+}
+
+export interface QueueTodoJob {
+  /** A printer's own queue or the AutoQueue: two id sequences. */
+  queue: 'printer' | 'auto';
+  id: number;
+  name: string;
+  /** Whether the caller may start it now; only meaningful for a staged job. */
+  can_start: boolean;
+}
+
+export interface QueueTodoEntry {
+  kind: QueueTodoKind;
+  jobs: QueueTodoJob[];
+  filaments: QueueTodoFilament[];
+  /** Where loading `filaments` lets an AutoQueue job start. */
+  printers: { id: number; name: string }[];
+  /** sensor_interlock: the sensors holding the printer. */
+  detail: string | null;
+  /** plate_changer_empty: the count a refill resets the changer to. */
+  plate_capacity: number | null;
+}
+
+export interface QueueTodoGroup {
+  /** null: an AutoQueue group, «Any <model>». */
+  printer_id: number | null;
+  printer_name: string;
+  target_model: string | null;
+  target_location: string | null;
+  entries: QueueTodoEntry[];
+}
+
+export interface QueueTodo {
+  count: number;
+  groups: QueueTodoGroup[];
+}
+
 export interface PrintQueueBulkUpdate {
   item_ids: number[];
   queue_id?: number | null;
@@ -15016,6 +15076,8 @@ export const api = {
     request<{ message: string }>(`/queue/${id}/stop`, { method: 'POST' }),
   startQueueItem: (id: number) =>
     request<PrintQueueItem>(`/queue/${id}/start`, { method: 'POST' }),
+  /** What the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15). */
+  getQueueTodo: () => request<QueueTodo>('/queue/todo'),
   /** End a job's preheat or heat soak and send it now (upstream #3839). 409 when it is not heating. */
   startQueueItemNow: (id: number) =>
     request<{ message: string }>(`/queue/${id}/start-now`, { method: 'POST' }),

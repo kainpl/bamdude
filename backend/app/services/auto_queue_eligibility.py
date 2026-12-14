@@ -86,6 +86,7 @@ from backend.app.services.printer_location_service import load_tree, path_of, su
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.printer_occupancy import active_claim_printer_ids, holding_condition, placement_rank
 from backend.app.services.printer_pick_order import PickOrder, read_pick_order
+from backend.app.services.queue_todo import LOAD_REASONS, FilamentHold, filament_from_facts
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -445,6 +446,9 @@ class EligiblePrinter:
     #: The strict channels the job waits for whose filament the inventory has none of (G02 N16) -- asked only
     #: with a ``stock`` lookup (the setting on), one entry per channel and filament.
     out_of_stock: tuple[OutOfStock, ...] = ()
+    #: The filament each printer that refused the job lacks, for the queue's «To do» list (G02 N15): one hold
+    #: per printer whose confirmed refusal names a spool a person can load.
+    todo_holds: tuple[FilamentHold, ...] = ()
     #: The chosen printer's queue header incarnation as this eligibility read it (A25): the placement refuses a
     #: header that is not this one.
     queue_identity: str | None = None
@@ -567,6 +571,14 @@ async def find_eligible_printer(
     names = colour_names if colour_names is not None else ColourNames()
     stock_slots = effective_slots(req, policy) if stock is not None else None
     out_of_stock: dict[tuple, OutOfStock] = {}
+    todo_holds: list[FilamentHold] = []
+
+    def note_todo(printer, code: str, params: dict, raw: dict) -> None:
+        """A printer's refusal as the «To do» list's hold (G02 N15), when it names a spool to load: ``params`` as
+        its sentence names them, ``raw`` before the colour was named."""
+        filament = filament_from_facts(params, raw) if code in LOAD_REASONS else None
+        if filament is not None:
+            todo_holds.append(FilamentHold(printer.id, (filament,)))
 
     async def described(params: dict, slot_id) -> dict:
         """A refusal's facts as its sentence names them: the colour's name, «none left» (G02 N16)."""
@@ -629,13 +641,12 @@ async def find_eligible_printer(
             if missing:
                 loaded = ", ".join(dict.fromkeys(s.material for s in feed.sources))
                 channel = {k: v for k, v in missing[0].items() if k != "not_allowed"}
+                channel_facts = await described({**channel, "loaded": loaded}, missing[0]["slot"])
+                note_todo(printer, "printer_off_missing_filament", channel_facts, channel)
                 refuse(
                     printer,
                     "printer_off_missing_filament",
-                    routing_detail(
-                        "printer_off_missing_filament",
-                        **await described({**channel, "loaded": loaded}, missing[0]["slot"]),
-                    )["message"],
+                    routing_detail("printer_off_missing_filament", **channel_facts)["message"],
                     offline_params(req, policy, snapshot, missing, feed),
                 )
                 continue
@@ -646,12 +657,13 @@ async def find_eligible_printer(
             # With the facts: this line names ONE printer, so its trays can be
             # listed. Without them a farm-wide refusal reads as 24 identical
             # sentences and the operator cannot tell which channel disagreed.
+            refusal_facts = await described(dict(result.params), result.slots[0] if result.slots else None)
+            if result.status != "unknown":
+                note_todo(printer, result.reason, refusal_facts, dict(result.params))
             refuse(
                 printer,
                 result.reason,
-                routing_detail(
-                    result.reason, **await described(dict(result.params), result.slots[0] if result.slots else None)
-                )["message"],
+                routing_detail(result.reason, **refusal_facts)["message"],
                 routing_params(result.reason, req, policy, snapshot, result.slots),
                 uncertain=result.status == "unknown" and result.reason != "printer_offline",
             )
@@ -702,6 +714,7 @@ async def find_eligible_printer(
         requirements=req,
         facts=tuple(facts),
         out_of_stock=tuple(out_of_stock.values()),
+        todo_holds=tuple(todo_holds),
     )
 
 

@@ -57,6 +57,7 @@ from backend.app.schemas.print_queue import (
     QueueLeftoversRetireResult,
     QueueSummaryGroup,
     QueueSummaryResponse,
+    QueueTodoResponse,
 )
 from backend.app.services import farm_forecast, queue_sources, swap_compatibility
 from backend.app.services.filament_intake import (
@@ -624,6 +625,201 @@ async def queue_issues(
         items=[_enrich_response(item) for item in rows[:limit]],
         next_cursor=rows[limit - 1].id if len(rows) > limit else None,
     )
+
+
+def _todo_job_name(item) -> str:
+    """A job's name as its queue row shows it (``rowName`` on the Queue page): the archive's unless it is
+    deleted, the library file's, the job's own snapshot when both are gone, else its number."""
+    archive = item.archive
+    if archive is not None and archive.deleted_at is None and (archive.print_name or archive.filename):
+        return archive.print_name or archive.filename
+    library_file = item.library_file
+    if library_file is not None:
+        metadata = library_file.file_metadata if isinstance(library_file.file_metadata, dict) else {}
+        if name := metadata.get("print_name") or library_file.filename:
+            return name
+    descriptor = loaded_descriptor(item)
+    if descriptor is not None:
+        with suppress(SourceUnavailable):
+            return source_display_filename(descriptor)
+    return f"#{item.id}"
+
+
+async def _caller_permissions(request: Request, user: User | None, wanted: tuple[Permission, ...]) -> frozenset[str]:
+    """Which of ``wanted`` the caller holds: a person's own, or a key's effective permissions (its scope
+    flags narrowed to its owner's), as the key's gate reads them. Nothing when the key cannot be read."""
+    from backend.app.core.auth import (
+        APIKeyValidationFailure,
+        apikey_effective_permissions,
+        resolve_api_key_authority,
+        selected_api_key,
+    )
+
+    names = [permission.value for permission in wanted]
+    if user is not None:
+        return frozenset(name for name in names if user.has_permission(name))
+    credential = selected_api_key(request)
+    if credential is None:
+        return frozenset()
+    try:
+        authority = await resolve_api_key_authority(request, credential)
+    except APIKeyValidationFailure:
+        return frozenset()
+    granted = set(apikey_effective_permissions(authority.key, authority.owner))
+    return frozenset(name for name in names if name in granted)
+
+
+@router.get("/todo", response_model=QueueTodoResponse)
+async def queue_todo(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(Permission.QUEUE_READ_ALL, Permission.QUEUE_READ_OWN)
+    ),
+):
+    """What the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15).
+
+    The printers' live state -- a plate to clear, an empty plate changer, a sensor interlock, a printer the
+    queue switched on that did not connect -- each with the waiting jobs that could go there; and the jobs'
+    own -- the filament the last scheduler pass found missing or short (structured, never read back from the
+    waiting text), and the jobs staged for a manual start. A printer queue's rows are its printer's; an
+    AutoQueue job is «Any <model>» until it is placed. Read by the caller's printer scope (N62) and, for an
+    own-only reader, their own printer-queue rows; AutoQueue jobs need the AutoQueue's read right.
+    """
+    from backend.app.core.permissions import Permission as P
+    from backend.app.models.auto_queue import AutoQueueItem
+    from backend.app.models.library import LibraryFile
+    from backend.app.services import plate_changer
+    from backend.app.services.auto_queue_eligibility import printers_for_item
+    from backend.app.services.auto_queue_scheduler import auto_queue_scheduler
+    from backend.app.services.ha_sensor_manager import ha_sensor_manager
+    from backend.app.services.print_scheduler import scheduler as print_scheduler
+    from backend.app.services.queue_todo import AUTO_QUEUE, PRINTER_QUEUE, TodoJob, build_todo
+    from backend.app.utils.printer_models import normalize_model_name
+
+    user, can_read_all = auth_result
+    granted = await _caller_permissions(
+        request, user, (P.QUEUE_READ, P.QUEUE_UPDATE_ALL, P.QUEUE_UPDATE_OWN, P.QUEUE_REORDER)
+    )
+    scope = request_printer_scope(request)
+
+    printer_query = select(Printer.id, Printer.name, Printer.require_plate_clear, Printer.plate_capacity).where(
+        Printer.archived.is_(False)
+    )
+    if scope is not None:
+        printer_query = printer_query.where(Printer.id.in_(scope))
+    printer_rows = (await db.execute(printer_query)).all()
+    printer_names = {row.id: row.name or f"#{row.id}" for row in printer_rows}
+
+    name_options = (
+        selectinload(PrintQueueItem.archive).load_only(
+            PrintArchive.id, PrintArchive.deleted_at, PrintArchive.print_name, PrintArchive.filename
+        ),
+        selectinload(PrintQueueItem.library_file).load_only(
+            LibraryFile.id, LibraryFile.filename, LibraryFile.file_metadata
+        ),
+        selectinload(PrintQueueItem.queue_source),
+    )
+    row_query = (
+        select(PrintQueueItem)
+        .options(*name_options)
+        .where(PrintQueueItem.status == "pending")
+        .order_by(PrintQueueItem.queue_id, PrintQueueItem.position, PrintQueueItem.id)
+    )
+    if user is not None and not can_read_all:
+        row_query = row_query.where(PrintQueueItem.created_by_id == user.id)
+    if scope is not None:
+        row_query = row_query.where(PrintQueueItem.queue_id.in_(scope))
+    rows = list((await db.execute(row_query)).scalars().all())
+
+    update_all = P.QUEUE_UPDATE_ALL.value in granted
+    update_own = P.QUEUE_UPDATE_OWN.value in granted and user is not None
+    jobs: list[TodoJob] = []
+    holds: dict[tuple[str, int], list] = {}
+    for row in rows:
+        # A printer's queue is the printer_queues row with the printer's own id.
+        if row.queue_id not in printer_names:
+            continue
+        job = TodoJob(
+            queue=PRINTER_QUEUE,
+            id=row.id,
+            name=_todo_job_name(row),
+            printer_ids=frozenset({row.queue_id}),
+            pinned_id=row.queue_id,
+            model_key=None,
+            model_label=None,
+            location_id=None,
+            location_label=None,
+            manual_start=bool(row.manual_start),
+            # As POST /queue/{id}/start reads it: anyone's with update_all, one's own (or an ownerless row) with
+            # update_own.
+            can_start=update_all or (update_own and row.created_by_id in (None, user.id)),
+        )
+        jobs.append(job)
+        holds[job.key] = print_scheduler.todo_holds(row)
+
+    if P.QUEUE_READ.value in granted:
+        auto_rows = list(
+            (
+                await db.execute(
+                    select(AutoQueueItem)
+                    .options(
+                        selectinload(AutoQueueItem.archive),
+                        selectinload(AutoQueueItem.library_file),
+                        selectinload(AutoQueueItem.queue_source),
+                    )
+                    .where(AutoQueueItem.status == "pending")
+                    .order_by(AutoQueueItem.position, AutoQueueItem.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # The printers a job could be placed on, read once per kind of job: the AutoQueue's one source for
+        # «which printers can this job run on» -- an empty plate changer included, a refill gives it work.
+        candidates: dict[tuple, frozenset[int]] = {}
+        may_assign = P.QUEUE_REORDER.value in granted
+        for item in auto_rows:
+            label = normalize_model_name(item.target_model) or item.target_model or ""
+            basis = (label, item.target_location_id, item.created_by_id, item.project_id, item.project_line_id)
+            if basis not in candidates:
+                ids: set[int] = set()
+                if label:
+                    emptied: list = []
+                    found, _, _ = await printers_for_item(db, item, plates_empty=emptied)
+                    ids = {printer.id for printer in [*found, *emptied]}
+                candidates[basis] = frozenset(ids & printer_names.keys())
+            location = item.target_location
+            job = TodoJob(
+                queue=AUTO_QUEUE,
+                id=item.id,
+                name=_todo_job_name(item),
+                printer_ids=candidates[basis],
+                pinned_id=None,
+                model_key=label.casefold() or None,
+                model_label=label or None,
+                location_id=item.target_location_id,
+                location_label=location.name if location is not None else None,
+                manual_start=bool(item.manual_start),
+                # As POST /auto-queue/{id}/assign-now reads it.
+                can_start=may_assign,
+            )
+            jobs.append(job)
+            holds[job.key] = auto_queue_scheduler.todo_holds(item)
+
+    # A printer that holds a finished print waits for a person only where its plate must be confirmed.
+    plate_ids = [
+        row.id for row in printer_rows if row.require_plate_clear and printer_manager.is_awaiting_plate_clear(row.id)
+    ]
+    capacity = {row.id: row.plate_capacity for row in printer_rows}
+    plates_empty = {pid: capacity.get(pid) for pid in await plate_changer.empty_printer_ids(db, list(printer_names))}
+    # A sensor that could not be read holds nothing: ``blocked_printers`` leaves it out, as for the scheduler.
+    interlock = {
+        pid: reason for pid, reason in (await ha_sensor_manager.blocked_printers(db)).items() if pid in printer_names
+    }
+    power_failed = sorted(print_scheduler.power_on_failed_printers() & printer_names.keys())
+
+    return build_todo(jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty)
 
 
 @router.get("/leftovers", response_model=QueueLeftoversResponse)
