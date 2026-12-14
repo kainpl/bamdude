@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import Float, Integer, Numeric, func, inspect as sa_inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core import pg_sequences
@@ -27,6 +27,7 @@ from backend.app.models.color_catalog import ColorCatalogEntry
 from backend.app.models.spool import Spool
 from backend.app.schemas.spool import SpoolCreate, naive_utc
 from backend.app.utils.spreadsheet import needs_csv_text_prefix
+from backend.app.utils.tag_normalization import is_bambu_tray_uuid, normalize_tag_uid, normalize_tray_uuid
 
 # Fixed CSV header, in output order. Round-trips cleanly: export writes these
 # columns, import expects them. `material` is the only required field; the rest
@@ -76,7 +77,44 @@ CSV_COLUMNS = [
     "material_number",
     "purchase_location",
     "label_identity",
+    # Tag and preset fields (N28, upstream #3324): the RFID tag a spool is linked to, the
+    # empty-spool weight and the slicer preset. Imported, so a spool that comes back in from a
+    # file (a BambuMan export, or a copy of this inventory) stays linked to its tag instead of
+    # turning up as a second, unlinked copy.
+    "tag_uid",
+    "tray_uuid",
+    "slicer_filament",
+    "slicer_filament_name",
+    "core_weight",
+    "data_origin",
+    "tag_type",
+    # Whether the used weight is locked against the AMS remain% sync. A file without this
+    # column (or with the cell empty) locks an imported used weight, as the other create paths
+    # do; a stated value is kept.
+    "weight_locked",
 ]
+
+# Columns of the spool table the export leaves out: `archived_at` is always empty, the
+# export covers active spools only.
+_EXPORT_SKIP = {"archived_at"}
+
+
+def export_columns() -> list[str]:
+    """Every column the export writes: the importable ones, then the rest (N28, upstream #3324).
+
+    CSV_COLUMNS lead in their fixed order, so a file stays readable by anything that
+    expects that layout. After them come all the other columns of the spool table in model
+    order, read from the model itself: a column added to Spool later is exported without
+    touching this module. The extra columns are export-only -- the importer recognises them
+    and leaves them out.
+    """
+    extra = [
+        attr.key
+        for attr in sa_inspect(Spool).column_attrs
+        if attr.key not in CSV_COLUMNS and attr.key not in _EXPORT_SKIP
+    ]
+    return CSV_COLUMNS + extra
+
 
 # Upload ceiling for the import endpoint. A spool inventory CSV is a few KB
 # even with thousands of rows; 5 MB is a generous cap that still refuses an
@@ -93,8 +131,13 @@ _MAX_NUMBER_JUMP = 1_000_000
 # Columns whose CSV cell must be coerced to a number before SpoolCreate sees it.
 # DictReader hands us strings; SpoolCreate wants int/float. Empty cell → omit
 # the field (falls back to the schema default / None).
-_INT_COLUMNS = {"label_weight", "nozzle_temp_min", "nozzle_temp_max", "low_stock_threshold_pct"}
+_TAG_TEXT_COLUMNS = ("tag_uid", "tray_uuid", "slicer_filament", "slicer_filament_name", "data_origin", "tag_type")
+_TAG_ID_COLUMNS = ("tag_uid", "tray_uuid")
+_INT_COLUMNS = {"label_weight", "core_weight", "nozzle_temp_min", "nozzle_temp_max", "low_stock_threshold_pct"}
 _FLOAT_COLUMNS = {"cost_per_kg", "weight_used"}
+
+# Cell values a boolean column accepts, case-insensitive. The export writes str(bool).
+_BOOL_VALUES = {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}
 
 # label_weight default, pulled from the schema so the weight_used bounds check
 # stays in sync if the schema default ever changes.
@@ -179,6 +222,19 @@ _EXPORT_NUMERIC_COLUMNS = {
     "nozzle_temp_max",
     "low_stock_threshold_pct",
 }
+
+
+def _export_numeric_columns() -> set[str]:
+    """The export's number columns: rewritten dot -> comma on request, never text-prefixed.
+
+    The fixed ones above, and every number column of the spool table, so an export-only
+    column added later is written as a number too.
+    """
+    numeric = set(_EXPORT_NUMERIC_COLUMNS)
+    for attr in sa_inspect(Spool).column_attrs:
+        if any(isinstance(column.type, (Integer, Float, Numeric)) for column in attr.columns):
+            numeric.add(attr.key)
+    return numeric
 
 
 def _sniff_delimiter(text: str) -> str:
@@ -296,6 +352,45 @@ async def _load_existing_spool_keys(db: AsyncSession) -> set[tuple[str, str, str
     return {_spool_key(m, b, c) for m, b, c in result.all()}
 
 
+def _tag_identity(field: str, value: str | None) -> str | None:
+    """A tag id as the AMS lookup and link-tag store it, or None when it names nothing.
+
+    Hex digits only, upper case (``normalize_tag_uid`` / ``normalize_tray_uuid``): a lower-case
+    id or one written with colons (04:a3:...) would never match the printer's exact compare. A
+    value that normalises to empty, or to all zeros (a tag without an id), identifies nothing.
+    """
+    normalize = normalize_tag_uid if field == "tag_uid" else normalize_tray_uuid
+    key = normalize(value)
+    return key if key.strip("0") else None
+
+
+async def _load_linked_tags(db: AsyncSession) -> dict[tuple[str, str], int]:
+    """``(field, tag id)`` -> the active spool it is linked to, lowest number first.
+
+    Normalised like the import's values, so a tag stored as an older import wrote it still
+    matches.
+    """
+    result = await db.execute(
+        select(Spool.id, Spool.tag_uid, Spool.tray_uuid).where(Spool.archived_at.is_(None)).order_by(Spool.id)
+    )
+    linked: dict[tuple[str, str], int] = {}
+    for spool_id, tag_uid, tray_uuid in result.all():
+        for field, value in zip(_TAG_ID_COLUMNS, (tag_uid, tray_uuid), strict=True):
+            key = _tag_identity(field, value)
+            if key:
+                linked.setdefault((field, key), spool_id)
+    return linked
+
+
+def _row_tag_conflict(data: dict, linked: dict[tuple[str, str], int]) -> str | None:
+    """The row's error when a tag it carries is already linked to an active spool."""
+    for field in _TAG_ID_COLUMNS:
+        key = data.get(field)
+        if key and (field, key) in linked:
+            return f"{field} {key} is already linked to spool #{linked[(field, key)]}"
+    return None
+
+
 def _resolve_color(
     catalog: list[ColorCatalogEntry], brand: str | None, color_name: str | None, material: str | None
 ) -> tuple[str, str | None, str | None, bool] | None:
@@ -396,9 +491,15 @@ async def parse_and_validate(
     norm_header = [_normalize_header(h) for h in header]
     known = set(CSV_COLUMNS)
     escape_index = norm_header.index(_TEXT_ESCAPES_COLUMN) if _TEXT_ESCAPES_COLUMN in norm_header else None
-    unknown = [h for h in norm_header if h and h not in known and h != _TEXT_ESCAPES_COLUMN]
+    # Columns only the export writes (every other spool field) are recognised, so a file
+    # exported from here is not reported as having unknown columns.
+    export_only = set(export_columns()) - known
+    unknown = [h for h in norm_header if h and h not in known and h not in export_only and h != _TEXT_ESCAPES_COLUMN]
     if unknown:
         warnings.append(f"Ignoring unknown columns: {', '.join(unknown)}")
+    left_out = [h for h in dict.fromkeys(norm_header) if h in export_only]
+    if left_out:
+        warnings.append(f"Export-only columns not imported: {', '.join(left_out)}")
     # Map canonical field name → column index in this file (first occurrence).
     col_index: dict[str, int] = {}
     for idx, h in enumerate(norm_header):
@@ -413,6 +514,10 @@ async def parse_and_validate(
     # issuing a SELECT per row.
     catalog = await _load_color_catalog(db)
     existing_keys = await _load_existing_spool_keys(db)
+    linked_tags = await _load_linked_tags(db)
+    # Tags of the file's earlier valid rows, to the row that carries them.
+    file_tags: dict[tuple[str, str], int] = {}
+    foreign_tray_uuids: list[int] = []
 
     def cell(row: list[str], field: str) -> str:
         idx = col_index.get(field)
@@ -492,10 +597,45 @@ async def parse_and_validate(
             "category",
             "material_number",
             "purchase_location",
+            *_TAG_TEXT_COLUMNS,
         ):
             value = cell(raw_row, field)
             if value:
                 data[field] = value
+
+        for field in _TAG_ID_COLUMNS:
+            if field in data:
+                key = _tag_identity(field, data[field])
+                if key:
+                    data[field] = key
+                else:
+                    del data[field]
+        # A tray UUID no Bambu tag can carry is left out, as the tag doors leave it out (upstream
+        # 12e543b1b): stored, every spool of one filament type could share one id.
+        if "tray_uuid" in data and not is_bambu_tray_uuid(data["tray_uuid"]):
+            del data["tray_uuid"]
+            foreign_tray_uuids.append(row_number)
+
+        # One tag on two active spools makes the AMS pick either of them, so a tag already
+        # linked, or repeated from an earlier row, fails the row, as link-tag answers 409.
+        if row_error is None:
+            row_error = _row_tag_conflict(data, linked_tags)
+        if row_error is None:
+            for field in _TAG_ID_COLUMNS:
+                key = data.get(field)
+                if key and (field, key) in file_tags:
+                    row_error = f"{field} {key} is already on row {file_tags[(field, key)]}"
+                    break
+
+        # The tag and preset columns have no length limit in SpoolCreate; PostgreSQL refuses a
+        # value longer than its column and would fail the whole import, so a cell that does not
+        # fit is this row's error instead.
+        if row_error is None:
+            for field in _TAG_TEXT_COLUMNS:
+                limit = getattr(Spool.__table__.c[field].type, "length", None)
+                if limit and len(data.get(field, "")) > limit:
+                    row_error = f"{field} is longer than {limit} characters"
+                    break
 
         # Numeric columns: parse only if present, else leave to schema defaults.
         for field in _INT_COLUMNS:
@@ -515,6 +655,15 @@ async def parse_and_validate(
                     except ValueError:
                         row_error = f"{field} must be a number (got '{value}')"
                         break
+
+        if row_error is None:
+            locked_cell = cell(raw_row, "weight_locked")
+            if locked_cell:
+                locked = _BOOL_VALUES.get(locked_cell.strip().lower())
+                if locked is None:
+                    row_error = f"weight_locked must be true or false (got '{locked_cell}')"
+                else:
+                    data["weight_locked"] = locked
 
         # Bounds check: weight_used must be within [0, label_weight]. The schema
         # accepts any float, so a negative or over-full value would otherwise be
@@ -603,9 +752,9 @@ async def parse_and_validate(
             continue
 
         spool_data = spool.model_dump()
-        # The file is the operator's statement: a used weight it states is kept
-        # against the AMS remain% sync. The CSV has no lock column of its own.
-        if (spool_data.get("weight_used") or 0) > 0:
+        # The file is the operator's statement: a used weight it states is kept against the
+        # AMS remain% sync, unless the file says the spool is unlocked (`weight_locked`).
+        if "weight_locked" not in data and (spool_data.get("weight_used") or 0) > 0:
             spool_data["weight_locked"] = True
         if last_used is not None:
             # last_used isn't a SpoolCreate field; graft it onto the persisted
@@ -631,7 +780,14 @@ async def parse_and_validate(
             )
         )
         valid += 1
+        for field in _TAG_ID_COLUMNS:
+            if data.get(field):
+                file_tags[(field, data[field])] = row_number
 
+    if foreign_tray_uuids:
+        warnings.append(
+            "tray_uuid left out on row(s) " + ", ".join(str(n) for n in foreign_tray_uuids) + ": not a Bambu tray UUID"
+        )
     await decide_numbers(db, rows, warnings)
 
     return ImportPreview(
@@ -755,9 +911,28 @@ async def persist_import(db: AsyncSession, rows: list[ImportRowResult]) -> int:
     sequence is raised past them (SQLite's AUTOINCREMENT counter follows an explicit id
     by itself), so the next spool created is numbered after the import's highest.
     """
+    # A tag linked between the preview and this lock fails its row now, as it would have in
+    # the preview: two active spools never share a tag.
+    linked_tags = await _load_linked_tags(db)
+    for row in rows:
+        if row.status == "valid" and row.spool is not None:
+            conflict = _row_tag_conflict(row.spool, linked_tags)
+            if conflict is not None:
+                row.status, row.reason, row.spool = "error", conflict, None
     await decide_numbers(db, rows, [])
     valid = [row for row in rows if row.status == "valid" and row.spool is not None]
     kept = [row for row in valid if row.keeps_id is not None]
+    # A tag that comes in with a spool leaves any archived spool still carrying it, as
+    # link-tag recycles it.
+    for field in _TAG_ID_COLUMNS:
+        incoming = {row.spool[field] for row in valid if row.spool.get(field)}
+        if incoming:
+            column = getattr(Spool, field)
+            archived = await db.execute(
+                select(Spool).where(func.upper(column).in_(incoming), Spool.archived_at.is_not(None))
+            )
+            for old_spool in archived.scalars().all():
+                setattr(old_spool, field, None)
 
     def spool_of(row: ImportRowResult) -> Spool:
         spool = Spool(**row.spool)
@@ -782,7 +957,7 @@ async def persist_import(db: AsyncSession, rows: list[ImportRowResult]) -> int:
 
 
 def serialize(spools: list[Spool], *, delimiter: str = "comma", decimal: str = "dot", bom: bool = False) -> bytes:
-    """Render spools to CSV bytes using the fixed schema (export side).
+    """Render spools to CSV bytes: the importable columns, then every other spool field.
 
     rgba is written without a leading `#`, matching the import-side
     normalisation, so export → import round-trips without transformation.
@@ -796,13 +971,15 @@ def serialize(spools: list[Spool], *, delimiter: str = "comma", decimal: str = "
     """
     output = io.StringIO()
     writer = csv.writer(output, delimiter=_DELIMITER_BY_NAME.get(delimiter, ","))
-    writer.writerow([*CSV_COLUMNS, _TEXT_ESCAPES_COLUMN])
+    columns = export_columns()
+    numeric = _export_numeric_columns()
+    writer.writerow([*columns, _TEXT_ESCAPES_COLUMN])
     for spool in spools:
         cells = []
         escaped_fields = []
-        for col in CSV_COLUMNS:
+        for col in columns:
             value = _cell_value(spool, col)
-            if col in _EXPORT_NUMERIC_COLUMNS:
+            if col in numeric:
                 if decimal == "comma":
                     value = value.replace(".", ",")
             elif needs_csv_text_prefix(value):

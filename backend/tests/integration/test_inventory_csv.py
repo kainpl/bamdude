@@ -419,9 +419,10 @@ class TestInventoryCsvReviewFollowups:
             "/api/v1/inventory/spools/import?dry_run=true", files=_csv_upload(export.text)
         )
         assert preview.status_code == 200, preview.text
-        # Re-imported on its own install the spool's number is in use (C32): that one says so;
-        # nothing about the cells.
-        assert [w for w in preview.json()["warnings"] if "get a new id" not in w] == []
+        # Re-imported on its own install the spool's number is in use (C32): that one says so,
+        # and the export-only columns are named as left out (N28); nothing about the cells.
+        warnings = preview.json()["warnings"]
+        assert [w for w in warnings if "get a new id" not in w and "Export-only columns" not in w] == []
         assert preview.json()["rows"][0]["spool"]["note"] == note
 
         # Wipe, re-import the exact export, and confirm the note is restored

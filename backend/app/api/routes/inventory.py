@@ -2073,11 +2073,14 @@ async def import_spools_csv(
         await db.commit()
         await ws_manager.broadcast({"type": "inventory_changed"})
 
+    # The rows are judged again under the lock (a tag linked meanwhile fails its row), so the
+    # errors are counted from them, not from the preview's count.
+    error_rows = [r for r in preview.rows if r.status == "error"]
     return ImportResult(
         created=created,
         skipped=preview.skipped_count,
-        errors=preview.error_count,
-        error_rows=[r for r in preview.rows if r.status == "error"],
+        errors=len(error_rows),
+        error_rows=error_rows,
     )
 
 
