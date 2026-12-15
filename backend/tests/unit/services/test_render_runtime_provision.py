@@ -3,13 +3,14 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from backend.app.services import render_runtime
+from backend.app.services import render_runtime, render_runtime_child
 from backend.app.services.render_runtime import ProvisionError, provision
 
 VERSION = "v24.17.0"
@@ -674,3 +675,77 @@ def test_an_old_shape_manifest_is_a_message_not_a_traceback():
     manifest = {"version": "v24.17.0", "platforms": {"win-x64": {"url": "u", "sha256": "0" * 64, "bytes": 1}}}
     with pytest.raises(ProvisionError, match="line"):
         render_runtime.pinned_version(manifest, "win-x64")
+
+
+def _linux_pin(tmp_path: Path, version: str) -> tuple[dict, bytes]:
+    top = f"node-{version}-linux-x64"
+    data = _tar_xz(tmp_path, top, {"bin/node": version.encode(), "LICENSE": b"MIT"}).read_bytes()
+    entry = {"line": "t", "url": "u.tar.xz", "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    return {"lines": {"t": {"version": version}}, "platforms": {"linux-x64": entry}}, data
+
+
+def _provision_linux(tmp_path: Path, version: str) -> Path:
+    manifest, data = _linux_pin(tmp_path, version)
+    return provision(
+        tmp_path / "runtime",
+        manifest=manifest,
+        platform="linux-x64",
+        fetch=lambda u, d, limit=None: d.write_bytes(data),
+    )
+
+
+def _node_says(monkeypatch, stderr: str, code: int = 127) -> list[list[str]]:
+    asked = []
+
+    def run(argv, **kwargs):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, code, stdout=b"", stderr=stderr.encode())
+
+    monkeypatch.setattr(render_runtime.subprocess, "run", run)
+    return asked
+
+
+NO_LIBATOMIC = (
+    "/x/node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: "
+    "No such file or directory"
+)
+
+
+def test_a_node_that_misses_a_system_library_never_replaces_the_one_that_works(tmp_path, monkeypatch):
+    # Node 26 needs libatomic, Node 24 did not; the in-app update has no root to install it (Fedora, openSUSE)
+    _node_says(monkeypatch, "", 0)
+    target = _provision_linux(tmp_path, "v24.24.0")
+    _node_says(monkeypatch, NO_LIBATOMIC)
+    with pytest.raises(ProvisionError) as refused:
+        _provision_linux(tmp_path, "v26.15.0")
+    message = str(refused.value)
+    assert "libatomic.so.1 (libatomic on Fedora and RHEL, libatomic1 on" in message and "is kept" in message
+    assert len(f"render-runtime: {message}") <= render_runtime_child.REASON_CHARS  # whole in the parent's log
+    assert (target / "VERSION").read_text(encoding="utf-8").strip() == "v24.24.0"
+    assert (target / "bin" / "node").read_bytes() == b"v24.24.0"
+    assert sorted(p.name for p in target.parent.iterdir()) == [".linux-x64.lock", "linux-x64"]
+    # the library is there now: the next provision puts the pin in place
+    _node_says(monkeypatch, "", 0)
+    _provision_linux(tmp_path, "v26.15.0")
+    assert (target / "VERSION").read_text(encoding="utf-8").strip() == "v26.15.0"
+
+
+def test_a_first_install_that_misses_a_system_library_leaves_nothing(tmp_path, monkeypatch):
+    _node_says(monkeypatch, NO_LIBATOMIC.replace("libatomic.so.1", "libother.so.2"))
+    with pytest.raises(ProvisionError, match="system library libother.so.2; install it") as refused:
+        _provision_linux(tmp_path, "v26.15.0")
+    assert "is kept" not in str(refused.value)
+    assert render_runtime.locate_in(tmp_path / "runtime", "linux-x64") is None
+
+
+def test_a_node_that_does_not_start_for_another_reason_is_the_runtimes_to_report(tmp_path, monkeypatch):
+    # runtime_failed (an antivirus, a noexec mount ...) is told by the render runtime, as before
+    _node_says(monkeypatch, "Illegal instruction", 132)
+    assert (_provision_linux(tmp_path, "v26.15.0") / "VERSION").is_file()
+
+
+def test_only_a_linux_node_is_asked_for_its_libraries(tmp_path, monkeypatch):
+    asked = _node_says(monkeypatch, NO_LIBATOMIC)
+    archive, sha, size = _archive(tmp_path)
+    provision(tmp_path / "runtime", manifest=_manifest(sha, size), platform="win-x64", fetch=_fetch_from(archive))
+    assert asked == []

@@ -442,8 +442,29 @@ setup_virtualenv() {
     log_success "Virtual environment configured"
 }
 
+# Node.js 26 on Linux needs libatomic beside glibc and libstdc++. Debian and
+# Ubuntu get it with ffmpeg, Arch has it in its base system; Fedora, RHEL and
+# openSUSE install it only by name. update.sh comes here too, so an install made
+# before Node.js 26 gets it. A failure is only a warning: the provisioning below
+# names the library it misses.
+install_render_runtime_libraries() {
+    [[ "$OS_TYPE" != "macos" ]] || return 0
+    # not `grep -q`: it would end ldconfig with SIGPIPE, which update.sh's pipefail reads as "not there"
+    if { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep 'libatomic\.so\.1' >/dev/null; then
+        return 0
+    fi
+    log_info "Installing libatomic, which the pinned Node.js needs..."
+    case "$PKG_MANAGER" in
+        apt) sudo apt-get update -qq && sudo apt-get install -y libatomic1 ;;
+        dnf|yum) sudo "$PKG_MANAGER" install -y libatomic ;;
+        zypper) sudo zypper --non-interactive install libatomic1 ;;
+        *) false ;;
+    esac || log_warn "libatomic could not be installed"
+}
+
 provision_render_runtime() {
     log_info "Installing the part-render runtime (pinned Node.js)..."
+    install_render_runtime_libraries
     cd "$INSTALL_PATH"
     local python="$INSTALL_PATH/venv/bin/python"
     local as_service=()
@@ -463,11 +484,11 @@ provision_render_runtime() {
         return 0
     fi
     if [[ $code -ne 0 ]]; then
-        # A blocked download host or a hash mismatch: nothing unverified was
-        # unpacked, and a missing feature must not fail the whole install --
-        # part thumbnails report it on the System page; re-running the
-        # installer or update.sh tries again.
-        log_warn "Render runtime download or verification failed; part thumbnails will report it on the System page"
+        # A blocked download host, a hash mismatch or a missing system library:
+        # a runtime that is already there stays, and a missing feature must not
+        # fail the whole install -- part thumbnails report it on the System
+        # page; re-running the installer or update.sh tries again.
+        log_warn "The render runtime was not installed (the reason is above). A previous one stays in use; without one, part thumbnails report it on the System page"
         return 0
     fi
     log_success "Render runtime installed"

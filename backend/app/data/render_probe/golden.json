@@ -2,7 +2,7 @@
   "renderer": 3,
   "node": [
     "v22.24.0",
-    "v24.24.0"
+    "v26.15.0"
   ],
   "png_sha256": {
     "two-objects": {

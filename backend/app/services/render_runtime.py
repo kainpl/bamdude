@@ -15,6 +15,7 @@ import platform as _platform
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import sysconfig
 import tarfile
@@ -28,7 +29,7 @@ from pathlib import Path
 
 MANIFEST = Path(__file__).resolve().parents[1] / "data" / "render_runtime.json"
 PRODUCT_DIR = "node"
-# Node 24 official builds for five platforms; Node 22 -- the last line with an official linux-armv7l -- for 32-bit
+# Node 26 official builds for five platforms; Node 22 -- the last line with an official linux-armv7l -- for 32-bit
 # ARM (part-render-node-lines-spec D1, D2). The lines live in scripts/pin_render_runtime.py LINES.
 PLATFORMS = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x64", "linux-armv7l")
 _ARMHF = "arm-linux-gnueabihf"
@@ -242,6 +243,30 @@ def _executable(target: Path, key: str) -> Path:
     return target / "node.exe" if key == "win-x64" else target / "bin" / "node"
 
 
+# What the loader says of a library the machine does not have, and what distributions call the package. Node 26 needs
+# libatomic beside glibc and libstdc++; Node 24 did not, and Fedora and openSUSE do not install it on their own.
+_MISSING_LIBRARY = re.compile(r"error while loading shared libraries: ([^\s:]+): cannot open shared object file")
+_LIBRARY_PACKAGE = {"libatomic.so.1": "libatomic on Fedora and RHEL, libatomic1 on Debian, Ubuntu and openSUSE"}
+_START_SECONDS = 30.0
+
+
+def _missing_library(executable: Path) -> str | None:
+    """The system library this Node needs and the machine does not have. None when it starts, and when it does not
+    for any other reason: that one is the runtime's own to report (runtime_failed)."""
+    try:
+        done = subprocess.run(
+            [str(executable), "--version"],
+            env={},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_START_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = _MISSING_LIBRARY.search(done.stderr.decode("utf-8", "replace")) if done.returncode else None
+    return match.group(1) if match else None
+
+
 _LOCK_POLL = 0.25  # seconds between two tries at a platform's lock held by another provision
 
 if sys.platform == "win32":
@@ -412,6 +437,16 @@ def _install(runtime_root: Path, key: str, entry: dict, version: str, fetch) -> 
         try:
             _extract(archive, staged)
             (staged / "VERSION").write_text(version + "\n", encoding="utf-8")
+            # asked before the swap: the in-app update has no root to install a library with, and must not trade a
+            # Node that works for one this machine cannot start
+            library = _missing_library(_executable(staged, key)) if key.startswith("linux-") else None
+            if library is not None:
+                package = f" ({_LIBRARY_PACKAGE[library]})" if library in _LIBRARY_PACKAGE else ""
+                kept = ". The previous Node.js is kept" if target.exists() else ""
+                raise ProvisionError(
+                    f"{key}: Node.js {version} needs the system library {library}{package}; install it and provision "
+                    f"again{kept}"
+                )
         except BaseException:
             shutil.rmtree(staged, ignore_errors=True)
             raise

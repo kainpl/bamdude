@@ -33,6 +33,7 @@ WORKDIR /app
 # STEP-preview CAD component's native closure needs from the system (measured on
 # a clean trixie: libGL.so.1, libX11.so.6, libexpat.so.1). ffmpeg pulls them in
 # today; they are named so that a slimmer ffmpeg can never drop them silently.
+# libatomic1 is named for the same reason: the pinned Node.js below needs it.
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
@@ -41,6 +42,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     gnupg \
     gosu \
     iproute2 \
+    libatomic1 \
     libcap2-bin \
     libexpat1 \
     libgl1 \
@@ -110,8 +112,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Part-render runtime (spec §6): the pinned official Node.js for this
 # architecture, verified against render_runtime.json. Provisioned from a copy of
 # the module and the manifest alone, after the Python dependencies: the layer is
-# rebuilt only when render_runtime.py or the pin changes. No system libraries:
-# the official build needs glibc, which the base image has.
+# rebuilt only when render_runtime.py or the pin changes. The official build
+# needs glibc and libstdc++, which the base image has, and libatomic (above);
+# without one of them the provisioning fails this build.
 COPY backend/app/services/render_runtime.py /opt/render-runtime/render_runtime.py
 COPY backend/app/data/render_runtime.json /opt/render-runtime/render_runtime.json
 RUN python /opt/render-runtime/render_runtime.py provision --runtime /app/runtime --manifest /opt/render-runtime/render_runtime.json \
