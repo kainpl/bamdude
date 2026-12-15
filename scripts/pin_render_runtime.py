@@ -14,7 +14,7 @@ machine's pin into <repo>/runtime and writes the stand's golden hashes on it.
 index.json and schedule.json are read over TLS for WHICH version and WHICH
 date only, never for a hash.
 
-    python scripts/pin_render_runtime.py [--line 24=vX.Y.Z ...]   # pin: the newest patch of every line
+    python scripts/pin_render_runtime.py [--line 26=vX.Y.Z ...]   # pin: the newest patch of every line
     python scripts/pin_render_runtime.py --check                  # JSON report; exit 0 current, 2 action, 1 error
 
 Update policy (spec §6.3): the pin is reviewed at every BamDude release and
@@ -64,7 +64,7 @@ HEADERS = {"User-Agent": "BamDude render-runtime pin"}
 # Spec D2: a platform runs the newest LTS line that publishes an official signed build for it. The table is code:
 # a new major line is a maintainer's decision with acceptance, never pinned by this script on its own.
 LINES: dict[str, tuple[str, ...]] = {
-    "24": ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x64"),
+    "26": ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x64"),
     # the last line with an official linux-armv7l (Node 24 dropped it); its end of life ends armv7 (spec D3)
     "22": ("linux-armv7l",),
 }

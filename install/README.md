@@ -282,7 +282,7 @@ The updater performs:
   find (one from nvm or asdf, say): the build runs as the owner, so install Node.js system-wide. An install
   reached through a symlink is checked through the link
 - Node.js 22.22.0+ for the owner's build, as `install.sh` handles it: when the owner's Node.js is older (or does
-  not run, or prints no plain version), the updater installs Node.js 22 with `install.sh`'s own installer
+  not run, or prints no plain version), the updater installs Node.js 26 with `install.sh`'s own installer
   (NodeSource on apt / dnf / yum, the distribution's package on pacman / zypper) after you confirm the update and
   before the service stops, then checks again; only if it still falls short does the update stop, with BamDude
   untouched and running
@@ -360,6 +360,7 @@ sudo lsof -i :8000  # Linux/macOS
 ### Native Installation
 - Python 3.12+ (the distribution's `python3` is installed if missing; Debian 12, Ubuntu 22.04 and RHEL 9 ship an older one — install 3.12 yourself first)
 - Node.js 22.22.0+ (automatically installed if missing or older)
+- `libatomic` on Linux, for the pinned Node.js that renders part thumbnails (automatically installed if missing)
 - Git (automatically installed if missing)
 - ~500MB disk space
 
