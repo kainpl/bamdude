@@ -46,6 +46,7 @@ import { CredentialRolloutNotice, RetiredCredentialNotice } from '../components/
 import { StandaloneCamerasPanel } from '../components/settings/StandaloneCamerasPanel';
 import { StreamOverlayBuilder } from '../components/StreamOverlayBuilder';
 import { SpoolmanSettings } from '../components/SpoolmanSettings';
+import { KotushkinSettings } from '../components/KotushkinSettings';
 import { SpoolDisplayNameSettings } from '../components/SpoolDisplayNameSettings';
 import { SpoolSortOrderSettings } from '../components/SpoolSortOrderSettings';
 import { ArchiveCleanupSettingsBlock } from '../components/ArchiveCleanupSettingsBlock';
@@ -6970,6 +6971,7 @@ export function SettingsPage() {
             <SpoolSortOrderSettings />
             <SpoolCatalogSettings />
             <ColorCatalogSettings />
+            <KotushkinSettings />
           </div>
         </div>
         </>

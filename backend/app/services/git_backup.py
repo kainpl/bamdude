@@ -729,6 +729,7 @@ class GitBackupService:
 
         # Filter out sensitive settings
         from backend.app.core.credential_config import CONFIG_GUARD_KEY
+        from backend.app.services.kotushkin import SECRET_KEYS as KOTUSHKIN_SECRET_KEYS
         from backend.app.services.spoolman_usage_history import SOURCE_SETTING
 
         # SOURCE_SETTING holds this installation's own token for its Spoolman:
@@ -745,6 +746,8 @@ class GitBackupService:
             "orca_cloud_pending_verifier",
             # The OAuth client secret of the installation's Manyfold connection.
             "manyfold_client_secret",
+            # The installation's Kotushkin connection (tokens and a pending device code).
+            *KOTUSHKIN_SECRET_KEYS,
             "auth_secret_key",
             CONFIG_GUARD_KEY,
             SOURCE_SETTING,

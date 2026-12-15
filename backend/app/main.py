@@ -46,6 +46,7 @@ from backend.app.api.routes import (
     hms as hms_routes,
     inbox,
     inventory,
+    kotushkin,
     kprofiles,
     label_devices,
     label_templates,
@@ -15098,6 +15099,7 @@ app.include_router(statistics.router, prefix=app_settings.api_prefix)
 app.include_router(inventory.router, prefix=app_settings.api_prefix)
 app.include_router(filament_families_routes.router, prefix=app_settings.api_prefix)
 app.include_router(orca_cloud.router, prefix=app_settings.api_prefix)
+app.include_router(kotushkin.router, prefix=app_settings.api_prefix)
 app.include_router(labels.router, prefix=app_settings.api_prefix)
 app.include_router(label_templates.router, prefix=app_settings.api_prefix)
 app.include_router(label_devices.router, prefix=app_settings.api_prefix)

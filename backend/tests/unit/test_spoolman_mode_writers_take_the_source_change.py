@@ -155,6 +155,7 @@ NOT_THE_MODE = {
     ("services/failure_detection_restore.py", "turn_off_in_prepared_copy"): (
         "octoeverywhere_enabled and the private restore marker, in the prepared restore copy"
     ),
+    ("services/kotushkin.py", "write"): "the Kotushkin connection keys",
     ("services/library_trash.py", "LibraryTrashService.set_retention_days"): "the library trash retention",
     ("services/obico_detection.py", "drop_printer_from_watch_list"): (
         "obico_enabled_printers, octoeverywhere_enabled_printers"

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **Filament prices in Ukrainian shops (Kotushkin).** Settings → Filament has a **Kotushkin — filament prices** card. An administrator presses **Connect Kotushkin**, opens kotushkin.com, signs in with Telegram or Google and confirms the 16-character code BamDude shows; one connection serves the whole installation. The Inventory page then has a **Prices** button: search for a filament (free), open one to see each shop's price, price per kilogram, stock and a link to buy. Kotushkin shows prices for 5 filament kinds a week; the card and the window show how many are used, a kind opened this week opens again freely, and BamDude refuses a sixth kind itself rather than asking Kotushkin. **Disconnect** forgets the key and ends the connection at Kotushkin. The key is never shown, is not in the Git backup and is hidden in the support bundle and logs.
+
 ## [0.7.5] - 2026-12-06
 
 Images: `ghcr.io/kainpl/bamdude:0.7.5` / `kainpl/bamdude:0.7.5` (`:latest` tracks this release).

@@ -52,7 +52,12 @@ sys.path.insert(0, str(ROOT))
 from backend.app.i18n.api_errors import is_code  # noqa: E402
 
 # Functions that can refuse with a caller-supplied sentence.
-FORWARDED_CALL_ARG_INDEX = {"require_other_active_admin": 2}
+FORWARDED_CALL_ARG_INDEX = {
+    "require_other_active_admin": 2,
+    # ``KotushkinError(status, code, message)`` (services/kotushkin): built by helpers as well as
+    # raised, so every call is scanned; the routes answer ``{"error": code, "message": message}``.
+    "KotushkinError": 2,
+}
 
 # Domain exceptions that routes forward verbatim (``detail=str(exc)``). Their
 # messages are API-facing by construction, so the guard demands a translation.
