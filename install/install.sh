@@ -896,29 +896,34 @@ check_node_version() {
     fi
 }
 
+# The newest LTS line each source has; check_node_version reads the result, so any line above the floor is fine.
 install_nodejs() {
-    log_info "Installing Node.js 22..."
+    log_info "Installing Node.js..."
     case "$PKG_MANAGER" in
         apt)
             # Remove old nodejs if present
             sudo apt-get remove -y nodejs npm 2>/dev/null || true
-            curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+            curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
             sudo apt-get install -y nodejs
             ;;
         dnf|yum)
             sudo $PKG_MANAGER remove -y nodejs npm 2>/dev/null || true
-            curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -
+            curl -fsSL https://rpm.nodesource.com/setup_26.x | sudo bash -
             sudo $PKG_MANAGER install -y nodejs
             ;;
         pacman)
             sudo pacman -S --noconfirm nodejs npm
             ;;
         zypper)
-            sudo zypper install -y nodejs22
+            # openSUSE names the package by its line, and no line is in every release: Tumbleweed has 26 and
+            # 24, Leap 16 has 24 and 22, Leap 15.6 only 22. npm is a package of its own, only recommended.
+            sudo zypper install -y nodejs26 npm26 ||
+                sudo zypper install -y nodejs24 npm24 ||
+                sudo zypper install -y nodejs22 npm22
             ;;
         brew)
-            brew install node@22
-            brew link --overwrite node@22
+            brew install node@26
+            brew link --overwrite node@26
             ;;
         *)
             log_error "Please install Node.js 22.22.0+ manually: https://nodejs.org/"

@@ -1,7 +1,7 @@
 """update.sh treats the owner's Node.js as install.sh treats its own (upstream 1.4.0 C66, adapted).
 
 The web interface is built with Node.js 22.22.0 or newer: a deliberate pin, kept in update.sh, install.sh and
-frontend/package.json's `engines`. install.sh reads the version, installs Node.js 22 when it is older (or missing, or
+frontend/package.json's `engines`. install.sh reads the version, installs Node.js 26 when it is older (or missing, or
 unreadable), reads it again and stops only when it still does not pass. update.sh does the same with the Node.js the
 install's owner builds with, through install.sh's own install_nodejs, after the update was confirmed and before the
 service is stopped. Upstream only warns and builds anyway.
@@ -76,7 +76,7 @@ def _gate(tmp_path: Path, node: str) -> str:
     ],
 )
 def test_the_owners_node_is_read_as_install_sh_reads_its_own(tmp_path, version, accepted):
-    """The same table as install.sh's check_node_version: what does not pass asks for Node.js 22, it stops nothing."""
+    """The same table as install.sh's check_node_version: what does not pass asks for an install, it stops nothing."""
     result = _run(tmp_path, _gate(tmp_path, f"node() {{ printf '%s\\n' '{version}'; }}"))
     assert "integer expression expected" not in result.stderr, result.stderr
     assert "RC=0" in result.stdout, result.stdout + result.stderr
@@ -88,7 +88,7 @@ def test_the_owners_node_is_read_as_install_sh_reads_its_own(tmp_path, version, 
         assert "22.22.0" in result.stderr, result.stderr
 
 
-def test_a_node_that_fails_asks_for_node_22_even_with_a_valid_version(tmp_path):
+def test_a_node_that_fails_asks_for_an_install_even_with_a_valid_version(tmp_path):
     result = _run(tmp_path, _gate(tmp_path, "node() { printf 'v24.0.0\\n'; return 7; }"))
     assert "BUILD=1 NEEDS=1" in result.stdout, result.stdout + result.stderr
     assert "node --version does not" in result.stderr, result.stderr
@@ -165,7 +165,7 @@ def _installer(installed: str, *, rc: int = 0, npm_gone: bool = False) -> str:
     ],
 )
 def test_an_older_node_is_installed_and_read_again(tmp_path, initial, installed, accepted, install_count):
-    """install.sh's build_frontend, for the owner: read, install Node.js 22 once, read again, stop only then."""
+    """install.sh's build_frontend, for the owner: read, install Node.js once, read again, stop only then."""
     result = _run(tmp_path, _ensure(tmp_path, initial, _installer(installed)))
     assert result.stdout.count("INSTALL_NODE apt") == install_count, result.stdout + result.stderr
     if accepted:
@@ -211,7 +211,7 @@ def test_the_real_install_sh_does_the_install(tmp_path):
     )
     result = _run(tmp_path, body)
     assert "RC=0" in result.stdout, result.stdout + result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == ["BREW install node@22", "BREW link --overwrite node@22"]
+    assert log.read_text(encoding="utf-8").splitlines() == ["BREW install node@26", "BREW link --overwrite node@26"]
 
 
 def test_node_is_installed_after_the_update_is_confirmed_and_before_the_stop():

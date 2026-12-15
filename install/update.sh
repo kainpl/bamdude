@@ -104,7 +104,7 @@ check_owner_can_build() {
 # The Node.js the owner's npm builds with, read as install.sh's
 # check_node_version reads its own: only a plain vX.Y.Z at or above the pin
 # passes. Fails (with the reason) on an older one, one that does not run and one
-# that prints anything else; the caller then installs Node.js 22, as install.sh does.
+# that prints anything else; the caller then installs Node.js, as install.sh does.
 check_owner_node_version() {
   local version major minor
   if ! version="$(as_owner node --version 2>/dev/null)"; then
@@ -124,7 +124,7 @@ check_owner_node_version() {
   log "Node.js $version detected (>= ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0)"
 }
 
-# install.sh's own install_nodejs (NodeSource 22 on apt / dnf / yum, the
+# install.sh's own install_nodejs (NodeSource 26 on apt / dnf / yum, the
 # distribution's on pacman / zypper). Run in a subshell, like
 # refresh_render_runtime: sourcing install.sh brings its globals and `set -e`.
 install_nodejs_like_install_sh() {
@@ -134,7 +134,7 @@ install_nodejs_like_install_sh() {
   install_nodejs
 }
 
-# As install.sh's build_frontend: an older Node.js is replaced with Node.js 22
+# As install.sh's build_frontend: an older Node.js is replaced with a current one
 # and read again; only when it still does not pass does the update stop. Run
 # after the update was confirmed and before the stop, so a declined update
 # installs nothing and a failed install leaves BamDude running untouched.
@@ -143,9 +143,9 @@ ensure_owner_node() {
   if [ ! -f "$INSTALL_DIR/install/install.sh" ]; then
     die "Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0+ is needed to build the web interface, and install/install.sh, which installs it, is missing. BamDude was not changed. Install Node.js ${REQUIRED_NODE_MAJOR}.${REQUIRED_NODE_MINOR}.0 or newer manually (https://nodejs.org/), then run the update again."
   fi
-  log "Installing Node.js 22, as install.sh does"
+  log "Installing Node.js, as install.sh does"
   if ! (install_nodejs_like_install_sh); then
-    warn "Installing Node.js 22 did not finish."
+    warn "Installing Node.js did not finish."
   fi
   hash -r 2>/dev/null || true
   if ! as_owner npm --version >/dev/null 2>&1 || ! check_owner_node_version; then

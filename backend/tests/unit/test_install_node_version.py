@@ -85,3 +85,52 @@ build_frontend
     assert result.stdout.count("INSTALL_NODE") == install_count
     assert result.stdout.count("NPM ci") == int(accepted)
     assert result.stdout.count("NPM run build") == int(accepted)
+
+
+def _install_log(tmp_path: Path, manager: str, *, carried: tuple[str, ...] = ()) -> list[str]:
+    """What install.sh's own install_nodejs asks of `manager`; a package zypper does not carry fails as it does there."""
+    log = tmp_path / "calls.log"
+    result = run_shell(
+        tmp_path,
+        f"""LOG='{log.as_posix()}'
+PKG_MANAGER={manager}
+CARRIED=' {" ".join(carried)} '
+sudo() {{
+    [[ "$1" == -E ]] && shift
+    [[ "$1" == bash ]] && {{ cat >/dev/null; return 0; }}
+    printf '%s\\n' "$*" >> "$LOG"
+    [[ "$1" != zypper || "$CARRIED" == *" ${{*: -1}} "* ]]
+}}
+curl() {{ printf 'curl %s\\n' "${{*: -1}}" >> "$LOG"; }}
+install_nodejs
+echo INSTALLED
+""",
+    )
+    calls = log.read_text(encoding="utf-8").splitlines()
+    return [*calls, "INSTALLED"] if "INSTALLED" in result.stdout else calls
+
+
+@pytest.mark.parametrize(
+    ("manager", "source"),
+    [("apt", "https://deb.nodesource.com/setup_26.x"), ("dnf", "https://rpm.nodesource.com/setup_26.x")],
+)
+def test_nodesource_installs_the_newest_lts_line(tmp_path, manager, source):
+    calls = _install_log(tmp_path, manager)
+    assert f"curl {source}" in calls and calls[-1] == "INSTALLED", calls
+
+
+@pytest.mark.parametrize(
+    ("carried", "asked"),
+    [
+        (("npm26", "npm24"), (26,)),  # Tumbleweed, which no longer has nodejs22
+        (("npm24", "npm22"), (26, 24)),  # Leap 16
+        (("npm22",), (26, 24, 22)),  # Leap 15.6
+    ],
+)
+def test_opensuse_gets_the_newest_line_its_release_carries(tmp_path, carried, asked):
+    calls = _install_log(tmp_path, "zypper", carried=carried)
+    assert calls == [*(f"zypper install -y nodejs{line} npm{line}" for line in asked), "INSTALLED"]
+
+
+def test_opensuse_without_any_supported_line_fails_the_install(tmp_path):
+    assert _install_log(tmp_path, "zypper")[-1] == "zypper install -y nodejs22 npm22"
