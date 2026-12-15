@@ -44,6 +44,7 @@ PRINTER_KEYED_REGISTRIES = (
     ("backend.app.services.printer_manager", "printer_manager._printer_info"),
     ("backend.app.services.printer_manager", "printer_manager._connected_at"),
     ("backend.app.services.printer_manager", "printer_manager._last_trays"),
+    ("backend.app.services.printer_manager", "printer_manager._queue_preheat"),
     ("backend.app.main", "_active_macro_selection"),
     ("backend.app.main", "_active_prints"),
     ("backend.app.main", "_active_swap_config"),

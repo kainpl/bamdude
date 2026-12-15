@@ -304,6 +304,7 @@
  },
  "backend/app/api/routes/print_queue.py::print_queue_item_anyway": {
   "class": "lane:lane_session (A7 print anyway, G02 N12)",
+  "filament": "carried: the row's author; an authorless row takes the person who prints it anyway, whose scope the next pass and the dispatcher's preflight judge -- only the spool's weight is passed over",
   "lock": "lane",
   "owner": "fresh session",
   "r3": "n/a",
