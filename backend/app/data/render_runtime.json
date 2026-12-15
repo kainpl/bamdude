@@ -1,53 +1,53 @@
 {
   "product": "node",
   "source": "nodejs.org/dist",
-  "pinned_at": "2026-12-02",
+  "pinned_at": "2026-12-15",
   "lines": {
     "24": {
-      "version": "v24.23.0",
+      "version": "v24.24.0",
       "end_of_life": "2028-04-30"
     },
     "22": {
-      "version": "v22.23.5",
+      "version": "v22.24.0",
       "end_of_life": "2027-04-30"
     }
   },
   "platforms": {
     "linux-x64": {
       "line": "24",
-      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.xz",
-      "sha256": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369",
-      "bytes": 32290768
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz",
+      "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+      "bytes": 32331820
     },
     "linux-arm64": {
       "line": "24",
-      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.xz",
-      "sha256": "2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b",
-      "bytes": 31143308
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz",
+      "sha256": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31",
+      "bytes": 31173808
     },
     "darwin-x64": {
       "line": "24",
-      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-x64.tar.xz",
-      "sha256": "8013a7c72370838f725c1bd38ca6929b80c55feec57a0503b0eae0ed979558b0",
-      "bytes": 29363268
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.xz",
+      "sha256": "9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862",
+      "bytes": 29432404
     },
     "darwin-arm64": {
       "line": "24",
-      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.xz",
-      "sha256": "4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017",
-      "bytes": 27561352
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.xz",
+      "sha256": "b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960",
+      "bytes": 27558640
     },
     "win-x64": {
       "line": "24",
-      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip",
-      "sha256": "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772",
-      "bytes": 37837704
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+      "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "bytes": 37858374
     },
     "linux-armv7l": {
       "line": "22",
-      "url": "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-armv7l.tar.xz",
-      "sha256": "1c3e15d38e4cafbbf74377ac070cd9d7e0418c673e1f6332f38f1d4762a699f9",
-      "bytes": 26367892
+      "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-armv7l.tar.xz",
+      "sha256": "94948a384274ed827f2c4cdb0e1c0a903fea0dd115d3b26b7118d40df06c6eb7",
+      "bytes": 26426280
     }
   }
 }
