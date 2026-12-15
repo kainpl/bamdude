@@ -86,6 +86,17 @@
   "r3": "listed",
   "rule": "unchanged (one AutoQueue row); response fields are memory"
  },
+ "backend/app/api/routes/auto_queue.py::clone_auto_queue_item": {
+  "class": "shared-new",
+  "filament": "door: the cloner, who becomes the copy's author (auto_queue_clone._ensure_clone_allowed)",
+  "lock": "shared-new",
+  "owner": "request session",
+  "r3": "missing",
+  "rule": "G02 N11: inserts one new AutoQueue row through auto_queue_clone.clone_auto_item; no lane-owned row",
+  "via": [
+   "auto_queue_clone.clone_auto_item"
+  ]
+ },
  "backend/app/api/routes/auto_queue.py::reorder_auto_queue": {
   "class": "shared (A20: rows locked ascending, a non-pending row keeps its place)",
   "lock": "shared",
@@ -290,6 +301,13 @@
   "via": [
    "queue_auto_transfer.apply"
   ]
+ },
+ "backend/app/api/routes/print_queue.py::print_queue_item_anyway": {
+  "class": "lane:lane_session (A7 print anyway, G02 N12)",
+  "lock": "lane",
+  "owner": "fresh session",
+  "r3": "n/a",
+  "rule": "A7: the row re-read under its lane (same incarnation, still pending, still waiting for a short spool); skip_filament_check set and the wait cleared in one Core CAS on pending + the lane"
  },
  "backend/app/api/routes/print_queue.py::queue_summary": {
   "candidates": {
@@ -2431,5 +2449,45 @@
   "owner": "-",
   "r3": "listed",
   "rule": "VP stamp"
+ },
+ "backend/app/services/auto_queue_clone.py::clone_auto_item": {
+  "class": "shared-new",
+  "filament": "door: the cloner, who becomes the copy's author (_ensure_clone_allowed, N52 §6.3)",
+  "fk": {
+   "auto_queue_items.created_by_id": "free (A30: the lifetime guard is FOR NO KEY UPDATE)",
+   "auto_queue_items.project_id": "free (as a publication's: no order row is held)",
+   "auto_queue_items.project_line_id": "free (a line's FOR UPDATE holders took its order row first)"
+  },
+  "lock": "shared-new",
+  "owner": "request session",
+  "r3": "missing",
+  "rule": "G02 N11: inserts the copy of a waiting AutoQueue row under reusing_sources (the storage guard, no lanes); the candidate's parent FOR KEY SHARE (lock_plans) before the source row is re-read, unlocked, with populate_existing and compared with the pin read before the guard"
+ },
+ "backend/app/services/auto_queue_clone.py::copy_fields": {
+  "class": "helper",
+  "filament": "carried: created_by_id from the caller (the cloner, judged by clone_auto_item)",
+  "fk": {
+   "auto_queue_items.archive_id": "held (A27: the candidate's parent FOR KEY SHARE before the source row)",
+   "auto_queue_items.created_by_id": "free (A30)",
+   "auto_queue_items.library_file_id": "held (A27: the candidate's parent FOR KEY SHARE before the source row)",
+   "auto_queue_items.project_id": "free",
+   "auto_queue_items.project_line_id": "free",
+   "auto_queue_items.queue_source_id": "free (reusing_sources re-read it ready under the storage guard)",
+   "auto_queue_items.target_location_id": "free (delete_location waits for nothing after its lock)"
+  },
+  "lock": "helper",
+  "owner": "caller",
+  "r3": "missing",
+  "rule": "constructor of the copy; the link is rewritten by queue_source_link.apply_link before the insert"
+ },
+ "backend/app/services/assembly/job.py::_prepare_rows": {
+  "candidates": {
+   "orm-attr:AutoQueueItem|PrintQueueItem[label]@row": "other: an assembly printer row"
+  },
+  "class": "n/a",
+  "lock": "n/a",
+  "owner": "-",
+  "r3": "n/a",
+  "rule": "an assembly printer row, not a queue row (candidate)"
  }
 }

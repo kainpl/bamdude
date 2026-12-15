@@ -42,6 +42,8 @@ _ID_KEYED = (
     ("backend.app.services.spool_single_slot", "_pending_announce"),
     ("backend.app.services.smart_plug_manager", "_recent_automatic_script_runs"),
     ("backend.app.services.printer_manager", "printer_manager._current_print_user"),
+    # N10: the preheat stage shown on the printer's status.
+    ("backend.app.services.printer_manager", "printer_manager._queue_preheat"),
     ("backend.app.main", "_active_prints"),
     ("backend.app.main", "_expected_prints"),
     ("backend.app.main", "_expected_print_creators"),

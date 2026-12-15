@@ -38,7 +38,14 @@ import logging
 from dataclasses import dataclass
 
 from backend.app.services.ams_advertised_overlay import slot_key
-from backend.app.services.filament_routing import RoutingPolicy, effective_slots, filament_refusal, normalized_color
+from backend.app.services.filament_routing import (
+    RoutingPolicy,
+    channel_colour,
+    effective_slots,
+    filament_refusal,
+    normalized_color,
+)
+from backend.app.utils.color_utils import forced_colors_match
 from backend.app.utils.filament_types import SUPPORT_SLOT_TYPES, filament_types_compatible, routing_filament_type
 from backend.app.utils.tray_ids import external_slot_index, is_external_id
 
@@ -166,7 +173,8 @@ def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed, *,
     """The channels no known source of this off printer can supply.
 
     ``[]`` means it cannot be ruled out — including every case this cannot
-    judge. Each entry is ``{"slot": channel, "wanted": "TYPE" | "TYPE (#RRGGBB)"}``.
+    judge. Each entry is ``{"slot": channel, "wanted": "TYPE"}`` plus a strict channel's colour
+    (``filament_routing.channel_colour``).
 
     ``filament_scope`` — the job author's (N52 §6.4; no default). A channel it does not allow
     rules the printer out whatever it holds (the entry carries ``not_allowed``); a holder is
@@ -195,13 +203,12 @@ def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed, *,
             and filament_scope.may_allow_material(source.material)
             and (
                 not slot["strict"]
-                or target_color in {normalized_color(source.color), normalized_color(source.declared_color)}
+                or any(forced_colors_match(target_color, c) for c in (source.color, source.declared_color))
             )
             for source in usable
         ):
             continue
-        wanted = f"{slot['type']} (#{target_color})" if slot["strict"] else slot["type"]
-        missing.append({"slot": slot["slot_id"], "wanted": wanted})
+        missing.append({"slot": slot["slot_id"], "wanted": slot["type"], **channel_colour(slot)})
     return missing
 
 

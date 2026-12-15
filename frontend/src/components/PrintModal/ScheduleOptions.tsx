@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Calendar, Clock, Hand, Power, ShieldCheck, SkipForward } from 'lucide-react';
+import { Calendar, Clock, Hand, Power, ShieldCheck, SkipForward, Tag } from 'lucide-react';
 import type { ScheduleOptionsProps, ScheduleType } from './types';
 import {
   formatDateInput,
@@ -227,6 +227,23 @@ export function ScheduleOptionsPanel({
           )}
         </div>
       )}
+
+      {/* The person's own label, such as an order number (m309, upstream #3847) */}
+      <div>
+        <label htmlFor="queueLabel" className="mb-1 flex items-center gap-1 text-sm text-bambu-gray">
+          <Tag className="w-3.5 h-3.5" />
+          {t('printModal.label')}
+        </label>
+        <input
+          id="queueLabel"
+          type="text"
+          maxLength={100}
+          value={options.label ?? ''}
+          onChange={(e) => onChange({ ...options, label: e.target.value })}
+          placeholder={t('printModal.labelPlaceholder')}
+          className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green"
+        />
+      </div>
 
       {showRunNext && (
         <div className="flex items-start gap-2">

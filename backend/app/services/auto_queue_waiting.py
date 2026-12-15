@@ -54,6 +54,8 @@ ACTIONABLE_REASONS = frozenset(
         "previous_print_failed",
         # The printer's queue is halted (paused/error after a failed or cancelled print): only Resume helps.
         "queue_halted",
+        # A swap printer's plate changer is empty: only a person's refill helps (upstream #3575).
+        "plate_changer_empty",
         # A direct rack (H3C, P3C): Bambu Studio's blocking statuses, each needing a person
         # (a hotend installed, a tool put back, the docks calibrated, a hand to feed or
         # unload a PrintTool, a re-slice, a job re-created).

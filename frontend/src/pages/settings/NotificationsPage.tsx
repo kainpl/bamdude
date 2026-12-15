@@ -260,6 +260,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
                   printer_error: { group: 'printer', channel: 'all' },
                   filament_low: { group: 'printer', channel: 'all' },
                   maintenance_due: { group: 'printer', channel: 'all' },
+                  plate_changer_empty: { group: 'printer', channel: 'all' },
                   // AMS — ams_ht_* reuse these templates (see notification_service.py)
                   ams_humidity_high: { group: 'ams', channel: 'all' },
                   ams_temperature_high: { group: 'ams', channel: 'all' },
@@ -267,6 +268,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
                   queue_job_added: { group: 'queue', channel: 'all' },
                   queue_job_started: { group: 'queue', channel: 'all' },
                   queue_job_waiting: { group: 'queue', channel: 'all' },
+                  filament_out_of_stock: { group: 'queue', channel: 'all' },
                   queue_job_skipped: { group: 'queue', channel: 'all' },
                   queue_job_failed: { group: 'queue', channel: 'all' },
                   queue_completed: { group: 'queue', channel: 'all' },

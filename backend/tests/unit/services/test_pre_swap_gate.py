@@ -116,12 +116,16 @@ async def test_the_pre_check_asks_cancel_claim_and_plan_and_keeps_no_refreshed_g
         order.append("final")
         return object()  # a refreshed guard the pre-check must not keep
 
+    async def plates(db, printer_id):
+        order.append("plates")  # N14: a swap printer with no plate left starts nothing
+
     monkeypatch.setattr(bd, "settle_plan", settle)
     monkeypatch.setattr(bd, "final_guard", final)
+    monkeypatch.setattr(bd, "refuse_empty_plate_changer", plates)
     job = _job()
     job.routing_guard = guard
     await service._before_swap_start(None, job, "P1S")
-    assert order == ["cancel", "claim", "settle", "final"]
+    assert order == ["cancel", "claim", "plates", "settle", "final"]
     assert job.routing_guard is guard
 
     async def refuse(g, printer_id, **kwargs):

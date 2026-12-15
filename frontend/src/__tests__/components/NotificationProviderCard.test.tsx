@@ -64,6 +64,8 @@ const createMockProvider = (
   on_ams_ht_humidity_high: false,
   on_ams_ht_temperature_high: false,
   on_plate_not_empty: true,
+  on_plate_changer_empty: true,
+  on_filament_out_of_stock: false,
   on_bed_cooled: false,
   on_first_layer_complete: false,
   on_pause_coming_up: false,

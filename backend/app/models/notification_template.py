@@ -120,6 +120,16 @@ DEFAULT_TEMPLATES = [
         "body_template": "{printer}: Objects detected on build plate. Print has been paused. Clear plate and resume.",
     },
     {
+        # A swap printer's plate changer used its last plate (upstream #3575).
+        "event_type": "plate_changer_empty",
+        "name": "Plate Changer Empty",
+        "title_template": "Plate Changer Empty",
+        "body_template": (
+            "{printer}: all {capacity} plates used. Refill the plate changer and empty its bin, then reset the count "
+            "on the printer card. The queue sends this printer nothing until then."
+        ),
+    },
+    {
         "event_type": "filament_deficit",
         "name": "Filament Will Run Out",
         "title_template": "Filament Will Run Out",
@@ -247,9 +257,16 @@ DEFAULT_TEMPLATES = [
     },
     {
         "event_type": "queue_job_waiting",
-        "name": "AutoQueue needs attention",
-        "title_template": "Some AutoQueue jobs need attention",
+        "name": "Queue needs attention",
+        "title_template": "Some queued jobs need attention",
         "body_template": "{job_name} · {target_model}\n{waiting_reason}",
+    },
+    {
+        # A queued job waits for a filament the inventory has none of (upstream #3590, G02 N16).
+        "event_type": "filament_out_of_stock",
+        "name": "Filament Out of Stock",
+        "title_template": "Filament Out of Stock",
+        "body_template": "{job_name} · {target_model}\nWaits for {filament} – none left in inventory",
     },
     {
         "event_type": "queue_job_skipped",

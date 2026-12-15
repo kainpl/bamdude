@@ -288,7 +288,24 @@ class PrinterUpdate(IgnoresNullForRequiredColumns):
     swap_mode_enabled: bool | None = None
     swap_profile: str | None = None
     require_plate_clear: bool | None = None
+    # Plate changer (upstream #3575, G02 N14), counted in Swap mode only. A nullable column: an explicit null
+    # capacity turns counting off. ``plates_remaining`` null with a capacity means "unchanged"; the count is
+    # normally reset through ``POST /printers/{id}/refill-plates``.
+    plate_capacity: int | None = Field(default=None, ge=1, le=999)
+    plates_remaining: int | None = Field(default=None, ge=0, le=999)
+    plate_changer_show_count: bool | None = None
     ams_policies: AmsPoliciesPatch | None = None
+
+    @model_validator(mode="after")
+    def _remaining_within_capacity(self):
+        """Plates left can't exceed the capacity sent with them."""
+        if (
+            self.plate_capacity is not None
+            and self.plates_remaining is not None
+            and self.plates_remaining > self.plate_capacity
+        ):
+            raise ValueError("plates_remaining cannot exceed plate_capacity")
+        return self
 
 
 class PrinterResponse(PrinterBase):
@@ -353,6 +370,20 @@ class PrinterResponse(PrinterBase):
     stagger_interval_minutes: int = 0
     swap_mode_enabled: bool = False
     swap_profile: str | None = None
+    plate_capacity: int | None = None
+    plates_remaining: int | None = None
+    plate_changer_show_count: bool = True
+
+    @computed_field
+    @property
+    def plates_count_unknown(self) -> bool:
+        """A plate count the changer could not book (G02 N14): the printer reads as empty until a person resets it,
+        whatever ``plates_remaining`` still says -- the database may have refused that write too. Only on a printer
+        that counts (Swap mode with a capacity), as ``plate_changer.reads_empty`` reads it."""
+        from backend.app.services import plate_changer
+
+        return plate_changer.counts(self) and plate_changer.is_count_unknown(self.id)
+
     # The whole namespaced object, defaults filled in — a row written before
     # m175, or one whose namespace was never set, still answers with the
     # policy that is in force rather than with an empty dict.
@@ -881,6 +912,31 @@ class PandaBreathCommand(BaseModel):
     target_temp: int | None = Field(default=None, ge=0, le=60)
 
 
+class QueuePreheat(BaseModel):
+    """A queue job heating the printer before its start (upstream #3839). No job name: the status names a
+    job only by its bound run's archive, and the run is bound after this stage; the queue row names it."""
+
+    queue_item_id: int | None = None
+    # The job's owner, for whether Start now is offered; the route asks the row itself.
+    created_by_id: int | None = None
+    # "preheat": heating to the targets; "soak": holding them.
+    stage: Literal["preheat", "soak"]
+    bed_target: int
+    # 0 when the job wants no chamber temperature.
+    chamber_target: int = 0
+    # The printer has a chamber sensor, so the chamber target is waited for.
+    chamber_measured: bool = False
+    started_at: str
+    # When the wait for the targets gives up (the max wait setting).
+    wait_ends_at: str | None = None
+    soak_seconds: int = 0
+    soak_ends_at: str | None = None
+    # The wait ended at the limit before the targets were reached.
+    timed_out: bool = False
+    bed_reached: float | None = None
+    chamber_reached: float | None = None
+
+
 class PrinterStatus(BaseModel):
     id: int
     name: str
@@ -1099,6 +1155,8 @@ class PrinterStatus(BaseModel):
     # user confirmation before the next auto-dispatch. False means the gate
     # is released (either never armed, or user/swap cleared it).
     awaiting_plate_clear: bool = False
+    # A queue job's preheat / heat soak in progress (upstream #3839).
+    queue_preheat: QueuePreheat | None = None
     # Whether "Repeat" has a finished queue row to re-arm. The gate can be
     # armed with nothing behind it (a print on a queue-less printer, one that
     # was already running when BamDude came up, or a completion handler still

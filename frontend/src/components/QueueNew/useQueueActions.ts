@@ -7,10 +7,16 @@ import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInv
 
 type Act<V> = { mutate: (variables: V) => void };
 type Order = { id: number; position: number }[];
+/** One selected job to copy: its own queue's Clone, with or without its order. */
+export type CloneEntry = { kind: 'printer' | 'auto'; id: number; keepOrder: boolean };
+/** The selection's Label: one text for every selected job, or `null` to clear it. */
+export type LabelChange = { printerIds: number[]; autoIds: number[]; label: string | null };
 
 /** The page's commands. */
 export interface QueueActions {
   start: Act<number>;
+  /** «Print anyway» past a short spool «Loaded filament first» holds the job for (G02 N12). */
+  printAnyway: Act<number>;
   cancel: Act<number>;
   move: Act<{ id: number; direction: 'up' | 'down' }>;
   bump: Act<number>;
@@ -31,7 +37,12 @@ export interface QueueActions {
   pausePrint: Act<number>;
   resumePrint: Act<number>;
   stopPrint: Act<number>;
+  /** The selection's Clone: each job copied into its own queue, one toast for all. */
+  cloneSelected: Act<CloneEntry[]>;
+  /** The selection's Label; `onSuccess` runs once every request has answered. */
+  labelSelected: { mutate: (variables: LabelChange, options?: { onSuccess?: () => void }) => void };
   autoCancel: Act<number>;
+  autoClone: Act<{ id: number; keepOrder: boolean }>;
   autoAssign: Act<AutoQueueItem>;
   autoRebalance: Act<number[]>;
   reorderAuto: Act<Order>;
@@ -55,6 +66,14 @@ export function useQueueActions(): QueueActions {
   };
 
   const start = useMutation({ mutationFn: (id: number) => api.startQueueItem(id), onSuccess: done('queueCard.toast.itemStarted'), onError: fail });
+  const printAnyway = useMutation({
+    mutationFn: (id: number) => api.printQueueItemAnyway(id),
+    onSuccess: done('queueCard.toast.printingAnyway'),
+    onError: (err: Error) => {
+      refreshQueues();
+      fail(err);
+    },
+  });
   const cancel = useMutation({ mutationFn: (id: number) => api.cancelQueueItem(id), onSuccess: done('queue.toast.cancelled'), onError: fail });
   const move = useMutation({
     mutationFn: ({ id, direction }: { id: number; direction: 'up' | 'down' }) => api.reorderQueueItem(id, direction),
@@ -111,6 +130,60 @@ export function useQueueActions(): QueueActions {
     onSuccess: done('queueCard.batch.grouped'),
     onError: fail,
   });
+  // One request per job, in order: a copy goes last in its queue, so the copies keep the selection's order.
+  const cloneSelected = useMutation({
+    mutationFn: async (entries: CloneEntry[]) => {
+      let cloned = 0;
+      let reason: string | null = null;
+      for (const entry of entries) {
+        try {
+          if (entry.kind === 'printer') await api.cloneQueueItem(entry.id, 'single', entry.keepOrder);
+          else await api.cloneAutoQueueItem(entry.id, entry.keepOrder);
+          cloned += 1;
+        } catch (err) {
+          reason ??= err instanceof Error ? err.message : String(err);
+        }
+      }
+      return { cloned, total: entries.length, reason };
+    },
+    onSuccess: ({ cloned, total, reason }) => {
+      refreshQueues();
+      refreshAuto();
+      if (reason == null) showToast(t('queueNew.selection.cloned', { count: cloned }), 'success');
+      else showToast(t('queueNew.selection.clonedSome', { cloned, total, reason }), 'error');
+    },
+    onError: fail,
+  });
+  // The printer rows in one bulk edit (only waiting ones change), the AutoQueue's one by one.
+  const labelSelected = useMutation({
+    mutationFn: async ({ printerIds, autoIds, label }: LabelChange) => {
+      let labelled = 0;
+      let reason: string | null = null;
+      if (printerIds.length > 0) {
+        try {
+          labelled += (await api.bulkUpdateQueue({ item_ids: printerIds, label })).updated_count;
+        } catch (err) {
+          reason = err instanceof Error ? err.message : String(err);
+        }
+      }
+      for (const id of autoIds) {
+        try {
+          await api.updateAutoQueueItem(id, { label });
+          labelled += 1;
+        } catch (err) {
+          reason ??= err instanceof Error ? err.message : String(err);
+        }
+      }
+      return { labelled, total: printerIds.length + autoIds.length, reason };
+    },
+    onSuccess: ({ labelled, total, reason }) => {
+      refreshQueues();
+      refreshAuto();
+      if (labelled === total) showToast(t('queueNew.selection.labelled', { count: labelled }), 'success');
+      else showToast(t('queueNew.selection.labelledSome', { labelled, total, reason: reason ?? t('queueNew.selection.labelWaitingOnly') }), 'error');
+    },
+    onError: fail,
+  });
   const reorderPrinter = useMutation({
     mutationFn: (entries: { id: number; position: number }[]) => api.reorderQueue(entries),
     onSuccess: refreshQueues,
@@ -150,6 +223,14 @@ export function useQueueActions(): QueueActions {
     onSuccess: () => {
       refreshAuto();
       showToast(t('autoQueue.cancelled'));
+    },
+    onError: fail,
+  });
+  const autoClone = useMutation({
+    mutationFn: ({ id, keepOrder }: { id: number; keepOrder: boolean }) => api.cloneAutoQueueItem(id, keepOrder),
+    onSuccess: () => {
+      refreshAuto();
+      showToast(t('queueCard.toast.cloned'), 'success');
     },
     onError: fail,
   });
@@ -197,11 +278,12 @@ export function useQueueActions(): QueueActions {
     onError: fail,
   });
 
-  const busy = [start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
-    ungroup, group, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto].some((m) => m.isPending);
+  const busy = [start, printAnyway, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch,
+    ungroup, group, cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance,
+    reorderAuto].some((m) => m.isPending);
 
   return {
-    start, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
-    reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoAssign, autoRebalance, reorderAuto, busy,
+    start, printAnyway, cancel, move, bump, bumpBottom, clone, skip, toggleManualStart, retry, unskip, remove, cancelBatch, cloneBatch, ungroup, group,
+    cloneSelected, labelSelected, reorderPrinter, pausePrint, resumePrint, stopPrint, autoCancel, autoClone, autoAssign, autoRebalance, reorderAuto, busy,
   };
 }

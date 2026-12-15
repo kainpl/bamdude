@@ -143,6 +143,7 @@ EVENT_VARIABLES: dict[str, list[str]] = {
     "print_outcome_unchecked": ["printer", "filename", "finished_at", "archive_url", "timestamp", "app_name"],
     # Events whose templates are editable like the rest (the variables each default template uses).
     "plate_not_empty": ["printer", "timestamp", "app_name"],
+    "plate_changer_empty": ["printer", "capacity", "timestamp", "app_name"],
     "filament_deficit": ["printer", "print_name", "needed", "slot", "available", "missing", "timestamp", "app_name"],
     "ams_drying_suspended": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
     "ams_drying_not_heating": ["printer", "ams_label", "cycles", "humidity", "threshold", "timestamp", "app_name"],
@@ -187,6 +188,7 @@ EVENT_VARIABLES: dict[str, list[str]] = {
     "queue_job_added": ["job_name", "target", "timestamp", "app_name"],
     "queue_job_started": ["printer", "job_name", "estimated_time", "eta", "timestamp", "app_name"],
     "queue_job_waiting": ["job_name", "target_model", "waiting_reason", "timestamp", "app_name"],
+    "filament_out_of_stock": ["job_name", "target_model", "filament", "timestamp", "app_name"],
     "queue_job_skipped": ["printer", "job_name", "reason", "timestamp", "app_name"],
     "queue_job_failed": ["printer", "job_name", "reason", "timestamp", "app_name"],
     "queue_completed": ["completed_count", "timestamp", "app_name"],
@@ -207,6 +209,12 @@ EVENT_VARIABLES: dict[str, list[str]] = {
 SAMPLE_DATA: dict[str, dict[str, str]] = {
     "plate_not_empty": {
         "printer": "Bambu X1C",
+        "timestamp": "2024-01-15 14:30",
+        "app_name": "BamDude",
+    },
+    "plate_changer_empty": {
+        "printer": "Bambu A1 mini",
+        "capacity": "5",
         "timestamp": "2024-01-15 14:30",
         "app_name": "BamDude",
     },
@@ -580,6 +588,13 @@ SAMPLE_DATA: dict[str, dict[str, str]] = {
         "job_name": "Benchy.3mf",
         "target_model": "X1C",
         "waiting_reason": "Printer1 (needs PLA)",
+        "timestamp": "2024-01-15 14:30",
+        "app_name": "BamDude",
+    },
+    "filament_out_of_stock": {
+        "job_name": "Benchy.3mf",
+        "target_model": "X1C",
+        "filament": "PLA in Jade White",
         "timestamp": "2024-01-15 14:30",
         "app_name": "BamDude",
     },

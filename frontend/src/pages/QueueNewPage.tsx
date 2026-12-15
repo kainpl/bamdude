@@ -5,12 +5,13 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Activity, Calendar, FileText, Group as GroupIcon, List, Printer, Snail, X } from 'lucide-react';
+import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, ListChecks, Printer, Snail, Tag, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { keepsOrderOnCopy } from '../utils/workshopRights';
 import { FarmQueueScope } from '../hooks/FarmQueueScope';
 import { useMountedPrinterPriority } from '../hooks/useMountedPrinterPriority';
 import { aBoolean, aStringList, oneOf, usePersistedPrefs, type PrefsSchema } from '../hooks/usePersistedPrefs';
@@ -23,6 +24,8 @@ import { PrintModal } from '../components/PrintModal';
 import { QueueTimeline } from '../components/QueueNew/QueueTimeline';
 import { StaggerBanner } from '../components/Queue/StaggerBanner';
 import { ListViewToggle } from '../components/ListViewToggle';
+import { QueueTodoList } from '../components/QueueTodoList';
+import { useQueueTodo } from '../hooks/useQueueTodo';
 
 import { OpenMonitorButton } from '../features/monitor/OpenMonitorButton';
 import { useMonitorTarget } from '../features/monitor/useMonitorTarget';
@@ -45,16 +48,22 @@ import { buildLocationIndex } from '../utils/locationTree';
 import { compareLocationNames } from '../utils/locationOrder';
 import { groupByLocation } from '../utils/locationGroups';
 import { FinishedPrintRow } from '../components/QueueNew/FinishedPrintRow';
+import { LabelSelectionModal } from '../components/QueueNew/LabelSelectionModal';
 import { useQueueActions } from '../components/QueueNew/useQueueActions';
 import { rowName } from '../components/QueueNew/format';
 
-type View = 'list' | 'printer' | 'timeline';
+type View = 'list' | 'printer' | 'timeline' | 'todo';
+/** The views a viewer's choice is kept for: «To do» is empty again once its work is done, so it is never restored. */
+type KeptView = Exclude<View, 'todo'>;
 const VIEWS: { id: View; icon: typeof List; label: string }[] = [
   { id: 'list', icon: List, label: 'queueNew.view.list' },
   { id: 'printer', icon: Printer, label: 'queueNew.view.byPrinter' },
   { id: 'timeline', icon: Activity, label: 'queueNew.view.timeline' },
+  // What the waiting queues need a person for (upstream #3615, G02 N15); a link may name it (?view=todo).
+  { id: 'todo', icon: ListChecks, label: 'queueTodo.title' },
 ];
-const parseView = oneOf<View>(['list', 'printer', 'timeline']);
+const parseView = oneOf<View>(['list', 'printer', 'timeline', 'todo']);
+const parseKeptView = oneOf<KeptView>(['list', 'printer', 'timeline']);
 
 /** A link into the AutoQueue: `#auto-queue` (the section) or `#auto-job-N` (a job, as a returned job names it). */
 const isAutoAnchor = (hash: string) => hash === '#auto-queue' || hash.startsWith('#auto-job-');
@@ -79,7 +88,7 @@ interface Block {
  * here, in `PREFS_DEFAULTS` and in `PREFS_SCHEMA` — nothing else reads or writes the storage.
  */
 interface QueuePagePrefs extends Record<string, unknown> {
-  view: View;
+  view: KeptView;
   /** The sections «By printer» shows folded to their header: a printer queue's id, or `auto`. */
   collapsed: string[];
   conveyorOpen: string[];
@@ -110,7 +119,7 @@ const PREFS_DEFAULTS: QueuePagePrefs = {
   listSort: 'start', listSortAsc: true, printerSort: 'name', printerSortAsc: true,
 };
 const PREFS_SCHEMA: PrefsSchema<QueuePagePrefs> = {
-  view: parseView, collapsed: aStringList, conveyorOpen: aStringList, timelineAuto: aBoolean,
+  view: parseKeptView, collapsed: aStringList, conveyorOpen: aStringList, timelineAuto: aBoolean,
   search: (raw) => (typeof raw === 'string' ? raw : undefined),
   searchMode: oneOf<SearchMode>(['printers', 'jobs']),
   statusFilter: oneOf<StatusFilter>(['all', 'printing', 'paused', 'idle', 'error']),
@@ -161,16 +170,28 @@ export function QueueNewPage() {
   // job (`#auto-job-N`, a returned job's «see it in the AutoQueue») never lands on the timeline, which has no rows.
   const [view, setView] = useState<View>(() => parseView(searchParams.get('view'))
     ?? (isAutoAnchor(hash) && prefs.view === 'timeline' ? 'printer' : prefs.view));
+  // A link followed while the page is open (the «To do» panel's «Open queue») names a view too: the page goes
+  // there, instead of writing its own view back over the link.
+  const urlView = parseView(searchParams.get('view'));
+  const lastUrlView = useRef(urlView);
   useEffect(() => {
+    if (urlView !== lastUrlView.current) {
+      lastUrlView.current = urlView;
+      if (urlView && urlView !== view) {
+        setView(urlView);
+        return;
+      }
+    }
     if (searchParams.get('view') === view) return;
     const next = new URLSearchParams(searchParams);
     next.set('view', view);
     navigate({ search: next.toString(), hash }, { replace: true });
-  }, [view, searchParams, hash, navigate]);
+  }, [view, urlView, searchParams, hash, navigate]);
   const changeView = (next: View) => {
     setView(next);
-    updatePrefs({ view: next });
+    if (next !== 'todo') updatePrefs({ view: next });
   };
+  const { data: todo, isLoading: todoLoading, isError: todoFailed } = useQueueTodo();
 
   // Expected start times move with the clock.
   const [now, setNow] = useState(() => Date.now());
@@ -262,7 +283,7 @@ export function QueueNewPage() {
       .map((row) => ({ id: row.id, label: row.name, depth: row.depth, path: row.path })),
     [locationRows],
   );
-  const filtering = view !== 'timeline';
+  const filtering = view !== 'timeline' && view !== 'todo';
   const filteredQueues = useMemo(() => {
     const all = queues ?? [];
     if (monitorTarget) return all.filter((queue) => queue.printer_id === monitorTarget);
@@ -310,17 +331,17 @@ export function QueueNewPage() {
     now,
   }), [orderedQueues, pending, printing, failed, autoItems, statuses, shortestFirst, groupBatches, printerSort, now]);
 
-  // ---- the job search: the rows whose job is named so, the AutoQueue's too ----
+  // ---- the job search: the rows whose job is named or labelled so, the AutoQueue's too ----
   const jobTerm = filtering && prefs.searchMode === 'jobs' ? prefs.search.trim().toLowerCase() : '';
   const jobMatch = useMemo(() => {
     if (!jobTerm) return null;
     const named = (...names: (string | null | undefined)[]) => names.some((name) => (name ?? '').toLowerCase().includes(jobTerm));
     return {
       // A batch is found whole when any of its copies is.
-      entry: (entry: Entry) => entryRows(entry).some((row) => named(rowName(row.item))),
-      active: (row: ActiveRow) => named(row.status?.subtask_name, row.status?.current_print, rowName(row.item)),
+      entry: (entry: Entry) => entryRows(entry).some((row) => named(rowName(row.item), row.item.label)),
+      active: (row: ActiveRow) => named(row.status?.subtask_name, row.status?.current_print, rowName(row.item), row.item.label),
       finished: (row: FinishedRow) => named(row.status.subtask_name, row.status.current_print),
-      failed: (entry: FailedEntry) => (entry.kind === 'failedGroup' ? entry.rows : [entry]).some((row) => named(rowName(row.item))),
+      failed: (entry: FailedEntry) => (entry.kind === 'failedGroup' ? entry.rows : [entry]).some((row) => named(rowName(row.item), row.item.label)),
     };
   }, [jobTerm]);
   const autoListShown = useMemo(() => (jobMatch ? model.autoList.filter(jobMatch.entry) : model.autoList), [model.autoList, jobMatch]);
@@ -432,6 +453,34 @@ export function QueueNewPage() {
       else actions.autoCancel.mutate(row.item.id);
     }
     setSelected(new Set());
+  };
+  // Each job is copied into its own queue, in its queue's order, with its order where the person may keep it.
+  const canClone = hasPermission('queue:create');
+  const cloneSelected = () => {
+    actions.cloneSelected.mutate([...selectedRows]
+      .sort((a, b) => (a.item.position ?? 0) - (b.item.position ?? 0))
+      .map((row) => ({
+        kind: row.kind,
+        id: row.item.id,
+        keepOrder: row.kind === 'printer'
+          ? keepsOrderOnCopy(row.item.project_id, hasPermission, (row.item.project_status ?? 'active') === 'active')
+          : keepsOrderOnCopy(row.item.project_id, hasPermission),
+      })));
+    setSelected(new Set());
+  };
+  // One label for every selected job, or none: the printer rows in one bulk edit, the AutoQueue's one by one.
+  const [labelSelectedOpen, setLabelSelectedOpen] = useState(false);
+  const labelSelected = (label: string | null) => {
+    actions.labelSelected.mutate({
+      printerIds: selectedRows.filter((row) => row.kind === 'printer').map((row) => row.item.id),
+      autoIds: selectedRows.filter((row) => row.kind === 'auto').map((row) => row.item.id),
+      label,
+    }, {
+      onSuccess: () => {
+        setLabelSelectedOpen(false);
+        setSelected(new Set());
+      },
+    });
   };
 
   // ---- groups ----
@@ -623,7 +672,7 @@ export function QueueNewPage() {
       followedAnchor.current = null;
       return;
     }
-    if (followedAnchor.current === hash || !autoItems || view === 'timeline') return;
+    if (followedAnchor.current === hash || !autoItems || view === 'timeline' || view === 'todo') return;
     followedAnchor.current = hash;
     if (view === 'printer' && isCollapsed('auto')) toggleCollapsed('auto');
     const job = anchoredAutoJob(hash);
@@ -633,6 +682,20 @@ export function QueueNewPage() {
     setAnchorTarget({ hash, block: block?.key ?? null });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link, when the AutoQueue's rows are there
   }, [hash, autoItems, view]);
+  // «Open queue» of an AutoQueue job in the To do view: the list, scrolled to the AutoQueue -- again on every press.
+  const openAutoQueue = () => {
+    followedAnchor.current = null;
+    updatePrefs({ view: 'list' });
+    const next = new URLSearchParams(searchParams);
+    next.set('view', 'list');
+    navigate({ search: next.toString(), hash: '#auto-queue' });
+  };
+  // The monitor's one printer (`?monitorPrinter=`) narrows the To do list as it narrows the other views.
+  const shownTodo = useMemo(() => {
+    if (!todo || !monitorTarget) return todo;
+    const groups = todo.groups.filter((group) => group.printer_id === monitorTarget);
+    return { ...todo, groups, count: groups.reduce((sum, group) => sum + group.entries.length, 0) };
+  }, [todo, monitorTarget]);
   useEffect(() => {
     if (!anchorTarget) return;
     // After the virtual list has mounted the block: the job's own row, its batch, else the AutoQueue itself.
@@ -682,7 +745,7 @@ export function QueueNewPage() {
           </div>
         </div>
 
-        {view !== 'timeline' && queues && queues.length > 0 && (
+        {filtering && queues && queues.length > 0 && (
           <QueueToolbar<ListSort>
             search={prefs.search}
             onSearchChange={(search) => updatePrefs({ search })}
@@ -752,7 +815,17 @@ export function QueueNewPage() {
             : <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>
         )}
 
-        {!isLoading && view !== 'timeline' && (
+        {view === 'todo' && (
+          todoLoading
+            ? <LoadingBlock label={t('common.loading')} />
+            : shownTodo && shownTodo.count > 0
+              ? <QueueTodoList todo={shownTodo} onOpenQueue={openAutoQueue} />
+              : todoFailed
+                ? <p className="py-12 text-center text-red-400" role="alert" data-testid="queue-todo-failed">{t('queueTodo.loadFailed')}</p>
+                : <p className="py-12 text-center text-bambu-gray" data-testid="queue-todo-empty">{t('queueTodo.empty')}</p>
+        )}
+
+        {!isLoading && view !== 'timeline' && view !== 'todo' && (
           <>
 
             {selected.size > 0 && (
@@ -760,14 +833,22 @@ export function QueueNewPage() {
                 count={selected.size}
                 groupable={groupable && canUpdate}
                 canCancel={selectedRows.every((row) => row.kind === 'printer' ? canUpdate : canDelete)}
+                canClone={canClone}
+                canLabel={canUpdate}
                 busy={actions.busy}
                 onGroup={() => {
                   actions.group.mutate(selectedRows.map((row) => row.item.id));
                   setSelected(new Set());
                 }}
                 onCancel={() => setConfirmCancelSelected(true)}
+                onClone={cloneSelected}
+                onLabel={() => setLabelSelectedOpen(true)}
                 onClear={() => setSelected(new Set())}
               />
+            )}
+            {labelSelectedOpen && (
+              <LabelSelectionModal count={selectedRows.length} busy={actions.busy}
+                onApply={labelSelected} onClose={() => setLabelSelectedOpen(false)} />
             )}
 
             {filtersActive && filteredQueues.length === 0 && (
@@ -866,13 +947,17 @@ export function QueueNewPage() {
   );
 }
 
-function SelectionBar({ count, groupable, canCancel, busy, onGroup, onCancel, onClear }: {
+function SelectionBar({ count, groupable, canCancel, canClone, canLabel, busy, onGroup, onCancel, onClone, onLabel, onClear }: {
   count: number;
   groupable: boolean;
   canCancel: boolean;
+  canClone: boolean;
+  canLabel: boolean;
   busy: boolean;
   onGroup: () => void;
   onCancel: () => void;
+  onClone: () => void;
+  onLabel: () => void;
   onClear: () => void;
 }) {
   const { t } = useTranslation();
@@ -885,6 +970,20 @@ function SelectionBar({ count, groupable, canCancel, busy, onGroup, onCancel, on
         <GroupIcon className="h-3.5 w-3.5" />
         {t('queueNew.selection.group')}
       </button>
+      {canClone && (
+        <button type="button" disabled={busy} onClick={onClone} data-testid="queue-selection-clone"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
+          <Copy className="h-3.5 w-3.5" />
+          {t('queueNew.selection.clone')}
+        </button>
+      )}
+      {canLabel && (
+        <button type="button" disabled={busy} onClick={onLabel} data-testid="queue-selection-label"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-white hover:bg-bambu-dark-tertiary disabled:opacity-40">
+          <Tag className="h-3.5 w-3.5" />
+          {t('queueNew.selection.label')}
+        </button>
+      )}
       <button type="button" disabled={!canCancel || busy} onClick={onCancel}
         className="inline-flex items-center gap-1 rounded px-2 py-1 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400">
         <X className="h-3.5 w-3.5" />

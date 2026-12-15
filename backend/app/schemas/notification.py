@@ -158,6 +158,9 @@ class NotificationProviderBase(BaseModel):
 
     # Event triggers - Build plate detection
     on_plate_not_empty: bool = Field(default=True, description="Notify when objects detected on plate before print")
+    on_plate_changer_empty: bool = Field(
+        default=True, description="Notify when a swap printer's plate changer has used its last plate"
+    )
 
     # Event triggers - Bed cooled
     on_bed_cooled: bool = Field(default=False, description="Notify when bed cools after print")
@@ -181,6 +184,10 @@ class NotificationProviderBase(BaseModel):
     on_queue_job_started: bool = Field(default=False, description="Notify when queue job starts printing")
     on_queue_job_waiting: bool = Field(
         default=True, description="Notify about actionable AutoQueue obstacles, not ordinary printer occupancy"
+    )
+    on_filament_out_of_stock: bool = Field(
+        default=False,
+        description="Notify when a queued job waits for a filament with none left in the inventory",
     )
     on_queue_job_skipped: bool = Field(default=True, description="Notify when job is skipped")
     on_queue_job_failed: bool = Field(default=True, description="Notify when job fails to start")
@@ -294,6 +301,7 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
 
     # Event triggers - Build plate detection
     on_plate_not_empty: bool | None = None
+    on_plate_changer_empty: bool | None = None
 
     # Event triggers - Bed cooled
     on_bed_cooled: bool | None = None
@@ -308,6 +316,7 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     on_queue_job_added: bool | None = None
     on_queue_job_started: bool | None = None
     on_queue_job_waiting: bool | None = None
+    on_filament_out_of_stock: bool | None = None
     on_queue_job_skipped: bool | None = None
     on_queue_job_failed: bool | None = None
     on_queue_completed: bool | None = None

@@ -521,6 +521,9 @@ def _parse_stored(key: str, value: str):
         "notification_submitter_email_enabled",
         "prefer_lowest_filament",
         "queue_shortest_first",
+        "queue_loaded_filament_first",
+        "queue_reread_unidentified_spools",
+        "filament_override_inventory",
         "queue_group_batches",
         "forecast_operator_absence_enabled",
         "auto_queue_rebalance_models",
@@ -603,6 +606,11 @@ def _parse_stored(key: str, value: str):
     elif key == "default_printer_id":
         # Handle nullable integer
         return int(value) if value and value != "None" else None
+    elif key == "queue_max_wait_hours":
+        # Nullable: "None" is "no limit". Read by the scheduler's own rule, so the two never disagree.
+        from backend.app.services.filament_first import parse_max_wait
+
+        return parse_max_wait(value)
     elif key == "open_in_slicer":
         # None means "inherit from preferred_slicer" (#1329). The PUT path
         # serializes None as the literal string "None"; strip it back so

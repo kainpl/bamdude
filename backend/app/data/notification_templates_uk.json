@@ -64,6 +64,11 @@
     "title_template": "Виявлено можливий збій друку",
     "body_template": "{printer}: {task_name}\nДетектор: {provider}\nЯкість друку: {print_quality}\nВпевненість: {confidence}\nВиконана дія: {action}"
   },
+  "plate_changer_empty": {
+    "name": "Змінювач пластин порожній",
+    "title_template": "Змінювач пластин порожній",
+    "body_template": "{printer}: використано всі пластини ({capacity}). Поповніть змінювач пластин і спорожніть його лоток, потім скиньте лічильник на картці принтера. Доти черга не дає цьому принтеру роботи."
+  },
   "plate_not_empty": {
     "name": "Платформа не порожня",
     "title_template": "Платформа не порожня - друк призупинено",
@@ -165,9 +170,14 @@
     "body_template": "{printer}: {job_name}\nОрієнтовний час: {estimated_time}"
   },
   "queue_job_waiting": {
-    "name": "Авточерга потребує уваги",
-    "title_template": "Частина завдань авточерги потребує уваги",
+    "name": "Черга потребує уваги",
+    "title_template": "Частина завдань черги потребує уваги",
     "body_template": "{job_name} · {target_model}\n{waiting_reason}"
+  },
+  "filament_out_of_stock": {
+    "name": "Філаменту немає на складі",
+    "title_template": "Філаменту немає на складі",
+    "body_template": "{job_name} · {target_model}\nЧекає на {filament} – немає в інвентарі"
   },
   "queue_job_skipped": {
     "name": "Завдання пропущено",

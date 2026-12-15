@@ -5,7 +5,7 @@ import { cameraWallPrintName } from '../utils/cameraWall';
 import { useQueries } from '@tanstack/react-query';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { useCameraLiveBudget } from '../hooks/useCameraLiveBudget';
-import { CameraTile, type CameraTileMode, type CameraTileStatusMode } from './CameraTile';
+import { CameraTile, type CameraTileMode, type CameraTilePreheat, type CameraTileStatusMode } from './CameraTile';
 import { CameraTileControls } from './CameraTileControls';
 import type { CamWallControlsMode } from './camWallControls';
 import { printerSource, sourceKey, standaloneSource, type CameraSource } from '../utils/cameraSource';
@@ -61,6 +61,8 @@ export interface CameraWallStatus {
   // authenticated wall and the kiosk feed, so the error chip means the same
   // thing in either mode.
   hms_errors?: HMSError[];
+  // A queue job heating the printer before its start (upstream #3839).
+  queue_preheat?: CameraTilePreheat | null;
   // Not in the kiosk feed: a kiosk tile shows neither (upstream #3479).
   temperatures?: PrinterStatus['temperatures'];
   chamber_light?: boolean;
@@ -431,6 +433,7 @@ export function CameraWall({
                     : null
                 }
                 hmsErrorCount={filterKnownHMSErrors(status?.hms_errors ?? []).length}
+                queuePreheat={tilePrinter ? status?.queue_preheat ?? null : null}
                 temperatures={tilePrinter ? status?.temperatures ?? null : null}
                 timeFormat={timeFormat}
                 controls={

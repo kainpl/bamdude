@@ -2708,6 +2708,7 @@ async def _apply(
                 "feed_policy": item.feed_policy,
                 "auto_off_after": item.auto_off_after,
                 "require_previous_success": item.require_previous_success,
+                "label": item.label,
                 "force_color_match": item.force_color_match,
                 # The job's routing policy is the one its fit was judged by (spec R4):
                 # a companion that took the schema's default would route looser than

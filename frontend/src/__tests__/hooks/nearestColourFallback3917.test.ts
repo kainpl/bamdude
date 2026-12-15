@@ -65,7 +65,13 @@ describe('nearest colour after every good match (#3917)', () => {
 
   it('a strict-colour slot takes no merely similar colour', () => {
     const strict = req(1, '#FF0000', { strict_color_match: true });
-    expect(mapping([strict], [tray(0, '#FE0101', 80), tray(1, '#0000FF', 20)], true)).toEqual([-1]);
+    expect(mapping([strict], [tray(0, '#EE0505', 80), tray(1, '#0000FF', 20)], true)).toEqual([-1]);
+  });
+
+  // G02 C21 (#3763): a shade no eye tells apart (CIEDE2000 below 1) is the same colour.
+  it('a strict-colour slot takes a shade no eye tells apart', () => {
+    const strict = req(1, '#FF0000', { strict_color_match: true });
+    expect(mapping([strict], [tray(0, '#FE0101', 80), tray(1, '#0000FF', 20)], true)).toEqual([0]);
   });
 });
 

@@ -286,6 +286,16 @@ class TestTheDoors:
             )
         )
 
+    async def test_the_auto_queue_clone_is_a_door_too(self, committing_client, farm, db_session):
+        """G02 N11: the cloner becomes the copy's author, so a copy of a job bob may see but not print is
+        refused to bob and nothing is written; the administrator's copy is made."""
+        job = await _admin_job(committing_client, farm, auto=True)
+        await _authored_by(db_session, AutoQueueItem, job, farm.bob_id)
+        _refusal(await committing_client.post(f"/api/v1/auto-queue/{job}/clone", headers=farm.bob))
+        assert await _count(db_session, AutoQueueItem) == 1
+        assert (await committing_client.post(f"/api/v1/auto-queue/{job}/clone")).status_code == 200
+        assert await _count(db_session, AutoQueueItem) == 2
+
     async def test_a_legacy_rows_overrides_sent_back_unchanged_are_no_change(self, committing_client, farm, db_session):
         """A row stored before the schema filled in every key: the dialog sends the same overrides
         back with all of them, and rescheduling it stays the editor's to do."""

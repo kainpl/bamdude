@@ -31,6 +31,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.api.routes._queue_clone_rights import ensure_may_clone
 from backend.app.api.routes._workshop_rights import ensure_may_file_future
 from backend.app.core.auth import RequestCredentials, RequirePermission, request_credentials
 from backend.app.core.database import get_db
@@ -235,6 +236,7 @@ def _to_response(item: AutoQueueItem, fresh_shares: frozenset[int] = frozenset()
         manual_start=item.manual_start,
         auto_off_after=item.auto_off_after,
         require_previous_success=item.require_previous_success,
+        label=item.label,
         bed_levelling=derive_mode(None, item.bed_levelling),
         flow_cali=derive_mode(None, item.flow_cali),
         layer_inspect=item.layer_inspect,
@@ -1013,6 +1015,50 @@ async def retry_auto_queue_item(
     from backend.app.services.queue_add_effects import announce_queue_add
 
     await announce_queue_add(response.library_file_name or response.archive_name or f"Job #{item_id}")
+    return response
+
+
+@router.post("/{item_id}/clone", response_model=AutoQueueItemResponse)
+async def clone_auto_queue_item(
+    item_id: int,
+    keep_order: bool = Query(True, description="Clone under the source's order (the default) or without it"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.QUEUE_CREATE),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """Queue one more copy of a waiting AutoQueue job at the end of the AutoQueue (G02 N11, upstream #3441).
+
+    The copy prints the same captured bytes with the same choices; it is new work, so its author is the
+    cloner, whose filaments judge it, and it asks the same rights as the printer queue's Clone
+    (``_queue_clone_rights``). Only a job still waiting for a printer is copied here: a placed one is its
+    printer's row, cloned there.
+    """
+    from backend.app.services.auto_queue_clone import CloneRefused, clone_auto_item
+    from backend.app.services.queue_source_capture import refusal
+    from backend.app.services.queue_sources import QueueSourceError
+
+    src = await db.get(AutoQueueItem, item_id)
+    if src is None:
+        raise HTTPException(404, "Auto-queue item not found")
+    await ensure_may_clone(db, creds, current_user, [src], keep_order)
+    try:
+        clone = await clone_auto_item(db, item_id, keep_order=keep_order, authority=await creds.capture())
+    except LookupError:
+        raise HTTPException(404, "Auto-queue item not found") from None
+    except CloneRefused as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "error": "auto_item_not_waiting",
+                "message": "Only a job that is still waiting for a printer can be cloned in the AutoQueue.",
+            },
+        ) from exc
+    except QueueSourceError as exc:
+        raise refusal(exc) from exc
+    response = await get_auto_queue_item(clone.id, db, current_user)
+    from backend.app.services.queue_add_effects import announce_queue_add
+
+    await announce_queue_add(response.library_file_name or response.archive_name or f"Job #{clone.id}")
     return response
 
 

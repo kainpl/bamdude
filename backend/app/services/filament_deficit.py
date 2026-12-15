@@ -1,10 +1,14 @@
 """Will this print run the spool out, and by how much.
 
-⚠️ **This warns. It never blocks.** A farm routinely finishes a spool mid-plate
-and swaps it, and refusing to dispatch would stop work the operator fully
-intended. What was missing is being told at all: BamDude's only sufficiency
-check lived in the print dialog, so an auto-dispatched job — which never opens
-one — went out with nothing said (upstream #2779).
+⚠️ **This warns. It blocks only when the farm asked it to.** A farm routinely
+finishes a spool mid-plate and swaps it, and refusing to dispatch would stop
+work the operator fully intended. What was missing is being told at all:
+BamDude's only sufficiency check lived in the print dialog, so an
+auto-dispatched job — which never opens one — went out with nothing said
+(upstream #2779). With «Loaded filament first» on (``queue_loaded_filament_first``,
+upstream #3587, G02 N12) the printer queue reads the same answer before the
+claim and lets the job wait, «Print anyway» on its row (``skip_filament_check``)
+being the person's way past it; off, nothing waits for it.
 
 ⚠️ **AMS backup slots are pooled into the answer** (upstream `df5aa04d`). With
 auto-refill on, the AMS switches to another slot of the same filament when one
@@ -142,3 +146,43 @@ def compute_shortfalls(
         )
 
     return shortfalls
+
+
+async def shortfalls_for(db, item, printer_id: int, mapping, *, cache=None) -> tuple[list[SlotShortfall], list[dict]]:
+    """The slots ``item`` would run out on ``printer_id`` with ``mapping``, and the loaded slots judged.
+
+    One reading for the dispatch's warning and the queue's «Loaded filament first» wait (G02 N12): the
+    job's plate requirements, the printer's live slots (an advertised profile read as the spool it really
+    is), the inventory's remaining grams and the printer's own auto-refill. ``([], [])`` when any of them is
+    unavailable — silence is never a shortfall.
+    """
+    from backend.app.services.print_scheduler import scheduler as _sched
+    from backend.app.services.printer_manager import printer_manager, tray_layout_of
+
+    if item is None or not mapping:
+        return [], []
+    status = printer_manager.get_status(printer_id)
+    if status is None:
+        return [], []
+    requirements = await _sched._get_filament_requirements(db, item, cache)
+    if not requirements:
+        return [], []
+    loaded = _sched._build_loaded_filaments(status, printer_id)
+    if not loaded:
+        return [], []
+    remaining = await _sched._build_inventory_remain_overrides(db, printer_id, loaded)
+    # ⚠️ Only slots whose remaining we actually track are judged; see the
+    # module docstring on why silence must not read as empty.
+    shortfalls = compute_shortfalls(
+        requirements,
+        loaded,
+        mapping,
+        remaining or {},
+        # ⚠️ ``ams_auto_switch_filament`` is what the state actually calls it
+        # (home_flag bit 10, BS AutoRefill). Guessing the name here would
+        # have silently disabled the backup pooling — getattr returns the
+        # default and nothing complains.
+        auto_refill=bool(getattr(status, "ams_auto_switch_filament", False)),
+        layout=tray_layout_of(printer_id, printer_manager),
+    )
+    return shortfalls, loaded

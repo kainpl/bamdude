@@ -39,6 +39,8 @@ import { Button } from './Button';
 import { BugReportBubble } from './BugReportBubble';
 import { isAnyModalOpen } from './modalStack';
 import { Modal } from './Modal';
+import { QueueTodoLauncher } from './QueueTodoLauncher';
+import { useQueueTodo } from '../hooks/useQueueTodo';
 import { NavDot, NavPill, type NavDotTone } from './sidebar/NavMarks';
 import { EmbeddedCameraProvider } from '../contexts/EmbeddedCameraContext';
 
@@ -397,6 +399,9 @@ export function Layout() {
   const canReadQueue = !authEnabled || (!!user && (hasPermission('queue:read_all') || hasPermission('queue:read_own')));
   const canReadAutoQueue = !authEnabled || (!!user && hasPermission('queue:read'));
   const queueStatus = useQueueStatus(true);
+  // What the waiting queues need a person for (upstream #3615, G02 N15): asked here so the button takes a
+  // place only while the list holds something.
+  const todoCount = useQueueTodo().data?.count ?? 0;
   const maintenanceAttention = useMaintenanceAttention();
   const { data: queueSummary, isError: queueSummaryError } = useQueueSummary(canReadQueue);
   const { data: autoQueueSummary, isError: autoQueueSummaryError } = useAutoQueuePendingSummary(canReadAutoQueue);
@@ -903,6 +908,8 @@ export function Layout() {
   const iconClass =
     'p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white';
   const footerIcons: React.ReactNode[] = [
+    // The compact layout's header carries it; the drawer's footer would be a second copy.
+    !isSidebarCompact && todoCount > 0 ? <QueueTodoLauncher key="todo" /> : null,
     maySeeSensors && hasSensors ? (
       // ⚠️ Open AND close live on the wrapper. The popover used to own its own
       // close, so hovering the icon and walking away left it up for good — the
@@ -1003,6 +1010,7 @@ export function Layout() {
             />
           </a>
           <div className="ml-auto flex items-center gap-1">
+            {todoCount > 0 && <QueueTodoLauncher />}
             {inboxVisible && (
               <NavLink
                 to="/notifications"
@@ -1382,6 +1390,7 @@ export function Layout() {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1">
+              {todoCount > 0 && <QueueTodoLauncher />}
               {updateCheck?.update_available && (
                 <button
                   onClick={() => navigate('/settings')}

@@ -67,6 +67,7 @@ from backend.app.utils.tray_ids import (
     legacy_tray_index,
     local_slot,
     normalize_am_unit_id,
+    parse_mask,
     regular_slot_key,
     split_wire_slot,
     stamp_ams_type,
@@ -2114,6 +2115,12 @@ class PrinterState:
     # (upstream #2587) — see printer_manager.resolve_expected_tray.
     tray_tar: int = 255
     tray_pre: int = 255
+    # The AMS's tray_exist_bits / tray_read_done_bits / tray_reading_bits as ints (the bit of a slot is
+    # tray_flag_bit), None until a status frame reports them, then kept from the last one that did. A spool
+    # loaded during a print is present but not read until something asks (upstream #3131, G02 C25).
+    tray_exist_bits: int | None = None
+    tray_read_done_bits: int | None = None
+    tray_reading_bits: int | None = None
     # Last valid tray_now (0-253) - survives unload (255) for usage tracking after print completes
     last_loaded_tray: int = -1
     # Pending load target - used to track what tray we're loading for H2D disambiguation
@@ -6338,6 +6345,12 @@ class BambuMQTTClient:
         # sync with BamDude's AMS card (upstream Bambuddy #1726). See the
         # helper's docstring for the full rationale and the printer-shutdown
         # guard.
+        # The slot masks (upstream #3131, G02 C25): which slots hold a spool, which the AMS has read and which it is
+        # reading. From the printer's status only (a command's acknowledgement is not its status).
+        if isinstance(ams_data, dict) and presence_is_status:
+            for mask_key in ("tray_exist_bits", "tray_read_done_bits", "tray_reading_bits"):
+                if mask_key in ams_data:
+                    setattr(self.state, mask_key, parse_mask(ams_data[mask_key]))
         if isinstance(ams_data, dict):
             apply_tray_exist_bits(
                 merged_ams,

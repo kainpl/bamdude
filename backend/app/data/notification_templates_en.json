@@ -64,6 +64,11 @@
     "title_template": "Possible Print Failure Detected",
     "body_template": "{printer}: {task_name}\nProvider: {provider}\nPrint quality: {print_quality}\nConfidence: {confidence}\nAction taken: {action}"
   },
+  "plate_changer_empty": {
+    "name": "Plate Changer Empty",
+    "title_template": "Plate Changer Empty",
+    "body_template": "{printer}: all {capacity} plates used. Refill the plate changer and empty its bin, then reset the count on the printer card. The queue sends this printer nothing until then."
+  },
   "plate_not_empty": {
     "name": "Plate Not Empty",
     "title_template": "Plate Not Empty - Print Paused",
@@ -165,9 +170,14 @@
     "body_template": "{printer}: {job_name}\nEstimated: {estimated_time}"
   },
   "queue_job_waiting": {
-    "name": "AutoQueue needs attention",
-    "title_template": "Some AutoQueue jobs need attention",
+    "name": "Queue needs attention",
+    "title_template": "Some queued jobs need attention",
     "body_template": "{job_name} · {target_model}\n{waiting_reason}"
+  },
+  "filament_out_of_stock": {
+    "name": "Filament Out of Stock",
+    "title_template": "Filament Out of Stock",
+    "body_template": "{job_name} · {target_model}\nWaits for {filament} – none left in inventory"
   },
   "queue_job_skipped": {
     "name": "Queue Job Skipped",

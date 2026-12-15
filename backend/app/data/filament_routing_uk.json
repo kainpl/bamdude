@@ -50,6 +50,7 @@
   "printer_busy": "Черга принтера зайнята.",
   "previous_print_failed": "Попередній друк завершився помилкою.",
   "queue_halted": "Черга принтера зупинена після невдалого або скасованого друку; відновіть її, щоб принтер отримав нову роботу.",
+  "plate_changer_empty": "Змінювач пластин принтера порожній; поповніть його, спорожніть лоток і скиньте лічильник на картці принтера, щоб принтер отримав нову роботу.",
   "feed_state_changed": "Філамент у лотку, з якого мав іти друк, змінився під час підготовки, тож друк не запущено.",
   "dispatch_claim_changed": "Ця спроба запуску більше не володіє завданням черги.",
   "source_read_forbidden": "У вас немає дозволу на читання цього джерела.",
@@ -72,6 +73,9 @@
     "wanted_and_loaded": "Канал {slot} потребує {wanted}; у лотках: {loaded}.",
     "wanted_nothing_loaded": "Канал {slot} потребує {wanted}; лотки порожні.",
     "wanted_only": "Канал {slot} потребує {wanted}.",
+    "wanted_in_colour": "{wanted} кольору {colour}",
+    "none_left": "{wanted} – немає в інвентарі",
+    "on_printer": "{printer}: {message}",
     "print_tools": "PrintTool: {print_tools}.",
     "filament": "Філамент: {filament}.",
     "blocked": "Не дозволено: {blocked}."

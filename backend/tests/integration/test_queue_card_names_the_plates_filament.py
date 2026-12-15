@@ -161,6 +161,7 @@ async def test_an_archive_row_shows_its_own_plates_filament_and_only_what_it_use
     row = await row_of(async_client, item.id)
     # Plate 2 lists the black filament too, at 0 g: it is not what the plate prints.
     assert (row["filament_type"], row["filament_color"]) == ("PLA", GREY)
+    assert row["filaments"] == [{"type": "PLA", "color": GREY}]
 
 
 async def test_a_captured_job_shows_its_plates_filaments_out_of_its_own_copy(
@@ -179,6 +180,9 @@ async def test_a_captured_job_shows_its_plates_filaments_out_of_its_own_copy(
 
     row = await row_of(async_client, items[0].id)
     assert (row["filament_type"], row["filament_color"]) == ("PLA, PETG", f"{WHITE},{RED}")
+    # Material and colour together, as each filament is (upstream #3742): the two lines above
+    # list them apart and cannot be read back into pairs.
+    assert row["filaments"] == [{"type": "PLA", "color": WHITE}, {"type": "PETG", "color": RED}]
 
 
 async def test_a_row_naming_no_plate_keeps_the_files_description(
@@ -190,3 +194,4 @@ async def test_a_row_naming_no_plate_keeps_the_files_description(
 
     row = await row_of(async_client, item.id)
     assert (row["filament_type"], row["filament_color"]) == ("PLA", BLACK)
+    assert row["filaments"] is None

@@ -83,8 +83,11 @@ def original_source_access(authority, *, archive_id=None, library_file_id=None):
     return check
 
 
-def queue_item_access(items):
-    """Recheck the existing queue-source visibility rule on current rows."""
+def queue_item_access(items, *, model=None):
+    """Recheck the existing queue-source visibility rule on current rows.
+
+    ``model`` is the rows' table: a printer queue's job by default, ``AutoQueueItem`` for an
+    AutoQueue job's copy (G02 N11) -- the same rule, own or ``queue:read_all``."""
     pins = tuple((item.id, item.recovery_identity, item.queue_source_id) for item in items)
 
     async def check(db, principal):
@@ -93,7 +96,7 @@ def queue_item_access(items):
         from backend.app.models.print_queue import PrintQueueItem
 
         for item_id, identity, source_id in pins:
-            item = await db.get(PrintQueueItem, item_id, populate_existing=True)
+            item = await db.get(model or PrintQueueItem, item_id, populate_existing=True)
             if item is None or (item.recovery_identity, item.queue_source_id) != (identity, source_id):
                 raise HTTPException(404, "Queue item not found")
             if principal.capture.kind == "session":

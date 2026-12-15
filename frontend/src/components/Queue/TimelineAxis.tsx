@@ -57,7 +57,8 @@ export function TimelineAxis({ ticks, windowStartMs, windowDurationMs, nowMs, la
         {ticks.map(tick => {
           const left = (tick - windowStartMs) * pxPerMs;
           return (
-            <div key={tick} className="absolute top-0 h-full flex flex-col items-start" style={{ left }}>
+            <div key={tick} className="absolute top-0 h-full flex flex-col items-start" style={{ left }}
+              data-testid="timeline-tick">
               <div className="h-2" />
               <div className="flex-1 w-px bg-bambu-dark-tertiary/60" />
               <div className="absolute bottom-1 left-1 text-[10px] text-bambu-gray">{formatTick(tick)}</div>

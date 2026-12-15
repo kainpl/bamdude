@@ -309,6 +309,20 @@ def test_an_empty_hotend_does_not_count_its_last_nozzle():
     assert snap.nozzle_diameters == {1: (0.4,), 0: (0.2,)}
 
 
+def test_the_h2c_fixed_left_hotend_counts_with_its_empty_looking_fields():
+    # upstream 6fe36ce77 (#3803): the H2C's fixed left hotend (id 1) has no
+    # chip and reads serial "N/A" with no temperature rating whatever is fitted.
+    # Only the carriage (id 0) can stand empty, so a size only the left side
+    # had must still reach routing.
+    snap = _nozzle_state(
+        [
+            {"id": 0, "diameter": "0.4", "sn": "SN123", "tm": 300},
+            {"id": 1, "diameter": "0.6", "sn": "N/A", "tm": 0},
+        ]
+    )
+    assert snap.nozzle_diameters == {0: (0.4,), 1: (0.6,)}
+
+
 def test_emptiness_has_to_be_stated():
     # A firmware that reports neither field has told us nothing: that is not
     # an empty hotend, and reading it as one would switch the guard off.

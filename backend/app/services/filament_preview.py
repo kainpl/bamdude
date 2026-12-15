@@ -38,6 +38,7 @@ from backend.app.services.filament_routing import (
 )
 from backend.app.services.printer_location_service import load_tree, subtree_ids
 from backend.app.services.printer_manager import printer_manager
+from backend.app.utils.color_utils import forced_colors_match
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_configs import requires_left_tpu_firmware_check
 from backend.app.utils.printer_models import is_dual_nozzle_model, normalize_model_name
@@ -99,7 +100,8 @@ def explain_channels(req, policy, snapshot, result, *, filament_scope):
                     "profile": source.rule_variant,
                     "status": "compatible" if fits else "unknown" if unknown else "incompatible",
                     "reason": why,
-                    "color_matches": bool(required_color and required_color == normalized_color(source.rule_color)),
+                    # The colour the routing accepts for a forced channel: one no eye tells apart (#3763).
+                    "color_matches": forced_colors_match(required_color, source.rule_color),
                     # A direct rack (H3C, P3C): the source as people read it (``AMS-3H 5``,
                     # ``Ext-3``) and the PrintTool it prints through — the server's words,
                     # the dialog computes none. None on every other printer.

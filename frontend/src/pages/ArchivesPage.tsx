@@ -3,6 +3,7 @@ import { ArchiveEnergyFact } from '../components/ArchiveEnergy';
 import { ArchiveWearFact } from '../components/ArchiveWear';
 import { hasWearFact } from '../utils/archiveWear';
 import { hasEnergyFact } from '../utils/archiveEnergy';
+import { preheatNoteText } from '../utils/queuePreheat';
 import { RecoveryEndTime } from '../components/RecoveryEndTime';
 import { useState, useRef, useEffect, useCallback, useId, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -34,6 +35,7 @@ import {
   Star,
   Tag,
   StickyNote,
+  Flame,
   FolderInput,
   FolderOpen,
   Calendar,
@@ -277,6 +279,8 @@ function ArchiveCard({
 
   // Use pre-computed duplicate sequence and original archive ID from list response
   const duplicateSequence = archive.duplicate_sequence ?? 0;
+  // The print's preheat ran out of time and it went anyway (upstream #3839).
+  const preheatNote = preheatNoteText(archive.preheat_note, t);
   const originalArchiveId = archive.original_archive_id ?? null;
 
   const plates = platesData?.plates ?? [];
@@ -1210,8 +1214,18 @@ function ArchiveCard({
         </div>
 
         {/* Tags & Notes */}
-        {(archive.tags || archive.notes) && (
+        {(archive.tags || archive.notes || preheatNote) && (
           <div className="flex flex-wrap items-center gap-1.5 mb-3">
+            {preheatNote && (
+              <div
+                className="flex items-center gap-1 px-1.5 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 rounded text-xs"
+                data-hint={preheatNote}
+                aria-label={preheatNote}
+                data-testid="archive-preheat-note"
+              >
+                <Flame className="w-3 h-3" />
+              </div>
+            )}
             {archive.notes && (
               <div
                 className="flex items-center gap-1 px-1.5 py-0.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 rounded text-xs"

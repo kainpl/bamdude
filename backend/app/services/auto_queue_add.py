@@ -416,6 +416,7 @@ async def build_auto_queue_rows(
                     manual_start=data.manual_start,
                     auto_off_after=data.auto_off_after,
                     require_previous_success=data.require_previous_success,
+                    label=data.label,
                     status="pending",
                     print_time_seconds=print_time,
                     batch_id=batch_id,

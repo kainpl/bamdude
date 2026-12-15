@@ -1,8 +1,16 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PrinterLocationSelect } from '../PrinterLocationSelect';
 import { Sparkles } from 'lucide-react';
+import { api } from '../../api/client';
 import type { AutoQueueFilamentOverride, FeedPolicy, Printer, RoutingPreview } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
+import { formatWeight } from '../../utils/weight';
+import { getColorName } from '../../utils/colors';
+import { stockShortage } from '../../utils/filamentStock';
+import { ChannelSuggestions } from './ChannelSuggestions';
 import type { AutoModeOptionsState } from './types';
 import { modelCompatibility, type ModelCompatibilityMatrix } from '../../utils/modelCompatibility';
 import { Select } from '../Select';
@@ -22,6 +30,8 @@ interface AutoModeOptionsProps {
   onRetry?: () => void;
   overrides?: AutoQueueFilamentOverride[];
   onOverridesChange?: (overrides: AutoQueueFilamentOverride[]) => void;
+  /** Copies the job makes of a plate: what a pinned channel needs from the inventory. */
+  copiesForPlate?: (plateIndex: number) => number;
 }
 
 /**
@@ -31,8 +41,53 @@ interface AutoModeOptionsProps {
  * required filaments from the 3MF when target_model is left empty.
  */
 export function AutoModeOptions({ options, onChange, printers, slicedForModel, modelMatrix, locked = false,
-  preview, loading, failed, onRetry, overrides = [], onOverridesChange }: AutoModeOptionsProps) {
+  preview, loading, failed, onRetry, overrides = [], onOverridesChange, copiesForPlate }: AutoModeOptionsProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const { hasPermission } = useAuth();
+  const editable = !!onOverridesChange;
+  const canReadStock = hasPermission('inventory:read');
+  const canChangeStockSetting = hasPermission('settings:update');
+  const suggestModel = options.target_model ?? slicedForModel ?? null;
+
+  // G02 N16 (upstream #3590): what a channel could be pinned to – the filaments loaded on the job's
+  // model now and, with the farm's setting on, the inventory's stock.
+  const loadedQuery = useQuery({
+    queryKey: ['available-filaments', suggestModel, options.target_location_id ?? null],
+    queryFn: () => api.getAvailableFilaments(suggestModel as string, options.target_location_id ?? undefined),
+    enabled: editable && !!suggestModel,
+    staleTime: 30_000,
+  });
+  const stockQuery = useQuery({
+    queryKey: ['filament-stock'],
+    queryFn: api.getFilamentStock,
+    enabled: editable && canReadStock,
+    staleTime: 30_000,
+  });
+  const stockSetting = useMutation({
+    mutationFn: (enabled: boolean) => api.updateSettings({ filament_override_inventory: enabled }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['filament-stock'] });
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
+    onError: () => showToast(t('filamentRouting.inventoryColoursFailed'), 'error'),
+  });
+  const loaded = loadedQuery.data ?? [];
+  const stockInfo = stockQuery.data;
+  const stock = stockInfo?.enabled && stockInfo.inventory_available ? stockInfo.filaments : null;
+
+  // What each pinned channel needs, over every plate of the job and its copies.
+  const neededGrams = useMemo(() => {
+    const needed = new Map<number, number>();
+    for (const plate of preview?.plates ?? []) {
+      const copies = copiesForPlate?.(plate.requested_plate_id) ?? 1;
+      for (const filament of plate.filaments) {
+        needed.set(filament.slot_id, (needed.get(filament.slot_id) ?? 0) + (filament.used_grams || 0) * copies);
+      }
+    }
+    return needed;
+  }, [preview, copiesForPlate]);
 
   // The file's model can target exact or explicitly compatible machines.
   const availableModels = useMemo(() => {
@@ -144,6 +199,19 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
         </button>
       </label>
 
+      {editable && canReadStock && stockInfo?.inventory_available && (
+        <label className="flex items-start gap-2 text-xs cursor-pointer"
+          data-hint={canChangeStockSetting ? undefined : t('filamentRouting.inventoryColoursNoPermission')}>
+          <input type="checkbox" className="mt-0.5" data-testid="filament-override-inventory"
+            checked={stockInfo.enabled} disabled={!canChangeStockSetting || stockSetting.isPending}
+            onChange={event => stockSetting.mutate(event.target.checked)} />
+          <span className="min-w-0 flex-1">
+            <span className="text-white">{t('filamentRouting.inventoryColours')}</span>
+            <span className="block text-bambu-gray">{t('filamentRouting.inventoryColoursDesc')}</span>
+          </span>
+        </label>
+      )}
+
       <div aria-live="polite" className="space-y-3 text-xs">
         {loading && <p className="text-bambu-gray">{t('filamentRouting.loading')}</p>}
         {failed && <div className="text-amber-300">
@@ -160,6 +228,11 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
               ...overrides.filter(value => value.slot_id !== filament.slot_id),
               { ...override, slot_id: filament.slot_id, ...patch },
             ]);
+            const shortage = stockShortage(override, filament.type, stock, neededGrams.get(filament.slot_id) ?? 0);
+            const pinned = override?.color ? {
+              filament: override.type || filament.type,
+              colour: override.color_name || getColorName(override.color, override.type || filament.type, override.tray_info_idx),
+            } : null;
             return <div key={filament.slot_id} className="rounded bg-bambu-dark-secondary p-2 space-y-2">
               <div className="flex gap-2 items-center text-white">
                 <span>{t('filamentRouting.channel', { id: filament.slot_id })}</span>
@@ -167,6 +240,9 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
                 <span>{filament.color ?? '–'}</span>
                 {filament.nozzle_id != null && <span className="text-bambu-gray">{t('filamentRouting.nozzle', { id: filament.nozzle_id })}</span>}
               </div>
+              {editable && <ChannelSuggestions slotId={filament.slot_id} type={override?.type || filament.type}
+                loaded={loaded} stock={stock}
+                onPick={pick => update({ ...pick, force_color_match: true })} />}
               <div className="flex gap-3 flex-wrap items-center">
                 <label className="text-bambu-gray">{t('filamentRouting.material')}
                   <input aria-label={t('filamentRouting.materialForChannel', { id: filament.slot_id })}
@@ -177,7 +253,7 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
                 <label className="flex items-center gap-2 text-bambu-gray">{t('filamentRouting.color')}
                   <input type="color" aria-label={t('filamentRouting.colorForChannel', { id: filament.slot_id })}
                     value={`#${(override?.color ?? filament.color ?? 'FFFFFF').replace('#', '').slice(0, 6)}`}
-                    onChange={event => update({ color: event.target.value })} className="w-7 h-6 bg-transparent" />
+                    onChange={event => update({ color: event.target.value, color_name: null })} className="w-7 h-6 bg-transparent" />
                 </label>
                 <label className="flex items-center gap-2 text-white">
                   <input type="checkbox" checked={override?.force_color_match ?? false}
@@ -189,6 +265,13 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
                   {t('filamentRouting.reset')}
                 </button>}
               </div>
+              {shortage && pinned && <p className="text-amber-300">
+                {shortage.kind === 'none'
+                  ? t('filamentRouting.stockNoneWarning', pinned)
+                  : t('filamentRouting.stockShort', { ...pinned,
+                    remaining: formatWeight(shortage.remaining, t),
+                    needed: formatWeight(neededGrams.get(filament.slot_id) ?? 0, t) })}
+              </p>}
             </div>;
           })}
           {plate.status === 'ok' && <>

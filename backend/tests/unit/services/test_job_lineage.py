@@ -51,6 +51,23 @@ def test_a_direct_job_stamps_no_auto_identity():
     assert (archive.queue_item_identity, archive.source_auto_identity) == ("q-2", None)
 
 
+def test_the_jobs_label_becomes_the_prints_note():
+    """Upstream #3847 (G02 N08): the archive search finds the print by the label its job carried."""
+    archive = PrintArchive()
+
+    job_lineage.stamp_execution(archive, PrintQueueItem(recovery_identity="q-3", label="Order #7652"))
+
+    assert archive.notes == "Order #7652"
+
+
+def test_a_job_without_a_label_leaves_the_note_alone():
+    archive = PrintArchive(notes="kept")
+
+    job_lineage.stamp_execution(archive, PrintQueueItem(recovery_identity="q-4"))
+
+    assert archive.notes == "kept"
+
+
 def test_only_the_allowed_places_write_lineage():
     writers = set()
     for rel, tree in _sources():

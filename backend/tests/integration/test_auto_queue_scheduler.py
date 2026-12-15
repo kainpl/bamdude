@@ -670,6 +670,23 @@ class TestRequirePreviousSuccessRoutesAround:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_the_label_is_carried_onto_the_per_printer_row(
+        self, db_session, scheduler, printer_factory, routing_item
+    ) -> None:
+        """A job's own label, such as an order number, stays with it on the printer it is routed to (#3847)."""
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI")
+        db_session.add(routing_item(target_model="A1MINI", status="pending", position=1, label="Order #7652"))
+        await db_session.commit()
+
+        p_elig, p_sched = _patch_printer_manager({printer.id})
+        with p_elig, p_sched:
+            await scheduler.tick()
+
+        placed = (await db_session.execute(select(PrintQueueItem))).scalars().one()
+        assert placed.label == "Order #7652"
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_acknowledging_the_failure_lets_the_waiting_job_through(
         self, db_session, scheduler, printer_factory, routing_item
     ) -> None:
@@ -785,6 +802,89 @@ class TestAHaltedQueueGetsNoWork:
                 pending_rows=(),
             )
         )
+
+
+class TestAnEmptyPlateChangerGetsNoWork:
+    """Upstream #3575 (G02 N14, owner: filtered like a halted queue). A swap printer whose plate changer has no
+    plate left is passed over -- and never woken -- until a person refills it."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_job_goes_to_the_printer_with_plates(
+        self, db_session, scheduler, printer_factory, routing_item
+    ) -> None:
+        # The empty printer has the LOWER id: it would win the tie.
+        empty, _empty_q = await _make_printer_with_queue(
+            db_session,
+            printer_factory,
+            name="empty",
+            model="A1MINI",
+            swap_mode_enabled=True,
+            plate_capacity=5,
+            plates_remaining=0,
+        )
+        other, other_q = await _make_printer_with_queue(db_session, printer_factory, name="other", model="A1MINI")
+        db_session.add(routing_item(target_model="A1MINI", status="pending", position=1))
+        await db_session.commit()
+
+        p_elig, p_sched = _patch_printer_manager({empty.id, other.id})
+        with p_elig, p_sched:
+            await scheduler.tick()
+
+        placed = (await db_session.execute(select(PrintQueueItem))).scalars().all()
+        assert [row.queue_id for row in placed] == [other_q.id]
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_only_fit_printer_being_empty_keeps_the_job_waiting_and_names_it(
+        self, db_session, scheduler, printer_factory, routing_item
+    ) -> None:
+        empty, _queue = await _make_printer_with_queue(
+            db_session,
+            printer_factory,
+            name="empty",
+            model="A1MINI",
+            swap_mode_enabled=True,
+            plate_capacity=5,
+            plates_remaining=0,
+        )
+        db_session.add(routing_item(target_model="A1MINI", status="pending", position=1))
+        await db_session.commit()
+
+        p_elig, p_sched = _patch_printer_manager({empty.id})
+        with p_elig, p_sched:
+            await scheduler.tick()
+
+        assert (await db_session.execute(select(PrintQueueItem))).scalars().all() == []
+        item = (await db_session.execute(select(AutoQueueItem))).scalars().one()
+        assert item.status == "pending"
+        assert (item.waiting_reason or "").startswith("empty: ")
+        assert "plate changer" in item.waiting_reason.lower()
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_count_outside_swap_mode_is_not_read(
+        self, db_session, scheduler, printer_factory, routing_item
+    ) -> None:
+        """Counted in Swap mode only (owner, 2026-12-14): a stored zero on a printer out of it stops nothing."""
+        printer, queue = await _make_printer_with_queue(
+            db_session,
+            printer_factory,
+            name="plain",
+            model="A1MINI",
+            swap_mode_enabled=False,
+            plate_capacity=5,
+            plates_remaining=0,
+        )
+        db_session.add(routing_item(target_model="A1MINI", status="pending", position=1))
+        await db_session.commit()
+
+        p_elig, p_sched = _patch_printer_manager({printer.id})
+        with p_elig, p_sched:
+            await scheduler.tick()
+
+        placed = (await db_session.execute(select(PrintQueueItem))).scalars().all()
+        assert [row.queue_id for row in placed] == [queue.id]
 
 
 class TestAStalledQueueTellsTheOperator:

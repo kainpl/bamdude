@@ -13,6 +13,7 @@ alias for its preset).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
@@ -157,3 +158,54 @@ def best_product_line_match(
         if rank is not None and (best_rank is None or rank < best_rank):
             best, best_rank = filament, rank
     return best
+
+
+class ColourNames:
+    """A strict channel's colour named by the catalogue in a refusal (G02 N16), read at most once.
+
+    Asked only for a colour the job did not save a name with
+    (``filament_routing.channel_colour``'s ``colour_hex``). Hex is not unique, so
+    a name is given only when it is the only one: among the rows of the
+    channel's product line when its variant names one, else among every Bambu
+    row at that hex. Anything else keeps the hex -- a wrong name would send the
+    operator for the wrong spool.
+    """
+
+    def __init__(self) -> None:
+        self._table: dict[str, list[tuple[str, str]]] | None = None
+
+    async def _load(self, db: AsyncSession) -> dict[str, list[tuple[str, str]]]:
+        if self._table is None:
+            rows = (
+                await db.execute(
+                    select(ColorCatalogEntry.hex_color, ColorCatalogEntry.material, ColorCatalogEntry.color_name).where(
+                        func.upper(ColorCatalogEntry.manufacturer) == BAMBU_MANUFACTURER
+                    )
+                )
+            ).all()
+            table: dict[str, list[tuple[str, str]]] = {}
+            for hex_colour, material, name in rows:
+                key = (hex_colour or "").strip().lstrip("#").upper()[:6]
+                if key and (name or "").strip():
+                    table.setdefault(key, []).append(((material or "").strip().upper(), name.strip()))
+            self._table = table
+        return self._table
+
+    async def name(self, db: AsyncSession, hex_colour: str, variant: str | None) -> str | None:
+        rows = (await self._load(db)).get((hex_colour or "").upper()[:6], [])
+        line = tray_product_line(None, variant).upper() if variant else ""
+        if line:
+            rows = [row for row in rows if row[0] == line]
+        names = {name for _, name in rows}
+        return next(iter(names)) if len(names) == 1 else None
+
+    async def named(self, db: AsyncSession, params: Mapping) -> dict:
+        """``params`` with the catalogue's name in place of a strict channel's hex, when it has one."""
+        params = dict(params)
+        hex_colour = params.pop("colour_hex", None)
+        variant = params.pop("colour_variant", None)
+        if hex_colour:
+            name = await self.name(db, hex_colour, variant)
+            if name:
+                params["colour"] = name
+        return params

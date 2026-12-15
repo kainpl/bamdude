@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 
 from pydantic import ValidationError
@@ -860,6 +860,9 @@ class PrinterManager:
         # clear and the scheduler may proceed. Rehydrated from DB at startup so an Auto Off
         # power cycle can't silently bypass a pending confirmation.
         self._awaiting_plate_clear: set[int] = set()
+        # A queue job's preheat / heat soak running on the printer (upstream #3839): written only by
+        # ``services/preheat`` while its stage runs, shown on the status. None outside the stage.
+        self._queue_preheat: dict[int, dict] = {}
         # Macro completion waiters: dispatch pipeline registers an Event here,
         # _broadcast_macro_complete sets it when stg_cur transitions to idle.
         self._macro_waiters: dict[int, tuple[asyncio.Event, dict]] = {}
@@ -1070,6 +1073,25 @@ class PrinterManager:
     def is_awaiting_plate_clear(self, printer_id: int) -> bool:
         """Returns True when the printer's queue is blocked on user plate-clear confirmation."""
         return printer_id in self._awaiting_plate_clear
+
+    def get_queue_preheat(self, printer_id: int) -> dict | None:
+        """The queue job heating this printer before its start, if any (upstream #3839)."""
+        return self._queue_preheat.get(printer_id)
+
+    async def publish_queue_preheat(self, printer_id: int, info: dict | None) -> None:
+        """Set or clear the preheat stage shown on the printer (upstream #3839).
+
+        BamDude-side like the plate-clear gate, so nothing from the printer carries it to the card, the
+        queue row or the Cam Wall: a change is pushed here.
+        """
+        if info is None:
+            if self._queue_preheat.pop(printer_id, None) is None:
+                return
+        else:
+            if self._queue_preheat.get(printer_id) == info:
+                return
+            self._queue_preheat[printer_id] = dict(info)
+        await self._broadcast_status_change(printer_id)
 
     def set_awaiting_plate_clear(self, printer_id: int, awaiting: bool) -> None:
         """Arm or release the plate-clear gate. Persists to ``Printer.awaiting_plate_clear``
@@ -2064,8 +2086,12 @@ class PrinterManager:
         macro_name: str,
         *,
         may_run: Callable[[], bool] | None = None,
+        on_send: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[bool, str]:
         """Send a macro and block until ``on_macro_complete`` fires or the printer disconnects.
+
+        ``on_send`` is awaited once, right before the command goes out -- after the connection and ``may_run``
+        let it -- for what a sent macro means whatever its answer (a swap's ``change_table`` spends a plate).
 
         Uses :func:`macro_executor.send_macro_and_await_ack` for the initial
         send+ACK, then waits for the ``stg_cur`` idle transition (reported by
@@ -2110,6 +2136,8 @@ class PrinterManager:
         offline_since: float | None = None
         watched = client  # identity, so a swap can be named rather than guessed at
         try:
+            if on_send is not None:
+                await on_send()
             ack_ok, ack_msg = await send_macro_and_await_ack(client, gcode, macro_name, model)
             if may_run is not None and not may_run():
                 return False, "Print superseded"
@@ -3429,6 +3457,9 @@ def printer_state_to_dict(
         # The BIQU Panda Breath bound to this printer (upstream #1466). Always present, None
         # without one, so a WebSocket merge drops a device that went away.
         "panda_breath": panda_breath_service.state_for_printer(printer_id),
+        # A queue job's preheat / heat soak (upstream #3839). Always present, None outside the stage, so a
+        # WebSocket merge drops a stage that ended.
+        "queue_preheat": printer_manager.get_queue_preheat(printer_id) if printer_id is not None else None,
         # Whether Repeat has a finished row to re-arm — the card draws the
         # button only when this is True. A DB question, so the async callers
         # answer it (``plate_hold.repeat_available``) and hand it in here; the

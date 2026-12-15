@@ -275,7 +275,10 @@ class PrintCommandRejectedError(RuntimeError):
     reporting ``HMS_MQTT_VERIFY_FAILED`` will refuse this job and every other
     one until Developer Mode is enabled and the printer restarted, so spending
     the rest of the dispatch window and two more 3MF uploads only burns an
-    upload slot the rest of the farm is queued behind (#2732).
+    upload slot the rest of the farm is queued behind (#2732). The same holds
+    for a printer that answered this start with ``FAILED`` (an H3C refusing
+    the file with HMS 0502-4014, upstream #3886): it looked at the file and
+    will refuse the same upload again.
 
     A ``RuntimeError`` subclass on purpose: both dispatch paths already raise
     ``RuntimeError`` here, so the failure is handled exactly as before — only
@@ -373,6 +376,35 @@ def _bind_conflict(printer_id: int) -> RoutingDeferred:
 
 #: Where an attempt's untyped failure happened, read by :func:`dispatch_failure_code`.
 STAGE_PREPARING = "preparing"
+
+
+async def _keep_preheat_note(db, archive_id: int, note: dict | None) -> None:
+    """The print's archive keeps a preheat that ran out of time (upstream #3839, m311), in the dispatch's
+    transaction, which commits it. Upstream keeps it on the queue job, whose row goes with its success here."""
+    if not isinstance(note, dict) or not note:
+        return
+    from backend.app.models.archive import PrintArchive
+
+    await db.execute(
+        update(PrintArchive)
+        .where(PrintArchive.id == archive_id)
+        .values(preheat_note=json.dumps(note))
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def refuse_empty_plate_changer(db, printer_id: int) -> None:
+    """No start on a swap printer whose plate changer has no plate left (upstream #3575, G02 N14).
+
+    The queue pass already keeps such a printer out, but it read the count once and an upload is slow; this
+    reads it fresh. Before the swap start macro and again before the print command: the changer moves a plate
+    for either, and one with none can damage the printer. A deferral, so a queued job goes back to waiting.
+    """
+    from backend.app.services import plate_changer
+
+    reason = await plate_changer.refusal(db, printer_id)
+    if reason is not None:
+        raise RoutingDeferred(reason)
 
 
 class StartRefused(RoutingDeferred):
@@ -589,6 +621,72 @@ def _mqtt_commands_rejected(status) -> bool:
     return False
 
 
+def _format_fault_code(full_code: str) -> str:
+    """A fault code the way the printer's screen and Bambu's wiki write it.
+
+    ``05024014`` (a ``print_error``) reads ``0502-4014``; a 16-digit ``hms[]``
+    code reads ``0300-0200-0001-8012``.
+    """
+    return "-".join(full_code[i : i + 4] for i in range(0, len(full_code), 4))
+
+
+def _fault_codes(status) -> frozenset[str]:
+    """The fault codes a printer status holds."""
+    return frozenset(
+        err.full_code for err in getattr(status, "hms_errors", None) or [] if getattr(err, "full_code", "")
+    )
+
+
+def _start_failure_faults(status, pre_codes: frozenset[str] = frozenset()) -> list:
+    """The faults a refused start quotes, at most three (upstream #3886).
+
+    Faults that appeared since the send are preferred over ones the printer
+    already held (``pre_codes``), which can be left from an earlier job; among
+    those, faults that stopped the task (severity 1). The command verification
+    fault has its own refusal (#2732) and is never quoted.
+    """
+    from backend.app.services.bambu_mqtt import HMS_MQTT_VERIFY_FAILED
+
+    faults = [
+        err
+        for err in getattr(status, "hms_errors", None) or []
+        if getattr(err, "full_code", "") and err.full_code != HMS_MQTT_VERIFY_FAILED
+    ]
+    faults = [err for err in faults if err.full_code not in pre_codes] or faults
+    stopping = [err for err in faults if getattr(err, "severity", 0) == 1]
+    return (stopping or faults)[:3]
+
+
+def _start_failure_message(printer_id: int, status, pre_codes: frozenset[str] = frozenset()) -> str:
+    """The attempt's error when the printer answered the start with FAILED (upstream #3886).
+
+    Quotes the printer's own faults, described from the bundled HMS catalogue of
+    its model, so the operator reads the printer's reason («The slice file is
+    incomplete …») rather than a guess.
+    """
+    from backend.app.services import hms_catalogue
+
+    quoted = _start_failure_faults(status, pre_codes)
+    if not quoted:
+        return (
+            "The printer refused to start the print and reported no error code. Check the printer's screen, "
+            "then start the job again."
+        )
+    device = hms_catalogue.device_of(printer_id)
+    parts = []
+    for err in quoted:
+        text = f"HMS {_format_fault_code(err.full_code)}"
+        short = getattr(err, "short_code", "") or ""
+        description = hms_catalogue.describe(device, err.full_code, short.replace("_", ""))
+        if description:
+            text += f": {description}"
+        parts.append(text)
+    return (
+        f"The printer refused to start the print ({'; '.join(parts)}). Sending the same file again would be "
+        "refused the same way."
+    )
+
+
 async def _warn_on_filament_deficit(db, job, archive) -> None:
     """Tell the operator this print will empty a slot, and let it run.
 
@@ -598,41 +696,10 @@ async def _warn_on_filament_deficit(db, job, archive) -> None:
     ordinary reasons, and none of them is a reason to stop a print.
     """
     try:
-        from backend.app.services.filament_deficit import compute_shortfalls
-        from backend.app.services.print_scheduler import scheduler as _sched
-        from backend.app.services.printer_manager import tray_layout_of as _tray_layout_of
+        from backend.app.services.filament_deficit import shortfalls_for
 
-        mapping = job.options.get("ams_mapping")
-        if not mapping:
-            return
-
-        status = printer_manager.get_status(job.printer_id)
-        if status is None:
-            return
-
-        item = getattr(job, "queue_item", None)
-        requirements = await _sched._get_filament_requirements(db, item) if item is not None else None
-        if not requirements:
-            return
-
-        loaded = _sched._build_loaded_filaments(status, job.printer_id)
-        if not loaded:
-            return
-
-        remaining = await _sched._build_inventory_remain_overrides(db, job.printer_id, loaded)
-        # ⚠️ Only slots whose remaining we actually track are judged; see the
-        # module docstring on why silence must not read as empty.
-        shortfalls = compute_shortfalls(
-            requirements,
-            loaded,
-            mapping,
-            remaining or {},
-            # ⚠️ ``ams_auto_switch_filament`` is what the state actually calls it
-            # (home_flag bit 10, BS AutoRefill). Guessing the name here would
-            # have silently disabled the backup pooling — getattr returns the
-            # default and nothing complains.
-            auto_refill=bool(getattr(status, "ams_auto_switch_filament", False)),
-            layout=_tray_layout_of(job.printer_id, printer_manager),
+        shortfalls, _loaded = await shortfalls_for(
+            db, getattr(job, "queue_item", None), job.printer_id, job.options.get("ams_mapping")
         )
         if not shortfalls:
             return
@@ -3307,14 +3374,17 @@ class BackgroundDispatchService:
                 # through to the normal start path.
                 from backend.app.services.preheat import preheat_and_soak
 
-                await preheat_and_soak(
+                preheat_note = await preheat_and_soak(
                     db,
                     printer,
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
                     on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    queue_item_id=job.queue_item_id,
+                    owner_id=job.requested_by_user_id,
                 )
+                await _keep_preheat_note(db, archive.id, preheat_note)
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name
@@ -3427,6 +3497,7 @@ class BackgroundDispatchService:
                     job.routing_guard, job.printer_id, bind_generation=bind_generation
                 )
                 await self._verify_routing_claim(db, job)
+                await refuse_empty_plate_changer(db, job.printer_id)
                 from backend.app.services.order_auto_eject import dispatch_check
 
                 await dispatch_check(db, job, printer, self._verify_routing_claim, self._raise_if_cancel_requested)
@@ -3507,6 +3578,7 @@ class BackgroundDispatchService:
                 pre_state = getattr(_post_status, "state", None)
                 pre_subtask_id = getattr(_post_status, "subtask_id", None)
                 pre_gcode_file = getattr(_post_status, "gcode_file", None)
+                pre_fault_codes = _fault_codes(_post_status)
                 if pre_state:
                     await self._secondary(
                         db,
@@ -3525,6 +3597,7 @@ class BackgroundDispatchService:
                         pre_state,
                         pre_subtask_id=pre_subtask_id,
                         pre_gcode_file=pre_gcode_file,
+                        pre_fault_codes=pre_fault_codes,
                     )
 
                 # Register in-memory swap config for on_print_complete's fast
@@ -3910,6 +3983,7 @@ class BackgroundDispatchService:
         """
         self._raise_if_cancel_requested(job)
         await self._verify_routing_claim(db, job)
+        await refuse_empty_plate_changer(db, job.printer_id)
         await settle_plan(
             job.routing_guard,
             job.printer_id,
@@ -4388,14 +4462,17 @@ class BackgroundDispatchService:
                 # heat the chamber (ChamberHeatRefused) propagate, as on the reprint path.
                 from backend.app.services.preheat import preheat_and_soak
 
-                await preheat_and_soak(
+                preheat_note = await preheat_and_soak(
                     db,
                     printer,
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
                     on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    queue_item_id=job.queue_item_id,
+                    owner_id=job.requested_by_user_id,
                 )
+                await _keep_preheat_note(db, archive.id, preheat_note)
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name
@@ -4506,6 +4583,7 @@ class BackgroundDispatchService:
                     job.routing_guard, job.printer_id, bind_generation=bind_generation
                 )
                 await self._verify_routing_claim(db, job)
+                await refuse_empty_plate_changer(db, job.printer_id)
                 from backend.app.services.order_auto_eject import dispatch_check
 
                 await dispatch_check(db, job, printer, self._verify_routing_claim, self._raise_if_cancel_requested)
@@ -4605,6 +4683,7 @@ class BackgroundDispatchService:
                 pre_state = getattr(_post_status, "state", None)
                 pre_subtask_id = getattr(_post_status, "subtask_id", None)
                 pre_gcode_file = getattr(_post_status, "gcode_file", None)
+                pre_fault_codes = _fault_codes(_post_status)
                 if pre_state:
                     await self._secondary(
                         db,
@@ -4623,6 +4702,7 @@ class BackgroundDispatchService:
                         pre_state,
                         pre_subtask_id=pre_subtask_id,
                         pre_gcode_file=pre_gcode_file,
+                        pre_fault_codes=pre_fault_codes,
                     )
 
                 # Register the requesting user so per-user stats filter sees
@@ -4803,6 +4883,7 @@ class BackgroundDispatchService:
         poll_interval: float = 3.0,
         pre_gcode_file: str | None = None,
         phase_b_timeout: float = 180.0,
+        pre_fault_codes: frozenset[str] = frozenset(),
     ) -> str:
         """Wait for the printer to *actually start* a print command, and say how it answered.
 
@@ -4836,10 +4917,25 @@ class BackgroundDispatchService:
         "started" — before #1678, Phase A alone counted as started and a
         printer that accepted-but-stalled wedged the queue item in
         ``printing`` until a container restart.
+
+        Both phases also watch for the printer answering the start with
+        ``FAILED`` (upstream #3886). A printer that refuses the file itself (an
+        H3C with HMS 0502-4014, «the slice file is incomplete») can go PREPARE
+        → FAILED between two polls, so the active state is never seen and the
+        attempt waited out the whole window to end as "accepted, not started".
+        It raises ``PrintCommandRejectedError`` at once, quoting the printer's
+        faults — preferring those not held before the send
+        (``pre_fault_codes``). A ``FAILED`` left from the previous print does
+        not count: when the printer was FAILED before the send, it must show
+        another state first. The fault can come a push after the state, so it
+        is given a few more polls, and a print that starts during them wins.
         """
         deadline = time.monotonic() + timeout
         last_status = None  # captured for #1150 gcode_file discriminator on timeout
         phase_a_reached = False  # subtask_id advanced — command landed, still watching for active state
+        # A FAILED from the previous print sits there until the printer takes the
+        # new file, and must not be read as this one failing (upstream #3886).
+        left_failed = pre_state != "FAILED"
         while time.monotonic() < deadline:
             await asyncio.sleep(poll_interval)
             state = printer_manager.get_status(printer_id)
@@ -4868,6 +4964,22 @@ class BackgroundDispatchService:
                     f"(HMS {_HMS_VERIFY_FAILED_DISPLAY}). Enable Developer Mode on the printer, "
                     "restart it, then start the job again."
                 )
+            if state.state != "FAILED":
+                left_failed = True
+            elif left_failed:
+                refused = await BackgroundDispatchService._await_start_failure_fault(
+                    printer_id, state, pre_fault_codes, poll_interval
+                )
+                if refused is None:
+                    return RESPONSE_ACCEPTED
+                logger.warning(
+                    "Printer %s (%d) answered the print command with FAILED (%s) — the attempt ends now, "
+                    "the same file would be refused again (upstream #3886)",
+                    printer_name,
+                    printer_id,
+                    ", ".join(_format_fault_code(code) for code in sorted(_fault_codes(refused))) or "no fault code",
+                )
+                raise PrintCommandRejectedError(_start_failure_message(printer_id, refused, pre_fault_codes))
             if (
                 not phase_a_reached
                 and pre_subtask_id is not None
@@ -4931,6 +5043,29 @@ class BackgroundDispatchService:
         return RESPONSE_NO_ACKNOWLEDGEMENT
 
     @staticmethod
+    async def _await_start_failure_fault(
+        printer_id: int, status, pre_fault_codes: frozenset[str], poll_interval: float
+    ):
+        """The status that names why the printer answered the start with FAILED, or None when it started after all.
+
+        The fault can arrive in a push after the FAILED state (upstream #3886), so a
+        FAILED with no fault new since the send is given three more polls. A print
+        seen running during them wins, as in the polling phases.
+        """
+        if any(err.full_code not in pre_fault_codes for err in _start_failure_faults(status)):
+            return status
+        for _ in range(3):
+            await asyncio.sleep(poll_interval)
+            current = printer_manager.get_status(printer_id)
+            if current is None:
+                continue
+            if current.state in _ACTIVE_PRINT_STATES:
+                return None
+            if current.state == "FAILED" and _fault_codes(current) - pre_fault_codes:
+                return current
+        return status
+
+    @staticmethod
     async def _verify_print_response(
         printer_id: int,
         printer_name: str,
@@ -4940,6 +5075,7 @@ class BackgroundDispatchService:
         poll_interval: float = 3.0,
         pre_gcode_file: str | None = None,
         phase_b_timeout: float = 180.0,
+        pre_fault_codes: frozenset[str] = frozenset(),
     ) -> bool:
         """True once the printer was seen running the command (``_await_print_response`` says how it answered)."""
         return (
@@ -4952,6 +5088,7 @@ class BackgroundDispatchService:
                 poll_interval=poll_interval,
                 pre_gcode_file=pre_gcode_file,
                 phase_b_timeout=phase_b_timeout,
+                pre_fault_codes=pre_fault_codes,
             )
             == RESPONSE_ACCEPTED
         )

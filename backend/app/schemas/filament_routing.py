@@ -17,6 +17,9 @@ class FilamentOverride(BaseModel):
     # (#2650). Blank means "no variant constraint".
     tray_info_idx: str | None = None
     force_color_match: bool = False  # exact-color requirement
+    # The name the colour was picked by ("Jade White", upstream #3590): what a waiting reason calls a forced
+    # colour instead of its hex. Display only -- routing never reads it, and an edit of it alone asks nothing new.
+    color_name: str | None = Field(default=None, max_length=100)
 
 
 class FilamentRoutingChoices(BaseModel):

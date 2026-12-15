@@ -171,3 +171,48 @@ describe('PrintModal – saving an edited queue item', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('PrintModal – the job\'s label (m309, upstream #3847)', () => {
+  let saved: Record<string, unknown>[];
+  beforeEach(() => {
+    saved = [];
+    server.use(
+      http.get('/api/v1/printers/', () =>
+        HttpResponse.json([{ id: 1, name: 'X1 Carbon', model: 'X1C', ip_address: '192.168.1.100', enabled: true, is_active: true }]),
+      ),
+      http.get('/api/v1/printers/:id/status', () => HttpResponse.json({ connected: true, state: 'IDLE', ams: [], vt_tray: [] })),
+      http.get('/api/v1/archives/:id/plates', () => HttpResponse.json({ is_multi_plate: false, plates: [] })),
+      http.get('/api/v1/archives/:id/filament-requirements', () => HttpResponse.json({ filaments: [] })),
+      http.patch('/api/v1/queue/:id', async ({ request }) => {
+        saved.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ ...queueItem });
+      }),
+    );
+  });
+
+  const renderLabelled = (label: string | null) => render(
+    <PrintModal mode="edit-queue-item" archiveId={1} archiveName="Edit Print" queueItem={{ ...queueItem, label }}
+      onClose={vi.fn()} onSuccess={vi.fn()} />,
+  );
+
+  it('shows the job\'s label and saves the one typed', async () => {
+    const user = userEvent.setup();
+    renderLabelled('Order #7651');
+    const field = await screen.findByRole('textbox', { name: 'Label' });
+    expect(field).toHaveValue('Order #7651');
+    await user.clear(field);
+    await user.type(field, 'Order #7652');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].label).toBe('Order #7652');
+  });
+
+  it('an emptied field clears the label', async () => {
+    const user = userEvent.setup();
+    renderLabelled('Order #7651');
+    await user.clear(await screen.findByRole('textbox', { name: 'Label' }));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].label).toBe('');
+  });
+});

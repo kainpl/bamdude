@@ -34,6 +34,9 @@ export function PrintingPage() {
   const { showToast } = useToast();
   const { isAdmin, hasPermission } = useAuth();
   const { settings, localSettings, setLocalSettings, updateSetting, updateMutation } = useSettingsDraft();
+  // In Spoolman mode there is no built-in stock to list (G02 N16), so its toggle is not offered.
+  const { data: spoolmanSettings } = useQuery({ queryKey: ['spoolman-settings'], queryFn: api.getSpoolmanSettings });
+  const spoolmanMode = (spoolmanSettings?.spoolman_enabled ?? '').trim().toLowerCase() === 'true';
 
   const macroHeadingId = useId();
 
@@ -715,6 +718,82 @@ export function PrintingPage() {
                   </>
                 )}
               </div>
+
+              {/* Loaded filament first (upstream #3587, G02 N12): a printer queue's job waiting for filament
+                  lets the jobs behind it run, until its maximum wait. */}
+              <div className="space-y-3 pt-4 border-t border-bambu-dark-tertiary" data-testid="queue-loaded-filament-first">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <label htmlFor="queue-loaded-filament-first" className="block text-sm text-white">{t('settings.queueLoadedFilamentFirst')}</label>
+                    <p className="text-xs text-bambu-gray mt-0.5">{t('settings.queueLoadedFilamentFirstDescription')}</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      id="queue-loaded-filament-first"
+                      type="checkbox"
+                      checked={localSettings.queue_loaded_filament_first ?? false}
+                      onChange={(e) => updateSetting('queue_loaded_filament_first', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                  </label>
+                </div>
+                <div className="max-w-xs">
+                  <label htmlFor="queue-max-wait-hours" className="block text-xs text-bambu-gray mb-1">{t('settings.queueMaxWaitHours')}</label>
+                  <NumberInput
+                    id="queue-max-wait-hours"
+                    min={1}
+                    max={8760}
+                    integer
+                    allowEmpty
+                    value={localSettings.queue_max_wait_hours === undefined ? 48 : localSettings.queue_max_wait_hours}
+                    onChange={(v) => updateSetting('queue_max_wait_hours', v)}
+                    className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green disabled:opacity-50"
+                    disabled={!(localSettings.queue_loaded_filament_first ?? false)}
+                  />
+                  <p className="text-xs text-bambu-gray mt-1">{t('settings.queueMaxWaitHoursHelp')}</p>
+                </div>
+              </div>
+
+              {/* Read new AMS spools before a job (upstream #3131, G02 C25): an idle printer a waiting job could
+                  take reads the spools the AMS holds but has not read, before the job is matched. */}
+              <div className="flex items-center justify-between gap-4 pt-4 border-t border-bambu-dark-tertiary" data-testid="queue-reread-spools">
+                <div>
+                  <label htmlFor="queue-reread-spools" className="block text-sm text-white">{t('settings.queueRereadSpools')}</label>
+                  <p className="text-xs text-bambu-gray mt-0.5">{t('settings.queueRereadSpoolsDescription')}</p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    id="queue-reread-spools"
+                    type="checkbox"
+                    checked={localSettings.queue_reread_unidentified_spools ?? false}
+                    onChange={(e) => updateSetting('queue_reread_unidentified_spools', e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                </label>
+              </div>
+
+              {/* Inventory colours in AutoQueue's filament override (upstream #3590, G02 N16): the dialog lists the
+                  inventory's stock, and a waiting job names a pinned colour the inventory has none of. */}
+              {!spoolmanMode && (
+                <div className="flex items-center justify-between gap-4 pt-4 border-t border-bambu-dark-tertiary" data-testid="filament-override-inventory-setting">
+                  <div>
+                    <label htmlFor="filament-override-inventory" className="block text-sm text-white">{t('settings.filamentOverrideInventory')}</label>
+                    <p className="text-xs text-bambu-gray mt-0.5">{t('settings.filamentOverrideInventoryDescription')}</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      id="filament-override-inventory"
+                      type="checkbox"
+                      checked={localSettings.filament_override_inventory ?? false}
+                      onChange={(e) => updateSetting('filament_override_inventory', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
+                  </label>
+                </div>
+              )}
 
               {/* ETA forecast allowances (vault 60-specs/farm-forecast-v2-spec 7).
                   Stagger, preheat and each printer's plate-clear setting are read

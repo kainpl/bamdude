@@ -14,19 +14,19 @@ from sqlalchemy import func, inspect as sa_inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload, load_only, selectinload
 
+from backend.app.api.routes._queue_clone_rights import ensure_may_clone as _ensure_may_clone
 from backend.app.api.routes._workshop_rights import ensure_may_file_future
 from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
     request_credentials,
     require_ownership_permission,
-    require_permission,
 )
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import request_printer_scope
+from backend.app.core.printer_scope import request_printer_scope, request_scope_kind
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -57,6 +57,7 @@ from backend.app.schemas.print_queue import (
     QueueLeftoversRetireResult,
     QueueSummaryGroup,
     QueueSummaryResponse,
+    QueueTodoResponse,
 )
 from backend.app.services import farm_forecast, queue_sources, swap_compatibility
 from backend.app.services.filament_intake import (
@@ -80,6 +81,7 @@ from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_sources import QueueSourceError
 from backend.app.services.queue_times import (
     filament_badge,
+    filament_pairs,
     filaments_for_row,
     plate_metadata_cached,
     plate_metadata_for_row,
@@ -304,12 +306,14 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         "project_line_id": item.project_line_id,
         "waiting_reason": item.waiting_reason,
         "waiting_reason_code": item.waiting_reason_code,
+        "skip_filament_check": bool(item.skip_filament_check),
         "archive_id": item.archive_id,
         "library_file_id": item.library_file_id,
         "position": item.position,
         "scheduled_time": item.scheduled_time,
         "auto_off_after": item.auto_off_after,
         "manual_start": item.manual_start,
+        "label": item.label,
         "require_previous_success": item.require_previous_success,
         "ams_mapping": ams_mapping_parsed,
         "filament_routing": (value if isinstance(value := decode(item.filament_routing), dict) else None),
@@ -474,13 +478,13 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
     # A row that names no plate keeps the file's description.
     plate = item.plate_id or (descriptor.plate_fallback if descriptor is not None else None)
     if plate is not None:
-        badge = filament_badge(
-            filaments_for_row(
-                archive=item.archive, library_file=item.library_file, plate_id=plate, descriptor=descriptor
-            )
+        filaments = filaments_for_row(
+            archive=item.archive, library_file=item.library_file, plate_id=plate, descriptor=descriptor
         )
+        badge = filament_badge(filaments)
         if badge is not None:
             response.filament_type, response.filament_color = badge
+            response.filaments = filament_pairs(filaments)
     if item.queue and item.queue.printer:
         printer = item.queue.printer
         response.printer_name = printer.name
@@ -621,6 +625,203 @@ async def queue_issues(
         items=[_enrich_response(item) for item in rows[:limit]],
         next_cursor=rows[limit - 1].id if len(rows) > limit else None,
     )
+
+
+def _todo_job_name(item) -> str:
+    """A job's name as its queue row shows it (``rowName`` on the Queue page): the archive's unless it is
+    deleted, the library file's, the job's own snapshot when both are gone, else its number."""
+    archive = item.archive
+    if archive is not None and archive.deleted_at is None and (archive.print_name or archive.filename):
+        return archive.print_name or archive.filename
+    library_file = item.library_file
+    if library_file is not None:
+        metadata = library_file.file_metadata if isinstance(library_file.file_metadata, dict) else {}
+        if name := metadata.get("print_name") or library_file.filename:
+            return name
+    descriptor = loaded_descriptor(item)
+    if descriptor is not None:
+        with suppress(SourceUnavailable):
+            return source_display_filename(descriptor)
+    return f"#{item.id}"
+
+
+async def _caller_permissions(request: Request, user: User | None, wanted: tuple[Permission, ...]) -> frozenset[str]:
+    """Which of ``wanted`` the caller holds: a person's own, or a key's effective permissions (its scope
+    flags narrowed to its owner's), as the key's gate reads them. Nothing when the key cannot be read."""
+    from backend.app.core.auth import (
+        APIKeyValidationFailure,
+        apikey_effective_permissions,
+        resolve_api_key_authority,
+        selected_api_key,
+    )
+
+    names = [permission.value for permission in wanted]
+    if user is not None:
+        return frozenset(name for name in names if user.has_permission(name))
+    credential = selected_api_key(request)
+    if credential is None:
+        return frozenset()
+    try:
+        authority = await resolve_api_key_authority(request, credential)
+    except APIKeyValidationFailure:
+        return frozenset()
+    granted = set(apikey_effective_permissions(authority.key, authority.owner))
+    return frozenset(name for name in names if name in granted)
+
+
+@router.get("/todo", response_model=QueueTodoResponse)
+async def queue_todo(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(Permission.QUEUE_READ_ALL, Permission.QUEUE_READ_OWN)
+    ),
+):
+    """What the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15).
+
+    The printers' live state -- a plate to clear, an empty plate changer, a sensor interlock, a printer the
+    queue switched on that did not connect -- each with the waiting jobs that could go there; and the jobs'
+    own -- the filament the last scheduler pass found missing or short (structured, never read back from the
+    waiting text), and the jobs staged for a manual start. A printer queue's rows are its printer's; an
+    AutoQueue job is «Any <model>» until it is placed. Read by the caller's printer scope (N62) and, for an
+    own-only reader, their own printer-queue rows; AutoQueue jobs need the AutoQueue's read right, and an API
+    key restricted to printers never sees them -- the farm-wide AutoQueue is closed to it (``api_key_scope``).
+    """
+    from backend.app.core.permissions import Permission as P
+    from backend.app.models.auto_queue import AutoQueueItem
+    from backend.app.models.library import LibraryFile
+    from backend.app.services import plate_changer
+    from backend.app.services.auto_queue_eligibility import printers_for_item
+    from backend.app.services.auto_queue_scheduler import auto_queue_scheduler
+    from backend.app.services.ha_sensor_manager import ha_sensor_manager
+    from backend.app.services.print_scheduler import scheduler as print_scheduler
+    from backend.app.services.queue_todo import AUTO_QUEUE, PRINTER_QUEUE, TodoJob, build_todo
+    from backend.app.utils.printer_models import normalize_model_name
+
+    user, can_read_all = auth_result
+    granted = await _caller_permissions(
+        request, user, (P.QUEUE_READ, P.QUEUE_UPDATE_ALL, P.QUEUE_UPDATE_OWN, P.QUEUE_REORDER)
+    )
+    scope = request_printer_scope(request)
+
+    printer_query = select(Printer.id, Printer.name, Printer.require_plate_clear, Printer.plate_capacity).where(
+        Printer.archived.is_(False)
+    )
+    if scope is not None:
+        printer_query = printer_query.where(Printer.id.in_(scope))
+    printer_rows = (await db.execute(printer_query)).all()
+    printer_names = {row.id: row.name or f"#{row.id}" for row in printer_rows}
+
+    name_options = (
+        selectinload(PrintQueueItem.archive).load_only(
+            PrintArchive.id, PrintArchive.deleted_at, PrintArchive.print_name, PrintArchive.filename
+        ),
+        selectinload(PrintQueueItem.library_file).load_only(
+            LibraryFile.id, LibraryFile.filename, LibraryFile.file_metadata
+        ),
+        selectinload(PrintQueueItem.queue_source),
+    )
+    row_query = (
+        select(PrintQueueItem)
+        .options(*name_options)
+        .where(PrintQueueItem.status == "pending")
+        .order_by(PrintQueueItem.queue_id, PrintQueueItem.position, PrintQueueItem.id)
+    )
+    if user is not None and not can_read_all:
+        row_query = row_query.where(PrintQueueItem.created_by_id == user.id)
+    if scope is not None:
+        row_query = row_query.where(PrintQueueItem.queue_id.in_(scope))
+    rows = list((await db.execute(row_query)).scalars().all())
+
+    update_all = P.QUEUE_UPDATE_ALL.value in granted
+    update_own = P.QUEUE_UPDATE_OWN.value in granted and user is not None
+    jobs: list[TodoJob] = []
+    holds: dict[tuple[str, int], list] = {}
+    for row in rows:
+        # A printer's queue is the printer_queues row with the printer's own id.
+        if row.queue_id not in printer_names:
+            continue
+        job = TodoJob(
+            queue=PRINTER_QUEUE,
+            id=row.id,
+            name=_todo_job_name(row),
+            printer_ids=frozenset({row.queue_id}),
+            pinned_id=row.queue_id,
+            model_key=None,
+            model_label=None,
+            location_id=None,
+            location_label=None,
+            manual_start=bool(row.manual_start),
+            # As POST /queue/{id}/start reads it: anyone's with update_all, one's own (or an ownerless row) with
+            # update_own.
+            can_start=update_all or (update_own and row.created_by_id in (None, user.id)),
+        )
+        jobs.append(job)
+        holds[job.key] = print_scheduler.todo_holds(row)
+
+    restricted_key = scope is not None and request_scope_kind(request) == "key"
+    if P.QUEUE_READ.value in granted and not restricted_key:
+        auto_rows = list(
+            (
+                await db.execute(
+                    select(AutoQueueItem)
+                    .options(
+                        selectinload(AutoQueueItem.archive),
+                        selectinload(AutoQueueItem.library_file),
+                        selectinload(AutoQueueItem.queue_source),
+                    )
+                    .where(AutoQueueItem.status == "pending")
+                    .order_by(AutoQueueItem.position, AutoQueueItem.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # The printers a job could be placed on, read once per kind of job: the AutoQueue's one source for
+        # «which printers can this job run on» -- an empty plate changer included, a refill gives it work.
+        candidates: dict[tuple, frozenset[int]] = {}
+        may_assign = P.QUEUE_REORDER.value in granted
+        for item in auto_rows:
+            label = normalize_model_name(item.target_model) or item.target_model or ""
+            basis = (label, item.target_location_id, item.created_by_id, item.project_id, item.project_line_id)
+            if basis not in candidates:
+                ids: set[int] = set()
+                if label:
+                    emptied: list = []
+                    found, _, _ = await printers_for_item(db, item, plates_empty=emptied)
+                    ids = {printer.id for printer in [*found, *emptied]}
+                candidates[basis] = frozenset(ids & printer_names.keys())
+            location = item.target_location
+            job = TodoJob(
+                queue=AUTO_QUEUE,
+                id=item.id,
+                name=_todo_job_name(item),
+                printer_ids=candidates[basis],
+                pinned_id=None,
+                model_key=label.casefold() or None,
+                model_label=label or None,
+                location_id=item.target_location_id,
+                location_label=location.name if location is not None else None,
+                manual_start=bool(item.manual_start),
+                # As POST /auto-queue/{id}/assign-now reads it.
+                can_start=may_assign,
+            )
+            jobs.append(job)
+            holds[job.key] = auto_queue_scheduler.todo_holds(item)
+
+    # A printer that holds a finished print waits for a person only where its plate must be confirmed.
+    plate_ids = [
+        row.id for row in printer_rows if row.require_plate_clear and printer_manager.is_awaiting_plate_clear(row.id)
+    ]
+    capacity = {row.id: row.plate_capacity for row in printer_rows}
+    plates_empty = {pid: capacity.get(pid) for pid in await plate_changer.empty_printer_ids(db, list(printer_names))}
+    # A sensor that could not be read holds nothing: ``blocked_printers`` leaves it out, as for the scheduler.
+    interlock = {
+        pid: reason for pid, reason in (await ha_sensor_manager.blocked_printers(db)).items() if pid in printer_names
+    }
+    power_failed = sorted(print_scheduler.power_on_failed_printers() & printer_names.keys())
+
+    return build_todo(jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty)
 
 
 @router.get("/leftovers", response_model=QueueLeftoversResponse)
@@ -981,6 +1182,9 @@ def _drop_rack_pick_on_move(item, changes: dict, new_queue, printer_model: str |
     another H2C it fits by chance or refuses the print after the upload and halts that queue (G03 E6,
     upstream 2699bebc3). It goes on every move the same request does not set it in, whatever the
     target model -- a printer without a rack has no use for it either.
+
+    «Print anyway» (``skip_filament_check``, N12) answered the old printer's short spool; the next
+    printer's spools are judged again, as upstream resets it on every move (``PRINTER_RESOLVED_DEFAULTS``).
     """
     from backend.app.utils.printer_models import is_nozzle_rack_model
 
@@ -988,6 +1192,8 @@ def _drop_rack_pick_on_move(item, changes: dict, new_queue, printer_model: str |
         return
     if "nozzle_rack_choice" not in changes and getattr(item, "nozzle_rack_choice", None):
         changes["nozzle_rack_choice"] = None
+    if getattr(item, "skip_filament_check", False):
+        changes["skip_filament_check"] = False
     if "nozzle_mapping" in changes:
         return
     if item.nozzle_mapping and is_nozzle_rack_model(printer_model):
@@ -1866,6 +2072,104 @@ async def stop_queue_item(
     return {"message": "Print stopped" if stop_sent else "Queue item cancelled (printer was offline)"}
 
 
+@router.post("/{item_id}/start-now")
+async def start_queue_item_now(
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.QUEUE_UPDATE_ALL,
+            Permission.QUEUE_UPDATE_OWN,
+        )
+    ),
+):
+    """End a job's preheat or heat soak and let its dispatch go on now (upstream #3839).
+
+    The rights of starting a job; an _OWN holder only for their own -- an ownerless job too, as upstream: the
+    job is already being sent, the class of ``/stop``, not a staged job ``/start`` lets an _OWN holder claim.
+    409 when the job is not heating (the stage has just ended, or never ran), so a late press changes nothing.
+    The stage itself lets go at its next poll (``preheat.request_start_now``).
+    """
+    from backend.app.services import preheat
+
+    user, can_modify_all = auth_result
+    item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Queue item not found")
+    if not can_modify_all and user is not None and item.created_by_id != user.id:
+        raise HTTPException(403, "You can only start your own queue items")
+    # The dispatch holds the job's row as printing while it uploads and heats.
+    if item.status != "printing" or not preheat.request_start_now(item_id):
+        raise HTTPException(409, "This job is not preheating")
+    logger.info("Queue item %s: Start now -- ending its preheat", item_id)
+    return {"message": "Starting now"}
+
+
+_NOT_SHORT = "This job is not waiting for a short spool"
+
+
+@router.post("/{item_id}/print-anyway")
+async def print_queue_item_anyway(
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.QUEUE_UPDATE_ALL,
+            Permission.QUEUE_UPDATE_OWN,
+        )
+    ),
+):
+    """«Print anyway» for a job «Loaded filament first» holds for a short spool (G02 N12, upstream #3659).
+
+    The rights of ``/start``, as upstream's «Print anyway» is ``/start?skip_filament_check=true``: an _OWN holder
+    for their own job or an ownerless one (a VP upload), which then becomes theirs. Only while the row waits for
+    a short spool (``filament_short``) -- a filament that is not loaded at all is nothing to print past. Written
+    under the row's lane (A7) as it was read: the mark set and the wait cleared together; the next pass judges
+    the job without the spool check, and the dispatch's warning still speaks.
+    """
+    from backend.app.services.queue_ops import lane_session, lock_named_rows
+
+    user, can_modify_all = auth_result
+    item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Queue item not found")
+    own_only = not can_modify_all and user is not None
+    if own_only and item.created_by_id not in (None, user.id):
+        raise HTTPException(403, "You can only start your own queue items")
+    if item.status != "pending" or item.waiting_reason_code != "filament_short":
+        raise HTTPException(409, _NOT_SHORT)
+    queue, incarnation = item.queue_id, item.recovery_identity
+    await db.rollback()  # the read ends before the lane (A7)
+    async with lane_session([queue]) as wdb:
+        row = (await lock_named_rows(wdb, {item_id: queue})).get(item_id)
+        if (
+            row is None
+            or row.status != "pending"
+            or row.recovery_identity != incarnation
+            or row.waiting_reason_code != "filament_short"
+        ):
+            raise HTTPException(409, _NOT_SHORT)
+        if own_only and row.created_by_id not in (None, user.id):
+            raise HTTPException(403, "You can only start your own queue items")
+        values: dict = {
+            "skip_filament_check": True,
+            "waiting_reason": None,
+            "waiting_reason_code": None,
+            "waiting_reason_checked_at": None,
+        }
+        if user is not None and row.created_by_id is None:
+            values["created_by_id"] = user.id  # as /start credits the person who started an ownerless job
+        await wdb.execute(
+            update(PrintQueueItem)
+            .where(PrintQueueItem.id == item_id, PrintQueueItem.queue_id == queue, PrintQueueItem.status == "pending")
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        await wdb.commit()
+    logger.info("Queue item %s: Print anyway -- past its short spool", item_id)
+    return {"message": "Printing anyway", "item_id": item_id}
+
+
 @router.post("/{item_id}/start")
 async def start_queue_item(
     item_id: int,
@@ -2048,31 +2352,6 @@ async def bump_item_bottom(
         await update_queue_counters(db, queue_id)
         await db.commit()
     return {"shifted": shifted, "block_size": len(block_ids)}
-
-
-_QUEUE_READ_ALL = require_permission(Permission.QUEUE_READ_ALL)
-
-
-async def _ensure_may_clone(
-    db: AsyncSession,
-    creds: RequestCredentials,
-    user: User | None,
-    rows: list[PrintQueueItem],
-    keep_order: bool,
-) -> None:
-    """A clone is new work made from someone's rows (WS-13 E13 Q-02): the rows must be the
-    caller's own or readable with ``queue:read_all`` (404 otherwise — like a missing id), and an
-    inherited order asks the Workshop's filing right and an open order. ``keep_order=false`` is
-    the explicit choice to clone without it."""
-    if not await creds.allows(_QUEUE_READ_ALL) and any(user is None or row.created_by_id != user.id for row in rows):
-        raise HTTPException(404, "Queue item not found")
-    links = {(row.project_id, row.project_line_id) for row in rows} - {(None, None)}
-    if keep_order and links:
-        from backend.app.services.order_filing import resolve_link
-
-        await ensure_may_file_future(creds)
-        for project_id, project_line_id in sorted(links, key=str):
-            await resolve_link(db, project_id, project_line_id)
 
 
 @router.post("/{item_id}/clone", response_model=PrintQueueItemResponse)

@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Layers, Pause, Play, Square, Timer } from 'lucide-react';
+import { Copy, Layers, Pause, Play, Square, Timer } from 'lucide-react';
 import { api, withMediaToken } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatDuration, type TimeFormat } from '../../utils/date';
+import { keepsOrderOnCopy } from '../../utils/workshopRights';
 import { ConfirmModal } from '../ConfirmModal';
 import { QueuedImg } from '../QueuedImg';
 import { ThumbnailHoverPreview } from '../ThumbnailHoverPreview';
 import { UsageProjection } from '../UsageProjection';
+import { PreheatStartNowButton, PreheatTemperatures } from '../QueuePreheat';
+import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../../utils/queuePreheat';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { clockTime, rowName } from './format';
+import { JobLabel } from './JobLabel';
 import type { ActiveRow } from './model';
 import type { QueueActions } from './useQueueActions';
 import { PrinterLaneLink } from './PrinterLaneLink';
@@ -46,13 +50,25 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
   // Progress, time and layers are live only while RUNNING or PAUSE: while the file is still being
   // sent the printer reports the job it ran before.
   const live = status?.state === 'RUNNING' || paused;
-  const progress = live ? Math.round(status?.progress ?? 0) : 0;
+  // The job heating its printer before it starts (upstream #3839): the stage in place of the print's progress.
+  const preheat = !live && status?.queue_preheat && status.queue_preheat.queue_item_id === item.id ? status.queue_preheat : null;
+  const soakLeft = useSoakSecondsLeft(preheat);
+  const preheatTimedOut = preheat ? preheatTimedOutText(preheat, t) : null;
+  const progress = live
+    ? Math.round(status?.progress ?? 0)
+    : preheat
+      ? Math.round(preheatProgress(preheat, status?.temperatures, soakLeft))
+      : 0;
   const remaining = live && status?.remaining_time != null && status.remaining_time > 0 ? status.remaining_time * 60 : null;
   // The row's own name, its archive's. The printer's status names the run by its archive too, and only
   // for a viewer who may read it (live_projection.job_names); it serves a row with no name of its own.
   const ownName = item.archive_name || item.library_file_name;
   const name = ownName || (live && (status?.subtask_name || status?.current_print)) || rowName(item);
   const canControl = hasPermission('printers:control');
+  // A copy of the print running now waits at the end of this printer's queue; a virtual row has no job to copy.
+  const canClone = hasPermission('queue:create') && item.id > 0;
+  const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission, (item.project_status ?? 'active') === 'active');
+  const cloneHint = `${t('queueCard.actions.clone')}${keepOrder ? '' : t('orderFiling.copySuffix')}`;
   const printerId = queue.printer_id;
 
   return (
@@ -63,6 +79,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           <span className="truncate font-medium text-white" data-hint={name}>{name}</span>
           {live && <span className={paused ? 'text-amber-400' : 'text-bambu-green'}>{progress}%</span>}
+          {preheat && <span className="whitespace-nowrap text-orange-400" data-testid="queue-row-preheat">{preheatStageLabel(preheat, t)}</span>}
           {live && !paused && row.endMs != null && (
             <span className="ml-auto whitespace-nowrap tabular-nums text-bambu-green">{clockTime(row.endMs, timeFormat)}</span>
           )}
@@ -82,6 +99,7 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={name}>{name}</span>
+          <JobLabel label={item.label} />
           {item.source && item.source !== 'bamdude_queue' && (
             <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
               {t(`queue.source.${item.source}`)}
@@ -90,10 +108,22 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
         </div>
         <div className="mt-1 flex items-center gap-2">
           <div className="h-1.5 max-w-xs flex-1 rounded-full bg-bambu-dark-tertiary">
-            <div className={`h-1.5 rounded-full ${paused ? 'bg-amber-400' : 'bg-bambu-green'}`} style={{ width: `${progress}%` }} />
+            <div className={`h-1.5 rounded-full ${paused ? 'bg-amber-400' : preheat ? 'bg-orange-400' : 'bg-bambu-green'}`} style={{ width: `${progress}%` }} />
           </div>
-          <span className="shrink-0 text-xs font-medium tabular-nums text-white">{progress}%</span>
+          <span className="shrink-0 text-xs font-medium tabular-nums text-white">
+            {preheat ? (soakLeft != null ? t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakLeft) }) : '') : `${progress}%`}
+          </span>
         </div>
+        {preheat && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-testid="queue-row-preheat-line">
+            {preheatTimedOut ? (
+              <span className="min-w-0 truncate text-amber-600 dark:text-amber-400" data-hint={preheatTimedOut}>{preheatTimedOut}</span>
+            ) : (
+              <PreheatTemperatures preheat={preheat} temperatures={status?.temperatures} className="text-bambu-gray" />
+            )}
+            <PreheatStartNowButton preheat={preheat} />
+          </div>
+        )}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-bambu-gray">
           {showLane && <PrinterLaneLink printerId={queue.printer_id} name={queue.printer_name ?? `#${queue.printer_id}`} />}
           {remaining != null && (
@@ -117,30 +147,41 @@ export function ActivePrintRow({ row, actions, timeFormat, showLane, compact = f
       </div>
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${paused
         ? 'bg-amber-400/15 text-amber-700 dark:text-amber-300'
-        : 'bg-bambu-green/15 text-bambu-green'}`}>
-        {t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
+        : preheat
+          ? 'bg-orange-400/15 text-orange-700 dark:text-orange-400'
+          : 'bg-bambu-green/15 text-bambu-green'}`}>
+        {preheat ? preheatStageLabel(preheat, t) : t(paused ? 'queueNew.status.paused' : 'queueNew.status.printing')}
       </span>
       </>}
-      {canControl && (
+      {(canClone || canControl) && (
         <div className="flex shrink-0 items-center gap-0.5">
-          {paused ? (
-            <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
-              className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
-              data-hint={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
-              <Play className="h-4 w-4" />
-            </button>
-          ) : (
-            <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
-              className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
-              data-hint={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
-              <Pause className="h-4 w-4" />
+          {canClone && (
+            <button type="button" disabled={actions.busy} onClick={() => actions.clone.mutate({ id: item.id, keepOrder })}
+              className="rounded p-1.5 text-bambu-gray hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-40"
+              data-hint={cloneHint} aria-label={cloneHint}>
+              <Copy className="h-4 w-4" />
             </button>
           )}
-          <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
-            className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
-            data-hint={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
-            <Square className="h-4 w-4" />
-          </button>
+          {canControl && <>
+            {paused ? (
+              <button type="button" disabled={actions.busy} onClick={() => actions.resumePrint.mutate(printerId)}
+                className="rounded p-1.5 text-bambu-green hover:bg-bambu-green/10 disabled:opacity-40"
+                data-hint={t('queueCard.resumePrint')} aria-label={t('queueCard.resumePrint')}>
+                <Play className="h-4 w-4" />
+              </button>
+            ) : (
+              <button type="button" disabled={actions.busy} onClick={() => actions.pausePrint.mutate(printerId)}
+                className="rounded p-1.5 text-yellow-700 hover:bg-yellow-500/10 disabled:opacity-40 dark:text-yellow-400"
+                data-hint={t('queueCard.pausePrint')} aria-label={t('queueCard.pausePrint')}>
+                <Pause className="h-4 w-4" />
+              </button>
+            )}
+            <button type="button" disabled={actions.busy} onClick={() => setConfirmStop(true)}
+              className="rounded p-1.5 text-red-700 hover:bg-red-500/10 disabled:opacity-40 dark:text-red-400"
+              data-hint={t('queueCard.stopPrint')} aria-label={t('queueCard.stopPrint')}>
+              <Square className="h-4 w-4" />
+            </button>
+          </>}
         </div>
       )}
       {confirmStop && (

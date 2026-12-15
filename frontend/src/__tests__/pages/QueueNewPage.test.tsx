@@ -208,7 +208,7 @@ describe('QueueNewPage', () => {
     await screen.findByText('hook.3mf');
     expect(queryAllByHint('Drag to reorder').length).toBeGreaterThan(0);
     await user.click(screen.getByTestId('queue-search-mode-jobs'));
-    await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'brack');
+    await user.type(screen.getByRole('textbox', { name: 'Search jobs by name or label…' }), 'brack');
     await vi.waitFor(() => expect(screen.queryByText('hook.3mf')).not.toBeInTheDocument());
     expect(screen.getByText('bracket – copies: 2')).toBeInTheDocument();
     expect(screen.queryByText('clip.3mf')).not.toBeInTheDocument();
@@ -227,7 +227,7 @@ describe('QueueNewPage', () => {
     render(<QueueNewPage />);
     await screen.findByText('hook.3mf');
     await user.click(screen.getByTestId('queue-search-mode-jobs'));
-    await user.type(screen.getByRole('textbox', { name: 'Search jobs…' }), 'nothing like it');
+    await user.type(screen.getByRole('textbox', { name: 'Search jobs by name or label…' }), 'nothing like it');
     expect(await screen.findByTestId('queue-no-jobs-match')).toBeInTheDocument();
   });
 

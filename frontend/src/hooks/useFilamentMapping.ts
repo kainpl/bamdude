@@ -473,10 +473,12 @@ export function buildFilamentComparison(
   };
 
   // Pass 2: no exact colour – the lowest remaining when that is on, then the nearest colour of
-  // the type, never under a strict colour match (exact only, pass 1's). The right variant in
-  // another colour has no rank of its own: the server's routing gives the profile none either.
+  // the type; under a strict colour match only a colour no eye tells apart (`forcedColorsMatch`,
+  // #3763 – the exact one is pass 1's). The right variant in another colour has no rank of its
+  // own: the server's routing gives the profile none either.
   const fallbackMatch = (req: FilamentRequirement, available: LoadedFilament[]): LoadedFilament | undefined =>
-    req.strict_color_match ? undefined : nearest(req, available.filter((f) => loadedFilamentMatches(req, f)));
+    nearest(req, available.filter((f) =>
+      loadedFilamentMatches(req, f) && (!req.strict_color_match || filamentColorMatches(req, f))));
 
   const autoResult = (
     req: FilamentRequirement, loaded: LoadedFilament | undefined, available: LoadedFilament[],

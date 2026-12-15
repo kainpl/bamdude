@@ -3022,6 +3022,35 @@ class NotificationService:
             variables=variables,
         )
 
+    async def on_plate_changer_empty(
+        self,
+        printer_id: int,
+        printer_name: str,
+        capacity: int,
+        db: AsyncSession,
+        count_unknown: bool = False,
+    ):
+        """A swap printer's plate changer used its last plate (upstream #3575): from now on the queue sends it
+        nothing until a person refills the changer and resets the count.
+
+        ``count_unknown`` is the other way a printer gets here: its count could not be saved, so it is treated
+        as empty. The event's body, the default or an edited one, describes a used-up changer and would send
+        somebody to refill a full one, so that case takes its own body in the system language; the title still
+        comes from the template.
+        """
+        providers = await self._get_providers_for_event(db, "on_plate_changer_empty", printer_id)
+        if not providers:
+            return
+        variables = {"printer": printer_name, "capacity": str(capacity)}
+        title, message = await self._build_message_from_template(db, "plate_changer_empty", variables)
+        if count_unknown:
+            from backend.app.i18n import current_language, t
+
+            message = t(current_language(), "notify_ui", "plate_changer_count_unknown", printer=printer_name)
+        await self._send_to_providers(
+            providers, title, message, db, "plate_changer_empty", printer_id, printer_name, variables=variables
+        )
+
     async def on_plate_not_empty(
         self,
         printer_id: int,
@@ -3883,14 +3912,24 @@ class NotificationService:
         target_model: str,
         waiting_reason: str,
         db: AsyncSession,
+        printer_id: int | None = None,
+        printer_name: str | None = None,
     ):
-        """Handle a committed digest of actionable AutoQueue obstacles.
+        """Handle a queued job that waits for something only a person can do.
 
-        The digest is the whole farm's («Any X1C: …») and names no printer, so
-        a provider or a chat somebody bound to one printer does not get it
+        Without a printer it is AutoQueue's committed digest of actionable
+        obstacles: the whole farm's («Any X1C: …»), naming no printer, so a
+        provider or a chat somebody bound to one printer does not get it
         (upstream e05a91744). Unscoped recipients and the inbox do.
+
+        With one it is a printer queue's job waiting for filament under
+        «Loaded filament first» (G02 N12): that printer's news, for whoever
+        follows it, as a skipped job is.
         """
-        providers = await self._get_providers_for_event(db, "on_queue_job_waiting", unscoped_only=True)
+        if printer_id is None:
+            providers = await self._get_providers_for_event(db, "on_queue_job_waiting", unscoped_only=True)
+        else:
+            providers = await self._get_providers_for_event(db, "on_queue_job_waiting", printer_id)
         if not providers:
             return
 
@@ -3901,12 +3940,55 @@ class NotificationService:
         }
 
         title, message = await self._build_message_from_template(db, "queue_job_waiting", variables)
+        if printer_id is not None:
+            await self._send_to_providers(
+                providers, title, message, db, "queue_job_waiting", printer_id, printer_name, variables=variables
+            )
+            return
         await self._send_to_providers(
             providers,
             title,
             message,
             db,
             "queue_job_waiting",
+            variables=variables,
+            chat_filter=_unscoped_chat,
+        )
+
+    async def on_filament_out_of_stock(
+        self,
+        job_name: str,
+        target_model: str,
+        filament: str,
+        db: AsyncSession,
+        printer_id: int | None = None,
+        printer_name: str | None = None,
+    ):
+        """A queued job waits for a filament the inventory has none of (upstream #3590, G02 N16).
+
+        Sent by the queues only while ``filament_override_inventory`` is on, once for each channel a job newly
+        waits for with none left. A model's job (AutoQueue) names no printer: unscoped recipients and the
+        inbox get it, as ``queue_job_waiting`` without one. A printer queue's job is that printer's news.
+        """
+        if printer_id is None:
+            providers = await self._get_providers_for_event(db, "on_filament_out_of_stock", unscoped_only=True)
+        else:
+            providers = await self._get_providers_for_event(db, "on_filament_out_of_stock", printer_id)
+        if not providers:
+            return
+        variables = {"job_name": job_name, "target_model": target_model, "filament": filament}
+        title, message = await self._build_message_from_template(db, "filament_out_of_stock", variables)
+        if printer_id is not None:
+            await self._send_to_providers(
+                providers, title, message, db, "filament_out_of_stock", printer_id, printer_name, variables=variables
+            )
+            return
+        await self._send_to_providers(
+            providers,
+            title,
+            message,
+            db,
+            "filament_out_of_stock",
             variables=variables,
             chat_filter=_unscoped_chat,
         )

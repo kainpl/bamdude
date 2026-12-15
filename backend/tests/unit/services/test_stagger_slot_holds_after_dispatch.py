@@ -175,6 +175,8 @@ async def test_an_empty_queue_releases_an_expired_idle_stagger_slot(scheduler):
             return False
 
     scheduler._check_auto_drying = AsyncMock()
+    # The spool read (C25) has its own tests; its setting read is not one of the db results above.
+    scheduler._start_spool_reads = AsyncMock()
     with (
         patch("backend.app.services.print_scheduler.async_session", return_value=_FakeSessionCtx()),
         patch("backend.app.services.print_scheduler.active_claim_printer_ids", AsyncMock(return_value=set())),

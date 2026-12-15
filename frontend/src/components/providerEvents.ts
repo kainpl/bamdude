@@ -29,6 +29,7 @@ import type { ProviderEventInfo } from '../api/client';
 const LABEL_KEYS: Record<string, string> = {
   on_print_start: 'printStarted',
   on_plate_not_empty: 'plateNotEmpty',
+  on_plate_changer_empty: 'plateChangerEmpty',
   on_print_complete: 'printCompleted',
   on_bed_cooled: 'bedCooledLabel',
   on_first_layer_complete: 'firstLayerCompleteLabel',
@@ -67,6 +68,7 @@ const LABEL_KEYS: Record<string, string> = {
   on_queue_job_added: 'jobAdded',
   on_queue_job_started: 'jobStarted',
   on_queue_job_waiting: 'jobWaiting',
+  on_filament_out_of_stock: 'filamentOutOfStock',
   on_queue_job_skipped: 'jobSkipped',
   on_queue_job_failed: 'jobFailed',
   on_queue_completed: 'queueComplete',
@@ -76,6 +78,7 @@ const LABEL_KEYS: Record<string, string> = {
 /** Flag → the card's description key, for the flags that have one. */
 export const DESCRIPTION_KEYS: Record<string, string> = {
   on_plate_not_empty: 'plateNotEmptyDescription',
+  on_plate_changer_empty: 'plateChangerEmptyDescription',
   on_bed_cooled: 'bedCooledDescription',
   on_first_layer_complete: 'firstLayerCompleteDescription',
   on_pause_coming_up: 'pauseComingUpDescription',
@@ -106,6 +109,7 @@ export const DESCRIPTION_KEYS: Record<string, string> = {
   on_queue_job_added: 'jobAddedDescription',
   on_queue_job_started: 'jobStartedDescription',
   on_queue_job_waiting: 'jobWaitingDescription',
+  on_filament_out_of_stock: 'filamentOutOfStockDescription',
   on_queue_job_skipped: 'jobSkippedDescription',
   on_queue_job_failed: 'jobFailedDescription',
   on_queue_completed: 'queueCompleteDescription',

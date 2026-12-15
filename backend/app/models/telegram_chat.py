@@ -22,6 +22,9 @@ DEFAULT_NOTIFY_EVENTS = [
     "queue_job_skipped",
     "queue_job_failed",
     "printer_queue_completed",
+    # A swap printer's plate changer is empty (upstream #3575, on by default there): the queue stops sending it
+    # work, and silence would read as "the farm is printing".
+    "plate_changer_empty",
     # Reports that auto-drying has STOPPED acting on a unit. Silence there reads
     # as "still drying", which is exactly how the reported re-arm loop went
     # unnoticed for two days — so an unconfigured chat hears it too.
@@ -77,6 +80,7 @@ ALL_NOTIFY_EVENTS = [
     "sensor_speaking_again",
     # Print events
     "plate_not_empty",
+    "plate_changer_empty",
     "bed_cooled",
     "first_layer_complete",
     # A heads-up before a slicer pause. Not in DEFAULT_NOTIFY_EVENTS: a chat asks for it.
@@ -87,6 +91,8 @@ ALL_NOTIFY_EVENTS = [
     "queue_job_added",
     "queue_job_started",
     "queue_job_waiting",
+    # A filament the inventory has none of (upstream #3590). Not in DEFAULT_NOTIFY_EVENTS: a chat asks for it.
+    "filament_out_of_stock",
     "queue_job_skipped",
     "queue_job_failed",
     "queue_completed",

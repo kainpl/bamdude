@@ -82,6 +82,9 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_ha_sensor_alert": False,
     "on_location_ha_sensor_alert": False,
     "on_plate_not_empty": True,
+    # A swap printer's plate changer used its last plate (upstream #3575): on, as upstream -- it only fires for a
+    # printer in Swap mode with a capacity set, and the queue stops sending it work.
+    "on_plate_changer_empty": True,
     "on_bed_cooled": False,
     "on_first_layer_complete": False,
     # A heads-up before a pause the slicer put into the print: opt-in.
@@ -91,6 +94,9 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_queue_job_added": False,
     "on_queue_job_started": False,
     "on_queue_job_waiting": True,
+    # A queued job waits for a filament the inventory has none of (upstream #3590): opt-in, and only sent
+    # while ``filament_override_inventory`` is on.
+    "on_filament_out_of_stock": False,
     "on_queue_job_skipped": True,
     "on_queue_job_failed": True,
     "on_queue_completed": False,

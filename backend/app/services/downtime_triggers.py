@@ -265,9 +265,12 @@ async def pause_ended(printer_id: int, *, approximate: bool) -> None:
 _STANDING = frozenset({"IDLE", "FINISH", "FAILED"})
 
 
-async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | None], set[int]]:
+async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | None], set[int], set[int]]:
     """The printers as ``check_queue`` would judge them, while the farm's startup pause keeps it from
-    judging any (spec downtime-waits §5.4, §5.8): ``(plate, farm_hold)``.
+    judging any (spec downtime-waits §5.4, §5.8): ``(plate, farm_hold, changer)``.
+
+    A swap printer whose plate changer is empty waits for its refill (``changer``), as the pass holds it
+    before anything else it would ask (N14).
 
     Each printer's head is its first due row (pending, due, no manual start) of its own queue —
     neither paused, nor stopped, nor in error — as the pass takes it. A printer sits out when the
@@ -320,14 +323,23 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
         if row.id not in heads and row_holds_printer(row, at):
             heads[row.id] = row
     if not heads:
-        return {}, set()
+        return {}, set(), set()
+    from backend.app.services import plate_changer
+
     claimed = await active_claim_printer_ids(db)
     interlocked = await ha_sensor_manager.blocked_printers(db)
     drying_held = await scheduler.drying_held_printer_ids(db)
+    plates_empty = await plate_changer.empty_printer_ids(db, heads)
     plate: dict[int, int | None] = {}
     farm_hold: set[int] = set()
+    changer: set[int] = set()
     for printer_id, head in sorted(heads.items()):
         if printer_id in claimed or printer_id in interlocked:
+            continue
+        if printer_id in plates_empty:
+            # The pass holds it for the refill before anything else; a printer that is off waits for nobody.
+            if printer_manager.is_connected(printer_id):
+                changer.add(printer_id)
             continue
         if not await allowed(db, head.project_id, printer_id, project_line_id=head.project_line_id):
             continue
@@ -351,7 +363,7 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
         if prepared_print_run_conflicts(printer_manager, printer_id) or printer_id in drying_held:
             continue
         farm_hold.add(printer_id)
-    return plate, farm_hold
+    return plate, farm_hold, changer
 
 
 def _farm_state() -> str:
@@ -374,7 +386,11 @@ async def plate_pass() -> None:
     ``farm_startup_hold`` waits follow that. Running with no pause, no farm-hold wait stays open.
     Starting, stopping or otherwise held by BamDude itself, the farm-hold waits are left as they are
     and none opens — no person is waited for. A plate wait of a print the reconcile closed unseen
-    starts at that print's end (``downtime_waits.note_unseen_end``)."""
+    starts at that print's end (``downtime_waits.note_unseen_end``).
+
+    The plate-changer waits (N14) follow the printers whose own queue holds a job marked
+    ``plate_changer_empty`` while their swap plate changer is still empty — connected and not running a
+    print: a printer switched off, or printing its last plate, waits for nobody."""
     from sqlalchemy import select
 
     from backend.app.models.print_queue import PrintQueueItem
@@ -387,13 +403,13 @@ async def plate_pass() -> None:
         state = _farm_state()
         async with database.async_session() as db:
             if not await downtime_waits.held(
-                db, {downtime_waits.PLATE, downtime_waits.FARM_HOLD}
+                db, {downtime_waits.PLATE, downtime_waits.FARM_HOLD, downtime_waits.CHANGER}
             ) and not await downtime_records.is_enabled(db):
                 return
             at = _now()
             farm_hold: set[int] | None = None
             if state == "held":
-                plate, farm_hold = await _waiting_under_the_hold(db, at)
+                plate, farm_hold, changer = await _waiting_under_the_hold(db, at)
             else:
                 rows = (
                     await db.execute(
@@ -417,12 +433,68 @@ async def plate_pass() -> None:
                 }
                 if state == "running":
                     farm_hold = set()
+                changer = await _waiting_for_plates(db)
             await downtime_waits.settle_queue_waits(
-                db, plate=plate, farm_hold=farm_hold, at=at, still_held=lambda: _farm_state() == "held"
+                db,
+                plate=plate,
+                farm_hold=farm_hold,
+                at=at,
+                still_held=lambda: _farm_state() == "held",
+                changer=changer,
             )
             await db.commit()
     except Exception:  # noqa: BLE001 — a trigger never breaks the path that called it
         logger.warning("Downtime plate waits were not settled", exc_info=True)
+
+
+async def _waiting_for_plates(db) -> set[int]:
+    """The printers whose own unpaused queue holds a job the pass marked ``plate_changer_empty``, whose swap
+    plate changer is still empty, connected and running no print (N14)."""
+    from sqlalchemy import select
+
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.models.printer import Printer
+    from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.services import downtime_waits, plate_changer
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.printer_occupancy import active_claim_printer_ids
+
+    marked = set(
+        (
+            await db.execute(
+                select(Printer.id)
+                .join(PrinterQueue, PrinterQueue.printer_id == Printer.id)
+                .join(PrintQueueItem, PrintQueueItem.queue_id == PrinterQueue.id)
+                .where(
+                    Printer.is_active.is_(True),
+                    Printer.archived.is_(False),
+                    PrinterQueue.is_paused.is_(False),
+                    PrintQueueItem.status == "pending",
+                    PrintQueueItem.waiting_reason_code == downtime_waits.CHANGER,
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not marked:
+        return set()
+    empty = await plate_changer.empty_printer_ids(db, marked)
+    claimed = await active_claim_printer_ids(db)
+    return {pid for pid in empty if pid not in claimed and printer_manager.is_connected(pid)}
+
+
+async def plates_refilled(printer_id: int) -> None:
+    """The printer's plate changer was refilled: its plate-changer wait closes now, not on the next pass."""
+    from backend.app.services import downtime_waits
+
+    try:
+        async with database.async_session() as db:
+            await downtime_waits.close_open(db, printer_id, at=_now(), reasons={downtime_waits.CHANGER})
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("Downtime plate-changer wait did not close for printer %s", printer_id, exc_info=True)
 
 
 async def plate_released(printer_id: int) -> None:

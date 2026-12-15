@@ -11,6 +11,7 @@ import {
   Package,
   Pencil,
   Play,
+  Printer,
   Shuffle,
   Sparkles,
   Timer,
@@ -24,9 +25,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useQueueRowPicture } from '../../hooks/useQueueRowPicture';
 import { useAnchoredPosition } from '../../hooks/useAnchoredPosition';
 import { getBedTypeInfo } from '../../utils/bedType';
+import { getColorName } from '../../utils/colors';
 import { displayHex } from '../../utils/displayHex';
 import { formatDateTime, formatDuration, type TimeFormat } from '../../utils/date';
 import { batchName, clockTime, rowName } from './format';
+import { JobLabel } from './JobLabel';
 import { keepsOrderOnCopy } from '../../utils/workshopRights';
 import { AutoEjectBadge } from '../AutoEjectBadge';
 import { AutoQueueReturnInfo } from '../AutoQueueReturnInfo';
@@ -239,6 +242,12 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
   const bed = getBedTypeInfo(item.bed_type);
   // Every colour the row's plate prints with: the server lists them comma-separated.
   const colors = [...new Set((item.filament_color ?? '').split(',').map((part) => displayHex(part.trim())).filter(Boolean))];
+  // Material and colour name together, «PLA · Bone White», so the row says what to load (#3742).
+  const filaments = (item.filaments ?? []).map((filament) => {
+    const hex = displayHex(filament.color);
+    const type = (filament.type ?? '').trim();
+    return { hex, label: [type, hex ? getColorName(hex, type) : ''].filter(Boolean).join(' · ') };
+  }).filter((filament) => filament.label);
   const scheduled = item.scheduled_time ? Date.parse(item.scheduled_time) : NaN;
   const pill: 'queued' | 'held' = row.held || row.blocked ? 'held' : 'queued';
 
@@ -268,6 +277,7 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
+          <JobLabel label={item.label} />
           {batchTag && <BatchTag {...batchTag} />}
           <ModelCompatChip fileModel={item.sliced_for_model} targetModel={status?.effective_model || queue?.printer_model} />
           <OnPreviousVersionMark item={item} />
@@ -289,7 +299,15 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
           {(item.filament_used_grams ?? 0) > 0 && (
             <Meta icon={<Weight className="h-3 w-3" />}>{t('queueNew.grams', { grams: Math.round(item.filament_used_grams ?? 0) })}</Meta>
           )}
-          {(item.filament_type || colors.length > 0) && (
+          {filaments.map(({ hex, label }) => (
+            <Meta key={`${hex}|${label}`} icon={hex ? (
+              <span className="h-2.5 w-2.5 rounded-full border border-bambu-gray/60" style={{ backgroundColor: hex }}
+                data-hint={hex} />
+            ) : undefined}>
+              {label}
+            </Meta>
+          ))}
+          {filaments.length === 0 && (item.filament_type || colors.length > 0) && (
             <Meta icon={colors.length > 0 ? (
               <span className="inline-flex items-center gap-0.5">
                 {colors.map((color) => (
@@ -337,6 +355,12 @@ function PrinterQueueRow({ row, actions, timeFormat, showLane, nested = false, a
             <Copy className="h-4 w-4" />
           </IconButton>
         )}
+        {item.waiting_reason_code === 'filament_short' && canUpdate && (
+          <IconButton title={t('queueCard.printAnywayHint')} tone="green" disabled={actions.busy}
+            onClick={() => actions.printAnyway.mutate(item.id)}>
+            <Printer className="h-4 w-4" />
+          </IconButton>
+        )}
         {item.manual_start && canUpdate && (
           <IconButton title={t('queueCard.startItem')} tone="green" disabled={actions.busy} onClick={() => actions.start.mutate(item.id)}>
             <Play className="h-4 w-4" />
@@ -369,6 +393,8 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
   const canAssign = hasPermission('queue:reorder');
   const canDelete = hasPermission('queue:delete_all');
   const canEdit = hasPermission('queue:update_all');
+  const canCreate = hasPermission('queue:create');
+  const keepOrder = keepsOrderOnCopy(item.project_id, hasPermission);
   const filamentTypes = [...new Set([
     ...(item.required_filament_types ?? []),
     ...(item.filament_overrides ?? []).flatMap((override) => override.type ? [override.type] : []),
@@ -388,6 +414,7 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-white" data-hint={rowName(item)}>{rowName(item)}</span>
           <FileLink item={item} />
+          <JobLabel label={item.label} />
           {batchTag && <BatchTag {...batchTag} />}
           <OnPreviousVersionMark item={item} />
         </div>
@@ -439,6 +466,12 @@ function AutoQueueRow({ row, actions, nested = false, accent, batchTag: groupTag
       </div>
       <StatusPill kind={failed ? 'failed' : item.waiting_reason ? 'held' : 'queued'} />
       <div className="flex shrink-0 items-center gap-0.5">
+        {canCreate && !failed && (
+          <IconButton title={`${t('queueCard.actions.clone')}${keepOrder ? '' : t('orderFiling.copySuffix')}`} disabled={actions.busy}
+            onClick={() => actions.autoClone.mutate({ id: item.id, keepOrder })}>
+            <Copy className="h-4 w-4" />
+          </IconButton>
+        )}
         {canAssign && (
           <IconButton title={t(failed ? 'autoQueue.retry' : 'autoQueue.assignNow')} tone="green" disabled={actions.busy}
             onClick={() => actions.autoAssign.mutate(item)}>

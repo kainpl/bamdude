@@ -1242,6 +1242,8 @@ class TestMidPrintDrying(_DryingTestBase):
                 return False
 
         scheduler._check_auto_drying = AsyncMock()
+        # The spool read (C25) has its own tests; its setting read is not one of the db results above.
+        scheduler._start_spool_reads = AsyncMock()
 
         with (
             patch("backend.app.services.print_scheduler.async_session", return_value=_FakeSessionCtx()),

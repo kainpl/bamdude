@@ -710,6 +710,8 @@ export function useWebSocket() {
           debouncedInvalidate(['queue', 'issues']);
         }
         debouncedInvalidate(['queue', 'all'], ['queue', 'summary'], 'queues', 'queue-forecast', 'auto-queue', 'project-queue');
+        // The «To do» list (G02 N15): a job the scheduler started, staged or held is no longer, or newly, there.
+        debouncedInvalidate('queue-todo');
         break;
 
       case 'stagger_changed':
@@ -1088,6 +1090,11 @@ export function useWebSocket() {
 
       case 'telegram_chat_registered':
         queryClient.invalidateQueries({ queryKey: ['telegram-chats'] });
+        break;
+
+      case 'printer_plates_changed':
+        // A swap printer's plate changer count moved: a plate was used, or it was refilled (upstream #3575).
+        debouncedInvalidate('printers', 'queue-todo');
         break;
 
       case 'background_dispatch':

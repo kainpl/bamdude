@@ -1,4 +1,6 @@
 import { QueueStateBadge } from '../components/QueueStateBadge';
+import { PreheatStartNowButton, PreheatTemperatures } from '../components/QueuePreheat';
+import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../utils/queuePreheat';
 import { NumberInput } from '../components/NumberInput';
 import { QueueDuration } from '../components/QueueDuration';
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, useCallback, memo } from 'react';
@@ -104,6 +106,8 @@ import {
   EyeOff,
   Settings,
   Archive,
+  SquareStack,
+  PackagePlus,
 } from 'lucide-react';
 import { SelectionBox } from '../components/SelectionBox';
 
@@ -2252,6 +2256,7 @@ const PrinterCard = memo(function PrinterCard({
   const [showMQTTDebug, setShowMQTTDebug] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
   const [showPowerOnConfirm, setShowPowerOnConfirm] = useState(false);
+  const [showRefillConfirm, setShowRefillConfirm] = useState(false);
   const [showPowerOffConfirm, setShowPowerOffConfirm] = useState(false);
   const [haToggleConfirm, setHaToggleConfirm] = useState<SmartPlug | null>(null);
   const [showHMSModal, setShowHMSModal] = useState(false);
@@ -2845,6 +2850,12 @@ const PrinterCard = memo(function PrinterCard({
   // The setting controls future holds. An existing hold (including an
   // auto-eject run) must remain visible and manually answerable when it is off.
   const needsPlateClear = status?.awaiting_plate_clear === true;
+  // A queue job heating this printer before its start (upstream #3839): the card shows the stage in place
+  // of the print before it. No job name -- the queue row names it.
+  const queuePreheat = status?.connected && status.state !== 'RUNNING' && status.state !== 'PAUSE'
+    ? status.queue_preheat ?? null
+    : null;
+  const soakSecondsLeft = useSoakSecondsLeft(queuePreheat);
   // Repeat needs a finished queue row to re-arm, and the gate can be armed
   // over nothing — then the button only ever answered "nothing is waiting".
   // An older backend does not send the field; then the button stays as before.
@@ -2934,7 +2945,9 @@ const PrinterCard = memo(function PrinterCard({
       ? t('printers.connection.unavailable')
       : !status?.connected
         ? t('printers.status.offline')
-        : getStatusDisplay(status.state, status.stg_cur_name, t);
+        : queuePreheat
+          ? preheatStageLabel(queuePreheat, t)
+          : getStatusDisplay(status.state, status.stg_cur_name, t);
   const compactJobName = compact && status?.connected && (status.state === 'RUNNING' || status.state === 'PAUSE')
     ? formatPrintName(status.subtask_name || status.current_print, status.gcode_file, t, activePlateLabel)
     : '';
@@ -3453,6 +3466,68 @@ const PrinterCard = memo(function PrinterCard({
       plateDefects.afterFailedAnswer();
     },
   });
+
+  // A swap printer's plate changer (upstream #3575, G02 N14): counted and shown in Swap mode only. At 0
+  // the queue sends the printer nothing, so the reset always asks first. A missing count with a capacity
+  // reads as empty, as the server reads it, and so does a count the server could not book. The count is
+  // BamDude's own: shown with the printer off too.
+  const plateCapacity = printer.swap_mode_enabled ? printer.plate_capacity : null;
+  const platesRemaining = plateCapacity != null ? Math.max(0, printer.plates_remaining ?? 0) : null;
+  const plateChangerEmpty = plateCapacity != null && (platesRemaining === 0 || printer.plates_count_unknown === true);
+  const canRefillPlates = hasPermission('printers:clear_plate');
+  const refillPlatesMutation = useMutation({
+    mutationFn: () => api.refillPlates(printer.id),
+    onSuccess: (updated: Printer) => {
+      showToast(t('printers.plateChanger.refilledToast', { capacity: updated.plate_capacity }));
+      void invalidatePrinterFleet(queryClient);
+      invalidateQueueViews(queryClient);
+    },
+    onError: (error: Error) => showToast(error.message || t('printers.plateChanger.refillFailed'), 'error'),
+  });
+  const plateChangerText = plateChangerEmpty
+    ? t('printers.plateChanger.empty')
+    : t('printers.plateChanger.count', { remaining: platesRemaining, capacity: plateCapacity });
+  const plateChangerChip = plateCapacity != null && (printer.plate_changer_show_count !== false || plateChangerEmpty) ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        setShowRefillConfirm(true);
+      }}
+      disabled={!canRefillPlates || refillPlatesMutation.isPending}
+      className={`text-[length:var(--pc-t10,10px)] px-1 py-0.5 rounded inline-flex items-center gap-0.5 disabled:cursor-default ${
+        plateChangerEmpty
+          ? 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400'
+          : platesRemaining === 1
+            ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400'
+            : 'bg-bambu-green/15 text-bambu-green'
+      }`}
+      data-hint={canRefillPlates ? `${plateChangerText} – ${t('printers.plateChanger.refillHint', { capacity: plateCapacity })}` : plateChangerText}
+      aria-label={plateChangerText}
+    >
+      <SquareStack className="w-[var(--pc-i25,0.625rem)] h-[var(--pc-i25,0.625rem)]" />
+      {`${platesRemaining}/${plateCapacity}`}
+    </button>
+  ) : null;
+  // Only an empty changer gets the full-width button, beside the plate-clear answer.
+  const refillPlatesButton = plateChangerEmpty ? (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setShowRefillConfirm(true)}
+        disabled={refillPlatesMutation.isPending || !canRefillPlates}
+        className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-red-100 dark:bg-red-500/20 border border-red-300 dark:border-red-400/40 text-red-700 dark:text-red-400 hover:bg-red-500/30 transition-colors text-xs font-medium disabled:opacity-50"
+        data-hint={canRefillPlates ? t('printers.plateChanger.refillHint', { capacity: plateCapacity }) : t('printers.permission.noControl')}
+      >
+        {refillPlatesMutation.isPending ? (
+          <Loader2 className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] animate-spin" />
+        ) : (
+          <PackagePlus className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
+        )}
+        {t('printers.plateChanger.refill')}
+      </button>
+    </div>
+  ) : null;
 
   // The other answer to a full plate. Drops the gate optimistically exactly as
   // clearPlate does — the backend releases it too, and leaving it set would keep
@@ -4258,7 +4333,9 @@ const PrinterCard = memo(function PrinterCard({
                             ? 'text-red-400'
                             : compactPaused
                               ? 'text-amber-400'
-                              : 'text-bambu-gray'
+                              : queuePreheat
+                                ? 'text-orange-400'
+                                : 'text-bambu-gray'
                       }`}
                     >
                       {compactStatusWord}
@@ -4291,6 +4368,7 @@ const PrinterCard = memo(function PrinterCard({
                       </span>
                     )}
                     {status?.connected && plateStatusPill}
+                    {plateChangerChip}
                     {compactHms && !hmsSevere && (
                       <span className="min-w-0 truncate text-xs text-amber-400" data-hint={compactHms.description}>
                         HMS {compactHms.code}
@@ -4373,6 +4451,7 @@ const PrinterCard = memo(function PrinterCard({
                       SWAP
                     </span>
                   )}
+                  {plateChangerChip}
                   {printer.model || t('printers.unknownModel')}
                   {viewMode === 'expanded' && (() => {
                     // Every nozzle, not [0]: a dual-nozzle machine showed only
@@ -5099,7 +5178,35 @@ const PrinterCard = memo(function PrinterCard({
                   </>
                 ) : (
                   <>
-                    {(status.state === 'FINISH' || status.state === 'FAILED') && lastPrint && (() => {
+                    {queuePreheat && (() => {
+                      const timedOut = preheatTimedOutText(queuePreheat, t);
+                      return (
+                        <div data-testid="compact-preheat">
+                          <div className="mt-2 flex items-center gap-2">
+                            <div className="flex-1 bg-bambu-dark-tertiary rounded-full h-1.5">
+                              <div
+                                className="bg-orange-400 h-1.5 rounded-full transition-all"
+                                style={{ width: `${preheatProgress(queuePreheat, status.temperatures, soakSecondsLeft)}%` }}
+                              />
+                            </div>
+                            {soakSecondsLeft != null && (
+                              <span className="flex-shrink-0 text-xs text-white">
+                                {t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakSecondsLeft) })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex min-h-[14px] items-center gap-2 overflow-hidden text-[length:var(--pc-t11,11px)] leading-none text-bambu-gray">
+                            {timedOut ? (
+                              <span className="min-w-0 truncate text-amber-400" data-hint={timedOut}>{timedOut}</span>
+                            ) : (
+                              <PreheatTemperatures preheat={queuePreheat} temperatures={status.temperatures} />
+                            )}
+                            <PreheatStartNowButton preheat={queuePreheat} className="ml-auto" />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {(status.state === 'FINISH' || status.state === 'FAILED') && lastPrint && !queuePreheat && (() => {
                       const finishedAt = lastPrint.completed_at ? parseUTCDate(lastPrint.completed_at) : null;
                       const name = lastPrint.print_name || lastPrint.filename;
                       return (
@@ -5112,6 +5219,7 @@ const PrinterCard = memo(function PrinterCard({
                       );
                     })()}
                     {plateClearButtons}
+                    {refillPlatesButton}
                   </>
                 )}
                 {queueStrip}
@@ -5226,6 +5334,35 @@ const PrinterCard = memo(function PrinterCard({
                             archiveId={status.current_archive_id}
                           />
                         </>
+                      ) : queuePreheat ? (
+                        <div data-testid="card-preheat">
+                          <p className="text-sm text-bambu-gray mb-1">{t('printers.sort.status')}</p>
+                          <div className="mb-2 flex items-center gap-2">
+                            <p className="text-orange-400 text-sm">{preheatStageLabel(queuePreheat, t)}</p>
+                            {plateStatusPill}
+                          </div>
+                          <div className="flex items-center justify-between text-sm">
+                            <div className="flex-1 bg-bambu-dark-tertiary rounded-full h-2 mr-3">
+                              <div
+                                className="bg-orange-400 h-2 rounded-full transition-all"
+                                style={{ width: `${preheatProgress(queuePreheat, status.temperatures, soakSecondsLeft)}%` }}
+                              />
+                            </div>
+                            <span className="text-white text-xs" data-testid="preheat-soak-left">
+                              {soakSecondsLeft != null ? t('printers.queuePreheat.soakLeft', { time: formatCountdown(soakSecondsLeft) }) : ''}
+                            </span>
+                          </div>
+                          <div className="mt-2 flex min-h-[16px] items-center gap-2 text-xs text-bambu-gray">
+                            {preheatTimedOutText(queuePreheat, t) ? (
+                              <span className="min-w-0 truncate text-amber-400" data-hint={preheatTimedOutText(queuePreheat, t) ?? undefined}>
+                                {preheatTimedOutText(queuePreheat, t)}
+                              </span>
+                            ) : (
+                              <PreheatTemperatures preheat={queuePreheat} temperatures={status.temperatures} />
+                            )}
+                            <PreheatStartNowButton preheat={queuePreheat} className="ml-auto" />
+                          </div>
+                        </div>
                       ) : (
                         <>
                           <p className="text-sm text-bambu-gray mb-1">{t('printers.sort.status')}</p>
@@ -5418,6 +5555,7 @@ const PrinterCard = memo(function PrinterCard({
             })()}
 
             {viewMode === 'expanded' && plateClearButtons}
+            {viewMode === 'expanded' && refillPlatesButton}
 
             {/* Controls - Fans + Print Buttons */}
             {viewMode === 'expanded' && (() => {
@@ -7428,6 +7566,7 @@ const PrinterCard = memo(function PrinterCard({
             sends nothing to the printer. The live-status body above renders
             nothing without a connection, so the answer gets its own slot. */}
         {printer.is_active !== false && !status?.connected && plateClearButtons}
+        {!status?.connected && refillPlatesButton}
 
         {/* The Panda Breath keeps running with the printer off, so its tile
             stays reachable on the card of a printer that is not connected (upstream #1466). */}
@@ -8073,6 +8212,21 @@ const PrinterCard = memo(function PrinterCard({
             setHotChamberLoad(null);
           }}
           onCancel={() => setHotChamberLoad(null)}
+        />
+      )}
+
+      {/* The plate changer's reset (upstream #3575): at 0 the queue holds this printer, and the reset releases it. */}
+      {showRefillConfirm && plateCapacity != null && (
+        <ConfirmModal
+          title={t('printers.plateChanger.refillConfirmTitle')}
+          message={t('printers.plateChanger.refillConfirmMessage', { capacity: plateCapacity })}
+          confirmText={t('printers.plateChanger.refill')}
+          variant="warning"
+          onConfirm={() => {
+            refillPlatesMutation.mutate();
+            setShowRefillConfirm(false);
+          }}
+          onCancel={() => setShowRefillConfirm(false)}
         />
       )}
 
@@ -10159,6 +10313,8 @@ export function EditPrinterModal({
     swap_mode_enabled: printer.swap_mode_enabled ?? false,
     swap_profile: (printer.swap_profile ?? null) as string | null,
     require_plate_clear: printer.require_plate_clear ?? true,
+    plate_capacity: (printer.plate_capacity ?? null) as number | null,
+    plate_changer_show_count: printer.plate_changer_show_count ?? true,
     // An older backend sends no `ams_policies` at all, hence the optional read.
     ams_compat: printer.ams_policies?.backup_compatibility ?? DEFAULT_BACKUP_COMPATIBILITY,
     auto_stock_spool: printer.ams_policies?.auto_stock_spool ?? DEFAULT_AUTO_STOCK_SPOOL,
@@ -10208,6 +10364,15 @@ export function EditPrinterModal({
       // PATCH replaces the whole namespace, so the policy always travels in full.
       ams_policies: { ...backupCompatibilityPatch(form.ams_compat), auto_stock_spool: form.auto_stock_spool },
     };
+    // The plate changer (upstream #3575): sent only when changed, so a save never resets the count.
+    // Empty or 0 turns counting off.
+    const capacity = form.plate_capacity == null || form.plate_capacity < 1 ? null : Math.min(999, Math.round(form.plate_capacity));
+    if (capacity !== (printer.plate_capacity ?? null)) {
+      data.plate_capacity = capacity;
+    }
+    if (form.plate_changer_show_count !== (printer.plate_changer_show_count ?? true)) {
+      data.plate_changer_show_count = form.plate_changer_show_count;
+    }
     // Only include access_code if it was changed
     if (form.access_code) {
       data.access_code = form.access_code;
@@ -10531,6 +10696,36 @@ export function EditPrinterModal({
                           <p className="text-xs text-bambu-gray mt-1">
                             {modelProfiles.find((p) => p.id === form.swap_profile)?.description}
                           </p>
+                        )}
+                        <label htmlFor="edit_plate_capacity" className="block text-xs text-bambu-gray mt-3 mb-1">
+                          {t('printers.modal.plateCapacityLabel')}
+                        </label>
+                        <NumberInput
+                          id="edit_plate_capacity"
+                          allowEmpty
+                          integer
+                          min={0}
+                          max={999}
+                          inputMode="numeric"
+                          placeholder={t('printers.modal.plateCapacityPlaceholder')}
+                          value={form.plate_capacity}
+                          onChange={(v) => setForm({ ...form, plate_capacity: v })}
+                          className="w-24 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:ring-1 focus:ring-bambu-green"
+                        />
+                        <p className="text-xs text-bambu-gray mt-1">{t('printers.modal.plateCapacityHelp')}</p>
+                        {form.plate_capacity != null && form.plate_capacity > 0 && (
+                          <>
+                            <label className="flex items-center gap-2 cursor-pointer mt-2">
+                              <input
+                                type="checkbox"
+                                checked={form.plate_changer_show_count}
+                                onChange={(e) => setForm({ ...form, plate_changer_show_count: e.target.checked })}
+                                className="accent-bambu-green w-4 h-4 rounded border-bambu-dark-tertiary bg-bambu-dark text-bambu-green focus:ring-bambu-green"
+                              />
+                              <span className="text-sm text-white">{t('printers.modal.plateChangerShowCount')}</span>
+                            </label>
+                            <p className="text-xs text-bambu-gray mt-1 ml-6">{t('printers.modal.plateChangerShowCountHelp')}</p>
+                          </>
                         )}
                       </div>
                     )}

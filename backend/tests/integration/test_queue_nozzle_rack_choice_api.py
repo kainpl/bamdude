@@ -197,6 +197,71 @@ class TestAMoveLeavesThePickBehind:
             assert await _stored_choice(db_session, item_id) is None
 
 
+async def _print_anyway(db_session, *item_ids):
+    """A person's «Print anyway» (N12) on the rows, as the route writes it."""
+    from backend.app.models.print_queue import PrintQueueItem
+
+    for item_id in item_ids:
+        (await db_session.get(PrintQueueItem, item_id)).skip_filament_check = True
+    await db_session.commit()
+
+
+async def _stored_skip(db_session, item_id):
+    from backend.app.models.print_queue import PrintQueueItem
+
+    db_session.expire_all()
+    return (await db_session.get(PrintQueueItem, item_id)).skip_filament_check
+
+
+@pytest.mark.asyncio
+class TestAMoveLeavesPrintAnywayBehind:
+    """G02 N12 (review r1 M3): «Print anyway» answered the old printer's short spool. Carried to another
+    printer, the job skipped that printer's own short-spool check and ran its spool out mid-print. Upstream
+    resets it on every move (``PRINTER_RESOLVED_DEFAULTS``)."""
+
+    async def test_a_plain_move_clears_it(self, async_client, queue, other_queue, archive, db_session):
+        item_id = (await _add(async_client, queue, archive))["id"]
+        await _print_anyway(db_session, item_id)
+
+        response = await async_client.patch(f"/api/v1/queue/{item_id}", json={"queue_id": other_queue.id})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["skip_filament_check"] is False
+        assert await _stored_skip(db_session, item_id) is False
+
+    async def test_an_edit_in_place_keeps_it(self, async_client, queue, archive, db_session):
+        item_id = (await _add(async_client, queue, archive))["id"]
+        await _print_anyway(db_session, item_id)
+
+        response = await async_client.patch(f"/api/v1/queue/{item_id}", json={"manual_start": True})
+
+        assert response.status_code == 200, response.text
+        assert await _stored_skip(db_session, item_id) is True
+
+    async def test_a_bulk_move_clears_it(self, async_client, queue, other_queue, archive, db_session):
+        item_id = (await _add(async_client, queue, archive))["id"]
+        await _print_anyway(db_session, item_id)
+
+        response = await async_client.patch(
+            "/api/v1/queue/bulk", json={"item_ids": [item_id], "queue_id": other_queue.id}
+        )
+
+        assert response.status_code == 200, response.text
+        assert await _stored_skip(db_session, item_id) is False
+
+    async def test_a_batch_move_clears_it(self, async_client, queue, other_queue, archive, db_session):
+        created = await _add(async_client, queue, archive, quantity=2)
+        await _print_anyway(db_session, *created["created_item_ids"])
+
+        response = await async_client.patch(
+            f"/api/v1/queue/batch/{created['batch_id']}?queue_id={queue.id}", json={"queue_id": other_queue.id}
+        )
+
+        assert response.status_code == 200, response.text
+        for item_id in created["created_item_ids"]:
+            assert await _stored_skip(db_session, item_id) is False
+
+
 class TestSchemaCoverage:
     def test_every_request_that_can_carry_a_pick_declares_it(self):
         """The original bug in one assertion: it was on two of the three.

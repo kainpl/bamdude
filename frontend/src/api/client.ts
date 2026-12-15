@@ -1158,6 +1158,12 @@ export interface Printer {
   swap_mode_enabled: boolean;  // Automatic plate swapper (models with a swap profile)
   swap_profile: string | null;  // Active swap-mode variant (see /macros/swap-profiles)
   require_plate_clear: boolean;  // Require plate-clear confirmation before next queued print
+  // A swap printer's plate changer (upstream #3575): counted and shown in Swap mode only; null capacity counts nothing.
+  plate_capacity: number | null;
+  plates_remaining: number | null;
+  plate_changer_show_count: boolean;  // the count on the printer card; an empty changer shows regardless
+  /** The count could not be booked: the server reads the changer as empty until it is reset, whatever the count. */
+  plates_count_unknown?: boolean;
   ams_policies: AmsPolicies;     // What this printer may be TOLD about its manually assigned slots
   created_at: string;
   updated_at: string;
@@ -1714,6 +1720,37 @@ export interface PandaBreathStatus {
   devices: (PandaBreathState & { bound: boolean; printer_id: number | null; printer_name: string | null })[];
 }
 
+/** A queue job heating the printer before its start (upstream #3839). Times are ISO UTC. No job name: the
+ * status names a job only by its bound run's archive, and the run is bound after this stage. */
+export interface QueuePreheat {
+  queue_item_id: number | null;
+  created_by_id?: number | null;
+  stage: 'preheat' | 'soak';
+  bed_target: number;
+  /** 0 when the job wants no chamber temperature. */
+  chamber_target: number;
+  /** The chamber target is waited for (the printer has a sensor). */
+  chamber_measured: boolean;
+  started_at: string;
+  wait_ends_at: string | null;
+  soak_seconds: number;
+  soak_ends_at: string | null;
+  /** The wait ended at the limit before the targets were reached. */
+  timed_out: boolean;
+  bed_reached: number | null;
+  chamber_reached: number | null;
+}
+
+/** A print whose preheat ran out of time and went anyway (upstream #3839), kept on its archive. */
+export interface PreheatNote {
+  kind: 'max_wait';
+  waited_seconds: number;
+  bed: number;
+  bed_target: number;
+  chamber: number | null;
+  chamber_target: number;
+}
+
 export interface PrinterStatus {
   id: number;
   name: string;
@@ -1940,6 +1977,8 @@ export interface PrinterStatus {
   // Queue plate-clear gate (#961): true means the printer is waiting on user
   // confirmation before the next auto-dispatch; false means the gate is released.
   awaiting_plate_clear: boolean;
+  // A queue job heating this printer before its start (upstream #3839).
+  queue_preheat?: QueuePreheat | null;
   // Whether "Repeat" has a finished queue row to re-arm. The gate can be armed
   // with nothing behind it (a print on a queue-less printer, one already
   // running when BamDude came up, a completion handler still fetching the
@@ -1992,6 +2031,9 @@ export interface PrinterCreate {
   swap_mode_enabled?: boolean;
   swap_profile?: string | null;
   require_plate_clear?: boolean;
+  plate_capacity?: number | null;
+  plates_remaining?: number | null;
+  plate_changer_show_count?: boolean;
   ams_policies?: { backup_compatibility?: BackupCompatibilityPolicy; auto_stock_spool?: AutoStockSpoolPolicy };
 }
 
@@ -2212,6 +2254,8 @@ export interface Archive {
   // Patch identifiers applied before upload (v1: informational).
   /** Patches applied before upload: identifiers and descriptor objects, as the dispatch wrote them. */
   applied_patches: Array<string | Record<string, unknown>> | null;
+  /** The preheat's max wait ran out before its targets and the print went anyway (upstream #3839). */
+  preheat_note?: PreheatNote | null;
   // Group key for duplicate detection: source_content_hash ?? content_hash.
   effective_hash: string | null;
   thumbnail_path: string | null;
@@ -5755,6 +5799,10 @@ export interface AppSettings {
   ams_humidity_thresholds: string;  // JSON blob of per-filament humidity thresholds (#1605)
   // Auto-queue routing
   queue_shortest_first: boolean;  // SJF + been_jumped guard for the auto-queue scheduler
+  queue_loaded_filament_first: boolean;  // Printer queues: a job waiting for filament lets the jobs behind it run (upstream #3587)
+  queue_max_wait_hours: number | null;  // ...until it has waited this long and its queue holds for it again; null = no limit
+  queue_reread_unidentified_spools: boolean;  // Read the AMS spools loaded during a print before a queued job (upstream #3131)
+  filament_override_inventory: boolean;  // AutoQueue's filament override offers the inventory's colours with their stock (upstream #3590)
   queue_group_batches: boolean;  // Queues: a batch's copies standing together are one group that moves whole (default on)
   auto_queue_rebalance_models: boolean;  // Move an order line's pending prints to idle printers of another model when that finishes sooner (spec 2026-09-10)
   auto_queue_compatible_models: boolean;
@@ -6126,6 +6174,8 @@ export interface CamWallPrinter {
   total_layers: number | null;
   total_layers_source?: 'mqtt' | 'file' | 'unknown';
   hms_errors: HMSError[];
+  // A queue job heating the printer (upstream #3839): the stage and its soak only.
+  queue_preheat?: Pick<QueuePreheat, 'stage' | 'soak_seconds' | 'soak_ends_at'> | null;
   // Stack entries the operator hid on this printer until the printer drops
   // them — excluded from hms_errors, listed here so the modal can un-hide.
   hms_muted?: HMSError[];
@@ -8046,6 +8096,8 @@ export interface PrintQueueItem {
   project_status?: string | null;
   waiting_reason: string | null;
   waiting_reason_code?: string | null;
+  /** «Print anyway» was said past a short spool (G02 N12). */
+  skip_filament_check?: boolean;
   archive_id: number | null;
   library_file_id: number | null;
   position: number;
@@ -8060,6 +8112,8 @@ export interface PrintQueueItem {
   auto_off_after: boolean;
   manual_start: boolean;
   require_previous_success: boolean;
+  /** The person's own label, such as an order number (m309). */
+  label?: string | null;
   ams_mapping: number[] | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8127,6 +8181,8 @@ export interface PrintQueueItem {
   filament_used_grams?: number | null;
   filament_type?: string | null;
   filament_color?: string | null;
+  /** Each filament the row's plate uses, material and colour together (#3742); null when unknown. */
+  filaments?: { type: string | null; color: string | null }[] | null;
   sliced_for_model?: string | null;
   bed_type?: string | null; // Build plate type for this item/plate (#1281)
   created_by_id?: number | null;
@@ -8412,6 +8468,8 @@ export interface PrintQueueItemCreate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Blank = none. */
+  label?: string | null;
   ams_mapping?: number[] | null;
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8466,6 +8524,8 @@ export interface PrintQueueItemUpdate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Sent empty or null, it clears the label. */
+  label?: string | null;
   ams_mapping?: number[];
   /** Which rack position each filament group prints from, on a nozzle-rack
    *  machine (upstream #1784): `{ [group_id]: 1-based position }`. Re-checked
@@ -8559,6 +8619,66 @@ export interface QueueIssuesPage {
   next_cursor: number | null;
 }
 
+/** What the waiting queues need a person for (upstream #3615, G02 N15): `GET /queue/todo`. */
+export type QueueTodoKind =
+  | 'plate_clear'
+  | 'plate_changer_empty'
+  | 'load_filament'
+  | 'start_staged'
+  | 'sensor_interlock'
+  | 'power_on_failed';
+
+export interface QueueTodoFilament {
+  /** What the waiting reason asks for ("PLA", "PLA Basic"). */
+  type: string;
+  /** "#RRGGBB" or empty. */
+  color: string;
+  /** Saved with the job, else the colour catalogue's; empty when only the hex is known. */
+  color_name: string;
+  /** No spool in the inventory has any of it left (G02 N16). */
+  no_stock: boolean;
+  /** Loaded, but the spool holds less than the job needs («Loaded filament first»). */
+  short: boolean;
+  /** The tray of that spool, labelled by the server as the printer card names it. Empty across several printers. */
+  short_trays: { slot: string; remaining_grams: number | null }[];
+  required_grams: number | null;
+}
+
+export interface QueueTodoJob {
+  /** A printer's own queue or the AutoQueue: two id sequences. */
+  queue: 'printer' | 'auto';
+  id: number;
+  name: string;
+  /** Whether the caller may start it now; only meaningful for a staged job. */
+  can_start: boolean;
+}
+
+export interface QueueTodoEntry {
+  kind: QueueTodoKind;
+  jobs: QueueTodoJob[];
+  filaments: QueueTodoFilament[];
+  /** Where loading `filaments` lets an AutoQueue job start. */
+  printers: { id: number; name: string }[];
+  /** sensor_interlock: the sensors holding the printer. */
+  detail: string | null;
+  /** plate_changer_empty: the count a refill resets the changer to. */
+  plate_capacity: number | null;
+}
+
+export interface QueueTodoGroup {
+  /** null: an AutoQueue group, «Any <model>». */
+  printer_id: number | null;
+  printer_name: string;
+  target_model: string | null;
+  target_location: string | null;
+  entries: QueueTodoEntry[];
+}
+
+export interface QueueTodo {
+  count: number;
+  groups: QueueTodoGroup[];
+}
+
 export interface PrintQueueBulkUpdate {
   item_ids: number[];
   queue_id?: number | null;
@@ -8566,6 +8686,8 @@ export interface PrintQueueBulkUpdate {
   auto_off_after?: boolean;
   manual_start?: boolean;
   require_previous_success?: boolean;
+  /** Sent empty or null, it clears every row's label. */
+  label?: string | null;
   // Print options — tri-state calibration (off/auto/on)
   bed_levelling?: CalibrationMode;
   flow_cali?: CalibrationMode;
@@ -8697,6 +8819,33 @@ export interface AutoQueueFilamentOverride {
   // apart — they all report tray_type "PLA". Blank = no variant constraint.
   tray_info_idx?: string | null;
   force_color_match?: boolean;
+  /** The name the colour was picked by ("Jade White", upstream #3590): what a waiting reason calls it. */
+  color_name?: string | null;
+}
+
+/** One entry of the built-in inventory's stock (upstream #3590): type + colour, plus the variant where variants
+ *  differ. `spool_count` counts active spools not known to be empty; `remaining_grams` leaves out unknown weights. */
+export interface FilamentStockEntry {
+  type: string;
+  color: string;
+  tray_info_idx: string;
+  subtype: string;
+  color_name: string;
+  rgba: string | null;
+  extra_colors: string | null;
+  effect_type: string | null;
+  spool_count: number;
+  remaining_grams: number;
+  /** Of `spool_count`, the spools of unknown weight: with any, `remaining_grams` is a lower bound. */
+  unknown_weight_spools: number;
+}
+
+/** `GET /inventory/filament-stock`: the farm's setting, whether a built-in inventory exists (not in Spoolman
+ *  mode), and the stock -- listed only with the setting on. */
+export interface FilamentStock {
+  enabled: boolean;
+  inventory_available: boolean;
+  filaments: FilamentStockEntry[];
 }
 
 export interface AutoQueueItem {
@@ -8724,6 +8873,8 @@ export interface AutoQueueItem {
   manual_start: boolean;
   auto_off_after: boolean;
   require_previous_success: boolean;
+  /** The person's own label, such as an order number (m309). */
+  label?: string | null;
   bed_levelling: CalibrationMode;
   flow_cali: CalibrationMode;
   layer_inspect: boolean;
@@ -8812,6 +8963,8 @@ export interface AutoQueueItemCreate {
   manual_start?: boolean;
   auto_off_after?: boolean;
   require_previous_success?: boolean;
+  /** Blank = none. */
+  label?: string | null;
   quantity?: number;
 }
 
@@ -8828,6 +8981,8 @@ export interface AutoQueueItemUpdate {
   manual_start?: boolean | null;
   auto_off_after?: boolean | null;
   require_previous_success?: boolean | null;
+  /** Sent empty or null, it clears the label. */
+  label?: string | null;
   bed_levelling?: CalibrationMode | null;
   flow_cali?: CalibrationMode | null;
   layer_inspect?: boolean | null;
@@ -8976,6 +9131,7 @@ export interface NotificationProvider {
   on_location_ha_sensor_alert: boolean;
   // Build plate detection
   on_plate_not_empty: boolean;
+  on_plate_changer_empty: boolean;
   // Bed cooled
   on_bed_cooled: boolean;
   // First layer complete
@@ -8988,6 +9144,7 @@ export interface NotificationProvider {
   on_queue_job_added: boolean;
   on_queue_job_started: boolean;
   on_queue_job_waiting: boolean;
+  on_filament_out_of_stock: boolean;
   on_queue_job_skipped: boolean;
   on_queue_job_failed: boolean;
   on_queue_completed: boolean;
@@ -9066,6 +9223,7 @@ export interface NotificationProviderCreate {
   on_location_ha_sensor_alert?: boolean;
   // Build plate detection
   on_plate_not_empty?: boolean;
+  on_plate_changer_empty?: boolean;
   // Bed cooled
   on_bed_cooled?: boolean;
   // First layer complete
@@ -9078,6 +9236,7 @@ export interface NotificationProviderCreate {
 
   on_queue_job_started?: boolean;
   on_queue_job_waiting?: boolean;
+  on_filament_out_of_stock?: boolean;
   on_queue_job_skipped?: boolean;
   on_queue_job_failed?: boolean;
   on_queue_completed?: boolean;
@@ -9144,6 +9303,7 @@ export interface NotificationProviderUpdate {
   on_location_ha_sensor_alert?: boolean;
   // Build plate detection
   on_plate_not_empty?: boolean;
+  on_plate_changer_empty?: boolean;
   // Bed cooled
   on_bed_cooled?: boolean;
   // First layer complete
@@ -9156,6 +9316,7 @@ export interface NotificationProviderUpdate {
 
   on_queue_job_started?: boolean;
   on_queue_job_waiting?: boolean;
+  on_filament_out_of_stock?: boolean;
   on_queue_job_skipped?: boolean;
   on_queue_job_failed?: boolean;
   on_queue_completed?: boolean;
@@ -10863,7 +11024,8 @@ export type DowntimeWaitReason =
   | 'printer_message'
   | 'unknown'
   | 'plate_not_cleared'
-  | 'farm_startup_hold';
+  | 'farm_startup_hold'
+  | 'plate_changer_empty';
 
 /** A pause that was no incident: the printer stood for a person. */
 export interface DowntimeWait {
@@ -12863,6 +13025,7 @@ export const api = {
   deletePrinterTag: (id: number) => request<{ deleted: number }>(`/printer-tags/${id}`, { method: 'DELETE' }),
   getDeveloperModeWarnings: () =>
     request<{ printer_id: number; name: string }[]>('/printers/developer-mode-warnings'),
+  getFilamentStock: () => request<FilamentStock>('/inventory/filament-stock'),
   getAvailableFilaments: (model: string, locationId?: number) => {
     const params = new URLSearchParams({ model });
     if (locationId) params.set('location_id', String(locationId));
@@ -12906,6 +13069,9 @@ export const api = {
   // the ledger refused (already spent) — the answer's defects were saved either
   // way, and the operator is told there is a hand correction to make. 0 when no
   // defects travelled with the answer, and absent on an older backend.
+  // The plate changer was refilled and its bin emptied: its count starts full again (upstream #3575).
+  refillPlates: (printerId: number) =>
+    request<Printer>(`/printers/${printerId}/refill-plates`, { method: 'POST' }),
   clearPlate: (printerId: number, body?: PlateAnswerBody) =>
     request<{ success: boolean; message: string; ledger_refused_parts?: number }>(
       `/printers/${printerId}/clear-plate`,
@@ -14933,6 +15099,14 @@ export const api = {
     request<{ message: string }>(`/queue/${id}/stop`, { method: 'POST' }),
   startQueueItem: (id: number) =>
     request<PrintQueueItem>(`/queue/${id}/start`, { method: 'POST' }),
+  /** What the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15). */
+  getQueueTodo: () => request<QueueTodo>('/queue/todo'),
+  /** End a job's preheat or heat soak and send it now (upstream #3839). 409 when it is not heating. */
+  startQueueItemNow: (id: number) =>
+    request<{ message: string }>(`/queue/${id}/start-now`, { method: 'POST' }),
+  /** «Print anyway» past a short spool «Loaded filament first» holds the job for (G02 N12). 409 when it no longer waits for one. */
+  printQueueItemAnyway: (id: number) =>
+    request<{ message: string; item_id: number }>(`/queue/${id}/print-anyway`, { method: 'POST' }),
   bulkUpdateQueue: (data: PrintQueueBulkUpdate) =>
     request<PrintQueueBulkUpdateResponse>('/queue/bulk', {
       method: 'PATCH',
@@ -14987,6 +15161,9 @@ export const api = {
     request<AutoQueueItem>(`/auto-queue/${id}/assign-now`, { method: 'POST' }),
   retryAutoQueue: (id: number) =>
     request<AutoQueueItem>(`/auto-queue/${id}/retry`, { method: 'POST' }),
+  /** A waiting AutoQueue job's copy, last in the AutoQueue; `keepOrder: false` as for a printer-queue clone. */
+  cloneAutoQueueItem: (id: number, keepOrder = true) =>
+    request<AutoQueueItem>(`/auto-queue/${id}/clone${keepOrder ? '' : '?keep_order=false'}`, { method: 'POST' }),
   /**
    * Rebalance the named rows across printer models (spec 2026-09-10).
    *

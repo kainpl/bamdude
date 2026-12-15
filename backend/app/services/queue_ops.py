@@ -525,6 +525,10 @@ def _copy_item_fields(src: PrintQueueItem, new_batch_id: str | None, new_positio
         manual_start=src.manual_start,
         auto_off_after=src.auto_off_after,
         require_previous_success=src.require_previous_success,
+        # «Print anyway» (N12) travels with the job, as upstream's clone carries it: both callers copy into the
+        # source's own queue, the printer whose short spool the person accepted. A move resets it.
+        skip_filament_check=src.skip_filament_check,
+        label=src.label,
         ams_mapping=src.ams_mapping,
         filament_routing=src.filament_routing,
         nozzle_mapping=src.nozzle_mapping,
@@ -609,6 +613,11 @@ async def clone_item(
     ``keep_batch=True`` shares ``batch_id`` — new copy becomes a sibling
     in the same batch.  ``keep_batch=False`` creates a solo item with
     ``batch_id=NULL``.
+
+    A job that is printing can be copied too (G02 N11, upstream #3441): the copy waits at the end
+    of the same queue. Its link follows A27 (``queue_source_link``): a job that owns its bytes
+    names the original it was queued from or nothing, never its run; an external print, whose
+    only source is its run's archive, names that archive (TA40).
 
     ⚠️ m173: the copy becomes a **second owner of the same blob** (spec §9), so the
     row is written inside :func:`reusing_sources` — asked under the storage guard,

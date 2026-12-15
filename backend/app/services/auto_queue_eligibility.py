@@ -13,8 +13,8 @@ current scheduler tick, pick the printer whose queue the item should join:
    material or the exact profile, exact colour or not — is the question the
    item was queued with, and the same one dispatch asks again.
 6. Satisfies ``filament_overrides``: when an override has
-   ``force_color_match=True``, the printer must have an exact type+color
-   match in some loaded slot — and the same ``tray_info_idx`` when both
+   ``force_color_match=True``, the printer must have the type and the colour
+   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot — and the same ``tray_info_idx`` when both
    sides carry one, so PLA Basic/Matte/Silk are not interchangeable.
    Without the flag, color matches are counted as a preference and the
    highest-scoring printer wins.
@@ -49,7 +49,7 @@ Returns a tuple ``(printer, waiting_reason)``:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from sqlalchemy import or_, select
@@ -58,7 +58,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.app.core.filament_scope import author_filament_scope
 from backend.app.i18n import current_language, t
-from backend.app.i18n.filament_routing import routing_language, speaking
+from backend.app.i18n.filament_routing import routing_language, speaking, wanted_phrase
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -73,17 +73,20 @@ from backend.app.services.auto_queue_waiting import (
     offline_params,
     routing_params,
 )
+from backend.app.services.color_catalog_lookup import ColourNames
 from backend.app.services.filament_intake import read_item_requirements, routing_detail
 from backend.app.services.filament_policy import auto_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache
-from backend.app.services.filament_routing import filament_refusal, resolve_filament_routing
+from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
+from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
 from backend.app.services.offline_feed import offline_shortfall
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.printer_occupancy import active_claim_printer_ids, holding_condition, placement_rank
 from backend.app.services.printer_pick_order import PickOrder, read_pick_order
+from backend.app.services.queue_todo import LOAD_REASONS, FilamentHold, filament_from_facts
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -266,6 +269,7 @@ async def printers_for_item(
     *,
     halted: list[Printer] | None = None,
     headers: dict[int, str | None] | None = None,
+    plates_empty: list[Printer] | None = None,
 ) -> tuple[list[Printer], str, str]:
     """Every printer this item is allowed to run on, before any readiness is asked.
 
@@ -286,6 +290,10 @@ async def printers_for_item(
     resumed, the category ``is_paused`` already belongs to. A caller that names the
     halted printers in its waiting reason passes ``halted``: the printers that would
     otherwise qualify are appended to it, never returned.
+
+    ⚠️ **A swap printer whose plate changer is empty gets no work either** (upstream #3575, G02 N14): like a
+    halted queue, until a person refills the changer (``plate_changer.is_empty``). ``plates_empty``, when given,
+    receives them for the waiting reason; never returned -- so nothing wakes one either.
 
     ``headers``, when given, receives each candidate printer's queue header incarnation (``recovery_identity``) from
     this very read (G03 B, A25): a placement lands only in the header its eligibility judged, never in a header
@@ -353,7 +361,9 @@ async def printers_for_item(
     resources = await policy_for(db, item.project_id, project_line_id=item.project_line_id)
     setting = await db.scalar(select(Settings.value).where(Settings.key == "auto_queue_compatible_models"))
     allow_compatible = isinstance(setting, str) and setting.lower() == "true"
-    exact, compatible, stopped = [], [], []
+    from backend.app.services import plate_changer
+
+    exact, compatible, stopped, emptied = [], [], [], []
     for printer, queue_status, is_paused, queue_identity in result.all():
         if headers is not None:
             headers[printer.id] = queue_identity
@@ -364,12 +374,16 @@ async def printers_for_item(
             continue
         if is_paused or queue_status in HALTED_QUEUE_STATUSES:
             stopped.append(printer)
+        elif plate_changer.is_empty(printer):
+            emptied.append(printer)
         elif verdict == "exact":
             exact.append(printer)
         else:
             compatible.append(printer)
     if halted is not None:
         halted.extend(stopped)
+    if plates_empty is not None:
+        plates_empty.extend(emptied)
     printers = exact + compatible
     return printers, normalized_model, location_suffix
 
@@ -429,6 +443,15 @@ class EligiblePrinter:
     #: told to ignore.
     snapshot_signature: tuple[int, str] | None = None
     facts: tuple[WaitingFact, ...] = ()
+    #: The strict channels the job waits for whose filament the inventory has none of (G02 N16) -- asked only
+    #: with a ``stock`` lookup (the setting on), one entry per channel and filament.
+    out_of_stock: tuple[OutOfStock, ...] = ()
+    #: The channels (slot ids) the inventory was asked about in this answer: only they change what «Filament Out
+    #: of Stock» remembers of the job. A printer refused before routing (busy, halted, …) asks nothing.
+    stock_answered: frozenset[int] = frozenset()
+    #: The filament each printer that refused the job lacks, for the queue's «To do» list (G02 N15): one hold
+    #: per printer whose confirmed refusal names a spool a person can load.
+    todo_holds: tuple[FilamentHold, ...] = ()
     #: The chosen printer's queue header incarnation as this eligibility read it (A25): the placement refuses a
     #: header that is not this one.
     queue_identity: str | None = None
@@ -453,8 +476,15 @@ async def find_eligible_printer(
     deferred_printers: set[int] | None = None,
     pick_order: PickOrder | None = None,
     author_scopes=None,
+    colour_names: ColourNames | None = None,
+    stock: StockLookup | None = None,
 ) -> EligiblePrinter:
     """The best printer for ``item`` now, or why there is none.
+
+    ``colour_names`` -- the pass's memo of the colour catalogue, naming a strict channel's colour in
+    a refusal; without one it is read here when a refusal asks. ``stock`` -- the pass's inventory
+    lookup, given only while ``filament_override_inventory`` is on: a strict channel the inventory
+    has none of says so and is returned in ``out_of_stock`` (G02 N16).
 
     ``author_scopes`` (``core.filament_scope.AuthorScopes``) — the pass's memo of authors'
     filament scopes (N52 §6.4); without one the author's scope is read here.
@@ -470,7 +500,9 @@ async def find_eligible_printer(
     """
     if item.target_model:
         stopped: list[Printer] = []
-        printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=stopped)
+        printers, normalized_model, location_suffix = await printers_for_item(
+            db, item, halted=stopped, plates_empty=stopped
+        )
         if not printers and not stopped:
             reason = t(
                 routing_language(),
@@ -494,10 +526,14 @@ async def find_eligible_printer(
     # The printers whose queue is halted are no candidates (G03 E-3), but the job's waiting
     # reason names each of them: the operator's Resume is what would let them take it.
     halted: list[Printer] = []
+    emptied: list[Printer] = []
     headers: dict[int, str | None] = {}
-    printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=halted, headers=headers)
+    printers, normalized_model, location_suffix = await printers_for_item(
+        db, item, halted=halted, headers=headers, plates_empty=emptied
+    )
     halted_ids = {printer.id for printer in halted}
-    if not printers and not halted:
+    emptied_ids = {printer.id for printer in emptied}
+    if not printers and not halted and not emptied:
         reason = t(
             routing_language(),
             "filament_routing",
@@ -535,6 +571,37 @@ async def find_eligible_printer(
     # still takes the job when it is the only fit one, and the wait then shows
     # on its row (see the module docstring: routing is not dispatching).
     drying_held = await scheduler.drying_held_printer_ids(db)
+    names = colour_names if colour_names is not None else ColourNames()
+    stock_slots = effective_slots(req, policy) if stock is not None else None
+    out_of_stock: dict[tuple, OutOfStock] = {}
+    stock_answered: set[int] = set()
+    todo_holds: list[FilamentHold] = []
+
+    def note_todo(printer, code: str, params: dict, raw: dict) -> None:
+        """A printer's refusal as the «To do» list's hold (G02 N15), when it names a spool to load: ``params`` as
+        its sentence names them, ``raw`` before the colour was named."""
+        filament = filament_from_facts(params, raw) if code in LOAD_REASONS else None
+        if filament is not None:
+            todo_holds.append(FilamentHold(printer.id, (filament,)))
+
+    async def described(params: dict, slot_id) -> dict:
+        """A refusal's facts as its sentence names them: the colour's name, «none left» (G02 N16)."""
+        params = await names.named(db, params)
+        found = await none_left_channel(db, stock, stock_slots, slot_id)
+        # A failed read answers nothing: what was sent for the channel stays.
+        if stock is not None and not stock.failed and stock_slots and slot_id is not None and params.get("wanted"):
+            stock_answered.add(slot_id)
+        if found is not None and params.get("wanted"):
+            params["none_left"] = True
+            named = {k: params[k] for k in ("wanted", "colour") if k in params}
+            lang = routing_language()
+            out_of_stock.setdefault(
+                found.key,
+                replace(
+                    found, text=wanted_phrase(named, lang), shown=wanted_phrase({**named, "none_left": True}, lang)
+                ),
+            )
+        return params
 
     def refuse(printer, code, message, params=None, *, uncertain=False):
         if code not in KNOWN_REASONS:
@@ -550,7 +617,7 @@ async def find_eligible_printer(
             )
         )
 
-    for printer in [*printers, *halted]:
+    for printer in [*printers, *halted, *emptied]:
         verdict = model_compatibility(req.model, printer_manager.effective_model_for(printer.id, printer.model))
         if verdict not in ("exact", "compatible"):
             refuse(printer, "model_mismatch", routing_detail("model_mismatch")["message"], {"file_model": req.model})
@@ -558,6 +625,10 @@ async def find_eligible_printer(
         if printer.id in halted_ids:
             # Before "busy": a halted queue with rows left in it is first of all halted.
             refuse(printer, "queue_halted", routing_detail("queue_halted")["message"])
+            continue
+        if printer.id in emptied_ids:
+            # Like a halted queue: only a person's refill gives it work again (N14).
+            refuse(printer, "plate_changer_empty", routing_detail("plate_changer_empty")["message"])
             continue
         if printer.id in busy_printers:
             code = (exclusion_reasons or {}).get(printer.id, "printer_busy")
@@ -582,15 +653,13 @@ async def find_eligible_printer(
             missing = offline_shortfall(req, policy, feed, filament_scope=scope)
             if missing:
                 loaded = ", ".join(dict.fromkeys(s.material for s in feed.sources))
+                channel = {k: v for k, v in missing[0].items() if k != "not_allowed"}
+                channel_facts = await described({**channel, "loaded": loaded}, missing[0]["slot"])
+                note_todo(printer, "printer_off_missing_filament", channel_facts, channel)
                 refuse(
                     printer,
                     "printer_off_missing_filament",
-                    routing_detail(
-                        "printer_off_missing_filament",
-                        slot=missing[0]["slot"],
-                        wanted=missing[0]["wanted"],
-                        loaded=loaded,
-                    )["message"],
+                    routing_detail("printer_off_missing_filament", **channel_facts)["message"],
                     offline_params(req, policy, snapshot, missing, feed),
                 )
                 continue
@@ -601,10 +670,13 @@ async def find_eligible_printer(
             # With the facts: this line names ONE printer, so its trays can be
             # listed. Without them a farm-wide refusal reads as 24 identical
             # sentences and the operator cannot tell which channel disagreed.
+            refusal_facts = await described(dict(result.params), result.slots[0] if result.slots else None)
+            if result.status != "unknown":
+                note_todo(printer, result.reason, refusal_facts, dict(result.params))
             refuse(
                 printer,
                 result.reason,
-                routing_detail(result.reason, **result.params)["message"],
+                routing_detail(result.reason, **refusal_facts)["message"],
                 routing_params(result.reason, req, policy, snapshot, result.slots),
                 uncertain=result.status == "unknown" and result.reason != "printer_offline",
             )
@@ -650,7 +722,14 @@ async def find_eligible_printer(
     facts.sort(key=lambda item: (item.printer_id or 0, item.code, repr(item.params)))
     if not facts:
         facts.append(fact("routing_unclassified", message=routing_detail("routing_unclassified")["message"]))
-    return EligiblePrinter(reason=" | ".join(item.message for item in facts), requirements=req, facts=tuple(facts))
+    return EligiblePrinter(
+        reason=" | ".join(item.message for item in facts),
+        requirements=req,
+        facts=tuple(facts),
+        out_of_stock=tuple(out_of_stock.values()),
+        stock_answered=frozenset(stock_answered),
+        todo_holds=tuple(todo_holds),
+    )
 
 
 async def reason_for_the_reader(

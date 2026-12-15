@@ -51,6 +51,7 @@ def sentence(code: str, params: Mapping[str, Any], lang: str) -> str:
     """
     message = t(lang, NAMESPACE, code, **params)
     if params.get("wanted"):
+        params = {**params, "wanted": wanted_phrase(params, lang)}
         if params.get("loaded"):
             detail = "detail.wanted_and_loaded"
         elif "loaded" in params:
@@ -70,7 +71,21 @@ def sentence(code: str, params: Mapping[str, Any], lang: str) -> str:
         message = f"{message} {t(lang, NAMESPACE, 'detail.filament', filament=params['filament'])}"
     if params.get("blocked"):
         message = f"{message} {t(lang, NAMESPACE, 'detail.blocked', blocked=params['blocked'])}"
+    if params.get("printer"):
+        # A printer queue's wait names its printer (G02 N16): the row is read beside other printers' rows.
+        message = t(lang, NAMESPACE, "detail.on_printer", printer=params["printer"], message=message)
     return message
+
+
+def wanted_phrase(params: Mapping[str, Any], lang: str) -> str:
+    """What a channel needs, as a refusal names it: the filament, a strict channel's colour, and
+    «none left in inventory» when the inventory knew it and has none (G02 N16)."""
+    wanted = str(params.get("wanted") or "")
+    if params.get("colour"):
+        wanted = t(lang, NAMESPACE, "detail.wanted_in_colour", wanted=wanted, colour=params["colour"])
+    if params.get("none_left"):
+        wanted = t(lang, NAMESPACE, "detail.none_left", wanted=wanted)
+    return wanted
 
 
 def is_routing_code(code: str) -> bool:

@@ -216,6 +216,22 @@ describe('useWebSocket hook', () => {
     });
   });
 
+  it('refetches the printers when a plate changer count moves (upstream #3575)', async () => {
+    const { useWebSocket } = await import('../../hooks/useWebSocket');
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    renderHook(() => useWebSocket(), { wrapper: createWrapper(queryClient) });
+    const ws = await waitForWs();
+
+    act(() => {
+      ws.open();
+      ws.simulateMessage({ type: 'printer_plates_changed', printer_id: 3, data: { plates_remaining: 0, plate_capacity: 5 } });
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['printers'], refetchType: 'none' });
+    }, { timeout: 5000 });
+  });
+
   it('refreshes stagger capacity when the scheduler releases a slot', async () => {
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');

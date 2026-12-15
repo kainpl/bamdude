@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, PlainSerializer, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer, model_validator
 
 from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.filament_routing import FilamentRoutingChoices
@@ -27,6 +27,16 @@ def serialize_utc_datetime(dt: datetime | None) -> str | None:
 
 
 UTCDatetime = Annotated[datetime | None, PlainSerializer(serialize_utc_datetime)]
+
+
+def _blank_label_is_none(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+# A job's own label, such as an order number (m309, upstream #3847): trimmed, blank clears it, at most 100.
+QueueLabel = Annotated[Annotated[str, Field(max_length=100)] | None, BeforeValidator(_blank_label_is_none)]
 
 
 class PrintQueueBulkRetry(BaseModel):
@@ -59,6 +69,7 @@ class PrintQueueItemCreate(FilamentRoutingChoices, AutoEjectSelection):
     scheduled_time: datetime | None = None  # None = ASAP
     auto_off_after: bool = False
     manual_start: bool = False
+    label: QueueLabel = None
     # Refuse to dispatch while the last finished print on this printer is a
     # failure (m116). Off by default — a gate nobody asked for is a stalled farm.
     require_previous_success: bool = False
@@ -152,6 +163,7 @@ class PrintQueueItemUpdate(IgnoresNullForRequiredColumns, FilamentRoutingChoices
     scheduled_time: datetime | None = None
     auto_off_after: bool | None = None
     manual_start: bool | None = None
+    label: QueueLabel = None  # null or blank clears it
     require_previous_success: bool | None = None
     ams_mapping: list[int] | None = None
     plate_id: int | None = Field(default=None, ge=0)
@@ -220,6 +232,8 @@ class PrintQueueItemResponse(BaseModel):
     project_status: str | None = None
     waiting_reason: str | None = None
     waiting_reason_code: str | None = None
+    # «Print anyway» was said past a short spool (G02 N12).
+    skip_filament_check: bool = False
     archive_id: int | None
     library_file_id: int | None
     position: int
@@ -239,6 +253,7 @@ class PrintQueueItemResponse(BaseModel):
     scheduled_time: UTCDatetime
     auto_off_after: bool
     manual_start: bool
+    label: str | None = None
     require_previous_success: bool = False
     ams_mapping: list[int] | None = None
     plate_id: int | None = Field(default=None, ge=0)
@@ -316,6 +331,9 @@ class PrintQueueItemResponse(BaseModel):
     filament_used_grams: float | None = None
     filament_type: str | None = None
     filament_color: str | None = None
+    # Each filament the row's plate uses, its material and colour together, so the card can say
+    # «PLA · Bone White» (upstream #3742); the two lines above list them apart. None when unknown.
+    filaments: list[dict] | None = None
     layer_height: float | None = None
     nozzle_diameter: float | None = None
     sliced_for_model: str | None = None
@@ -431,6 +449,7 @@ class PrintQueueBulkUpdate(IgnoresNullForRequiredColumns, FilamentRoutingChoices
     scheduled_time: datetime | None = None
     auto_off_after: bool | None = None
     manual_start: bool | None = None
+    label: QueueLabel = None  # sent null or blank, it clears every row's
     require_previous_success: bool | None = None
     # Print options — tri-state calibration (off/auto/on) or legacy bool.
     bed_levelling: CalibrationMode | None = None
@@ -471,3 +490,80 @@ class PrintQueueBulkDeleteResponse(BaseModel):
     deleted_count: int
     skipped_count: int
     message: str
+
+
+class QueueTodoShortTray(BaseModel):
+    """The tray of a spool that holds too little for the job (upstream #3137, G02 N15)."""
+
+    # The slot as the printer card names it ("A2", "HT-A", "Ext-L"), labelled by the server.
+    slot: str
+    # What the spool has left; None when the amount is not known.
+    remaining_grams: float | None = None
+
+
+class QueueTodoFilament(BaseModel):
+    """One filament a waiting job needs loaded (G02 N15). ``color`` is "#RRGGBB" or empty."""
+
+    # What the waiting reason asks for ("PLA", "PLA Basic").
+    type: str
+    color: str = ""
+    # The colour's name -- saved with the job, else the catalogue's; empty when only the hex is known.
+    color_name: str = ""
+    # No spool in the inventory has any of it left (G02 N16): it has to be bought, not loaded.
+    no_stock: bool = False
+    # The filament is loaded, but its spool holds less than the job needs («Loaded filament first», G02 N12).
+    short: bool = False
+    # The tray of that spool. Empty when the entry lists several printers.
+    short_trays: list[QueueTodoShortTray] = []
+    # What the job prints of a short filament, in grams; None when it is not short.
+    required_grams: float | None = None
+
+
+class QueueTodoJob(BaseModel):
+    # The queue the job is in: a printer's own, or the AutoQueue -- two id sequences.
+    queue: Literal["printer", "auto"]
+    id: int
+    name: str
+    # Whether the caller may start it now; only meaningful for a staged job.
+    can_start: bool = False
+
+
+class QueueTodoPrinter(BaseModel):
+    id: int
+    name: str
+
+
+class QueueTodoEntry(BaseModel):
+    kind: Literal[
+        "plate_clear",
+        "plate_changer_empty",
+        "load_filament",
+        "start_staged",
+        "sensor_interlock",
+        "power_on_failed",
+    ]
+    jobs: list[QueueTodoJob]
+    # What a load_filament entry waits for: filaments to load, or spools that are too short.
+    filaments: list[QueueTodoFilament] = []
+    # Printers where loading ``filaments`` lets an AutoQueue job start; empty for other kinds.
+    printers: list[QueueTodoPrinter] = []
+    # sensor_interlock: the sensors holding the printer.
+    detail: str | None = None
+    # plate_changer_empty: the count a refill resets the plate changer to (G02 N14).
+    plate_capacity: int | None = None
+
+
+class QueueTodoGroup(BaseModel):
+    # A printer's group; None for an AutoQueue group («Any <model>»).
+    printer_id: int | None = None
+    printer_name: str
+    target_model: str | None = None
+    target_location: str | None = None
+    entries: list[QueueTodoEntry]
+
+
+class QueueTodoResponse(BaseModel):
+    """What the waiting queues need a person for (upstream #3615, G02 N15): ``count`` entries in ``groups``."""
+
+    count: int
+    groups: list[QueueTodoGroup]
