@@ -10,6 +10,7 @@ import { SpoolDisplayNameSettings } from '../../components/SpoolDisplayNameSetti
 import { SpoolSortOrderSettings } from '../../components/SpoolSortOrderSettings';
 import { SpoolCatalogSettings } from '../../components/SpoolCatalogSettings';
 import { ColorCatalogSettings } from '../../components/ColorCatalogSettings';
+import { KotushkinSettings } from '../../components/KotushkinSettings';
 import { useState } from 'react';
 import { useSettingsDraft } from './settingsDraftContext';
 
@@ -31,6 +32,7 @@ export function FilamentPage() {
         <div id="page-filament" className="space-y-4">
           <div id="card-spoolman"><SpoolmanSettings /></div>
           <ThreeDfpSettings />
+          <KotushkinSettings />
 
             <Card id="card-filament-checks">
               <CardHeader>

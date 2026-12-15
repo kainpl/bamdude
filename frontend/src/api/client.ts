@@ -6376,6 +6376,78 @@ export interface OrcaAuthStatusResponse {
   scope?: string | null;
 }
 
+// Kotushkin — filament prices in Ukrainian shops (backend/app/services/kotushkin.py).
+// One connection per installation, RFC 8628 device pairing like Orca Cloud; the
+// device code and the tokens never reach the browser.
+export interface KotushkinPairing {
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  interval: number;
+  expires_at: string;
+}
+
+export interface KotushkinStatus {
+  connected: boolean;
+  connected_at: string | null;
+  /** Present only for callers with settings:update, so a reload continues the pairing. */
+  pairing: KotushkinPairing | null;
+  pairing_in_progress: boolean;
+  /** Filament kinds whose prices were opened in the last 7 days (Kotushkin allows `max`). */
+  items: { used: number; max: number; ids: number[]; next_free_at: string | null };
+}
+
+export type KotushkinPollStatus =
+  | 'authorization_pending'
+  | 'slow_down'
+  | 'access_denied'
+  | 'expired_token'
+  | 'complete';
+
+export interface KotushkinPollResponse {
+  status: KotushkinPollStatus;
+  connected: boolean;
+  interval: number | null;
+}
+
+export interface KotushkinSearchItem {
+  id: number;
+  title: string | null;
+  brand: string | null;
+  material: string | null;
+  color: string | null;
+  weight_g: number | null;
+  diameter: string | null;
+  shops: number;
+  url: string | null;
+}
+
+export interface KotushkinOffer {
+  shop: string | null;
+  title: string | null;
+  price: number | null;
+  old_price: number | null;
+  per_kg: number | null;
+  in_stock: boolean;
+  url: string | null;
+}
+
+export interface KotushkinItem {
+  id: number;
+  title: string | null;
+  brand: string | null;
+  material: string | null;
+  color: string | null;
+  weight_g: number | null;
+  url: string | null;
+  price: number | null;
+  per_kg: number | null;
+  in_stock: boolean;
+  price_min: number | null;
+  price_max: number | null;
+  offers: KotushkinOffer[];
+}
+
 // Orca profiles are shaped to match Bambu Cloud's SlicerSetting on the wire
 // so the frontend can use the same visual components for both surfaces (cards,
 // grouped sections, filter bar). Backend handles the source-specific
@@ -14531,6 +14603,22 @@ export const api = {
     request<OrcaProfileListResponse>('/orca-cloud/profiles'),
   orcaCloudGetProfile: (id: string) =>
     request<OrcaProfileDetail>(`/orca-cloud/profiles/${id}`),
+
+  // Kotushkin — connect (admin) and read filament prices (inventory:read).
+  kotushkinStatus: () => request<KotushkinStatus>('/kotushkin/status'),
+  kotushkinDeviceStart: () =>
+    request<KotushkinPairing>('/kotushkin/device/start', { method: 'POST' }),
+  kotushkinDevicePoll: () =>
+    request<KotushkinPollResponse>('/kotushkin/device/poll', { method: 'POST' }),
+  kotushkinDeviceCancel: () =>
+    request<{ success: boolean }>('/kotushkin/device/cancel', { method: 'POST' }),
+  kotushkinDisconnect: () =>
+    request<{ success: boolean }>('/kotushkin/disconnect', { method: 'POST' }),
+  kotushkinSearch: (q: string, page = 0) =>
+    request<{ total: number | null; page: number | null; items: KotushkinSearchItem[] }>(
+      `/kotushkin/search?${new URLSearchParams({ q, page: String(page) })}`,
+    ),
+  kotushkinItem: (id: number) => request<KotushkinItem>(`/kotushkin/items/${id}`),
 
   // Cloud Link — the six calls the settings panel makes, all behind
   // `cloud_link:manage`. Every mutating one answers with the FULL status

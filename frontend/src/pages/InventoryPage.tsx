@@ -10,7 +10,7 @@ import {
   Search,
   TrendingDown, Layers, Printer, AlertTriangle, X, Clock, LayoutGrid, TableProperties, Columns,
   ArrowUp, ArrowDown, ArrowUpDown, Group, ChevronDown, Check, RefreshCw, Disc3, Copy, Eraser,
-  TrendingUp, Lock, Sparkles, Upload, Download, MapPin, History, ExternalLink,
+  TrendingUp, Lock, Sparkles, Upload, Download, MapPin, History, ExternalLink, Store,
 } from 'lucide-react';
 import { ForecastPanel } from '../components/ForecastPanel';
 import { ListViewToggle } from '../components/ListViewToggle';
@@ -37,6 +37,7 @@ import { ColumnConfigModal, type ColumnConfig } from '../components/ColumnConfig
 import { LabelTemplatePickerModal } from '../components/LabelTemplatePickerModal';
 import { BulkEditSpoolsModal } from '../components/BulkEditSpoolsModal';
 import { LocationsModal } from '../components/LocationsModal';
+import { KotushkinPricesModal } from '../components/KotushkinPricesModal';
 import { StorageLocationConditions } from '../components/zigbee/StorageLocationConditions';
 import { StorageConditionCell } from '../components/StorageConditionCell';
 import { useToast } from '../contexts/ToastContext';
@@ -941,6 +942,16 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
   const [csvExportOpen, setCsvExportOpen] = useState(false);
   // Structured storage-location catalog manager (upstream #1505).
   const [locationsModalOpen, setLocationsModalOpen] = useState(false);
+  const [pricesOpen, setPricesOpen] = useState(false);
+  // Kotushkin (filament prices in Ukrainian shops): the button shows only once
+  // an administrator has connected it in Settings → Filament.
+  const { data: kotushkinStatus } = useQuery({
+    queryKey: ['kotushkinStatus'],
+    queryFn: api.kotushkinStatus,
+    enabled: hasPermission('inventory:read'),
+    retry: false,
+    staleTime: 60 * 1000,
+  });
   // Tooltip on both CSV buttons when they're disabled in Spoolman mode.
   const spoolmanCsvHint = spoolmanMode
     ? t('inventory.csv.spoolmanHint', 'In Spoolman mode, use Spoolman\'s built-in CSV import/export.')
@@ -2468,6 +2479,12 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
               {t('inventory.openSpoolman')}
             </a>
           )}
+          {kotushkinStatus?.connected && (
+            <Button variant="outline" size="sm" onClick={() => setPricesOpen(true)} data-hint={t('kotushkin.prices.title')}>
+              <Store className="w-4 h-4" />
+              {t('kotushkin.prices.button')}
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => setLocationsModalOpen(true)}>
             <MapPin className="w-4 h-4" />
             {t('locations.manage')}
@@ -3463,6 +3480,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
         onClose={() => setLocationsModalOpen(false)}
         onPickLocation={(id) => setStorageLocationFilter(String(id))}
       />
+      {pricesOpen && <KotushkinPricesModal onClose={() => setPricesOpen(false)} />}
     </div>
   );
 }

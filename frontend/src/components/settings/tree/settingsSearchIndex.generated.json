@@ -927,6 +927,25 @@
     "settings.tokenFromEnvReadOnly",
     "settings.urlFromEnvReadOnly"
   ],
+  "card-kotushkin": [
+    "kotushkin.adminOnly",
+    "kotushkin.connect",
+    "kotushkin.connected",
+    "kotushkin.connectedSince",
+    "kotushkin.description",
+    "kotushkin.disconnect",
+    "kotushkin.disconnectMessage",
+    "kotushkin.disconnectTitle",
+    "kotushkin.kindsNextFree",
+    "kotushkin.kindsUsed",
+    "kotushkin.pairing.inProgressElsewhere",
+    "kotushkin.pairing.instruction",
+    "kotushkin.pairing.manual",
+    "kotushkin.pairing.open",
+    "kotushkin.pairing.waiting",
+    "kotushkin.terms",
+    "kotushkin.title"
+  ],
   "card-label-designs": [
     "labelEditor.align",
     "labelEditor.alignCenter",
