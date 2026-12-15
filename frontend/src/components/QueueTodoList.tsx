@@ -270,7 +270,7 @@ interface QueueTodoListProps {
   todo: QueueTodo | undefined;
   /** Closes a surrounding panel when a link is followed. */
   onNavigate?: () => void;
-  /** On the Queue page: «Open queue» switches to the list instead of linking to it. */
+  /** On the Queue page: «Open queue» switches to the list and scrolls to the AutoQueue instead of linking to it. */
   onOpenQueue?: () => void;
 }
 

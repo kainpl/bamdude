@@ -3469,10 +3469,11 @@ const PrinterCard = memo(function PrinterCard({
 
   // A swap printer's plate changer (upstream #3575, G02 N14): counted and shown in Swap mode only. At 0
   // the queue sends the printer nothing, so the reset always asks first. A missing count with a capacity
-  // reads as empty, as the server reads it. The count is BamDude's own: shown with the printer off too.
+  // reads as empty, as the server reads it, and so does a count the server could not book. The count is
+  // BamDude's own: shown with the printer off too.
   const plateCapacity = printer.swap_mode_enabled ? printer.plate_capacity : null;
   const platesRemaining = plateCapacity != null ? Math.max(0, printer.plates_remaining ?? 0) : null;
-  const plateChangerEmpty = plateCapacity != null && platesRemaining === 0;
+  const plateChangerEmpty = plateCapacity != null && (platesRemaining === 0 || printer.plates_count_unknown === true);
   const canRefillPlates = hasPermission('printers:clear_plate');
   const refillPlatesMutation = useMutation({
     mutationFn: () => api.refillPlates(printer.id),

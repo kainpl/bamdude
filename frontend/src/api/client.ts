@@ -1162,6 +1162,8 @@ export interface Printer {
   plate_capacity: number | null;
   plates_remaining: number | null;
   plate_changer_show_count: boolean;  // the count on the printer card; an empty changer shows regardless
+  /** The count could not be booked: the server reads the changer as empty until it is reset, whatever the count. */
+  plates_count_unknown?: boolean;
   ams_policies: AmsPolicies;     // What this printer may be TOLD about its manually assigned slots
   created_at: string;
   updated_at: string;

@@ -51,9 +51,10 @@ export function ChannelSuggestions({ slotId, type, loaded, stock, onPick }: Chan
     const totals = stockTotals(entries);
     if (!totals) return null;
     if (totals.count === 0) return t('filamentRouting.stockNone');
-    return totals.grams > 0
-      ? t('filamentRouting.stockHint', { count: totals.count, weight: formatWeight(totals.grams, t) })
-      : t('filamentRouting.stockHintCount', { count: totals.count });
+    if (totals.grams <= 0) return t('filamentRouting.stockHintCount', { count: totals.count });
+    // A spool of unknown weight makes the grams a lower bound, as the shortage check reads them.
+    return t(totals.unknown > 0 ? 'filamentRouting.stockHintAtLeast' : 'filamentRouting.stockHint',
+      { count: totals.count, weight: formatWeight(totals.grams, t) });
   };
   const label = (filament: string, colour: string, hint: string | null) => hint
     ? t('filamentRouting.suggestOptionStock', { filament, colour, stock: hint })

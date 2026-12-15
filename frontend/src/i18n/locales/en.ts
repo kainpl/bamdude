@@ -149,6 +149,7 @@ export default {
   queueTodo: {
     title: 'To do',
     empty: 'Nothing to do. The queue is not waiting on anyone.',
+    loadFailed: 'Could not load the To do list. It is read again shortly.',
     badgeLabel: 'To do: {{count}}',
     anyModel: 'Any {{model}}',
     anyModelAt: 'Any {{model}} in {{location}}',
@@ -746,6 +747,7 @@ export default {
     suggestOptionStock: "{{filament}} · {{colour}} ({{stock}})",
     stockHint: "spools: {{count}}, {{weight}}",
     stockHintCount: "spools: {{count}}",
+    stockHintAtLeast: "spools: {{count}}, at least {{weight}}",
     stockNone: "none left in inventory",
     stockNoneWarning: "{{filament}} · {{colour}}: none left in inventory.",
     stockShort: "The inventory holds {{remaining}} of {{filament}} · {{colour}}; this job needs about {{needed}}.",

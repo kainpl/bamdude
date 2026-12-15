@@ -26,7 +26,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import request_printer_scope
+from backend.app.core.printer_scope import request_printer_scope, request_scope_kind
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -684,7 +684,8 @@ async def queue_todo(
     own -- the filament the last scheduler pass found missing or short (structured, never read back from the
     waiting text), and the jobs staged for a manual start. A printer queue's rows are its printer's; an
     AutoQueue job is «Any <model>» until it is placed. Read by the caller's printer scope (N62) and, for an
-    own-only reader, their own printer-queue rows; AutoQueue jobs need the AutoQueue's read right.
+    own-only reader, their own printer-queue rows; AutoQueue jobs need the AutoQueue's read right, and an API
+    key restricted to printers never sees them -- the farm-wide AutoQueue is closed to it (``api_key_scope``).
     """
     from backend.app.core.permissions import Permission as P
     from backend.app.models.auto_queue import AutoQueueItem
@@ -758,7 +759,8 @@ async def queue_todo(
         jobs.append(job)
         holds[job.key] = print_scheduler.todo_holds(row)
 
-    if P.QUEUE_READ.value in granted:
+    restricted_key = scope is not None and request_scope_kind(request) == "key"
+    if P.QUEUE_READ.value in granted and not restricted_key:
         auto_rows = list(
             (
                 await db.execute(
@@ -1180,6 +1182,9 @@ def _drop_rack_pick_on_move(item, changes: dict, new_queue, printer_model: str |
     another H2C it fits by chance or refuses the print after the upload and halts that queue (G03 E6,
     upstream 2699bebc3). It goes on every move the same request does not set it in, whatever the
     target model -- a printer without a rack has no use for it either.
+
+    «Print anyway» (``skip_filament_check``, N12) answered the old printer's short spool; the next
+    printer's spools are judged again, as upstream resets it on every move (``PRINTER_RESOLVED_DEFAULTS``).
     """
     from backend.app.utils.printer_models import is_nozzle_rack_model
 
@@ -1187,6 +1192,8 @@ def _drop_rack_pick_on_move(item, changes: dict, new_queue, printer_model: str |
         return
     if "nozzle_rack_choice" not in changes and getattr(item, "nozzle_rack_choice", None):
         changes["nozzle_rack_choice"] = None
+    if getattr(item, "skip_filament_check", False):
+        changes["skip_filament_check"] = False
     if "nozzle_mapping" in changes:
         return
     if item.nozzle_mapping and is_nozzle_rack_model(printer_model):
@@ -2078,9 +2085,10 @@ async def start_queue_item_now(
 ):
     """End a job's preheat or heat soak and let its dispatch go on now (upstream #3839).
 
-    The rights of starting a job; an _OWN holder only for their own. 409 when the job is not heating (the
-    stage has just ended, or never ran), so a late press changes nothing. The stage itself lets go at its
-    next poll (``preheat.request_start_now``).
+    The rights of starting a job; an _OWN holder only for their own -- an ownerless job too, as upstream: the
+    job is already being sent, the class of ``/stop``, not a staged job ``/start`` lets an _OWN holder claim.
+    409 when the job is not heating (the stage has just ended, or never ran), so a late press changes nothing.
+    The stage itself lets go at its next poll (``preheat.request_start_now``).
     """
     from backend.app.services import preheat
 
@@ -2113,10 +2121,11 @@ async def print_queue_item_anyway(
 ):
     """«Print anyway» for a job «Loaded filament first» holds for a short spool (G02 N12, upstream #3659).
 
-    The rights of starting a job; an _OWN holder only for their own. Only while the row waits for a short
-    spool (``filament_short``) -- a filament that is not loaded at all is nothing to print past. Written under
-    the row's lane (A7) as it was read: the mark set and the wait cleared together; the next pass judges the
-    job without the spool check, and the dispatch's warning still speaks.
+    The rights of ``/start``, as upstream's «Print anyway» is ``/start?skip_filament_check=true``: an _OWN holder
+    for their own job or an ownerless one (a VP upload), which then becomes theirs. Only while the row waits for
+    a short spool (``filament_short``) -- a filament that is not loaded at all is nothing to print past. Written
+    under the row's lane (A7) as it was read: the mark set and the wait cleared together; the next pass judges
+    the job without the spool check, and the dispatch's warning still speaks.
     """
     from backend.app.services.queue_ops import lane_session, lock_named_rows
 
@@ -2124,7 +2133,8 @@ async def print_queue_item_anyway(
     item = (await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == item_id))).scalar_one_or_none()
     if not item:
         raise HTTPException(404, "Queue item not found")
-    if not can_modify_all and user is not None and item.created_by_id != user.id:
+    own_only = not can_modify_all and user is not None
+    if own_only and item.created_by_id not in (None, user.id):
         raise HTTPException(403, "You can only start your own queue items")
     if item.status != "pending" or item.waiting_reason_code != "filament_short":
         raise HTTPException(409, _NOT_SHORT)
@@ -2139,15 +2149,20 @@ async def print_queue_item_anyway(
             or row.waiting_reason_code != "filament_short"
         ):
             raise HTTPException(409, _NOT_SHORT)
+        if own_only and row.created_by_id not in (None, user.id):
+            raise HTTPException(403, "You can only start your own queue items")
+        values: dict = {
+            "skip_filament_check": True,
+            "waiting_reason": None,
+            "waiting_reason_code": None,
+            "waiting_reason_checked_at": None,
+        }
+        if user is not None and row.created_by_id is None:
+            values["created_by_id"] = user.id  # as /start credits the person who started an ownerless job
         await wdb.execute(
             update(PrintQueueItem)
             .where(PrintQueueItem.id == item_id, PrintQueueItem.queue_id == queue, PrintQueueItem.status == "pending")
-            .values(
-                skip_filament_check=True,
-                waiting_reason=None,
-                waiting_reason_code=None,
-                waiting_reason_checked_at=None,
-            )
+            .values(**values)
             .execution_options(synchronize_session=False)
         )
         await wdb.commit()

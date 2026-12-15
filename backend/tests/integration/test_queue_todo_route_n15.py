@@ -235,3 +235,37 @@ class TestWhoReads:
         assert response.status_code == 200, response.text
         (job,) = _entries(response.json(), a.id)["start_staged"]["jobs"]
         assert job["can_start"] is can_queue
+
+    @pytest.mark.parametrize("restricted", [False, True])
+    async def test_a_key_restricted_to_printers_sees_no_autoqueue(
+        self, async_client, db_session, printer_factory, live, restricted
+    ):
+        """Review r1 M1: the farm-wide AutoQueue is closed to a key restricted to printers (``api_key_scope``),
+        so the To do list names none of its jobs either -- not even one that could go to the key's printer."""
+        a = await _printer(db_session, printer_factory, "A")
+        await _row(db_session, a, manual_start=True)
+        db_session.add(AutoQueueItem(status="pending", target_model="X1C", position=1, manual_start=True))
+        raw, key_hash, key_prefix = generate_api_key()
+        key = APIKey(
+            name=f"todo-{key_prefix}",
+            key_hash=key_hash,
+            key_prefix=key_prefix,
+            enabled=True,
+            can_read_status=True,
+            can_queue=True,
+            printer_ids=[a.id] if restricted else None,
+        )
+        await bind_test_key(db_session, key)
+        db_session.add(key)
+        await db_session.commit()
+        headers = {"Authorization": f"Bearer {raw}"}
+
+        response = await async_client.get(URL, headers=headers)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert "start_staged" in _entries(body, a.id)
+        autoqueue_groups = [g for g in body["groups"] if g["printer_id"] is None]
+        assert bool(autoqueue_groups) is not restricted
+        if restricted:
+            assert (await async_client.get("/api/v1/auto-queue/", headers=headers)).status_code == 403

@@ -150,14 +150,26 @@ class ClaimResult:
 
 
 @dataclass(frozen=True)
+class StockAnswer:
+    """The inventory's answer about the channel a filament wait names (G02 N16): ``found`` when it has none of that
+    filament left. Only an answer changes what «Filament Out of Stock» remembers of the job, and only for its own
+    channel; a wait it was not asked for (the setting off, no channel named, a read that failed) changes nothing."""
+
+    slot: int
+    found: object = None
+
+
+@dataclass(frozen=True)
 class FilamentWait:
     """A head's wait for filament under «Loaded filament first» (G02 N12): the row's code and sentence, whether it
-    has priority (past its maximum wait: its queue holds for it) and what a notification says."""
+    has priority (past its maximum wait: its queue holds for it), what a notification says and the inventory's
+    answer about its channel."""
 
     code: str
     reason: str
     has_priority: bool
     notice: str
+    stock: StockAnswer | None = None
 
 
 @dataclass(frozen=True)
@@ -845,16 +857,15 @@ class PrintScheduler:
             # here (its own gate, a source failure) leaves the next row first.
             heads_taken: set[int] = set()
 
-            async def hold_for_filament(
-                item: PrintQueueItem, printer_id: int, wait: FilamentWait, *, written: bool, out_of_stock=None
-            ):
+            async def hold_for_filament(item: PrintQueueItem, printer_id: int, wait: FilamentWait, *, written: bool):
                 """A head waiting for filament (G02 N12): passed over -- the row behind it is judged in this pass --
                 or, past its maximum wait, holding its queue as with the setting off."""
                 if not written and not await self._wait(db, item, wait.code, wait.reason):
                     mark_busy(printer_id, "item_changed")
                     return
-                if not written:
-                    await self._notice_out_of_stock(db, item, printer_id, out_of_stock)
+                await self._notice_out_of_stock(
+                    db, item, printer_id, wait.stock, shown=loaded_waits.get(item.id) == (wait.code, wait.reason)
+                )
                 if await self._hold_for_filament(db, item, printer_id, wait, loaded_waits.get(item.id), max_wait_hours):
                     heads_taken.discard(printer_id)
                 skip_reasons["filament_wait"] = skip_reasons.get("filament_wait", 0) + 1
@@ -1159,15 +1170,16 @@ class PrintScheduler:
                         else:
                             mark_busy(printer_id, "verdict_changed")
                         continue
-                    what, out_of_stock = await self._filament_wait_text(
+                    what, stock = await self._filament_wait_text(
                         db, item, printer_id, exc.reason, exc.params, requirements_cache
                     )
                     if filament_first and exc.reason in loaded_first.WAIT_REASONS:
-                        wait = self._filament_wait_for(item, loaded_first.WAIT, what, max_wait_hours)
-                        await hold_for_filament(item, printer_id, wait, written=False, out_of_stock=out_of_stock)
+                        wait = self._filament_wait_for(item, loaded_first.WAIT, what, max_wait_hours, stock=stock)
+                        await hold_for_filament(item, printer_id, wait, written=False)
                         continue
                     if await self._wait(db, item, "filament_unavailable", what):
-                        await self._notice_out_of_stock(db, item, printer_id, out_of_stock)
+                        shown = loaded_waits.get(item.id) == ("filament_unavailable", what)
+                        await self._notice_out_of_stock(db, item, printer_id, stock, shown=shown)
                     continue
                 # «Loaded filament first» (G02 N12): a planned spool the inventory says is too short waits as well,
                 # unless a person said «Print anyway» on the row. Off, it only warns at dispatch, as ever.
@@ -3360,14 +3372,15 @@ class PrintScheduler:
         """A printer queue's filament wait as its row reads it (G02 N16): the sentence, the channel it is about
         with a strict channel's colour named (the name saved with the job, else the catalogue's, else the hex),
         «none left in inventory» when the setting is on and the inventory has none of that filament, and the
-        printer's name -- the row is read beside other printers' rows. Returns ``(text, OutOfStock | None)``."""
+        printer's name -- the row is read beside other printers' rows. Returns ``(text, StockAnswer | None)``: no
+        answer when the inventory was not asked about the channel."""
         params = params or {}
         facts = {key: params[key] for key in _WAIT_FACTS if params.get(key)}
         if keep_loaded and "loaded" in params:
             facts["loaded"] = params["loaded"]
         raw_facts = facts
         facts = await self._colour_names.named(db, facts)
-        found = None
+        answer = None
         if self._stock is not None and facts.get("wanted"):
             from backend.app.services.filament_intake import read_item_requirements  # noqa: PLC0415
 
@@ -3375,13 +3388,20 @@ class PrintScheduler:
                 requirements = await read_item_requirements(db, item, requirements_cache)
                 slots = effective_slots(requirements, queue_policy(item)) if requirements.status == "ok" else None
                 found = await none_left_channel(db, self._stock, slots, facts.get("slot"))
+                if slots and facts.get("slot") is not None:
+                    answer = StockAnswer(facts["slot"], found)
             except Exception as exc:  # noqa: BLE001 - a hint, never the wait's failure
                 logger.debug("Inventory hint for queue item %s failed: %s", item.id, exc)
-            if found is not None:
+            if answer is not None and answer.found is not None:
                 facts["none_left"] = True
-                found = replace(
-                    found,
-                    text=wanted_phrase({k: facts[k] for k in ("wanted", "colour") if k in facts}, routing_language()),
+                answer = replace(
+                    answer,
+                    found=replace(
+                        answer.found,
+                        text=wanted_phrase(
+                            {k: facts[k] for k in ("wanted", "colour") if k in facts}, routing_language()
+                        ),
+                    ),
                 )
         filament = filament_from_facts(facts, raw_facts) if code in LOAD_REASONS else None
         if filament is not None:
@@ -3391,15 +3411,26 @@ class PrintScheduler:
         name = (await db.execute(select(Printer.name).where(Printer.id == printer_id))).scalar_one_or_none()
         if name:
             facts["printer"] = name
-        return routing_detail(code, **facts)["message"], found
+        return routing_detail(code, **facts)["message"], answer
 
-    async def _notice_out_of_stock(self, db: AsyncSession, item: PrintQueueItem, printer_id: int, found) -> None:
+    async def _notice_out_of_stock(
+        self, db: AsyncSession, item: PrintQueueItem, printer_id: int, answer: StockAnswer | None, *, shown: bool
+    ) -> None:
         """«Filament Out of Stock» once for a channel a job newly waits for with none left (G02 N16), after the
-        wait is written -- to the providers of the job's printer."""
-        keys = frozenset({found.key}) if found is not None else frozenset()
-        seen = self._out_of_stock_noticed.get(item.id, frozenset())
-        self._out_of_stock_noticed[item.id] = keys
-        if found is None or not keys - seen:
+        wait is written -- to the providers of the job's printer.
+
+        What was sent is kept per channel: an answer replaces only its own channel's, and a wait the inventory was
+        not asked about (``answer`` None: a reconnect, a busy rack, a short spool) changes nothing. ``shown``: the
+        row already carried this very wait when the pass loaded it; for a job this process has no word of yet (a
+        restart), that wait was announced before.
+        """
+        if answer is None:
+            return
+        seen = self._out_of_stock_noticed.get(item.id)
+        found = answer.found
+        kept = frozenset(key for key in seen or () if key[0] != answer.slot)
+        self._out_of_stock_noticed[item.id] = (kept | {found.key}) if found is not None else kept
+        if found is None or found.key in (seen or ()) or (seen is None and shown):
             return
         try:
             printer = await self._get_printer(db, printer_id)
@@ -3453,13 +3484,19 @@ class PrintScheduler:
 
     @staticmethod
     def _filament_wait_for(
-        item: PrintQueueItem, code: str, what: str, max_wait_hours: int | None, notice: str | None = None
+        item: PrintQueueItem,
+        code: str,
+        what: str,
+        max_wait_hours: int | None,
+        notice: str | None = None,
+        *,
+        stock: StockAnswer | None = None,
     ) -> FilamentWait:
         """The wait a head waiting for filament shows (G02 N12): what it waits for, and when it gets priority."""
         lang = current_language()
         suffix, has_priority = loaded_first.wait_suffix(item, datetime.now(timezone.utc), max_wait_hours, lang)
         reason = loaded_first.wait_text(what, suffix, lang)
-        return FilamentWait(code, reason, has_priority, notice or reason)
+        return FilamentWait(code, reason, has_priority, notice or reason, stock)
 
     async def _hold_for_filament(
         self,
@@ -3559,7 +3596,7 @@ class PrintScheduler:
         if not missing or any(entry.get("not_allowed") for entry in missing):
             return None
         loaded = ", ".join(dict.fromkeys(source.material for source in feed.sources))
-        what, _ = await self._filament_wait_text(
+        what, stock = await self._filament_wait_text(
             db,
             item,
             printer_id,
@@ -3568,7 +3605,9 @@ class PrintScheduler:
             requirements_cache,
             keep_loaded=True,
         )
-        return self._filament_wait_for(item, loaded_first.WAIT, what, max_wait_hours)
+        # The answer travels with the wait: the queue does not wake this printer, so the notice is sent here or
+        # never (review r1 m1).
+        return self._filament_wait_for(item, loaded_first.WAIT, what, max_wait_hours, stock=stock)
 
     async def _short_spool_wait(
         self,
@@ -4330,11 +4369,12 @@ class PrintScheduler:
             if exc.reason in SOURCE_FAILURES:
                 await self._fail_source_item(db, item, exc.reason, basis=basis)
                 return False
-            what, out_of_stock = await self._filament_wait_text(
+            what, stock = await self._filament_wait_text(
                 db, item, printer.id, exc.reason, exc.params, requirements_cache
             )
             if await self._wait(db, item, "filament_unavailable", what):
-                await self._notice_out_of_stock(db, item, printer.id, out_of_stock)
+                # The pass found this row startable a moment ago, so it showed no such wait.
+                await self._notice_out_of_stock(db, item, printer.id, stock, shown=False)
             return False
         # The plan travels as plain values into the claim's own commit (D-R5): written on
         # this tick session it would be a dirty row the claim's writer waits behind, or

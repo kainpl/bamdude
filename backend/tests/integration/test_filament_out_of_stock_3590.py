@@ -4,8 +4,11 @@ A job pinned to a colour that no printer holds waits in either queue. With the
 farm's ``filament_override_inventory`` on and the inventory holding none of that
 filament, its waiting reason says «none left in inventory» and the event is sent
 once per channel the job newly waits for -- never while the setting is off, and
-never for a filament the inventory still holds or never knew. A printer queue's
-filament wait names its printer and the colour, whatever the setting.
+never for a filament the inventory still holds or never knew. A pass that did not
+ask the inventory about the channel (a busy printer, a reconnect) keeps what was
+sent, and a restart does not send again what the row already showed (review r1
+M2, m1). A printer queue's filament wait names its printer and the colour,
+whatever the setting.
 """
 
 from __future__ import annotations
@@ -118,6 +121,73 @@ class TestAutoQueue:
         assert item.waiting_reason and "none left" not in item.waiting_reason
         out_of_stock.assert_not_awaited()
 
+    async def test_a_pass_that_asks_nothing_keeps_what_was_sent(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock, monkeypatch
+    ):
+        """A busy printer is refused before routing and asks the inventory nothing: the channel's notice holds
+        through that pass, and the printer's next free moment does not say it again."""
+        from backend.app.services import auto_queue_scheduler as aqs
+
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await _setting_on(db_session)
+        real_busy = aqs.busy_printer_ids
+        busy = {"on": False}
+
+        async def busy_ids(db, now):
+            ids = set(await real_busy(db, now))
+            return ids | {printer.id} if busy["on"] else ids
+
+        monkeypatch.setattr(aqs, "busy_printer_ids", busy_ids)
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+            busy["on"] = True
+            await scheduler.tick()
+            busy["on"] = False
+            await scheduler.tick()
+
+        assert "none left in inventory" in item.waiting_reason
+        assert out_of_stock.await_count == 1
+
+    async def test_a_restart_does_not_send_again_what_the_row_showed(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock
+    ):
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await _setting_on(db_session)
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+            scheduler.stop()  # what a new process remembers: nothing
+            await scheduler.tick()
+
+        assert out_of_stock.await_count == 1
+
+    async def test_a_channel_out_of_stock_again_is_said_again(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock
+    ):
+        """Stock came back and ran out again: a new fact, said again -- the restart rule hides nothing here."""
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await _setting_on(db_session)
+        bought = _white_pla(archived=False)
+
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+            db_session.add(bought)
+            await db_session.commit()
+            await scheduler.tick()
+            assert "none left" not in item.waiting_reason
+            bought.archived_at = NOW
+            await db_session.commit()
+            await scheduler.tick()
+
+        assert out_of_stock.await_count == 2
+
 
 @pytest.fixture
 def dispatcher(monkeypatch, test_engine):
@@ -137,14 +207,14 @@ class TestPrinterQueue:
         params={"slot": 1, "wanted": "PLA", "colour": "Jade White", "loaded": "PLA (#FF0000)"},
     )
 
-    async def _row(self, db_session, printer_factory, monkeypatch, *, none_left: bool):
+    async def _row(self, db_session, printer_factory, monkeypatch, *, none_left: bool, deferrals=None):
         printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="Bench A1 mini")
         item = PrintQueueItem(queue_id=printer.id, position=1)
         db_session.add(item)
         await db_session.commit()
 
         async def preflight(db, row, printer_id, *, cache=None, prefer_lowest=None):
-            raise self.DEFERRED
+            raise deferrals.pop(0) if deferrals else self.DEFERRED
 
         asked = AsyncMock(return_value=OutOfStock(1, "PLA", "#FFFFFF", "") if none_left else None)
         monkeypatch.setattr(print_pass, "preflight_item", preflight)
@@ -205,3 +275,32 @@ class TestPrinterQueue:
         assert "none left" not in await self._reason(db_session, item.id)
         asked.assert_awaited()
         out_of_stock.assert_not_awaited()
+
+    async def test_a_wait_the_inventory_was_not_asked_about_keeps_what_was_sent(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        """A reconnect between two colour refusals (the AMS not known for one pass) names no channel: it is no
+        answer about the filament, and the notice is not said again."""
+        transient = RoutingDeferred("feed_state_unavailable")
+        printer, item, _asked = await self._row(
+            db_session, printer_factory, monkeypatch, none_left=True, deferrals=[self.DEFERRED, transient]
+        )
+        await _setting_on(db_session)
+
+        for _ in range(3):
+            await self._pass(dispatcher, printer)
+
+        assert "none left in inventory" in await self._reason(db_session, item.id)
+        assert out_of_stock.await_count == 1
+
+    async def test_a_restart_does_not_send_again_what_the_row_showed(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        printer, item, _asked = await self._row(db_session, printer_factory, monkeypatch, none_left=True)
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+        dispatcher._out_of_stock_noticed.clear()  # what a new process remembers
+        await self._pass(dispatcher, printer)
+
+        assert out_of_stock.await_count == 1

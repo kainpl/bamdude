@@ -74,6 +74,15 @@ describe('the plate changer on the printer card', () => {
     expect(await screen.findByRole('button', { name: 'Plate changer empty' })).toHaveTextContent('0/5');
   });
 
+  it('reads a count the server could not book as empty, whatever count is stored (review r1 m4)', async () => {
+    localStorage.setItem('printerCardSize', '2');
+    mockPrinter({ plates_remaining: 3, plates_count_unknown: true });
+    render(<PrintersPage />);
+    await screen.findByText('Synthetic Swap');
+    expect(await screen.findByRole('button', { name: 'Plate changer empty' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refilled / Emptied' })).toBeInTheDocument();
+  });
+
   it.each(['1', '2'])('size %s: an empty changer is refilled only after the confirmation', async (size) => {
     localStorage.setItem('printerCardSize', size);
     const refills = mockPrinter({ plates_remaining: 0 });

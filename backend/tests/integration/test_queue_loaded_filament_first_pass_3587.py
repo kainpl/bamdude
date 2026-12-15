@@ -287,3 +287,39 @@ class TestThePass:
             "Waiting for filament: PLA is not loaded · priority in 48 h",
         )
         start.assert_not_awaited()
+
+    async def test_a_switched_off_printers_wait_with_none_left_is_sent_once(
+        self, db_session, printer_factory, dispatcher, monkeypatch, notices
+    ):
+        """Review r1 m1: the queue does not wake this printer for the head, so nothing else would send the head's
+        «Filament Out of Stock»: it goes out with the wait, once."""
+        from backend.app.services.inventory_stock import OutOfStock
+
+        printer, head, _behind = await _two_rows(db_session, printer_factory)
+        await _setting(db_session, "queue_loaded_filament_first", "true")
+        answer = print_pass.StockAnswer(1, OutOfStock(1, "PLA", "#FFFFFF", "", text="PLA in White"))
+
+        async def offline_wait(db, item, printer_id, max_wait_hours, feeds, cache):
+            if item.id != head.id:
+                return None
+            return dispatcher._filament_wait_for(
+                item, "filament_wait", "PLA in White is not loaded", max_wait_hours, stock=answer
+            )
+
+        out_of_stock = AsyncMock()
+        monkeypatch.setattr(print_pass.notification_service, "on_filament_out_of_stock", out_of_stock)
+        monkeypatch.setattr(dispatcher, "_offline_filament_wait", offline_wait)
+        monkeypatch.setattr(dispatcher, "_get_smart_plugs", AsyncMock(return_value=[]))
+        monkeypatch.setattr(dispatcher, "_wake_plugs", lambda plugs: [SimpleNamespace(id=1)])
+        monkeypatch.setattr(dispatcher, "_begin_power_on", AsyncMock(return_value="booting"))
+        monkeypatch.setattr(dispatcher, "_start_print", AsyncMock(return_value=True))
+        for _ in range(2):
+            elig, sched = _patch_printer_manager(set())  # nothing connected
+            with elig, sched:
+                await dispatcher.check_queue()
+
+        out_of_stock.assert_awaited_once()
+        assert (out_of_stock.await_args.kwargs["printer_id"], out_of_stock.await_args.kwargs["filament"]) == (
+            printer.id,
+            "PLA in White",
+        )

@@ -209,7 +209,8 @@ async def test_the_scheduler_settles_plate_waits_after_each_pass(monkeypatch):
     async def one_turn(_seconds):
         scheduler._running = False
 
-    monkeypatch.setattr(scheduler_module.asyncio, "sleep", one_turn)
+    # The loop sleeps through ``_sleep_or_wake`` (a spool read ending wakes it, C25), so the turn ends there.
+    monkeypatch.setattr(scheduler, "_sleep_or_wake", one_turn)
 
     await scheduler.run()
 

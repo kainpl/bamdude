@@ -116,6 +116,15 @@ describe('the filament override of a channel', () => {
     expect(screen.queryByText(/this job needs about/)).toBeNull();
   });
 
+  it('names a stock whose weight is partly unknown as a lower bound (review r1 m4)', async () => {
+    serve({ enabled: true, inventory_available: true,
+      filaments: [entry({ spool_count: 2, remaining_grams: 300, unknown_weight_spools: 1 })] });
+    renderOptions();
+    const picker = await screen.findByLabelText('Filament for channel 2');
+    const stocked = await within(picker).findByRole('group', { name: 'In inventory, not loaded' });
+    expect(within(stocked).getByRole('option').textContent).toBe('PLA Basic · Bambu Green (spools: 2, at least 300g)');
+  });
+
   it('forgets the colour name when the colour is changed by hand', async () => {
     serve({ enabled: false, inventory_available: true, filaments: [] });
     const onOverridesChange = renderOptions(vi.fn(),

@@ -206,8 +206,14 @@ class AutoQueueScheduler:
         self._active_waiting_facts: set[tuple] = set()
         self._waiting_contributors: dict[int, tuple[tuple, tuple]] = {}
         # (item id, channel, filament) a «Filament Out of Stock» notice went out for (G02 N16): an observed
-        # fact like the waiting keys, replaced only by a complete projection, cleared by stop.
+        # fact like the waiting keys, replaced only by a complete projection, cleared by stop. A channel the pass
+        # did not ask the inventory about keeps its key (a busy printer asks nothing).
         self._active_out_of_stock: set[tuple] = set()
+        # Restart safety of that notice: the waiting reason each pending job carried when this process first read
+        # it, and the jobs a complete projection has taken a stock answer of since. A job's first answer names no
+        # «new» channel its row already showed in those very words before this process (a restart).
+        self._stock_first_reason: dict[int, str | None] = {}
+        self._stock_known: set[int] = set()
         # The «To do» list's filament holds of waiting jobs (G02 N15): item id -> (the row's revision as the pass
         # judged it, the holds). The list takes them only while the row still has that revision.
         self._todo_holds: dict[int, tuple[tuple, tuple]] = {}
@@ -241,6 +247,8 @@ class AutoQueueScheduler:
         self._active_waiting_facts.clear()
         self._waiting_contributors.clear()
         self._active_out_of_stock.clear()
+        self._stock_first_reason.clear()
+        self._stock_known.clear()
         self._todo_holds.clear()
         self._confirmed_wakes.clear()
         self._wake_cooldowns.clear()
@@ -289,6 +297,10 @@ class AutoQueueScheduler:
             # one ends here, and none of them holds a lock across a placement (step 1).
             views = [router_row_view(item) for item in items]
             fetched_reasons = {item.id: item.waiting_reason for item in items}
+            self._stock_first_reason = {
+                item.id: self._stock_first_reason.get(item.id, item.waiting_reason) for item in items
+            }
+            self._stock_known &= set(fetched_reasons)
             await db.commit()
             if not items:
                 self._todo_holds.clear()
@@ -407,7 +419,7 @@ class AutoQueueScheduler:
                             waiting_writes[view.id] = (view, values)
                         blocked.append(reason or "no reason reported")
                         observations[view.id] = (router_row_revision(item), facts)
-                        stock_observations[view.id] = eligible.out_of_stock
+                        stock_observations[view.id] = (eligible.stock_answered, eligible.out_of_stock, reason)
                         todo_observed[view.id] = (router_row_revision(item), eligible.todo_holds)
                         break
 
@@ -559,6 +571,9 @@ class AutoQueueScheduler:
                     current = {}
                     contributors = {}
                     current_stock = {}
+                    kept_stock: set[tuple] = set()
+                    quiet_stock: set[tuple] = set()
+                    stock_known = set()
                     pending_now = await self._fetch_pending(db, sjf)
                     for item in pending_now:
                         observation = observations.get(item.id)
@@ -577,15 +592,28 @@ class AutoQueueScheduler:
                         for fact in contributors[item.id][1]:
                             key = fact.key(item.target_model, item.target_location_id)
                             current.setdefault(key, (item, fact))
-                        for found in stock_observations.get(item.id, ()):
+                        answered, out_of_stock, written = stock_observations.get(item.id, (frozenset(), (), None))
+                        # A channel this pass did not ask the inventory about keeps what was sent for it.
+                        kept_stock |= {
+                            key for key in self._active_out_of_stock if key[0] == item.id and key[1] not in answered
+                        }
+                        for found in out_of_stock:
                             current_stock.setdefault((item.id, *found.key), (item, found))
+                        if answered:
+                            stock_known.add(item.id)
+                            if (
+                                item.id not in self._stock_known
+                                and written
+                                and written == self._stock_first_reason.get(item.id)
+                            ):
+                                quiet_stock |= {(item.id, *found.key) for found in out_of_stock}
                     notice = None
                     stock_notices = []
                     if current is not None:
                         new = set(current) - self._active_waiting_facts
                         if new:
                             notice = await self._waiting_notice(db, current, new)
-                        stock_new = set(current_stock) - self._active_out_of_stock
+                        stock_new = set(current_stock) - self._active_out_of_stock - quiet_stock
                         if stock_new:
                             stock_notices = await self._out_of_stock_notices(db, current_stock, stock_new)
                     # Close the read transaction before provider I/O. No ORM
@@ -594,7 +622,8 @@ class AutoQueueScheduler:
                     if current is not None and notification_generation == self._notification_generation:
                         self._waiting_contributors = contributors
                         self._active_waiting_facts = set(current)
-                        self._active_out_of_stock = set(current_stock)
+                        self._active_out_of_stock = set(current_stock) | kept_stock
+                        self._stock_known |= stock_known
                         if notice is not None:
                             await self._notify_stall(db, notice)
                         for stock_notice in stock_notices:

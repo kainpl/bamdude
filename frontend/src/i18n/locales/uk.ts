@@ -149,6 +149,7 @@ export default {
   queueTodo: {
     title: 'До виконання',
     empty: 'Робити нічого. Черга ні на кого не чекає.',
+    loadFailed: 'Не вдалося прочитати список «До виконання». Його буде прочитано знову за мить.',
     badgeLabel: 'До виконання: {{count}}',
     anyModel: 'Будь-який {{model}}',
     anyModelAt: 'Будь-який {{model}} у {{location}}',
@@ -760,6 +761,7 @@ export default {
     suggestOptionStock: "{{filament}} · {{colour}} ({{stock}})",
     stockHint: "котушок: {{count}}, {{weight}}",
     stockHintCount: "котушок: {{count}}",
+    stockHintAtLeast: "котушок: {{count}}, щонайменше {{weight}}",
     stockNone: "немає в інвентарі",
     stockNoneWarning: "{{filament}} · {{colour}}: немає в інвентарі.",
     stockShort: "В інвентарі лишилося {{remaining}} {{filament}} · {{colour}}, а цій роботі потрібно близько {{needed}}.",

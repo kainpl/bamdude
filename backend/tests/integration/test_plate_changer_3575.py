@@ -173,7 +173,19 @@ class TestTheRefill:
         assert (response.json()["plate_capacity"], response.json()["plates_remaining"]) == (5, 5)
         assert await _count(printer.id) == (5, 5)
         assert not plate_changer.is_count_unknown(printer.id)
+        assert response.json()["plates_count_unknown"] is False
         pushed.assert_awaited_once_with(printer.id, 5, 5)
+
+    async def test_a_count_nobody_knows_is_said_by_the_printer_whatever_is_stored(
+        self, async_client, db_session, printer_factory
+    ):
+        """Review r1 m4: the database may refuse the zero too; the card reads the changer as the server does."""
+        printer = await _swap_printer(printer_factory, capacity=5, remaining=3)
+        plate_changer._count_unknown.add(printer.id)
+
+        body = (await async_client.get(f"/api/v1/printers/{printer.id}")).json()
+
+        assert (body["plates_remaining"], body["plates_count_unknown"]) == (3, True)
 
     @pytest.mark.parametrize(("swap", "capacity"), [(False, 5), (True, None)])
     async def test_a_printer_that_counts_nothing_is_refused(

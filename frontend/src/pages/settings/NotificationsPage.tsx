@@ -260,6 +260,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
                   printer_error: { group: 'printer', channel: 'all' },
                   filament_low: { group: 'printer', channel: 'all' },
                   maintenance_due: { group: 'printer', channel: 'all' },
+                  plate_changer_empty: { group: 'printer', channel: 'all' },
                   // AMS — ams_ht_* reuse these templates (see notification_service.py)
                   ams_humidity_high: { group: 'ams', channel: 'all' },
                   ams_temperature_high: { group: 'ams', channel: 'all' },

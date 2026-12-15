@@ -1,6 +1,7 @@
 """«Loaded filament first» over HTTP (upstream #3587 / #3659, G02 N12).
 
-«Print anyway» has the rights of starting a job and only prints past a short spool; the two settings round-trip, a
+«Print anyway» has the rights of ``/start`` (an ownerless job becomes the presser's) and only prints past a short
+spool; the two settings round-trip, a
 null limit included; m312 adds the column and renames only the untouched template.
 """
 
@@ -86,6 +87,23 @@ class TestPrintAnyway:
         assert (
             await committing_client.post(f"/api/v1/queue/{item_id}/print-anyway", headers=headers)
         ).status_code == 200
+
+    async def test_an_own_only_holder_takes_an_ownerless_job_as_start_does(
+        self, committing_client, db_session, tmp_path, printer_factory, monkeypatch
+    ):
+        """Review r1 m2: an ownerless job (a VP upload) is the _OWN holder's to start, as ``/start`` lets them --
+        upstream's «Print anyway» is ``/start`` -- and it becomes theirs."""
+        mine = await _user(db_session, "pa_claim", [Permission.QUEUE_READ_OWN.value, Permission.QUEUE_UPDATE_OWN.value])
+        item_id = await self._job(db_session, tmp_path, printer_factory, monkeypatch)
+
+        response = await committing_client.post(
+            f"/api/v1/queue/{item_id}/print-anyway", headers=await _jwt(mine.username)
+        )
+
+        assert response.status_code == 200, response.text
+        async with database.async_session() as db:
+            row = await db.get(PrintQueueItem, item_id)
+            assert (row.skip_filament_check, row.created_by_id) == (True, mine.id)
 
     async def test_needs_the_right_to_change_the_queue(
         self, committing_client, db_session, tmp_path, printer_factory, monkeypatch

@@ -170,17 +170,28 @@ export function QueueNewPage() {
   // job (`#auto-job-N`, a returned job's «see it in the AutoQueue») never lands on the timeline, which has no rows.
   const [view, setView] = useState<View>(() => parseView(searchParams.get('view'))
     ?? (isAutoAnchor(hash) && prefs.view === 'timeline' ? 'printer' : prefs.view));
+  // A link followed while the page is open (the «To do» panel's «Open queue») names a view too: the page goes
+  // there, instead of writing its own view back over the link.
+  const urlView = parseView(searchParams.get('view'));
+  const lastUrlView = useRef(urlView);
   useEffect(() => {
+    if (urlView !== lastUrlView.current) {
+      lastUrlView.current = urlView;
+      if (urlView && urlView !== view) {
+        setView(urlView);
+        return;
+      }
+    }
     if (searchParams.get('view') === view) return;
     const next = new URLSearchParams(searchParams);
     next.set('view', view);
     navigate({ search: next.toString(), hash }, { replace: true });
-  }, [view, searchParams, hash, navigate]);
+  }, [view, urlView, searchParams, hash, navigate]);
   const changeView = (next: View) => {
     setView(next);
     if (next !== 'todo') updatePrefs({ view: next });
   };
-  const { data: todo, isLoading: todoLoading } = useQueueTodo();
+  const { data: todo, isLoading: todoLoading, isError: todoFailed } = useQueueTodo();
 
   // Expected start times move with the clock.
   const [now, setNow] = useState(() => Date.now());
@@ -671,6 +682,20 @@ export function QueueNewPage() {
     setAnchorTarget({ hash, block: block?.key ?? null });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link, when the AutoQueue's rows are there
   }, [hash, autoItems, view]);
+  // «Open queue» of an AutoQueue job in the To do view: the list, scrolled to the AutoQueue -- again on every press.
+  const openAutoQueue = () => {
+    followedAnchor.current = null;
+    updatePrefs({ view: 'list' });
+    const next = new URLSearchParams(searchParams);
+    next.set('view', 'list');
+    navigate({ search: next.toString(), hash: '#auto-queue' });
+  };
+  // The monitor's one printer (`?monitorPrinter=`) narrows the To do list as it narrows the other views.
+  const shownTodo = useMemo(() => {
+    if (!todo || !monitorTarget) return todo;
+    const groups = todo.groups.filter((group) => group.printer_id === monitorTarget);
+    return { ...todo, groups, count: groups.reduce((sum, group) => sum + group.entries.length, 0) };
+  }, [todo, monitorTarget]);
   useEffect(() => {
     if (!anchorTarget) return;
     // After the virtual list has mounted the block: the job's own row, its batch, else the AutoQueue itself.
@@ -793,9 +818,11 @@ export function QueueNewPage() {
         {view === 'todo' && (
           todoLoading
             ? <LoadingBlock label={t('common.loading')} />
-            : todo && todo.count > 0
-              ? <QueueTodoList todo={todo} onOpenQueue={() => changeView('list')} />
-              : <p className="py-12 text-center text-bambu-gray" data-testid="queue-todo-empty">{t('queueTodo.empty')}</p>
+            : shownTodo && shownTodo.count > 0
+              ? <QueueTodoList todo={shownTodo} onOpenQueue={openAutoQueue} />
+              : todoFailed
+                ? <p className="py-12 text-center text-red-400" role="alert" data-testid="queue-todo-failed">{t('queueTodo.loadFailed')}</p>
+                : <p className="py-12 text-center text-bambu-gray" data-testid="queue-todo-empty">{t('queueTodo.empty')}</p>
         )}
 
         {!isLoading && view !== 'timeline' && view !== 'todo' && (

@@ -203,4 +203,35 @@ describe('the Queue page’s «To do» view', () => {
     const kept = JSON.parse(localStorage.getItem('queueNewPrefs') ?? '{}') as { view?: string };
     expect(kept.view).toBe('timeline');
   });
+
+  it('says a failed read failed, never «Nothing to do» (review r1 m3)', async () => {
+    window.history.replaceState(null, '', '/queue?view=todo');
+    server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json({ detail: 'boom' }, { status: 500 })));
+    render(<QueueNewPage />);
+    expect(await screen.findByTestId('queue-todo-failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-todo-empty')).toBeNull();
+  });
+
+  it('«Open queue» of an AutoQueue job goes to the list at the AutoQueue (review r1 m3)', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, '', '/queue?view=todo');
+    server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json(TODO)));
+    render(<QueueNewPage />);
+
+    const autoGroup = (await screen.findByRole('heading', { name: 'Any X1C in Hall' })).closest('section')!;
+    await user.click(within(autoGroup).getByRole('button', { name: 'Open queue' }));
+
+    await waitFor(() => expect(screen.queryByTestId('queue-todo-list')).toBeNull());
+    expect(window.location.search).toContain('view=list');
+    expect(window.location.hash).toBe('#auto-queue');
+  });
+
+  it('follows the monitor’s one printer, as the other views do (review r1 m3)', async () => {
+    window.history.replaceState(null, '', '/queue?view=todo&monitorPrinter=3');
+    server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json(TODO)));
+    render(<QueueNewPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Bench X1C' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Any X1C in Hall' })).toBeNull();
+  });
 });

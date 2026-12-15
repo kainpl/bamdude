@@ -126,7 +126,11 @@ _DECLARING_MODELS = {
     "backend/app/models/print_queue.py",
     "backend/app/models/auto_queue.py",
 }
-ALLOWED_DECLARATION: dict[tuple[str, str, str], str] = {}
+ALLOWED_DECLARATION: dict[tuple[str, str, str], str] = {
+    # The AutoQueue clone names the column it leaves unset (``NOT_CARRIED``, read by ``test_auto_queue_clone``):
+    # a copy is a new incarnation of the work, so nothing of the source's incarnation is written.
+    ("backend/app/services/auto_queue_clone.py", "<module>", "str"): "names the column a copy leaves unset",
+}
 
 
 class _DeclarationTouches(ast.NodeVisitor):

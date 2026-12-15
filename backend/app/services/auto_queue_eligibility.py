@@ -446,6 +446,9 @@ class EligiblePrinter:
     #: The strict channels the job waits for whose filament the inventory has none of (G02 N16) -- asked only
     #: with a ``stock`` lookup (the setting on), one entry per channel and filament.
     out_of_stock: tuple[OutOfStock, ...] = ()
+    #: The channels (slot ids) the inventory was asked about in this answer: only they change what «Filament Out
+    #: of Stock» remembers of the job. A printer refused before routing (busy, halted, …) asks nothing.
+    stock_answered: frozenset[int] = frozenset()
     #: The filament each printer that refused the job lacks, for the queue's «To do» list (G02 N15): one hold
     #: per printer whose confirmed refusal names a spool a person can load.
     todo_holds: tuple[FilamentHold, ...] = ()
@@ -571,6 +574,7 @@ async def find_eligible_printer(
     names = colour_names if colour_names is not None else ColourNames()
     stock_slots = effective_slots(req, policy) if stock is not None else None
     out_of_stock: dict[tuple, OutOfStock] = {}
+    stock_answered: set[int] = set()
     todo_holds: list[FilamentHold] = []
 
     def note_todo(printer, code: str, params: dict, raw: dict) -> None:
@@ -584,6 +588,8 @@ async def find_eligible_printer(
         """A refusal's facts as its sentence names them: the colour's name, «none left» (G02 N16)."""
         params = await names.named(db, params)
         found = await none_left_channel(db, stock, stock_slots, slot_id)
+        if stock is not None and stock_slots and slot_id is not None and params.get("wanted"):
+            stock_answered.add(slot_id)
         if found is not None and params.get("wanted"):
             params["none_left"] = True
             text = wanted_phrase({k: params[k] for k in ("wanted", "colour") if k in params}, routing_language())
@@ -714,6 +720,7 @@ async def find_eligible_printer(
         requirements=req,
         facts=tuple(facts),
         out_of_stock=tuple(out_of_stock.values()),
+        stock_answered=frozenset(stock_answered),
         todo_holds=tuple(todo_holds),
     )
 
