@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+# guard.scan() parses the whole backend: up to a minute on a CI runner, which is the suite's limit for one test.
+pytestmark = pytest.mark.timeout(600)
+
 APP = Path(__file__).parents[2] / "app"
 
 _COLUMNS = {"restrict_filaments", "filament_rule_mode", "filament_rules"}
