@@ -163,6 +163,7 @@
 ### Security
 
 - **Failed sign-ins to the virtual printers are counted once for the whole farm.** Five failed sign-ins within a minute from one address now block that address on every virtual printer, over FTP and MQTT alike. Before, only MQTT counted them, each virtual printer on its own, so several virtual printers and FTP multiplied the guesses an address could make – a personal code works on every virtual printer it may use. An attempt is counted before its code is checked, so guesses sent together do not slip through, and a successful sign-in no longer clears the failures before it. The camera of a virtual printer counts its own failed sign-ins the same way.
+- **The part thumbnail renderer uses Node.js 24.24.0 on 64-bit platforms and 22.24.0 on 32-bit ARM**, the Node.js security releases that follow 24.23.0 and 22.23.5. The pictures it draws are unchanged.
 
 ## [0.7.5] - 2026-12-06
 
