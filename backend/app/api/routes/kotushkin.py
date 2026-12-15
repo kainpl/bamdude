@@ -112,6 +112,9 @@ async def device_start(
         await kt.write(
             db,
             {
+                # A pair another base issued is forgotten, never revoked there or sent here.
+                **dict.fromkeys(kt._CONNECTION_KEYS),
+                kt.K_BASE: kt.api_base(),
                 kt.K_DEVICE: str(data["device_code"]),
                 kt.K_USER_CODE: str(data["user_code"]),
                 kt.K_VERIFY: str(data.get("verification_uri") or ""),

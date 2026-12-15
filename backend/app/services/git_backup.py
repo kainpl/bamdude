@@ -729,7 +729,7 @@ class GitBackupService:
 
         # Filter out sensitive settings
         from backend.app.core.credential_config import CONFIG_GUARD_KEY
-        from backend.app.services.kotushkin import SECRET_KEYS as KOTUSHKIN_SECRET_KEYS
+        from backend.app.services.kotushkin import SETTINGS_KEYS as KOTUSHKIN_KEYS
         from backend.app.services.mqtt_relay import STALE_SCOPES_SETTING
         from backend.app.services.spoolman_usage_history import SOURCE_SETTING
 
@@ -747,8 +747,9 @@ class GitBackupService:
             "orca_cloud_pending_verifier",
             # The OAuth client secret of the installation's Manyfold connection.
             "manyfold_client_secret",
-            # The installation's Kotushkin connection (tokens and a pending device code).
-            *KOTUSHKIN_SECRET_KEYS,
+            # The installation's Kotushkin connection: its tokens, a pending device code and the state that goes
+            # with them. Local to this installation, and a Git restore takes none of it back.
+            *KOTUSHKIN_KEYS,
             "auth_secret_key",
             CONFIG_GUARD_KEY,
             SOURCE_SETTING,

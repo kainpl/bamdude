@@ -39,6 +39,7 @@ class FakeKotushkin:
         self.refresh_delay = 0.0
         self.blocked = False
         self.user_agents: list[str] = []
+        self.item_fails = False
 
     def _pair(self) -> dict:
         self.issued += 1
@@ -121,6 +122,8 @@ class FakeKotushkin:
                 },
             )
         if path == "/api/v1/item":
+            if self.item_fails:
+                return httpx.Response(500, json={})
             item_id = int(request.url.params["id"])
             if item_id not in self.items_opened and len(self.items_opened) >= 5:
                 return httpx.Response(403, json={"ok": False, "error": "Ліміт: до 5 видів філаменту."})
@@ -368,3 +371,90 @@ def test_item_id_comes_only_from_a_product_path():
     assert kt.item_id_from_path("https://evil/p/1") is None
     assert kt.item_id_from_path("/p/1/../x") is None
     assert json.dumps(kt.items_usage(kt.Stored({})), default=str)
+
+
+@pytest.mark.asyncio
+async def test_a_pair_of_another_base_is_never_sent_there(async_client, fake, monkeypatch):
+    """A retained credential belongs to the base that issued it: under another ``KOTUSHKIN_API_BASE`` the stored
+    pair counts as absent and nothing is sent, and back under its own base it works again."""
+    await _connect(async_client, fake)
+    monkeypatch.setenv("KOTUSHKIN_API_BASE", "https://other.example")
+    calls = len(fake.calls)
+    assert (await async_client.get("/api/v1/kotushkin/status")).json()["connected"] is False
+    resp = await async_client.get("/api/v1/kotushkin/search", params={"q": "PLA"})
+    assert resp.json()["detail"]["error"] == "kotushkin_not_connected"
+    assert (await async_client.post("/api/v1/kotushkin/disconnect")).status_code == 200
+    assert len(fake.calls) == calls and fake.revoked == []  # no token, not even a revoke, left for the other base
+
+
+@pytest.mark.asyncio
+async def test_back_under_its_own_base_the_pair_works_again(async_client, fake, monkeypatch):
+    await _connect(async_client, fake)
+    monkeypatch.setenv("KOTUSHKIN_API_BASE", "https://other.example")
+    assert (await async_client.get("/api/v1/kotushkin/status")).json()["connected"] is False
+    monkeypatch.delenv("KOTUSHKIN_API_BASE")
+    assert (await async_client.get("/api/v1/kotushkin/search", params={"q": "PLA"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_new_pairing_under_another_base_forgets_the_old_pair(async_client, fake, db_session, monkeypatch):
+    await _connect(async_client, fake)
+    monkeypatch.setenv("KOTUSHKIN_API_BASE", "https://other.example")
+    assert (await async_client.post("/api/v1/kotushkin/device/start")).status_code == 200
+    stored = await _stored(db_session)
+    assert kt.K_ACCESS not in stored and kt.K_REFRESH not in stored and kt.K_CONNECTED_AT not in stored
+    assert stored[kt.K_BASE] == "https://other.example"
+    assert fake.revoked == []
+
+
+@pytest.mark.asyncio
+async def test_two_new_kinds_at_once_never_send_a_sixth(async_client, fake):
+    """The place is taken under the installation anchor before the request: with four kinds open, two people
+    opening two new kinds at once send Kotushkin one request, and the other is refused here."""
+    await _connect(async_client, fake)
+    for item_id in (11, 12, 13, 14):
+        assert (await async_client.get(f"/api/v1/kotushkin/items/{item_id}")).status_code == 200
+    answers = await asyncio.gather(*(async_client.get(f"/api/v1/kotushkin/items/{i}") for i in (15, 16)))
+    assert sorted(a.status_code for a in answers) == [200, 403]
+    refused = next(a for a in answers if a.status_code == 403)
+    assert refused.json()["detail"]["error"] == "kotushkin_items_limit"
+    assert fake.calls.count("/api/v1/item") == 5 and len(fake.items_opened) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_failed_price_read_gives_its_place_back(async_client, fake):
+    await _connect(async_client, fake)
+    fake.item_fails = True
+    resp = await async_client.get("/api/v1/kotushkin/items/21")
+    assert resp.json()["detail"]["error"] == "kotushkin_unreachable"
+    assert (await async_client.get("/api/v1/kotushkin/status")).json()["items"]["used"] == 0
+    fake.item_fails = False
+    assert (await async_client.get("/api/v1/kotushkin/items/21")).status_code == 200
+    assert (await async_client.get("/api/v1/kotushkin/status")).json()["items"]["used"] == 1
+
+
+@pytest.mark.asyncio
+async def test_no_kotushkin_key_reaches_the_git_backup(async_client, fake, db_session):
+    """The connection is this installation's: its tokens, the pending code and the state that goes with them stay
+    out of ``settings/app_settings.json`` (a Git restore takes none of them back either)."""
+    from backend.app.services.git_backup import GitBackupService
+
+    await _connect(async_client, fake)
+    assert (await async_client.get("/api/v1/kotushkin/items/31")).status_code == 200
+    assert {kt.K_ACCESS, kt.K_REFRESH, kt.K_ITEMS, kt.K_BASE} <= set(await _stored(db_session))
+    files: dict = {}
+    await GitBackupService()._collect_settings(db_session, files)
+    exported = files["settings/app_settings.json"]["settings"]
+    assert [key for key in exported if key.startswith("kotushkin_")] == []
+
+
+@pytest.mark.asyncio
+async def test_the_weeks_bookkeeping_is_no_change_of_the_connection(async_client, fake, db_session):
+    """Opening a filament writes the week's places, never the connection's generation: a refresh in flight that
+    compares the generation would otherwise drop its new pair and disconnect a farm nobody disconnected."""
+    await _connect(async_client, fake)
+    before = (await kt.load(db_session)).generation
+    await db_session.rollback()
+    assert (await async_client.get("/api/v1/kotushkin/items/51")).status_code == 200
+    assert (await kt.load(db_session)).generation == before
+    await db_session.rollback()

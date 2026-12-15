@@ -46,6 +46,7 @@ import logging
 import os
 import re
 import time
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -61,8 +62,16 @@ from backend.app.models.settings import Settings
 
 logger = logging.getLogger(__name__)
 
-# Env-overridable so a local Kotushkin can be targeted during development.
-KOTUSHKIN_BASE = os.environ.get("KOTUSHKIN_API_BASE", "https://kotushkin.com").rstrip("/")
+DEFAULT_BASE = "https://kotushkin.com"
+
+
+def api_base() -> str:
+    """Where a token is issued and the only place it is sent, read on every call (``KOTUSHKIN_API_BASE`` targets a
+    local Kotushkin during development). A pair and a pending device code are stored with the base that issued
+    them (``K_BASE``) and count as absent under another one, so a changed base never receives this one's tokens."""
+    return (os.environ.get("KOTUSHKIN_API_BASE") or DEFAULT_BASE).strip().rstrip("/")
+
+
 CLIENT_ID = "bamdude"
 SCOPE = "catalog:read"
 _USER_AGENT = f"BamDude/{APP_VERSION} (+https://github.com/kainpl/bamdude)"
@@ -101,6 +110,7 @@ K_INTERVAL = "kotushkin_device_interval"
 K_ITEMS = "kotushkin_items_seen"
 K_LIMIT_AT = "kotushkin_items_refused_at"
 K_GENERATION = "kotushkin_generation"
+K_BASE = "kotushkin_base"
 
 SETTINGS_KEYS = (
     K_ACCESS,
@@ -117,11 +127,12 @@ SETTINGS_KEYS = (
     K_ITEMS,
     K_LIMIT_AT,
     K_GENERATION,
+    K_BASE,
 )
 #: Values that let somebody act as this installation. Never leave BamDude.
 SECRET_KEYS = frozenset({K_ACCESS, K_REFRESH, K_DEVICE})
 
-_CONNECTION_KEYS = (K_ACCESS, K_REFRESH, K_EXPIRES, K_CONNECTED_AT, K_REFRESH_CLAIMED)
+_CONNECTION_KEYS = (K_ACCESS, K_REFRESH, K_EXPIRES, K_CONNECTED_AT, K_REFRESH_CLAIMED, K_BASE)
 _DEVICE_KEYS = (K_DEVICE, K_USER_CODE, K_VERIFY, K_VERIFY_COMPLETE, K_DEVICE_AT, K_INTERVAL)
 
 
@@ -143,9 +154,15 @@ def _parse(value: str | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+#: The bookkeeping of the week's places. Writing it is no change of the connection: it never moves the generation,
+#: so a refresh in flight is never taken for a disconnect because somebody opened a filament meanwhile.
+_BOOKKEEPING_KEYS = frozenset({K_ITEMS, K_LIMIT_AT})
+
+
 @dataclass(frozen=True)
 class Stored:
-    """One read of the stored state. ``generation`` grows with every write."""
+    """One read of the stored state. ``generation`` grows with every change of the connection (its pair, a
+    pairing, the base) – not with the bookkeeping of the week's places."""
 
     raw: dict[str, str]
 
@@ -157,12 +174,17 @@ class Stored:
             return 0
 
     @property
+    def ours(self) -> bool:
+        """The stored pair and device code were issued by the base this process talks to."""
+        return self.raw.get(K_BASE) == api_base()
+
+    @property
     def access(self) -> str | None:
-        return self.raw.get(K_ACCESS) or None
+        return (self.raw.get(K_ACCESS) or None) if self.ours else None
 
     @property
     def refresh(self) -> str | None:
-        return self.raw.get(K_REFRESH) or None
+        return (self.raw.get(K_REFRESH) or None) if self.ours else None
 
     @property
     def expires_at(self) -> datetime | None:
@@ -170,7 +192,8 @@ class Stored:
 
     @property
     def connected(self) -> bool:
-        return bool(self.raw.get(K_CONNECTED_AT))
+        """A pair of this base is stored. While a refresh is claimed the access token is still there."""
+        return bool(self.raw.get(K_CONNECTED_AT)) and bool(self.access or self.refresh)
 
     @property
     def connected_at(self) -> datetime | None:
@@ -182,7 +205,7 @@ class Stored:
 
     @property
     def device_code(self) -> str | None:
-        return self.raw.get(K_DEVICE) or None
+        return (self.raw.get(K_DEVICE) or None) if self.ours else None
 
     @property
     def device_started_at(self) -> datetime | None:
@@ -232,35 +255,69 @@ class StateChanged(Exception):
     """The stored state changed since it was read (a disconnect or another connect)."""
 
 
+_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
+
+
+def _lock(name: str) -> asyncio.Lock:
+    """This event loop's lock of ``name``: a module-level Lock binds to the first loop that waits on it."""
+    locks = _LOCKS.setdefault(asyncio.get_running_loop(), {})
+    return locks.setdefault(name, asyncio.Lock())
+
+
+async def update(db: AsyncSession, decide) -> int:
+    """Read the stored state under the installation credential anchor, let ``decide`` choose what to write (a dict,
+    where ``None`` deletes a key; ``None`` instead of a dict writes nothing; it may raise), write it and commit.
+    Returns the generation now stored.
+
+    The ``state`` lock serialises this process's writers as well: sessions that share one connection (the test
+    engine's in-memory SQLite) are not serialised by the anchor alone.
+    """
+    from backend.app.core.credential_config import lock_credential_config
+
+    async with _lock("state"):
+        try:
+            await lock_credential_config(db)
+            current = await load(db)
+            values = decide(current)
+        except BaseException:
+            await db.rollback()
+            raise
+        if values is None:
+            await db.rollback()
+            return current.generation
+        generation = current.generation
+        if set(values) - _BOOKKEEPING_KEYS:
+            generation += 1
+            values = {**values, K_GENERATION: str(generation)}
+        to_delete = [key for key, value in values.items() if value is None]
+        if to_delete:
+            await db.execute(delete(Settings).where(Settings.key.in_(to_delete)))
+        for key, value in values.items():
+            if value is None:
+                continue
+            row = await db.scalar(select(Settings).where(Settings.key == key))
+            if row is None:
+                db.add(Settings(key=key, value=value))
+            else:
+                row.value = value
+        await db.commit()
+        return generation
+
+
 async def write(db: AsyncSession, values: dict[str, str | None], *, expect: int | None = None) -> int:
-    """Write ``values`` (``None`` deletes) under the installation credential anchor and commit.
+    """Write ``values`` (``None`` deletes) and commit.
 
     ``expect`` is the generation the caller read before its network call; a
     different stored generation means somebody else wrote in between, and
     nothing is written. Returns the new generation.
     """
-    from backend.app.core.credential_config import lock_credential_config
 
-    await lock_credential_config(db)
-    current = await load(db)
-    if expect is not None and current.generation != expect:
-        await db.rollback()
-        raise StateChanged
-    generation = current.generation + 1
-    values = {**values, K_GENERATION: str(generation)}
-    to_delete = [key for key, value in values.items() if value is None]
-    if to_delete:
-        await db.execute(delete(Settings).where(Settings.key.in_(to_delete)))
-    for key, value in values.items():
-        if value is None:
-            continue
-        row = await db.scalar(select(Settings).where(Settings.key == key))
-        if row is None:
-            db.add(Settings(key=key, value=value))
-        else:
-            row.value = value
-    await db.commit()
-    return generation
+    def decide(current: Stored) -> dict[str, str | None]:
+        if expect is not None and current.generation != expect:
+            raise StateChanged
+        return values
+
+    return await update(db, decide)
 
 
 async def clear_connection(db: AsyncSession, *, expect: int | None = None) -> None:
@@ -270,13 +327,15 @@ async def clear_connection(db: AsyncSession, *, expect: int | None = None) -> No
 
 async def take_connection(db: AsyncSession) -> Stored:
     """Disconnect: read the pair under the anchor, forget it, commit; return what was stored."""
-    from backend.app.core.credential_config import lock_credential_config
+    taken: list[Stored] = []
 
-    await lock_credential_config(db)
-    stored = await load(db)
-    await write(db, dict.fromkeys(_CONNECTION_KEYS + _DEVICE_KEYS), expect=stored.generation)
+    def forget(current: Stored) -> dict[str, str | None]:
+        taken.append(current)
+        return dict.fromkeys(_CONNECTION_KEYS + _DEVICE_KEYS)
+
+    await update(db, forget)
     reset_cache()
-    return stored
+    return taken[0]
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +403,7 @@ async def _send(method: str, path: str, **kwargs: Any) -> httpx.Response:
     client, owned = _client()
     headers = {"User-Agent": _USER_AGENT, "Accept": "application/json", **kwargs.pop("headers", {})}
     try:
-        return await client.request(method, f"{KOTUSHKIN_BASE}{path}", headers=headers, **kwargs)
+        return await client.request(method, f"{api_base()}{path}", headers=headers, **kwargs)
     except (httpx.ConnectError, httpx.ConnectTimeout) as e:
         # Never log the exception text: it may carry the request.
         logger.warning("Kotushkin %s %s: not sent (%s)", method, path, type(e).__name__)
@@ -445,6 +504,7 @@ async def store_new_connection(db: AsyncSession, data: dict[str, Any], *, expect
     await write(
         db,
         {
+            K_BASE: api_base(),
             K_ACCESS: str(data["access_token"]),
             K_REFRESH: str(data["refresh_token"]),
             K_EXPIRES: _expiry(data),
@@ -461,15 +521,13 @@ async def store_new_connection(db: AsyncSession, data: dict[str, Any], *, expect
 # Single-flight refresh
 # ---------------------------------------------------------------------------
 
-_refresh_lock = asyncio.Lock()
-
 
 async def usable_token(db: AsyncSession, *, rejected: str | None = None) -> str:
     """An access token to send, refreshing it first when needed.
 
     ``rejected`` is a token Kotushkin has just answered 401 to: a different
     stored token means another request already refreshed, so it is used as is.
-    Only one refresh runs in this process (``_refresh_lock``); across
+    Only one refresh runs in this process (the ``refresh`` lock); across
     processes the claim does it — the refresh token is removed from storage
     in a committed write before it is sent, so it can never be sent twice.
     """
@@ -477,7 +535,7 @@ async def usable_token(db: AsyncSession, *, rejected: str | None = None) -> str:
     await db.rollback()
     if stored.access_fresh() and stored.access != rejected:
         return stored.access  # type: ignore[return-value]
-    async with _refresh_lock:
+    async with _lock("refresh"):
         stored = await load(db)
         await db.rollback()
         if not stored.connected:
@@ -674,29 +732,17 @@ async def item(db: AsyncSession, item_id: int) -> dict[str, Any]:
     hit = _cached(key, _ITEM_TTL)
     if hit is not None:
         return hit
-    stored = await load(db)
-    await db.rollback()
-    if not stored.connected:
-        raise not_connected()
-    seen = stored.items_seen()
-    if item_id not in seen and (len(seen) >= ITEMS_MAX or stored.limit_refused_recently()):
-        # Refused here: Kotushkin blocks an account that keeps asking past its limit.
-        raise KotushkinError(
-            403,
-            "kotushkin_items_limit",
-            "Prices are available for 5 filament kinds a week. A kind frees its place 7 days after it was last opened.",
-        )
+    reserved = await _reserve_kind(db, item_id)
     try:
         data = await _read(db, "/api/v1/item", {"id": str(item_id)})
     except KotushkinError as e:
         if e.code == "kotushkin_forbidden":
-            await _mark_items(db, None, refused=True)
-            raise KotushkinError(
-                403,
-                "kotushkin_items_limit",
-                "Prices are available for 5 filament kinds a week. "
-                "A kind frees its place 7 days after it was last opened.",
-            ) from None
+            await _mark_items(db, refused=True, release=item_id if reserved else None)
+            raise _items_limit() from None
+        if reserved:
+            # Kotushkin counts a kind it answered. An answer lost on the way may have been counted all the same;
+            # the local list then runs one short, and Kotushkin's own refusal of a sixth sets the backoff.
+            await _mark_items(db, release=item_id)
         raise
     await _mark_items(db, item_id)
     result = _item_answer(item_id, data)
@@ -704,20 +750,61 @@ async def item(db: AsyncSession, item_id: int) -> dict[str, Any]:
     return result
 
 
-async def _mark_items(db: AsyncSession, item_id: int | None, *, refused: bool = False) -> None:
-    stored = await load(db)
-    seen = stored.items_seen()
-    values: dict[str, str | None] = {}
-    if item_id is not None:
+def _items_limit() -> KotushkinError:
+    return KotushkinError(
+        403,
+        "kotushkin_items_limit",
+        "Prices are available for 5 filament kinds a week. A kind frees its place 7 days after it was last opened.",
+    )
+
+
+def _seen_json(seen: dict[int, datetime]) -> str:
+    return json.dumps({str(k): _iso(v) for k, v in seen.items()}, sort_keys=True)
+
+
+async def _reserve_kind(db: AsyncSession, item_id: int) -> bool:
+    """Take one of the week's places for ``item_id`` before it is asked for; False when it already holds one.
+
+    Decided in one write under the anchor, so two people opening two new kinds at once never send Kotushkin a
+    sixth: Kotushkin blocks an account that keeps asking past its limit."""
+    reserved: list[bool] = []
+
+    def take(current: Stored) -> dict[str, str | None] | None:
+        if not current.connected:
+            raise not_connected()
+        seen = current.items_seen()
+        if item_id in seen:
+            return None
+        if len(seen) >= ITEMS_MAX or current.limit_refused_recently():
+            raise _items_limit()
         seen[item_id] = _now()
-        values[K_ITEMS] = json.dumps({str(k): _iso(v) for k, v in seen.items()}, sort_keys=True)
-    if refused:
-        values[K_LIMIT_AT] = _iso(_now())
-    if values:
-        try:
-            await write(db, values, expect=stored.generation)
-        except StateChanged:
-            pass  # a connect/disconnect won; the list is advisory
+        reserved.append(True)
+        return {K_ITEMS: _seen_json(seen)}
+
+    await update(db, take)
+    return bool(reserved)
+
+
+async def _mark_items(
+    db: AsyncSession, item_id: int | None = None, *, refused: bool = False, release: int | None = None
+) -> None:
+    """``item_id`` was answered now, ``release`` gives its place back, ``refused`` starts the backoff after
+    Kotushkin refused a new kind."""
+
+    def mark(current: Stored) -> dict[str, str | None] | None:
+        seen = current.items_seen()
+        values: dict[str, str | None] = {}
+        if item_id is not None:
+            seen[item_id] = _now()
+        if release is not None:
+            seen.pop(release, None)
+        if item_id is not None or release is not None:
+            values[K_ITEMS] = _seen_json(seen)
+        if refused:
+            values[K_LIMIT_AT] = _iso(_now())
+        return values or None
+
+    await update(db, mark)
 
 
 def items_usage(stored: Stored) -> dict[str, Any]:
@@ -752,7 +839,7 @@ def _item_answer(item_id: int, data: dict[str, Any]) -> dict[str, Any]:
         "material": _str(head.get("material")),
         "color": _colour(head.get("color_label") or head.get("color")),
         "weight_g": _int(head.get("weight_g")),
-        "url": _absolute(head.get("path")) or f"{KOTUSHKIN_BASE}/p/{item_id}",
+        "url": _absolute(head.get("path")) or f"{api_base()}/p/{item_id}",
         "price": _num(head.get("price")),
         "per_kg": _num(head.get("per_kg")),
         "in_stock": bool(head.get("in_stock")),
@@ -766,7 +853,7 @@ def _absolute(value: Any) -> str | None:
     """Kotushkin links are site-relative; only http(s) links are passed on."""
     if not isinstance(value, str) or not value:
         return None
-    url = urljoin(KOTUSHKIN_BASE + "/", value)
+    url = urljoin(api_base() + "/", value)
     return url if urlsplit(url).scheme in ("http", "https") else None
 
 
