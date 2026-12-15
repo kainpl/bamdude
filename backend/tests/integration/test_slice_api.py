@@ -59,7 +59,7 @@ def _install_mock_sidecar(handler: Callable[[httpx.Request], httpx.Response]) ->
     return client
 
 
-async def _wait_for_job(client: AsyncClient, job_id: int, timeout: float = 5.0) -> dict:
+async def _wait_for_job(client: AsyncClient, job_id: int, timeout: float = 30.0) -> dict:
     """Wait for the job's own task, THEN read its terminal state once.
 
     Deliberately not a polling loop. The test engine is one in-memory SQLite
@@ -73,6 +73,9 @@ async def _wait_for_job(client: AsyncClient, job_id: int, timeout: float = 5.0) 
     placed between a flush and an autoflush. Awaiting the task keeps the
     connection to one writer until the job has committed; the single GET
     afterwards still exercises the status route.
+
+    ``timeout`` only names a hang. The job takes milliseconds, but it writes files, and a CI disk busy with the
+    other workers has held one for over 5 s (2026-12-15).
     """
     task = slice_dispatch._tasks.get(job_id)
     if task is not None:
