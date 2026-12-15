@@ -588,12 +588,19 @@ async def find_eligible_printer(
         """A refusal's facts as its sentence names them: the colour's name, «none left» (G02 N16)."""
         params = await names.named(db, params)
         found = await none_left_channel(db, stock, stock_slots, slot_id)
-        if stock is not None and stock_slots and slot_id is not None and params.get("wanted"):
+        # A failed read answers nothing: what was sent for the channel stays.
+        if stock is not None and not stock.failed and stock_slots and slot_id is not None and params.get("wanted"):
             stock_answered.add(slot_id)
         if found is not None and params.get("wanted"):
             params["none_left"] = True
-            text = wanted_phrase({k: params[k] for k in ("wanted", "colour") if k in params}, routing_language())
-            out_of_stock.setdefault(found.key, replace(found, text=text))
+            named = {k: params[k] for k in ("wanted", "colour") if k in params}
+            lang = routing_language()
+            out_of_stock.setdefault(
+                found.key,
+                replace(
+                    found, text=wanted_phrase(named, lang), shown=wanted_phrase({**named, "none_left": True}, lang)
+                ),
+            )
         return params
 
     def refuse(printer, code, message, params=None, *, uncertain=False):

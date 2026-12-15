@@ -188,6 +188,18 @@ class TestTheRefill:
         assert (body["plates_remaining"], body["plates_count_unknown"]) == (3, True)
 
     @pytest.mark.parametrize(("swap", "capacity"), [(False, 5), (True, None)])
+    async def test_a_printer_that_counts_nothing_has_no_unknown_count(
+        self, async_client, db_session, printer_factory, swap, capacity
+    ):
+        """Review r2 n1: the mark is read only where the server reads it -- Swap mode with a capacity."""
+        printer = await _swap_printer(printer_factory, capacity=capacity, remaining=None, swap=swap)
+        plate_changer._count_unknown.add(printer.id)
+
+        body = (await async_client.get(f"/api/v1/printers/{printer.id}")).json()
+
+        assert body["plates_count_unknown"] is False
+
+    @pytest.mark.parametrize(("swap", "capacity"), [(False, 5), (True, None)])
     async def test_a_printer_that_counts_nothing_is_refused(
         self, async_client, db_session, printer_factory, swap, capacity
     ):

@@ -378,10 +378,11 @@ class PrinterResponse(PrinterBase):
     @property
     def plates_count_unknown(self) -> bool:
         """A plate count the changer could not book (G02 N14): the printer reads as empty until a person resets it,
-        whatever ``plates_remaining`` still says -- the database may have refused that write too."""
+        whatever ``plates_remaining`` still says -- the database may have refused that write too. Only on a printer
+        that counts (Swap mode with a capacity), as ``plate_changer.reads_empty`` reads it."""
         from backend.app.services import plate_changer
 
-        return plate_changer.is_count_unknown(self.id)
+        return plate_changer.counts(self) and plate_changer.is_count_unknown(self.id)
 
     # The whole namespaced object, defaults filled in — a row written before
     # m175, or one whose namespace was never set, still answers with the

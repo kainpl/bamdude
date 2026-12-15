@@ -211,7 +211,8 @@ class AutoQueueScheduler:
         self._active_out_of_stock: set[tuple] = set()
         # Restart safety of that notice: the waiting reason each pending job carried when this process first read
         # it, and the jobs a complete projection has taken a stock answer of since. A job's first answer names no
-        # «new» channel its row already showed in those very words before this process (a restart).
+        # «new» channel whose «none left» phrase its row already carried before this process (a restart) -- judged
+        # per fact, never by the whole sentence, which also names the other printers.
         self._stock_first_reason: dict[int, str | None] = {}
         self._stock_known: set[int] = set()
         # The «To do» list's filament holds of waiting jobs (G02 N15): item id -> (the row's revision as the pass
@@ -419,7 +420,7 @@ class AutoQueueScheduler:
                             waiting_writes[view.id] = (view, values)
                         blocked.append(reason or "no reason reported")
                         observations[view.id] = (router_row_revision(item), facts)
-                        stock_observations[view.id] = (eligible.stock_answered, eligible.out_of_stock, reason)
+                        stock_observations[view.id] = (eligible.stock_answered, eligible.out_of_stock)
                         todo_observed[view.id] = (router_row_revision(item), eligible.todo_holds)
                         break
 
@@ -592,7 +593,7 @@ class AutoQueueScheduler:
                         for fact in contributors[item.id][1]:
                             key = fact.key(item.target_model, item.target_location_id)
                             current.setdefault(key, (item, fact))
-                        answered, out_of_stock, written = stock_observations.get(item.id, (frozenset(), (), None))
+                        answered, out_of_stock = stock_observations.get(item.id, (frozenset(), ()))
                         # A channel this pass did not ask the inventory about keeps what was sent for it.
                         kept_stock |= {
                             key for key in self._active_out_of_stock if key[0] == item.id and key[1] not in answered
@@ -601,12 +602,13 @@ class AutoQueueScheduler:
                             current_stock.setdefault((item.id, *found.key), (item, found))
                         if answered:
                             stock_known.add(item.id)
-                            if (
-                                item.id not in self._stock_known
-                                and written
-                                and written == self._stock_first_reason.get(item.id)
-                            ):
-                                quiet_stock |= {(item.id, *found.key) for found in out_of_stock}
+                            if item.id not in self._stock_known:
+                                first = self._stock_first_reason.get(item.id) or ""
+                                quiet_stock |= {
+                                    (item.id, *found.key)
+                                    for found in out_of_stock
+                                    if found.shown and found.shown in first
+                                }
                     notice = None
                     stock_notices = []
                     if current is not None:

@@ -97,7 +97,9 @@ class TestInventoryStock:
         await db_session.commit()
 
         assert await inventory_stock(db_session) is None
-        assert await StockLookup().none_left(db_session, "PLA", "#FFFFFF", "") is False
+        lookup = StockLookup()
+        assert await lookup.none_left(db_session, "PLA", "#FFFFFF", "") is None
+        assert lookup.failed is False  # nothing to read is no failure
 
 
 class TestNoneLeft:
@@ -108,6 +110,19 @@ class TestNoneLeft:
         lookup = StockLookup()
         assert await lookup.none_left(db_session, "PLA", "#FFFFFF", "") is True
         assert await lookup.none_left(db_session, "PLA", "#00FF00", "") is False
+
+    async def test_a_failed_read_is_no_answer(self, db_session, monkeypatch):
+        """Review r2 m2: a read that failed says nothing about the filament, and says that it failed."""
+        from backend.app.services import inventory_stock as module
+
+        async def locked(*args, **kwargs):
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(module, "inventory_stock", locked)
+        lookup = StockLookup()
+
+        assert await lookup.none_left(db_session, "PLA", "#FFFFFF", "") is None
+        assert lookup.failed is True
 
     async def test_a_spool_left_is_not_none_left(self, db_session):
         db_session.add_all([_spool(archived=True), _spool()])

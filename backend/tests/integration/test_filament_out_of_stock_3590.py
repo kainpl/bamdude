@@ -6,9 +6,10 @@ filament, its waiting reason says «none left in inventory» and the event is se
 once per channel the job newly waits for -- never while the setting is off, and
 never for a filament the inventory still holds or never knew. A pass that did not
 ask the inventory about the channel (a busy printer, a reconnect) keeps what was
-sent, and a restart does not send again what the row already showed (review r1
-M2, m1). A printer queue's filament wait names its printer and the colour,
-whatever the setting.
+sent, and so does a pass whose inventory read failed; a restart does not send
+again a channel whose «none left» the row showed before it, whatever the row
+said meanwhile (review r1 M2, m1; r2 m1, m2). A printer queue's filament wait
+names its printer and the colour, whatever the setting.
 """
 
 from __future__ import annotations
@@ -166,6 +167,67 @@ class TestAutoQueue:
 
         assert out_of_stock.await_count == 1
 
+    async def test_a_restart_while_another_printer_changed_says_nothing_new(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock, monkeypatch
+    ):
+        """Review r2 m1: the waiting reason names every printer; one that took other work during the restart changes
+        the sentence, not the job's fact."""
+        import backend.app.services.auto_queue_scheduler as aqs
+
+        a, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="A")
+        b, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="B")
+        item = routing_item(target_model="A1MINI", status="pending", position=1, force_color_match=True)
+        db_session.add_all([item, _white_pla(archived=True)])
+        await db_session.commit()
+        await _setting_on(db_session)
+        red = _idle_status(["PLA"], ["FF0000FF"])
+        real_busy = aqs.busy_printer_ids
+        busy: set[int] = set()
+
+        async def busy_ids(db, now):
+            return set(await real_busy(db, now)) | busy
+
+        monkeypatch.setattr(aqs, "busy_printer_ids", busy_ids)
+        one, two = _patch_printer_manager({a.id, b.id}, {a.id: red, b.id: red})
+        with one, two:
+            await scheduler.tick()
+            before = item.waiting_reason
+            scheduler.stop()  # what a new process remembers: nothing
+            busy.add(b.id)
+            await scheduler.tick()
+
+        assert item.waiting_reason != before and "none left in inventory" in item.waiting_reason
+        assert out_of_stock.await_count == 1
+
+    async def test_a_failed_inventory_read_keeps_what_was_sent(
+        self, db_session, printer_factory, scheduler, routing_item, out_of_stock, monkeypatch
+    ):
+        """Review r2 m2: a locked database for one pass is no answer about the filament."""
+        import backend.app.services.inventory_stock as inventory
+
+        printer, item, states = await self._waiting_job(db_session, printer_factory, routing_item)
+        db_session.add(_white_pla(archived=True))
+        await _setting_on(db_session)
+        real = inventory.inventory_stock
+        failing = {"on": False}
+
+        async def flaky(*args, **kwargs):
+            if failing["on"]:
+                raise RuntimeError("database is locked")
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(inventory, "inventory_stock", flaky)
+        one, two = _patch_printer_manager({printer.id}, states)
+        with one, two:
+            await scheduler.tick()
+            failing["on"] = True
+            await scheduler.tick()
+            failing["on"] = False
+            await scheduler.tick()
+
+        assert "none left in inventory" in item.waiting_reason
+        assert out_of_stock.await_count == 1
+
     async def test_a_channel_out_of_stock_again_is_said_again(
         self, db_session, printer_factory, scheduler, routing_item, out_of_stock
     ):
@@ -189,16 +251,21 @@ class TestAutoQueue:
         assert out_of_stock.await_count == 2
 
 
+def _new_dispatcher(monkeypatch) -> print_pass.PrintScheduler:
+    """A printer-queue scheduler as a new process has it: nothing in memory."""
+    scheduler = print_pass.PrintScheduler()
+    monkeypatch.setattr(scheduler, "_check_auto_drying", AsyncMock())
+    monkeypatch.setattr(scheduler, "_start_print", AsyncMock(return_value=True))
+    return scheduler
+
+
 @pytest.fixture
 def dispatcher(monkeypatch, test_engine):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     factory = async_sessionmaker(test_engine, expire_on_commit=False)
     monkeypatch.setattr(print_pass, "async_session", factory)
-    scheduler = print_pass.PrintScheduler()
-    monkeypatch.setattr(scheduler, "_check_auto_drying", AsyncMock())
-    monkeypatch.setattr(scheduler, "_start_print", AsyncMock(return_value=True))
-    return scheduler
+    return _new_dispatcher(monkeypatch)
 
 
 class TestPrinterQueue:
@@ -300,7 +367,48 @@ class TestPrinterQueue:
         await _setting_on(db_session)
 
         await self._pass(dispatcher, printer)
-        dispatcher._out_of_stock_noticed.clear()  # what a new process remembers
+        dispatcher = _new_dispatcher(monkeypatch)  # a restart
         await self._pass(dispatcher, printer)
 
+        assert out_of_stock.await_count == 1
+
+    async def test_a_restart_whose_first_pass_finds_the_printer_offline_says_nothing_new(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        """Review r2 m1: the first pass after a start runs before the printer's session is up and writes «Printer
+        offline»; the next one finds the same «none left». The row showed it before the restart."""
+        printer, item, _asked = await self._row(db_session, printer_factory, monkeypatch, none_left=True)
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+        before = await self._reason(db_session, item.id)
+        dispatcher = _new_dispatcher(monkeypatch)  # a restart
+        one, two = _patch_printer_manager(set())
+        with one, two:
+            await dispatcher.check_queue()
+        await self._pass(dispatcher, printer)
+
+        assert await self._reason(db_session, item.id) == before
+        assert out_of_stock.await_count == 1
+
+    async def test_a_failed_inventory_read_keeps_what_was_sent(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        """Review r2 m2: a pass whose inventory read failed gives no answer about the channel."""
+        printer, item, asked = await self._row(db_session, printer_factory, monkeypatch, none_left=True)
+        await _setting_on(db_session)
+        found = asked.return_value
+
+        async def locked(db, stock, slots, slot_id):
+            stock.failed = True
+            return None
+
+        await self._pass(dispatcher, printer)
+        asked.side_effect = locked
+        await self._pass(dispatcher, printer)
+        asked.side_effect = None
+        asked.return_value = found
+        await self._pass(dispatcher, printer)
+
+        assert "none left in inventory" in await self._reason(db_session, item.id)
         assert out_of_stock.await_count == 1

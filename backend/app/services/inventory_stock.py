@@ -208,11 +208,14 @@ class StockLookup:
 
     Unknown is not zero: Spoolman mode, a failed read and a filament the
     inventory never held all answer «not out of stock». The read runs in a
-    savepoint, so a failure cannot poison the caller's session.
+    savepoint, so a failure cannot poison the caller's session. ``failed`` says
+    the read was tried and failed: what was sent for a channel stays, since
+    nothing was learnt about it.
     """
 
     def __init__(self) -> None:
         self._entries: tuple[list[StockEntry] | None] | None = None
+        self.failed = False
 
     async def entries(self, db: AsyncSession) -> list[StockEntry] | None:
         if self._entries is None:
@@ -224,14 +227,16 @@ class StockLookup:
                 import logging  # noqa: PLC0415
 
                 logging.getLogger(__name__).warning("Inventory stock lookup failed: %s", exc)
+                self.failed = True
             self._entries = (entries,)
         return self._entries[0]
 
-    async def none_left(self, db: AsyncSession, type: str, color: str, tray_info_idx: str | None) -> bool:
-        """True when the inventory knew this filament and has no spool of it left."""
+    async def none_left(self, db: AsyncSession, type: str, color: str, tray_info_idx: str | None) -> bool | None:
+        """True when the inventory knew this filament and has no spool of it left; ``None`` when the inventory
+        could not be read."""
         entries = await self.entries(db)
         if entries is None:
-            return False
+            return None
         stock = stock_in(entries, type, color, tray_info_idx)
         return stock is not None and stock[0] == 0
 
@@ -241,7 +246,9 @@ class OutOfStock:
     """A strict channel a job waits for whose filament the inventory has none of (G02 N16).
 
     ``key`` is the observed fact a notice is sent once for; ``text`` is how the
-    waiting reason named it, for the notice's body only.
+    waiting reason named it, for the notice's body; ``shown`` is the phrase the
+    waiting reason carries for it («… – none left in inventory»), by which a
+    restart tells a fact the row already showed.
     """
 
     slot: int
@@ -249,6 +256,7 @@ class OutOfStock:
     color: str
     tray_info_idx: str
     text: str = ""
+    shown: str = ""
 
     @property
     def key(self) -> tuple:
