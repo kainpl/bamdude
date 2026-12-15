@@ -583,9 +583,9 @@ class PrintScheduler:
         self._wake = asyncio.Event()
         # A filament wait's colour names and inventory hint (G02 N16), new each pass: the colour catalogue and the
         # stock are read at most once a pass, the stock only with ``filament_override_inventory`` on. And each
-        # job's last stock answer per channel -- the out-of-stock fact a «Filament Out of Stock» notice went out
-        # for, or ``None`` for «not out of stock» -- in memory, like the AutoQueue's waiting keys; a channel that no
-        # longer waits on its fact is told again when it runs out again.
+        # job's last stock answer per channel -- the out-of-stock fact announced (by this process, or before a
+        # restart, as the first-read reason shows), or ``None`` for «not out of stock» -- in memory, like the
+        # AutoQueue's waiting keys; a channel that no longer waits on its fact is told again when it runs out again.
         self._colour_names = ColourNames()
         self._stock: StockLookup | None = None
         self._out_of_stock_noticed: dict[int, dict[int, tuple | None]] = {}
@@ -3436,7 +3436,9 @@ class PrintScheduler:
         What was sent is kept per channel: an answer replaces only its own channel's, and a wait the inventory was
         not asked about (``answer`` None: a reconnect, a busy rack, a short spool, a failed read) changes nothing.
         A channel's first answer in this process sends nothing for a fact whose «none left» phrase the row carried
-        when this process first read it: that was announced before the restart.
+        when this process first read it: that was announced before the restart. The phrase names the filament, not
+        the channel, so two channels that need the very same filament share it: after a restart the other one's
+        first answer stays quiet too -- its notice would read word for word as the one already sent.
         """
         if answer is None:
             return
