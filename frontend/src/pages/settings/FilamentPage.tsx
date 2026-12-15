@@ -32,6 +32,7 @@ export function FilamentPage() {
         <div id="page-filament" className="space-y-4">
           <div id="card-spoolman"><SpoolmanSettings /></div>
           <ThreeDfpSettings />
+          <KotushkinSettings />
 
             <Card id="card-filament-checks">
               <CardHeader>
@@ -688,7 +689,6 @@ export function FilamentPage() {
             <div id="card-spool-sort-order"><SpoolSortOrderSettings /></div>
             <SpoolCatalogSettings />
             <div id="card-color-catalog"><ColorCatalogSettings /></div>
-            <KotushkinSettings />
         </div>
         </>
   );

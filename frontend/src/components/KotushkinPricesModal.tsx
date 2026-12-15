@@ -17,11 +17,11 @@ import { Button } from './Button';
  * before asking Kotushkin, whose repeated refusals would block the account),
  * so a kind already opened this week is marked and a new one says so first.
  */
-export function KotushkinPricesModal({ onClose, initialQuery = '' }: { onClose: () => void; initialQuery?: string }) {
+export function KotushkinPricesModal({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const [query, setQuery] = useState(initialQuery);
-  const [submitted, setSubmitted] = useState(initialQuery.trim());
+  const [query, setQuery] = useState('');
+  const [submitted, setSubmitted] = useState('');
   const [item, setItem] = useState<KotushkinItem | null>(null);
 
   const { data: status } = useQuery({ queryKey: ['kotushkinStatus'], queryFn: api.kotushkinStatus });
@@ -53,7 +53,7 @@ export function KotushkinPricesModal({ onClose, initialQuery = '' }: { onClose: 
   };
 
   const money = (value: number | null) =>
-    value == null ? '—' : `${Math.round(value).toLocaleString(i18n.language)} ₴`;
+    value == null ? '–' : `${Math.round(value).toLocaleString(i18n.language)} ₴`;
 
   const describe = (row: KotushkinSearchItem | KotushkinItem) =>
     [row.brand, row.material, row.color, row.weight_g ? `${row.weight_g} ${t('kotushkin.prices.grams')}` : null]
@@ -108,7 +108,7 @@ export function KotushkinPricesModal({ onClose, initialQuery = '' }: { onClose: 
               {item.offers.map((offer, index) => (
                 <li key={`${offer.shop}-${index}`} className="flex items-center gap-3 px-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm text-white truncate">{offer.shop ?? '—'}</div>
+                    <div className="text-sm text-white truncate">{offer.shop ?? '–'}</div>
                     <div className={`text-xs ${offer.in_stock ? 'text-bambu-green' : 'text-bambu-gray'}`}>
                       {offer.in_stock ? t('kotushkin.prices.inStock') : t('kotushkin.prices.outOfStock')}
                     </div>
@@ -127,7 +127,7 @@ export function KotushkinPricesModal({ onClose, initialQuery = '' }: { onClose: 
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 text-bambu-gray hover:text-white"
-                      title={t('kotushkin.prices.buy')}
+                      data-hint={t('kotushkin.prices.buy')}
                       aria-label={t('kotushkin.prices.buy')}
                     >
                       <ExternalLink className="w-4 h-4" />
@@ -180,7 +180,7 @@ export function KotushkinPricesModal({ onClose, initialQuery = '' }: { onClose: 
                       disabled={full || open.isPending}
                       onClick={() => open.mutate(row.id)}
                       className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-bambu-dark-tertiary disabled:opacity-50 disabled:cursor-not-allowed"
-                      title={full ? t('kotushkin.prices.limitReached', { max }) : undefined}
+                      data-hint={full ? t('kotushkin.prices.limitReached', { max }) : undefined}
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm text-white truncate">{row.title}</span>

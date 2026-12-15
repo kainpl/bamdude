@@ -4746,7 +4746,7 @@ export default {
     },
   },
   kotushkin: {
-    title: 'Kotushkin — ціни на філамент',
+    title: 'Kotushkin – ціни на філамент',
     description: 'Показує, скільки ваш філамент коштує в українських магазинах зараз, за даними kotushkin.com. Одне підключення на всю установку.',
     connect: 'Підключити Kotushkin',
     connected: 'Kotushkin підключено',
@@ -4778,7 +4778,7 @@ export default {
     prices: {
       button: 'Ціни',
       title: 'Ціни на філамент в Україні',
-      searchPlaceholder: 'Бренд, матеріал, колір — напр. Bambu PLA Basic чорний',
+      searchPlaceholder: 'Бренд, матеріал, колір – напр. Bambu PLA Basic чорний',
       search: 'Шукати',
       limitHint: 'Пошук безкоштовний. Перегляд цін займає один із {{max}} видів філаменту на тиждень; вид, уже відкритий цього тижня, відкривається знову без ліміту.',
       nothingFound: 'Нічого не знайдено.',

@@ -2480,7 +2480,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             </a>
           )}
           {kotushkinStatus?.connected && (
-            <Button variant="outline" size="sm" onClick={() => setPricesOpen(true)} title={t('kotushkin.prices.title')}>
+            <Button variant="outline" size="sm" onClick={() => setPricesOpen(true)} data-hint={t('kotushkin.prices.title')}>
               <Store className="w-4 h-4" />
               {t('kotushkin.prices.button')}
             </Button>

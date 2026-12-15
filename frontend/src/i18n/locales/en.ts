@@ -4660,7 +4660,7 @@ export default {
     },
   },
   kotushkin: {
-    title: 'Kotushkin — filament prices',
+    title: 'Kotushkin – filament prices',
     description: 'Shows what your filament costs in Ukrainian shops right now, from kotushkin.com. One connection for the whole installation.',
     connect: 'Connect Kotushkin',
     connected: 'Connected to Kotushkin',
@@ -4692,7 +4692,7 @@ export default {
     prices: {
       button: 'Prices',
       title: 'Filament prices in Ukraine',
-      searchPlaceholder: 'Brand, material, colour — e.g. Bambu PLA Basic black',
+      searchPlaceholder: 'Brand, material, colour – e.g. Bambu PLA Basic black',
       search: 'Search',
       limitHint: 'Search is free. Opening prices uses one of {{max}} filament kinds a week; a kind opened this week opens again for free.',
       nothingFound: 'Nothing found.',
