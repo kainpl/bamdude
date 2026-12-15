@@ -339,10 +339,12 @@ describe('OrdersPage – a reader opens orders, and creates or changes none', ()
     mockOrders();
   });
 
-  it('no «New order», and a row carries no actions menu', async () => {
+  it('no «New order»; a row only opens the order and prints its label', async () => {
     render(<OrdersPage />);
-    await screen.findByText('A');
-    expect(screen.queryByTestId('order-1-menu')).toBeNull();
+    // A label of an order is a read (`POST /order-labels` asks `orders:read` alone).
+    fireEvent.click(await screen.findByTestId('order-1-menu'));
+    const items = within(screen.getByTestId('order-1-menu-panel')).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Open', 'Print label…']);
     expect(screen.queryByRole('button', { name: /New order/ })).toBeNull();
   });
 
