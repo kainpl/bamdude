@@ -25,6 +25,7 @@ from backend.app.services.inventory_stock import (
     StockLookup,
     inventory_stock,
     none_left_channel,
+    reason_shows,
     spool_identity,
     stock_in,
 )
@@ -100,6 +101,24 @@ class TestInventoryStock:
         lookup = StockLookup()
         assert await lookup.none_left(db_session, "PLA", "#FFFFFF", "") is None
         assert lookup.failed is False  # nothing to read is no failure
+
+
+class TestReasonShows:
+    """Review r3 n1: a channel's «none left» phrase is read in a waiting reason as its own words."""
+
+    @pytest.mark.parametrize(
+        ("reason", "phrase", "shows"),
+        [
+            ("Needs PA-CF in Black – none left in inventory", "PA-CF in Black – none left in inventory", True),
+            ("PA-CF in Black – none left in inventory", "PA-CF in Black – none left in inventory", True),
+            ("Needs PPA-CF in Black – none left in inventory", "PA-CF in Black – none left in inventory", False),
+            ("A: x | B: needs PLA – none left in inventory", "PLA – none left in inventory", True),
+            (None, "PLA – none left in inventory", False),
+            ("PLA – none left in inventory", "", False),
+        ],
+    )
+    async def test_the_phrase_is_its_own_words(self, reason, phrase, shows):
+        assert reason_shows(reason, phrase) is shows
 
 
 class TestNoneLeft:

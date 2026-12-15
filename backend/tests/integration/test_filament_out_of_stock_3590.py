@@ -8,8 +8,9 @@ never for a filament the inventory still holds or never knew. A pass that did no
 ask the inventory about the channel (a busy printer, a reconnect) keeps what was
 sent, and so does a pass whose inventory read failed; a restart does not send
 again a channel whose «none left» the row showed before it, whatever the row
-said meanwhile (review r1 M2, m1; r2 m1, m2). A printer queue's filament wait
-names its printer and the colour, whatever the setting.
+said meanwhile and whichever channel answered first (review r1 M2, m1; r2 m1,
+m2; r3 m1, n1). A printer queue's filament wait names its printer and the
+colour, whatever the setting.
 """
 
 from __future__ import annotations
@@ -21,12 +22,15 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
+from backend.app.models.auto_queue import AutoQueueItem
+from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.settings import Settings
 from backend.app.models.spool import Spool
 from backend.app.services import print_scheduler as print_pass
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.inventory_stock import OutOfStock
+from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
 from backend.tests.integration.queue_test_database import test_engine as test_engine
 from backend.tests.integration.test_auto_queue_scheduler import (
     _idle_status,
@@ -197,6 +201,54 @@ class TestAutoQueue:
             await scheduler.tick()
 
         assert item.waiting_reason != before and "none left in inventory" in item.waiting_reason
+        assert out_of_stock.await_count == 1
+
+    async def test_a_restart_whose_first_answer_is_another_channel_says_nothing_new(
+        self, db_session, printer_factory, scheduler, out_of_stock, tmp_path
+    ):
+        """Review r3 m1: A holds red and refuses the white channel (none left); B holds a white spool the inventory
+        has used up and refuses the red channel (in stock). After a restart B is up a tick before A: the job's first
+        answer is the red channel's, and the white one's comes after it -- still the fact the row showed."""
+        path = write_routing_3mf(
+            tmp_path / "two-colour.3mf",
+            {
+                1: [
+                    {"id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": "1"},
+                    {"id": 2, "type": "PLA", "color": "#FF0000", "used_g": "1"},
+                ]
+            },
+            model="A1MINI",
+        )
+        item = AutoQueueItem(
+            library_file=LibraryFile(
+                filename=path.name, file_path=str(path), file_type="gcode", file_size=path.stat().st_size
+            ),
+            target_model="A1MINI",
+            status="pending",
+            position=1,
+            force_color_match=True,
+        )
+        a, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="A")
+        b, _ = await _make_printer_with_queue(db_session, printer_factory, model="A1MINI", name="B")
+        red = Spool(material="PLA", rgba="FF0000FF", label_weight=1000, weight_used=0)
+        db_session.add_all([item, _white_pla(archived=True), red])
+        await db_session.commit()
+        await _setting_on(db_session)
+        states = {a.id: _idle_status(["PLA"], ["FF0000FF"]), b.id: _idle_status(["PLA"], ["FFFFFFFF"])}
+
+        one, two = _patch_printer_manager({a.id, b.id}, states)
+        with one, two:
+            await scheduler.tick()
+        before = item.waiting_reason
+        scheduler.stop()  # what a new process remembers: nothing
+        one, two = _patch_printer_manager({b.id}, states)
+        with one, two:
+            await scheduler.tick()
+        one, two = _patch_printer_manager({a.id, b.id}, states)
+        with one, two:
+            await scheduler.tick()
+
+        assert "none left in inventory" in before and item.waiting_reason == before
         assert out_of_stock.await_count == 1
 
     async def test_a_failed_inventory_read_keeps_what_was_sent(
@@ -390,6 +442,65 @@ class TestPrinterQueue:
 
         assert await self._reason(db_session, item.id) == before
         assert out_of_stock.await_count == 1
+
+    async def test_a_restart_whose_first_answer_is_another_channel_says_nothing_new(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        """Review r3 m1: before the restart the wait names channel 1 (none left, announced); the first answer after
+        it is channel 2's (in stock); then channel 1 again, in the words the row showed."""
+        white = self.DEFERRED
+        red = RoutingDeferred("color_mismatch", params={"slot": 2, "wanted": "PLA", "colour": "Red", "loaded": "-"})
+        printer, item, asked = await self._row(
+            db_session, printer_factory, monkeypatch, none_left=True, deferrals=[white, red, white]
+        )
+
+        async def by_slot(db, stock, slots, slot_id):
+            return OutOfStock(1, "PLA", "#FFFFFF", "") if slot_id == 1 else None
+
+        asked.side_effect = by_slot
+        monkeypatch.setattr(
+            print_pass, "effective_slots", lambda requirements, policy: [{"slot_id": 1}, {"slot_id": 2}]
+        )
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+        before = await self._reason(db_session, item.id)
+        dispatcher = _new_dispatcher(monkeypatch)  # a restart
+        await self._pass(dispatcher, printer)
+        await self._pass(dispatcher, printer)
+
+        assert await self._reason(db_session, item.id) == before
+        assert out_of_stock.await_count == 1
+
+    async def test_a_phrase_inside_another_channels_phrase_was_not_shown(
+        self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock
+    ):
+        """Review r3 n1: «PA-CF in Black – none left» is inside «PPA-CF in Black – none left». The row showed only
+        the PPA-CF channel before the restart; the PA-CF channel running out after it is a new fact."""
+        ppa = RoutingDeferred("color_mismatch", params={"slot": 2, "wanted": "PPA-CF", "colour": "Black"})
+        pa = RoutingDeferred("color_mismatch", params={"slot": 1, "wanted": "PA-CF", "colour": "Black"})
+        printer, item, asked = await self._row(
+            db_session, printer_factory, monkeypatch, none_left=True, deferrals=[ppa, pa]
+        )
+
+        async def by_slot(db, stock, slots, slot_id):
+            return OutOfStock(slot_id, "PPA-CF" if slot_id == 2 else "PA-CF", "#000000", "")
+
+        asked.side_effect = by_slot
+        monkeypatch.setattr(
+            print_pass, "effective_slots", lambda requirements, policy: [{"slot_id": 1}, {"slot_id": 2}]
+        )
+        await _setting_on(db_session)
+
+        await self._pass(dispatcher, printer)
+        dispatcher = _new_dispatcher(monkeypatch)  # a restart
+        await self._pass(dispatcher, printer)
+
+        assert "PA-CF in Black – none left in inventory" in await self._reason(db_session, item.id)
+        assert [call.kwargs["filament"] for call in out_of_stock.await_args_list] == [
+            "PPA-CF in Black",
+            "PA-CF in Black",
+        ]
 
     async def test_a_failed_inventory_read_keeps_what_was_sent(
         self, db_session, printer_factory, dispatcher, monkeypatch, out_of_stock

@@ -86,7 +86,11 @@ from backend.app.services.filament_policy import auto_policy, serialize_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache, probe_identity
 from backend.app.services.filament_routing import resolve_filament_routing
-from backend.app.services.inventory_stock import SETTING_KEY as INVENTORY_HINTS_SETTING_KEY, StockLookup
+from backend.app.services.inventory_stock import (
+    SETTING_KEY as INVENTORY_HINTS_SETTING_KEY,
+    StockLookup,
+    reason_shows,
+)
 from backend.app.services.offline_feed import OfflineFeedCache, offline_shortfall
 from backend.app.services.order_print_options import override_options
 from backend.app.services.print_option_defaults import preference_options
@@ -210,11 +214,12 @@ class AutoQueueScheduler:
         # did not ask the inventory about keeps its key (a busy printer asks nothing).
         self._active_out_of_stock: set[tuple] = set()
         # Restart safety of that notice: the waiting reason each pending job carried when this process first read
-        # it, and the jobs a complete projection has taken a stock answer of since. A job's first answer names no
-        # «new» channel whose «none left» phrase its row already carried before this process (a restart) -- judged
-        # per fact, never by the whole sentence, which also names the other printers.
+        # it, and the (job, channel) pairs a complete projection has taken a stock answer of since. A channel's
+        # first answer in this process names no «new» fact whose «none left» phrase the row already carried before
+        # this process (a restart) -- judged per channel and fact, never by the whole sentence, which also names
+        # the other printers.
         self._stock_first_reason: dict[int, str | None] = {}
-        self._stock_known: set[int] = set()
+        self._stock_known: set[tuple[int, int]] = set()
         # The «To do» list's filament holds of waiting jobs (G02 N15): item id -> (the row's revision as the pass
         # judged it, the holds). The list takes them only while the row still has that revision.
         self._todo_holds: dict[int, tuple[tuple, tuple]] = {}
@@ -301,7 +306,7 @@ class AutoQueueScheduler:
             self._stock_first_reason = {
                 item.id: self._stock_first_reason.get(item.id, item.waiting_reason) for item in items
             }
-            self._stock_known &= set(fetched_reasons)
+            self._stock_known = {known for known in self._stock_known if known[0] in fetched_reasons}
             await db.commit()
             if not items:
                 self._todo_holds.clear()
@@ -600,15 +605,13 @@ class AutoQueueScheduler:
                         }
                         for found in out_of_stock:
                             current_stock.setdefault((item.id, *found.key), (item, found))
-                        if answered:
-                            stock_known.add(item.id)
-                            if item.id not in self._stock_known:
-                                first = self._stock_first_reason.get(item.id) or ""
-                                quiet_stock |= {
-                                    (item.id, *found.key)
-                                    for found in out_of_stock
-                                    if found.shown and found.shown in first
-                                }
+                        stock_known |= {(item.id, slot) for slot in answered}
+                        first = self._stock_first_reason.get(item.id)
+                        quiet_stock |= {
+                            (item.id, *found.key)
+                            for found in out_of_stock
+                            if (item.id, found.slot) not in self._stock_known and reason_shows(first, found.shown)
+                        }
                     notice = None
                     stock_notices = []
                     if current is not None:

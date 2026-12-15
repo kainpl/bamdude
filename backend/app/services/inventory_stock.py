@@ -263,6 +263,13 @@ class OutOfStock:
         return (self.slot, canonical_filament_type(self.type), self.color, self.tray_info_idx)
 
 
+def reason_shows(reason: str | None, phrase: str) -> bool:
+    """Whether a waiting reason carries ``phrase`` (an :class:`OutOfStock`'s ``shown``) as its own words. Every
+    sentence puts a space, or the reason's start, before a channel's phrase, so «PA-CF in Black – none left» is not
+    read inside «PPA-CF in Black – none left»."""
+    return bool(phrase) and f" {phrase}" in f" {reason or ''}"
+
+
 async def none_left_channel(
     db: AsyncSession, stock: StockLookup | None, slots: list[dict] | None, slot_id
 ) -> OutOfStock | None:

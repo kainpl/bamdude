@@ -61,7 +61,12 @@ from backend.app.services.filament_policy import queue_policy
 from backend.app.services.filament_preflight import preflight_item
 from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.filament_routing import RoutingDeferred, effective_slots
-from backend.app.services.inventory_stock import SETTING_KEY as INVENTORY_HINTS_KEY, StockLookup, none_left_channel
+from backend.app.services.inventory_stock import (
+    SETTING_KEY as INVENTORY_HINTS_KEY,
+    StockLookup,
+    none_left_channel,
+    reason_shows,
+)
 from backend.app.services.notification_service import notification_service
 from backend.app.services.offline_feed import OfflineFeedCache
 from backend.app.services.printer_manager import (
@@ -577,15 +582,16 @@ class PrintScheduler:
         self._spool_reads_tried: dict[int, set[tuple[int, int]]] = {}
         self._wake = asyncio.Event()
         # A filament wait's colour names and inventory hint (G02 N16), new each pass: the colour catalogue and the
-        # stock are read at most once a pass, the stock only with ``filament_override_inventory`` on. And the
-        # out-of-stock channels a «Filament Out of Stock» notice went out for, by job -- in memory, like the
-        # AutoQueue's waiting keys; a job that no longer waits on them is told again when it runs out again.
+        # stock are read at most once a pass, the stock only with ``filament_override_inventory`` on. And each
+        # job's last stock answer per channel -- the out-of-stock fact a «Filament Out of Stock» notice went out
+        # for, or ``None`` for «not out of stock» -- in memory, like the AutoQueue's waiting keys; a channel that no
+        # longer waits on its fact is told again when it runs out again.
         self._colour_names = ColourNames()
         self._stock: StockLookup | None = None
-        self._out_of_stock_noticed: dict[int, frozenset] = {}
-        # Restart safety of that notice: each pending job's waiting reason as this process first read it. A job's
-        # first answer sends nothing for a channel whose «none left» phrase that reason already carried (a restart)
-        # -- per fact, and never from a later pass's text, which may say «Printer offline» meanwhile.
+        self._out_of_stock_noticed: dict[int, dict[int, tuple | None]] = {}
+        # Restart safety of that notice: each pending job's waiting reason as this process first read it. A
+        # channel's first answer sends nothing for a fact whose «none left» phrase that reason already carried (a
+        # restart) -- per channel and fact, and never from a later pass's text, which may say «Printer offline».
         self._stock_first_reason: dict[int, str | None] = {}
         # The «To do» list's filament holds (upstream #3615, G02 N15): what a row waiting for filament waits
         # for, as structured facts beside the words the pass writes. A draft is made where the words are built
@@ -3386,15 +3392,16 @@ class PrintScheduler:
         raw_facts = facts
         facts = await self._colour_names.named(db, facts)
         answer = None
-        if self._stock is not None and facts.get("wanted"):
+        stock = self._stock  # one lookup for the whole answer: a pass may start a new one meanwhile
+        if stock is not None and facts.get("wanted"):
             from backend.app.services.filament_intake import read_item_requirements  # noqa: PLC0415
 
             try:
                 requirements = await read_item_requirements(db, item, requirements_cache)
                 slots = effective_slots(requirements, queue_policy(item)) if requirements.status == "ok" else None
-                found = await none_left_channel(db, self._stock, slots, facts.get("slot"))
+                found = await none_left_channel(db, stock, slots, facts.get("slot"))
                 # A failed read answers nothing: what was sent for the channel stays.
-                if slots and facts.get("slot") is not None and not self._stock.failed:
+                if slots and facts.get("slot") is not None and not stock.failed:
                     answer = StockAnswer(facts["slot"], found)
             except Exception as exc:  # noqa: BLE001 - a hint, never the wait's failure
                 logger.debug("Inventory hint for queue item %s failed: %s", item.id, exc)
@@ -3428,18 +3435,19 @@ class PrintScheduler:
 
         What was sent is kept per channel: an answer replaces only its own channel's, and a wait the inventory was
         not asked about (``answer`` None: a reconnect, a busy rack, a short spool, a failed read) changes nothing.
-        A job's first answer in this process sends nothing for a channel whose «none left» phrase the row carried
+        A channel's first answer in this process sends nothing for a fact whose «none left» phrase the row carried
         when this process first read it: that was announced before the restart.
         """
         if answer is None:
             return
-        seen = self._out_of_stock_noticed.get(item.id)
+        answers = self._out_of_stock_noticed.setdefault(item.id, {})
+        first_answer = answer.slot not in answers
+        previous = answers.get(answer.slot)
         found = answer.found
-        kept = frozenset(key for key in seen or () if key[0] != answer.slot)
-        self._out_of_stock_noticed[item.id] = (kept | {found.key}) if found is not None else kept
-        if found is None or found.key in (seen or ()):
+        answers[answer.slot] = found.key if found is not None else None
+        if found is None or found.key == previous:
             return
-        if seen is None and found.shown and found.shown in (self._stock_first_reason.get(item.id) or ""):
+        if first_answer and reason_shows(self._stock_first_reason.get(item.id), found.shown):
             return
         try:
             printer = await self._get_printer(db, printer_id)
