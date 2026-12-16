@@ -76,3 +76,53 @@ async def test_a_refused_claim_leaves_the_pending_auto_off(db_session, job, prin
 
     assert not ours.done()
     assert smart_plug_manager.has_pending_auto_off(job.printer_id)
+
+
+async def _bound_plug(db_session, printer_id: int):
+    from backend.app.models.smart_plug import SmartPlug
+
+    plug = SmartPlug(name="X2D-1 Printer", plug_type="tasmota", ip_address="192.168.1.50", printer_id=printer_id)
+    db_session.add(plug)
+    await db_session.commit()
+    return plug.id
+
+
+@pytest.fixture
+def off_effects(monkeypatch):
+    """What an off that gets to switch would do: the driver's turn_off, with everything around it quiet."""
+    service = AsyncMock()
+    service.turn_off = AsyncMock(return_value=True)
+    marks = AsyncMock()
+    monkeypatch.setattr(smart_plug_manager, "get_service_for_plug", AsyncMock(return_value=service))
+    monkeypatch.setattr(smart_plug_manager, "_wait_out_drying", AsyncMock())
+    monkeypatch.setattr(smart_plug_manager, "_mark_auto_off_pending", marks)
+    monkeypatch.setattr(smart_plug_manager, "_mark_auto_off_executed", AsyncMock())
+    monkeypatch.setattr("backend.app.services.smart_plug_manager.plug_switched", AsyncMock())
+    monkeypatch.setattr(
+        "backend.app.services.smart_plug_manager.printer_manager.is_print_active", lambda printer_id: False
+    )
+    return service, marks
+
+
+async def test_an_off_planned_after_the_claim_does_not_switch_under_the_job(db_session, job, off_effects):
+    """The completion plans its off in a background task after its queue row has closed, so the next job's claim
+    can come first and find nothing to cancel. The off asks again when it is due, and the claimed printer stays on."""
+    service, marks = off_effects
+    plug_id = await _bound_plug(db_session, job.printer_id)
+    assert await job.scheduler.check_queue() is True
+    await asyncio.sleep(0)
+
+    await smart_plug_manager._delayed_off(plug_id, "tasmota", job.printer_id, 0)
+
+    service.turn_off.assert_not_awaited()
+    assert marks.await_args.args == (plug_id, False)
+    await drain(job.spawned)
+
+
+async def test_with_no_claim_the_planned_off_still_switches(db_session, job, off_effects):
+    service, _marks = off_effects
+    plug_id = await _bound_plug(db_session, job.printer_id)
+
+    await smart_plug_manager._delayed_off(plug_id, "tasmota", job.printer_id, 0)
+
+    service.turn_off.assert_awaited_once()
