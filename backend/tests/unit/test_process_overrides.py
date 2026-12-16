@@ -12,9 +12,9 @@ from backend.app.services.process_overrides import (
 
 SLICER_DATA = Path(__file__).resolve().parents[3] / "frontend" / "src" / "data" / "slicer"
 # The keys whose value is a program or plugin to run: Bambu Studio's and
-# OrcaSlicer's post-processing scripts, and OrcaSlicer's plugins. Named here,
-# not read from the module, so emptying its list fails these tests.
-PROGRAM_KEYS = ("post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides")
+# OrcaSlicer's post-processing scripts, OrcaSlicer's plugins and their manifest.
+# Named here, not read from the module, so emptying its list fails these tests.
+PROGRAM_KEYS = ("post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides", "plugins")
 
 
 def _process(**values: str) -> str:

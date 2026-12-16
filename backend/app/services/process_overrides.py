@@ -35,9 +35,12 @@ _KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # Keys that name a program or a plugin to run, never a setting of the print. The
 # slicer CLIs do not run them, but the sliced 3MF carries its process settings,
 # and a desktop slicer that opens it and exports runs its post-processing
-# scripts: a slice request is no way to put a command into a file. A person sets
-# these in their own slicer; the Slice dialog does not offer them.
-REFUSED_KEYS = frozenset({"post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides"})
+# scripts: a slice request is no way to put a command into a file. OrcaSlicer's
+# `plugins` is the manifest of the plugins its plugin options name (name, uuid,
+# capability); nothing runs it alone, but it is a reference to a plugin all the
+# same. A person sets these in their own slicer; the Slice dialog does not offer
+# them.
+REFUSED_KEYS = frozenset({"post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides", "plugins"})
 
 # A process JSON is a flat string map; nesting a structure inside it produces a
 # file the CLI rejects outright.
@@ -72,7 +75,7 @@ def normalise_process_overrides(overrides: dict[str, object]) -> dict[str, str |
             logger.warning("Ignoring process override with unusable key: %r", key)
             continue
         if key in REFUSED_KEYS:
-            logger.warning("Ignoring process override %s: it names a program to run, not a setting", key)
+            logger.warning("Ignoring process override %s: it names a program or plugin to run, not a setting", key)
             continue
 
         if isinstance(value, list):
