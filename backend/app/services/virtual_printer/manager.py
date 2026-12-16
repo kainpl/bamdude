@@ -507,7 +507,9 @@ class VirtualPrinterInstance:
         self.missing_options = 0
         self.camera_leases_released = 0
         self.proxy_cuts = {}
-        self._pending_files: dict[str, Path] = {}
+        # The uploads being handled, by their path (each upload's own, ``ftp_server.INCOMING_DIR``)
+        # to their name: two uploads of one name are two entries.
+        self._pending_files: dict[Path, str] = {}
 
         # Slicer-side print options captured from the MQTT ``project_file``
         # command, keyed by filename. Used by ``_add_to_print_queue`` so the
@@ -735,7 +737,7 @@ class VirtualPrinterInstance:
                 "[VP %s] Received file: %s from %s (user %s)", self.name, file_path.name, source_ip, sender.user_id
             )
 
-        self._pending_files[file_path.name] = file_path
+        self._pending_files[file_path] = file_path.name
 
         # Four supported modes (m002 already migrated legacy ``immediate``
         # / ``review`` rows to ``file_manager``, and ``queue`` to
@@ -766,7 +768,7 @@ class VirtualPrinterInstance:
             # pops inside the handlers missed the exception paths, leaking Path
             # refs into ``_pending_files`` (inflating the status counter) until a
             # later successful upload of the same name (upstream v0.2.4.5).
-            self._pending_files.pop(file_path.name, None)
+            self._pending_files.pop(file_path, None)
             options_key = _options_key(file_path.name, sender)
             if (
                 self.activities.closing
@@ -905,7 +907,7 @@ class VirtualPrinterInstance:
             stale_key = next(iter(self._slicer_print_options))
             self._slicer_print_options.pop(stale_key, None)
             self._slicer_print_options_events.pop(stale_key, None)
-            if stale_key.rpartition("/")[2] not in self._pending_files:
+            if stale_key.rpartition("/")[2] not in self._pending_files.values():
                 self._options_seen.discard(stale_key)
         self._options_seen.add(stash_key)
         self._slicer_print_options[stash_key] = dict(data)
@@ -1479,7 +1481,7 @@ class VirtualPrinterInstance:
 
         if file_path.suffix.lower() != ".3mf":
             logger.debug("Skipping non-3MF file: %s", file_path.name)
-            self._pending_files.pop(file_path.name, None)
+            self._pending_files.pop(file_path, None)
             try:
                 file_path.unlink()
             except OSError:
@@ -1583,7 +1585,7 @@ class VirtualPrinterInstance:
                         file_path.unlink()
                     except OSError:
                         pass
-                    self._pending_files.pop(file_path.name, None)
+                    self._pending_files.pop(file_path, None)
 
                 # A personal code's upload: the sender once more, first on this session (the
                 # account guard is its first lock), before anything is written.
@@ -1648,7 +1650,7 @@ class VirtualPrinterInstance:
                     file_path.unlink()
                 except OSError:
                     pass
-                self._pending_files.pop(file_path.name, None)
+                self._pending_files.pop(file_path, None)
                 return library_file
         except Exception as e:
             logger.error("Error saving to library: %s", e)
@@ -1732,7 +1734,7 @@ class VirtualPrinterInstance:
             return
 
         if file_path.suffix.lower() != ".3mf":
-            self._pending_files.pop(file_path.name, None)
+            self._pending_files.pop(file_path, None)
             try:
                 file_path.unlink()
             except OSError:
@@ -2209,7 +2211,7 @@ class VirtualPrinterInstance:
             return
 
         if file_path.suffix.lower() != ".3mf":
-            self._pending_files.pop(file_path.name, None)
+            self._pending_files.pop(file_path, None)
             try:
                 file_path.unlink()
             except OSError:
