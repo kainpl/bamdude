@@ -100,6 +100,7 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
     results: list[dict] = []
     # A cloud copy an update renumbered: (old id, new id, name), followed after the commit (upstream #3930).
     moved: list[tuple[str, str, str | None]] = []
+    moved_results: list[dict] = []  # the results of the rows whose copy was renumbered
     with db.no_autoflush:
         try:
             for row in rows:
@@ -110,6 +111,7 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
                 except ValueError:
                     content = {}
                 content["filament_id"] = filament_id  # the payload always carries the family
+                old_id: str | None = None  # the copy this row's update replaces
                 try:
                     if (
                         row.bambu_pushed_owner_identity == captured.account_identity
@@ -148,13 +150,19 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
                 except Exception as e:  # noqa: BLE001 — best-effort per preset (spec §5)
                     logger.info("push of %s failed: %s", name, e)
                     results.append({"name": name, "status": "error", "setting_id": None, "detail": str(e)})
+                finally:
+                    if old_id is not None and moved and moved[-1][0] == old_id:
+                        moved_results.append(results[-1])
         finally:
             await cloud.close()
         await guard_snapshot(db, captured)
     await db.commit()
+    followed = await cloud_preset_refs.follow_many(db, moved)
     cloud_preset_refs.listings_changed()
-    for old_id, new_id, new_name in moved:
-        await cloud_preset_refs.follow(db, old_id, new_id, new_name)
+    if followed.left_behind:
+        # What still names a renumbered copy's old id: the person is told (en/uk in the page).
+        for result in moved_results:
+            result["references_left_behind"] = followed.left_behind
     return results
 
 

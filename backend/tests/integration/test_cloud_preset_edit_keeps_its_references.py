@@ -1,11 +1,14 @@
 """An edited Bambu Cloud preset keeps what refers to it (upstream #3930).
 
-Bambu Cloud has no update call: an edit deletes the preset and saves a copy
-under a new id. What BamDude stored under the old id (a slicing pipeline's
-Bambu Cloud refs, a spool's slicer preset, the cloud copy a local preset was
-pushed to) moves to the new id; a copy Bambu refuses brings the old preset back,
-under yet another id, which the references then follow; the Slice dialog's
-cached cloud list is dropped on every create, edit and delete.
+BamDude saves an edit by deleting the preset and posting a copy, which gets a
+new id. What BamDude stored under the old id (a slicing pipeline's Bambu Cloud
+refs, a spool's slicer preset, the cloud copy a local preset was pushed to, an
+open Flow Rate calibration's presets) moves to the new id; a copy Bambu refuses
+brings the old preset back, under yet another id, which the references then
+follow; a copy whose answer was lost is looked for in the list before anything
+is posted again; the Slice dialog's cached cloud list is dropped on every
+create, edit and delete, after the references moved; what could not be moved is
+named in the answer.
 
 Bambu Cloud is replaced below the HTTP client (``httpx.MockTransport``); the
 route, the service and the follow-up run as shipped.
@@ -13,6 +16,7 @@ route, the service and the follow-up run as shipped.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -21,17 +25,19 @@ import pytest
 from sqlalchemy import select
 
 from backend.app.api.routes import slicer_presets
+from backend.app.models.calibration_session import CalibrationSession
 from backend.app.models.local_preset import LocalPreset
 from backend.app.models.slicer_pipeline import SlicerPipeline
 from backend.app.models.spool import Spool
 from backend.app.models.user import User
 from backend.app.models.user_filament import UserFilamentPreset
-from backend.app.services import bambu_cloud, cloud_credentials, cloud_preset_refs
-from backend.app.services.filament_push import push_family
+from backend.app.services import bambu_cloud, cloud_credentials, cloud_preset_refs, filament_preset_sync
+from backend.app.services.filament_push import push_blobs, push_family
 
 pytestmark = pytest.mark.asyncio
 
 SETTINGS = "/v1/iot-service/api/slicer/setting"
+LISTING = ("GET", SETTINGS)
 OLD, NEW, BACK = "PFUS0ld0001", "PFUSnew0002", "PFUSbak0003"
 ORIGINAL = {"filament_settings_id": '"Mine"', "nozzle_temperature": ["220"]}
 DETAIL = {
@@ -60,6 +66,8 @@ class FakeBambu:
         answer = self.answers[key]
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        if isinstance(answer, Exception):
+            raise answer
         return httpx.Response(answer[0], json=answer[1])
 
 
@@ -73,6 +81,12 @@ def bambu(monkeypatch):
 
     yield install
     bambu_cloud.invalidate_validation_cache()
+
+
+def _listing(*presets: tuple[str, str]) -> tuple[int, dict]:
+    """Bambu's list of this account's own filament presets, ``(setting_id, name)`` each."""
+    private = [{"setting_id": setting_id, "name": name} for setting_id, name in presets]
+    return 200, {"filament": {"private": private, "public": []}, "printer": None, "print": None}
 
 
 def _edit(post) -> dict:
@@ -128,6 +142,7 @@ async def test_an_edit_moves_what_named_the_old_id(async_client, db_session, bam
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["setting_id"] == NEW
+    assert resp.json()["references_left_behind"] == []
     pipeline, spool, pushed = await _read(db_session, ids)
     assert pipeline.printer_preset_id == NEW
     assert pipeline.process_preset_id == OLD  # the local one stays
@@ -137,6 +152,19 @@ async def test_an_edit_moves_what_named_the_old_id(async_client, db_session, bam
     ]
     assert (spool.slicer_filament, spool.slicer_filament_name) == (NEW, "Mine 2")
     assert pushed.pushed_cloud_id == NEW
+
+
+async def test_a_copy_answered_201_is_saved(async_client, db_session, bambu):
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu(_edit((201, {"setting_id": NEW})))
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.status_code == 200, resp.text
+    assert len(fake.posted) == 1  # nothing restored
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == NEW
 
 
 async def test_a_refused_copy_restores_the_old_preset_and_the_references_follow_it(async_client, db_session, bambu):
@@ -149,7 +177,12 @@ async def test_a_refused_copy_restores_the_old_preset_and_the_references_follow_
     )
 
     assert resp.status_code == 502, resp.text
-    assert resp.json()["detail"] == "Failed to update setting: The name is taken. The previous version was restored."
+    assert resp.json()["detail"] == {
+        "error": "cloud_edit_refused",
+        "message": "Failed to update setting: The name is taken. The previous version was restored.",
+        "restored_setting_id": BACK,
+        "references_left_behind": [],
+    }
     # The second POST is the old preset as it was read before the delete.
     restored = fake.posted[1]
     assert (restored["name"], restored["base_id"], restored["version"]) == ("Mine", "GFSA00", "2.0.0.1")
@@ -161,6 +194,24 @@ async def test_a_refused_copy_restores_the_old_preset_and_the_references_follow_
     assert pushed.pushed_cloud_id == BACK
 
 
+async def test_a_restore_whose_answer_was_lost_is_found_in_the_list(async_client, db_session, bambu):
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    bambu(
+        {
+            **_edit([(400, {"message": "The name is taken"}), httpx.ReadTimeout("slow")]),
+            LISTING: _listing((BACK, "Mine")),
+        }
+    )
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["detail"]["restored_setting_id"] == BACK
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == BACK
+
+
 async def test_when_the_restore_is_refused_too_nothing_moves(async_client, db_session, bambu):
     await _sign_in(db_session)
     ids = await _references(db_session)
@@ -169,7 +220,9 @@ async def test_when_the_restore_is_refused_too_nothing_moves(async_client, db_se
     resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
 
     assert resp.status_code == 502, resp.text
-    assert resp.json()["detail"].endswith("The previous version could not be restored.")
+    detail = resp.json()["detail"]
+    assert detail["message"].endswith("The previous version could not be restored.")
+    assert (detail["error"], detail["restored_setting_id"]) == ("cloud_edit_refused", None)
     pipeline, spool, pushed = await _read(db_session, ids)
     assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (OLD, OLD, OLD)
 
@@ -193,10 +246,136 @@ async def test_the_cached_cloud_list_is_dropped(async_client, db_session, bambu,
     await _sign_in(db_session)
     bambu(answers)
     slicer_presets._cloud_cache[(0, "stale")] = (0.0, None)  # type: ignore[assignment]
+    filament_preset_sync._sync_wakeup.clear()
 
     await async_client.request(method, path, json=body)
 
     assert slicer_presets._cloud_cache == {}
+    assert filament_preset_sync._sync_wakeup.is_set()  # the mirrors are read again
+
+
+async def test_a_copy_whose_answer_was_lost_is_found_in_the_list(async_client, db_session, bambu):
+    """No verdict from Bambu: the copy may be stored. The list says it is, and nothing is posted again."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu({**_edit(httpx.ReadTimeout("slow")), LISTING: _listing(("GFL99", "Other"), (NEW, "Mine 2"))})
+
+    resp = await async_client.put(
+        f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {"filament_settings_id": '"Mine 2"'}}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["setting_id"] == NEW
+    assert len(fake.posted) == 1
+    pipeline, spool, pushed = await _read(db_session, ids)
+    assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (NEW, NEW, NEW)
+
+
+async def test_a_lost_answer_whose_copy_is_not_listed_restores_the_old_preset(async_client, db_session, bambu):
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu({**_edit([httpx.ReadTimeout("slow"), (200, {"setting_id": BACK})]), LISTING: _listing()})
+
+    resp = await async_client.put(
+        f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {"filament_settings_id": '"Mine 2"'}}
+    )
+
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["detail"]["restored_setting_id"] == BACK
+    assert fake.posted[1]["name"] == "Mine"
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == BACK
+
+
+@pytest.mark.parametrize(
+    ("post", "listing", "ending"),
+    [
+        (httpx.ReadTimeout("slow"), (500, {}), "could not be confirmed – check the preset list."),
+        ((200, {}), (500, {}), "Bambu Cloud did not say under which id it saved the edit – check the preset list."),
+        # Two own presets under the edited name: neither is known to be this copy.
+        (
+            httpx.ReadTimeout("slow"),
+            _listing((NEW, "Mine 2"), ("PFUSz", "Mine 2")),
+            "could not be confirmed – check the preset list.",
+        ),
+    ],
+    ids=["lost-answer", "no-id", "two-listed"],
+)
+async def test_an_edit_that_cannot_be_confirmed_posts_nothing_again(
+    async_client, db_session, bambu, post, listing, ending
+):
+    """The list cannot say either: a second post could make a second preset, so none is made."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu({**_edit(post), LISTING: listing})
+
+    resp = await async_client.put(
+        f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {"filament_settings_id": '"Mine 2"'}}
+    )
+
+    assert resp.status_code == 502, resp.text
+    detail = resp.json()["detail"]
+    assert detail["message"].endswith(ending)
+    assert (detail["error"], detail["restored_setting_id"]) == ("cloud_edit_refused", None)
+    assert len(fake.posted) == 1
+    pipeline, spool, pushed = await _read(db_session, ids)
+    assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (OLD, OLD, OLD)
+
+
+async def test_an_answer_that_names_no_id_is_read_from_the_list(async_client, db_session, bambu):
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    bambu({**_edit((200, {})), LISTING: _listing((NEW, "Mine 2"))})
+
+    resp = await async_client.put(
+        f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {"filament_settings_id": '"Mine 2"'}}
+    )
+
+    assert resp.status_code == 200, resp.text
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == NEW
+
+
+@pytest.mark.parametrize("post", [(200, {"setting_id": NEW}), (400, {"message": "no"})], ids=["saved", "refused"])
+async def test_the_mirrors_are_asked_after_the_references_moved(async_client, db_session, bambu, monkeypatch, post):
+    """The mirror sync reads a pushed copy's row: it must find it on the new id already."""
+    await _sign_in(db_session)
+    bambu(_edit([post, (200, {"setting_id": BACK})]))
+    calls: list[str] = []
+    real_follow, real_changed = cloud_preset_refs.follow, cloud_preset_refs.listings_changed
+
+    async def follow(*args, **kwargs):
+        calls.append("follow")
+        return await real_follow(*args, **kwargs)
+
+    def changed():
+        calls.append("listings_changed")
+        real_changed()
+
+    monkeypatch.setattr(cloud_preset_refs, "follow", follow)
+    monkeypatch.setattr(cloud_preset_refs, "listings_changed", changed)
+
+    await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert calls == ["follow", "listings_changed"]
+
+
+@pytest.mark.parametrize("place", ["database", "spoolman"])
+async def test_what_could_not_be_moved_is_named_in_the_answer(async_client, db_session, bambu, monkeypatch, place):
+    await _sign_in(db_session)
+    await _references(db_session)
+    bambu(_edit((200, {"setting_id": NEW})))
+    if place == "database":
+        monkeypatch.setattr(cloud_preset_refs, "_retarget_rows", AsyncMock(side_effect=RuntimeError("locked")))
+        _spoolman(monkeypatch, enabled=False)
+    else:
+        client = _spoolman(monkeypatch)
+        client.get_all_spools.side_effect = ConnectionError("Spoolman is down")
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.status_code == 200, resp.text  # the cloud edit stands
+    assert resp.json()["references_left_behind"] == [place]
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +456,98 @@ async def test_a_refused_push_keeps_the_copy_it_has(db_session, restored):
     assert json.loads(pipeline.filament_presets_json) == [{"source": "cloud", "id": restored or OLD}]
 
 
+async def test_a_push_names_what_it_could_not_move(db_session, monkeypatch):
+    cloud, _row_id, _pipeline_id = await _pushed_family(db_session)
+    cloud.update_setting.return_value = {"setting_id": NEW, "name": "Mine"}
+    client = _spoolman(monkeypatch)
+    client.get_all_spools.side_effect = ConnectionError("Spoolman is down")
+
+    with patch("backend.app.services.filament_push._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
+        results = await push_family(db_session, filament_id="Pabc1234")
+
+    assert results[0]["references_left_behind"] == ["spoolman"]
+
+
+async def test_a_push_of_new_presets_drops_the_cached_list(db_session):
+    cloud = AsyncMock()
+    cloud.is_authenticated = True
+    cloud.create_setting.return_value = {"setting_id": NEW}
+    slicer_presets._cloud_cache[(0, "stale")] = (0.0, None)  # type: ignore[assignment]
+
+    with patch("backend.app.services.filament_push._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
+        await push_blobs(db_session, blobs=[{"name": "Mine"}])
+
+    assert slicer_presets._cloud_cache == {}
+
+
+async def test_deleting_pushed_copies_drops_the_cached_list(db_session):
+    from backend.app.services.filament_authoring import _delete_pushed_copies
+
+    cloud = AsyncMock()
+    cloud.is_authenticated = True
+    slicer_presets._cloud_cache[(0, "stale")] = (0.0, None)  # type: ignore[assignment]
+    mirror = UserFilamentPreset(ecosystem="bambu", source="local", name="Mine", pushed_cloud_id=OLD)
+
+    with patch("backend.app.services.filament_preset_sync._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
+        assert await _delete_pushed_copies(db_session, [mirror], None) == 1
+
+    cloud.delete_setting.assert_awaited_once_with(OLD)
+    assert slicer_presets._cloud_cache == {}
+
+
+# ---------------------------------------------------------------------------
+# A Flow Rate calibration slices its second pass with its first pass's presets.
+# ---------------------------------------------------------------------------
+
+
+async def test_an_open_calibration_slices_its_second_pass_with_the_new_id(db_session, printer_factory):
+    printer = await printer_factory()
+    args = {
+        "printer_preset": {"source": "cloud", "id": "PFUSprinter"},
+        "process_preset": {"source": "local", "id": OLD},  # another preset with the same id string
+        "filament_presets": [{"source": "cloud", "id": OLD}],
+    }
+
+    def session(status: str) -> CalibrationSession:
+        return CalibrationSession(
+            printer_id=printer.id,
+            cali_mode="flow_rate",
+            method="manual",
+            nozzle_diameter=0.4,
+            nozzle_volume_type="standard",
+            filaments_json="[]",
+            status=status,
+            dispatch_args_json=json.dumps(args),
+        )
+
+    waiting, saved = session("awaiting_user_input"), session("saved")
+    db_session.add_all([waiting, saved])
+    await db_session.commit()
+    waiting_id, saved_id = waiting.id, saved.id
+
+    await cloud_preset_refs.follow(db_session, OLD, NEW)
+
+    db_session.expire_all()
+    moved = json.loads((await db_session.get(CalibrationSession, waiting_id)).dispatch_args_json)
+    assert moved["filament_presets"] == [{"source": "cloud", "id": NEW}]
+    assert moved["process_preset"] == {"source": "local", "id": OLD}
+    assert moved["printer_preset"] == {"source": "cloud", "id": "PFUSprinter"}
+    # A finished calibration is history: it slices nothing again.
+    assert json.loads((await db_session.get(CalibrationSession, saved_id)).dispatch_args_json) == args
+
+
+async def test_a_spool_name_is_cut_to_its_column(db_session):
+    spool = Spool(material="PETG", slicer_filament=OLD, slicer_filament_name="Mine")
+    db_session.add(spool)
+    await db_session.commit()
+    spool_id = spool.id
+
+    await cloud_preset_refs.follow(db_session, OLD, NEW, "M" * 150)
+
+    db_session.expire_all()
+    assert (await db_session.get(Spool, spool_id)).slicer_filament_name == "M" * 100
+
+
 # ---------------------------------------------------------------------------
 # Spoolman keeps a spool's preset in its extra fields.
 # ---------------------------------------------------------------------------
@@ -286,38 +557,96 @@ class _Source:
     enabled, url, generation = True, "http://spoolman.lan:7912", 7
 
 
-async def test_spoolman_spools_of_the_old_id_move(db_session, monkeypatch):
+def _spoolman(monkeypatch, *, enabled: bool = True, generations=None) -> AsyncMock:
+    """Spoolman behind one settled source snapshot (generation 7); the client the sweep is given."""
     from backend.app.api.routes import spoolman_inventory
     from backend.app.services import spoolman_source, spoolman_source_changes
 
+    source = _Source()
+    source.enabled = enabled
     client = AsyncMock()
-    client.get_all_spools.return_value = [
-        {"id": 1, "extra": {"bambu_slicer_filament": json.dumps(OLD)}},
-        {"id": 2, "extra": {"bambu_slicer_filament": json.dumps("GFL99")}},
-        {"id": 3, "extra": {}},
-    ]
-    monkeypatch.setattr(spoolman_source_changes, "settled_snapshot", AsyncMock(return_value=_Source()))
-    monkeypatch.setattr(spoolman_source, "generation", lambda: 7)
+    monkeypatch.setattr(spoolman_source_changes, "settled_snapshot", AsyncMock(return_value=source))
+    seen = iter(generations or [])
+    monkeypatch.setattr(spoolman_source, "generation", lambda: next(seen, 7))
     monkeypatch.setattr(spoolman_inventory, "_client_for", AsyncMock(return_value=client))
+    return client
 
-    await cloud_preset_refs.follow(db_session, OLD, NEW, "Mine 2")
 
+def _on(*presets: str) -> list[dict]:
+    return [{"id": n, "extra": {"bambu_slicer_filament": json.dumps(p)}} for n, p in enumerate(presets, start=1)]
+
+
+async def test_spoolman_spools_of_the_old_id_move(db_session, monkeypatch):
+    client = _spoolman(monkeypatch)
+    client.get_all_spools.return_value = [*_on(OLD, "GFL99"), {"id": 3, "extra": {}}]
+
+    followed = await cloud_preset_refs.follow(db_session, OLD, NEW, "Mine 2")
+
+    assert followed.left_behind == []
     client.get_all_spools.assert_awaited_once_with(allow_archived=True)
+    client.ensure_extra_field.assert_awaited_once_with("bambu_slicer_filament_name")
     client.merge_spool_extra.assert_awaited_once_with(
         1, {"bambu_slicer_filament": json.dumps(NEW), "bambu_slicer_filament_name": json.dumps("Mine 2")}
     )
 
 
+async def test_one_sweep_moves_every_renumbered_preset(db_session, monkeypatch):
+    client = _spoolman(monkeypatch)
+    client.get_all_spools.return_value = _on(OLD, "PFUSx", "GFL99")
+
+    followed = await cloud_preset_refs.follow_many(db_session, [(OLD, NEW, None), ("PFUSx", "PFUSy", None)])
+
+    assert followed.left_behind == []
+    client.get_all_spools.assert_awaited_once()
+    assert [c.args for c in client.merge_spool_extra.await_args_list] == [
+        (1, {"bambu_slicer_filament": json.dumps(NEW)}),
+        (2, {"bambu_slicer_filament": json.dumps("PFUSy")}),
+    ]
+
+
+async def test_a_spoolman_source_change_stops_the_sweep(db_session, monkeypatch):
+    client = _spoolman(monkeypatch, generations=[7, 8])
+    client.get_all_spools.return_value = _on(OLD, OLD)
+
+    followed = await cloud_preset_refs.follow(db_session, OLD, NEW)
+
+    client.merge_spool_extra.assert_awaited_once()
+    assert followed.left_behind == ["spoolman"]
+
+
+async def test_a_spool_spoolman_refuses_does_not_stop_the_others(db_session, monkeypatch):
+    client = _spoolman(monkeypatch)
+    client.get_all_spools.return_value = _on(OLD, OLD)
+    client.merge_spool_extra.side_effect = [RuntimeError("refused"), None]
+
+    followed = await cloud_preset_refs.follow(db_session, OLD, NEW)
+
+    assert client.merge_spool_extra.await_count == 2
+    assert followed.left_behind == ["spoolman"]
+
+
+async def test_a_spoolman_that_stops_answering_holds_the_answer_no_longer_than_its_bound(db_session, monkeypatch):
+    client = _spoolman(monkeypatch)
+
+    async def hangs(**_):
+        await asyncio.sleep(30)
+
+    client.get_all_spools.side_effect = hangs
+    monkeypatch.setattr(cloud_preset_refs, "SPOOLMAN_SECONDS", 0.05)
+
+    followed = await asyncio.wait_for(cloud_preset_refs.follow(db_session, OLD, NEW), timeout=5)
+
+    assert followed.left_behind == ["spoolman"]
+
+
 async def test_spoolman_off_is_not_asked(db_session, monkeypatch):
     from backend.app.api.routes import spoolman_inventory
-    from backend.app.services import spoolman_source_changes
 
-    off = _Source()
-    off.enabled = False
+    _spoolman(monkeypatch, enabled=False)
     client_for = AsyncMock()
-    monkeypatch.setattr(spoolman_source_changes, "settled_snapshot", AsyncMock(return_value=off))
     monkeypatch.setattr(spoolman_inventory, "_client_for", client_for)
 
-    await cloud_preset_refs.follow(db_session, OLD, NEW, None)
+    followed = await cloud_preset_refs.follow(db_session, OLD, NEW, None)
 
     client_for.assert_not_awaited()
+    assert followed.left_behind == []

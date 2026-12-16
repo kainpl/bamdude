@@ -230,6 +230,11 @@ export class ApiError extends Error {
   skuWith?: { id: number; sku: string };
   /** `sku_set_taken`: the SKU that already holds this set of options. */
   skuHolder?: string;
+  /** `cloud_edit_refused`: the id the deleted Bambu Cloud preset was posted again under, or null
+   *  when it was not (or whether the edit was saved could not be found out). */
+  restoredSettingId?: string | null;
+  /** `cloud_edit_refused`: what still names the preset's old id (`database`, `spoolman`). */
+  referencesLeftBehind?: string[];
   constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
     super(message);
     this.name = 'ApiError';
@@ -867,6 +872,15 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (detail && typeof detail.reason === 'string') refusal.reason = detail.reason;
   if ((code === 'spool_created_not_bound' || code === 'tag_already_linked') && Number.isSafeInteger(detail?.spool_id) && detail.spool_id > 0) {
     refusal.spoolId = detail.spool_id;
+  }
+  if (code === 'cloud_edit_refused') {
+    refusal.restoredSettingId =
+      typeof detail?.restored_setting_id === 'string' && detail.restored_setting_id ? detail.restored_setting_id : null;
+    if (Array.isArray(detail?.references_left_behind)) {
+      refusal.referencesLeftBehind = (detail.references_left_behind as unknown[]).filter(
+        (place): place is string => typeof place === 'string',
+      );
+    }
   }
   if (code === 'stock_changed' && Array.isArray(detail?.rows)) {
     refusal.stockRows = (detail.rows as unknown[]).flatMap((entry): StockChangedRow[] => {
@@ -6803,6 +6817,8 @@ export interface FamilyPushResult {
   row_id?: number; // set on status=conflict — feeds push-resolve
   server_updated_time?: number | null;
   detail?: string | null;
+  /** A renumbered copy: what still names its old id (`database`, `spoolman`). */
+  references_left_behind?: string[];
 }
 
 export interface AuthoredFamilyPreset {
@@ -14747,7 +14763,8 @@ export const api = {
       body: JSON.stringify(data),
     }),
   updateCloudSetting: (settingId: string, data: SlicerSettingUpdate) =>
-    request<SlicerSettingDetail>(`/cloud/settings/${settingId}`, {
+    // An edit is a new copy under a new id; `references_left_behind` names what still names the old one.
+    request<SlicerSettingDetail & { references_left_behind?: string[] }>(`/cloud/settings/${settingId}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     }),

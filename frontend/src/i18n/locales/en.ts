@@ -7361,6 +7361,8 @@ export default {
         deleted: 'Preset deleted',
         created: 'Preset created',
         updated: 'Preset updated',
+        leftInDatabase: 'Some saved slice settings, spools or pushed presets still name this preset\'s previous version – choose it there again.',
+        leftInSpoolman: 'Spoolman could not be updated: its spools still name this preset\'s previous version – choose it on them again.',
         fieldAdded: 'Field "{{key}}" added',
         exported: 'Preset exported'
       },

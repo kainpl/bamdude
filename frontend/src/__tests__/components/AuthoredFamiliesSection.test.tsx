@@ -3,7 +3,9 @@
  * conflict dialog with the two explicit answers (overwrite cloud / adopt).
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { useEffect } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import { render } from '../utils';
 import { AuthoredFamiliesSection } from '../../components/AuthoredFamiliesSection';
@@ -61,6 +63,14 @@ beforeEach(() => {
   );
 });
 
+let queryClient: QueryClient;
+
+function CaptureQueryClient() {
+  const client = useQueryClient();
+  useEffect(() => { queryClient = client; }, [client]);
+  return null;
+}
+
 describe('AuthoredFamiliesSection', () => {
   it('a conflicted push opens the dialog and force resolves it', async () => {
     render(<AuthoredFamiliesSection />);
@@ -79,5 +89,37 @@ describe('AuthoredFamiliesSection', () => {
     await waitFor(() => expect(screen.getByText('Poly PETG B')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /Bambu/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Orca/ })).toBeEnabled();
+  });
+
+  it('a Bambu push that renumbers a copy reads the cloud lists again and says what stayed behind', async () => {
+    // BamDude saves a pushed copy's update as a new copy under a new id (upstream #3930).
+    server.use(
+      http.get('/api/v1/cloud/status', () => HttpResponse.json({ is_authenticated: true })),
+      http.post('/api/v1/filament-families/:id/push', () =>
+        HttpResponse.json({
+          results: [
+            {
+              name: 'Poly PETG B @P1S',
+              status: 'updated',
+              setting_id: 'PFUSnew',
+              detail: null,
+              references_left_behind: ['spoolman'],
+            },
+          ],
+        }),
+      ),
+    );
+    render(<><AuthoredFamiliesSection /><CaptureQueryClient /></>);
+    const bambu = await screen.findByRole('button', { name: /Bambu/ });
+    await waitFor(() => expect(bambu).toBeEnabled());
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(bambu);
+
+    expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+    const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey?: unknown[] }).queryKey?.[0]);
+    expect(keys).toEqual(
+      expect.arrayContaining(['cloudSettings', 'slicerPresets', 'slicer-pipelines', 'filamentPresets', 'slicerLoadedFilaments']),
+    );
   });
 });

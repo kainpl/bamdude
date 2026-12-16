@@ -1115,21 +1115,30 @@ async def update_setting(
             setting=request.setting,
         )
     except BambuCloudUpdateFailed as e:
-        # The old preset was deleted and its copy refused; it was created again
+        # The old preset was deleted and its copy not saved; it was created again
         # from what was read before, under yet another id, which the references
-        # then follow (upstream #3930).
+        # then follow (upstream #3930). The editor is told that id, or that there
+        # is none, so its next Save does not name the deleted one.
+        followed = await cloud_preset_refs.follow(db, setting_id, e.restored_setting_id)
         cloud_preset_refs.listings_changed()
-        await cloud_preset_refs.follow(db, setting_id, e.restored_setting_id)
-        raise _cloud_failure(e)
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error": "cloud_edit_refused",
+                "message": str(e),
+                "restored_setting_id": e.restored_setting_id,
+                "references_left_behind": followed.left_behind,
+            },
+        ) from e
     except BambuCloudError as e:
         raise _cloud_failure(e)
     finally:
         await cloud.close()
-    # The edit is a new copy under a new id: the cached lists and what BamDude
-    # stored under the old id follow it (upstream #3930).
+    # The edit is a new copy under a new id: what BamDude stored under the old id
+    # follows it, then the cached lists are dropped (upstream #3930).
+    followed = await cloud_preset_refs.follow(db, setting_id, cloud_setting_id(data), data.get("name"))
     cloud_preset_refs.listings_changed()
-    await cloud_preset_refs.follow(db, setting_id, cloud_setting_id(data), data.get("name"))
-    return data
+    return {**data, "references_left_behind": followed.left_behind}
 
 
 @router.delete("/settings/{setting_id}", response_model=SlicerSettingDeleteResponse)

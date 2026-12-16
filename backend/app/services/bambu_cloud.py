@@ -263,16 +263,28 @@ class BambuCloudAuthError(BambuCloudError):
 
 
 class BambuCloudUpdateFailed(BambuCloudError):
-    """An edit whose new copy Bambu Cloud refused after the old preset was deleted (upstream #3930).
+    """An edit whose new copy was not saved, or not confirmed, after the old preset was deleted (upstream #3930).
 
     ``restored_setting_id`` is the id under which the old preset was created
-    again from what was read before the delete, None when that failed too.
-    Either way the old id is gone.
+    again from what was read before the delete; None when that failed too, or
+    when whether the copy was saved could not be found out (nothing is posted
+    again then: it could make a second preset). Either way the old id is gone.
     """
 
     def __init__(self, message: str, *, restored_setting_id: str | None, status_code: int | None = None):
         super().__init__(message, status_code=status_code)
         self.restored_setting_id = restored_setting_id
+
+
+def _is_refusal(exc: BambuCloudError) -> bool:
+    """Bambu answered and said no (a 4xx in its words, or the sign-in): the request changed nothing.
+
+    An error with no status is no verdict: Bambu could not be reached, answered
+    5xx or sent no JSON, and the request may have been carried out all the same.
+    """
+    if isinstance(exc, BambuCloudAuthError):
+        return True
+    return exc.status_code is not None and 400 <= exc.status_code < 500
 
 
 def cloud_setting_id(data) -> str | None:
@@ -281,6 +293,9 @@ def cloud_setting_id(data) -> str | None:
         return None
     return data.get("setting_id") or (data.get("data") or {}).get("setting_id") or None
 
+
+# An edit's copy Bambu answered without naming it, and the list could not name it either.
+_NO_ID_UNCONFIRMED = "Bambu Cloud did not say under which id it saved the edit – check the preset list."
 
 # What an ``on_auth_failure`` handler may answer after Bambu's expiry 401.
 # ``RENEWED``: the refresh token bought a new access token, now loaded in this
@@ -1115,11 +1130,11 @@ class BambuCloudService:
         """
         Update an existing slicer preset/setting.
 
-        Note: Bambu Cloud API doesn't support true updates. Instead, we:
+        Note: like upstream, BamDude does not update a preset in place. Instead, we:
         1. Fetch the current setting metadata (type, base_id, version)
         2. Use the provided settings as the new complete settings (NOT merged)
         3. Delete the old setting first (to avoid name conflicts)
-        4. Create a new setting via POST
+        4. Create a new setting via POST, which gets a new setting_id
 
         Args:
             setting_id: ID of the preset to update
@@ -1131,7 +1146,8 @@ class BambuCloudService:
 
         Raises:
             BambuCloudUpdateFailed: the new copy was refused; the old preset is
-                created again from what was read, under yet another id
+                created again from what was read, under yet another id. Or the
+                copy's fate is unknown and could not be read from the list.
         """
         if not self.is_authenticated:
             raise BambuCloudAuthError("Not authenticated")
@@ -1184,24 +1200,71 @@ class BambuCloudService:
         try:
             data = await self._post_setting(payload)
         except BambuCloudError as exc:
-            # The old preset is deleted and its copy refused: it is created again
-            # from what was read above, so a refused edit does not lose the preset
-            # (upstream #3930). It comes back under a new id as well.
-            restored = await self._restore_setting(current, preset_type)
-            if restored:
-                raise BambuCloudUpdateFailed(
-                    f"Failed to update setting: {exc}. The previous version was restored.",
-                    restored_setting_id=restored,
-                    status_code=exc.status_code,
-                ) from exc
-            raise BambuCloudUpdateFailed(
-                f"Failed to update setting: {exc}. The previous version could not be restored.",
-                restored_setting_id=None,
-                status_code=exc.status_code,
-            ) from exc
+            if not _is_refusal(exc):
+                # No verdict (no connection, a 5xx, no JSON): the copy may be stored
+                # all the same. The list says, before anything is posted again.
+                saved = await self._listed_or_unconfirmed(preset_type, updated_name, exc)
+                if saved is not None:
+                    return {"setting_id": saved, "name": updated_name}
+            await self._raise_after_restoring(exc, current, preset_type)
+        if not cloud_setting_id(data):
+            # A 200 that names no id: the copy is found by its name, or the edit is unconfirmed.
+            saved = await self._listed_or_unconfirmed(preset_type, updated_name, None)
+            if saved is None:
+                raise BambuCloudUpdateFailed(_NO_ID_UNCONFIRMED, restored_setting_id=None)
+            data["setting_id"] = saved
         # The name the copy was saved under, for the callers that store it beside its id.
         data.setdefault("name", updated_name)
         return data
+
+    async def _raise_after_restoring(self, exc: BambuCloudError, current: dict, preset_type: str) -> NoReturn:
+        """The old preset is deleted and its copy not saved: it is created again from what was read
+        before, so a refused edit does not lose the preset (upstream #3930); it comes back under a new id."""
+        restored = await self._restore_setting(current, preset_type)
+        if restored:
+            raise BambuCloudUpdateFailed(
+                f"Failed to update setting: {exc}. The previous version was restored.",
+                restored_setting_id=restored,
+                status_code=exc.status_code,
+            ) from exc
+        raise BambuCloudUpdateFailed(
+            f"Failed to update setting: {exc}. The previous version could not be restored.",
+            restored_setting_id=None,
+            status_code=exc.status_code,
+        ) from exc
+
+    async def _listed_or_unconfirmed(self, preset_type: str, name: str, cause: BambuCloudError | None) -> str | None:
+        """The id this account's own preset ``name`` is listed under; None when it is not listed.
+
+        Raises ``BambuCloudUpdateFailed`` (nothing restored) when the list cannot be read.
+        """
+        try:
+            return await self._private_setting_named(preset_type, name)
+        except BambuCloudError as exc:
+            logger.error("Could not find out whether cloud preset %r was saved: %s", name, exc)
+            if cause is None:
+                raise BambuCloudUpdateFailed(_NO_ID_UNCONFIRMED, restored_setting_id=None) from exc
+            raise BambuCloudUpdateFailed(
+                f"Failed to update setting: {cause}. Whether it was saved could not be confirmed – check the preset list.",
+                restored_setting_id=None,
+            ) from exc
+
+    async def _private_setting_named(self, preset_type: str, name: str) -> str | None:
+        """The id of this account's own preset of ``preset_type`` named ``name``; None when it has none.
+
+        Raises ``BambuCloudError`` when the list cannot be read, or names two such presets.
+        """
+        listing = await self.get_slicer_settings()
+        section = listing.get(preset_type) if isinstance(listing, dict) else None
+        private = (section.get("private") if isinstance(section, dict) else None) or []
+        ids = [
+            row.get("setting_id") or row.get("id")
+            for row in private
+            if isinstance(row, dict) and row.get("name") == name and (row.get("setting_id") or row.get("id"))
+        ]
+        if len(ids) > 1:
+            raise BambuCloudError(f"Bambu Cloud lists {len(ids)} presets named {name!r}")
+        return ids[0] if ids else None
 
     async def _post_setting(self, payload: dict) -> dict:
         """POST one preset: Bambu's answer (with the new ``setting_id``), or a BambuCloudError in Bambu's words."""
@@ -1210,7 +1273,7 @@ class BambuCloudService:
                 f"{self.base_url}/v1/iot-service/api/slicer/setting", headers=self._get_headers(), json=payload
             )
         )
-        if response.status_code == 200:
+        if response.status_code in (200, 201):
             data = _cloud_json(response)
             return data if isinstance(data, dict) else {}
         raise BambuCloudError(_refusal_text(response), status_code=response.status_code)
@@ -1227,9 +1290,19 @@ class BambuCloudService:
         try:
             data = await self._post_setting(payload)
         except BambuCloudError as exc:
-            logger.error("Restoring cloud preset %r after a refused edit failed: %s", payload["name"], exc)
+            if _is_refusal(exc):
+                logger.error("Restoring cloud preset %r after a refused edit failed: %s", payload["name"], exc)
+                return None
+            data = {}
+        restored = cloud_setting_id(data)
+        if restored:
+            return restored
+        # No verdict, or no id in the answer: the restored preset is found by its name.
+        try:
+            return await self._private_setting_named(preset_type, payload["name"])
+        except BambuCloudError as exc:
+            logger.error("Could not find out whether cloud preset %r was restored: %s", payload["name"], exc)
             return None
-        return cloud_setting_id(data)
 
     async def delete_setting(self, setting_id: str) -> dict:
         """
