@@ -180,3 +180,77 @@ async def test_a_failed_library_save_is_not_kept(vp, upload):
 
     assert vp._kept_uploads == {}
     vp._enqueue_print_queue.assert_not_awaited()
+
+
+def _write(tmp_path, folder: str, data: bytes):
+    path = tmp_path / folder / NAME
+    path.parent.mkdir()
+    path.write_bytes(data)
+    return path
+
+
+SEND_FILE = SimpleNamespace(id=51, filename=NAME, file_metadata={"plates": [{"index": 1}, {"index": 2}]})
+PRINT_FILE = SimpleNamespace(id=52, filename=NAME, file_metadata={"plates": [{"index": 1}]})
+
+
+async def test_a_print_right_after_a_send_of_its_name_queues_its_own_upload(vp, tmp_path):
+    # Bambu Studio 2.7+: the FTP 226 comes before the upload is stored, and Print's command arrives while the
+    # second upload is still being saved. It is that upload's -- never the earlier Send's (review r1, F1).
+    send, printed = _write(tmp_path, "send", b"send all: two plates"), _write(tmp_path, "print", b"plate 1")
+
+    async def save(file_path, source_ip, sender=None):
+        if file_path == send:
+            return SEND_FILE
+        await vp.on_print_command("part", {"file": NAME, "sequence_id": "7"})
+        return PRINT_FILE
+
+    vp._save_to_library = save
+    await vp.on_file_received(send, "10.0.0.5")
+    await vp.on_file_received(printed, "10.0.0.5")
+
+    vp._enqueue_print_queue.assert_awaited_once()
+    assert vp._enqueue_print_queue.call_args.args[0] is PRINT_FILE
+    assert vp._kept_uploads == {}
+
+
+async def test_a_command_during_a_slow_save_is_still_this_uploads(vp, upload, monkeypatch):
+    # The window is measured from the upload's arrival, not after its storing (review r1, F2).
+    clock = [1000.0]
+    monkeypatch.setattr(vp_manager, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+
+    async def slow_save(file_path, source_ip, sender=None):
+        await vp.on_print_command("part", {"file": NAME})
+        clock[0] += vp_manager._PRINT_COMMAND_WINDOW * 2  # a large file on a busy host
+        return LIBRARY_FILE
+
+    vp._save_to_library = slow_save
+    await vp.on_file_received(upload, "10.0.0.5")
+
+    vp._enqueue_print_queue.assert_awaited_once()
+
+
+async def test_a_repeat_of_the_used_command_never_prints_the_next_send(vp, tmp_path):
+    # A slicer that sends project_file twice: the copy must not wait in the stash for a Send (review r1, F3).
+    first, later = _write(tmp_path, "first", b"printed"), _write(tmp_path, "later", b"sent")
+    vp._save_to_library = AsyncMock(side_effect=[LIBRARY_FILE, SEND_FILE])
+
+    await vp.on_file_received(first, "10.0.0.5")
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "7"})
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "7"})
+    await vp.on_file_received(later, "10.0.0.5")
+
+    vp._enqueue_print_queue.assert_awaited_once()
+    assert NAME in vp._kept_uploads
+
+
+async def test_the_next_plates_print_under_the_same_name_is_queued_too(vp, tmp_path):
+    # Bambu Studio uploads every plate of a project under one name and numbers each command anew.
+    plate1, plate2 = _write(tmp_path, "plate1", b"plate 1"), _write(tmp_path, "plate2", b"plate 2")
+    vp._save_to_library = AsyncMock(side_effect=[LIBRARY_FILE, PRINT_FILE])
+
+    await vp.on_file_received(plate1, "10.0.0.5")
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "7"})
+    await vp.on_file_received(plate2, "10.0.0.5")
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "8"})
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [LIBRARY_FILE, PRINT_FILE]

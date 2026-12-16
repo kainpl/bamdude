@@ -525,6 +525,8 @@ class VirtualPrinterInstance:
         # library still waiting out ``_PRINT_COMMAND_WINDOW`` for theirs.
         self._slicer_print_options_at: dict[str, float] = {}
         self._kept_uploads: dict[str, _KeptUpload] = {}
+        # The ``sequence_id`` of the command that queued each name's upload, and when (a repeat is ignored).
+        self._used_commands: dict[str, tuple[str, float]] = {}
 
         # Queue items recently committed by ``_add_to_print_queue``, keyed by
         # FTP filename. Used by ``on_print_command`` to retroactively stamp the
@@ -926,9 +928,10 @@ class VirtualPrinterInstance:
         Bambu Studio and Orca tell their two buttons apart on the wire: Print follows the upload with an
         MQTT ``project_file``, Send uploads and nothing more. The file goes to the library at once -- the
         FTP session waits for nothing -- and becomes a queued job only by a print command of its own: the
-        same sender and name, the same bytes when the command names a digest, no more than
-        ``_PRINT_COMMAND_WINDOW`` before the upload ended or within it after. A stashed command older than
-        that is dropped, never used: nothing prints that the slicer did not print.
+        same sender and name, the same bytes when the command names a digest, one that came no more than
+        ``_PRINT_COMMAND_WINDOW`` before the upload ended, while it was being stored, or within the window
+        after. A stashed command older than that is dropped, never used, and a repeat of a command already
+        used (its ``sequence_id``) queues nothing.
         """
         if not self._session_factory:
             logger.error("Cannot store the upload: no database session factory configured")
@@ -938,14 +941,20 @@ class VirtualPrinterInstance:
             await self._save_to_library(file_path, source_ip, sender=sender)
             return
         key = _options_key(file_path.name, sender)
+        # This upload supersedes one of its name still waiting for a command, before the first await: Bambu
+        # Studio sends Print's command right after the FTP 226, while this upload is still being stored, and
+        # it must find no earlier Send to attach to. That one stays a Send in the library.
+        self._kept_uploads.pop(key, None)
+        arrived = time.monotonic()
         md5 = await asyncio.to_thread(_file_md5, file_path)
         library_file = await self._save_to_library(file_path, source_ip, sender=sender)
         if not library_file:
             return
         # A command that landed first -- before the upload, or during the awaits above.
-        command = self._fresh_print_command(key, md5)
+        command = self._fresh_print_command(key, md5, arrived)
         if command is not None:
             logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, file_path.name)
+            self._note_used_command(key, command)
             await self._enqueue_printed(library_file, command, sender, key)
             return
         now = time.monotonic()
@@ -961,13 +970,17 @@ class VirtualPrinterInstance:
             _PRINT_COMMAND_WINDOW,
         )
 
-    def _fresh_print_command(self, key: str, md5: str) -> dict | None:
-        """The stashed print command of the upload under ``key``, if it is fresh and for these bytes."""
+    def _fresh_print_command(self, key: str, md5: str, arrived: float) -> dict | None:
+        """The stashed print command of the upload under ``key``, if it is fresh and for these bytes.
+
+        Fresh is measured from when the upload ``arrived``, not after its storing: a command that came while
+        a large file was being stored is this upload's however long that took.
+        """
         command = self._slicer_print_options.get(key)
         if command is None:
             return None
         at = self._slicer_print_options_at.get(key)
-        if at is None or time.monotonic() - at > _PRINT_COMMAND_WINDOW:
+        if at is None or arrived - at > _PRINT_COMMAND_WINDOW:
             # Stale: it never turns a Send into a print.
             self._slicer_print_options.pop(key, None)
             self._slicer_print_options_at.pop(key, None)
@@ -979,8 +992,38 @@ class VirtualPrinterInstance:
         self._slicer_print_options_at.pop(key, None)
         return command
 
+    def _note_used_command(self, key: str, command: dict) -> None:
+        """Remember the ``sequence_id`` of a command that queued its upload, for the window."""
+        sequence = command.get("sequence_id")
+        if sequence is None:
+            return
+        now = time.monotonic()
+        self._used_commands = {k: v for k, v in self._used_commands.items() if now - v[1] <= _PRINT_COMMAND_WINDOW}
+        while len(self._used_commands) >= _KEPT_UPLOADS_LIMIT:
+            self._used_commands.pop(next(iter(self._used_commands)))
+        self._used_commands[key] = (str(sequence), now)
+
+    def _is_repeat(self, key: str, data: dict) -> bool:
+        """Whether a command is a copy of the one that already queued this name's upload (same ``sequence_id``).
+
+        A slicer may send ``project_file`` twice. Bambu Studio numbers every command anew, so a second Print
+        -- of the next plate of the same project, which uploads under the same name -- is never a repeat.
+        """
+        used = self._used_commands.get(key)
+        sequence = data.get("sequence_id")
+        return (
+            used is not None
+            and sequence is not None
+            and used[0] == str(sequence)
+            and time.monotonic() - used[1] <= _PRINT_COMMAND_WINDOW
+        )
+
     async def _print_command_decides(self, key: str, data: dict) -> None:
         """A print command, with «Send» going to the library: it queues its upload, or waits for it."""
+        if self._is_repeat(key, data):
+            # Already used: waiting in the stash, it would turn the next Send of this name into a print.
+            logger.info("[VP %s] %s: a repeat of the print command that queued it – ignored", self.name, key)
+            return
         kept = self._kept_uploads.get(key)
         if kept is not None and time.monotonic() - kept.at > _PRINT_COMMAND_WINDOW:
             del self._kept_uploads[key]
@@ -988,6 +1031,7 @@ class VirtualPrinterInstance:
         if kept is not None and _md5_agrees(data, kept.md5):
             del self._kept_uploads[key]
             logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, key.rpartition("/")[2])
+            self._note_used_command(key, data)
             await self._enqueue_printed(kept.library_file, dict(data), kept.sender, key)
             return
         # No upload of it in the window yet: the command came first. It waits for its upload, as long as
