@@ -282,6 +282,19 @@ class SmartPlugManager:
                 return True
         return False
 
+    def cancel_pending_off_for_printer(self, printer_id: int) -> None:
+        """Cancel the delayed turn-offs this printer's last completion scheduled.
+
+        For a queued job that has claimed the printer: preheat, the stagger wait and
+        the upload all run before the print starts, so ``on_print_start`` cancels too
+        late and the delay could cut power mid-dispatch."""
+        for plug_id, owner in list(self._pending_off_printers.items()):
+            if owner == printer_id:
+                logger.info(
+                    "Cancelling pending auto-off for plug %s: a queued job claimed printer %s", plug_id, printer_id
+                )
+                self._cancel_pending_off(plug_id)
+
     async def get_service_for_plug(self, plug: "SmartPlug", db: AsyncSession | None = None):
         """The single place a plug type becomes a driver.
 
@@ -861,9 +874,16 @@ class SmartPlugManager:
 
     @staticmethod
     async def _off_target(plug_id: int, plug_type: str, printer_id: int) -> "SmartPlug | None":
-        """Check the scheduled binding before reading the current control configuration."""
+        """Check the scheduled binding before reading the current control configuration.
+
+        None too while a queued job holds the printer: it is preparing to print – preheat, the stagger wait, the
+        upload – and the power stays on. The claim cancels the pending offs it finds
+        (``cancel_pending_off_for_printer``), but a completion's off is planned in a background task after its
+        queue row has closed, so a claim can land before that off exists; every off asks here before it switches.
+        """
         from backend.app.core.database import async_session
         from backend.app.models.smart_plug import SmartPlug
+        from backend.app.services.printer_occupancy import active_claim_printer_ids
 
         async with async_session() as db:
             current = await db.get(SmartPlug, plug_id)
@@ -874,6 +894,11 @@ class SmartPlugManager:
                 and current.plug_type == plug_type
                 and can_auto_turn_off(current)
             ):
+                if printer_id in await active_claim_printer_ids(db):
+                    logger.info(
+                        "Skipping auto-off for plug %s: a queued job has claimed printer %s", plug_id, printer_id
+                    )
+                    return None
                 return current
         return None
 
