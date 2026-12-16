@@ -75,8 +75,12 @@ def _clear_unheld_arrivals(upload_dir: Path) -> None:
             logger.warning("Could not list %s to clear old uploads: %s", folder, e)
             return []
 
-    def remove(entry: Path) -> None:
+    def remove(entry: Path, *, files_only: bool = False) -> None:
+        # The kind is read inside the guard too: ``is_file`` / ``is_dir`` let EACCES, EIO and ESTALE
+        # through (a link into a folder the service may not open, a network share).
         try:
+            if files_only and not entry.is_file():
+                return
             if entry.is_dir():
                 shutil.rmtree(entry)
             else:
@@ -89,8 +93,7 @@ def _clear_unheld_arrivals(upload_dir: Path) -> None:
         if folder not in _HELD_ARRIVALS:
             remove(folder)
     for entry in entries(upload_dir):
-        if entry.is_file():
-            remove(entry)
+        remove(entry, files_only=True)
 
 
 class FTPSession:

@@ -249,6 +249,43 @@ async def test_a_leftover_that_cannot_be_removed_does_not_stop_the_server(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_a_root_entry_whose_kind_cannot_be_read_does_not_stop_the_server(tmp_path, caplog):
+    """Review r2, R2-1: ``is_file`` lets EACCES / EIO / ESTALE through (a link into a folder the
+    service may not open, a network share); the sweep logs it and goes on."""
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
+    (upload_dir / "Unreadable.gcode.3mf").write_bytes(b"stale")
+    (upload_dir / "Old.gcode.3mf").write_bytes(b"stale")
+    is_file = Path.is_file
+
+    def refuse(self):
+        if self.name == "Unreadable.gcode.3mf":
+            raise PermissionError(13, "Access is denied", str(self))
+        return is_file(self)
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="sweep-test",
+    )
+    with (
+        patch.object(Path, "is_file", refuse),
+        patch(
+            "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+            side_effect=RuntimeError("reached TLS"),
+        ),
+        pytest.raises(RuntimeError, match="reached TLS"),
+    ):
+        await server.start()
+
+    assert not (upload_dir / "Old.gcode.3mf").exists()
+    assert "Unreadable.gcode.3mf" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_an_unreadable_upload_folder_does_not_stop_the_server(tmp_path, caplog):
     upload_dir = tmp_path / "uploads"
     (upload_dir / "incoming").mkdir(parents=True)
