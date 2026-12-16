@@ -128,15 +128,20 @@ async def test_the_slice_hands_the_cli_a_repaired_file_and_stores_one():
     service = MagicMock()
     service.close = AsyncMock()
     service.slice_with_profiles = AsyncMock(side_effect=slice_with_profiles)
-    # The repair rewrites the whole zip: it runs off the event loop's thread.
+    # Sanitising and the repair rewrite the whole zip: they run off the event loop's thread.
     from backend.app.api.routes import library as library_routes
 
-    loop_thread, repair_threads = threading.get_ident(), []
+    loop_thread, repair_threads, sanitize_threads = threading.get_ident(), [], []
     real_repair = library_routes.repair_3mf_model_settings
+    real_sanitize = library_routes.sanitize_project_settings_sentinels
 
     def repair(data):
         repair_threads.append(threading.get_ident())
         return real_repair(data)
+
+    def sanitize(data):
+        sanitize_threads.append(threading.get_ident())
+        return real_sanitize(data)
 
     request = SliceRequest(
         printer_preset=PresetRef(source="local", id="1"),
@@ -151,6 +156,7 @@ async def test_the_slice_hands_the_cli_a_repaired_file_and_stores_one():
         patch.object(slicer_api, "SlicerApiService", return_value=service),
         patch.object(slicer_api, "get_stall_timeout_seconds", new=AsyncMock(return_value=60.0)),
         patch.object(library_routes, "repair_3mf_model_settings", side_effect=repair),
+        patch.object(library_routes, "sanitize_project_settings_sentinels", side_effect=sanitize),
     ):
         result, _embedded = await _run_slicer_with_fallback(
             SimpleNamespace(get=AsyncMock(return_value=None)),
@@ -161,6 +167,7 @@ async def test_the_slice_hands_the_cli_a_repaired_file_and_stores_one():
 
     assert sent, "the slice reached the sidecar"
     assert repair_threads and loop_thread not in repair_threads
+    assert sanitize_threads and loop_thread not in sanitize_threads
     assert _model_settings_parse(sent[0])
     assert result is not None
     assert _model_settings_parse(result.content)

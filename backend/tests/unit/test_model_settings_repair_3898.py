@@ -167,15 +167,21 @@ async def test_the_preview_slice_is_handed_repaired_model_settings(monkeypatch):
 
     monkeypatch.setattr(slice_preview, "SlicerApiService", _Service)
     slice_preview._preview_cache.clear()
-    # The repair rewrites the whole zip: it runs off the event loop's thread.
-    loop_thread, repair_threads = threading.get_ident(), []
+    # Sanitising and the repair rewrite the whole zip: they run off the event loop's thread.
+    loop_thread, repair_threads, sanitize_threads = threading.get_ident(), [], []
     real_repair = slice_preview.repair_3mf_model_settings
+    real_sanitize = slice_preview.sanitize_project_settings_sentinels
 
     def repair(data):
         repair_threads.append(threading.get_ident())
         return real_repair(data)
 
+    def sanitize(data):
+        sanitize_threads.append(threading.get_ident())
+        return real_sanitize(data)
+
     monkeypatch.setattr(slice_preview, "repair_3mf_model_settings", repair)
+    monkeypatch.setattr(slice_preview, "sanitize_project_settings_sentinels", sanitize)
 
     await slice_preview.get_preview_filaments(
         kind="library", source_id=1, plate_id=1, file_bytes=_3mf(BROKEN), file_name="m.3mf", api_url="http://sidecar"
@@ -183,5 +189,6 @@ async def test_the_preview_slice_is_handed_repaired_model_settings(monkeypatch):
 
     assert sent, "the preview slice ran"
     assert repair_threads and loop_thread not in repair_threads
+    assert sanitize_threads and loop_thread not in sanitize_threads
     with zipfile.ZipFile(io.BytesIO(sent[0])) as zf:
         ET.fromstring(zf.read("Metadata/model_settings.config"))
