@@ -14,6 +14,7 @@ re-sels before each non-cali print as belt-and-suspenders sync.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -617,7 +618,12 @@ class CalibrationService:
         except (SlicerInputError, SlicerApiUnavailableError, SlicerApiError) as exc:
             raise ValueError(f"Slicer sidecar failed for calibration slice: {exc}") from exc
 
-        slice_bytes = slice_result.content
+        # The slicer writes the model_settings.config of the file it exports with
+        # unescaped quotes (upstream #3898); the calibration file is stored repaired,
+        # as every other file BamDude slices.
+        from backend.app.utils.threemf_tools import repair_3mf_model_settings
+
+        slice_bytes = await asyncio.to_thread(repair_3mf_model_settings, slice_result.content)
         if cali_mode == CaliMode.VOL_SPEED_TOWER:
             from backend.app.services.calib_speed_ramp_patcher import patch_vol_speed_ramp
 

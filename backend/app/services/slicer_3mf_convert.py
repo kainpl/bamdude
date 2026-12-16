@@ -26,6 +26,8 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
+from defusedxml import DefusedXmlException
+
 logger = logging.getLogger(__name__)
 
 _PROJECT_SETTINGS_PATH = "Metadata/project_settings.config"
@@ -393,7 +395,9 @@ def plate_used_slots(
             used = extract_plate_extruder_set_from_3mf(zf, plate_id)
             if support_slots is None:
                 support_slots = extract_support_filament_slots_from_3mf(zf)
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, OSError, DefusedXmlException) as exc:
+        # DefusedXmlException: a model_settings the safe parser refuses (a DOCTYPE
+        # with entities) tells nothing about the plate either.
         logger.warning("Plate-filament parse failed (%s); leaving filament list unchanged", exc)
         return None
     # No geometry means "every slot is used". The process slots must not turn

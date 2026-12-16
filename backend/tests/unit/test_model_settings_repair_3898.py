@@ -13,6 +13,7 @@ import zipfile
 import defusedxml.ElementTree as ET
 import pytest
 
+from backend.app.services.slicer_3mf_convert import plate_used_slots
 from backend.app.services.threemf_parser_core import parse_plates_from_3mf
 from backend.app.utils.threemf_tools import (
     extract_plate_extruder_set_from_3mf,
@@ -36,6 +37,17 @@ BROKEN = b"""<?xml version="1.0" encoding="UTF-8"?>
     <model_instance>
       <metadata key="object_id" value="2"/>
     </model_instance>
+  </plate>
+</config>
+"""
+
+
+# Not a form any slicer writes: the safe parser refuses its entities whatever the repair does.
+WITH_ENTITIES = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE config [<!ENTITY printer "Bambu Lab H3C">]>
+<config>
+  <plate>
+    <metadata key="plater_id" value="1"/>
   </plate>
 </config>
 """
@@ -71,6 +83,11 @@ class TestRepairModelSettingsXml:
         assert _values(root, "plater_name") == ["Logo Ver."]
         assert _values(root, "name") == ["Fensterbank.stl"]
 
+    def test_a_file_the_safe_parser_refuses_is_returned_as_it_is(self):
+        assert repair_model_settings_xml(WITH_ENTITIES) is WITH_ENTITIES
+        broken_too = WITH_ENTITIES.replace(b'value="1"', b'value=""1""')
+        assert repair_model_settings_xml(broken_too) is broken_too
+
     def test_a_file_that_parses_is_returned_as_it_is(self):
         good = BROKEN.replace(b'""Bambu Lab H3C 0.4 nozzle""', b'"&quot;x&quot;"').replace(
             b'""Direct Drive Standard";"Direct Drive High Flow""', b'"y"'
@@ -95,6 +112,14 @@ class TestRepair3mf:
     def test_a_valid_3mf_is_returned_as_it_is(self):
         source = _3mf(b"<config/>")
         assert repair_3mf_model_settings(source) is source
+
+    def test_a_3mf_the_safe_parser_refuses_is_returned_as_it_is(self):
+        data = _3mf(WITH_ENTITIES)
+        assert repair_3mf_model_settings(data) is data
+
+    def test_its_plate_slots_are_unknown(self):
+        """Unknown, so every slot counts as used – never a refusal of the slice."""
+        assert plate_used_slots(_3mf(WITH_ENTITIES), 1) is None
 
     def test_not_a_zip_is_returned_as_it_is(self):
         assert repair_3mf_model_settings(b"not a zip") == b"not a zip"

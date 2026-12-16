@@ -3354,10 +3354,12 @@ async def _run_slicer_with_fallback(
         # keeps the config present, just removes the offending keys; the
         # supplied --load-settings (and the fallback's embedded values for
         # keys we didn't touch) still drive the slice.
-        primary_bytes = sanitize_project_settings_sentinels(primary_bytes)
         # A file we sliced before carries the slicer's unescaped
         # model_settings.config, which the CLI refuses to load (upstream #3898).
-        primary_bytes = repair_3mf_model_settings(primary_bytes)
+        # Both rewrite the whole zip, which takes seconds for a large one: in a thread.
+        primary_bytes = await asyncio.to_thread(
+            lambda raw: repair_3mf_model_settings(sanitize_project_settings_sentinels(raw)), primary_bytes
+        )
 
         # #1881: preserve the source 3MF's support configuration on top of
         # the picked process preset. Bambu's shipped process presets set

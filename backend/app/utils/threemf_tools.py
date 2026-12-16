@@ -22,6 +22,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element as XmlElement
 
 import defusedxml.ElementTree as ET
+from defusedxml import DefusedXmlException
 
 logger = logging.getLogger(__name__)
 _ZIP_FILE_TYPE = zipfile.ZipFile
@@ -133,13 +134,16 @@ def repair_model_settings_xml(data: bytes) -> bytes:
     which is what the value means.
 
     Returns ``data`` unchanged when it parses already, or when the repair
-    would not make it parse.
+    would not make it parse – a file the safe parser refuses (a DOCTYPE with
+    entities, which no slicer writes) included.
     """
     try:
         ET.fromstring(data)
         return data
     except ET.ParseError:
         pass
+    except DefusedXmlException:
+        return data
     lines = data.split(b"\n")
     repaired_lines = 0
     for index, line in enumerate(lines):
@@ -152,7 +156,7 @@ def repair_model_settings_xml(data: bytes) -> bytes:
     repaired = b"\n".join(lines)
     try:
         ET.fromstring(repaired)
-    except ET.ParseError:
+    except (ET.ParseError, DefusedXmlException):
         return data
     logger.info("model_settings.config: escaped the quotes in %d value(s) the slicer wrote unescaped", repaired_lines)
     return repaired

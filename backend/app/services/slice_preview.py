@@ -219,7 +219,10 @@ async def get_preview_filaments(
         # The cache key stays the source's hash. A file the CLI sliced before
         # carries its unescaped model_settings.config, which the CLI then
         # refuses to load (upstream #3898).
-        slice_bytes = repair_3mf_model_settings(sanitize_project_settings_sentinels(file_bytes))
+        # Both rewrite the whole zip, which takes seconds for a large one: in a thread.
+        slice_bytes = await asyncio.to_thread(
+            lambda raw: repair_3mf_model_settings(sanitize_project_settings_sentinels(raw)), file_bytes
+        )
         try:
             # A preview slice is bounded the same way a real one is (#2730):
             # a heavy plate can take a long time and must not be cut off while
