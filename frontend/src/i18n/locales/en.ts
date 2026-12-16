@@ -13360,7 +13360,7 @@ export default {
     showOnlyModel: 'Show only {{model}} printers',
     selectAtLeastOne: 'Select at least one printer',
     selectAtLeastOnePrinter: 'Please select at least one printer',
-    slicedForWarning: 'File was sliced for {{slicedModel}}, but printing on {{printerModel}}',
+    printerIncompatible: 'File was sliced for {{sliced}} and cannot print on {{name}} ({{model}}): its G-code is for another printer. Pick a compatible printer.',
     compatibleModelWarning: 'File was sliced for {{slicedModel}}. Bambu Studio lists {{printerModel}} as compatible; check the setup before printing.',
     unknownModelWarning: 'Compatibility between {{slicedModel}} and {{printerModel}} could not be verified.',
     archiveDataUnavailable: 'Archive data unavailable. The source file may have been deleted. Filament mapping is disabled.',
@@ -13384,6 +13384,7 @@ export default {
     forceColorMatch: 'Force color match',
     printerSelector: {
       auto: 'Auto',
+      incompatibleSuffix: ' – cannot run a file sliced for {{model}}',
     },
     trayNumber: 'Tray {{id}}',
   },

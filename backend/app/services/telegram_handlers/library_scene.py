@@ -430,14 +430,14 @@ async def cb_library_add_queue(callback: CallbackQuery, state: FSMContext, tg_ch
             # does — back at the menu, rather than returning from the middle.
             plan = plan_capture(library_file=library_file)
         staged = await capture_staged(plan)
+        from backend.app.services import printer_model_gate
         from backend.app.services.filament_requirements import PrintRequirementsCache
-        from backend.app.services.queue_add import _check_captured_model
 
         requirements = await staged_requirements(
             staged, PrintRequirementsCache(), None, library_file, None, allow_raw_gcode=True
         )
         async with async_session() as db:
-            await _check_captured_model(db, printer_id, requirements.model if requirements else None)
+            await printer_model_gate.ensure(db, printer_id, requirements.model if requirements else None)
 
         async def attach(session, source) -> None:
             from backend.app.services.domain_authority import fresh

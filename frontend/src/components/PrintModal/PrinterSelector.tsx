@@ -237,6 +237,7 @@ export function PrinterSelector({
   onUpdatePrinterConfig,
   slicedForModel,
   modelMatrix,
+  modelMatrixPending = false,
   swapCompatible,
   pausedQueuePrinterIds,
 }: PrinterSelectorWithMappingProps) {
@@ -368,10 +369,22 @@ export function PrinterSelector({
     }
   };
 
+  // A printer that cannot run the file (upstream #3843): listed only beside other models, marked, and
+  // never picked by Select all; a picked one stays clickable so the pick can be undone.
+  const isIncompatible = (printer: { id: number; model?: string | null }) =>
+    !!slicedForModel &&
+    modelCompatibility(slicedForModel, printerStatusMap.get(printer.id)?.effective_model || printer.model, modelMatrix) ===
+      'incompatible';
+
+  // Before the compatibility matrix has arrived only the file's own model is known to run it.
+  // Once its request has ended, answered or failed, every printer is judged as the dialog judges it.
+  const notYetJudged = (printer: { id: number; model?: string | null }) =>
+    !!slicedForModel && modelMatrixPending &&
+    modelCompatibility(slicedForModel, printerStatusMap.get(printer.id)?.effective_model || printer.model) !== 'exact';
   const handleSelectAll = () => {
-    const selectable = disableBusy
-      ? displayPrinters.filter((p) => !isPrinterBusy(p.id))
-      : displayPrinters;
+    const selectable = displayPrinters.filter(
+      (p) => !(disableBusy && isPrinterBusy(p.id)) && !isIncompatible(p) && !notYetJudged(p),
+    );
     onMultiSelect(selectable.map((p) => p.id));
   };
 
@@ -441,7 +454,8 @@ export function PrinterSelector({
         const mappingResult = getPrinterMappingResult(printer.id);
         const hasOverride = mappingResult && !mappingResult.config.useDefault;
         const busy = isPrinterBusy(printer.id);
-        const disabled = disableBusy && busy;
+        const incompatible = isIncompatible(printer);
+        const disabled = (disableBusy && busy) || (incompatible && !selected);
         const stateLabel = getPrinterStateLabel(printer.id);
 
         return (
@@ -477,6 +491,11 @@ export function PrinterSelector({
                 </p>
                 <p className="text-xs text-bambu-gray">
                   {printer.model || t('printModal.unknownModel')} • {printer.ip_address}
+                  {incompatible && (
+                    <span className="text-red-600 dark:text-red-400">
+                      {t('printModal.printerSelector.incompatibleSuffix', { model: slicedForModel })}
+                    </span>
+                  )}
                 </p>
               </div>
               {pausedQueueIds.has(printer.id) && (

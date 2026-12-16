@@ -557,11 +557,10 @@ async def cb_qadd_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: T
     queue_identity = await queue_header_identity(queue_id)
 
     from backend.app.models.library import LibraryFile
-    from backend.app.services import queue_sources
+    from backend.app.services import printer_model_gate, queue_sources
     from backend.app.services.filament_policy import record_queue_source
     from backend.app.services.filament_policy_write import prepare_routing
     from backend.app.services.printer_manager import printer_manager
-    from backend.app.services.queue_add import _check_captured_model
     from backend.app.services.queue_source_capture import (
         capture_staged,
         discard_staged,
@@ -612,7 +611,7 @@ async def cb_qadd_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: T
 
                 intent = json.loads(routing)
                 file_model = intent.get("file_model")
-                await _check_captured_model(db, printer_id, file_model)
+                await printer_model_gate.ensure(db, printer_id, file_model)
                 physical_model = await db.scalar(select(Printer.model).where(Printer.id == printer_id))
                 verdict = model_compatibility(
                     file_model, printer_manager.effective_model_for(printer_id, physical_model)

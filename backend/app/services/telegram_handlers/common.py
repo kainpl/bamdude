@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from fastapi import HTTPException
+
 from backend.app.i18n import get_language, t
+from backend.app.i18n.api_errors import translate_sentence
 from backend.app.services.printer_manager import printer_manager
 
 if TYPE_CHECKING:
@@ -39,11 +42,18 @@ def refusal_text(exc: Exception, lang: str, fallback_key: str) -> str:
     Both scenes used to answer a flat "failed" for every exception, which read as
     "the printer refused your print" for what was in fact "the file is being
     copied right now, try again" or "the disk is full" (queue-source-spool \u00a76).
-    Anything that is not one of those refusals still falls back to that wording \u2014
-    an unexpected error is not something to paraphrase at an operator.
+    A door's own sentence (a 4xx whose detail is a string: the file's model, a file
+    not found) is said in the chat's language from the catalogue the HTTP boundary
+    translates with. Anything that is not one of those refusals still falls back to
+    that wording \u2014 an unexpected error is not something to paraphrase at an operator.
     """
     detail = getattr(exc, "detail", None)
-    message = detail.get("message") if isinstance(detail, dict) else None
+    if isinstance(detail, dict):
+        message = detail.get("message")
+    elif isinstance(exc, HTTPException) and 400 <= exc.status_code < 500 and isinstance(detail, str):
+        message = translate_sentence(detail, lang)
+    else:
+        message = None
     return message or t(lang, NS, fallback_key)
 
 
