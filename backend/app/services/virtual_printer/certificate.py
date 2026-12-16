@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 # How far back a new certificate's validity starts (upstream e50c562fa). A certificate valid from the
 # second it was made is refused, as not valid yet, by a client whose clock is behind; the slicer then
-# reports only "-1" when binding. The printer certificate is made anew at every start, so this hit right
-# after a restart.
+# reports only "-1" when binding, right after a new certificate is made (a first start, a changed serial,
+# address or CA – ``printer_certificate_is_current``).
 CLOCK_SKEW_ALLOWANCE = timedelta(days=1)
 
 # Default serial number for virtual printer (matches SSDP/MQTT config)
@@ -140,13 +140,52 @@ class CertificateService:
             logger.debug("CA-match verification failed for %s: %s", self.cert_path, e)
             return False
 
+    def _leaf_extensions(
+        self, public_key, ca_cert: x509.Certificate, san_entries: list[x509.GeneralName]
+    ) -> list[tuple[x509.ExtensionType, bool]]:
+        """The printer certificate's extensions and whether each is critical – one recipe for the certificate a
+        start writes and for the check whether the one on disk still matches it."""
+        extensions: list[tuple[x509.ExtensionType, bool]] = [
+            (x509.BasicConstraints(ca=False, path_length=None), True),
+            (x509.SubjectAlternativeName(san_entries), False),
+            (x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH]), False),
+            (
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=True,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=False,
+                    crl_sign=False,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                True,
+            ),
+        ]
+        # Key identifiers, but only when the CA carries one to point at. A CA
+        # generated before the per-install name has no SubjectKeyIdentifier, and
+        # a leaf it signs keeps exactly today's shape rather than naming an
+        # identifier its issuer does not advertise — those installs keep working
+        # with the CA imported long ago, untouched.
+        try:
+            ca_skid = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+        except x509.ExtensionNotFound:
+            ca_skid = None
+        if ca_skid is not None:
+            extensions.append((x509.SubjectKeyIdentifier.from_public_key(public_key), False))
+            extensions.append((x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_skid), False))
+        return extensions
+
     def printer_certificate_is_current(self, additional_ips: list[str] | None = None) -> bool:
         """Whether the printer certificate on disk serves what a new one would, so a start keeps it.
 
-        A new one is written only when it would differ in what it serves: the serial (CN and SAN), the addresses
-        (``_build_san_entries`` with today's host IP and ``additional_ips``), the CA (signature, and the CA the
-        chain carries), the key (its own), or a validity ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and never
-        while the CA itself is missing or about to be rotated. Anything unreadable counts as not current.
+        A new one is written when it would differ: the serial (CN and SAN), the addresses (``_build_san_entries``
+        with today's host IP and ``additional_ips``), the CA (signature, and the CA the chain carries), the key (its
+        own), the extensions (``_leaf_extensions``, the SAN compared as a set), a validity not begun yet (written
+        while the clock ran ahead) or ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and always while the CA itself
+        is missing or about to be rotated. Anything unreadable counts as not current.
         """
         try:
             if not (self.cert_path.exists() and self.key_path.exists()):
@@ -163,10 +202,29 @@ class CertificateService:
                 return False
             if [a.value for a in leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)] != [self.serial]:
                 return False
-            if (leaf.not_valid_after_utc - datetime.now(timezone.utc)).days < CA_EXPIRY_THRESHOLD_DAYS:
+            now = datetime.now(timezone.utc)
+            if leaf.not_valid_before_utc > now:
                 return False
-            served = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-            return set(served) == set(self._build_san_entries(_get_local_ip(), additional_ips))
+            if (leaf.not_valid_after_utc - now).days < CA_EXPIRY_THRESHOLD_DAYS:
+                return False
+            san_entries = self._build_san_entries(_get_local_ip(), additional_ips)
+            expected = {
+                value.oid: (critical, value)
+                for value, critical in self._leaf_extensions(leaf.public_key(), ca[1], san_entries)
+            }
+            served = {extension.oid: (extension.critical, extension.value) for extension in leaf.extensions}
+            if served.keys() != expected.keys():
+                return False
+            for oid, (critical, value) in expected.items():
+                served_critical, served_value = served[oid]
+                if served_critical != critical:
+                    return False
+                if isinstance(value, x509.SubjectAlternativeName):
+                    if set(served_value) != set(value):
+                        return False
+                elif served_value != value:
+                    return False
+            return True
         except Exception as e:
             logger.debug("Printer certificate check failed for %s: %s", self.cert_path, e)
             return False
@@ -371,16 +429,6 @@ class CertificateService:
         # Issuer is the CA
         issuer = ca_cert.subject
 
-        # Key identifiers, but only when the CA carries one to point at. A CA
-        # generated before the per-install name has no SubjectKeyIdentifier, and
-        # a leaf it signs keeps exactly today's shape rather than naming an
-        # identifier its issuer does not advertise — those installs keep working
-        # with the CA imported long ago, untouched.
-        try:
-            ca_skid = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
-        except x509.ExtensionNotFound:
-            ca_skid = None
-
         now = datetime.now(timezone.utc)
         local_ip = _get_local_ip()
         logger.info("Generating printer certificate with CN=%s, local IP: %s", self.serial, local_ip)
@@ -395,47 +443,10 @@ class CertificateService:
             # Never before its CA's own start: a fresh CA is backdated as much.
             .not_valid_before(max(now - CLOCK_SKEW_ALLOWANCE, ca_cert.not_valid_before_utc))
             .not_valid_after(now + timedelta(days=3650))  # 10 years
-            .add_extension(
-                x509.BasicConstraints(ca=False, path_length=None),
-                critical=True,
-            )
-            .add_extension(
-                x509.SubjectAlternativeName(self._build_san_entries(local_ip, additional_ips)),
-                critical=False,
-            )
-            .add_extension(
-                x509.ExtendedKeyUsage(
-                    [
-                        ExtendedKeyUsageOID.SERVER_AUTH,
-                        ExtendedKeyUsageOID.CLIENT_AUTH,
-                    ]
-                ),
-                critical=False,
-            )
-            .add_extension(
-                x509.KeyUsage(
-                    digital_signature=True,
-                    content_commitment=False,
-                    key_encipherment=True,
-                    data_encipherment=False,
-                    key_agreement=False,
-                    key_cert_sign=False,
-                    crl_sign=False,
-                    encipher_only=False,
-                    decipher_only=False,
-                ),
-                critical=True,
-            )
         )
-
-        if ca_skid is not None:
-            printer_cert_builder = printer_cert_builder.add_extension(
-                x509.SubjectKeyIdentifier.from_public_key(printer_key.public_key()),
-                critical=False,
-            ).add_extension(
-                x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_skid),
-                critical=False,
-            )
+        san_entries = self._build_san_entries(local_ip, additional_ips)
+        for value, critical in self._leaf_extensions(printer_key.public_key(), ca_cert, san_entries):
+            printer_cert_builder = printer_cert_builder.add_extension(value, critical=critical)
 
         printer_cert = printer_cert_builder.sign(ca_key, hashes.SHA256())  # Signed by CA, not self-signed
 

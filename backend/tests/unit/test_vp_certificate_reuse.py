@@ -152,3 +152,52 @@ def test_an_unreadable_certificate_gets_a_new_one(tmp_path):
     vp.generate_certificates()
 
     assert _leaf(vp).subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == vp.serial
+
+
+def test_a_certificate_not_valid_yet_gets_a_new_one(tmp_path):
+    """Written while the host clock ran ahead, it was repaired by the next start before; it still is (review r2)."""
+    from datetime import UTC, datetime, timedelta
+
+    real = certificate.datetime
+
+    class Ahead(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) + timedelta(days=30)
+
+    vp = _vp(tmp_path)
+    vp.generate_certificates()  # the CA, made with the clock right
+    with patch.object(certificate, "datetime", Ahead):
+        vp._cert_service.delete_printer_certificate()
+        vp._cert_service.generate_certificates()
+    assert _leaf(vp).not_valid_before_utc > datetime.now(UTC)
+
+    vp.generate_certificates()
+
+    assert _leaf(vp).not_valid_before_utc <= datetime.now(UTC)
+
+
+def test_a_certificate_built_by_another_recipe_gets_a_new_one(tmp_path):
+    """A change to how the certificate is built reaches an install at its next start, not only when a serial,
+    an address or the CA changes (review r2)."""
+    vp = _vp(tmp_path)
+    vp.generate_certificates()
+    before = _written(vp)
+    recipe = CertificateService._leaf_extensions
+
+    def server_only(self, public_key, ca_cert, san_entries):
+        return [
+            (x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), False)
+            if isinstance(value, x509.ExtendedKeyUsage)
+            else (value, critical)
+            for value, critical in recipe(self, public_key, ca_cert, san_entries)
+        ]
+
+    with patch.object(CertificateService, "_leaf_extensions", server_only):
+        vp.generate_certificates()
+        assert _written(vp) != before
+        again = _written(vp)
+        vp.generate_certificates()
+        assert _written(vp) == again
+    usage = _leaf(vp).extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert list(usage) == [x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]

@@ -349,37 +349,39 @@ async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(t
     assert vp.get_status()["pending_files"] == 0
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "name",
-    [
-        "..",
-        ".",
-        "",
-        "/",
-        "dir/..",
-        "...",
-        # Windows devices, with or without an extension, in any case (review r1, F3): NUL swallows the
-        # bytes and hands on no file, COM1 writes to a serial port.
-        "NUL",
-        "nul.gcode.3mf",
-        "CON",
-        "PRN.3mf",
-        "AUX",
-        "COM1",
-        "com9.3mf",
-        "LPT1.gcode.3mf",
-        "COM\u00b9",
-        "CONIN$",
-        "NUL .3mf",
-        # Windows drops trailing dots and spaces: the file written would not bear the name handed on.
-        "Cube.gcode.3mf.",
-        "Cube.gcode.3mf ",
-    ],
-)
-async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name):
-    """``Path(arg).name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file. It is refused
-    with 553 before the data connection is used, and nothing is written or handed on."""
+WINDOWS_ONLY = [
+    "...",
+    # Devices, with or without an extension, in any case (review r1, F3): NUL swallows the bytes and hands on no
+    # file, COM1 writes to a serial port.
+    "NUL",
+    "nul.gcode.3mf",
+    "CON",
+    "Con.gcode.3mf",
+    "PRN.3mf",
+    "AUX",
+    "COM1",
+    "com9.3mf",
+    "LPT1.gcode.3mf",
+    "COM\u00b9",
+    "CONIN$",
+    "NUL .3mf",
+    # A colon names a device (NUL:) or an NTFS stream (review r2, F1); the other characters Windows forbids.
+    "NUL:",
+    "nul:.3mf",
+    "Cube.gcode.3mf:ads",
+    "a<b.3mf",
+    'a"b.3mf',
+    "a|b.3mf",
+    "a?b.3mf",
+    "a*b.3mf",
+    "a\tb.3mf",
+    # Windows drops trailing dots and spaces: the file written would not bear the name handed on.
+    "Cube.gcode.3mf.",
+    "Cube.gcode.3mf ",
+]
+
+
+async def _refused(tmp_path, name):
     session = _make_session(tmp_path, data_chunks=[_valid_3mf_bytes()])
     session.send, session.on_file_received = AsyncMock(), AsyncMock()
 
@@ -389,6 +391,34 @@ async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name):
     session.on_file_received.assert_not_called()
     assert not (session.upload_dir / "incoming").exists() or list((session.upload_dir / "incoming").iterdir()) == []
     assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_windows", [True, False])
+@pytest.mark.parametrize("name", ["..", ".", "", "/", "dir/.."])
+async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name, on_windows, caplog):
+    """``Path(arg).name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file on any system.
+    It is refused with 553 before the data connection is used, nothing is written or handed on, and the log says
+    why."""
+    with patch.object(ftp_server, "_ON_WINDOWS", on_windows):
+        await _refused(tmp_path, name)
+    assert "refused" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", WINDOWS_ONLY)
+async def test_a_name_windows_cannot_hold_is_refused_on_windows(tmp_path, name, caplog):
+    with patch.object(ftp_server, "_ON_WINDOWS", True):
+        await _refused(tmp_path, name)
+    assert "refused" in caplog.text
+
+
+@pytest.mark.parametrize("name", WINDOWS_ONLY)
+def test_a_name_windows_cannot_hold_is_an_ordinary_file_elsewhere(name):
+    """On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project,
+    and a project called «Con» sent to a server in Docker worked before (review r2, F2). Judged by the rule alone:
+    this test machine may be Windows."""
+    assert ftp_server._names_no_file(name, windows=False) is None
 
 
 @pytest.mark.asyncio

@@ -60,22 +60,33 @@ INCOMING_DIR = "incoming"
 _HELD_ARRIVALS: set[Path] = set()
 
 
-# Windows device names: opened as a path they are the device, whatever the extension (``NUL.3mf`` is NUL), so the
-# bytes go to the null device or a port and no file is handed on. Refused on every system alike.
+_ON_WINDOWS = os.name == "nt"
+# On Windows a device name is the device, whatever the extension (``NUL.3mf`` is NUL): the bytes go to the null
+# device or a port and no file is handed on. On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu
+# Studio names an upload after its project – so these rules hold only where the server runs on Windows.
 _WINDOWS_DEVICES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789\u00b9\u00b2\u00b3"}
 )
+# Characters a Windows file name cannot hold; ``:`` would also name an NTFS stream or a device (``NUL:``).
+_WINDOWS_FORBIDDEN = frozenset('<>:"|?*') | frozenset(chr(code) for code in range(32))
 
 
-def _names_no_file(filename: str) -> bool:
-    """Whether a STOR's basename names no ordinary file: empty (``.``, ``/``), ``..``, a Windows device, or a
-    name Windows would write without its trailing dots or spaces (so not under the name handed on)."""
+def _names_no_file(filename: str, windows: bool) -> str | None:
+    """Why a STOR's basename names no ordinary file here, or None. Everywhere: empty (``.``, ``/``) or ``..``.
+    On Windows also a character it forbids, trailing dots or spaces (it would write the file without them, so
+    not under the name handed on), or a device name."""
     if filename in ("", ".", ".."):
-        return True
+        return "it names no file"
+    if not windows:
+        return None
+    if any(char in _WINDOWS_FORBIDDEN for char in filename):
+        return "it holds a character Windows does not allow in a file name"
     if filename != filename.rstrip(" ."):
-        return True
-    return filename.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICES
+        return "Windows drops its trailing dots and spaces"
+    if filename.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICES:
+        return "it is a Windows device name"
+    return None
 
 
 def _clear_unheld_arrivals(upload_dir: Path) -> None:
@@ -551,15 +562,17 @@ class FTPSession:
         _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
-            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; a Windows device or a trailing dot
-            # names no file either (``_names_no_file``).
-            if _names_no_file(filename):
+            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; on Windows a device, a forbidden
+            # character or a trailing dot names no file either (``_names_no_file``).
+            refusal = _names_no_file(filename, _ON_WINDOWS)
+            if refusal is not None:
+                logger.warning("FTP upload %r from %s refused: %s", filename, self.remote_ip, refusal)
                 await self.send(553, "File name not allowed")
                 await self._close_data_connection()
                 return
             file_path = (
                 arrival / filename
-            )  # SEC-PATH-OK: filename = Path(arg).name, a basename; "", ".", ".." and devices are refused above
+            )  # SEC-PATH-OK: filename = Path(arg).name, a basename; "", "." and ".." are refused above
 
             logger.info("FTP receiving file: %s from %s", filename, self.remote_ip)
 
