@@ -144,13 +144,16 @@ class TestProcessFilamentSlots:
         assert _process_filament_slots(process, source) == {2}
 
 
-def _plate_with_objects(project_settings: dict, own: str = "", *, other: str = "", doctype: bool = False) -> bytes:
-    """Object 1 on plate 1 and object 2 on plate 2, both printing slot 1, with ``own`` and ``other`` inside them."""
-    plates = "".join(
-        f'<plate><metadata key="plater_id" value="{n}"/><model_instance>'
-        f'<metadata key="object_id" value="{n}"/></model_instance></plate>'
-        for n in (1, 2)
-    )
+def _plate_with_objects(
+    project_settings: dict, own: str = "", *, other: str = "", doctype: bool = False, together: bool = False
+) -> bytes:
+    """Object 1 on plate 1 and object 2 on plate 2 (``together``: both on plate 1), both printing slot 1,
+    with ``own`` and ``other`` inside them."""
+    instances = {n: f'<model_instance><metadata key="object_id" value="{n}"/></model_instance>' for n in (1, 2)}
+    if together:
+        plates = f'<plate><metadata key="plater_id" value="1"/>{instances[1]}{instances[2]}</plate>'
+    else:
+        plates = "".join(f'<plate><metadata key="plater_id" value="{n}"/>{instances[n]}</plate>' for n in (1, 2))
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("3D/3dmodel.model", "<model/>")
@@ -214,6 +217,26 @@ class TestAnObjectsOwnSettings:
         source = _plate_with_objects({"enable_support": "0"}, _part(enable_support="1", support_filament="3"))
 
         assert slicer_3mf_convert.plate_used_slots(source, 1) == {1}
+
+    def test_a_parts_pick_is_laid_over_its_objects(self):
+        """The object's pick counts too (a part without one of its own prints it); the part's own wins for the part."""
+        source = _plate_with_objects({"enable_support": "0"}, _meta(wall_filament="2") + _part(wall_filament="3"))
+
+        assert slicer_3mf_convert.plate_used_slots(source, 1) == {1, 2, 3}
+
+    def test_every_object_on_the_plate_counts(self):
+        source = _plate_with_objects(
+            {"enable_support": "0"}, other=_meta(enable_support="1", support_filament="3"), together=True
+        )
+
+        assert slicer_3mf_convert.plate_used_slots(source, 1) == {1, 3}
+
+    def test_the_slices_own_slots_count_beside_the_objects(self):
+        """Every object on the plate switches supports off and the slice's support slot still counts: an
+        over-count only leaves a person's pick alone, where an under-count would replace it."""
+        source = _plate_with_objects({"enable_support": "1", "support_filament": "3"}, _meta(enable_support="0"))
+
+        assert slicer_3mf_convert.plate_used_slots(source, 1) == {1, 3}
 
 
 class TestProcessSlotsInConfig:
@@ -384,6 +407,13 @@ class TestTheSlice:
         source = _plate_with_objects({"enable_support": "0"}, _meta(enable_support="1", support_filament="3"))
 
         assert (await _slice(source))["sent"] == [PLA, PLA, PETG]
+
+    async def test_the_sliced_plates_objects_decide(self):
+        """Plate 2's object switches its own supports on: slicing plate 2 keeps the support slot's profile."""
+        source = _plate_with_objects({"enable_support": "0"}, other=_meta(enable_support="1", support_filament="3"))
+
+        assert (await _slice(source))["sent"] == [PLA, PLA, PLA]
+        assert (await _slice(source, plate=2))["sent"] == [PLA, PLA, PETG]
 
     async def test_no_plate_is_plate_one(self):
         """The sidecar slices plate 1 when none is named (``--slice 1``)."""

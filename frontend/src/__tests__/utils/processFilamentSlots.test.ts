@@ -97,6 +97,18 @@ describe('plateProcessFilamentSlots', () => {
     expect(plateProcessFilamentSlots({ enable_support: '0' }, [object({}, [{ wall_filament: '2' }])])).toEqual(
       new Set([2]),
     );
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0' }, [object({ wall_filament: '2' }, [{ wall_filament: '3' }])]),
+    ).toEqual(new Set([2, 3]));
+  });
+
+  it('every object on the plate counts', () => {
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0', support_filament: '2' }, [
+        object({}),
+        object({ enable_support: '1' }),
+      ]),
+    ).toEqual(new Set([2]));
   });
 
   it("the slice's own slots count beside the objects'", () => {

@@ -2055,6 +2055,12 @@ def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings
     (:func:`plate_object_slot_settings`). ``cfg`` counts on its own as well, so
     a plate whose every object switches supports off still keeps the support
     slot: counting a slot as used only leaves the person's pick for it alone.
+
+    The values are read as Bambu Studio reads them, and every part counts. A
+    negative volume or a support blocker or enforcer builds no region in either
+    slicer, and OrcaSlicer reads an object's Bambu Studio picker "1" as "the
+    object's own filament": the count can be wider than what prints, never
+    narrower.
     """
     slots = process_slots_in_config(cfg)
     for own, parts in objects:
