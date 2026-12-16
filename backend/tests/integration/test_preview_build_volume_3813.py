@@ -71,7 +71,11 @@ class TestExtractBuildVolume:
     def test_an_area_that_does_not_start_at_0_0(self):
         assert _volume(_sliced_3mf(area=["-10x-10", "246x-10", "246x246", "-10x246"]))["x"] == 256.0
 
-    @pytest.mark.parametrize("area", [None, [], ["junk"], ["0x0"], "350x320", ["nanxnan", "0x0"]])
+    # The last case: corners each finite, their span past a float – no bed, not an infinite one.
+    @pytest.mark.parametrize(
+        "area",
+        [None, [], ["junk"], ["0x0"], "350x320", ["nanxnan", "0x0"], ["-1e308x0", "1e308x0", "1e308x1", "-1e308x1"]],
+    )
     def test_no_area_keeps_the_default_bed_with_the_height(self, area):
         assert _volume(_sliced_3mf(area=area)) == {"x": 256.0, "y": 256.0, "z": 325.0}
 

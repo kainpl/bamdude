@@ -1216,7 +1216,9 @@ def extract_build_volume_from_3mf(zf: zipfile.ZipFile) -> dict[str, float] | Non
             ys.append(y)
     width = max(xs) - min(xs) if xs else 0.0
     depth = max(ys) - min(ys) if ys else 0.0
-    has_area = width > 0 and depth > 0
+    # Finite corners can still span past a float (-1e308 to 1e308): such a bed is no bed,
+    # and an infinite one would fail the JSON answer that carries it.
+    has_area = math.isfinite(width) and math.isfinite(depth) and width > 0 and depth > 0
     height = data.get("printable_height")
     if isinstance(height, list):
         height = height[0] if height else None

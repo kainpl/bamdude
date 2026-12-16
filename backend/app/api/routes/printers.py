@@ -2954,12 +2954,14 @@ async def get_printer_file_plates(
     # FTP, and holding the request's session across that is exactly the pool
     # exhaustion #2572 / ``_load_printer_or_404`` exist to prevent. ⚠️ The zip
     # parse inside ``_plates_from_archive`` is file I/O for the same reason, so it
-    # runs AFTER the block: the session maker is ``expire_on_commit=False`` and
-    # nothing commits here, so the row's loaded columns still read once it is
+    # runs AFTER the block, in a thread: the session maker is ``expire_on_commit=False``
+    # and nothing commits here, so the row's loaded columns still read once it is
     # detached — and the pooled connection is back before the parse starts.
     async with database.async_session() as db:
         archive = await find_archive_for_sd_file(db, printer_id, filename)
-    answer = None if archive is None else _plates_from_archive(printer_id, path, filename, archive)
+    answer = (
+        None if archive is None else await asyncio.to_thread(_plates_from_archive, printer_id, path, filename, archive)
+    )
     if answer is not None:
         return answer
 
