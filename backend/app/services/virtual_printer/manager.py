@@ -525,8 +525,8 @@ class VirtualPrinterInstance:
         # library still waiting out ``_PRINT_COMMAND_WINDOW`` for theirs.
         self._slicer_print_options_at: dict[str, float] = {}
         self._kept_uploads: dict[str, _KeptUpload] = {}
-        # The ``sequence_id`` of the command that queued each name's upload, and when (a repeat is ignored).
-        self._used_commands: dict[str, tuple[str, float]] = {}
+        # Every ``sequence_id`` bound to or used by an upload of each name, and when (a repeat is ignored).
+        self._used_commands: dict[str, dict[str, float]] = {}
         # The newest arrival of each name still being stored, and the command bound to an arrival being stored.
         self._arrivals: dict[str, object] = {}
         self._bound_commands: dict[object, tuple[dict, float]] = {}
@@ -971,6 +971,7 @@ class VirtualPrinterInstance:
                 await self._enqueue_printed(library_file, command, sender, key)
                 return
             # It names other bytes: an upload of the name still on its way is its own.
+            self._forget_command(key, command)
             self._stash_command(key, command, came)
         if not newest:
             logger.info(
@@ -1014,6 +1015,11 @@ class VirtualPrinterInstance:
             self._slicer_print_options.pop(key, None)
             self._slicer_print_options_at.pop(key, None)
             return None
+        if self._is_repeat(key, command):
+            # A copy of a command an upload of the name already took (it came first and stayed): never used.
+            self._slicer_print_options.pop(key, None)
+            self._slicer_print_options_at.pop(key, None)
+            return None
         if not _md5_agrees(command, md5):
             # It names other bytes: an upload still on its way is its own.
             return None
@@ -1022,30 +1028,39 @@ class VirtualPrinterInstance:
         return command
 
     def _note_used_command(self, key: str, command: dict) -> None:
-        """Remember the ``sequence_id`` of a command that queued its upload, for the window."""
+        """Remember the ``sequence_id`` of a command bound to or used by an upload of ``key``, for the window."""
         sequence = command.get("sequence_id")
         if sequence is None:
             return
         now = time.monotonic()
-        self._used_commands = {k: v for k, v in self._used_commands.items() if now - v[1] <= _PRINT_COMMAND_WINDOW}
-        while len(self._used_commands) >= _KEPT_UPLOADS_LIMIT:
-            self._used_commands.pop(next(iter(self._used_commands)))
-        self._used_commands[key] = (str(sequence), now)
+        pruned = {}
+        for name, sequences in self._used_commands.items():
+            fresh = {s: at for s, at in sequences.items() if now - at <= _PRINT_COMMAND_WINDOW}
+            if fresh:
+                pruned[name] = fresh
+        self._used_commands = pruned
+        if key not in self._used_commands:
+            while len(self._used_commands) >= _KEPT_UPLOADS_LIMIT:
+                self._used_commands.pop(next(iter(self._used_commands)))
+        self._used_commands.setdefault(key, {})[str(sequence)] = now
+
+    def _forget_command(self, key: str, command: dict) -> None:
+        """A bound command that named other bytes goes back to wait for its own upload: it is no repeat."""
+        sequence = command.get("sequence_id")
+        if sequence is not None and key in self._used_commands:
+            self._used_commands[key].pop(str(sequence), None)
 
     def _is_repeat(self, key: str, data: dict) -> bool:
-        """Whether a command is a copy of the one that already queued this name's upload (same ``sequence_id``).
+        """Whether a command is a copy of one already bound to or used by an upload of this name (``sequence_id``).
 
         A slicer may send ``project_file`` twice. Bambu Studio numbers every command anew, so a second Print
         -- of the next plate of the same project, which uploads under the same name -- is never a repeat.
         """
-        used = self._used_commands.get(key)
         sequence = data.get("sequence_id")
-        return (
-            used is not None
-            and sequence is not None
-            and used[0] == str(sequence)
-            and time.monotonic() - used[1] <= _PRINT_COMMAND_WINDOW
-        )
+        if sequence is None:
+            return False
+        at = self._used_commands.get(key, {}).get(str(sequence))
+        return at is not None and time.monotonic() - at <= _PRINT_COMMAND_WINDOW
 
     async def _print_command_decides(self, key: str, data: dict) -> None:
         """A print command, with «Send» going to the library: it queues its upload, or waits for it."""
@@ -1057,8 +1072,10 @@ class VirtualPrinterInstance:
         if storing is not None and storing not in self._bound_commands:
             # An upload of the name is being stored now -- Bambu Studio sends Print's command right after the
             # FTP 226. The command is that upload's, the newest of the name at this moment, however the
-            # storing of it and of any other upload of the name ends.
+            # storing of it and of any other upload of the name ends. Only the first is bound; a copy of it is a
+            # repeat from now on (review r4).
             self._bound_commands[storing] = (dict(data), time.monotonic())
+            self._note_used_command(key, data)
             return
         kept = self._kept_uploads.get(key)
         if kept is not None and time.monotonic() - kept.at > _PRINT_COMMAND_WINDOW:

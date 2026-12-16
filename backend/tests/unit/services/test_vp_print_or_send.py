@@ -380,3 +380,69 @@ async def test_a_command_bound_to_an_upload_whose_save_fails_is_dropped(vp, tmp_
 
     vp._enqueue_print_queue.assert_not_awaited()
     assert vp._slicer_print_options == {} and vp._bound_commands == {}
+
+
+THIRD_FILE = SimpleNamespace(id=53, filename=NAME, file_metadata={})
+
+
+async def test_a_repeat_while_its_upload_is_stored_never_prints_the_next_send(vp, tmp_path):
+    # The slicer sends the same command twice while the upload is being stored (review r4).
+    printed, later = _write(tmp_path, "print", b"plate 1"), _write(tmp_path, "later", b"sent")
+    save = _GatedSave({printed: PRINT_FILE, later: THIRD_FILE})
+    vp._save_to_library = save
+
+    task = asyncio.create_task(vp.on_file_received(printed, "10.0.0.5"))
+    await save.entered[printed].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    save.gates[printed].set()
+    await task
+    save.gates[later].set()
+    await vp.on_file_received(later, "10.0.0.5")
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._kept_uploads[NAME].library_file is THIRD_FILE
+
+
+async def test_a_command_first_print_repeated_while_stored_never_prints_the_next_send(vp, tmp_path):
+    # An older slicer: the command before the upload, its copy while the upload is stored (review r4).
+    printed, later = _write(tmp_path, "print", b"plate 1"), _write(tmp_path, "later", b"sent")
+    save = _GatedSave({printed: PRINT_FILE, later: THIRD_FILE})
+    vp._save_to_library = save
+
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    task = asyncio.create_task(vp.on_file_received(printed, "10.0.0.5"))
+    await save.entered[printed].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    save.gates[printed].set()
+    await task
+    save.gates[later].set()
+    await vp.on_file_received(later, "10.0.0.5")
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._slicer_print_options == {}
+
+
+async def test_every_plates_number_is_remembered_when_they_are_queued_out_of_order(vp, tmp_path):
+    # Two plates of one name, plate 2 queued first; then a repeat of plate 2's command and a Send (review r4).
+    plate1, plate2 = _write(tmp_path, "p1", b"plate 1"), _write(tmp_path, "p2", b"plate 2")
+    later = _write(tmp_path, "later", b"sent")
+    save = _GatedSave({plate1: LIBRARY_FILE, plate2: PRINT_FILE, later: THIRD_FILE})
+    vp._save_to_library = save
+
+    t1 = asyncio.create_task(vp.on_file_received(plate1, "10.0.0.5"))
+    await save.entered[plate1].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    t2 = asyncio.create_task(vp.on_file_received(plate2, "10.0.0.5"))
+    await save.entered[plate2].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "10"})
+    save.gates[plate2].set()
+    await t2
+    save.gates[plate1].set()
+    await t1
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "10"})
+    save.gates[later].set()
+    await vp.on_file_received(later, "10.0.0.5")
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE, LIBRARY_FILE]
+    assert vp._kept_uploads[NAME].library_file is THIRD_FILE
