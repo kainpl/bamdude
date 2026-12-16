@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+import zlib
 from io import BytesIO
 
 import pytest
@@ -152,8 +153,6 @@ class TestHeightRanges:
 
 class TestEntriesThatCannotBeRead:
     def test_the_error_family_covers_what_zipfile_raises(self):
-        import zlib
-
         assert {zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError} <= set(ZIP_READ_ERRORS)
 
     @pytest.mark.parametrize("damage", [_damaged, _unknown_method], ids=["deflate", "method"])
@@ -181,6 +180,26 @@ class TestEntriesThatCannotBeRead:
 
         with zipfile.ZipFile(BytesIO(damage(entries, "Metadata/project_settings.config"))) as zf:
             assert read_project_settings(zf) == {}
+
+    @pytest.mark.parametrize(
+        "error",
+        [EOFError(), NotImplementedError("method"), zlib.error("data")],
+        ids=["eof", "method", "zlib"],
+    )
+    def test_the_slice_leaves_the_picks_alone_on_any_read_error(self, error, monkeypatch):
+        """Whatever a reader lets through, ``plate_used_slots`` answers "every slot is used", never a crash.
+
+        The readers above treat a damaged entry as missing by themselves; this
+        pins the slice's own net for one that does not.
+        """
+        from backend.app.services import slicer_3mf_convert
+        from backend.app.utils import threemf_tools
+
+        def unreadable(*_args):
+            raise error
+
+        monkeypatch.setattr(threemf_tools, "plate_model_slots", unreadable)
+        assert slicer_3mf_convert.plate_used_slots(_file(_plate()), 1) is None
 
 
 SLICE_INFO = """<config><plate><metadata key="index" value="1"/>
