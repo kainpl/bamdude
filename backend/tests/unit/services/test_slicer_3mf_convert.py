@@ -115,8 +115,8 @@ def test_substitute_support_material_slot_preserved():
 
 
 def test_substitute_support_disabled_still_substitutes_unused():
-    # When supports are off, slot 2 is genuinely unused — the temp-spread
-    # validator still needs the substitution to succeed.
+    # When supports are off, slot 2 is genuinely unused — the slicer's
+    # loaded-filament compatibility check still reads its profile.
     model_settings = (
         b"<config>"
         b'<object id="1"><metadata key="extruder" value="1"/></object>'

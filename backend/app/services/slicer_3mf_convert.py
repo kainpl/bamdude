@@ -14,7 +14,7 @@ What remains:
 - ``extract_source_printer_model`` — canonical model code of the source 3MF.
 - ``merge_plate_3mfs`` — combine N single-plate slices into one multi-plate 3MF.
 - ``substitute_unused_plate_filaments`` — keep BambuStudio's loaded-filament
-  temperature validator happy on multi-plate projects.
+  printer-compatibility check happy on multi-plate projects.
 """
 
 from __future__ import annotations
@@ -422,18 +422,22 @@ def substitute_unused_plate_filaments(
     slot that needed it most, and — with more than one unused slot — it
     propagated slot 1's own preset (in the reported case an ``@Bambu Lab H2D``
     profile baked into the source 3MF) into every other unused slot, blocking an
-    A1 slice on slots the plate doesn't even use. BambuStudio validates every
-    loaded filament for printer compatibility too ("filament preset X (slot N)
-    is not compatible with printer Y", exit -5), not just material spread.
+    A1 slice on slots the plate doesn't even use: BambuStudio checks every
+    loaded filament profile against the printer ("filament preset X (slot N)
+    is not compatible with printer Y", exit -5), the slots the plate prints
+    with or not.
 
     Why: the slice modal lets the user pick a filament profile per slot, but
     each plate in a multi-plate project only uses a subset of those slots.
-    The modal still submits the unused rows' dropdown values, and BambuStudio
-    validates every loaded filament for material compatibility — PLA in a used
-    slot + ABS defaulted into an unused slot trips "the temperature difference
-    of the filaments used is too large" (exit 194). Substituting unused entries
-    with slot 1's filament keeps the array length intact (so the source 3MF's
-    per-slot references stay valid) while making the loaded set homogeneous.
+    The modal still submits the unused rows' dropdown values, and that check
+    reads them all. Substituting unused entries with the anchor's filament
+    keeps the array length intact (so the source 3MF's per-slot references
+    stay valid) while every loaded profile is one the plate prints with.
+
+    The temperature check ("the temperature difference of the filaments used
+    is too large", exit 194) is no reason for it: it reads only the filaments
+    the plate prints with (``Print::extruders()``), in OrcaSlicer and in every
+    Bambu Studio that had it (2.9.1 removed it), so no unused slot trips it.
 
     ``support_slots``: see :func:`plate_used_slots`.
 
@@ -464,7 +468,7 @@ def substitute_unused_plate_filaments(
     if substituted:
         logger.info(
             "Substituted slot-%s filament for unused slot(s) %s on plate %s "
-            "(avoids the loaded-filament temp-spread and printer-compat validators)",
+            "(avoids the loaded-filament printer-compatibility check)",
             anchor_slot,
             substituted,
             plate_id,
