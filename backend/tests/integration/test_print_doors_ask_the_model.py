@@ -323,9 +323,11 @@ DOORS = {
 EDIT_ROUTES = {"bulk_update_queue_items", "update_queue_item", "update_batch"}
 # Rules that refuse on a compatibility verdict of their own: they judge a model, not a captured
 # file on a named printer, and say it in their own words. A refusal is a ``raise`` or a call to a
-# function named for refusing, under an ``if`` that compares with a verdict ("incompatible", or a
-# literal tuple, list or set holding one), in its body or its ``else``. The version wizard and the
-# order's working plan record a mismatch as an issue instead; they refuse nothing here.
+# function named for refusing, in the body or the plain ``else`` (not an ``elif``) of an ``if`` whose
+# test compares with a verdict literal (any of VERDICTS, or a literal tuple, list or set holding one).
+# Not seen: a verdict held in a flag or a named constant first, a refusal returned as a value, and a
+# second rule inside a function already listed. The version wizard and the order's working plan
+# record a mismatch as an issue instead; they refuse nothing here.
 OWN_RULES = {
     "api/routes/auto_queue.py": {"_validate_model_update"},  # an AutoQueue job's target model
     "services/auto_queue_add.py": {"add_items_to_auto_queue"},  # the target model of a new AutoQueue job
@@ -382,7 +384,9 @@ def _refuses_on_a_verdict(node) -> bool:
     compares = [c for c in ast.walk(node.test) if isinstance(c, ast.Compare)]
     if not any(_names_a_verdict(side) for c in compares for side in (c.left, *c.comparators)):
         return False
-    return any(_is_refusal(inner) for stmt in (*node.body, *node.orelse) for inner in ast.walk(stmt))
+    # An ``elif`` is an ``if`` of its own, judged by its own test.
+    plain_else = [] if len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If) else node.orelse
+    return any(_is_refusal(inner) for stmt in (*node.body, *plain_else) for inner in ast.walk(stmt))
 
 
 def _calls_the_edit_check(node) -> bool:

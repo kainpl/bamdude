@@ -86,6 +86,24 @@ describe('PrinterSelector – a file sliced for another model', () => {
     expect(onMultiSelect).toHaveBeenLastCalledWith([P1S.id]);
   });
 
+  it('selects every printer shown once a matrix request has failed: the server decides', async () => {
+    const onMultiSelect = vi.fn();
+    render(
+      <PrinterSelector
+        printers={[X1C, P1S]}
+        selectedPrinterIds={[]}
+        onMultiSelect={onMultiSelect}
+        allowMultiple
+        slicedForModel="P1S"
+        modelMatrixPending={false}
+      />,
+    );
+
+    await userEvent.click(screen.getByText('show all'));
+    await userEvent.click(screen.getByText('Select all'));
+    expect(onMultiSelect).toHaveBeenLastCalledWith([X1C.id, P1S.id]);
+  });
+
   it('keeps a picked one clickable, so the pick can be undone', async () => {
     const onMultiSelect = vi.fn();
     render(
