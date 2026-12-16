@@ -8,6 +8,7 @@ plate prints with. The lines below are the ones from the reporter's file.
 """
 
 import io
+import threading
 import zipfile
 
 import defusedxml.ElementTree as ET
@@ -166,11 +167,21 @@ async def test_the_preview_slice_is_handed_repaired_model_settings(monkeypatch):
 
     monkeypatch.setattr(slice_preview, "SlicerApiService", _Service)
     slice_preview._preview_cache.clear()
+    # The repair rewrites the whole zip: it runs off the event loop's thread.
+    loop_thread, repair_threads = threading.get_ident(), []
+    real_repair = slice_preview.repair_3mf_model_settings
+
+    def repair(data):
+        repair_threads.append(threading.get_ident())
+        return real_repair(data)
+
+    monkeypatch.setattr(slice_preview, "repair_3mf_model_settings", repair)
 
     await slice_preview.get_preview_filaments(
         kind="library", source_id=1, plate_id=1, file_bytes=_3mf(BROKEN), file_name="m.3mf", api_url="http://sidecar"
     )
 
     assert sent, "the preview slice ran"
+    assert repair_threads and loop_thread not in repair_threads
     with zipfile.ZipFile(io.BytesIO(sent[0])) as zf:
         ET.fromstring(zf.read("Metadata/model_settings.config"))
