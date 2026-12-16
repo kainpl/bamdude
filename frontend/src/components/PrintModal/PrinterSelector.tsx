@@ -237,6 +237,7 @@ export function PrinterSelector({
   onUpdatePrinterConfig,
   slicedForModel,
   modelMatrix,
+  modelMatrixPending = false,
   swapCompatible,
   pausedQueuePrinterIds,
 }: PrinterSelectorWithMappingProps) {
@@ -376,8 +377,9 @@ export function PrinterSelector({
       'incompatible';
 
   // Before the compatibility matrix has arrived only the file's own model is known to run it.
+  // Once its request has ended, answered or failed, every printer is judged as the dialog judges it.
   const notYetJudged = (printer: { id: number; model?: string | null }) =>
-    !!slicedForModel && !modelMatrix &&
+    !!slicedForModel && modelMatrixPending &&
     modelCompatibility(slicedForModel, printerStatusMap.get(printer.id)?.effective_model || printer.model) !== 'exact';
   const handleSelectAll = () => {
     const selectable = displayPrinters.filter(

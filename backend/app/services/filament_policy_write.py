@@ -198,6 +198,8 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None, filame
                 target = await db.get(Printer, queue.printer_id) if queue.printer_id is not None else None
             file_model = requirements.model if requirements else None
             if target is not None:
+                # A backstop: the edit routes ask first (``_check_item_model_for_queue``),
+                # with the same bytes, plate and printer; this answers only if one stops.
                 printer_model_gate.check(file_model, queue.printer_id, target.model)
             effective = printer_manager.effective_model_for(queue.printer_id, target.model) if target else None
             stored["exact_model"] = model_compatibility(file_model, effective) == "exact"

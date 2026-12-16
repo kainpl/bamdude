@@ -450,6 +450,9 @@ export interface PrinterSelectorProps {
   /** Suggested model from sliced file (for pre-selection) */
   slicedForModel?: string | null;
   modelMatrix?: Record<string, string[]>;
+  /** The compatibility matrix has not arrived yet: only the file's own model is known to run it.
+   *  The same signal the dialog holds Print by; a request that failed is no longer pending. */
+  modelMatrixPending?: boolean;
   /** File is swap mode compatible - filter to swap-enabled printers only */
   swapCompatible?: boolean;
   /** Printers whose queue the operator has paused. They stay selectable — the

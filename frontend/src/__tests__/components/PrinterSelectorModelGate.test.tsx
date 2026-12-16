@@ -77,6 +77,7 @@ describe('PrinterSelector – a file sliced for another model', () => {
         onMultiSelect={onMultiSelect}
         allowMultiple
         slicedForModel="P1S"
+        modelMatrixPending
       />,
     );
 

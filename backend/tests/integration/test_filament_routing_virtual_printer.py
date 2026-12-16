@@ -20,6 +20,7 @@ from backend.app.services.virtual_printer.manager import VirtualPrinterInstance
 from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
 from backend.tests.integration.queue_test_database import test_engine  # noqa: F401
 from backend.tests.integration.test_filament_routing_dispatch import setup_source
+from backend.tests.integration.test_queue_writers_all_capture import blobs, staging_litter
 
 pytestmark = pytest.mark.integration
 
@@ -51,6 +52,7 @@ async def test_vp_rejects_captured_incompatible_model_despite_stale_library_meta
 
     await vp._add_to_print_queue(Path(source.file_path), "127.0.0.1")
     assert (await db_session.execute(select(PrintQueueItem))).scalar_one_or_none() is None
+    assert await blobs(db_session) == [] and staging_litter() == []
 
 
 async def test_vp_stamps_compatible_captured_file_as_non_exact(

@@ -2546,6 +2546,8 @@ export function PrintModal({
 
   // Until the compatibility matrix has arrived every pair that is not the file's own model reads
   // "unknown", which the server may still refuse: such a pick waits for it rather than going out.
+  // A request that failed (after the client's retry) holds nothing: the server's gate decides,
+  // and refuses each printer that cannot run the file by name.
   const notYetJudged = (target: string | null | undefined) =>
     modelMatrixPending && modelCompatibility(slicedForModel, target) !== 'exact';
   const incompatibleModelSelection = !!slicedForModel && (
@@ -3203,6 +3205,7 @@ export function PrintModal({
                 onUpdatePrinterConfig={multiPrinterMapping.updatePrinterConfig}
                 slicedForModel={slicedForModel}
                 modelMatrix={modelMatrix?.models}
+                modelMatrixPending={modelMatrixPending}
                 swapCompatible={swapFact === true}
               />
             )}

@@ -4804,9 +4804,10 @@ async def _enqueue_order_plan(
     filed, not whether the machine can take it now. The only thing this endpoint
     may ask about a printer's READINESS is that it exists and is not archived;
     plate clear, drying, stagger, filament remain ``check_queue``'s question,
-    asked again at dispatch. Nothing here reads live printer state or ranks
-    anything. Its model and its swap-mode setting are read, but only to fill the
-    row being written — never to decide whether to write it.
+    asked again at dispatch. Nothing here ranks anything. Its model is read to
+    refuse a file it cannot run (``printer_model_gate``, the rule of every door
+    that names a printer: capability, not readiness; an upgrade kit the printer
+    reports live counts), and, with its swap-mode setting, to fill the row.
 
     ⚠️ **The options come from the operator's saved profile**, the same row the
     print dialog reads before it builds a payload (``preference_options``). This
@@ -4850,8 +4851,9 @@ async def _enqueue_order_plan(
     printer_model: str | None = None
     if data.target.kind == "printer":
         printer = await db.get(Printer, data.target.printer_id)
-        # Exists and is not archived. That is the whole of it — see the warning
-        # above before adding a third condition here.
+        # Exists and is not archived. That is the whole of its readiness — see the
+        # warning above before adding a third condition here; the model check below
+        # is a capability, asked of every plate.
         if printer is None or printer.archived:
             raise HTTPException(status_code=404, detail="Printer not found")
         printer_id = printer.id

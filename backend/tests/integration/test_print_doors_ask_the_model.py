@@ -149,7 +149,25 @@ async def test_reprint_refuses_an_archive_the_printer_cannot_run(
 
     _refused(response)
     assert await _rows(db_session) == 0
+    assert await blobs(db_session) == [] and staging_litter() == []
     mqtt._client.publish.assert_not_called()
+
+
+async def test_a_queued_job_is_not_moved_to_a_printer_that_cannot_run_it(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch, sessions
+):
+    """The single edit, as a move: the job stays on the printer it was queued for."""
+    a1_printer, _ = await _printer(db_session, printer_factory, monkeypatch, "A1")
+    p1s_printer, _ = await _printer(db_session, printer_factory, monkeypatch, "P1S")
+    a1 = await _file(db_session, tmp_path, A1, "a1.gcode.3mf")
+    queued = await committing_client.post("/api/v1/queue/", json={"queue_id": a1_printer.id, "library_file_id": a1.id})
+    assert queued.status_code == 200, queued.text
+    item_id = queued.json()["id"]
+
+    _refused(await committing_client.patch(f"/api/v1/queue/{item_id}", json={"queue_id": p1s_printer.id}))
+
+    row = await db_session.get(PrintQueueItem, item_id, populate_existing=True)
+    assert row.queue_id == a1_printer.id
 
 
 async def test_a_printer_that_accepts_the_file_takes_it(
@@ -255,15 +273,17 @@ async def test_the_queue_add_doors_refuse_it(
     assert len(await blobs(db_session)) == kept and staging_litter() == []
 
 
-@pytest.mark.parametrize("scene", ["library", "queue"])
+@pytest.mark.parametrize("scene", ["library", "queue", "print-now"])
 async def test_the_bot_refuses_it_and_says_why(db_session, tmp_path, printer_factory, monkeypatch, sessions, scene):
-    """The library scene's «add to queue» and the queue scene's confirm, with the door's own sentence."""
-    from backend.app.services.telegram_handlers.library_scene import cb_library_add_queue
+    """The library scene's «add to queue» and «print now», and the queue scene's confirm, with the
+    door's own sentence."""
+    from backend.app.services.telegram_handlers.library_scene import cb_library_add_queue, cb_library_print_now
     from backend.app.services.telegram_handlers.queue_scene import cb_qadd_confirm
 
-    printer, _mqtt = await _printer(db_session, printer_factory, monkeypatch, "P1S")
+    printer, mqtt = await _printer(db_session, printer_factory, monkeypatch, "P1S")
     a1 = await _file(db_session, tmp_path, A1, "a1.gcode.3mf")
-    callback, state = a_callback(), a_state({"file_id": a1.id, "printer_id": printer.id})
+    state_data = {"file_id": a1.id, "printer_id": printer.id, "file_name": a1.filename, "printer_name": printer.name}
+    callback, state = a_callback(), a_state(state_data)
 
     with (
         patch("backend.app.services.telegram_handlers.start.cmd_start", new=AsyncMock()),
@@ -271,12 +291,15 @@ async def test_the_bot_refuses_it_and_says_why(db_session, tmp_path, printer_fac
     ):
         if scene == "library":
             await cb_library_add_queue(callback, state, tg_chat=None)
+        elif scene == "print-now":
+            await cb_library_print_now(callback, state, tg_chat=None)
         else:
             await cb_qadd_confirm(callback, state, tg_chat=None)
 
     assert answered(callback) == REFUSED
     assert await _rows(db_session) == 0
     assert await blobs(db_session) == [] and staging_litter() == []
+    mqtt._client.publish.assert_not_called()
 
 
 # The doors that put a captured file on a named printer, each of which asks the gate.
@@ -295,15 +318,23 @@ DOORS = {
     "services/telegram_handlers/queue_scene.py": {"cb_qadd_confirm"},
     "services/virtual_printer/manager.py": {"_add_to_print_queue"},
 }
-# Rules that refuse on an "incompatible" verdict of their own: they judge a model, not a captured
-# file on a named printer, and say it in their own words.
+# The edit routes ask through one helper, which DOORS holds to the gate; each route must call it.
+# (``routing_update`` asks again as a backstop, so a route that stopped would not show in a refusal.)
+EDIT_ROUTES = {"bulk_update_queue_items", "update_queue_item", "update_batch"}
+# Rules that refuse on a compatibility verdict of their own: they judge a model, not a captured
+# file on a named printer, and say it in their own words. A refusal is a ``raise`` or a call to a
+# function named for refusing, under an ``if`` that compares with a verdict ("incompatible", or a
+# literal tuple, list or set holding one), in its body or its ``else``. The version wizard and the
+# order's working plan record a mismatch as an issue instead; they refuse nothing here.
 OWN_RULES = {
     "api/routes/auto_queue.py": {"_validate_model_update"},  # an AutoQueue job's target model
     "services/auto_queue_add.py": {"add_items_to_auto_queue"},  # the target model of a new AutoQueue job
+    "services/auto_queue_eligibility.py": {"find_eligible_printer"},  # AutoQueue's routing by model
     "services/auto_queue_scheduler.py": {"_assign"},  # AutoQueue picking a printer for a model
     "services/order_plan_submission.py": {"claim", "register"},  # an order plan's recipe for a printer
     "services/printer_model_gate.py": {"check"},  # the gate itself
 }
+VERDICTS = {"incompatible", "exact", "compatible"}
 APP = Path(__file__).resolve().parents[2] / "app"
 
 
@@ -328,16 +359,36 @@ def _asks_the_gate(node) -> bool:
     )
 
 
-def _refuses_on_incompatible(node) -> bool:
+def _names_a_verdict(side) -> bool:
+    if isinstance(side, ast.Constant):
+        return side.value in VERDICTS
+    if isinstance(side, ast.Tuple | ast.List | ast.Set):
+        return any(isinstance(element, ast.Constant) and element.value in VERDICTS for element in side.elts)
+    return False
+
+
+def _is_refusal(node) -> bool:
+    if isinstance(node, ast.Raise):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+    return "refus" in name.lower() or "reject" in name.lower()
+
+
+def _refuses_on_a_verdict(node) -> bool:
     if not isinstance(node, ast.If):
         return False
     compares = [c for c in ast.walk(node.test) if isinstance(c, ast.Compare)]
-    names = any(
-        isinstance(side, ast.Constant) and side.value == "incompatible"
-        for c in compares
-        for side in (c.left, *c.comparators)
+    if not any(_names_a_verdict(side) for c in compares for side in (c.left, *c.comparators)):
+        return False
+    return any(_is_refusal(inner) for stmt in (*node.body, *node.orelse) for inner in ast.walk(stmt))
+
+
+def _calls_the_edit_check(node) -> bool:
+    return (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_check_item_model_for_queue"
     )
-    return names and any(isinstance(inner, ast.Raise) for stmt in node.body for inner in ast.walk(stmt))
 
 
 def test_every_door_asks_the_gate():
@@ -346,9 +397,14 @@ def test_every_door_asks_the_gate():
     assert {module: functions for module, functions in missing.items() if functions} == {}
 
 
+def test_every_edit_route_asks_its_check():
+    asked = _walk(_calls_the_edit_check).get("api/routes/print_queue.py", set())
+    assert EDIT_ROUTES - asked == set()
+
+
 def test_no_other_function_refuses_a_model_on_its_own():
-    """A refusal on an "incompatible" verdict is the gate's, or one of the rules named in OWN_RULES."""
-    assert _walk(_refuses_on_incompatible) == OWN_RULES
+    """A refusal on a compatibility verdict is the gate's, or one of the rules named in OWN_RULES."""
+    assert _walk(_refuses_on_a_verdict) == OWN_RULES
 
 
 def test_the_refusal_is_said_in_one_place():
