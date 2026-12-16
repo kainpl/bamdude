@@ -79,11 +79,9 @@ def strip_comments(src: str) -> str:
     while i < n:
         c = src[i]
         if c == '"' or c == "'":
-            j = i + 1
-            while j < n and src[j] != c:
-                j += 2 if src[j] == "\\" else 1
-            out.append(src[i : j + 1])
-            i = j + 1
+            end = _literal_end(src, i) or i + 1
+            out.append(src[i:end])
+            i = end
         elif src.startswith("//", i):
             j = src.find("\n", i)
             i = n if j < 0 else j
@@ -207,10 +205,8 @@ def split_top(text: str, sep: str = ",") -> list[str]:
     parts, depth, start, i = [], 0, 0, 0
     while i < len(text):
         c = text[i]
-        if c == '"':
-            i += 1
-            while i < len(text) and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
+        if c in "\"'" and (end := _literal_end(text, i)):
+            i = end - 1
         elif c in "([{":
             depth += 1
         elif c in ")]}":
@@ -227,8 +223,30 @@ def split_top(text: str, sep: str = ",") -> list[str]:
 _CHAR_LITERAL_RE = re.compile(r"'(?:\\.[^'\n]*|[^'\\\n])'")
 # A string or character literal, a raw string among them: what `_code` blanks.
 _LITERAL_RE = re.compile(
-    r'(?<!\w)(?:u8|[uUL])?R"([^(\s]*)\((?s:.*?)\)\1"|"(?:\\.|[^"\\\n])*"|' + _CHAR_LITERAL_RE.pattern
+    r'(?<!\w)(?:u8|[uUL])?R"([^(\s]*)\((?s:.*?)\)\1"|"(?:\\(?s:.)|[^"\\\n])*"|' + _CHAR_LITERAL_RE.pattern
 )
+# What may prefix a raw string's quote.
+_RAW_PREFIX_RE = re.compile(r"(?<!\w)(?:u8|[uUL])?R")
+
+
+def _literal_end(text: str, i: int) -> int | None:
+    """Just past the string or character literal whose opening quote is at ``i`` (a raw string's prefix written before
+    it), or ``None`` when a ``'`` opens none (a digit separator, ``1'000``). Every scan of the source skips a literal
+    through this, so a quote, a bracket or a comment's mark inside one is not taken for code."""
+    for k in (3, 2, 1):
+        if i >= k and _RAW_PREFIX_RE.fullmatch(text, i - k, i):
+            raw = _LITERAL_RE.match(text, i - k)
+            if raw:
+                return raw.end()
+    literal = _LITERAL_RE.match(text, i)
+    if literal:
+        return literal.end()
+    if text[i] == "'":
+        return None
+    j = i + 1  # A string the pattern does not take (a line break in it): to its next unescaped quote.
+    while j < len(text) and text[j] != '"':
+        j += 2 if text[j] == "\\" else 1
+    return j + 1
 
 
 @functools.lru_cache(maxsize=32)
@@ -272,12 +290,8 @@ def balanced(text: str, start: int) -> int:
     depth, i = 0, start
     while i < len(text):
         c = text[i]
-        if c == '"':
-            i += 1
-            while i < len(text) and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-        elif c == "'" and (char := _CHAR_LITERAL_RE.match(text, i)):
-            i = char.end() - 1
+        if c in "\"'" and (end := _literal_end(text, i)):
+            i = end - 1
         elif c == opener:
             depth += 1
         elif c == closer:
@@ -360,12 +374,8 @@ def statements(text: str) -> list:
         k, depth = j, 0
         while k < n:
             c = text[k]
-            if c == '"':
-                k += 1
-                while k < n and text[k] != '"':
-                    k += 2 if text[k] == "\\" else 1
-            elif c == "'" and (char := _CHAR_LITERAL_RE.match(text, k)):
-                k = char.end() - 1
+            if c in "\"'" and (end := _literal_end(text, k)):
+                k = end - 1
             elif c in "([{":
                 depth += 1
             elif c in ")]}":
@@ -561,10 +571,8 @@ def def_statements(block: str) -> list[str]:
         i, depth = start.start(), 0
         while i < len(block):
             c = block[i]
-            if c == '"':
-                i += 1
-                while i < len(block) and block[i] != '"':
-                    i += 2 if block[i] == "\\" else 1
+            if c in "\"'" and (end := _literal_end(block, i)):
+                i = end - 1
             elif c in "([{":
                 depth += 1
             elif c in ")]}":
@@ -1170,9 +1178,8 @@ def _governs_only(body: str, statement: dict, key: str) -> bool:
 
 
 def _ends_plainly(body: str, statement: dict, by_start: dict[int, dict]) -> bool:
-    """Whether an ``if`` and every ``else if`` after it end with no plain ``else``. An ``else if`` refuses when the
-    ``if``s before it do not, and those refuse anyway: each reads as on its own. A plain ``else`` refuses whenever
-    they do not – under their conditions, which a check read on its own does not carry."""
+    """Whether an ``if`` and every ``else if`` after it end with no plain ``else``: a plain ``else`` refuses whenever
+    the links before it do not – under their conditions, which a check read on its own does not carry."""
     code = _code(body)
     while True:
         link = re.match(r"\s*else\b\s*", code[statement["end"] :])
@@ -1190,22 +1197,79 @@ def _lambda_bodies(body: str) -> tuple[tuple[int, int], ...]:
     return tuple((m.end() - 1, balanced(code, m.end() - 1)) for m in _LAMBDA_RE.finditer(code))
 
 
-def _nested(body: str, statements: tuple[dict, ...]) -> set[int]:
-    """Where the ``if``s that run only under something else start: in what another ``if`` governs, in a plain
-    ``else``, a loop, a ``switch`` or a lambda. The ``if`` of an ``else if`` runs under the ``if``s before it, which
-    refuse anyway (``_ends_plainly``): not nested."""
+def _refuses_only(body: str, statement: dict) -> bool:
+    """Whether what an ``if`` governs is nothing but refusals – ``error_message.emplace(…);``, one or more, under any
+    key: whenever its condition holds, the slice is refused."""
     code = _code(body)
-    holders = [(s["cond_span"][1], s["end"]) for s in statements]
-    holders += [(a, b) for a, b, *_ in _scopes(body)]
-    holders += list(_lambda_bodies(body))
-    holders += [(a, b) for a, b, _ in _else_spans(body) if not re.match(r"else\s+if\b", code[a:])]
-    return {s["start"] for s in statements if any(a < s["start"] < b for a, b in holders)}
+    at, end = _governed(body, statement)
+    seen = False
+    while True:
+        at += len(code[at:end]) - len(code[at:end].lstrip())
+        if at >= end:
+            return seen
+        call = re.match(r"error_message\s*\.\s*emplace\s*\(", code[at:end])
+        if not call:
+            return False
+        close = balanced(code, at + call.end() - 1)
+        step = re.match(r"\s*;", code[close:end])
+        if not step:
+            return False
+        at, seen = close + step.end(), True
+
+
+@functools.lru_cache(maxsize=16)
+def _top_level(body: str) -> tuple[int, ...]:
+    """Where the statements of a function body itself start, and those of a plain block in it (a ``{ … }`` that
+    nothing heads): what runs whenever the function does, up to its first exit. Each statement ends by its kind
+    (``_statement_end``)."""
+    code = _code(body)
+    starts, at = [], 0
+    while True:
+        at += len(code[at:]) - len(code[at:].lstrip())
+        if at >= len(code):
+            return tuple(starts)
+        if code[at] in ";}":  # An empty statement; the end of a plain block.
+            at += 1
+            continue
+        starts.append(at)
+        at = at + 1 if code[at] == "{" else _statement_end(body, at)
+
+
+@functools.lru_cache(maxsize=16)
+def _first_exit(body: str) -> int:
+    """Where the first ``return``, ``throw`` or ``goto`` of a function body is, a lambda's among them: what follows
+    it may not run. The end of the body when there is none."""
+    found = re.search(r"\b(?:return|throw|goto)\b", _code(body))
+    return found.start() if found else len(body)
+
+
+@functools.lru_cache(maxsize=16)
+def _runs_alone(body: str) -> frozenset[int]:
+    """Where the ``if``s start that refuse by their own condition alone – the only ones ``validate_checks`` reads: an
+    ``if`` that starts a statement of the body or of a plain block in it (``_top_level``), so that no ``if``, ``else``,
+    loop, ``switch``, ``try`` or lambda holds it, or an ``else if`` of one whose earlier links refuse whenever they hold
+    (``_refuses_only``); before the body's first exit (``_first_exit``); in a chain that ends in no plain ``else``
+    (``_ends_plainly``). The rule names what is read: an ``if`` of any shape it does not name is printed."""
+    code = _code(body)
+    by_start = {s["start"]: s for s in _if_statements(body)}
+    alone = set()
+    for start in _top_level(body):
+        link = by_start.get(start)
+        if link is None or not _ends_plainly(body, link, by_start):
+            continue
+        while link is not None and link["start"] < _first_exit(body):
+            alone.add(link["start"])
+            step = re.match(r"\s*else\b\s*", code[link["end"] :])
+            if not step or not _refuses_only(body, link):
+                break
+            link = by_start.get(link["end"] + step.end())
+    return frozenset(alone)
 
 
 def _requirements(body: str, statement: dict, statements: tuple[dict, ...], keys: set[str]) -> list[dict] | None:
     """What an option's ``if`` refuses when it governs nothing else: each statement an ``if`` of one option's refused
-    value (``_requirement``) over nothing but that option's refusal – an ``else`` is no such statement. ``None`` when it
-    governs anything more."""
+    value (``_requirement``) over nothing but that option's refusal – an ``else`` is no such statement. ``None``
+    when it governs anything more."""
     code = _code(body)
     by_start = {s["start"]: s for s in statements}
     refuses: list[dict] = []
@@ -1277,12 +1341,15 @@ def validate_checks(
     * the line widths, each at most a number of times the largest nozzle (``line_width``).
 
     A value's own enum check is the panel's form check; the range loop is the range the definitions carry; a check
-    that can never hold (``fmod`` by a factor below its threshold) refuses nothing. A check is read only when what
-    its ``if`` governs is nothing but its own refusal (``error_message.emplace`` under its option's key) – for an
-    option that refuses others, nothing but such checks; the range loop and the line widths only while they name no
-    process option but their own; and a check that runs under something else – in what another ``if`` governs, a
-    plain ``else``, a loop – or ends, itself or after its ``else if``s, in a plain ``else``, not at all. Every process option ``validate`` names
-    anywhere else is printed, never passed over.
+    that can never hold (``fmod`` by a factor below its threshold) refuses nothing. A check is read only when it
+    refuses by its own condition alone (``_runs_alone``): its ``if`` starts a statement of the body or of a plain
+    block in it, or is an ``else if`` after links that do nothing but refuse; no ``return``, ``throw`` or ``goto``
+    comes before it; its chain ends in no plain ``else``; and what it governs is nothing but its own refusal
+    (``error_message.emplace`` under its option's key) – for an option that refuses others, nothing but such checks.
+    A check in any other shape – in a loop, a ``switch``, a ``try``, a lambda, another check or a plain ``else`` – is
+    not read. The line widths are read only as a block of the body itself before its first exit, and only while
+    they name no process option but their own; the range loop only while it names none. Every process option
+    ``validate`` names anywhere else is printed, never passed over.
     """
     if _VALIDATE_SIGNATURE not in print_config:
         return {}, [], ["no validate(const FullPrintConfig&) found: its checks not read"]
@@ -1306,7 +1373,8 @@ def validate_checks(
     if widths_at:
         start, end = _enclosing_block(body, widths_at.start())
         check = _line_widths(body[start:end], defines, keys)
-        if check and named(start, end) <= set(check["keys"]):
+        alone = start in _top_level(body) and start < _first_exit(body)
+        if check and alone and named(start, end) <= set(check["keys"]):
             combined.append(check)
             read_spans.append((start, end))
         else:
@@ -1316,11 +1384,10 @@ def validate_checks(
         return any(a <= span[0] and span[1] <= b for a, b in read_spans)
 
     statements = _if_statements(body)
-    by_start = {s["start"]: s for s in statements}
-    nested = _nested(body, statements)
+    runs_alone = _runs_alone(body)
     for statement in statements:
         span = (statement["start"], statement["end"])
-        if read(span) or statement["start"] in nested or not _ends_plainly(body, statement, by_start):
+        if read(span) or statement["start"] not in runs_alone:
             continue
         cond = statement["cond"]
         compare = _COMPARE_RE.fullmatch(cond)
@@ -1367,10 +1434,11 @@ def validate_checks(
     for start, end in read_spans:
         rest[start:end] = " " * (end - start)
     text = "".join(rest)
-    for call in reversed(list(re.finditer(r"error_message\.emplace\(", text))):
-        end = balanced(text, call.end() - 1)
+    code = _code(text)
+    for call in reversed(list(re.finditer(r"error_message\.emplace\(", code))):
+        end = balanced(code, call.end() - 1)
         text = text[: call.start()] + " " * (end - call.start()) + text[end:]
-    leftover = sorted((set(re.findall(r"cfg\s*\.\s*(\w+)", text)) | set(re.findall(r'"(\w+)"', text))) & keys)
+    leftover = sorted((set(re.findall(r"cfg\s*\.\s*(\w+)", _code(text))) | set(re.findall(r'"(\w+)"', text))) & keys)
     if leftover:
         notes.append(f"validate checks {', '.join(leftover)} in a form not read")
     for check in combined:
@@ -1391,8 +1459,13 @@ _ANY_SOURCE = (
     r"(?:[\w\])]\s*(?:\.|->)\s*config\(\)|\bm_default_(?:object|region)_config|\bm_config|\bconfig|\bthis)"
     r"\s*(?:\.|->)\s*"
 )
-# A name given to a configuration (`const PrintObjectConfig &ocfg = object->config();`).
-_CONFIG_NAME_RE = r"(\w+)\s*=\s*(?:[^;=]*?(?:\.|->)\s*config\(\)|m_config|m_default_(?:object|region)_config)\s*;"
+# A name given to a configuration: one assigned (`const auto &ocfg = object->config();`, `auto &oc(m_config);`), or
+# one declared of a configuration's type (`const PrintObjectConfig &oc`, a lambda's parameter among them).
+_CONFIG = r"(?:[^;=]*?(?:\.|->)\s*config\(\)|m_config|m_default_(?:object|region)_config)"
+_CONFIG_NAME_RE = (
+    rf"(\w+)\s*=\s*{_CONFIG}\s*;|\bauto\s*[&*]*\s*(\w+)\s*[({{]\s*{_CONFIG}\s*[)}}]\s*;"
+    r"|\b\w*Config(?:Base)?\s*[&*]+\s*(\w+)\b"
+)
 # OrcaSlicer's bridge loop skips a width of 0, which the slicer does not check: read with the bridge.
 _BRIDGE_SKIP_RE = r"if\s*\(\s*bridge_width\s*<=\s*0\.?\s*\)\s*continue\s*;"
 _FOR_KEYS_RE = re.compile(r"for\s*\(\s*const\s+char\s*\*\s*opt_key\s*:\s*\{([^}]*)\}\s*\)")
@@ -1569,12 +1642,17 @@ def _scopes(body: str) -> tuple[tuple[int, int, str, tuple[int, int]], ...]:
     return tuple(scopes)
 
 
-# A lambda: its captures, its parameters, its return type, the `{` of its body.
-_LAMBDA_RE = re.compile(r"\[[^\[\]]*\]\s*(?:\([^()]*\)\s*)?(?:mutable\s*)?(?:->\s*[\w:<>,\s*&]+?\s*)?\{")
-# A `return` of no refusal.
+# A lambda: its captures, its parameters, its specifiers, its return type, the `{` of its body.
+_LAMBDA_RE = re.compile(
+    r"\[[^\[\]]*\]\s*(?:\((?:[^()]|\([^()]*\))*\)\s*)?"
+    r"(?:(?:mutable|constexpr|consteval|static|noexcept(?:\s*\([^()]*\))?)\s*)*(?:->\s*[\w:<>,\s*&]+?\s*)?\{"
+)
+# An empty message, which refuses nothing.
+_EMPTY_MESSAGE = r'(?:std::string\s*(?:\(\s*\)|\{\s*\})|"")'
+# A `return` of no refusal: nothing, or an empty message, alone or before further fields.
 _NO_REFUSAL_RE = re.compile(
-    r'\breturn\s*(?:\{\s*(?:std::string\s*(?:\(\s*\)|\{\s*\})|"")?\s*\}|std::string\s*(?:\(\s*\)|\{\s*\})|""'
-    r"|StringObjectException\s*(?:\(\s*\)|\{\s*\}))\s*;"
+    rf"\breturn\s*(?:StringObjectException\s*)?(?:\{{\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\}}"
+    rf"|\(\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\)|{_EMPTY_MESSAGE})\s*;"
 )
 # The one stop a slice never meets: there are no objects.
 _NOTHING_TO_SLICE_RE = re.compile(r"m_objects\s*\.\s*empty\s*\(\s*\)")
@@ -1628,10 +1706,42 @@ def _conditions_over(body: str, pos: int, known: list[tuple[int, int]]) -> list[
     return conds
 
 
+# A member call that changes what it is called on.
+_MODIFIERS = (
+    r"push_back|emplace_back|push_front|emplace_front|pop_back|pop_front|insert|insert_or_assign|emplace|emplace_hint"
+    r"|try_emplace|append|assign|resize|clear|erase|swap|merge|splice|reset|fill"
+)
+# A local and the members or elements of it written (`x`, `x.string`, `x[i]`).
+_TARGET = r"(?<![\w.])(?<!->)(?P<name>\w+)(?:\s*(?:\.|->)\s*\w+|\s*\[[^\[\];]*\])*"
+# A word that is no declaration's type.
+_NOT_A_TYPE = (
+    r"(?!(?:return|throw|delete|new|else|do|if|for|while|switch|case|catch|try|goto|co_return|co_yield|co_await"
+    r"|using|typedef|namespace|struct|class|union|enum|template|operator|sizeof|alignof|decltype)\b)"
+)
+# A declaration's start: its specifiers, its type, the name.
+_DECLARED = (
+    r"(?:(?:const|static|constexpr|volatile|thread_local)\s+)*"
+    + _NOT_A_TYPE
+    + r"[\w:]+(?:\s*<[^;{}]*?>)?(?:\s*[&*]+\s*|\s+)(?P<name>\w+)"
+)
+# Every way a local is written: (pattern, whether it declares the local, whether only at a statement's start).
+_WRITES = (
+    (re.compile(_TARGET + r"\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)"), None, False),  # `x = …`, `x += …`, `x.y = …`
+    (re.compile(r"(?:\+\+|--)\s*" + _TARGET), False, False),  # `++x`
+    (re.compile(_TARGET + r"\s*(?:\+\+|--)"), False, False),  # `x++`
+    (re.compile(_TARGET + rf"\s*(?:\.|->)\s*(?:{_MODIFIERS})\s*\("), False, False),  # `x.push_back(…)`
+    (re.compile(_TARGET + r"\s*<<(?!=)"), False, True),  # `ss << …`
+    (re.compile(_DECLARED + r"\s*[({]"), True, True),  # `T x(…)`, `T x{…}`
+    (re.compile(r"\bauto\s*[&*]*\s*\[(?P<names>[^\]]*)\]\s*[=({]"), True, False),  # `auto [a, b] = …`
+)
+# A declaration with nothing written: where its name is seen.
+_DECLARED_ONLY_RE = re.compile(_DECLARED + r"\s*;")
+
+
 @dataclass
 class _Local:
-    """A local of a function body as one assignment leaves it: its name, where it is assigned, how far that is seen,
-    what is assigned (literals blanked) and the process options that reads."""
+    """A write of a local of a function body: its name, where it is written, how far that is seen, what the write
+    reads and what it runs under (literals blanked), and the process options those name."""
 
     name: str
     start: int
@@ -1641,29 +1751,49 @@ class _Local:
 
 
 def _locals(body: str, source: str, keys: set[str], known: list[tuple[int, int]]) -> list[_Local]:
-    """Every assignment to a local of a function body (``x = …``, ``x op= …``, a member's ``x.y = …``) and the
-    process options it depends on: what is assigned and what the assignment runs under (``_conditions_over``) read –
-    through a configuration (``source``), by a quoted name, or through another local seen there. A declaration is
-    seen to the end of its block; an assignment to a name declared before it, to the end of the body."""
+    """Every write of a local of a function body (``_WRITES``: ``x = …`` and a compound assignment, to it, a member or
+    an element of it; ``++`` / ``--``; a call of a member that changes it; ``<<`` at a statement's start; a
+    declaration, ``T x = …``, ``T x(…)``, ``T x{…}``, ``auto [a, b] = …``) and the process options it depends on:
+    what the write reads and what it runs under (``_conditions_over``) – through a configuration (``source``), by a
+    quoted name, or through another local seen there. A local written in another way – passed by reference to a
+    function, say – is not followed. A declaration is seen to the end of its block; a write to a name declared
+    before it, to the end of that declaration's block, and to the end of the body when the body does not declare
+    it."""
     code = _code(body)
-    found = []
-    assign = r"(?<![\w.])(?<!->)(\w+)(?:\s*(?:\.|->)\s*\w+)*\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)"
-    for match in re.finditer(assign, code):
-        end = _plain_end(code, match.end())
-        before = code[: match.start()].rstrip()
-        declared = before and before[-1] not in ";{}():" and not re.search(r"\b(?:else|do)$", before)
-        raw = body[match.end() : end] + " " + " ".join(_conditions_over(body, match.start(), known))
-        value = _code(raw)
-        reads = set(re.findall(rf"{source}(\w+)", value)) | set(re.findall(r'"(\w+)"', raw))
-        found.append(
-            _Local(
-                match.group(1),
-                match.start(),
-                _scope_end(body, match.start()) if declared else len(body),
-                value,
-                reads & keys,
-            )
-        )
+    found: list[_Local] = []
+    declarations: list[tuple[str, int, int]] = []
+
+    def starts_statement(at: int) -> bool:
+        before = code[:at].rstrip()
+        return not before or before[-1] in ";{})" or re.search(r"\b(?:else|do)$", before) is not None
+
+    for pattern, declares, at_start in _WRITES:
+        for match in pattern.finditer(code):
+            first = "names" if "names" in pattern.groupindex else "name"
+            at = match.start(first)
+            if at_start and not starts_statement(match.start()):
+                continue
+            declared = declares
+            if declared is None:  # An assignment declares what a type is written before.
+                before = code[:at].rstrip()
+                declared = bool(before) and before[-1] not in ";{}():" and not re.search(r"\b(?:else|do)$", before)
+            end = _plain_end(code, match.end())
+            raw = body[match.end(first) : end] + " " + " ".join(_conditions_over(body, at, known))
+            value = _code(raw)
+            reads = (set(re.findall(rf"{source}(\w+)", value)) | set(re.findall(r'"(\w+)"', raw))) & keys
+            for name in re.findall(r"\w+", match.group(first)):
+                local = _Local(name, at, _scope_end(body, at) if declared else len(body), value, reads)
+                found.append(local)
+                if declared:
+                    declarations.append((name, at, local.end))
+    for match in _DECLARED_ONLY_RE.finditer(code):
+        if starts_statement(match.start()):
+            at = match.start("name")
+            declarations.append((match.group("name"), at, _scope_end(body, at)))
+    for local in found:  # A write is seen as far as the declaration it writes.
+        holding = [d for d in declarations if d[0] == local.name and d[1] <= local.start < d[2]]
+        if holding:
+            local.end = max(holding, key=lambda d: d[1])[2]
     changed = True
     while changed:  # A local read from another names what that one names.
         changed = False
@@ -1742,15 +1872,18 @@ def object_checks(
     * OrcaSlicer's organic tree: its tip no narrower than the support line, its branch no narrower than twice that
       and than its tip (``organic_tree``).
 
-    A check under an ``else`` or a ``switch``; after a ``continue`` or a ``break`` of a loop that holds it, or after
-    a ``return`` of no refusal (but the one taken when there are no objects); or – for the layer heights and the
-    bridge, which carry no condition – under any ``if``, runs under a condition not read: it is not read. What needs
-    the model – several objects in spiral vase mode, materials, the prime tower, the build volume – is the slicer's
-    to judge. Every other refusal that names a process option is printed, never passed over: named in its own words
-    or in anything it runs under – an ``if`` or an ``else``'s ``if`` around it, the header of a loop or a ``switch``
-    that holds it, the ``if`` of a skip before it – through any configuration (an object's, a region's, the
-    defaults, a name given to one) or through a local, by everything assigned to it (another local's options among
-    them). A statement ends at its first ``;`` that no bracket holds, outside string and character literals.
+    A check under an ``else`` or a ``switch``; after a ``continue`` or a ``break`` of a loop that holds it, or after a
+    ``return`` of no refusal – nothing, or an empty message alone or before further fields (but the one taken when there
+    are no objects); or – for the layer heights and the bridge, which carry no condition – under any ``if``, runs under
+    a condition not read: it is not read. What needs the model – several objects in spiral vase mode, materials, the
+    prime tower, the build volume – is the slicer's to judge. Every other refusal that names a process option is
+    printed, never passed over: named in its own words or in anything it runs under – an ``if`` or an ``else``'s ``if``
+    around it, the header of a loop or a ``switch`` that holds it, the ``if`` of a skip before it – through any
+    configuration (an object's, a region's, the defaults, a name given to one or declared of a configuration's type) or
+    through a local, by every write of it and what that runs under (``_locals``: an assignment, ``++`` / ``--``, a
+    member call that changes it, ``<<`` at a statement's start, a declaration – another local's options among them). A
+    local written in another way – passed by reference to a function, say – is not followed. A statement ends by its
+    kind; one no keyword heads, at its first ``;`` that no bracket holds, outside string and character literals.
     """
     if _OBJECT_VALIDATE not in print_cpp:
         return [], ["no Print::validate found: its checks not read"]
@@ -1956,7 +2089,7 @@ def object_checks(
         return any(a <= pos < b for a, b in read_spans)
 
     # A configuration given a name names its options; so does a local, by everything assigned to it.
-    names = sorted(set(re.findall(_CONFIG_NAME_RE, code)))
+    names = sorted({name for found in re.findall(_CONFIG_NAME_RE, code) for name in found if name})
     source = rf"(?:{_ANY_SOURCE}|\b(?:{'|'.join(names)})\s*(?:\.|->)\s*)" if names else _ANY_SOURCE
     locals_read = [local for local in _locals(body, source, keys, known_skips) if local.keys]
     named: set[str] = set()

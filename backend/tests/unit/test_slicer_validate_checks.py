@@ -261,6 +261,16 @@ def test_a_process_option_checked_in_another_form_is_printed():
     assert notes == ["validate checks enable_support, wall_loops in a form not read"]
 
 
+CHECK_TOP = (
+    "        if (cfg.top_shell_layers < 2)\n"
+    '            error_message.emplace("top_shell_layers", L("invalid value"));\n'
+)
+
+
+def _in_lambda(head: str) -> str:
+    return f"\n    auto check = {head} {{\n" + CHECK_TOP + "    };\n    if (cfg.wall_loops > 5) check();\n"
+
+
 GOVERNS_MORE = {
     "a bound over another check": (
         """
@@ -317,14 +327,80 @@ GOVERNS_MORE = {
         ),
         "sparse_infill_density, sparse_infill_pattern, top_surface_pattern, wall_loops",
     ),
+    "an else if after a link that does not refuse": (
+        """
+    if (cfg.wall_loops > 5)
+        BOOST_LOG_TRIVIAL(warning) << "many walls";
+    else if (cfg.top_shell_layers < 2)
+        error_message.emplace("top_shell_layers", L("invalid value"));
+""",
+        "top_shell_layers, wall_loops",
+    ),
+    "an else if after an empty link": (
+        """
+    if (cfg.wall_loops > 5) {
+    } else if (cfg.top_shell_layers < 2) {
+        error_message.emplace("top_shell_layers", L("invalid value"));
+    }
+""",
+        "top_shell_layers, wall_loops",
+    ),
+    "a check after an early return": (
+        "\n    if (cfg.wall_loops > 5)\n        return error_message;\n" + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a lambda": (_in_lambda("[&]()"), "top_shell_layers, wall_loops"),
+    "a check in a noexcept lambda": (_in_lambda("[&]() noexcept"), "top_shell_layers, wall_loops"),
+    "a check in a lambda whose parameter has a default": (
+        _in_lambda("[&](int n = int(1))"),
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a loop": (
+        "\n    for (int i = 0; i < cfg.wall_loops; ++i)\n" + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a plain else": (
+        "\n    if (cfg.wall_loops > 5) {\n    } else {\n" + CHECK_TOP + "    }\n",
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a switch": (
+        "\n    switch (cfg.wall_loops.value) {\n    case 1:\n"
+        + CHECK_TOP
+        + "        break;\n    default: break;\n    }\n",
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a do loop": (
+        "\n    do {\n" + CHECK_TOP + "    } while (cfg.wall_loops > 5);\n",
+        "top_shell_layers, wall_loops",
+    ),
+    "a check in a try": ("\n    try {\n" + CHECK_TOP + "    } catch (...) {}\n", "top_shell_layers"),
+    "a check whose refusal is under another key": (
+        """
+    if (cfg.top_shell_layers < 2)
+        error_message.emplace("wall_loops", L("invalid value"));
+""",
+        "top_shell_layers",
+    ),
+    "a requirement whose check has an else": (
+        """
+    if (cfg.spiral_mode && under_cli) {
+        if (cfg.wall_loops != 1)
+            error_message.emplace("wall_loops", L("invalid value"));
+        else
+            error_message.emplace("top_shell_layers", L("invalid value"));
+    }
+""",
+        "spiral_mode, wall_loops",
+    ),
 }
 
 
 @pytest.mark.parametrize("shape", GOVERNS_MORE)
 def test_a_check_that_governs_more_or_runs_under_another_is_printed(shape):
-    """A check is read only when it runs under nothing else and its `if` governs nothing but its refusal: one inside
-    another check, in a loop, in a chain that ends in a plain `else`, or over another check, is printed – never read
-    as applying always."""
+    """A check is read only when it refuses by its own condition alone and its `if` governs nothing but its refusal:
+    one inside another check, a loop, a `switch`, a `try`, a lambda or a plain `else`; after an exit or after a link
+    that may not refuse; in a chain that ends in a plain `else`; or over another check, is printed – never read as
+    applying always."""
     block, names = GOVERNS_MORE[shape]
     assert block not in (ENUM_SELF, SPIRAL, FULL_DENSITY)
     single, combined, notes = checks(block)
@@ -349,12 +425,39 @@ def test_an_else_if_chain_of_refusals_is_read_link_by_link():
     }
 
 
+def test_a_check_in_a_plain_block_is_read_as_one_of_the_body():
+    """A plain block (`{ … }` that nothing heads) runs whenever the function does: its checks read as the body's."""
+    assert checks("    {\n" + SINGLE + "    }\n") == checks(SINGLE)
+
+
+def test_a_name_inside_a_message_is_not_printed():
+    """What is left is read in the code: an option named inside a message is no check of it."""
+    assert checks('    BOOST_LOG_TRIVIAL(warning) << "see cfg.wall_loops";\n')[2] == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["    if (cfg.wall_loops > 9)\n", "    if (cfg.wall_loops > 9) return error_message;\n"],
+    ids=["under a condition", "after an exit"],
+)
+def test_line_widths_under_a_condition_or_after_an_exit_are_printed(before):
+    """The line widths are read only as a block of the body itself, before its first exit."""
+    _, combined, notes = checks(before + WIDTHS_BS)
+    assert combined == []
+    assert "validate checks the line widths in a form not read" in notes
+    assert "validate checks line_width, outer_wall_line_width, wall_loops in a form not read" in notes
+
+
 def test_a_range_loop_or_line_widths_that_name_another_option_are_printed():
     """The range loop is read only while it names no process option, the line widths only while their block names
     none but the widths."""
     tail = TAIL.replace("if (opt->is_vector())", "if (opt->is_vector() || cfg.wall_loops > 9)")
     assert tail != TAIL
     _, _, notes = validate_checks(HEAD + tail, KEYS, BS_DEFINES, SCHEMA)
+    assert notes == ["validate checks wall_loops in a form not read"]
+    quoted = TAIL.replace("if (opt->is_vector())", 'if (opt->is_vector() || opt_key == "wall_loops")')
+    assert quoted != TAIL
+    _, _, notes = validate_checks(HEAD + quoted, KEYS, BS_DEFINES, SCHEMA)
     assert notes == ["validate checks wall_loops in a form not read"]
     widths = WIDTHS_BS.replace(
         "        const char *widths[]", "        if (cfg.wall_loops > 9) return;\n        const char *widths[]"

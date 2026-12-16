@@ -15,7 +15,16 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.extract_slicer_process_schema import Enumerators, balanced, enum_maps, object_checks, statements
+from scripts.extract_slicer_process_schema import (
+    Enumerators,
+    balanced,
+    enum_maps,
+    function_body,
+    object_checks,
+    split_top,
+    statements,
+    strip_comments,
+)
 
 PRINT_CONFIG = """
 static t_config_enum_values s_keys_map_SupportType {
@@ -566,6 +575,36 @@ CONDITIONED = {
         "        if (m_config.spiral_mode) return {std::string()};\n" + LOOP,
         [HEIGHT_UNREAD, WIDTHS_UNREAD],
     ),
+    "a return of an empty message before the checks": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + '            if (object->config().spiral_mode) return "";\n',
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a return of an empty exception before the checks": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + "            if (object->config().spiral_mode) return StringObjectException();\n",
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a return of an empty message and its object": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + '            if (object->config().spiral_mode) return {"", nullptr};\n',
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a return of an empty message among three fields": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + '            if (object->config().spiral_mode) return { std::string(), nullptr, "" };\n',
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a stop when there are no objects or under an option": (
+        BS_BLOCK,
+        LOOP,
+        "        if (m_objects.empty() || m_config.spiral_mode) return {};\n" + LOOP,
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
     "an organic tip under an else": (
         ORCA_BLOCK,
         TIP,
@@ -665,6 +704,8 @@ def test_a_bridge_under_an_if_or_after_its_objects_continue_is_not_read():
         "            do if (object->config().spiral_mode) continue; while (false);\n",
         "            auto none = [&]() -> StringObjectException { if (object->config().spiral_mode) return {}; "
         'return {L("x")}; };\n',
+        "            auto none = [&]() noexcept -> StringObjectException { if (object->config().spiral_mode) "
+        'return {}; return {L("x")}; };\n',
     ],
     ids=[
         "a nested loop's continue",
@@ -673,6 +714,7 @@ def test_a_bridge_under_an_if_or_after_its_objects_continue_is_not_read():
         "a do loop's continue",
         "a braceless do loop's continue",
         "a lambda's own return of no refusal",
+        "a noexcept lambda's own return of no refusal",
     ],
 )
 def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
@@ -741,6 +783,38 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         '            if (object->config().wall_loops > 9) BOOST_LOG_TRIVIAL(info) << "many; walls";\n'
         '            else return {L("Few walls")};\n',
         '            if (object->has_raft()) return {L("Too many walls; reduce them"), object, "wall_loops"};\n',
+        '            const bool many{object->config().wall_loops > 9};\n            if (many) return {L("Many")};\n',
+        '            const bool many(object->config().wall_loops > 9);\n            if (many) return {L("Many")};\n',
+        "            int many = 0;\n"
+        "            for (const PrintRegion &region : object->all_regions())\n"
+        "                if (region.config().wall_loops > 9) ++many;\n"
+        '            if (many > 1) return {L("Many")};\n',
+        "            int many = 0;\n"
+        "            for (const PrintRegion &region : object->all_regions())\n"
+        "                if (region.config().wall_loops > 9) many++;\n"
+        '            if (many > 1) return {L("Many")};\n',
+        "            std::vector<const PrintRegion*> bad;\n"
+        "            for (const PrintRegion &region : object->all_regions())\n"
+        "                if (region.config().wall_loops > 9) bad.push_back(&region);\n"
+        '            if (!bad.empty()) return {L("Many")};\n',
+        "            std::ostringstream why;\n"
+        '            if (object->config().wall_loops > 9) why << "many walls";\n'
+        "            if (!why.str().empty()) return {why.str()};\n",
+        "            int counts[2] = {0, 0};\n"
+        "            counts[0] = object->config().wall_loops;\n"
+        '            if (counts[0] > 9) return {L("Many")};\n',
+        "            const PrintObjectConfig &oc(object->config());\n"
+        '            if (oc.wall_loops > 9) return {L("Many")};\n',
+        '            auto &oc(object->config());\n            if (oc.wall_loops > 9) return {L("Many")};\n',
+        "            auto too_many = [](const PrintObjectConfig &oc) { return oc.wall_loops > 9; };\n"
+        '            if (too_many(object->config())) return {L("Many")};\n',
+        "            auto [lo, hi] = std::minmax(object->config().wall_loops.value, 3);\n"
+        '            if (hi > 9) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            { if (object->has_raft()) {} else many = object->config().wall_loops > 9; }\n"
+        '            if (many) return {L("Many")};\n',
+        "            int i = 0;\n"
+        '            do { if (i > 9) return {L("Many")}; } while (++i < object->config().wall_loops);\n',
     ],
     ids=[
         "a local read from a configuration",
@@ -762,28 +836,50 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         "a return of no refusal before it",
         "an else after a message holding a semicolon",
         "a message holding a semicolon",
+        "a brace-initialised local",
+        "a parenthesis-initialised local",
+        "a counter stepped before",
+        "a counter stepped after",
+        "a list filled",
+        "a stream written",
+        "an element of a local",
+        "a configuration named by direct initialisation",
+        "a configuration named by auto direct initialisation",
+        "a configuration that is a lambda's parameter",
+        "a structured binding",
+        "an assignment after an else in a block",
+        "a do loop's while",
     ],
 )
 def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
     """However a refusal reaches the option, it is named: in its own words; in anything it runs under – an `if` or an
     `else`'s `if` around it, the header of a loop or `switch` that holds it, the `if` of a skip before it; through any
-    configuration – an object's, the defaults, a name given to one; or through a local, by everything assigned to it
-    and what that assignment runs under. A message's semicolon ends nothing."""
+    configuration – an object's, the defaults, a name given to one or declared of its type; or through a local, by
+    every write of it – an assignment, `++` / `--`, a member call that changes it, `<<`, a declaration – and what
+    that write runs under. A message's semicolon ends nothing."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
 
 
-def test_a_local_of_the_same_name_in_another_block_names_nothing():
-    """A local goes out of scope with its block: the same name in another block is another value."""
-    block = _changed(
-        BS_BLOCK,
-        "            std::string err_msg;\n",
+@pytest.mark.parametrize(
+    "blocks",
+    [
         "            { const int walls = object->config().wall_loops; (void) walls; }\n"
         "            { const int walls = 3;\n"
-        '              if (walls > 9) return {L("Too many")}; }\n'
-        "            std::string err_msg;\n",
-    )
+        '              if (walls > 9) return {L("Too many")}; }\n',
+        "            { StringObjectException err;\n"
+        '              err.string = object->config().wall_loops > 9 ? "x" : ""; (void) err; }\n'
+        "            { StringObjectException err;\n"
+        '              if (object->has_raft()) err.string = "y";\n'
+        "              if (!err.string.empty()) return err; }\n",
+    ],
+    ids=["a declaration", "a write to a block's own local"],
+)
+def test_a_local_of_the_same_name_in_another_block_names_nothing(blocks):
+    """A local goes out of scope with its block, and so does a write to it: the same name in another block is another
+    value."""
+    block = _changed(BS_BLOCK, "            std::string err_msg;\n", blocks + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert not any("wall_loops" in note for note in notes)
 
@@ -808,11 +904,44 @@ def test_a_name_that_is_not_the_local_names_nothing(refusal):
     assert not any("wall_loops" in note for note in notes)
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "            int flags = 1;\n"
+        "            const int mask = flags << object->config().wall_loops;\n"
+        "            (void) mask;\n"
+        '            if (flags > 1) return {L("Flags")};\n',
+        "            std::vector<int> seen;\n"
+        "            if (object->config().wall_loops > 9) (void) seen.size();\n"
+        '            if (!seen.empty()) return {L("Seen")};\n',
+    ],
+    ids=["a shift inside an expression", "a member call that changes nothing"],
+)
+def test_a_read_that_writes_nothing_names_nothing(refusal):
+    """A local read where nothing is written to it keeps what it had: a `<<` that is no statement's start, a member
+    call that changes nothing."""
+    block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
+    _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert not any("wall_loops" in note for note in notes)
+
+
 def test_a_character_literal_is_no_bracket_and_no_end():
     """A bracket or a semicolon written as a character is neither: brackets close and statements end past it."""
     text = "f(')', ';', '\\'', '\\x29') + g;"
     assert balanced(text, 1) == text.index(" + g")
     assert [s.text for s in statements("x = ';'; y = ')';")] == ["x = ';'", "y = ')'"]
+
+
+def test_a_raw_string_and_a_digit_separator_are_read_as_written():
+    """A raw string may hold a quote, a bracket and a comment's mark, and a digit separator opens no literal: every
+    scan of the source reads them as the compiler does."""
+    src = 'void f()\n{\n    auto s = R"x(a)"; // b)x";\n    int n = 1\'000; // it\'s\n    if (n) {}\n}\n'
+    stripped = strip_comments(src)
+    assert 'R"x(a)"; // b)x"' in stripped
+    assert "it's" not in stripped
+    assert function_body(stripped, "void f()").strip().endswith("if (n) {}")
+    assert balanced('(R"x(a)"; b)x")', 0) == len('(R"x(a)"; b)x")')
+    assert split_top('R"(a, b)", c') == ['R"(a, b)"', "c"]
 
 
 def test_a_missing_print_validate_is_printed():
