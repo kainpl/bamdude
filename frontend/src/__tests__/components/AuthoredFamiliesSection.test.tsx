@@ -122,4 +122,26 @@ describe('AuthoredFamiliesSection', () => {
       expect.arrayContaining(['cloudSettings', 'slicerPresets', 'slicer-pipelines', 'filamentPresets', 'slicerLoadedFilaments']),
     );
   });
+
+  it('deleting a family with its cloud copies reads the cloud lists again', async () => {
+    server.use(
+      http.delete('/api/v1/filament-families/:id', ({ request }) => {
+        expect(new URL(request.url).searchParams.get('also_cloud')).toBe('true');
+        return HttpResponse.json({ presets_deleted: 1, cloud_deleted: 1 });
+      }),
+    );
+    render(<><AuthoredFamiliesSection /><CaptureQueryClient /></>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete family' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Also delete the pushed cloud copies' }));
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey?: unknown[] }).queryKey?.[0]);
+      expect(keys).toEqual(
+        expect.arrayContaining(['cloudSettings', 'slicerPresets', 'slicer-pipelines', 'filamentPresets', 'slicerLoadedFilaments']),
+      );
+    });
+  });
 });
