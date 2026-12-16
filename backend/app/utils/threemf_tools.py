@@ -1184,6 +1184,31 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
         return None
 
 
+def sliced_weight_grams(source: Path | zipfile.ZipFile) -> float | None:
+    """The slicer's own weight of a sliced 3MF: the sum of every plate's ``weight`` in its slice_info.
+
+    One plate's file names one plate; plates sliced one at a time and merged name each of theirs.
+    ``None`` when the file names no weight (a source 3MF, a slice_info without the key): the
+    caller then falls back to the figure the slicer service reported, which older sidecar images
+    took from the first filament of a multi-colour print alone (upstream #3764).
+    """
+    try:
+        with _zip_source(source) as zf:
+            root = ET.fromstring(zf.read("Metadata/slice_info.config"))
+    except (KeyError, OSError, zipfile.BadZipFile, ET.ParseError, ValueError):  # ValueError: defusedxml refusals
+        return None
+    total = 0.0
+    for plate in root.iter("plate"):
+        for metadata in plate.findall("metadata"):
+            if metadata.get("key") != "weight":
+                continue
+            try:
+                total += float(metadata.get("value") or 0)
+            except ValueError:
+                continue  # a malformed weight is no weight
+    return round(total, 2) if total > 0 else None
+
+
 def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id: int | None = None) -> list[dict]:
     """Extract per-filament total usage from 3MF slice_info.config.
 

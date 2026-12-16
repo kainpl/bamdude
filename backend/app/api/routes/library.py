@@ -429,6 +429,15 @@ def _without_print_name(metadata: dict | None) -> dict | None:
     return {k: v for k, v in metadata.items() if k != "print_name"}
 
 
+async def _sliced_grams(out_path: Path, reported: float) -> float:
+    """A slice's grams: the produced 3MF's own slice_info first (every plate's weight), the
+    slicer service's figure only when the file names none. Sidecar images before version 3
+    reported a multi-colour print's first filament alone (upstream #3764)."""
+    from backend.app.utils.threemf_tools import sliced_weight_grams
+
+    return await preview_disk(sliced_weight_grams, out_path) or reported
+
+
 async def _prepare_library_source(file_path: Path, filename: str):
     """One file worker contract for managed and mounted library arrivals."""
     from backend.app.services.library_file_runtime import get_library_file_runtime
@@ -3764,6 +3773,7 @@ async def slice_and_persist(
     prepared = await _prepare_library_source(out_path, out_filename)
     thumbnail_relative = await _publish_prepared_thumbnail(prepared)
     parsed_metadata = prepared.metadata
+    filament_g = await _sliced_grams(out_path, result.filament_used_g)
 
     # Drop the embedded ``print_name`` (see _without_print_name) so the sliced
     # row's display falls back to its ".gcode.3mf" filename instead of the
@@ -3772,7 +3782,7 @@ async def slice_and_persist(
     metadata.update(
         {
             "print_time_seconds": result.print_time_seconds,
-            "filament_used_g": result.filament_used_g,
+            "filament_used_g": filament_g,
             "filament_used_mm": result.filament_used_mm,
         }
     )
@@ -3827,7 +3837,7 @@ async def slice_and_persist(
                 library_file_id=existing.id,
                 name=existing.filename,
                 print_time_seconds=result.print_time_seconds,
-                filament_used_g=result.filament_used_g,
+                filament_used_g=filament_g,
                 filament_used_mm=result.filament_used_mm,
                 used_embedded_settings=used_embedded_settings,
                 external_write_fallback=external_fallback,
@@ -3879,7 +3889,7 @@ async def slice_and_persist(
         library_file_id=new_file.id,
         name=new_file.filename,
         print_time_seconds=result.print_time_seconds,
-        filament_used_g=result.filament_used_g,
+        filament_used_g=filament_g,
         filament_used_mm=result.filament_used_mm,
         used_embedded_settings=used_embedded_settings,
         external_write_fallback=external_fallback,
@@ -4010,6 +4020,7 @@ async def slice_and_persist_as_archive(
     except Exception as exc:
         logger.warning("Failed to parse sliced 3MF metadata for %s: %s", out_filename, exc)
 
+    filament_g = await _sliced_grams(out_path, result.filament_used_g)
     metadata = dict(source_archive.extra_data) if source_archive.extra_data else {}
     # A re-slice is a new artifact, never the source's physical print run.
     from backend.app.services.print_run_metadata import without_run_identity
@@ -4020,7 +4031,7 @@ async def slice_and_persist_as_archive(
         {
             "sliced_from_archive_id": source_archive.id,
             "print_time_seconds": result.print_time_seconds,
-            "filament_used_g": result.filament_used_g,
+            "filament_used_g": filament_g,
             "filament_used_mm": result.filament_used_mm,
         }
     )
@@ -4109,7 +4120,7 @@ async def slice_and_persist_as_archive(
         # alongside its sibling in the archives list.
         print_name=(source_archive.print_name or base_name) + " (re-sliced)",
         print_time_seconds=result.print_time_seconds,
-        filament_used_grams=result.filament_used_g or None,
+        filament_used_grams=filament_g or None,
         filament_type=new_filament_type,
         filament_color=new_filament_color,
         layer_height=source_archive.layer_height,
