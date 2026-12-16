@@ -94,6 +94,17 @@ class TestPatchProcessSupportSettings:
         assert result["support_filament"] == "2"
         assert result["support_interface_filament"] == "2"
 
+    def test_a_raft_alone_carries_nothing(self):
+        """A raft prints the support slots (upstream #3736), but the carry asks ``enable_support``
+        alone: a raft-only file would otherwise switch a preset's supports off."""
+        source = _make_3mf({"enable_support": "0", "raft_layers": "2", "support_filament": "2"})
+        preset = json.dumps({"enable_support": "1", "support_filament": "3"})
+
+        assert json.loads(_patch_process_support_settings(preset, source)) == {
+            "enable_support": "1",
+            "support_filament": "3",
+        }
+
     def test_a_source_that_never_mentions_supports_changes_nothing(self):
         """No declaration is no intent to act on."""
         source = _make_3mf({"layer_height": "0.2"})

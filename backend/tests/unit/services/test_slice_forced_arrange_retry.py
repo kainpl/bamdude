@@ -9,6 +9,7 @@ is theirs, so its failure is reported; any other refusal is reported as before.
 
 import io
 import json
+import threading
 import zipfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -69,7 +70,9 @@ def _request(**fields) -> SliceRequest:
     )
 
 
-async def _run(request: SliceRequest, *, failure: str, source_model: str = "Bambu Lab X1 Carbon", plates: int = 1):
+async def _run(
+    request: SliceRequest, *, failure: str, source_model: str = "Bambu Lab X1 Carbon", plates: int = 1, merge=None
+):
     """Slice ``request`` against a sidecar that answers ``failure`` to every arranged slice.
 
     Returns the result and one ``(plate, arrange, with_profiles)`` per sidecar call.
@@ -110,7 +113,7 @@ async def _run(request: SliceRequest, *, failure: str, source_model: str = "Bamb
         patch.object(slicer_api_module, "SlicerApiService", return_value=service),
         patch.object(slicer_api_module, "get_stall_timeout_seconds", new=AsyncMock(return_value=60.0)),
         patch.object(slicer_3mf_convert, "count_plates_in_3mf", return_value=plates),
-        patch.object(slicer_3mf_convert, "merge_plate_3mfs", return_value=_sliced_3mf()),
+        patch.object(slicer_3mf_convert, "merge_plate_3mfs", side_effect=merge or (lambda *_a, **_k: _sliced_3mf())),
     ):
         result = await _run_slicer_with_fallback(
             SimpleNamespace(get=AsyncMock(return_value=None)),
@@ -145,6 +148,21 @@ class TestTheForcedArrangeFallsBackToTheLayout:
 
         assert result.print_time_seconds == 1200
         assert calls == [(1, True, True), (1, False, True), (2, True, True), (2, False, True)]
+
+
+class TestTheMerge:
+    async def test_the_per_plate_merge_runs_off_the_event_loop(self):
+        """The merge rewrites whole zips, the base's model_settings repair among them (upstream #3898)."""
+        loop_thread, merge_threads = threading.get_ident(), []
+
+        def merge(*_args, **_kwargs):
+            merge_threads.append(threading.get_ident())
+            return _sliced_3mf()
+
+        (result, _), _calls = await _run(_request(plate=0), failure=ARRANGE_FAILURE, plates=2, merge=merge)
+
+        assert result.print_time_seconds == 1200
+        assert merge_threads and loop_thread not in merge_threads
 
 
 class TestEverythingElseIsReportedAsBefore:

@@ -10,7 +10,11 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
-from backend.app.utils.threemf_tools import extract_nozzle_mapping_from_3mf, slice_filament_is_used
+from backend.app.utils.threemf_tools import (
+    extract_nozzle_mapping_from_3mf,
+    read_model_settings,
+    slice_filament_is_used,
+)
 
 logger = logging.getLogger("backend.app.services.archive")
 
@@ -1190,8 +1194,9 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
     object_names_by_id: dict[str, str] = {}
     if "Metadata/model_settings.config" in namelist:
         try:
-            model_content = zf.read("Metadata/model_settings.config").decode()
-            model_root = ET.fromstring(model_content)
+            # Through the repair: a file the slicer CLI wrote carries unescaped
+            # quotes and would lose every plate and object name (upstream #3898).
+            model_root = read_model_settings(zf)
             for obj_elem in model_root.findall(".//object"):
                 obj_id = obj_elem.get("id")
                 if not obj_id:

@@ -132,8 +132,8 @@ def extract_design_process_overrides(zip_bytes: bytes) -> list[DesignOverride]:
 
     Returns an empty list for anything that is not a BambuStudio-style 3MF
     carrying both ``project_settings.config`` and a well-formed
-    ``different_settings_to_system`` — including OrcaSlicer files and older
-    exports that predate the field. Callers treat empty as "nothing to offer",
+    ``different_settings_to_system`` — including exports that predate the
+    field (Bambu Studio and OrcaSlicer both write it now). Callers treat empty as "nothing to offer",
     which is the pre-feature behaviour.
     """
     try:

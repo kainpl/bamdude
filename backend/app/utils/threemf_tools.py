@@ -22,6 +22,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element as XmlElement
 
 import defusedxml.ElementTree as ET
+from defusedxml import DefusedXmlException
 
 logger = logging.getLogger(__name__)
 _ZIP_FILE_TYPE = zipfile.ZipFile
@@ -113,6 +114,88 @@ def _is_sentinel(value: object, sentinel: str) -> bool:
     return False
 
 
+MODEL_SETTINGS_PATH = "Metadata/model_settings.config"
+
+# One ``<metadata key=".." value=".."/>`` line of a model_settings.config, its
+# value taken greedily up to the line's closing ``"/>``. Bambu Studio writes
+# each on a line of its own.
+_METADATA_VALUE_LINE = re.compile(rb'^(\s*<metadata key="[^"]*" value=")(.*)("\s*/>\s*)$')
+
+
+def repair_model_settings_xml(data: bytes) -> bytes:
+    """A ``model_settings.config`` with the quotes inside its values escaped (upstream #3898).
+
+    Bambu Studio's command-line slicer, given settings files, copies the
+    process settings onto every object and writes a list value with its own
+    quotes unescaped: ``value=""Bambu Lab H3C 0.4 nozzle""`` (BambuStudio#9699).
+    The XML then does not parse: Bambu Studio and its slicer refuse the file,
+    and our own readers lose the plate and object names and the slots a plate
+    prints with. Each such value gets its inner ``"`` written as ``&quot;``,
+    which is what the value means.
+
+    Returns ``data`` unchanged when it parses already, or when the repair
+    would not make it parse – a file the safe parser refuses (a DOCTYPE with
+    entities, which no slicer writes) included.
+    """
+    try:
+        ET.fromstring(data)
+        return data
+    except ET.ParseError:
+        pass
+    except DefusedXmlException:
+        return data
+    lines = data.split(b"\n")
+    repaired_lines = 0
+    for index, line in enumerate(lines):
+        match = _METADATA_VALUE_LINE.match(line)
+        if match and b'"' in match.group(2):
+            lines[index] = match.group(1) + match.group(2).replace(b'"', b"&quot;") + match.group(3)
+            repaired_lines += 1
+    if not repaired_lines:
+        return data
+    repaired = b"\n".join(lines)
+    try:
+        ET.fromstring(repaired)
+    except (ET.ParseError, DefusedXmlException):
+        return data
+    logger.info("model_settings.config: escaped the quotes in %d value(s) the slicer wrote unescaped", repaired_lines)
+    return repaired
+
+
+def read_model_settings(zf: zipfile.ZipFile) -> XmlElement:
+    """A 3MF's ``model_settings.config``, parsed through :func:`repair_model_settings_xml`.
+
+    Raises ``KeyError`` when the archive has none, ``ParseError`` when it
+    does not parse even after the repair, and ``DefusedXmlException`` when the
+    safe parser refuses it (a DOCTYPE with entities: the repair leaves such a
+    file as it is).
+    """
+    return ET.fromstring(repair_model_settings_xml(zf.read(MODEL_SETTINGS_PATH)))
+
+
+def repair_3mf_model_settings(zip_bytes: bytes) -> bytes:
+    """``zip_bytes`` with its ``model_settings.config`` repaired (:func:`repair_model_settings_xml`).
+
+    Every other entry is kept byte for byte. Returns the input unchanged when
+    nothing needs repairing, and for anything that is not a readable zip.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zin:
+            if MODEL_SETTINGS_PATH not in zin.namelist():
+                return zip_bytes
+            original = zin.read(MODEL_SETTINGS_PATH)
+            repaired = repair_model_settings_xml(original)
+            if repaired is original:
+                return zip_bytes
+            dst = io.BytesIO()
+            with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    zout.writestr(item, repaired if item.filename == MODEL_SETTINGS_PATH else zin.read(item.filename))
+            return dst.getvalue()
+    except (zipfile.BadZipFile, OSError):
+        return zip_bytes
+
+
 def sanitize_project_settings_sentinels(zip_bytes: bytes) -> bytes:
     """Strip the allowlisted inherit/unset markers from a 3MF's ``project_settings.config``.
 
@@ -184,11 +267,39 @@ _SUPPORTS_DISABLED_VALUES = (False, 0, "0", "false", "False", "", None)
 def supports_enabled_in_config(cfg: dict[str, object]) -> bool:
     """Whether a 3MF's ``project_settings.config`` has supports switched on.
 
-    Shared by everyone who reads support intent out of a source file, so they
-    agree on what "on" means: the slot extractor here and the slice route's
-    process-preset carry-over.
+    What the slice route's process-preset carry-over (#1881) asks: it carries
+    the support keys of a file with supports on. Whether the support slots
+    print at all is a wider question, :func:`support_material_in_config`.
     """
     return cfg.get("enable_support") not in _SUPPORTS_DISABLED_VALUES
+
+
+def _counts_layers(value: object) -> bool:
+    """A layer count (``raft_layers``, ``enforce_support_layers``) above 0.
+
+    A one-element list is unwrapped by the caller, :func:`process_slots_in_config`.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return False
+    try:
+        return int(value) > 0
+    except ValueError:
+        return False
+
+
+def support_material_in_config(cfg: dict[str, object]) -> bool:
+    """Whether these settings print support material, so the support slots print.
+
+    Bambu Studio's ``has_support_material()`` (OrcaSlicer's is the same):
+    supports switched on, support enforced for the first layers
+    (``enforce_support_layers`` > 0), or a raft (``raft_layers`` > 0) – a raft
+    prints with the support filaments while ``enable_support`` is off.
+    """
+    return (
+        supports_enabled_in_config(cfg)
+        or _counts_layers(cfg.get("enforce_support_layers"))
+        or _counts_layers(cfg.get("raft_layers"))
+    )
 
 
 # A plate holds a handful of slicer pauses; this only bounds a hostile file.
@@ -1236,6 +1347,31 @@ def extract_build_volume_from_3mf(zf: zipfile.ZipFile) -> dict[str, float] | Non
     }
 
 
+def sliced_weight_grams(source: Path | zipfile.ZipFile) -> float | None:
+    """The slicer's own weight of a sliced 3MF: the sum of every plate's ``weight`` in its slice_info.
+
+    One plate's file names one plate; plates sliced one at a time and merged name each of theirs.
+    ``None`` when the file names no weight (a source 3MF, a slice_info without the key): the
+    caller then falls back to the figure the slicer service reported, which older sidecar images
+    took from the first filament of a multi-colour print alone (upstream #3764).
+    """
+    try:
+        with _zip_source(source) as zf:
+            root = ET.fromstring(zf.read("Metadata/slice_info.config"))
+    except (KeyError, OSError, zipfile.BadZipFile, ET.ParseError, ValueError):  # ValueError: defusedxml refusals
+        return None
+    total = 0.0
+    for plate in root.iter("plate"):
+        for metadata in plate.findall("metadata"):
+            if metadata.get("key") != "weight":
+                continue
+            try:
+                total += float(metadata.get("value") or 0)
+            except ValueError:
+                continue  # a malformed weight is no weight
+    return round(total, 2) if total > 0 else None
+
+
 def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id: int | None = None) -> list[dict]:
     """Extract per-filament total usage from 3MF slice_info.config.
 
@@ -1623,10 +1759,10 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
     every object on a multi-color plate uses extruder 1 by default but the
     actual print also uses the filaments painted on (#1150 follow-up).
     """
-    if "Metadata/model_settings.config" not in zf.namelist():
+    if MODEL_SETTINGS_PATH not in zf.namelist():
         return set()
     try:
-        root = ET.fromstring(zf.read("Metadata/model_settings.config").decode())
+        root = read_model_settings(zf)
     except (ET.ParseError, OSError):
         return set()
 
@@ -1752,7 +1888,7 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
 
 
 def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
-    """Slots referenced by the process settings for support material.
+    """Slots the file's own process settings print with beyond the geometry: support and region pickers.
 
     Supports aren't attached to object geometry — they're generated by
     the slicer's process pass — so :func:`extract_plate_extruder_set_from_3mf`,
@@ -1764,9 +1900,12 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
     user-picked profile gets silently overwritten with slot 1's,
     producing a single-material print (#1881).
 
-    Returns the empty set when supports are disabled, ``support_filament``
-    / ``support_interface_filament`` are 0 (== "same as model"), the
-    project has no embedded settings, or the file isn't a valid 3MF.
+    The wall, surface and infill pickers name slots the same way and count
+    too (:func:`process_slots_in_config`, upstream #3736), Bambu Studio's own
+    only when the designer picked them (:func:`file_slot_settings`). Returns
+    the empty set when no such key names a slot (supports off for the support
+    pair, 0 == "same as model"), the project has no embedded settings, or the
+    file isn't a valid 3MF.
     """
     if "Metadata/project_settings.config" not in zf.namelist():
         return set()
@@ -1776,12 +1915,66 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
         return set()
     if not isinstance(cfg, dict):
         return set()
-    if not supports_enabled_in_config(cfg):
-        return set()
+    return process_slots_in_config(file_slot_settings(cfg))
+
+
+# Process keys whose value names a filament slot (1..N, 0 = "the object's own
+# filament"). The support pair only counts while support material prints; the
+# region pickers (walls, surfaces, infill) count whenever they name a slot
+# (upstream #3736): OrcaSlicer's ``*_filament_id`` and Bambu Studio's own
+# ``wall_filament`` / ``sparse_infill_filament`` / ``solid_infill_filament``
+# (which OrcaSlicer also reads, as older names of its own).
+SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
+BAMBU_REGION_SLOT_KEYS = ("wall_filament", "sparse_infill_filament", "solid_infill_filament")
+REGION_SLOT_KEYS = (
+    "outer_wall_filament_id",
+    "inner_wall_filament_id",
+    "top_surface_filament_id",
+    "bottom_surface_filament_id",
+    "internal_solid_filament_id",
+    "sparse_infill_filament_id",
+    *BAMBU_REGION_SLOT_KEYS,
+)
+
+
+def file_slot_settings(cfg: dict[str, object]) -> dict[str, object]:
+    """A 3MF's ``project_settings.config`` as the slot readers take it.
+
+    Bambu Studio up to 2.3 wrote its three region pickers into every project as
+    ``"1"``, a default the part's own filament overrode; from 2.4 the default is
+    ``"0"``. A file's value is the designer's only when the file lists the key
+    among the process settings it changed from the system preset
+    (``different_settings_to_system``, entry 0), so an unlisted one is left
+    out: the way the Bambu Studio that wrote it read it, the way OrcaSlicer reads
+    a legacy ``"1"`` (as Default), and the way every profile slice sees it (the
+    resolved preset's ``"0"`` replaces the file's). Bambu Studio from 2.9.1
+    slicing such a file *as designed* does print walls and infill with slot 1,
+    but that slice loads none of the filament profiles this count decides.
+    """
+    changed = cfg.get("different_settings_to_system")
+    picked: set[str] = set()
+    if isinstance(changed, list) and changed and isinstance(changed[0], str):
+        picked = {part.strip() for part in changed[0].split(";")}
+    return {k: v for k, v in cfg.items() if k not in BAMBU_REGION_SLOT_KEYS or k in picked}
+
+
+def process_slots_in_config(cfg: dict[str, object]) -> set[int]:
+    """The slots a set of process settings prints with beyond the object geometry.
+
+    Support / support-interface slots while support material prints (supports
+    on, enforced support layers or a raft), and the slots the region pickers
+    name (walls, surfaces, infill). Read from a 3MF's
+    ``project_settings.config`` above, and by the slice route from the
+    settings the slice really runs with (upstream #3736): a slot picked in the
+    slice dialog lives only there.
+    """
+    # A preset JSON may carry a value as a one-element list.
+    cfg = {k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in cfg.items()}
+    keys = REGION_SLOT_KEYS + (SUPPORT_SLOT_KEYS if support_material_in_config(cfg) else ())
     out: set[int] = set()
-    for key in ("support_filament", "support_interface_filament"):
+    for key in keys:
         raw = cfg.get(key)
-        if raw is None:
+        if not isinstance(raw, (int, str)):
             continue
         try:
             slot = int(raw)
