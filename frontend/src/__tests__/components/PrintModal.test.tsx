@@ -620,6 +620,33 @@ describe('PrintModal', () => {
   });
 
   describe('edit-queue-item mode', () => {
+    it('names a printer that cannot run the file in red and keeps Save off (upstream #3843)', async () => {
+      server.use(
+        http.get('/api/v1/printers/model-compatibility', () =>
+          HttpResponse.json({ models: { A1: [], P1S: [], X1C: ['P1S'] } }),
+        ),
+        http.get('/api/v1/archives/:id', () =>
+          HttpResponse.json({ id: 1, filename: 'bracket.gcode.3mf', print_name: 'Bracket', sliced_for_model: 'A1' }),
+        ),
+      );
+      const item = createMockQueueItem({ queue_id: 2, printer_id: 2 });
+
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Bracket"
+          queueItem={item}
+          onClose={mockOnClose}
+        />
+      );
+
+      expect(
+        await screen.findByText('File was sliced for A1 and cannot print on P1S (P1S): its G-code is for another printer. Pick a compatible printer.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+    });
+
     it('renders the modal title', () => {
       const item = createMockQueueItem();
 
