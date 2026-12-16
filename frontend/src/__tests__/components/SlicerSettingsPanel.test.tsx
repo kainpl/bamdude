@@ -755,6 +755,13 @@ describe("SlicerSettingsPanel – what the slicer's validate refuses", () => {
     expect(screen.queryByText(/Spiral vase needs/)).not.toBeInTheDocument();
   });
 
+  it('names an option the slicer gives no label in words of ours', async () => {
+    await renderPanel({ spiral_mode: true, enforce_support_layers: '3' }, { presetValues: preset, presetValuesResolved: true });
+    const line = notice('Spiral vase needs');
+    expect(line.textContent).toContain('Enforced support layers 0');
+    expect(line.textContent).toContain('Not sent: Spiral vase, Enforced support layers.');
+  });
+
   it('marks the held row', async () => {
     const user = userEvent.setup();
     await renderPanel({ spiral_mode: true }, { presetValues: preset, presetValuesResolved: true });

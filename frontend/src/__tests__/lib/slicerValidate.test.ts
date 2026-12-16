@@ -338,6 +338,10 @@ describe('each object’s checks (Print::validate), on the committed data', () =
     expect(of('line_width', validateConflicts({ line_width: '0.6' }, BS, bsChecks, [0.4, 0.4], 0.2))).toEqual([
       { kind: 'line_width', keys: ['line_width'], max: 0.5, nozzle: 0.2, smallest: false },
     ]);
+    // Over `validate`'s 2.5 × the largest (1.5 mm) and the object's 2.5 × the preset's own (1 mm): said once, at 1.
+    expect(
+      of('line_width', validateConflicts({ inner_wall_line_width: '1.6' }, BS, bsChecks, [0.4, 0.6], 0.4)),
+    ).toEqual([{ kind: 'line_width', keys: ['inner_wall_line_width'], max: 1, nozzle: 0.4, smallest: false }]);
   });
 
   it('refuses OrcaSlicer’s bridge narrower than the layer unless thick bridges are both on', () => {
@@ -382,6 +386,18 @@ describe('each object’s checks (Print::validate), on the committed data', () =
         min: 0.3,
       },
     ]);
+    // A branch as wide as the tip and the line, narrower than two lines.
+    expect(
+      of(
+        'organic_tree',
+        validateConflicts(
+          { ...tree, tree_support_tip_diameter: '0.4', tree_support_branch_diameter_organic: '0.6' },
+          ORCA,
+          orcaChecks,
+          [0.4],
+        ),
+      ).map((c) => c.check),
+    ).toEqual(['branch']);
     // The support line, set, is the one compared.
     const [tip] = of(
       'organic_tree',

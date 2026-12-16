@@ -267,6 +267,13 @@ class TestWhichSlicerWroteTheFile:
         head = '<metadata name="Application">BambuStudio-01.07.07.89</metadata>'
         assert file_slicer(_model_zip(head, _bambu_header("01.07.07.89"), "01.07.07.89")) == "bambu_studio"
 
+    def test_bambu_studios_header_or_version_without_an_application(self) -> None:
+        """A model that names no application (a minimal export) is Bambu Studio's by slice_info's header or the
+        project's version in its form – or OrcaSlicer's before 1.9, which wrote the same."""
+        title = '<metadata name="Title">Cube</metadata>'
+        assert file_slicer(_model_zip(title, _bambu_header())) == "bambu_studio"
+        assert file_slicer(_model_zip(title, None, "02.09.02.65")) == "bambu_studio"
+
     def test_a_minimal_export_says_nothing(self) -> None:
         assert file_slicer(_model_zip('<metadata name="Title">Cube</metadata>')) is None
 
