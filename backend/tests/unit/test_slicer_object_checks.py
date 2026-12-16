@@ -862,6 +862,9 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         "                *many = object->config().wall_loops > 9;\n"
         "            }\n"
         '            if (*many) return {L("Many")};\n',
+        "            std::ostringstream why;\n"
+        '            if (object->config().wall_loops > 9) { again: why << "many"; }\n'
+        "            if (!why.str().empty()) return {why.str()};\n",
     ],
     ids=[
         "a local read from a configuration",
@@ -903,6 +906,7 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         "a write past a for header's local of the same name",
         "a write past a lambda's parameter of the same name",
         "a write through a pointer",
+        "a stream written after a label",
     ],
 )
 def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
