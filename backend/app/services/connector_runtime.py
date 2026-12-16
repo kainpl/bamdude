@@ -71,6 +71,8 @@ class ConnectorRuntime:
         return self._fenced
 
     def ensure_admitting(self) -> None:
+        # Retryable although it lasts until the restart: the restart reopens admission, and OrcaBamDude's backoff
+        # reaches the restarted server with the same submission; a non-retryable refusal would make it give up.
         if not self.admitting:
             raise ConnectorRefusal(503, "storage_restoring", RESTORING, retryable=True)
 

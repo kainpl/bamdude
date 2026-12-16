@@ -50,8 +50,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["filament-calibration"])
 _service = CalibrationService()
 
-# The library's own refusal of an upload while a restore replaces its storage.
-
 
 async def _audit(
     db: AsyncSession,

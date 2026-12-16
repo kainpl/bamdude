@@ -4065,6 +4065,8 @@ async def slice_and_persist_as_archive(
     # in headless --export-3mf, so a re-sliced archive often has no thumbnail.
     # Render + inject server-side (SliceResult is a NamedTuple, so _replace).
     # No-op when the slicer did embed (desktop Studio); best-effort on error.
+    # The write is the slice job's: a restore closes slice_dispatch and waits for each job's end, and
+    # preview_disk joins this thread even when the job is cancelled -- storage is never replaced under it.
     await preview_disk(out_path.write_bytes, result.content)
 
     # Thumbnail for the new archive card. Priority: (1) the source archive's
