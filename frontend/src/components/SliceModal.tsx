@@ -21,7 +21,7 @@ import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
 import { defaultDesignKeys, designOverridesField } from '../lib/slicerSettings';
-import { effectiveProcessValues, processFilamentSlots } from '../utils/processFilamentSlots';
+import { effectiveProcessValues, plateProcessFilamentSlots } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
 import { buildParentsBySource, buildPrinterParents } from '../utils/printerPresetParents';
 import {
@@ -494,11 +494,17 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
 
   // Slots the slice's process settings print with beyond the geometry: a
   // support, interface or region filament picked here, or in the preset or a
-  // ticked design key (upstream #3736). Their profile picker must be open even
-  // when the plate's geometry does not use the slot.
+  // ticked design key (upstream #3736), with what the plate's objects set for
+  // themselves laid over them, as the slice lays it. Their profile picker must
+  // be open even when the plate's geometry does not use the slot.
+  const objectSlotSettings = filamentReqsQuery.data?.object_slot_settings;
   const processSlots = useMemo(
-    () => processFilamentSlots(effectiveProcessValues(presetValues, designOverrides, designKeys, processOverrides)),
-    [presetValues, designOverrides, designKeys, processOverrides],
+    () =>
+      plateProcessFilamentSlots(
+        effectiveProcessValues(presetValues, designOverrides, designKeys, processOverrides),
+        objectSlotSettings ?? [],
+      ),
+    [presetValues, designOverrides, designKeys, processOverrides, objectSlotSettings],
   );
 
   // The toggle is offered only when the source carries embedded settings (a

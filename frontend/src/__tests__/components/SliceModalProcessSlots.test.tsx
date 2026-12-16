@@ -20,7 +20,7 @@ import { AuthProvider } from '../../contexts/AuthContext';
 import { SliceJobTrackerProvider } from '../../contexts/SliceJobTrackerContext';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { ToastProvider } from '../../contexts/ToastContext';
-import type { DesignOverride } from '../../types/plates';
+import type { DesignOverride, ObjectSlotSettings } from '../../types/plates';
 import { __resetSharedMemoryForTests } from '../../components/slicing-setup/memory';
 
 const A1M = 'Bambu Lab A1 mini 0.4 nozzle';
@@ -45,7 +45,12 @@ const PRESETS = {
 // once it opens, the preset values are applied, so slot 2 staying shut is the rule, not the wait.
 const WITNESS = { slot_id: 3, type: 'PLA', color: '#000000', used_grams: 0, used_meters: 0, used_in_plate: false };
 
-function serve(values: Record<string, unknown>, design_overrides: DesignOverride[] = [], witness = false) {
+function serve(
+  values: Record<string, unknown>,
+  design_overrides: DesignOverride[] = [],
+  witness = false,
+  object_slot_settings: ObjectSlotSettings[] = [],
+) {
   server.use(
     http.get('*/api/v1/library/files/:id/plates', () =>
       HttpResponse.json({ plates: [{ index: 1, name: 'Plate 1' }], design_overrides }),
@@ -59,6 +64,7 @@ function serve(values: Record<string, unknown>, design_overrides: DesignOverride
           { slot_id: 2, type: 'PETG', color: '#808080', used_grams: 0, used_meters: 0, used_in_plate: false },
           ...(witness ? [WITNESS] : []),
         ],
+        object_slot_settings,
       }),
     ),
     http.get('*/api/v1/slicer/presets', () => HttpResponse.json(PRESETS)),
@@ -130,6 +136,13 @@ describe('SliceModal – the slots the process settings print with', () => {
     await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
     expect(slot2().disabled).toBe(true);
     expect(screen.queryByText(/not used by this plate/i)).not.toBeNull();
+  });
+
+  it("an object that switches its own supports on opens the preset's support slot", async () => {
+    serve({ enable_support: '0', support_filament: '2' }, [], false, [{ own: { enable_support: '1' }, parts: [] }]);
+    open();
+
+    await waitFor(() => expect(slot2().disabled).toBe(false), { timeout: 5000 });
   });
 
   it('a ticked design key counts as the preset does', async () => {
