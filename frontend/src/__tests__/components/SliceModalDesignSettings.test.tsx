@@ -20,11 +20,19 @@ describe('SliceModal – the file\'s own settings', () => {
     const props = panel.slice(0, panel.indexOf('/>'));
     expect(props).toContain('sourceOverrides={designOverrides}');
     expect(props).toContain('sourceSelected={designKeys}');
+    // Which slicer wrote the file's settings and the printer's nozzles, so the
+    // panel judges the file's values as the request does.
+    expect(props).toContain('sourceSlicer={designSlicer}');
+    expect(props).toContain('nozzleDiameters={nozzleDiameters}');
     expect(props).toContain('onToggleSource=');
   });
 
-  it('builds the request field through the one helper', () => {
-    expect(modalSource).toContain('...designOverridesField(useEmbedded, designOverrides, designKeys)');
+  it('builds the request field through the one helper, of the ticked settings the slicer takes', () => {
+    // `settleSlice` leaves out a ticked value the slicing slicer does not take
+    // or that a combination it refuses holds back; the panel says why.
+    expect(modalSource).toContain(
+      '...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys)',
+    );
     // The old spread dropped an emptied list, which the backend then read as
     // "an old client" and carried the file's supports regardless.
     expect(modalSource).not.toContain('designKeys.size > 0 ? { design_overrides');

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import orcaSchemaJson from '../../data/slicer/orcaslicer/process-schema.json';
 import studioSchemaJson from '../../data/slicer/bambu_studio/process-schema.json';
-import { NAMED_ALIKE, fitsOption, numericBound } from '../../lib/slicerSettings';
+import { NAMED_ALIKE, PERCENT_IN_ONE, fitsOption, numericBound } from '../../lib/slicerSettings';
 import type { ProcessSchema } from '../../types/slicerSettings';
 
 const orca = orcaSchemaJson as unknown as ProcessSchema;
@@ -26,8 +26,9 @@ const SENTINEL = /\b0\b|\bzero\b|-1\b|negative|\bauto/i;
  * `range`: the ranges differ, and every value inside both means the same.
  * `same`: one range, and the sentinel the tooltip names means the same in both.
  * `differs`: a value inside both ranges means another thing (`NAMED_ALIKE`).
+ * `unit`: a bare number is a percent in one and an amount in the other (`PERCENT_IN_ONE`).
  */
-const JUDGED: Record<string, 'range' | 'same' | 'differs'> = {
+const JUDGED: Record<string, 'range' | 'same' | 'differs' | 'unit'> = {
   bottom_color_penetration_layers: 'range', // OrcaSlicer's 0 (the shell layers) is below Studio's 1
   bottom_shell_thickness: 'same', // 0 switches it off in both
   bottom_surface_density: 'same',
@@ -51,17 +52,22 @@ const JUDGED: Record<string, 'range' | 'same' | 'differs'> = {
   max_bridge_length: 'same',
   max_travel_detour_distance: 'same',
   mmu_segmented_region_interlocking_depth: 'same',
+  mmu_segmented_region_max_width: 'same', // 0 switches it off in both
   outer_wall_line_width: 'range',
   outer_wall_speed: 'range',
   prime_tower_brim_width: 'same', // a negative width is automatic in both
+  print_flow_ratio: 'same', // the object's flow multiplier in both
   raft_contact_distance: 'same',
   raft_first_layer_expansion: 'range', // Studio's -1 (automatic) is below OrcaSlicer's 0
   seam_slope_min_length: 'same',
   seam_slope_start_height: 'same',
+  skirt_distance: 'range',
   skirt_loops: 'same',
   small_perimeter_speed: 'range', // Studio's 0 (automatic) is below OrcaSlicer's 1
   sparse_infill_line_width: 'range',
   sparse_infill_speed: 'range',
+  standby_temperature_delta: 'range',
+  support_bottom_interface_spacing: 'same', // 0 is a solid interface in both
   support_bottom_z_distance: 'range',
   support_interface_spacing: 'same', // 0 is a solid interface in both
   support_line_width: 'range',
@@ -76,6 +82,7 @@ const JUDGED: Record<string, 'range' | 'same' | 'differs'> = {
   tree_support_branch_diameter_angle: 'same',
   tree_support_tip_diameter: 'range',
   tree_support_wall_count: 'differs', // 0: Studio allows infill-only support, OrcaSlicer counts walls itself
+  wipe_speed: 'unit', // Studio: a percent of the travel speed; OrcaSlicer: mm/s unless written with %
   xy_contour_compensation: 'same',
   xy_hole_compensation: 'same',
 };
@@ -102,6 +109,11 @@ describe('numbers the slicers share', () => {
       if (verdict === 'range') expect(differ, key).toBe(true);
       if (verdict === 'same') expect(differ, key).toBe(false);
     }
+  });
+
+  it('read as a percent in one and an amount in the other are kept from the other slicer', () => {
+    const unit = Object.keys(JUDGED).filter((key) => JUDGED[key] === 'unit');
+    expect(unit.filter((key) => !PERCENT_IN_ONE.includes(key))).toEqual([]);
   });
 
   it('that mean another thing are the numbers kept from the other slicer, each inside both ranges', () => {

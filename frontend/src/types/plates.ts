@@ -1,4 +1,5 @@
 import type { SettingValue } from './slicerSettings';
+import type { SlicerKind } from '../hooks/useSlicerHealth';
 
 export interface PlateFilament {
   slot_id: number;
@@ -83,6 +84,8 @@ export interface ArchivePlatesResponse {
   // the designer's settings from one door and not the other would look like a
   // property of the file rather than of the route.
   design_overrides?: DesignOverride[];
+  // See LibraryFilePlatesResponse.design_slicer.
+  design_slicer?: SlicerKind | null;
   build_volume?: BuildVolume | null;
 }
 
@@ -104,9 +107,13 @@ export interface LibraryFilePlatesResponse {
   // Process settings the designer changed away from the stock preset, read from
   // the 3MF's own `different_settings_to_system` (#2622). Offered in the
   // SliceModal so a re-slice for another printer can carry them instead of
-  // losing them to the picked process profile. Empty for STL, for OrcaSlicer
-  // files, and for older exports that predate the field.
+  // losing them to the picked process profile. Empty for STL and for older
+  // exports that predate the field.
   design_overrides?: DesignOverride[];
+  // The slicer that wrote those settings (`design_settings.file_slicer`), null
+  // when the file does not say: a value Bambu Studio and OrcaSlicer read
+  // differently is sent only to the one that wrote it.
+  design_slicer?: SlicerKind | null;
   build_volume?: BuildVolume | null;
 }
 

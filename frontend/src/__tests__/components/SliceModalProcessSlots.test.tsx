@@ -8,6 +8,7 @@
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
 import { http, HttpResponse } from 'msw';
@@ -153,5 +154,78 @@ describe('SliceModal – the slots the process settings print with', () => {
     open();
 
     await waitFor(() => expect(slot2().disabled).toBe(false), { timeout: 5000 });
+  });
+});
+
+describe('SliceModal – values the slicer refuses in combination', () => {
+  it('opens no slot for a ticked file value a refused combination holds back', async () => {
+    // The file turns on the spiral vase and supports; the spiral vase refuses
+    // supports, so both stay out of the slice and the support slot stays shut.
+    serve(
+      {
+        enable_support: '0',
+        support_interface_filament: '2',
+        wall_loops: '1',
+        sparse_infill_density: '0%',
+        top_shell_layers: '0',
+        sparse_infill_filament_id: '3',
+      },
+      [
+        { key: 'spiral_mode', value: '1', printer_coupled: false },
+        { key: 'enable_support', value: '1', printer_coupled: false },
+      ],
+      true,
+    );
+    open();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    expect(slot2().disabled).toBe(true);
+  });
+
+  it("asks the printer preset's values, whose nozzles the line widths are held to", async () => {
+    const asked: string[] = [];
+    serve({ sparse_infill_filament_id: '3' }, [], true);
+    server.use(
+      http.get('*/api/v1/slicer/preset-values', ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json({ resolved: true, values: { sparse_infill_filament_id: '3', nozzle_diameter: ['0.4'] }, reason: 'ok' });
+      }),
+    );
+    open();
+
+    await waitFor(() => expect(asked.some((q) => q.includes('slot=printer'))).toBe(true), { timeout: 5000 });
+    const printer = asked.find((q) => q.includes('slot=printer'))!;
+    expect(new URLSearchParams(printer).get('id')).toBe(A1M);
+  });
+});
+
+describe('SliceModal – what the slice request carries of the file’s settings', () => {
+  it('sends a ticked file value the slicer takes, and leaves out one a refused combination holds back', async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    serve(
+      { enable_support: '0', wall_loops: '1', sparse_infill_density: '0%', top_shell_layers: '0', sparse_infill_filament_id: '3' },
+      [
+        { key: 'spiral_mode', value: '1', printer_coupled: false },
+        { key: 'enable_support', value: '1', printer_coupled: false },
+        { key: 'outer_wall_speed', value: '120', printer_coupled: false },
+      ],
+      true,
+    );
+    server.use(
+      http.post('*/api/v1/library/files/:id/slice', async ({ request }) => {
+        posted.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ job_id: 1, status: 'pending', status_url: '/api/v1/slice-jobs/1' });
+      }),
+    );
+    open();
+    const user = userEvent.setup();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    const slice = screen.getByRole('button', { name: 'Slice' });
+    await waitFor(() => expect(slice).toBeEnabled(), { timeout: 5000 });
+    await user.click(slice);
+
+    await waitFor(() => expect(posted).toHaveLength(1), { timeout: 5000 });
+    expect(posted[0].design_overrides).toEqual(['outer_wall_speed']);
   });
 });

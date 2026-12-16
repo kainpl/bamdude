@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import orcaSchemaJson from '../../data/slicer/orcaslicer/process-schema.json';
 import studioSchemaJson from '../../data/slicer/bambu_studio/process-schema.json';
-import { fitsOption, notTaken, optionRefusal, overridesToSend, setUnderAfter, takenValues } from '../../lib/slicerSettings';
+import { PERCENT_IN_ONE, fitsOption, notTaken, optionRefusal, overridesToSend, setUnderAfter, takenValues } from '../../lib/slicerSettings';
 import type { ProcessSchema } from '../../types/slicerSettings';
 
 const orca = orcaSchemaJson as unknown as ProcessSchema;
@@ -112,6 +112,20 @@ describe('notTaken', () => {
     expect(notTaken(studio, 'no_such_option', '1')).toEqual({ reason: 'form' });
   });
 
+  it('holds a value to the bound the slicer’s validate refuses the slice below, besides the range', () => {
+    for (const schema of [studio, orca]) {
+      // A layer height of 0 is in the definition's range, and `validate` refuses it.
+      expect(optionRefusal(schema.layer_height, '0')).toEqual({ reason: 'range', min: 0, max: undefined, minExclusive: true });
+      expect(optionRefusal(schema.layer_height, '0.08')).toBeNull();
+      expect(optionRefusal(schema.bridge_flow, '0')).toEqual({ reason: 'range', min: 0, max: 2, minExclusive: true });
+      expect(optionRefusal(schema.bridge_flow, '0.9')).toBeNull();
+      // The definition sets no lower bound; `validate` refuses a negative height.
+      expect(optionRefusal(schema.skirt_height, '-1')).toEqual({ reason: 'range', min: 0, max: 10000 });
+      expect(optionRefusal(schema.skirt_height, '0')).toBeNull();
+    }
+    expect(overridesToSend({ layer_height: '0', wall_loops: '3' }, studio)).toEqual({ wall_loops: '3' });
+  });
+
   it('checks each part of a list against the range', () => {
     expect(optionRefusal(orca.bridge_speed, '25, 0')).toEqual({ reason: 'range', min: 1, max: undefined });
     expect(optionRefusal(orca.bridge_speed, '25, 30')).toBeNull();
@@ -176,14 +190,23 @@ describe('fitsOption', () => {
 });
 
 describe('a value keeps its meaning across the slicers', () => {
-  it('no option the slicers share reads a bare number as a percent in one and an amount in the other', () => {
-    // fitsOption cannot tell `20` meant 20 % from `20` meant 20 mm: such a pair would
-    // need the value's slicer, as a choice named alike does (NAMED_ALIKE).
+  it('every option the slicers share that reads a bare number as a percent in one and an amount in the other is named', () => {
+    // fitsOption cannot tell `20` meant 20 % from `20` meant 20 mm: such a pair
+    // needs the value's slicer, as a choice named alike does (PERCENT_IN_ONE).
     const percent = (type: string) => type === 'coPercent';
     const amount = (type: string) => !percent(type) && type !== 'coEnum' && type !== 'coBool' && type !== 'coBools' && type !== 'coString';
     const crossed = Object.keys(studio).filter(
       (key) => orca[key] && ((percent(studio[key].type) && amount(orca[key].type)) || (amount(studio[key].type) && percent(orca[key].type))),
     );
-    expect(crossed).toEqual([]);
+    expect(crossed.sort()).toEqual([...PERCENT_IN_ONE].sort());
+  });
+
+  it('sends a bare number of such an option only to the slicer it was set under, and a percent to both', () => {
+    for (const key of PERCENT_IN_ONE) {
+      const underOrca = { slicer: 'bambu_studio' as const, setUnder: { [key]: 'orcaslicer' as const } };
+      expect(notTaken(studio, key, '40', underOrca), key).toEqual({ reason: 'meaning' });
+      expect(notTaken(studio, key, '40%', underOrca), key).toBeNull();
+      expect(notTaken(orca, key, '40', { slicer: 'orcaslicer', setUnder: { [key]: 'orcaslicer' } }), key).toBeNull();
+    }
   });
 });

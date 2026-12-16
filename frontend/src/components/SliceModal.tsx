@@ -1,5 +1,5 @@
 import { AlertTriangle, Cog, Loader2 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
@@ -21,8 +21,11 @@ import { SlicePlateSelector } from './SlicePlateSelector';
 import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField, overridesToSend, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { defaultDesignKeys, designOverridesField, serializeOverrides, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { designRefusalText } from '../lib/slicerSettingsText';
 import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
+import type { SlicerProcessData } from '../lib/slicerProcessData';
+import { settleSlice } from '../lib/slicerValidate';
 import { effectiveProcessValues, plateProcessFilamentSlots, withSupportCarry } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
 import { buildParentsBySource, buildPrinterParents } from '../utils/printerPresetParents';
@@ -306,6 +309,24 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     staleTime: 5 * 60_000,
   });
 
+  // The picked printer's nozzles, which the slicer's `validate` holds the line
+  // widths to. Unknown until the sidecar flattens the printer preset; the
+  // widths are then not judged against them.
+  const printerValuesQuery = useQuery({
+    queryKey: ['slicer-preset-values', 'printer', printerPreset?.source, printerPreset?.id, sliceSlicer],
+    queryFn: () => api.getSlicerPresetValues(printerPreset as PresetRef, sliceSlicer, 'printer'),
+    enabled: printerPreset != null,
+    staleTime: 5 * 60_000,
+  });
+  const nozzleDiameters = useMemo(() => {
+    const raw = printerValuesQuery.data?.resolved ? printerValuesQuery.data.values.nozzle_diameter : undefined;
+    if (raw === undefined) return undefined;
+    const sizes = (Array.isArray(raw) ? raw.map(String) : String(raw).split(','))
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return sizes.length > 0 ? sizes : undefined;
+  }, [printerValuesQuery.data]);
+
   // A failed fetch is not an error the user must act on — the panel falls back
   // to schema defaults and says so — so "no data yet" counts as unresolved
   // rather than blocking the panel on it.
@@ -498,6 +519,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     () => platesQuery.data?.design_overrides ?? [],
     [platesQuery.data],
   );
+  // The slicer that wrote the file's settings: a value the two read differently
+  // is sent only to that one.
+  const designSlicer: SlicerKind | null = platesQuery.data?.design_slicer ?? null;
   // Pre-tick design intent once the source's list arrives; machine-coupled keys
   // wait for the user to opt in.
   useEffect(() => {
@@ -527,11 +551,27 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     () => withSupportCarry(presetValues, projectSlotSettings?.support_carry, designOverrides, designKeys),
     [presetValues, projectSlotSettings, designOverrides, designKeys],
   );
-  // How many of the panel's values the slice would be sent now – the header's count.
-  const processOverridesSent = useMemo(
-    () => (panelData ? Object.keys(overridesToSend(processOverrides, panelData.schema, sliceBaseline, valueOrigin)).length : 0),
-    [panelData, processOverrides, sliceBaseline, valueOrigin],
+  // Every value of the panel and of the file judged by the slicing slicer as
+  // the panel shows it (`settleSlice`): what it takes, and what a combination
+  // its `validate` refuses holds back. The request is sent the same, read
+  // again when it is sent.
+  const settle = useCallback(
+    (data: SlicerProcessData) =>
+      settleSlice({
+        schema: data.schema,
+        checks: data.toggles.validate ?? [],
+        values: processOverrides,
+        baseline: sliceBaseline,
+        baselineKnown: presetValuesKnown,
+        origin: valueOrigin,
+        design: { offered: designOverrides, selected: designKeys, slicer: designSlicer },
+        nozzles: nozzleDiameters,
+      }),
+    [processOverrides, sliceBaseline, presetValuesKnown, valueOrigin, designOverrides, designKeys, designSlicer, nozzleDiameters],
   );
+  const settled = useMemo(() => (panelData ? settle(panelData) : null), [panelData, settle]);
+  // How many of the panel's values the slice would be sent now – the header's count.
+  const processOverridesSent = settled ? Object.keys(settled.sent).length : 0;
   const processSlots = useMemo(() => {
     const objects = objectSlotSettings ?? [];
     if (useEmbedded) {
@@ -544,13 +584,21 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       }
       return slots;
     }
+    // What the slice runs with: the panel's and the file's values the slicing
+    // slicer takes and no refused combination holds back.
+    if (presetValuesKnown && settled) return plateProcessFilamentSlots(settled.effective, objects);
     const base = presetValuesKnown ? sliceBaseline : projectSlotSettings?.designer;
-    // What the panel sends, never a value the slicing slicer does not take.
     return plateProcessFilamentSlots(
-      effectiveProcessValues(base, designOverrides, designKeys, panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {}),
+      effectiveProcessValues(
+        base,
+        designOverrides,
+        settled ? new Set(settled.designSent) : designKeys,
+        panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {},
+      ),
       objects,
     );
   }, [
+    settled,
     useEmbedded,
     sliceSlicer,
     presetValuesKnown,
@@ -812,10 +860,11 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // Like design_overrides these patch the resolved process JSON, so the
       // embedded-settings path — which sends no process JSON at all — cannot
       // carry them.
-      const processOverridesBody =
-        !useEmbedded && panelSlicer !== null && Object.keys(processOverrides).length > 0
-          ? overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline, valueOrigin)
-          : {};
+      // The file's own settings are judged the same way: one this slicer does
+      // not take, or that a refused combination holds back, is not sent.
+      const data = !useEmbedded && panelSlicer !== null ? await loadSlicerProcessData(panelSlicer) : null;
+      const sending = data ? settle(data) : null;
+      const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
       const body: SliceRequest = {
         printer_preset: printerPreset as PresetRef,
         process_preset: processPreset as PresetRef,
@@ -849,7 +898,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
         // Carried design settings are patched onto the resolved process JSON,
         // which the embedded-settings path never sends — so the two are
         // mutually exclusive by construction (#2622).
-        ...designOverridesField(useEmbedded, designOverrides, designKeys),
+        ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
         ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
       };
       if (source.kind === 'libraryFile') {
@@ -1220,6 +1269,16 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                               {t('slice.designSettingsOverridesPreset')}
                             </span>
                           )}
+                          {/* A ticked value the slicing slicer does not take, or that a
+                              combination it refuses holds back, is not sent – said here
+                              as the settings panel says it. */}
+                          {designKeys.has(o.key) && (settled?.designRefusals[o.key] || settled?.held.has(o.key)) && (
+                            <span className="block text-[0.65rem] text-amber-500 dark:text-amber-400">
+                              {settled.designRefusals[o.key]
+                                ? designRefusalText(t, settled.designRefusals[o.key], formatDesignValue(o.value))
+                                : t('slicerSettings.fileValueHeld', { value: formatDesignValue(o.value) })}
+                            </span>
+                          )}
                         </span>
                       </label>
                     ))}
@@ -1420,6 +1479,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                       // value that is on is one the slice runs with (#2942).
                       sourceOverrides={designOverrides}
                       sourceSelected={designKeys}
+                      sourceSlicer={designSlicer}
+                      nozzleDiameters={nozzleDiameters}
                       onToggleSource={(key, on) =>
                         setDesignKeys((prev) => {
                           const next = new Set(prev);

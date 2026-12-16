@@ -8,6 +8,9 @@
  * ⚠️ The serialised copy used to be stored at the panel's last edit, through
  * the schema of the moment: a preset picked since kept an override equal to
  * its own value, and a slicer switched since was sent the other slicer's keys.
+ * The panel's values and the file's ticked settings are judged together
+ * (`settleSlice`, `lib/slicerValidate.test.ts`): what the slicer does not
+ * take, or a combination it refuses holds back, is not sent.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -31,10 +34,14 @@ describe('SliceModal – the process settings it sends', () => {
   });
 
   it("works out the request's overrides when it is sent, through that slicer's schema and the slice's baseline", () => {
-    expect(modalSource).toContain(
-      'overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline, valueOrigin)',
-    );
+    expect(modalSource).toContain('await loadSlicerProcessData(panelSlicer)');
+    expect(modalSource).toContain('const sending = data ? settle(data) : null;');
+    expect(modalSource).toContain('serializeOverrides(sending.sent, data.schema)');
     expect(modalSource).toContain('process_overrides: processOverridesBody');
+    // One judgement for the header, the slots and the request.
+    for (const read of ['values: processOverrides,', 'baseline: sliceBaseline,', 'origin: valueOrigin,']) {
+      expect(modalSource).toContain(read);
+    }
   });
 
   it('keeps no serialised copy from the last edit', () => {
@@ -43,7 +50,7 @@ describe('SliceModal – the process settings it sends', () => {
   });
 
   it("counts in the header what the slice would be sent now, and none while it slices with the file's own settings", () => {
-    expect(modalSource).toContain('overridesToSend(processOverrides, panelData.schema, sliceBaseline, valueOrigin)');
+    expect(modalSource).toContain('const processOverridesSent = settled ? Object.keys(settled.sent).length : 0;');
     expect(modalSource).toMatch(/\{useEmbedded\s*\?\s*t\('slice\.processSettingsFromFile'\)/);
   });
 

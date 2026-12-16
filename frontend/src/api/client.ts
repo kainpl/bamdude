@@ -18396,11 +18396,11 @@ export const api = {
     request<GitRestoreResponse>('/git-backup/restore', { method: 'POST', body: JSON.stringify(body) }),
 
   // Flattened by the sidecar of `slicer` – the one the slice runs on – else the preferred one.
-  getSlicerPresetValues: (ref: PresetRef, slicer?: 'orcaslicer' | 'bambu_studio' | null) =>
+  getSlicerPresetValues: (ref: PresetRef, slicer?: 'orcaslicer' | 'bambu_studio' | null, slot: 'process' | 'printer' = 'process') =>
     request<SlicerPresetValues>(
       `/slicer/preset-values?source=${encodeURIComponent(ref.source)}&id=${encodeURIComponent(ref.id)}${
         slicer ? `&slicer=${slicer}` : ''
-      }`,
+      }${slot === 'printer' ? '&slot=printer' : ''}`,
     ),
 
   // Local Presets (OrcaSlicer imports)

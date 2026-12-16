@@ -47,12 +47,48 @@ export interface ProcessOption {
    */
   min?: number | string;
   max?: number | string;
+  /**
+   * A lower bound the slicer's `validate` holds the option to besides its
+   * range, which its command line refuses the whole slice for: above `value`
+   * when `exclusive` (a layer height of 0), else at least `value`.
+   */
+  validate_min?: { value: number; exclusive: boolean };
   enum_values?: string[];
   enum_labels?: string[];
   default?: SettingValue;
 }
 
 export type ProcessSchema = Record<string, ProcessOption>;
+
+/**
+ * A check of the slicer's `validate` that reads more than one option, which
+ * its command line refuses the whole slice for (`validate` in the rules file).
+ *
+ * `requires`: while `when` is on, each of `refuses` holding refuses the slice
+ * (the spiral vase: one wall, no sparse infill, no top layers, no supports).
+ * `op: 'true'` is the option switched on.
+ *
+ * `full_density_pattern`: at `at` % `density` takes only a `pattern` that
+ * `patterns_of` offers too; `fix` is the one the slicer's own tab switches to.
+ *
+ * `line_width`: each of `keys` at most `times_largest_nozzle` times the
+ * printer's largest nozzle, those in `smallest_nozzle` at most its smallest;
+ * a percent is of the largest nozzle where `percent_of_largest_nozzle`.
+ */
+export type ValidateCheck =
+  | {
+      kind: 'requires';
+      when: string;
+      refuses: Array<{ key: string; op: '!=' | '>' | '>=' | '<' | '<=' | '==' | 'true'; value?: number }>;
+    }
+  | { kind: 'full_density_pattern'; density: string; at: number; patterns_of: string; pattern: string; fix?: string }
+  | {
+      kind: 'line_width';
+      keys: string[];
+      times_largest_nozzle: number;
+      smallest_nozzle?: string[];
+      percent_of_largest_nozzle: boolean;
+    };
 
 export interface ProcessGroup {
   group: string;

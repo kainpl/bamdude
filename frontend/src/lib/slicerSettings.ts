@@ -127,22 +127,35 @@ const INTEGER = /^[+-]?\d+$/;
 /**
  * Why this slicer does not take a panel value as it is. `form`: a choice it does
  * not have, a percent where it takes millimetres, a list where it takes one
- * number. `range`: outside the option's range in this slicer, which its own
- * field refuses and its command line rejects the whole slice for. `meaning`: set
- * under the other slicer, which reads the same value as something else
- * (`NAMED_ALIKE`).
+ * number. `range`: outside what this slicer takes – the option's range, which
+ * its own field refuses, raised where its `validate` refuses more
+ * (`validate_min`: a layer height of 0, a bridge flow of 0); its command line
+ * rejects the whole slice for either, for every option but a list of amounts
+ * or percents, which only the field holds to its range. `minExclusive`: the
+ * value must be above `min`. `meaning`: set under the other slicer, which reads
+ * the same value as something else (`NAMED_ALIKE`).
  */
 export type NotTaken =
   | { reason: 'form' }
-  | { reason: 'range'; min: number | undefined; max: number | undefined }
+  | { reason: 'range'; min: number | undefined; max: number | undefined; minExclusive?: true }
   | { reason: 'meaning' };
 
 const FORM: NotTaken = { reason: 'form' };
 
-function inRange(option: ProcessOption, n: number): boolean {
-  const min = numericBound(option.min);
+/** What this slicer takes of an option: its range, and `validate`'s own lower bound where that is stricter. */
+function rangeOf(option: ProcessOption): { min: number | undefined; max: number | undefined; minExclusive?: true } {
   const max = numericBound(option.max);
-  return (min === undefined || n >= min) && (max === undefined || n <= max);
+  const min = numericBound(option.min);
+  const check = option.validate_min;
+  if (check && (min === undefined || check.value > min || (check.value === min && check.exclusive))) {
+    return check.exclusive ? { min: check.value, max, minExclusive: true } : { min: check.value, max };
+  }
+  return { min, max };
+}
+
+function inRange(option: ProcessOption, n: number): boolean {
+  const { min, max, minExclusive } = rangeOf(option);
+  return (min === undefined || (minExclusive ? n > min : n >= min)) && (max === undefined || n <= max);
 }
 
 function scalarRefusal(type: ProcessOption['type'], value: SettingValue, option: ProcessOption): 'form' | 'range' | null {
@@ -190,7 +203,7 @@ export function optionRefusal(option: ProcessOption, value: SettingValue): NotTa
     refusals = [scalarRefusal(option.type, value, option)];
   }
   if (refusals.includes('form')) return FORM;
-  if (refusals.includes('range')) return { reason: 'range', min: numericBound(option.min), max: numericBound(option.max) };
+  if (refusals.includes('range')) return { reason: 'range', ...rangeOf(option) };
   return null;
 }
 
@@ -221,7 +234,17 @@ export const NAMED_ALIKE: Readonly<Record<string, readonly string[]>> = {
   tree_support_wall_count: ['0'],
 };
 
+/**
+ * Options one slicer reads a bare number of as a percent and the other as an
+ * amount: Bambu Studio's seam gap and wipe speed are percents (`coPercent`, of
+ * the nozzle and of the travel speed), OrcaSlicer's are millimetres and mm/s
+ * unless the value ends in `%` (`coFloatOrPercent`). A value written with its
+ * `%` reads alike in both (`overridesToSend.test.ts` finds every such pair).
+ */
+export const PERCENT_IN_ONE: readonly string[] = ['seam_gap', 'wipe_speed'];
+
 function readsDifferently(option: ProcessOption, key: string, value: SettingValue): boolean {
+  if (PERCENT_IN_ONE.includes(key)) return !String(value).trim().endsWith('%');
   const alike = NAMED_ALIKE[key];
   if (!alike) return false;
   const text = String(value).trim();
@@ -268,6 +291,49 @@ export function notTaken(schema: ProcessSchema, key: string, value: SettingValue
   return setUnder && setUnder !== origin?.slicer && readsDifferently(option, key, value) ? { reason: 'meaning' } : null;
 }
 
+/**
+ * The keys a slice request may not set: each names a program or a plugin to
+ * run. The server refuses them from the panel and from a file's own settings
+ * alike (`process_overrides.REFUSED_KEYS`, `test_program_keys_mirror_the_server.py`).
+ */
+export const PROGRAM_KEYS: readonly string[] = [
+  'filament_plugin_config_overrides',
+  'plugins',
+  'post_process',
+  'print_plugin_config_overrides',
+  'printer_agent',
+  'printer_plugin_config_overrides',
+  'slicing_pipeline_plugin',
+];
+
+/**
+ * Why the slicing slicer does not take a value of the file's own settings
+ * (#2622), or `null`. `NotTaken` as for a panel value, the value read as the
+ * slicer that wrote the file wrote it: one the two slicers read differently
+ * (`NAMED_ALIKE`) goes only to that one. `origin`: such a value in a file that
+ * does not say which slicer wrote it. `absent`: an option this slicer's process
+ * preset does not hold. `program`: a key that names a program or plugin to run
+ * (`PROGRAM_KEYS`).
+ */
+export type DesignRefusal = NotTaken | { reason: 'origin' } | { reason: 'absent' } | { reason: 'program' };
+
+export function designNotTaken(
+  schema: ProcessSchema,
+  key: string,
+  value: SettingValue,
+  slicer: SlicerKind | null,
+  fileSlicer: SlicerKind | null,
+): DesignRefusal | null {
+  if (PROGRAM_KEYS.includes(key)) return { reason: 'program' };
+  const option = schema[key];
+  if (!option) return { reason: 'absent' };
+  const refusal = optionRefusal(option, value);
+  if (refusal) return refusal;
+  if (!readsDifferently(option, key, value)) return null;
+  if (fileSlicer === null) return { reason: 'origin' };
+  return fileSlicer !== slicer ? { reason: 'meaning' } : null;
+}
+
 /** Whether this slicer takes a value of the panel: an option it has, a value it reads as it is and as it was meant. */
 export function takes(schema: ProcessSchema, key: string, value: SettingValue, origin?: ValueOrigin): boolean {
   return notTaken(schema, key, value, origin) === null;
@@ -292,19 +358,33 @@ export function takenValues(
  * differs from the baseline the slice runs with, serialised through that
  * slicer's schema. Worked out from the values when they are read, so a change
  * of preset or of slicer leaves no older reading behind; any other value is
- * kept for a switch back and sent to no slicer that cannot take it.
+ * kept for a switch back and sent to no slicer that cannot take it. `held`
+ * names the values a combination the slicer refuses holds back
+ * (`settleSlice`).
  */
 export function overridesToSend(
   values: Record<string, SettingValue>,
   schema: ProcessSchema,
   baseline?: Record<string, SettingValue>,
   origin?: ValueOrigin,
+  held?: ReadonlySet<string>,
 ): Record<string, string | string[]> {
+  return serializeOverrides(changedValues(values, schema, baseline, origin, held), schema);
+}
+
+/** The panel's values `overridesToSend` sends, before they are serialised. */
+export function changedValues(
+  values: Record<string, SettingValue>,
+  schema: ProcessSchema,
+  baseline?: Record<string, SettingValue>,
+  origin?: ValueOrigin,
+  held?: ReadonlySet<string>,
+): Record<string, SettingValue> {
   const changed: Record<string, SettingValue> = {};
   for (const [key, value] of Object.entries(takenValues(values, schema, origin))) {
-    if (isModified(schema[key], value, baseline?.[key])) changed[key] = value;
+    if (!held?.has(key) && isModified(schema[key], value, baseline?.[key])) changed[key] = value;
   }
-  return serializeOverrides(changed, schema);
+  return changed;
 }
 
 /** Serialises the panel's sparse override map for the slice request. */

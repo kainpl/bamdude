@@ -27,7 +27,7 @@
  * a regex pipeline that rewrites C++ into JavaScript.
  */
 
-import type { ProcessSchema, SettingValue } from '../types/slicerSettings';
+import type { ProcessSchema, SettingValue, ValidateCheck } from '../types/slicerSettings';
 
 /**
  * A read of an enum-typed option, carrying the key so a comparison against a
@@ -462,6 +462,8 @@ export interface ToggleRules {
   /** `hide`: the slicer hides the option's line (`toggle_line`); otherwise it greys the field out. */
   rules: Array<{ fields: string[]; enable_if: string; hide?: boolean }>;
   choices?: ChoiceSet[];
+  /** The checks of the slicer's `validate` that read more than one option. */
+  validate?: ValidateCheck[];
 }
 
 export interface ToggleStates {

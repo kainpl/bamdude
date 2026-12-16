@@ -26,10 +26,13 @@ import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
 import { offeredChoices, toggleStates } from '../lib/slicerToggle';
 import { useSlicerProcessData } from '../lib/slicerProcessData';
-import { baselineForDisplay, displaySidetext, isModified, notTaken, numericBound, takenValues } from '../lib/slicerSettings';
-import type { NotTaken } from '../lib/slicerSettings';
+import { baselineForDisplay, displaySidetext, isModified, notTaken, numericBound } from '../lib/slicerSettings';
+import type { DesignRefusal, NotTaken } from '../lib/slicerSettings';
+import { choiceLabel, conflictText, designRefusalText, notTakenText } from '../lib/slicerSettingsText';
+import { conflictFix, settleSlice } from '../lib/slicerValidate';
+import type { Conflict } from '../lib/slicerValidate';
 import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
-import { effectiveProcessValues, FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
+import { FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
 import type { SlicerPresetValuesReason } from '../api/client';
 import type { SlicerKind } from '../hooks/useSlicerHealth';
@@ -71,6 +74,13 @@ interface Props {
   /** Which source-override keys are currently switched on. */
   sourceSelected?: Set<string>;
   onToggleSource?: (key: string, on: boolean) => void;
+  /**
+   * The slicer that wrote the file's settings, `null` when the file does not
+   * say: a value the two slicers read differently is used only under that one.
+   */
+  sourceSlicer?: SlicerKind | null;
+  /** The picked printer's nozzle diameters, which the slicer holds the line widths to; unknown when absent. */
+  nozzleDiameters?: number[];
   /**
    * The filaments picked on the slice dialog's left-hand side, in slot order.
    *
@@ -120,6 +130,8 @@ export default function SlicerSettingsPanel({
   sourceOverrides = [],
   sourceSelected,
   onToggleSource,
+  sourceSlicer = null,
+  nozzleDiameters,
   filamentChoices,
   presetValues,
   presetValuesResolved = true,
@@ -150,15 +162,33 @@ export default function SlicerSettingsPanel({
     ? chosenMode
     : (modes.filter((m) => MODE_RANK[m] <= MODE_RANK[chosenMode]).at(-1) ?? modes[0] ?? 'simple');
 
+  // Every value judged as the slice dialog judges it before it sends
+  // (`settleSlice`): what this slicer takes of the panel and of the file, and
+  // what a combination its `validate` refuses holds back.
+  const baselineKnown = presetValuesResolved && presetValues !== undefined;
+  const settled = useMemo(
+    () =>
+      data
+        ? settleSlice({
+            schema: data.schema,
+            checks: data.toggles.validate ?? [],
+            values,
+            baseline: presetValues,
+            baselineKnown,
+            origin,
+            design: { offered: sourceOverrides, selected: sourceSelected, slicer: sourceSlicer },
+            nozzles: nozzleDiameters,
+          })
+        : null,
+    [data, values, presetValues, baselineKnown, origin, sourceOverrides, sourceSelected, sourceSlicer, nozzleDiameters],
+  );
+
   // What this slice will actually run with, in the precedence the rows display:
   // the picked preset underneath, the designer's value for each key that is
-  // switched on, anything typed here on top.
-  // A value this slicer does not take is not sent, so it is not part of what
-  // the slice runs with either.
-  const effectiveValues = useMemo(
-    () => effectiveProcessValues(presetValues, sourceOverrides, sourceSelected, data ? takenValues(values, data.schema, origin) : {}),
-    [presetValues, sourceOverrides, sourceSelected, values, data, origin],
-  );
+  // switched on, anything typed here on top. A value this slicer does not take
+  // is not sent, and neither is one a refused combination holds back, so
+  // neither is part of what the slice runs with.
+  const effectiveValues = useMemo(() => settled?.effective ?? {}, [settled]);
 
   // The slicer's own `enable_if` rules, read against that rather than against
   // `values` alone (upstream b1f5ec96, #2942). `values` holds only what was
@@ -251,9 +281,9 @@ export default function SlicerSettingsPanel({
   const resettable = useMemo(() => {
     if (!data) return [];
     return Object.entries(values)
-      .filter(([k, v]) => data.schema[k] && v !== '' && (notTaken(data.schema, k, v, origin) !== null || isModified(data.schema[k], v, presetValues?.[k])))
+      .filter(([k, v]) => data.schema[k] && v !== '' && (notTaken(data.schema, k, v, origin) !== null || isModified(data.schema[k], v, settled?.base[k])))
       .map(([k]) => k);
-  }, [data, values, presetValues, origin]);
+  }, [data, values, settled, origin]);
   const resetAll = () => {
     if (!data) return;
     onChange(Object.fromEntries(Object.entries(values).filter(([k]) => !data.schema[k])));
@@ -277,6 +307,18 @@ export default function SlicerSettingsPanel({
   }
 
   const shownPages = activePage ? [activePage] : visiblePages;
+  const label = (key: string) => localize(data.schema[key]?.label || key);
+  const choice = (key: string, value: string) => choiceLabel(data.schema, key, value, localize);
+  // A combination stands once in the notice: as set, and still refused once
+  // what it held back is gone.
+  const signature = (c: Conflict) => `${c.kind}:${c.keys.join(',')}`;
+  const conflicts = settled?.conflicts ?? [];
+  const stillRefused = new Set((settled?.remaining ?? []).map(signature));
+  const notices = [
+    ...conflicts,
+    ...(settled?.remaining ?? []).filter((c) => !conflicts.some((s) => signature(s) === signature(c))),
+  ];
+  const applyFix = (fix: Record<string, SettingValue>) => onChange({ ...values, ...fix }, Object.keys(fix)[0]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -346,6 +388,38 @@ export default function SlicerSettingsPanel({
         </p>
       )}
 
+      {/* What the slicer's `validate` refuses of a combination: the values of
+          the panel or the file in it are held back, the rest is said, each
+          with the values that mend it where the slicer names them. */}
+      {notices.length > 0 && settled && (
+        <div className="flex flex-col gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[0.7rem] text-amber-800 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-200">
+          {notices.map((c) => {
+            const held = c.keys.filter((k) => settled.held.has(k));
+            const fix = conflictFix(c);
+            return (
+              <p key={signature(c)}>
+                {!baselineKnown && `${t('slicerSettings.conflict.mayRefuse')} `}
+                {conflictText(t, c, label, choice)}
+                {held.length > 0 && ` ${t('slicerSettings.conflict.held', { options: held.map(label).join(', ') })}`}
+                {baselineKnown && stillRefused.has(signature(c)) && ` ${t('slicerSettings.conflict.refused')}`}
+                {fix && (
+                  <button
+                    type="button"
+                    onClick={() => applyFix(fix)}
+                    disabled={disabled}
+                    className="ml-1 underline hover:text-white disabled:opacity-40"
+                  >
+                    {c.kind === 'full_density_pattern' && c.fix
+                      ? t('slicerSettings.conflict.usePattern', { pattern: choice(c.keys[1], c.fix) })
+                      : t('slicerSettings.conflict.setNeeds')}
+                  </button>
+                )}
+              </p>
+            );
+          })}
+        </div>
+      )}
+
       {!query.trim() && (
         <div className="flex flex-wrap gap-1">
           {visiblePages.map((p) => (
@@ -393,9 +467,12 @@ export default function SlicerSettingsPanel({
                       formDisabled={disabled}
                       source={sourceByKey.get(key)}
                       sourceOn={sourceSelected?.has(key) ?? false}
+                      sourceRefusal={settled?.designRefusals[key] ?? null}
+                      held={settled?.held.has(key) ?? false}
                       onToggleSource={onToggleSource}
                       filamentChoices={FILAMENT_SLOT_OPTIONS.has(key) ? filamentChoices : undefined}
                       presetValue={presetValues?.[key]}
+                      baseValue={settled?.base[key]}
                       offered={offered.get(key)}
                     />
                   ))}
@@ -431,6 +508,13 @@ export default function SlicerSettingsPanel({
                       {o.printer_coupled
                         ? t('slicerSettings.fromFilePrinterCoupled', "designer's printer")
                         : t('slicerSettings.fromFileOverridesPreset')}
+                    </span>
+                  )}
+                  {sourceSelected?.has(o.key) && (settled?.designRefusals[o.key] || settled?.held.has(o.key)) && (
+                    <span className="shrink-0 text-[0.65rem] text-amber-500 dark:text-amber-400">
+                      {settled.designRefusals[o.key]
+                        ? designRefusalText(t, settled.designRefusals[o.key], formatSourceValue(o.value))
+                        : t('slicerSettings.fileValueHeld', { value: formatSourceValue(o.value) })}
                     </span>
                   )}
                 </label>
@@ -471,6 +555,12 @@ interface RowProps {
   presetValue?: SettingValue;
   /** Why this slicer does not take `value` (`notTaken`), or `null`: a value it does not take is shown, said and never sent. */
   refusal: NotTaken | null;
+  /** Why this slicer does not take the file's value (`designNotTaken`), or `null`. */
+  sourceRefusal?: DesignRefusal | null;
+  /** The row's value – the panel's or the file's – is held back by a combination the slicer refuses. */
+  held?: boolean;
+  /** What a value set here changes: the preset's, or the file's value where it is ticked and taken. */
+  baseValue?: SettingValue;
   /** Sets the value as it is under this slicer: for a value set under the other slicer, which reads it as something else. */
   onUseHere: () => void;
   /** The choices the slicer offers now, where its tab narrows them; else every choice. */
@@ -483,6 +573,9 @@ function OptionRow({
   option,
   value,
   refusal,
+  sourceRefusal = null,
+  held = false,
+  baseValue,
   onUseHere,
   onChange,
   disabled,
@@ -500,15 +593,18 @@ function OptionRow({
   // this slicer's range, or typed but not yet a value – stays in the field and
   // is said, never sent.
   const notTaken = refusal !== null;
-  const modified = !notTaken && isModified(option, value, presetValue);
+  const modified = !notTaken && isModified(option, value, baseValue ?? presetValue);
   const unit = displaySidetext(option);
   // What this slice will actually use, in precedence order: a value typed here
   // wins, then the designer's value if it is switched on, then the preset's own
   // (or the schema default when the preset's values are unavailable).
+  // A file's value this slicer does not take, or one a refused combination
+  // holds back, is not what the slice uses: the preset's is.
+  const fileValueUsed = sourceOn && source && !sourceRefusal && !held;
   const current =
     value !== undefined
       ? String(value)
-      : sourceOn && source
+      : fileValueUsed
         ? formatSourceValue(source.value)
         : baselineForDisplay(option, presetValue);
 
@@ -618,21 +714,20 @@ function OptionRow({
         )}
       </p>
     )}
+    {!refusal && value === undefined && sourceOn && source && sourceRefusal && (
+      <p className="mt-0.5 text-right text-[0.65rem] text-amber-500 dark:text-amber-400">
+        {designRefusalText(t, sourceRefusal, formatSourceValue(source.value))}
+      </p>
+    )}
+    {!refusal && held && (value !== undefined || (sourceOn && source && !sourceRefusal)) && (
+      <p className="mt-0.5 text-right text-[0.65rem] text-amber-500 dark:text-amber-400">
+        {value !== undefined || !source
+          ? t('slicerSettings.heldByCombination')
+          : t('slicerSettings.fileValueHeld', { value: formatSourceValue(source.value) })}
+      </p>
+    )}
     </div>
   );
-}
-
-/** Why the row's value is not sent, in the reader's words. */
-function notTakenText(t: (key: string, options?: Record<string, unknown>) => string, refusal: NotTaken, value: string): string {
-  if (refusal.reason === 'meaning') return t('slicerSettings.valueMeansOther', { value });
-  if (refusal.reason === 'range') {
-    if (refusal.min !== undefined && refusal.max !== undefined) {
-      return t('slicerSettings.valueOutOfRange', { value, min: refusal.min, max: refusal.max });
-    }
-    if (refusal.min !== undefined) return t('slicerSettings.valueBelowMin', { value, min: refusal.min });
-    if (refusal.max !== undefined) return t('slicerSettings.valueAboveMax', { value, max: refusal.max });
-  }
-  return t('slicerSettings.valueNotTaken', { value });
 }
 
 /**

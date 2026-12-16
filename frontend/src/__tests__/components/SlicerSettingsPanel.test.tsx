@@ -31,6 +31,8 @@ function Harness({
   presetValues,
   presetValuesResolved,
   presetValuesReason,
+  sourceSlicer,
+  nozzleDiameters,
 }: {
   slicer: SlicerKind;
   initial: Record<string, SettingValue>;
@@ -42,6 +44,8 @@ function Harness({
   presetValues?: Record<string, SettingValue>;
   presetValuesResolved?: boolean;
   presetValuesReason?: SlicerPresetValuesReason;
+  sourceSlicer?: SlicerKind | null;
+  nozzleDiameters?: number[];
 }) {
   const [values, setValues] = useState(initial);
   const [setUnder, setSetUnder] = useState<Record<string, SlicerKind>>(initialSetUnder ?? {});
@@ -64,6 +68,8 @@ function Harness({
       presetValuesReason={presetValuesReason}
       sourceOverrides={sourceOverrides}
       sourceSelected={selected}
+      sourceSlicer={sourceSlicer}
+      nozzleDiameters={nozzleDiameters}
       onToggleSource={(key, on) =>
         setSelected((prev) => {
           const next = new Set(prev);
@@ -88,6 +94,8 @@ async function renderPanel(
     presetValuesReason?: SlicerPresetValuesReason;
     slicer?: SlicerKind;
     initialSetUnder?: Record<string, SlicerKind>;
+    sourceSlicer?: SlicerKind | null;
+    nozzleDiameters?: number[];
   } = {},
 ) {
   const onChange = vi.fn();
@@ -718,5 +726,93 @@ describe('SlicerSettingsPanel – the slicer that slices', () => {
     });
     await waitFor(() => expect(screen.getByText('Other settings from this file')).toBeInTheDocument());
     expect(screen.getByText('staggered_inner_seams')).toBeInTheDocument();
+  });
+});
+
+describe("SlicerSettingsPanel – what the slicer's validate refuses", () => {
+  /** The preset's own values, read by the sidecar. */
+  const preset = { wall_loops: '2', top_shell_layers: '4', sparse_infill_density: '15%', enable_support: '0', spiral_mode: '0' };
+  /** The notice line that starts with `start`. */
+  const notice = (start: string) =>
+    screen.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').startsWith(start));
+
+  it('holds back a value of a refused combination, says it and mends it on request', async () => {
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel({ spiral_mode: true }, { presetValues: preset, presetValuesResolved: true });
+    const line = notice('Spiral vase needs');
+    expect(line.textContent).toContain('Wall loops 1, Sparse infill density 0%, Top shell layers 0.');
+    expect(line.textContent).toContain('Not sent: Spiral vase.');
+    await user.click(within(line).getByRole('button', { name: 'Set them so' }));
+    await waitFor(() => {
+      const [values, serialized] = onChange.mock.calls.at(-1)!;
+      expect(values).toEqual({ spiral_mode: true, wall_loops: '1', sparse_infill_density: '0%', top_shell_layers: '0' });
+      expect(serialized).toEqual({ spiral_mode: '1', wall_loops: '1', sparse_infill_density: '0%', top_shell_layers: '0' });
+    });
+    expect(screen.queryByText(/Spiral vase needs/)).not.toBeInTheDocument();
+  });
+
+  it('marks the held row', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ spiral_mode: true }, { presetValues: preset, presetValuesResolved: true });
+    await showOption(user, 'Spiral vase', 'spiral vase');
+    expect(screen.getByText('Not sent: the slicer refuses it together with the settings named above.')).toBeInTheDocument();
+  });
+
+  it('only says a combination while the preset’s values are not known', async () => {
+    await renderPanel({ spiral_mode: true });
+    const line = notice("The preset's own values are not known");
+    expect(line.textContent).toContain('Spiral vase needs');
+    expect(line.textContent).not.toContain('Not sent');
+  });
+
+  it('holds a line width to the printer’s nozzle, OrcaSlicer’s bridge to its smallest', async () => {
+    // The default width is no width `validate` checks: a feature's 0 reads it, and is checked as 0.
+    await renderPanel(
+      { line_width: '3', outer_wall_line_width: '2.5', bridge_line_width: '0.5' },
+      { presetValues: preset, presetValuesResolved: true, nozzleDiameters: [0.4] },
+    );
+    expect(notice("Outer wall is wider than this printer's 0.4 mm nozzle allows").textContent).toContain('2 mm at most.');
+    expect(screen.queryByText(/^Default is wider/)).not.toBeInTheDocument();
+    expect(notice("Bridge may be no wider than this printer's smallest nozzle, 0.4 mm.")).toBeInTheDocument();
+  });
+
+  it('judges no line width while the printer’s nozzles are unknown', async () => {
+    await renderPanel({ outer_wall_line_width: '2.5' }, { presetValues: preset, presetValuesResolved: true });
+    expect(screen.queryByText(/is wider than this printer/)).not.toBeInTheDocument();
+  });
+
+  it('says a value at the bound validate refuses below, and sends nothing for it', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ layer_height: '0' }, { slicer: 'bambu_studio' });
+    await user.click(screen.getByRole('button', { name: 'Advanced' }));
+    await user.type(screen.getByPlaceholderText('Search settings'), 'layer height');
+    await waitFor(() => expect(screen.getByText('This slicer takes more than 0 – 0 is not sent.')).toBeInTheDocument());
+  });
+});
+
+describe("SlicerSettingsPanel – the file's own values the slicer does not take", () => {
+  it('says a value the two slicers read differently is not sent while the file does not say which wrote it', async () => {
+    const user = userEvent.setup();
+    const sourceOverrides: DesignOverride[] = [{ key: 'brim_type', value: 'brim_ears', printer_coupled: false }];
+    await renderPanel({}, { sourceOverrides, initialSelected: ['brim_type'], sourceSlicer: null });
+    await showOption(user, 'Brim type', 'brim type');
+    expect(
+      screen.getByText('The file does not say which slicer wrote it, and the two read brim_ears differently – it is not sent.'),
+    ).toBeInTheDocument();
+  });
+
+  it('takes it from a file the slicing slicer wrote', async () => {
+    const user = userEvent.setup();
+    const sourceOverrides: DesignOverride[] = [{ key: 'brim_type', value: 'brim_ears', printer_coupled: false }];
+    await renderPanel({}, { sourceOverrides, initialSelected: ['brim_type'], sourceSlicer: 'orcaslicer' });
+    await showOption(user, 'Brim type', 'brim type');
+    expect(screen.queryByText(/is not sent/)).not.toBeInTheDocument();
+  });
+
+  it('says a program the file names is never sent', async () => {
+    const sourceOverrides: DesignOverride[] = [{ key: 'post_process', value: '/bin/sh x', printer_coupled: false }];
+    await renderPanel({}, { sourceOverrides, initialSelected: ['post_process'], sourceSlicer: 'orcaslicer' });
+    await waitFor(() => expect(screen.getByText('Other settings from this file')).toBeInTheDocument());
+    expect(screen.getByText('It names a program or plugin to run – it is never sent.')).toBeInTheDocument();
   });
 });
