@@ -62,18 +62,35 @@ _HELD_ARRIVALS: set[Path] = set()
 
 def _clear_unheld_arrivals(upload_dir: Path) -> None:
     """Remove what no upload of this process holds: unheld upload folders, and the files an
-    earlier version wrote straight into ``upload_dir`` (``cache`` and other folders stay)."""
+    earlier version wrote straight into ``upload_dir`` (``cache`` and other folders stay).
+
+    Best effort: what cannot be listed or removed (read-only, held by a virus scanner, written by
+    another user) is logged and left – a leftover never stops the virtual printer from starting.
+    """
+
+    def entries(folder: Path) -> list[Path]:
+        try:
+            return list(folder.iterdir()) if folder.is_dir() else []
+        except OSError as e:
+            logger.warning("Could not list %s to clear old uploads: %s", folder, e)
+            return []
+
+    def remove(entry: Path) -> None:
+        try:
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Could not remove the old upload %s: %s", entry, e)
+
     incoming = upload_dir / INCOMING_DIR  # SEC-PATH-OK: INCOMING_DIR is this module's constant
-    if incoming.is_dir():
-        for folder in incoming.iterdir():
-            if folder not in _HELD_ARRIVALS:
-                if folder.is_dir():
-                    shutil.rmtree(folder, ignore_errors=True)
-                else:
-                    folder.unlink(missing_ok=True)
-    for entry in upload_dir.iterdir():
+    for folder in entries(incoming):
+        if folder not in _HELD_ARRIVALS:
+            remove(folder)
+    for entry in entries(upload_dir):
         if entry.is_file():
-            entry.unlink(missing_ok=True)
+            remove(entry)
 
 
 class FTPSession:

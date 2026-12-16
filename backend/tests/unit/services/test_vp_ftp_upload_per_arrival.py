@@ -209,6 +209,78 @@ async def test_a_starting_server_clears_only_folders_no_upload_holds(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_leftover_that_cannot_be_removed_does_not_stop_the_server(tmp_path, caplog):
+    """The sweep is best effort (review r1, F1): a file it may not delete – read-only, held by a virus
+    scanner, written by another user – is logged and left, and the server goes on starting."""
+    upload_dir = tmp_path / "uploads"
+    (upload_dir / "incoming" / "left").mkdir(parents=True)
+    (upload_dir / "incoming" / "stray.bin").write_bytes(b"stale")
+    (upload_dir / "Locked.gcode.3mf").write_bytes(b"stale")
+    (upload_dir / "Old.gcode.3mf").write_bytes(b"stale")
+    unlink = Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self.name in ("Locked.gcode.3mf", "stray.bin"):
+            raise PermissionError(13, "Access is denied", str(self))
+        return unlink(self, missing_ok=missing_ok)
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="sweep-test",
+    )
+    with (
+        patch.object(Path, "unlink", refuse),
+        patch(
+            "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+            side_effect=RuntimeError("reached TLS"),
+        ),
+        pytest.raises(RuntimeError, match="reached TLS"),
+    ):
+        await server.start()
+
+    assert (upload_dir / "Locked.gcode.3mf").exists()
+    assert not (upload_dir / "Old.gcode.3mf").exists()
+    assert not (upload_dir / "incoming" / "left").exists()
+    assert "Locked.gcode.3mf" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_upload_folder_does_not_stop_the_server(tmp_path, caplog):
+    upload_dir = tmp_path / "uploads"
+    (upload_dir / "incoming").mkdir(parents=True)
+    iterdir = Path.iterdir
+
+    def refuse(self):
+        if self.name == "incoming":
+            raise PermissionError(13, "Access is denied", str(self))
+        return iterdir(self)
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="sweep-test",
+    )
+    with (
+        patch.object(Path, "iterdir", refuse),
+        patch(
+            "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+            side_effect=RuntimeError("reached TLS"),
+        ),
+        pytest.raises(RuntimeError, match="reached TLS"),
+    ):
+        await server.start()
+
+    assert "incoming" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(tmp_path):
     vp = VirtualPrinterInstance(
         vp_id=1,
