@@ -816,3 +816,33 @@ describe("SlicerSettingsPanel – the file's own values the slicer does not take
     expect(screen.getByText('It names a program or plugin to run – it is never sent.')).toBeInTheDocument();
   });
 });
+
+describe("SlicerSettingsPanel – a row against the file's value it is set over", () => {
+  // A ticked file value the slicer takes is what a row's value changes: the
+  // preset's own value set back over it is a change (sent, resettable), the
+  // file's own value is none.
+  const sourceOverrides: DesignOverride[] = [{ key: 'wall_loops', value: '5', printer_coupled: false }];
+  const extra = {
+    sourceOverrides,
+    initialSelected: ['wall_loops'],
+    sourceSlicer: 'orcaslicer' as const,
+    presetValues: { wall_loops: '2' },
+    presetValuesResolved: true,
+  };
+
+  it("marks the preset's own value, set over the file's, as a change", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ wall_loops: '2' }, extra);
+    const input = await showOption(user, 'Wall loops', 'wall loops');
+    const row = input.closest('div.group') as HTMLElement;
+    expect(within(row).getByRole('button', { name: 'Reset to default' })).toBeEnabled();
+  });
+
+  it("marks the file's own value as no change", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ wall_loops: '5' }, extra);
+    const input = await showOption(user, 'Wall loops', 'wall loops');
+    const row = input.closest('div.group') as HTMLElement;
+    expect(within(row).getByRole('button', { name: 'Reset to default' })).toBeDisabled();
+  });
+});
