@@ -261,11 +261,38 @@ _SUPPORTS_DISABLED_VALUES = (False, 0, "0", "false", "False", "", None)
 def supports_enabled_in_config(cfg: dict[str, object]) -> bool:
     """Whether a 3MF's ``project_settings.config`` has supports switched on.
 
-    Shared by everyone who reads support intent out of a source file, so they
-    agree on what "on" means: the slot extractor here and the slice route's
-    process-preset carry-over.
+    What the slice route's process-preset carry-over (#1881) asks: it carries
+    the support keys of a file with supports on. Whether the support slots
+    print at all is a wider question, :func:`support_material_in_config`.
     """
     return cfg.get("enable_support") not in _SUPPORTS_DISABLED_VALUES
+
+
+def _counts_layers(value: object) -> bool:
+    """A layer count (``raft_layers``, ``enforce_support_layers``) above 0."""
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return False
+    try:
+        return int(value) > 0
+    except ValueError:
+        return False
+
+
+def support_material_in_config(cfg: dict[str, object]) -> bool:
+    """Whether these settings print support material, so the support slots print.
+
+    Bambu Studio's ``has_support_material()`` (OrcaSlicer's is the same):
+    supports switched on, support enforced for the first layers
+    (``enforce_support_layers`` > 0), or a raft (``raft_layers`` > 0) – a raft
+    prints with the support filaments while ``enable_support`` is off.
+    """
+    return (
+        supports_enabled_in_config(cfg)
+        or _counts_layers(cfg.get("enforce_support_layers"))
+        or _counts_layers(cfg.get("raft_layers"))
+    )
 
 
 # A plate holds a handful of slicer pauses; this only bounds a hostile file.
@@ -1832,8 +1859,11 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
 
 
 # Process keys whose value names a filament slot (1..N, 0 = "the object's own
-# filament"). The support pair only counts while supports are on; the region
-# pickers (walls, surfaces, infill) count whenever they name a slot (upstream #3736).
+# filament"). The support pair only counts while support material prints; the
+# region pickers (walls, surfaces, infill) count whenever they name a slot
+# (upstream #3736): OrcaSlicer's ``*_filament_id`` and Bambu Studio's own
+# ``wall_filament`` / ``sparse_infill_filament`` / ``solid_infill_filament``
+# (which OrcaSlicer also reads, as older names of its own).
 SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
 REGION_SLOT_KEYS = (
     "outer_wall_filament_id",
@@ -1842,21 +1872,25 @@ REGION_SLOT_KEYS = (
     "bottom_surface_filament_id",
     "internal_solid_filament_id",
     "sparse_infill_filament_id",
+    "wall_filament",
+    "sparse_infill_filament",
+    "solid_infill_filament",
 )
 
 
 def process_slots_in_config(cfg: dict[str, object]) -> set[int]:
     """The slots a set of process settings prints with beyond the object geometry.
 
-    Support / support-interface slots while supports are on, and the slots
-    the region pickers name (walls, surfaces, infill). Read from a 3MF's
+    Support / support-interface slots while support material prints (supports
+    on, enforced support layers or a raft), and the slots the region pickers
+    name (walls, surfaces, infill). Read from a 3MF's
     ``project_settings.config`` above, and by the slice route from the
     settings the slice really runs with (upstream #3736): a slot picked in the
     slice dialog lives only there.
     """
     # A preset JSON may carry a value as a one-element list.
     cfg = {k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in cfg.items()}
-    keys = REGION_SLOT_KEYS + (SUPPORT_SLOT_KEYS if supports_enabled_in_config(cfg) else ())
+    keys = REGION_SLOT_KEYS + (SUPPORT_SLOT_KEYS if support_material_in_config(cfg) else ())
     out: set[int] = set()
     for key in keys:
         raw = cfg.get(key)

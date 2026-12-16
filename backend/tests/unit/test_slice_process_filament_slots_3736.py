@@ -64,6 +64,19 @@ class TestProcessFilamentSlots:
 
         assert _process_filament_slots(process, _source(None)) == {4}
 
+    def test_a_raft_in_the_file_keeps_its_support_slot_under_a_standard_preset(self):
+        """The file's raft is read as the file's supports are: the stub does not set it."""
+        process = json.dumps({"inherits": "0.20mm Standard", "from": "system"})
+        source = _source({"enable_support": "0", "raft_layers": "2", "support_filament": "2"})
+
+        assert _process_filament_slots(process, source) == {2}
+
+    def test_a_raft_taken_off_in_the_dialog_drops_the_files_slot(self):
+        process = json.dumps({"raft_layers": "0"})
+        source = _source({"enable_support": "0", "raft_layers": "2", "support_filament": "2"})
+
+        assert _process_filament_slots(process, source) == set()
+
     def test_unreadable_process_json_falls_back_to_the_file(self):
         assert _process_filament_slots("not json", _source(FILE_PVA_SUPPORT)) is None
 
@@ -86,6 +99,26 @@ class TestProcessSlotsInConfig:
 
     def test_zero_and_junk_are_no_slot(self):
         cfg = {"enable_support": "1", "support_filament": "0", "support_interface_filament": "x"}
+
+        assert process_slots_in_config(cfg) == set()
+
+    @pytest.mark.parametrize("key", ["wall_filament", "sparse_infill_filament", "solid_infill_filament"])
+    def test_bambu_studios_own_region_pickers_count(self, key):
+        """Bambu Studio writes its own keys; OrcaSlicer's are the ``*_filament_id`` ones."""
+        assert process_slots_in_config({"enable_support": "0", key: "2"}) == {2}
+
+    @pytest.mark.parametrize(
+        "support",
+        [{"raft_layers": "3"}, {"raft_layers": [2]}, {"enforce_support_layers": "5"}],
+    )
+    def test_a_raft_or_enforced_layers_print_the_support_slots(self, support):
+        """Bambu Studio's ``has_support_material()``: support material prints with supports off."""
+        cfg = {"enable_support": "0", "support_filament": "2", "support_interface_filament": "3", **support}
+
+        assert process_slots_in_config(cfg) == {2, 3}
+
+    def test_no_raft_and_no_enforced_layers_keep_the_support_slots_out(self):
+        cfg = {"enable_support": "0", "raft_layers": "0", "enforce_support_layers": "x", "support_filament": "2"}
 
         assert process_slots_in_config(cfg) == set()
 

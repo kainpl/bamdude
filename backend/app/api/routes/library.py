@@ -2958,7 +2958,7 @@ def _declined_source_keys(offered: list[DesignOverride], requested: list[str] | 
     return {override.key for override in offered} - set(requested)
 
 
-_PROCESS_SLOT_KEYS = ("enable_support", *SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS)
+_PROCESS_SLOT_KEYS = ("enable_support", "enforce_support_layers", "raft_layers", *SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS)
 
 
 def _process_filament_slots(process_json: str, source_3mf_bytes: bytes) -> set[int] | None:
