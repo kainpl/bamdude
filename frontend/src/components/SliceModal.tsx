@@ -21,6 +21,7 @@ import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
 import { defaultDesignKeys, designOverridesField } from '../lib/slicerSettings';
+import { effectiveProcessValues, processFilamentSlots } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
 import { buildParentsBySource, buildPrinterParents } from '../utils/printerPresetParents';
 import {
@@ -490,6 +491,15 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     // to untick it or replace it through the usual per-slice controls.
     setDesignKeys(defaultDesignKeys(designOverrides, builtFrom?.process_overrides));
   }, [designOverrides, builtFrom?.process_overrides]);
+
+  // Slots the slice's process settings print with beyond the geometry: a
+  // support, interface or region filament picked here, or in the preset or a
+  // ticked design key (upstream #3736). Their profile picker must be open even
+  // when the plate's geometry does not use the slot.
+  const processSlots = useMemo(
+    () => processFilamentSlots(effectiveProcessValues(presetValues, designOverrides, designKeys, processOverrides)),
+    [presetValues, designOverrides, designKeys, processOverrides],
+  );
 
   // The toggle is offered only when the source carries embedded settings (a
   // real project 3MF, not an STL) AND the picked printer matches the design's
@@ -1237,7 +1247,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                 // have to think about slots their plate doesn't
                 // paint with. used_in_plate defaults to true when
                 // missing (sliced 3MFs and the no-flag legacy path).
-                const isUsed = slot.used_in_plate !== false;
+                const isUsed =
+                  slot.used_in_plate !== false || (!useEmbedded && processSlots.has(slot.slot_id ?? idx + 1));
                 const baseLabel =
                   filamentSlots.length > 1
                     ? t('slice.filamentSlot', {
