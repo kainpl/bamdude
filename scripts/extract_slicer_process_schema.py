@@ -1836,8 +1836,8 @@ def _lambda_parameters(body: str) -> dict[int, int]:
 def _declaration_end(body: str, type_start: int, at: int) -> int | None:
     """How far a name declared at ``at`` is seen, its type written from ``type_start``: a declaration that starts a
     statement, to the end of its block; one in the header of an ``if``, a ``for``, a ``while`` or a ``switch``, to the
-    end of that statement; a lambda's parameter, to the end of the lambda's body. ``None`` anywhere else: nothing is
-    declared there."""
+    end of that statement; a lambda's parameter given a default, to the end of the lambda's body. ``None`` anywhere
+    else: nothing is declared there."""
     if _starts_statement(body, type_start):
         return _scope_end(body, at)
     code = _code(body)
@@ -1896,9 +1896,9 @@ def _locals(body: str, source: str, keys: set[str], known: list[tuple[int, int]]
     a configuration (``source``), by a quoted name, or through another local it reads (``_sees``). A local written in
     another way – passed by reference to a function, say – is not followed. A write is seen as far as the declaration it
     writes reaches (``_declaration_end``: one that starts a statement, to the end of its block; one in a ``for`` or an
-    ``if`` header, to the end of that statement; a lambda's parameter, to the end of the lambda), to the end of the body
-    when the body does not declare it, and before it in a loop that holds both when that declaration is outside the
-    loop's body."""
+    ``if`` header, to the end of that statement; a lambda's parameter given a default, to the end of the lambda), to the
+    end of the body when the body does not declare it, and before it in a loop that holds both when that declaration is
+    outside the loop's body."""
     code = _code(body)
     found: list[_Local] = []
     declarations: list[tuple[str, int, int]] = []

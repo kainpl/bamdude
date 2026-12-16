@@ -93,18 +93,19 @@ Each holds:
   through a pointer too, `++` / `--`, a member call that changes it, `<<` at a
   statement's start, a declaration of a type of any words) and what that write
   runs under – read after the write, and before it in a loop that holds both
-  when the local is declared outside the loop's body; a name a `for` header or a
-  lambda's parameter list declares is another local, seen only there; a local
-  written another way (passed by reference to a function, say) is not followed.
-  A check under an `else` or a `switch`; after a `continue` or `break` of a loop
-  that holds it, or after a `return` of no refusal (nothing, or an empty message
-  – `std::string()`, `""`, `{}` – alone or before further fields, braced or in
-  `StringObjectException(…)`; but the one taken when there are no objects); or –
-  the layer heights and the bridge, which carry no condition – under any `if`,
-  runs under a condition not read and is not read. A statement ends by its kind;
-  one no keyword heads, at its first `;` that no bracket holds, outside string
-  and character literals (a character literal of one character or more, a string
-  to its next unescaped quote; a digit separator opens none).
+  when the local is declared outside the loop's body; a `for` header's local, or
+  a lambda's parameter given a default, is another local, seen only there; a
+  local written another way (passed by reference to a function, say) is not
+  followed. A check under an `else` or a `switch`; after a `continue` or `break`
+  of a loop that holds it, or after a `return` of no refusal (nothing, or an
+  empty message – `std::string()`, `""`, `{}` – alone or before further fields,
+  braced or in `StringObjectException(…)`; but the one taken when there are no
+  objects); or – the layer heights and the bridge, which carry no condition –
+  under any `if`, runs under a condition not read and is not read. A statement
+  ends by its kind; one no keyword heads, at its first `;` that no bracket
+  holds, outside string and character literals (a character literal of one
+  character or more, a string to its next unescaped quote; a digit separator
+  opens none).
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
