@@ -10,8 +10,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { conflictFix, settleSlice, validateConflicts } from '../../lib/slicerValidate';
-import type { SliceInputs } from '../../lib/slicerValidate';
+import { OWN_LABEL_KEYS } from '../../lib/slicerSettingsText';
+import { checkKeys, conflictFix, settleSlice, validateConflicts } from '../../lib/slicerValidate';
+import type { Conflict, SliceInputs } from '../../lib/slicerValidate';
 import type { DesignOverride } from '../../types/plates';
 import type { ProcessSchema, ValidateCheck } from '../../types/slicerSettings';
 import bsRules from '../../data/slicer/bambu_studio/process-toggle-rules.json';
@@ -191,11 +192,35 @@ describe('settleSlice', () => {
     expect(s.remaining[0].keys).toEqual(['spiral_mode', 'wall_loops']);
   });
 
-  it('only says a combination while the preset’s own values are not known', () => {
+  it('only says a combination that rests on the preset while its own values are not known', () => {
     const s = settle({ values: { spiral_mode: true }, baseline: undefined, baselineKnown: false });
     expect(s.held.size).toBe(0);
     expect(s.conflicts).toHaveLength(1);
     expect(s.sent).toEqual({ spiral_mode: true });
+  });
+
+  it('holds back a combination the panel’s values make alone, the preset unknown', () => {
+    const s = settle({ values: { spiral_mode: true, wall_loops: '3' }, baseline: undefined, baselineKnown: false });
+    expect([...s.held].sort()).toEqual(['spiral_mode', 'wall_loops']);
+    expect(s.sent).toEqual({});
+  });
+
+  it('holds back a width wider than the read nozzles allow, the preset unknown', () => {
+    const s = settle({
+      checks: [WIDTHS_BS],
+      values: { line_width: '1.2' },
+      baseline: undefined,
+      baselineKnown: false,
+      nozzles: [0.4],
+    });
+    expect([...s.held]).toEqual(['line_width']);
+    expect(s.sent).toEqual({});
+  });
+
+  it('only says a density whose pattern is the unknown preset’s', () => {
+    const s = settle({ values: { sparse_infill_density: '100%' }, baseline: undefined, baselineKnown: false });
+    expect(s.conflicts).toHaveLength(1);
+    expect(s.held.size).toBe(0);
   });
 
   it('holds back a ticked file value in a refused combination', () => {
@@ -248,32 +273,223 @@ describe('settleSlice', () => {
   });
 });
 
+describe('each object’s checks (Print::validate), on the committed data', () => {
+  const BS = bsSchema as unknown as ProcessSchema;
+  const ORCA = orcaSchema as unknown as ProcessSchema;
+  const bsChecks = (bsRules as { validate?: ValidateCheck[] }).validate ?? [];
+  const orcaChecks = (orcaRules as { validate?: ValidateCheck[] }).validate ?? [];
+  const of = <K extends Conflict['kind']>(kind: K, conflicts: Conflict[]) =>
+    conflicts.filter((c): c is Extract<Conflict, { kind: K }> => c.kind === kind);
+
+  it('holds a layer to Bambu Studio’s own nozzle, OrcaSlicer’s to the largest a print may use', () => {
+    // Bambu Studio: the preset's nozzle, whatever else the printer holds.
+    expect(of('layer_nozzle', validateConflicts({ layer_height: '0.3' }, BS, bsChecks, [0.2, 0.4], 0.2))).toEqual([
+      { kind: 'layer_nozzle', keys: ['layer_height'], nozzle: 0.2 },
+    ]);
+    // With no variant named, the first nozzle.
+    expect(of('layer_nozzle', validateConflicts({ layer_height: '0.3' }, BS, bsChecks, [0.2, 0.4]))).toHaveLength(1);
+    expect(of('layer_nozzle', validateConflicts({ layer_height: '0.4' }, BS, bsChecks, [0.4]))).toEqual([]);
+    // OrcaSlicer: which nozzles a print uses depends on its filaments; above the largest is refused whichever.
+    expect(of('layer_nozzle', validateConflicts({ layer_height: '0.6' }, ORCA, orcaChecks, [0.4, 0.8]))).toEqual([]);
+    expect(of('layer_nozzle', validateConflicts({ initial_layer_print_height: '0.9' }, ORCA, orcaChecks, [0.4, 0.8]))).toEqual(
+      [{ kind: 'layer_nozzle', keys: ['initial_layer_print_height'], nozzle: 0.8 }],
+    );
+    // No nozzle read, no layer judged.
+    expect(of('layer_nozzle', validateConflicts({ layer_height: '3' }, BS, bsChecks))).toEqual([]);
+  });
+
+  it('refuses a line no wider than the layer, but the automatic 0, and the support’s only with support', () => {
+    // Bambu Studio's defaults: 0.4 mm widths, the outer wall's 0.
+    const [plain] = of('line_width_layer', validateConflicts({ layer_height: '0.4' }, BS, bsChecks, [0.4]));
+    expect(plain.layer).toBe(0.4);
+    expect(plain.keys[0]).toBe('layer_height');
+    expect(plain.widths).toContain('line_width');
+    expect(plain.widths).not.toContain('outer_wall_line_width');
+    expect(plain.widths).not.toContain('support_line_width');
+    const [supported] = of(
+      'line_width_layer',
+      validateConflicts({ layer_height: '0.4', enable_support: true }, BS, bsChecks, [0.4]),
+    );
+    expect(supported.widths).toContain('support_line_width');
+    expect(supported.keys).toContain('enable_support');
+    // Wider than the layer is taken.
+    expect(of('line_width_layer', validateConflicts({ layer_height: '0.3' }, BS, bsChecks, [0.4]))).toEqual([]);
+  });
+
+  it('reads OrcaSlicer’s percent widths of the largest nozzle a print may use, its locked zag lines only with it', () => {
+    const [one] = of('line_width_layer', validateConflicts({ layer_height: '0.4', line_width: '100%' }, ORCA, orcaChecks, [0.4]));
+    expect(one.widths).toEqual(['line_width']);
+    // A larger nozzle the print may use makes the line wider than the layer: not refused for certain.
+    expect(
+      of('line_width_layer', validateConflicts({ layer_height: '0.4', line_width: '100%' }, ORCA, orcaChecks, [0.4, 0.8])),
+    ).toEqual([]);
+    const [zag] = of(
+      'line_width_layer',
+      validateConflicts({ layer_height: '0.4', sparse_infill_pattern: 'lockedzag' }, ORCA, orcaChecks, [0.4]),
+    );
+    expect(zag.widths).toEqual(['skin_infill_line_width', 'skeleton_infill_line_width']);
+    expect(zag.keys).toContain('sparse_infill_pattern');
+  });
+
+  it('holds Bambu Studio’s widths to 2.5 times its own nozzle, said once with the tighter bound', () => {
+    expect(of('line_width', validateConflicts({ line_width: '1.1' }, BS, bsChecks, [0.4]))).toEqual([
+      { kind: 'line_width', keys: ['line_width'], max: 1, nozzle: 0.4, smallest: false },
+    ]);
+    expect(of('line_width', validateConflicts({ line_width: '0.6' }, BS, bsChecks, [0.4, 0.4], 0.2))).toEqual([
+      { kind: 'line_width', keys: ['line_width'], max: 0.5, nozzle: 0.2, smallest: false },
+    ]);
+  });
+
+  it('refuses OrcaSlicer’s bridge narrower than the layer unless thick bridges are both on', () => {
+    expect(
+      of('bridge_layer', validateConflicts({ bridge_line_width: '50%', layer_height: '0.28' }, ORCA, orcaChecks, [0.4])),
+    ).toEqual([
+      {
+        kind: 'bridge_layer',
+        keys: ['bridge_line_width', 'layer_height', 'thick_bridges'],
+        layer: 0.28,
+        thick: ['thick_bridges', 'thick_internal_bridges'],
+      },
+    ]);
+    const thick = { thick_bridges: true, thick_internal_bridges: true };
+    expect(
+      of('bridge_layer', validateConflicts({ ...thick, bridge_line_width: '50%', layer_height: '0.28' }, ORCA, orcaChecks, [0.4])),
+    ).toEqual([]);
+    // As wide as the layer is a round strand, taken.
+    expect(of('bridge_layer', validateConflicts({ bridge_line_width: '0.28', layer_height: '0.28' }, ORCA, orcaChecks))).toEqual([]);
+    // 0 is no width the slicer checks.
+    expect(of('bridge_layer', validateConflicts({ bridge_line_width: '0', layer_height: '0.28' }, ORCA, orcaChecks))).toEqual([]);
+  });
+
+  it('holds OrcaSlicer’s organic tree tip and branch to the support line, only with organic tree supports', () => {
+    const tree = { enable_support: true, support_type: 'tree(auto)', support_style: 'organic' };
+    const switches = ['enable_support', 'support_type', 'support_style'];
+    // No support line set: the default line's 0 is the nozzle.
+    const sized = { ...tree, tree_support_tip_diameter: '0.3', tree_support_branch_diameter_organic: '0.25' };
+    expect(of('organic_tree', validateConflicts(sized, ORCA, orcaChecks, [0.4]))).toEqual([
+      { kind: 'organic_tree', check: 'tip', keys: ['tree_support_tip_diameter', 'line_width', ...switches], min: 0.4 },
+      {
+        kind: 'organic_tree',
+        check: 'branch',
+        keys: ['tree_support_branch_diameter_organic', 'line_width', ...switches],
+        min: 0.8,
+        times: 2,
+      },
+      {
+        kind: 'organic_tree',
+        check: 'branch_tip',
+        keys: ['tree_support_branch_diameter_organic', 'tree_support_tip_diameter', ...switches],
+        min: 0.3,
+      },
+    ]);
+    // The support line, set, is the one compared.
+    const [tip] = of(
+      'organic_tree',
+      validateConflicts({ ...tree, support_line_width: '0.5', tree_support_tip_diameter: '0.45' }, ORCA, orcaChecks, [0.4]),
+    );
+    expect(tip).toMatchObject({ check: 'tip', keys: ['tree_support_tip_diameter', 'support_line_width', ...switches] });
+    // Supports off, or not an organic tree: nothing.
+    expect(of('organic_tree', validateConflicts({ ...sized, enable_support: false }, ORCA, orcaChecks, [0.4]))).toEqual([]);
+    expect(of('organic_tree', validateConflicts({ ...sized, support_style: 'tree_slim' }, ORCA, orcaChecks, [0.4]))).toEqual([]);
+    // The branch below the tip needs no nozzle.
+    expect(of('organic_tree', validateConflicts(sized, ORCA, orcaChecks)).map((c) => c.check)).toEqual(['branch_tip']);
+  });
+
+  it('holds back a layer set above the nozzle, and the slice runs with the preset’s', () => {
+    const s = settleSlice({
+      schema: BS,
+      checks: bsChecks,
+      values: { layer_height: '0.6' },
+      baseline: { layer_height: '0.2' },
+      baselineKnown: true,
+      origin: { slicer: 'bambu_studio' },
+      design: { offered: [], selected: new Set(), slicer: null },
+      nozzles: [0.4],
+    });
+    expect([...s.held]).toEqual(['layer_height']);
+    expect(s.sent).toEqual({});
+    expect(s.effective.layer_height).toBe('0.2');
+    expect(s.remaining).toEqual([]);
+  });
+
+  it('holds a layer to the printer preset’s own nozzle, not to the first it lists', () => {
+    const settle = (primaryNozzle?: number) =>
+      settleSlice({
+        schema: BS,
+        checks: bsChecks,
+        values: { layer_height: '0.3' },
+        baseline: { layer_height: '0.2' },
+        baselineKnown: true,
+        origin: { slicer: 'bambu_studio' },
+        design: { offered: [], selected: new Set(), slicer: null },
+        nozzles: [0.4],
+        primaryNozzle,
+      });
+    expect([...settle(0.2).held]).toEqual(['layer_height']);
+    expect([...settle().held]).toEqual([]);
+  });
+});
+
 describe('the committed checks', () => {
   it('Bambu Studio: spiral vase, 100 % density with its own fix, widths at 2.5 times the nozzle', () => {
     const checks = (bsRules as { validate?: ValidateCheck[] }).validate ?? [];
-    expect(checks.map((c) => c.kind).sort()).toEqual(['full_density_pattern', 'line_width', 'requires']);
+    expect(checks.map((c) => c.kind).sort()).toEqual([
+      'full_density_pattern',
+      'layer_nozzle',
+      'line_width',
+      'object_line_width',
+      'requires',
+    ]);
     const full = checks.find((c) => c.kind === 'full_density_pattern');
     expect(full && 'fix' in full ? full.fix : undefined).toBe('zig-zag');
     const widths = checks.find((c) => c.kind === 'line_width');
     expect(widths && 'times_largest_nozzle' in widths ? widths.times_largest_nozzle : undefined).toBe(2.5);
+    // Each object's: the layers and widths against the preset's own nozzle.
+    expect(checks.find((c) => c.kind === 'layer_nozzle')).toEqual({
+      kind: 'layer_nozzle',
+      keys: ['initial_layer_print_height', 'layer_height'],
+      nozzle: 'primary',
+    });
+    expect(checks.find((c) => c.kind === 'object_line_width')).toMatchObject({
+      times_nozzle: 2.5,
+      nozzle: 'primary',
+      percent_of_used_nozzle: false,
+      when: { support_line_width: expect.any(Array) },
+    });
     // Every key a check names is an option of the slicer's schema.
-    const keys = checks.flatMap((c) =>
-      c.kind === 'requires'
-        ? [c.when, ...c.refuses.map((r) => r.key)]
-        : c.kind === 'full_density_pattern'
-          ? [c.density, c.pattern, c.patterns_of]
-          : c.keys,
-    );
-    expect(keys.filter((k) => !(k in bsSchema))).toEqual([]);
+    expect(checks.flatMap(checkKeys).filter((k) => !(k in bsSchema))).toEqual([]);
   });
 
   it('OrcaSlicer: spiral vase, widths at 5 times the nozzle and the bridge at the smallest', () => {
     const checks = (orcaRules as { validate?: ValidateCheck[] }).validate ?? [];
-    expect(checks.map((c) => c.kind).sort()).toEqual(['line_width', 'requires']);
+    expect(checks.map((c) => c.kind).sort()).toEqual([
+      'bridge_layer',
+      'layer_nozzle',
+      'line_width',
+      'object_line_width',
+      'organic_tree',
+      'requires',
+    ]);
     const widths = checks.find((c) => c.kind === 'line_width');
     expect(widths).toMatchObject({ times_largest_nozzle: 5, smallest_nozzle: ['bridge_line_width'], percent_of_largest_nozzle: true });
-    const keys = checks.flatMap((c) => (c.kind === 'requires' ? [c.when, ...c.refuses.map((r) => r.key)] : c.kind === 'line_width' ? c.keys : []));
-    expect(keys.filter((k) => !(k in orcaSchema))).toEqual([]);
+    expect(checks.find((c) => c.kind === 'layer_nozzle')).toMatchObject({ nozzle: 'used' });
+    expect(checks.find((c) => c.kind === 'organic_tree')).toMatchObject({
+      tip: 'tree_support_tip_diameter',
+      branch: 'tree_support_branch_diameter_organic',
+      width: ['support_line_width', 'line_width'],
+      branch_times: 2,
+    });
+    expect(checks.flatMap(checkKeys).filter((k) => !(k in orcaSchema))).toEqual([]);
+  });
+
+  it('names every option a check names in words: the slicer’s label, else ours', () => {
+    for (const [rules, s] of [
+      [bsRules, bsSchema],
+      [orcaRules, orcaSchema],
+    ] as unknown as Array<[{ validate?: ValidateCheck[] }, ProcessSchema]>) {
+      const keys = (rules.validate ?? []).flatMap(checkKeys);
+      expect(keys.filter((k) => !s[k]?.label && !OWN_LABEL_KEYS.includes(k))).toEqual([]);
+    }
   });
 
   it('holds a layer height of 0 back in both slicers', () => {

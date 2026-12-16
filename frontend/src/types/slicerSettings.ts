@@ -60,9 +60,21 @@ export interface ProcessOption {
 
 export type ProcessSchema = Record<string, ProcessOption>;
 
+/** A test of one option: on, off, above a number, or one of some choices. */
+export interface ValueTest {
+  key: string;
+  op: 'true' | 'false' | '>' | 'in';
+  value?: number;
+  values?: string[];
+}
+
+/** A condition: every group holds, each when one of its tests does. */
+export type ValueCondition = ValueTest[][];
+
 /**
- * A check of the slicer's `validate` that reads more than one option, which
- * its command line refuses the whole slice for (`validate` in the rules file).
+ * A check that reads more than one option, which the slicer's command line
+ * refuses the whole slice for (`validate` in the rules file): read from its
+ * `validate` (the whole configuration) and `Print::validate` (each object).
  *
  * `requires`: while `when` is on, each of `refuses` holding refuses the slice
  * (the spiral vase: one wall, no sparse infill, no top layers, no supports).
@@ -74,6 +86,25 @@ export type ProcessSchema = Record<string, ProcessOption>;
  * `line_width`: each of `keys` at most `times_largest_nozzle` times the
  * printer's largest nozzle, those in `smallest_nozzle` at most its smallest;
  * a percent is of the largest nozzle where `percent_of_largest_nozzle`.
+ *
+ * Each object's (`Print::validate`), where a nozzle is the printer preset's
+ * own (`primary`, Bambu Studio's `printer_variant`) or one the print uses
+ * (`used`, which depends on the model's filaments):
+ *
+ * `layer_nozzle`: each of `keys` no higher than the nozzle.
+ *
+ * `object_line_width`: each of `keys` (those in `when` only while their
+ * condition holds) wider than `layer`, 0 being the automatic width, and at
+ * most `times_nozzle` times the nozzle; a percent is of a nozzle the print
+ * uses where `percent_of_used_nozzle`.
+ *
+ * `bridge_layer`: while `when` holds (the thick bridges not both on), `key`
+ * no narrower than `layer`; a percent is of its filament's nozzle.
+ *
+ * `organic_tree`: while `when` holds (supports with an organic tree), `tip` no
+ * narrower than the support line, `branch` no narrower than `branch_times` the
+ * line nor than `tip`; the line is `width[0]` when above 0, else `width[1]`,
+ * and at 0 the nozzle.
  */
 export type ValidateCheck =
   | {
@@ -88,7 +119,19 @@ export type ValidateCheck =
       times_largest_nozzle: number;
       smallest_nozzle?: string[];
       percent_of_largest_nozzle: boolean;
-    };
+    }
+  | { kind: 'layer_nozzle'; keys: string[]; nozzle: 'primary' | 'used' }
+  | {
+      kind: 'object_line_width';
+      keys: string[];
+      layer: string;
+      percent_of_used_nozzle: boolean;
+      times_nozzle: number;
+      nozzle: 'primary' | 'used';
+      when?: Record<string, ValueCondition>;
+    }
+  | { kind: 'bridge_layer'; key: string; layer: string; when: ValueCondition }
+  | { kind: 'organic_tree'; when: ValueCondition; tip: string; branch: string; width: string[]; branch_times: number };
 
 export interface ProcessGroup {
   group: string;

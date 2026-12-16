@@ -159,16 +159,15 @@ describe('withSupportCarry', () => {
   const offered = [{ key: 'enable_support', value: '1', printer_coupled: false }];
 
   it("lays the file's support settings over the preset", () => {
-    expect(withSupportCarry(preset, carry, [], undefined)).toEqual({ ...preset, ...carry });
+    expect(withSupportCarry(preset, carry, [])).toEqual({ ...preset, ...carry });
   });
 
-  it("leaves out a key unticked among the designer's, keeps a ticked one", () => {
-    expect(withSupportCarry(preset, carry, offered, new Set())).toEqual({ ...preset, support_filament: '3' });
-    expect(withSupportCarry(preset, carry, offered, new Set(['enable_support']))).toEqual({ ...preset, ...carry });
+  it("leaves out every key offered among the designer's: the slice carries it only when it is sent", () => {
+    expect(withSupportCarry(preset, carry, offered)).toEqual({ ...preset, support_filament: '3' });
   });
 
   it('is nothing to lay while the preset is not known', () => {
-    expect(withSupportCarry(undefined, carry, [], undefined)).toBeUndefined();
-    expect(withSupportCarry(preset, undefined, [], undefined)).toBe(preset);
+    expect(withSupportCarry(undefined, carry, [])).toBeUndefined();
+    expect(withSupportCarry(preset, undefined, [])).toBe(preset);
   });
 });

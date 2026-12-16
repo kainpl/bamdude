@@ -68,22 +68,24 @@ export function normaliseSlotKeys(values: Record<string, SettingValue>): Record<
 
 /**
  * The picked preset's values with what the slice carries from the file over
- * them (#1881, backend `threemf_tools.support_carry`): the file's support
- * settings when it has supports on, less the keys the person unticked among
- * the designer's (#2942), as the slice route's `_patch_process_support_settings`
- * lays them. A file that offers none of the designer's settings declines none.
+ * them whatever is ticked (#1881, backend `threemf_tools.support_carry`): the
+ * file's support settings when it has supports on, less every key the file
+ * offers among the designer's. The slice route carries an offered key only when
+ * the request names it (`_declined_source_keys`, #2942) – a key the dialog sends
+ * as a ticked file value the slicer takes and no refused combination holds back
+ * (`settleSlice`), where it comes in with that value. A file that offers none of
+ * the designer's settings declines none.
  */
 export function withSupportCarry(
   presetValues: Record<string, SettingValue> | undefined,
   carry: Record<string, SettingValue> | undefined,
   offered: DesignOverride[],
-  selected: ReadonlySet<string> | undefined,
 ): Record<string, SettingValue> | undefined {
   if (!presetValues || !carry) return presetValues;
   const offeredKeys = new Set(offered.map((o) => o.key));
   const out: Record<string, SettingValue> = { ...presetValues };
   for (const [key, value] of Object.entries(carry)) {
-    if (offeredKeys.has(key) && !selected?.has(key)) continue;
+    if (offeredKeys.has(key)) continue;
     out[key] = value;
   }
   return out;

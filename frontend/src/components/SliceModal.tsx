@@ -326,6 +326,14 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       .filter((n) => Number.isFinite(n) && n > 0);
     return sizes.length > 0 ? sizes : undefined;
   }, [printerValuesQuery.data]);
+  // The printer preset's own nozzle, which Bambu Studio holds the layer height
+  // and each object's widths to (`primary_nozzle_diameter`: `printer_variant`,
+  // else the first nozzle).
+  const primaryNozzle = useMemo(() => {
+    const raw = printerValuesQuery.data?.resolved ? printerValuesQuery.data.values.printer_variant : undefined;
+    const variant = Number(String(Array.isArray(raw) ? raw[0] : (raw ?? '')).trim());
+    return Number.isFinite(variant) && variant > 0 ? variant : undefined;
+  }, [printerValuesQuery.data]);
 
   // A failed fetch is not an error the user must act on — the panel falls back
   // to schema defaults and says so — so "no data yet" counts as unresolved
@@ -544,12 +552,13 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const projectSlotSettings = filamentReqsQuery.data?.project_slot_settings;
   const presetValuesKnown = presetValuesQuery.data?.resolved === true;
   // The preset's values as the slice runs with them: a file with supports on
-  // carries its support settings over the preset (#1881) unless unticked among
-  // the designer's. The panel shows them as the preset's, so a value it changes
-  // is one the slice is sent.
+  // carries its support settings over the preset (#1881) – those the file does
+  // not offer among the designer's always, an offered one only when it is sent
+  // (`settleSlice` lays it as the file's value). The panel shows them as the
+  // preset's, so a value it changes is one the slice is sent.
   const sliceBaseline = useMemo(
-    () => withSupportCarry(presetValues, projectSlotSettings?.support_carry, designOverrides, designKeys),
-    [presetValues, projectSlotSettings, designOverrides, designKeys],
+    () => withSupportCarry(presetValues, projectSlotSettings?.support_carry, designOverrides),
+    [presetValues, projectSlotSettings, designOverrides],
   );
   // Every value of the panel and of the file judged by the slicing slicer as
   // the panel shows it (`settleSlice`): what it takes, and what a combination
@@ -566,8 +575,19 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
         origin: valueOrigin,
         design: { offered: designOverrides, selected: designKeys, slicer: designSlicer },
         nozzles: nozzleDiameters,
+        primaryNozzle,
       }),
-    [processOverrides, sliceBaseline, presetValuesKnown, valueOrigin, designOverrides, designKeys, designSlicer, nozzleDiameters],
+    [
+      processOverrides,
+      sliceBaseline,
+      presetValuesKnown,
+      valueOrigin,
+      designOverrides,
+      designKeys,
+      designSlicer,
+      nozzleDiameters,
+      primaryNozzle,
+    ],
   );
   const settled = useMemo(() => (panelData ? settle(panelData) : null), [panelData, settle]);
   // How many of the panel's values the slice would be sent now – the header's count.
@@ -1481,6 +1501,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                       sourceSelected={designKeys}
                       sourceSlicer={designSlicer}
                       nozzleDiameters={nozzleDiameters}
+                      primaryNozzle={primaryNozzle}
                       onToggleSource={(key, on) =>
                         setDesignKeys((prev) => {
                           const next = new Set(prev);

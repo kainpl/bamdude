@@ -85,7 +85,54 @@ export function conflictText(
             nozzle: conflict.nozzle,
             max: conflict.max,
           });
+    case 'layer_nozzle':
+      return t('slicerSettings.conflict.layerNozzle', { option: label(conflict.keys[0]), nozzle: conflict.nozzle });
+    case 'line_width_layer':
+      return t('slicerSettings.conflict.lineWidthLayer', {
+        layer: label(conflict.keys[0]),
+        height: conflict.layer,
+        widths: conflict.widths.map(label).join(', '),
+      });
+    case 'bridge_layer':
+      return t('slicerSettings.conflict.bridgeLayer', {
+        option: label(conflict.keys[0]),
+        layer: label(conflict.keys[1]),
+        height: conflict.layer,
+        thick: label(conflict.thick[0]),
+        thickInternal: label(conflict.thick[1]),
+      });
+    case 'organic_tree':
+      return conflict.check === 'branch_tip'
+        ? t('slicerSettings.conflict.organicBranchTip', { option: label(conflict.keys[0]), tip: label(conflict.keys[1]) })
+        : conflict.check === 'branch'
+          ? t('slicerSettings.conflict.organicBranch', {
+              option: label(conflict.keys[0]),
+              min: conflict.min,
+              times: conflict.times,
+            })
+          : t('slicerSettings.conflict.organicTip', { option: label(conflict.keys[0]), min: conflict.min });
   }
+}
+
+/**
+ * Labels of ours for options the slicer defines with no label of its own and
+ * that a notice can name (`validate` names them): Bambu Studio and OrcaSlicer
+ * both comment out `enforce_support_layers`' label. Every key a committed check
+ * names has the slicer's label or one here (`slicerValidate.test.ts`).
+ */
+const OWN_LABELS: Record<string, (t: Translate) => string> = {
+  enforce_support_layers: (t) => t('slicerSettings.ownLabel.enforceSupportLayers'),
+};
+
+/** The keys `optionLabel` names in words of ours. */
+export const OWN_LABEL_KEYS: readonly string[] = Object.keys(OWN_LABELS);
+
+/** An option's label: the slicer's, else ours, else its key. */
+export function optionLabel(t: Translate, schema: ProcessSchema, key: string, localize: (s: string) => string): string {
+  const label = schema[key]?.label;
+  if (label) return localize(label);
+  const own = OWN_LABELS[key];
+  return own ? own(t) : key;
 }
 
 /** The label of a choice of an option, as the slicer names it. */

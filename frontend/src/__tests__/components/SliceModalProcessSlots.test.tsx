@@ -51,6 +51,7 @@ function serve(
   design_overrides: DesignOverride[] = [],
   witness = false,
   object_slot_settings: ObjectSlotSettings[] = [],
+  support_carry: Record<string, unknown> | null = null,
 ) {
   server.use(
     http.get('*/api/v1/library/files/:id/plates', () =>
@@ -66,6 +67,9 @@ function serve(
           ...(witness ? [WITNESS] : []),
         ],
         object_slot_settings,
+        ...(support_carry
+          ? { project_slot_settings: { designer: {}, support_carry, as_designed: { bambu_studio: {}, orcaslicer: {} } } }
+          : {}),
       }),
     ),
     http.get('*/api/v1/slicer/presets', () => HttpResponse.json(PRESETS)),
@@ -182,6 +186,39 @@ describe('SliceModal – values the slicer refuses in combination', () => {
     expect(slot2().disabled).toBe(true);
   });
 
+  it("carries none of the file's support settings a refused combination holds back", async () => {
+    // The file has supports on with its interface in slot 2, and the spiral
+    // vase: the server carries the support settings over the preset, less the
+    // offered ones the request does not name – the held ones.
+    serve(
+      { enable_support: '0', wall_loops: '1', sparse_infill_density: '0%', top_shell_layers: '0', sparse_infill_filament_id: '3' },
+      [
+        { key: 'spiral_mode', value: '1', printer_coupled: false },
+        { key: 'enable_support', value: '1', printer_coupled: false },
+      ],
+      true,
+      [],
+      { enable_support: '1', support_interface_filament: '2' },
+    );
+    open();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    expect(slot2().disabled).toBe(true);
+  });
+
+  it('carries the support settings the file does not offer among its own', async () => {
+    serve(
+      { enable_support: '0', sparse_infill_filament_id: '3' },
+      [{ key: 'enable_support', value: '1', printer_coupled: false }],
+      true,
+      [],
+      { enable_support: '1', support_interface_filament: '2' },
+    );
+    open();
+
+    await waitFor(() => expect(slot2().disabled).toBe(false), { timeout: 5000 });
+  });
+
   it("asks the printer preset's values, whose nozzles the line widths are held to", async () => {
     const asked: string[] = [];
     serve({ sparse_infill_filament_id: '3' }, [], true);
@@ -221,6 +258,40 @@ describe('SliceModal – what the slice request carries of the file’s settings
     const user = userEvent.setup();
 
     await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    const slice = screen.getByRole('button', { name: 'Slice' });
+    await waitFor(() => expect(slice).toBeEnabled(), { timeout: 5000 });
+    await user.click(slice);
+
+    await waitFor(() => expect(posted).toHaveLength(1), { timeout: 5000 });
+    expect(posted[0].design_overrides).toEqual(['outer_wall_speed']);
+  });
+
+  it("holds a file's line width to the printer preset's own nozzle, not to the first it lists", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    // 1.2 mm is within 2.5 times the 0.6 nozzle listed first, beyond 2.5 times the preset's own 0.4.
+    serve(
+      { sparse_infill_filament_id: '3', nozzle_diameter: ['0.6', '0.4'], printer_variant: '0.4' },
+      [
+        { key: 'line_width', value: '1.2', printer_coupled: false },
+        { key: 'outer_wall_speed', value: '120', printer_coupled: false },
+      ],
+      true,
+    );
+    server.use(
+      http.post('*/api/v1/library/files/:id/slice', async ({ request }) => {
+        posted.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ job_id: 1, status: 'pending', status_url: '/api/v1/slice-jobs/1' });
+      }),
+    );
+    open();
+    const user = userEvent.setup();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    await user.click(screen.getByRole('button', { name: /The designer's print settings/ }));
+    // Once the printer preset's nozzles are read, the list says the value is held back.
+    expect(
+      await screen.findByText(/The file's value 1\.2 is not sent/, undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     const slice = screen.getByRole('button', { name: 'Slice' });
     await waitFor(() => expect(slice).toBeEnabled(), { timeout: 5000 });
     await user.click(slice);

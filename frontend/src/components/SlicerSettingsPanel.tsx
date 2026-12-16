@@ -28,7 +28,7 @@ import { offeredChoices, toggleStates } from '../lib/slicerToggle';
 import { useSlicerProcessData } from '../lib/slicerProcessData';
 import { baselineForDisplay, displaySidetext, isModified, notTaken, numericBound } from '../lib/slicerSettings';
 import type { DesignRefusal, NotTaken } from '../lib/slicerSettings';
-import { choiceLabel, conflictText, designRefusalText, notTakenText } from '../lib/slicerSettingsText';
+import { choiceLabel, conflictText, designRefusalText, notTakenText, optionLabel } from '../lib/slicerSettingsText';
 import { conflictFix, settleSlice } from '../lib/slicerValidate';
 import type { Conflict } from '../lib/slicerValidate';
 import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
@@ -81,6 +81,8 @@ interface Props {
   sourceSlicer?: SlicerKind | null;
   /** The picked printer's nozzle diameters, which the slicer holds the line widths to; unknown when absent. */
   nozzleDiameters?: number[];
+  /** The printer preset's own nozzle (`printer_variant`), when it names one. */
+  primaryNozzle?: number;
   /**
    * The filaments picked on the slice dialog's left-hand side, in slot order.
    *
@@ -132,6 +134,7 @@ export default function SlicerSettingsPanel({
   onToggleSource,
   sourceSlicer = null,
   nozzleDiameters,
+  primaryNozzle,
   filamentChoices,
   presetValues,
   presetValuesResolved = true,
@@ -178,9 +181,21 @@ export default function SlicerSettingsPanel({
             origin,
             design: { offered: sourceOverrides, selected: sourceSelected, slicer: sourceSlicer },
             nozzles: nozzleDiameters,
+            primaryNozzle,
           })
         : null,
-    [data, values, presetValues, baselineKnown, origin, sourceOverrides, sourceSelected, sourceSlicer, nozzleDiameters],
+    [
+      data,
+      values,
+      presetValues,
+      baselineKnown,
+      origin,
+      sourceOverrides,
+      sourceSelected,
+      sourceSlicer,
+      nozzleDiameters,
+      primaryNozzle,
+    ],
   );
 
   // What this slice will actually run with, in the precedence the rows display:
@@ -307,7 +322,7 @@ export default function SlicerSettingsPanel({
   }
 
   const shownPages = activePage ? [activePage] : visiblePages;
-  const label = (key: string) => localize(data.schema[key]?.label || key);
+  const label = (key: string) => optionLabel(t, data.schema, key, localize);
   const choice = (key: string, value: string) => choiceLabel(data.schema, key, value, localize);
   // A combination stands once in the notice: as set, and still refused once
   // what it held back is gone.
@@ -398,7 +413,8 @@ export default function SlicerSettingsPanel({
             const fix = conflictFix(c);
             return (
               <p key={signature(c)}>
-                {!baselineKnown && `${t('slicerSettings.conflict.mayRefuse')} `}
+                {/* Unknown preset: a combination this slice's own values make alone is held; the rest may refuse. */}
+                {!baselineKnown && held.length === 0 && `${t('slicerSettings.conflict.mayRefuse')} `}
                 {conflictText(t, c, label, choice)}
                 {held.length > 0 && ` ${t('slicerSettings.conflict.held', { options: held.map(label).join(', ') })}`}
                 {baselineKnown && stillRefused.has(signature(c)) && ` ${t('slicerSettings.conflict.refused')}`}

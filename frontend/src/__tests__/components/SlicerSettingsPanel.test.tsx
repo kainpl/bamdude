@@ -33,6 +33,7 @@ function Harness({
   presetValuesReason,
   sourceSlicer,
   nozzleDiameters,
+  primaryNozzle,
 }: {
   slicer: SlicerKind;
   initial: Record<string, SettingValue>;
@@ -46,6 +47,7 @@ function Harness({
   presetValuesReason?: SlicerPresetValuesReason;
   sourceSlicer?: SlicerKind | null;
   nozzleDiameters?: number[];
+  primaryNozzle?: number;
 }) {
   const [values, setValues] = useState(initial);
   const [setUnder, setSetUnder] = useState<Record<string, SlicerKind>>(initialSetUnder ?? {});
@@ -70,6 +72,7 @@ function Harness({
       sourceSelected={selected}
       sourceSlicer={sourceSlicer}
       nozzleDiameters={nozzleDiameters}
+      primaryNozzle={primaryNozzle}
       onToggleSource={(key, on) =>
         setSelected((prev) => {
           const next = new Set(prev);
@@ -96,6 +99,7 @@ async function renderPanel(
     initialSetUnder?: Record<string, SlicerKind>;
     sourceSlicer?: SlicerKind | null;
     nozzleDiameters?: number[];
+    primaryNozzle?: number;
   } = {},
 ) {
   const onChange = vi.fn();
@@ -758,22 +762,50 @@ describe("SlicerSettingsPanel – what the slicer's validate refuses", () => {
     expect(screen.getByText('Not sent: the slicer refuses it together with the settings named above.')).toBeInTheDocument();
   });
 
-  it('only says a combination while the preset’s values are not known', async () => {
+  it('only says a combination that rests on the preset while its values are not known', async () => {
     await renderPanel({ spiral_mode: true });
     const line = notice("The preset's own values are not known");
     expect(line.textContent).toContain('Spiral vase needs');
     expect(line.textContent).not.toContain('Not sent');
   });
 
+  it('holds back a combination the values set here make alone while the preset’s are not known', async () => {
+    await renderPanel({ spiral_mode: true, wall_loops: '3' });
+    const line = notice('Spiral vase needs');
+    expect(line.textContent).toContain('Not sent: Spiral vase, Wall loops.');
+    expect(screen.queryByText(/^The preset's own values are not known/)).not.toBeInTheDocument();
+  });
+
   it('holds a line width to the printer’s nozzle, OrcaSlicer’s bridge to its smallest', async () => {
-    // The default width is no width `validate` checks: a feature's 0 reads it, and is checked as 0.
+    // `validate` leaves the default width out; each object's check (`Print::validate`) holds it as the others.
     await renderPanel(
       { line_width: '3', outer_wall_line_width: '2.5', bridge_line_width: '0.5' },
       { presetValues: preset, presetValuesResolved: true, nozzleDiameters: [0.4] },
     );
     expect(notice("Outer wall is wider than this printer's 0.4 mm nozzle allows").textContent).toContain('2 mm at most.');
-    expect(screen.queryByText(/^Default is wider/)).not.toBeInTheDocument();
+    expect(notice("Default is wider than this printer's 0.4 mm nozzle allows").textContent).toContain('2 mm at most.');
     expect(notice("Bridge may be no wider than this printer's smallest nozzle, 0.4 mm.")).toBeInTheDocument();
+  });
+
+  it('holds a layer to the nozzle and says the lines no wider than it', async () => {
+    await renderPanel(
+      { layer_height: '0.6', line_width: '0.5' },
+      { presetValues: preset, presetValuesResolved: true, nozzleDiameters: [0.4] },
+    );
+    const layer = notice("Layer height may be no higher than this printer's 0.4 mm nozzle.");
+    expect(layer.textContent).toContain('Not sent: Layer height.');
+    const lines = notice('The slicer refuses a line no wider than the layer (Layer height, 0.6 mm): Default.');
+    expect(lines.textContent).toContain('Not sent: Layer height, Default.');
+  });
+
+  it('holds a layer to Bambu Studio’s own nozzle, not to the first the printer lists', async () => {
+    await renderPanel(
+      { layer_height: '0.3' },
+      { slicer: 'bambu_studio', presetValues: preset, presetValuesResolved: true, nozzleDiameters: [0.4], primaryNozzle: 0.2 },
+    );
+    expect(notice("Layer height may be no higher than this printer's 0.2 mm nozzle.").textContent).toContain(
+      'Not sent: Layer height.',
+    );
   });
 
   it('judges no line width while the printer’s nozzles are unknown', async () => {
