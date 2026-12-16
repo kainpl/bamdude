@@ -273,9 +273,10 @@ def supports_enabled_in_config(cfg: dict[str, object]) -> bool:
 
 
 def _counts_layers(value: object) -> bool:
-    """A layer count (``raft_layers``, ``enforce_support_layers``) above 0."""
-    if isinstance(value, list) and len(value) == 1:
-        value = value[0]
+    """A layer count (``raft_layers``, ``enforce_support_layers``) above 0.
+
+    A one-element list is unwrapped by the caller, :func:`process_slots_in_config`.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         return False
     try:
