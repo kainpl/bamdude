@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -42,8 +42,9 @@ import {
   HardDrive,
   ShieldAlert,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { formatRelativeTime } from '../utils/date';
+import { referencesLeftBehindWarnings, refreshCloudPresetLists } from '../utils/cloudPresetLists';
 import type { SlicerSetting, SlicerSettingsResponse, SlicerSettingDetail, SlicerSettingCreate, FieldDefinition, Permission } from '../api/client';
 import { Card, CardContent } from '../components/Card';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -525,7 +526,7 @@ function PresetDetailModal({
     mutationFn: () => api.deleteCloudSetting(setting.setting_id),
     onSuccess: () => {
       showToast(t('profiles.presets.toast.deleted'));
-      queryClient.invalidateQueries({ queryKey: ['cloudSettings'] });
+      refreshCloudPresetLists(queryClient);
       onDeleted();
     },
     onError: (error: Error) => showToast(error.message, 'error'),
@@ -618,7 +619,7 @@ function PresetDetailModal({
                   variant="danger"
                   onClick={() => setShowDeleteConfirm(true)}
                   disabled={!hasPermission('cloud:auth')}
-                  aria-label={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined} data-hint={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined}
+                  aria-label={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : t('common.delete')} data-hint={!hasPermission('cloud:auth') ? t('profiles.presets.noDeletePermission') : undefined}
                 >
                   <Trash2 className="w-4 h-4" />
                 </Button>
@@ -1227,8 +1228,15 @@ function CreatePresetModal({
   const queryClient = useQueryClient();
   const headingId = useId();
 
-  // Editing mode if initialData has setting_id
-  const isEditMode = !!initialData?.setting_id;
+  // The preset being edited. An edit BamDude could not save has still deleted it: the server
+  // posted it again under another id (`cloud_edit_refused`), or could not, and the editor
+  // follows, so the next Save names a preset that exists (upstream #3930). With none left,
+  // Save creates it again from what the editor holds, as the type and base it was, and what
+  // named the lost id follows it: the create hands back the token the refusal carried.
+  const [editingId, setEditingId] = useState<string | null>(initialData?.setting_id ?? null);
+  const [lost, setLost] = useState<{ id: string; token: string | null } | null>(null);
+  const presetGone = lost !== null;
+  const isEditMode = !!editingId;
 
   const [activeTab, setActiveTab] = useState<EditorTab>('common');
   const [presetType, setPresetType] = useState<'filament' | 'print' | 'printer'>(
@@ -1370,18 +1378,21 @@ function CreatePresetModal({
     return [...mine.sort(byName), ...builtin.sort(byName)];
   }, [allPresets, presetType, farmPrinters, baseModelsMap]);
 
-  // Set inherits field when base preset changes (don't pre-fill all values - they show as placeholders)
-  // In edit mode, don't reset settingsObj - keep the saved values
+  // A new preset starts from the base picked here: only `inherits`, the base's values show as
+  // placeholders. The settings start again only when a base is picked – never because the editor
+  // changed mode (a preset lost to a refused edit turns Save into Create, and the editor is the
+  // last place that holds it) or opened on a preset's own values (an edit, a duplicate). An edit's
+  // base select is locked, so its saved values never start again; the guard below holds that too.
+  const valuesFromBase = useRef(initialData?.base_id ?? '');
   const selectedBaseName = availableBasePresets.find(p => p.setting_id === baseId)?.name;
   useEffect(() => {
-    if (baseId && selectedBaseName) {
-      setBaseName(selectedBaseName);
-      // Don't reset settings in edit mode - keep saved values
-      if (!isEditMode) {
-        setSettingsObj({ inherits: selectedBaseName });
-        setJsonText(JSON.stringify({ inherits: selectedBaseName }, null, 2));
-      }
-    }
+    if (!baseId || !selectedBaseName) return;
+    setBaseName(selectedBaseName);
+    if (valuesFromBase.current === baseId) return;
+    valuesFromBase.current = baseId;
+    if (isEditMode) return;
+    setSettingsObj({ inherits: selectedBaseName });
+    setJsonText(JSON.stringify({ inherits: selectedBaseName }, null, 2));
   }, [baseId, selectedBaseName, isEditMode]);
 
   // Build dynamic fields list: merge API definitions with discovered fields from user presets
@@ -1541,10 +1552,15 @@ function CreatePresetModal({
       finalSettings[settingsIdKey] = `"${name}"`;
 
       const data: SlicerSettingCreate = { type: presetType, name, base_id: baseId, setting: finalSettings };
+      if (lost?.token) data.replaces_token = lost.token;
       return api.createCloudSetting(data);
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       showToast(t('profiles.presets.toast.created'));
+      // A lost preset whose refusal carried no token is created without proof: nothing moved.
+      const places = lost && !lost.token ? [...(saved.references_left_behind ?? []), 'not_moved'] : saved.references_left_behind;
+      for (const warning of referencesLeftBehindWarnings(t, places, 'editor')) showToast(warning, 'warning');
+      refreshCloudPresetLists(queryClient);
       // Force immediate refetch of the settings list
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
       onClose();
@@ -1554,18 +1570,30 @@ function CreatePresetModal({
 
   const updateMutation = useMutation({
     mutationFn: () => {
-      if (!initialData?.setting_id) throw new Error(t('profiles.presets.noSettingId'));
-      return api.updateCloudSetting(initialData.setting_id, { name, setting: settingsObj });
+      if (!editingId) throw new Error(t('profiles.presets.noSettingId'));
+      return api.updateCloudSetting(editingId, { name, setting: settingsObj });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       showToast(t('profiles.presets.toast.updated'));
-      // Clear all detail caches to ensure fresh data
-      queryClient.removeQueries({ queryKey: ['cloudSettingDetail'] });
-      // Force immediate refetch of the settings list
+      for (const warning of referencesLeftBehindWarnings(t, saved.references_left_behind, 'editor')) showToast(warning, 'warning');
+      // An edit is a new copy under a new id (upstream #3930): every list that
+      // named the old one is read again.
+      queryClient.removeQueries({ queryKey: ['cloudSettingDetail', editingId] });
+      refreshCloudPresetLists(queryClient);
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
       onClose();
     },
-    onError: (error: Error) => showToast(error.message, 'error'),
+    onError: (error: Error) => {
+      showToast(error.message, 'error');
+      // An edit that failed may have deleted the old preset already, so the lists are read again.
+      refreshCloudPresetLists(queryClient);
+      if (!(error instanceof ApiError) || error.code !== 'cloud_edit_refused') return;
+      // It did: the preset is back under another id, or gone, and the editor's next Save follows.
+      for (const warning of referencesLeftBehindWarnings(t, error.referencesLeftBehind, 'editor')) showToast(warning, 'warning');
+      queryClient.removeQueries({ queryKey: ['cloudSettingDetail', editingId] });
+      setEditingId(error.restoredSettingId ?? null);
+      setLost(error.restoredSettingId || !editingId ? null : { id: editingId, token: error.lostToken ?? null });
+    },
   });
 
   const saveMutation = isEditMode ? updateMutation : createMutation;
@@ -1696,7 +1724,7 @@ function CreatePresetModal({
         <>
           <div className="flex-1 min-w-0">
             <h2 id={headingId} className="text-xl font-semibold text-white">
-              {isEditMode ? t('profiles.presets.editPreset') : (initialData ? t('profiles.presets.duplicatePreset') : t('profiles.presets.createNewPreset'))}
+              {isEditMode ? t('profiles.presets.editPreset') : (initialData && !presetGone ? t('profiles.presets.duplicatePreset') : t('profiles.presets.createNewPreset'))}
             </h2>
             <p className="text-sm text-bambu-gray mt-1">
               {t('profiles.presets.customizeSettings')}
@@ -1753,6 +1781,7 @@ function CreatePresetModal({
               <Select
                 className="w-full"
                 value={presetType}
+                disabled={isEditMode || presetGone}
                 onChange={(e) => { setPresetType(e.target.value as 'filament' | 'print' | 'printer'); setBaseId(''); }}
               >
                 <option value="filament">{t('profiles.presets.types.filament')}</option>
@@ -1765,6 +1794,7 @@ function CreatePresetModal({
               <Select
                 className="w-full"
                 value={baseId}
+                disabled={isEditMode || presetGone}
                 onChange={(e) => setBaseId(e.target.value)}
               >
                 <option value="">{t('profiles.presets.selectBasePreset')}</option>
@@ -2222,11 +2252,11 @@ function CreatePresetModal({
           <Button variant="secondary" onClick={onClose} className="flex-1">{t('common.cancel')}</Button>
           <Button
             onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending || !name.trim() || (!isEditMode && !baseId) || !!jsonError}
+            disabled={saveMutation.isPending || !name.trim() || (!isEditMode && !baseId && !presetGone) || !!jsonError}
             className="flex-1"
           >
             {saveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : (isEditMode ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />)}
-            {isEditMode ? t('common.save') : (initialData ? t('common.duplicate') : t('common.create'))}
+            {isEditMode ? t('common.save') : (initialData && !presetGone ? t('common.duplicate') : t('common.create'))}
           </Button>
         </div>
       </div>
@@ -2427,7 +2457,8 @@ function CloudProfilesView({
       setEditData({
         type: apiType,
         name: setting.name,
-        base_id: detail.base_id || 'GFSA00',
+        // its own base: a root preset has none, and a lost one is created again as it was
+        base_id: detail.base_id ?? '',
         setting: detail.setting || {},
         setting_id: setting.setting_id,
       });

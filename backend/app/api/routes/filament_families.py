@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.models.user_filament import UserFilamentFamily, UserFilamentPreset
 from backend.app.schemas.filament_family import (
@@ -19,6 +20,24 @@ from backend.app.schemas.filament_family import (
 )
 from backend.app.services.filament_preset_sync import request_sync_soon
 from backend.app.utils import filament_catalog as catalog
+
+
+def _said(results: list[dict] | None) -> list[dict] | None:
+    """Push results as their requester reads them: each failure's sentence in the request's language.
+
+    A refusal is translated at the boundary, never where it is raised; a push answers 200 with
+    a result per preset, so its failures are said here (Bambu's own words stay as they came).
+    """
+    if results is None:
+        return None
+    lang = refusal_language()
+    return [
+        {**result, "detail": translate_sentence(result["detail"], lang)}
+        if isinstance(result.get("detail"), str)
+        else result
+        for result in results
+    ]
+
 
 router = APIRouter(prefix="/filament-families", tags=["filament-families"])
 
@@ -111,8 +130,8 @@ async def create_family_endpoint(
         attached=result.attached,
         roots=[ClonedRootOut(**vars(r)) for r in result.roots],
         warnings=result.warnings,
-        push=push_results,
-        push_orca=push_orca_results,
+        push=_said(push_results),
+        push_orca=_said(push_orca_results),
     )
 
 
@@ -160,7 +179,9 @@ async def push_family_endpoint(
     from backend.app.services.filament_push import push_family
 
     try:
-        return {"results": await push_family(db, filament_id=filament_id, ecosystem=ecosystem, user=current_user)}
+        return {
+            "results": _said(await push_family(db, filament_id=filament_id, ecosystem=ecosystem, user=current_user))
+        }
     except AuthoringError as e:
         raise HTTPException(400, str(e))
 

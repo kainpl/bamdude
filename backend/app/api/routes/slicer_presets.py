@@ -96,6 +96,16 @@ _cloud_cache: dict[tuple[int, str], tuple[float, _BambuCloudPresetListing]] = {}
 _orca_cloud_cache: dict[tuple[int, str], tuple[float, dict[str, list[UnifiedPreset]]]] = {}
 
 
+def invalidate_cloud_presets() -> None:
+    """Drop the cached Bambu Cloud preset lists after a preset was created, edited or deleted (upstream #3930).
+
+    An edit gives the preset a new id; a cached list would still offer the old,
+    deleted one for up to ``_CLOUD_TTL_S``, and a slice with it is refused. Every
+    user's entry: one cloud account can be signed in for several users.
+    """
+    _cloud_cache.clear()
+
+
 def _token_fingerprint(token: str) -> str:
     """Short stable hash of the cloud token for use as a cache-key component.
     Storing only the hash means we can safely keep multiple per-(user, token)
