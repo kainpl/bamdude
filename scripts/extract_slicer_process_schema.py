@@ -904,13 +904,17 @@ def toggle_rules(
 
 
 _PICK_RE = r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;"
-_SKIP_RE = r'if\s*\(\s*def->enum_values\[\s*\w+\s*\]\s*==\s*"(\w+)"\s*&&\s*!\s*(\w+)\s*\)\s*continue\s*;'
+_SKIP_RE = r'if\s*\(\s*def->enum_values\[\s*\w+\s*\]\s*==\s*"(\w+)"\s*&&\s*!\s*(\w+)\s*\)\s*(?:\{\s*)?continue\s*;'
 
 
 def _narrowings(text: str) -> int:
-    """How many statements narrow a field's choices: a list picked by a condition, or a choice skipped by one."""
+    """How many statements narrow a field's choices: a list picked by a condition, or a choice skipped by one.
+
+    Every ``continue`` counts as a skip, whatever its ``if`` looks like and whether it is braced: in
+    ``toggle_options`` a loop continues only past a choice it does not offer, and a ``continue`` counted that is
+    something else is printed for review, never read."""
     picks = len(re.findall(r"auto\s*&\s*set\s*=", text))
-    skips = len(re.findall(r"def->enum_values\[[^\]]*\][^;{}]*continue\s*;", text))
+    skips = len(re.findall(r"\bcontinue\s*;", text))
     return picks + skips
 
 
@@ -1227,6 +1231,386 @@ def validate_checks(
     return single, combined, notes
 
 
+# --- What the command line refuses of each object: ``Print::validate`` ---------------------------------------------
+
+_OBJECT_VALIDATE = "StringObjectException Print::validate("
+_SOURCE = r"(?:object->config\(\)|region\.config\(\)|m_config|config|this)\s*(?:\.|->)\s*"
+_FOR_KEYS_RE = re.compile(r"for\s*\(\s*const\s+char\s*\*\s*opt_key\s*:\s*\{([^}]*)\}\s*\)")
+_WIDTH_CALL_RE = re.compile(
+    r'validate_extrusion_width\(\s*(?:object->config\(\)|region\.config\(\))\s*,\s*(?:"(\w+)"|(opt_key))\s*,'
+    r"\s*layer_height\s*,\s*err_msg\s*\)"
+)
+
+
+def _predicates(print_hpp: str) -> dict[str, str]:
+    """``PrintObject``'s ``has_support``, ``has_raft`` and ``has_support_material``: the expression each returns.
+
+    A predicate that only calls its static twin (OrcaSlicer's ``has_support(m_config)``) reads as the twin; one
+    defined twice in different words is not read."""
+    found: dict[str, set[str]] = {}
+    for name, body in re.findall(
+        r"bool\s+(has_support|has_raft|has_support_material)\s*\([^)]*\)[^{;]*\{([^}]*)\}", print_hpp
+    ):
+        returned = re.fullmatch(r"\s*return\s+([^;]+);\s*", body)
+        if not returned:
+            continue
+        expr = " ".join(returned.group(1).split())
+        if not re.fullmatch(rf"{name}\s*\(\s*m_config\s*\)", expr):
+            found.setdefault(name, set()).add(expr)
+    return {name: exprs.pop() for name, exprs in found.items() if len(exprs) == 1}
+
+
+def _tree_types(config_header: str, enums: Enumerators) -> list[str] | None:
+    """The support types ``is_tree`` takes for a tree (``std::set<SupportType>{stTreeAuto, stTree}``)."""
+    found = re.search(
+        r"bool\s+is_tree\s*\(\s*SupportType\s+\w+\s*\)\s*\{\s*return\s+std::set<SupportType>\s*\{([^}]*)\}\s*"
+        r"\.count\(\s*\w+\s*\)\s*!=\s*0\s*;",
+        config_header,
+    )
+    if not found:
+        return None
+    texts = [enums.text(symbol.strip()) for symbol in found.group(1).split(",") if symbol.strip()]
+    return None if not texts or None in texts else texts
+
+
+def _option_tests(
+    expr: str, keys: set[str], enums: Enumerators, predicates: dict[str, str], trees: list[str] | None
+) -> list[dict] | None:
+    """A condition of ``||``-joined tests of one option each – on, above a number, one choice, a tree support – read
+    as data; None where a term is not read."""
+    tests: list[dict] = []
+    for raw in expr.split("||"):
+        term = raw.strip()
+        while term.startswith("(") and balanced(term, 0) == len(term):
+            term = term[1:-1].strip()
+        call = re.fullmatch(
+            r"(?:object\s*->\s*|this\s*->\s*)?(has_support|has_raft|has_support_material)\s*\(\s*(?:m_config|config)?\s*\)",
+            term,
+        )
+        if call:
+            inner = predicates.get(call.group(1))
+            read = inner and _option_tests(inner, keys, enums, predicates, trees)
+            if not read:
+                return None
+            tests += read
+            continue
+        tree = re.fullmatch(rf"is_tree\s*\(\s*{_SOURCE}(\w+)(?:\s*\.\s*value)?\s*\)", term)
+        if tree:
+            if trees is None or tree.group(1) not in keys:
+                return None
+            tests.append({"key": tree.group(1), "op": "in", "values": trees})
+            continue
+        test = re.fullmatch(rf"{_SOURCE}(\w+)(?:\s*\.\s*value)?\s*(?:(>|==)\s*([\w.:]+))?", term)
+        if not test or test.group(1) not in keys:
+            return None
+        key, op, operand = test.groups()
+        if op is None:
+            tests.append({"key": key, "op": "true"})
+        elif op == ">":
+            try:
+                tests.append({"key": key, "op": ">", "value": _number_of(operand)})
+            except ValueError:
+                return None
+        else:
+            choice = enums.text(operand.split("::")[-1])
+            if choice is None:
+                return None
+            tests.append({"key": key, "op": "in", "values": [choice]})
+    return tests
+
+
+def _nozzle_bound(body: str, name: str) -> str | None:
+    """Which nozzle a bound names: the printer's primary one (``primary_nozzle_diameter``, Bambu Studio's process
+    preset nozzle), or one the print uses (``min_nozzle_diameter``, ``max_nozzle_diameter`` or one extruder's)."""
+    if name in ("min_nozzle_diameter", "max_nozzle_diameter"):
+        return "used"
+    assigned = [" ".join(rhs.split()) for rhs in re.findall(rf"(?<![\w.>]){name}\s*=(?!=)\s*([^;]+);", body)]
+    if not assigned:
+        return None
+    primary = re.search(r"(\w+)\s*=\s*primary_nozzle_diameter\(\s*this->full_print_config\(\)\s*\)\s*;", body)
+    if primary and all(
+        re.fullmatch(
+            rf"\(\s*{primary.group(1)}\s*>\s*EPSILON\s*\)\s*\?\s*{primary.group(1)}\s*:\s*(?:min|max)_nozzle_diameter",
+            rhs,
+        )
+        for rhs in assigned
+    ):
+        return "primary"
+    used = r"(?:min_nozzle_diameter|max_nozzle_diameter|m_config\.nozzle_diameter\.get_at\(\s*\w+\s*\))"
+    if all(re.fullmatch(rf"(?:\([^?]*\)\s*\?\s*)?{used}(?:\s*:\s*{used})?", rhs) for rhs in assigned):
+        return "used"
+    return None
+
+
+def _statement_span(body: str, start: int, header_open: int) -> int:
+    """The end of a statement whose head (``if (…)``, ``for (…)``) opens its parenthesis at ``header_open``."""
+    close = balanced(body, header_open)
+    after = close + len(body[close:]) - len(body[close:].lstrip())
+    return balanced(body, after) if body[after : after + 1] == "{" else body.index(";", after) + 1
+
+
+def _organic_width(flow_cpp: str) -> list[str] | None:
+    """The support line width the organic tree's checks compare: ``support_material_flow`` and its interface twin
+    take ``support_line_width`` when above 0, else ``line_width``; a width of 0 (not a percent) is the automatic
+    one, which for support is the nozzle (``Flow::auto_extrusion_width``)."""
+    widths = set()
+    for role, name in (
+        ("frSupportMaterial", "support_material_flow"),
+        ("frSupportMaterialInterface", "support_material_interface_flow"),
+    ):
+        found = re.search(
+            rf"Flow\s+{name}\s*\([^)]*\)\s*\{{\s*return\s+Flow::new_from_config_width\(\s*{role}\s*,\s*"
+            r"\(\s*object->config\(\)\.(\w+)(?:\.value)?\s*>\s*0\s*\)\s*\?\s*object->config\(\)\.(\w+)\s*:\s*"
+            r"object->config\(\)\.(\w+)\s*,",
+            flow_cpp,
+        )
+        if not found or found.group(1) != found.group(2):
+            return None
+        widths.add((found.group(1), found.group(3)))
+    auto = re.search(
+        r"float\s+Flow::auto_extrusion_width\s*\(\s*FlowRole\s+role\s*,\s*float\s+nozzle_diameter\s*\)\s*\{", flow_cpp
+    )
+    if len(widths) != 1 or not auto:
+        return None
+    switch = flow_cpp[auto.end() : balanced(flow_cpp, auto.end() - 1)]
+    first = re.match(r"\s*switch\s*\(\s*role\s*\)\s*\{((?:\s*case\s+\w+\s*:)+)\s*return\s+nozzle_diameter\s*;", switch)
+    config_width = re.search(
+        r"if\s*\(\s*!\s*width\.percent\s*&&\s*width\.value\s*<=\s*0\.?\s*\)\s*\{\s*\w+\s*=\s*"
+        r"auto_extrusion_width\(\s*role\s*,\s*nozzle_diameter\s*\)\s*;",
+        flow_cpp,
+    )
+    if (
+        not first
+        or not config_width
+        or not {"frSupportMaterial", "frSupportMaterialInterface"} <= set(re.findall(r"case\s+(\w+)", first.group(1)))
+    ):
+        return None
+    return list(widths.pop())
+
+
+def object_checks(
+    print_cpp: str,
+    print_hpp: str,
+    config_header: str,
+    flow_cpp: str,
+    keys: set[str],
+    defines: dict[str, str],
+    enums: Enumerators,
+) -> tuple[list[dict], list[str]]:
+    """What ``Print::validate`` refuses of each object that the process settings and the printer decide alone. Both
+    command lines run it on every slice and exit on its first message.
+
+    Read into data:
+
+    * a layer height above the nozzle (``layer_nozzle``): Bambu Studio's process preset nozzle (``primary``), or
+      one the print uses (``used``, OrcaSlicer's smallest – which nozzles depends on the model's filaments);
+    * each object's line widths (``object_line_width``): one no wider than the layer is refused (0 is the automatic
+      width, always taken), so is one wider than a number of times the nozzle; a width checked only under a
+      condition (the support's with support or a raft) carries it;
+    * OrcaSlicer's bridge narrower than the layer while thick bridges are not both on (``bridge_layer``);
+    * OrcaSlicer's organic tree: its tip no narrower than the support line, its branch no narrower than twice that
+      and than its tip (``organic_tree``).
+
+    What needs the model – several objects in spiral vase mode, materials, the prime tower, the build volume – is
+    the slicer's to judge. Every other refusal that names a process option is printed, never passed over.
+    """
+    if _OBJECT_VALIDATE not in print_cpp:
+        return [], ["no Print::validate found: its checks not read"]
+    body = function_body(print_cpp, _OBJECT_VALIDATE)
+    predicates = _predicates(print_hpp)
+    trees = _tree_types(config_header, enums)
+    checks: list[dict] = []
+    notes: list[str] = []
+    read_spans: list[tuple[int, int]] = []
+    ifs = _if_statements(body)
+
+    def conditions_at(pos: int) -> list[str]:
+        return [s["cond"] for s in ifs if s["start"] < pos < s["end"] and "validate_extrusion_width" not in s["cond"]]
+
+    def tests_of(conds: list[str]) -> list[list[dict]] | None:
+        groups = [_option_tests(cond, keys, enums, predicates, trees) for cond in conds]
+        return None if None in groups else groups  # type: ignore[return-value]
+
+    # The layer heights against the nozzle.
+    heights = {
+        "initial_layer_print_height": r"m_config\.initial_layer_print_height\.value",
+        "layer_height": r"object->config\(\)\.layer_height\.value",
+    }
+    by_nozzle: dict[str, list[str]] = {}
+    for key, source in heights.items():
+        declared = re.search(rf"double\s+{key}\s*=\s*{source}\s*;", body)
+        compared = re.search(rf"if\s*\(\s*{key}\s*>\s*(\w+)\s*\)\s*return\b", body)
+        nozzle = compared and _nozzle_bound(body, compared.group(1))
+        if not declared or not compared or nozzle is None or key not in keys:
+            notes.append(f"Print::validate holds {key} to the nozzle in a form not read")
+            continue
+        by_nozzle.setdefault(nozzle, []).append(key)
+        read_spans.append((compared.start(), body.index(";", compared.end()) + 1))
+    checks += [{"kind": "layer_nozzle", "keys": names, "nozzle": nozzle} for nozzle, names in by_nozzle.items()]
+
+    # Each object's line widths, through the one lambda that checks them.
+    lam = re.search(r"auto\s+validate_extrusion_width\s*=\s*\[[^\]]*\]\s*\([^)]*\)\s*->\s*bool\s*\{", body)
+    calls = list(_WIDTH_CALL_RE.finditer(body))
+    if lam or calls:
+        lam_body = body[lam.end() : balanced(body, lam.end() - 1)] if lam else ""
+        least = re.search(
+            r"extrusion_width_min\s*=\s*config\.get_abs_value\(\s*opt_key\s*(?:,\s*(\w+)\s*)?\)", lam_body
+        )
+        most = re.search(r"extrusion_width_max\s*=\s*config\.get_abs_value\(\s*opt_key\s*(?:,\s*(\w+)\s*)?\)", lam_body)
+        over = re.search(r"extrusion_width_max\s*>\s*(\w+)\s*\*\s*([\w.]+)", lam_body)
+        factor = over and defines.get(over.group(2), over.group(2)).rstrip("fF")
+        nozzle = over and _nozzle_bound(body, over.group(1))
+        percents = {least and least.group(1), most and most.group(1)} if least and most else {"?"}
+        try:
+            times = _number_of(factor) if factor else None
+        except ValueError:
+            times = None
+        shaped = (
+            re.search(r"extrusion_width_min\s*==\s*0\s*\)", lam_body)
+            and re.search(r"extrusion_width_min\s*<=\s*layer_height", lam_body)
+            and percents in ({None}, {"min_nozzle_diameter", "max_nozzle_diameter"})
+        )
+        widths: list[str] = []
+        when: dict[str, list[list[dict]]] = {}
+        unread = not (lam and shaped and times is not None and nozzle)
+        for call in calls:
+            if call.group(1):
+                names = [call.group(1)]
+            else:
+                lists = list(_FOR_KEYS_RE.finditer(body, 0, call.start()))
+                header = lists[-1] if lists else None
+                if not header or _statement_span(body, header.start(), body.index("(", header.start())) < call.end():
+                    unread = True
+                    continue
+                names = re.findall(r'"(\w+)"', header.group(1))
+            groups = tests_of(conditions_at(call.start()))
+            if groups is None or not set(names) <= keys:
+                unread = True
+                continue
+            for name in names:
+                if name in widths:
+                    unread = True  # A width checked twice may be checked under two conditions: not read.
+                    continue
+                widths.append(name)
+                if groups:
+                    when[name] = groups
+        if unread:
+            notes.append("Print::validate checks each object's line widths in a form not read")
+        else:
+            check: dict = {
+                "kind": "object_line_width",
+                "keys": widths,
+                "layer": "layer_height",
+                "percent_of_used_nozzle": percents == {"min_nozzle_diameter", "max_nozzle_diameter"},
+                "times_nozzle": times,
+                "nozzle": nozzle,
+            }
+            if when:
+                check["when"] = when
+            checks.append(check)
+            for call in calls:
+                read_spans.append((call.start(), body.index(";", call.end()) + 1))
+
+    # OrcaSlicer's bridge against the layer.
+    if "bridge_width" in body:
+        thick = re.search(
+            r"const\s+bool\s+(\w+)\s*=\s*object->config\(\)\.(\w+)\s*&&\s*object->config\(\)\.(\w+)\s*;", body
+        )
+        option = re.search(r"const\s+auto\s*&\s*bridge_width_opt\s*=\s*region\.config\(\)\.(\w+)\s*;", body)
+        taken = re.search(r"bridge_width\s*=\s*bridge_width_opt\.get_abs_value\(\s*nozzle_diameter\s*\)\s*;", body)
+        skipped = re.search(r"if\s*\(\s*bridge_width\s*<=\s*0\.?\s*\)\s*continue\s*;", body)
+        thin = thick and re.search(rf"if\s*\(\s*!\s*{thick.group(1)}\s*&&\s*bridge_width\s*<\s*layer_height\s*\)", body)
+        if (
+            thick
+            and option
+            and taken
+            and skipped
+            and thin
+            and {thick.group(2), thick.group(3), option.group(1)} <= keys
+        ):
+            checks.append(
+                {
+                    "kind": "bridge_layer",
+                    "key": option.group(1),
+                    "layer": "layer_height",
+                    "when": [[{"key": thick.group(2), "op": "false"}, {"key": thick.group(3), "op": "false"}]],
+                }
+            )
+            read_spans.append((thin.start(), _statement_span(body, thin.start(), body.index("(", thin.start()))))
+            over = re.search(r"if\s*\(\s*bridge_width\s*>\s*nozzle_diameter\s*\)", body)
+            if over:  # The bridge above its own nozzle: `validate`'s bridge at the smallest nozzle holds it.
+                read_spans.append((over.start(), _statement_span(body, over.start(), body.index("(", over.start()))))
+        else:
+            notes.append("Print::validate checks the bridge width in a form not read")
+
+    # OrcaSlicer's organic tree supports.
+    width_at = re.search(
+        r"float\s+extrusion_width\s*=\s*std::min\(\s*support_material_flow\(\s*object\s*\)\.width\(\)\s*,\s*"
+        r"support_material_interface_flow\(\s*object\s*\)\.width\(\)\s*\)\s*;",
+        body,
+    )
+    tip_branch = list(
+        re.finditer(
+            r"if\s*\(\s*object->config\(\)\.(\w+)\s*<\s*(?:(\d+(?:\.\d*)?)\s*\*\s*)?"
+            r"(extrusion_width|object->config\(\)\.\w+)(\s*-\s*EPSILON)?\s*\)\s*return",
+            body[width_at.end() :] if width_at else body,
+        )
+    )
+    offset = width_at.end() if width_at else 0
+    if width_at or tip_branch:
+        width = _organic_width(flow_cpp)
+        groups = width_at and tests_of(conditions_at(width_at.start()))
+        tip = next((t for t in tip_branch if t[3] == "extrusion_width" and not t[2] and t[4]), None)
+        branch = next((t for t in tip_branch if t[3] == "extrusion_width" and t[2] and t[4]), None)
+        pair = next((t for t in tip_branch if t[3].startswith("object->config()")), None)
+        if (
+            groups
+            and width
+            and tip
+            and branch
+            and pair
+            and len(tip_branch) == 3
+            and pair[1] == branch[1]
+            and pair[3].endswith(f".{tip[1]}")
+        ):
+            checks.append(
+                {
+                    "kind": "organic_tree",
+                    "when": groups,
+                    "tip": tip[1],
+                    "branch": branch[1],
+                    "width": width,
+                    "branch_times": _number_of(branch[2]),
+                }
+            )
+            for found in tip_branch:
+                at = offset + found.start()
+                read_spans.append((at, _statement_span(body, at, body.index("(", at))))
+        else:
+            notes.append("Print::validate checks the organic tree in a form not read")
+
+    # Every other refusal that names a process option: printed.
+    def read(pos: int) -> bool:
+        return any(a <= pos < b for a, b in read_spans)
+
+    named: set[str] = set()
+    for ret in re.finditer(r"\breturn\b", body):
+        if read(ret.start()):
+            continue
+        statement = body[ret.start() : body.index(";", ret.start()) + 1]
+        conds = [s["cond"] for s in ifs if s["start"] < ret.start() < s["end"]][-1:]
+        text = statement + " " + " ".join(conds)
+        named |= set(re.findall(r'"(\w+)"', text)) & keys
+        named |= set(re.findall(rf"{_SOURCE}(\w+)", text)) & keys
+    named |= set(re.findall(r'\.opt_key\s*=\s*"(\w+)"', body)) & keys
+    if named:
+        notes.append(
+            f"Print::validate names {', '.join(sorted(named))} in checks the panel does not judge – they need the "
+            "model or the filaments, only warn, or take a form not read"
+        )
+    return checks, notes
+
+
 def full_density_fix(manipulation_src: str, enums: Enumerators, check: dict) -> str | None:
     """The pattern Bambu Studio's tab switches to when a density at 100 % refuses the one set
     (``ConfigManipulation::update_print_fff_config``: "Switch to rectilinear pattern?")."""
@@ -1358,8 +1742,8 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
     rules["choices"] = [choice for choice in choices if choice["field"] in schema]
     libslic3r_h = strip_comments((source / "src/libslic3r/libslic3r.h").read_text(encoding="utf-8", errors="replace"))
     validate_defines = constants([print_config, *headers, libslic3r_h])
-    # OrcaSlicer's scaling factor is a variable (`double SCALING_FACTOR = SCALING_FACTOR_INTERNAL;`), which only its
-    # GUI changes; the command line keeps the value it starts with.
+    # OrcaSlicer's scaling factor is a variable (`double SCALING_FACTOR = SCALING_FACTOR_INTERNAL;`); nothing in the
+    # pinned sources assigns it again, so the command line slices with the value it starts with.
     libslic3r_cpp = source / "src/libslic3r/libslic3r.cpp"
     if libslic3r_cpp.exists():
         for name, value in re.findall(
@@ -1385,8 +1769,17 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
                 check_notes.append(
                     f"the tab switches {check['pattern']} to {fix}, which {check['patterns_of']} has not"
                 )
-    rules["validate"] = combined
-    return schema, tree, rules, notes + rule_notes + choice_notes + check_notes
+    objects, object_notes = object_checks(
+        read("src/libslic3r/Print.cpp"),
+        read("src/libslic3r/Print.hpp"),
+        config_header,
+        read("src/libslic3r/Flow.cpp"),
+        set(schema),
+        validate_defines,
+        enums,
+    )
+    rules["validate"] = combined + objects
+    return schema, tree, rules, notes + rule_notes + choice_notes + check_notes + object_notes
 
 
 def main() -> None:

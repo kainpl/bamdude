@@ -182,6 +182,51 @@ def test_two_narrowings_in_one_field_are_printed_not_read_by_the_first():
     assert notes == ["toggle_options narrows brim_type in more than one statement: not read"]
 
 
+def test_a_braced_second_skip_is_printed():
+    """Review r4 F4: a skip written `{ continue; }` is a narrowing as the bare one is."""
+    two = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(
+        "continue;\n",
+        'continue;\n            if (def->enum_values[i] == "outer_only" && ! offer_leading_edge) {\n'
+        "                continue;\n            }\n",
+    )
+    choices, notes = read(two)
+    assert choices == []
+    assert notes == ["toggle_options narrows brim_type in more than one statement: not read"]
+
+
+def test_a_pick_and_a_braced_skip_are_printed():
+    both = (SUPPORT_STYLE % "is_tree(support_type)").replace(
+        "    }\n",
+        "        for (size_t i = 0; i < def->enum_values.size(); ++ i) {\n"
+        '            if (def->enum_values[i] == "snug" && ! offer_snug) { continue; }\n'
+        "        }\n    }\n",
+        1,
+    )
+    choices, notes = read(both)
+    assert choices == []
+    assert notes == ["toggle_options narrows support_style in more than one statement: not read"]
+
+
+def test_a_skip_by_another_test_is_counted():
+    """A `continue` under any condition skips a choice: one beside a read skip is printed, not passed over."""
+    other = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(
+        "continue;\n",
+        "continue;\n            if (i == 1 && has_conveyor)\n                continue;\n",
+    )
+    choices, notes = read(other)
+    assert choices == []
+    assert notes == ["toggle_options narrows brim_type in more than one statement: not read"]
+
+
+def test_a_single_braced_skip_is_read_as_the_bare_one():
+    braced = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(
+        "! offer_leading_edge)\n                continue;\n",
+        "! offer_leading_edge) {\n                continue;\n            }\n",
+    )
+    assert braced != BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")
+    assert read(braced) == read(BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly"))
+
+
 def test_a_flag_assigned_again_is_printed():
     """`offer = offer || …` after its declaration decides by more than the declaration says."""
     again = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(

@@ -28,7 +28,13 @@ Each holds:
   server refuses those keys too, from the panel and from a file's own
   settings; the extractor stops on an option with a plugin type the server's
   `REFUSED_KEYS` does not name), the exported file's name, and text of many
-  lines the panel's one-line field cannot hold.
+  lines the panel's one-line field cannot hold. The plugin guard reads the
+  way `PrintConfig.cpp` marks an option today – `def->plugin_type` or a
+  `GUIType::plugin_*` on the option's own `def`, a literal name or one built
+  in a loop; an option marked another way (through a helper, another
+  pointer, another file) or a program option with no plugin mark, as
+  `post_process` is, passes it, and is refused only because `REFUSED_KEYS`
+  names it by hand.
 - `process-toggle-rules.json` – when the slicer greys out an option
   (`toggle_field`) or hides it (`"hide": true`, `toggle_line`), read from
   `toggle_print_fff_options` in `ConfigManipulation.cpp` as the slicer runs it:
@@ -54,7 +60,21 @@ Each holds:
   most a number of times the largest nozzle, OrcaSlicer's bridge the smallest,
   a percent of the largest where the check reads one so. Every other check of a
   process option in `validate` is printed, and one that can never hold (the
-  layer height's `fmod` by a factor below its threshold) refuses nothing.
+  layer height's `fmod` by a factor below its threshold) refuses nothing. What
+  `Print::validate` refuses of each object that the process and the printer
+  decide alone is listed too: a layer above the nozzle (`layer_nozzle`), a line
+  no wider than the layer or wider than a number of times the nozzle
+  (`object_line_width`, the support's only with support or a raft, OrcaSlicer's
+  locked zag lines only with that pattern), OrcaSlicer's bridge narrower than
+  the layer while thick bridges are not both on (`bridge_layer`) and its
+  organic tree's tip and branch against the support line (`organic_tree`).
+  The nozzle is Bambu Studio's process preset nozzle (`primary`:
+  `printer_variant`, else the first) or one the print uses (`used`): which
+  ones depends on the model's filaments, so the panel holds such a check
+  against the nozzle that refuses least. What needs the model (several objects
+  in spiral vase mode, the prime tower, the build volume) is the slicer's to
+  judge; every other refusal of `Print::validate` that names a process option
+  is printed.
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
@@ -81,10 +101,14 @@ set under the other slicer that this one reads as something else
 support walls 0 and an ironing inset of 0; `PERCENT_IN_ONE`: a seam gap or
 wipe speed without `%`, a percentage in Bambu Studio and an amount in
 OrcaSlicer). A file's own value is judged the same way, as written under the
-slicer the file names (`design_settings.file_slicer`); one the two read
+slicer that wrote the file (`design_settings.file_slicer`: OrcaSlicer's own
+marks, else the version form its `Application` and project settings carry –
+OrcaSlicer 1.6–1.8 wrote Bambu Studio's and reads as it); one the two read
 differently is not sent while the file names neither. A value of the panel or
-the file in a combination `validate` refuses is held back too, and the slice
-runs with the preset's. Every shared choice labelled differently and every
+the file in a combination `validate` or `Print::validate` refuses is held back
+too, and the slice runs with the preset's; while the preset's own values are
+not known, only a combination the panel's and the file's values make alone is
+held back, and one that rests on the preset is said. Every shared choice labelled differently and every
 shared number whose range or stated sentinel differs is judged in a test, so a
 new release's difference fails until it is read.
 

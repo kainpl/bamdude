@@ -1,0 +1,414 @@
+"""What the slicer's command line refuses of each object, read from ``Print::validate``.
+
+Both command lines run ``Print::validate`` on every slice and exit on its first
+message. ``scripts/extract_slicer_process_schema.object_checks`` reads what of it
+the process settings and the printer decide alone: a layer above the nozzle,
+each object's line widths (no wider than the layer, or wider than the nozzle
+allows), OrcaSlicer's bridge against the layer and its organic tree's tip and
+branch. A check in another form, or one that needs the model, is printed and
+never turned into a rule. Read here from sources shaped as Bambu Studio
+02.09.02.65 and OrcaSlicer 2.5.4 write them; the regenerated data is held to
+the pinned sources by the reproducibility check.
+"""
+
+from __future__ import annotations
+
+from scripts.extract_slicer_process_schema import Enumerators, enum_maps, object_checks
+
+PRINT_CONFIG = """
+static t_config_enum_values s_keys_map_SupportType {
+    { "normal(auto)", stNormalAuto }, { "tree(auto)", stTreeAuto },
+    { "normal(manual)", stNormal }, { "tree(manual)", stTree }
+};
+static t_config_enum_values s_keys_map_SupportMaterialStyle {
+    { "default", smsDefault }, { "grid", smsGrid }, { "organic", smsTreeOrganic }
+};
+static t_config_enum_values s_keys_map_InfillPattern {
+    { "zig-zag", ipRectilinear }, { "lockedzag", ipLockedZag }
+};
+"""
+ENUMS = Enumerators(enum_maps(PRINT_CONFIG))
+
+CONFIG_HEADER = """
+inline bool is_tree(SupportType stype)
+{
+    return std::set<SupportType>{stTreeAuto, stTree}.count(stype) != 0;
+};
+"""
+
+BS_HPP = """
+class PrintObject {
+    bool                        has_support()           const { return m_config.enable_support || m_config.enforce_support_layers > 0; }
+    bool                        has_raft()              const { return m_config.raft_layers > 0; }
+    bool                        has_support_material()  const { return this->has_support() || this->has_raft(); }
+};
+class Print {
+    bool                has_support_material() const;
+};
+"""
+
+ORCA_HPP = """
+class PrintObject {
+    static bool                 has_support(const PrintObjectConfig &config)          { return config.enable_support || config.enforce_support_layers > 0; }
+    static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
+    static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
+    bool                        has_support()           const { return has_support(m_config); }
+    bool                        has_raft()              const { return has_raft(m_config); }
+    bool                        has_support_material()  const { return has_support_material(m_config); }
+};
+"""
+
+FLOW = """
+float Flow::auto_extrusion_width(FlowRole role, float nozzle_diameter)
+{
+    switch (role) {
+    case frSupportMaterial:
+    case frSupportMaterialInterface:
+    case frSupportTransition:
+    case frTopSolidInfill:
+        return nozzle_diameter;
+    default:
+    case frPerimeter:
+        return 1.125f * nozzle_diameter;
+    }
+}
+Flow Flow::new_from_config_width(FlowRole role, const ConfigOptionFloatOrPercent &width, float nozzle_diameter, float height)
+{
+    float w;
+    if (!width.percent  && width.value <= 0.) {
+        w = auto_extrusion_width(role, nozzle_diameter);
+    } else {
+      w = float(width.get_abs_value(nozzle_diameter));
+    }
+    return Flow(w, height, rounded_rectangle_extrusion_spacing(w, height), nozzle_diameter, false);
+}
+Flow support_material_flow(const PrintObject *object, float layer_height)
+{
+    return Flow::new_from_config_width(
+        frSupportMaterial,
+        (object->config().support_line_width.value > 0) ? object->config().support_line_width : object->config().line_width,
+        float(nozzle_diameter_for_filament(object->print()->config(), object->config().support_filament, false)),
+        (layer_height > 0.f) ? layer_height : float(object->config().layer_height.value));
+}
+Flow support_material_interface_flow(const PrintObject *object, float layer_height)
+{
+    return Flow::new_from_config_width(
+        frSupportMaterialInterface,
+        (object->config().support_line_width > 0) ? object->config().support_line_width : object->config().line_width,
+        float(nozzle_diameter_for_filament(object->print()->config(), object->config().support_interface_filament, false)),
+        (layer_height > 0.f) ? layer_height : float(object->config().layer_height.value));
+}
+"""
+
+HEAD = (
+    "StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, "
+    "std::vector<std::pair<Polygon, float>>* height_polygons) const\n{\n"
+    "    if (m_config.spiral_mode && m_objects.size() > 1)\n"
+    '        return {L("Please select By object print sequence."), nullptr, "spiral_mode"};\n'
+)
+TAIL = "    return {};\n}\n"
+
+BS_BLOCK = """
+    {
+        double min_nozzle_diameter = std::numeric_limits<double>::max();
+        double max_nozzle_diameter = 0;
+        for (unsigned int extruder_id : extruders) {
+            double dmr = m_config.nozzle_diameter.get_at(extruder_id);
+            min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
+            max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
+        }
+        const double primary_diameter = primary_nozzle_diameter(this->full_print_config());
+        const double preset_nozzle_diameter =
+            (primary_diameter > EPSILON) ? primary_diameter : max_nozzle_diameter;
+        auto validate_extrusion_width = [preset_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+            double extrusion_width_min = config.get_abs_value(opt_key);
+            double extrusion_width_max = config.get_abs_value(opt_key);
+            if (extrusion_width_min == 0) {
+            } else if (extrusion_width_min <= layer_height) {
+                err_msg = L("Too small line width");
+                return false;
+            } else if (extrusion_width_max > preset_nozzle_diameter * 2.5) {
+                err_msg = L("Too large line width");
+                return false;
+            }
+            return true;
+        };
+        for (PrintObject *object : m_objects) {
+            double initial_layer_print_height = m_config.initial_layer_print_height.value;
+            const double layer_height_nozzle_limit = (primary_diameter > EPSILON) ? primary_diameter : min_nozzle_diameter;
+            if (initial_layer_print_height > layer_height_nozzle_limit)
+                return  {L("Layer height cannot exceed nozzle diameter"), object, "initial_layer_print_height"};
+            double layer_height = object->config().layer_height.value;
+            if (layer_height > layer_height_nozzle_limit)
+                return  {L("Layer height cannot exceed nozzle diameter"), object, "layer_height"};
+            std::string err_msg;
+            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))
+                return {err_msg, object, "line_width"};
+            if (object->has_support() || object->has_raft()) {
+                if (!validate_extrusion_width(object->config(), "support_line_width", layer_height, err_msg))
+                    return {err_msg, object, "support_line_width"};
+            }
+            for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width" })
+                for (const PrintRegion &region : object->all_regions())
+                    if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
+                        return  {err_msg, object, opt_key};
+        }
+    }
+"""
+
+ORCA_BLOCK = """
+    {
+        double min_nozzle_diameter = std::numeric_limits<double>::max();
+        double max_nozzle_diameter = 0;
+        for (unsigned int extruder_id : extruders) {
+            double dmr = m_config.nozzle_diameter.get_at(extruder_id);
+            min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
+            max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
+        }
+        auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+            double extrusion_width_min = config.get_abs_value(opt_key, min_nozzle_diameter);
+            double extrusion_width_max = config.get_abs_value(opt_key, max_nozzle_diameter);
+            if (extrusion_width_min == 0) {
+            } else if (extrusion_width_min <= layer_height) {
+                    err_msg = L("Line width too small");
+                    return false;
+                } else if (extrusion_width_max > max_nozzle_diameter * MAX_LINE_WIDTH_MULTIPLIER) {
+                err_msg = L("Line width too large");
+                return false;
+            }
+            return true;
+        };
+        for (PrintObject *object : m_objects) {
+            if (object->has_support_material()) {
+                if (is_tree(object->config().support_type.value)) {
+                    if (object->config().support_style == smsTreeOrganic ||
+                        object->config().support_style == smsDefault) {
+                        float extrusion_width = std::min(
+                            support_material_flow(object).width(),
+                            support_material_interface_flow(object).width());
+                        if (object->config().tree_support_tip_diameter < extrusion_width - EPSILON)
+                            return { L("Organic support tree tip diameter must not be smaller than support material extrusion width."), object, "tree_support_tip_diameter" };
+                        if (object->config().tree_support_branch_diameter_organic < 2. * extrusion_width - EPSILON)
+                            return { L("Organic support branch diameter must not be smaller than 2x support material extrusion width."), object, "tree_support_branch_diameter_organic" };
+                        if (object->config().tree_support_branch_diameter_organic < object->config().tree_support_tip_diameter)
+                            return { L("Organic support branch diameter must not be smaller than support tree tip diameter."), object, "tree_support_branch_diameter_organic" };
+                    }
+                }
+            }
+            double initial_layer_print_height = m_config.initial_layer_print_height.value;
+            double first_layer_min_nozzle_diameter;
+            if (object->has_raft()) {
+                size_t first_layer_extruder = object->config().raft_layers == 1
+                    ? object->config().support_interface_filament-1
+                    : object->config().support_filament-1;
+                first_layer_min_nozzle_diameter = (first_layer_extruder == size_t(-1)) ?
+                    min_nozzle_diameter :
+                    m_config.nozzle_diameter.get_at(first_layer_extruder);
+            } else {
+                first_layer_min_nozzle_diameter = min_nozzle_diameter;
+            }
+            if (initial_layer_print_height > first_layer_min_nozzle_diameter)
+                return {L("Layer height cannot exceed nozzle diameter."), object, "initial_layer_print_height"};
+            double layer_height = object->config().layer_height.value;
+            if (layer_height > min_nozzle_diameter)
+                return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
+            std::string err_msg;
+            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))
+                return {err_msg, object, "line_width"};
+            for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width" })
+                for (const PrintRegion &region : object->all_regions())
+                    if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
+                        return  {err_msg, object, opt_key};
+            for (const PrintRegion &region : object->all_regions())
+                if (region.config().sparse_infill_pattern == ipLockedZag)
+                    for (const char *opt_key : { "skin_infill_line_width", "skeleton_infill_line_width" })
+                        if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
+                            return {err_msg, object, opt_key};
+            const bool allow_thin_bridge_width = object->config().thick_bridges && object->config().thick_internal_bridges;
+            for (const PrintRegion &region : object->all_regions()) {
+                const auto &bridge_width_opt = region.config().bridge_line_width;
+                for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
+                    const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->is_BBL_printer());
+                    const double bridge_width    = bridge_width_opt.get_abs_value(nozzle_diameter);
+                    if (bridge_width <= 0.)
+                        continue;
+                    if (bridge_width > nozzle_diameter) {
+                        err_msg = L("Bridge line width must not exceed nozzle diameter");
+                        return { err_msg, object, "bridge_line_width" };
+                    }
+                    if (!allow_thin_bridge_width && bridge_width < layer_height) {
+                        err_msg = L("Line width too small");
+                        return { err_msg, object, "bridge_line_width" };
+                    }
+                }
+            }
+        }
+    }
+"""
+
+KEYS = {
+    "spiral_mode",
+    "initial_layer_print_height",
+    "layer_height",
+    "line_width",
+    "support_line_width",
+    "inner_wall_line_width",
+    "outer_wall_line_width",
+    "skin_infill_line_width",
+    "skeleton_infill_line_width",
+    "sparse_infill_pattern",
+    "bridge_line_width",
+    "thick_bridges",
+    "thick_internal_bridges",
+    "enable_support",
+    "enforce_support_layers",
+    "raft_layers",
+    "support_type",
+    "support_style",
+    "tree_support_tip_diameter",
+    "tree_support_branch_diameter_organic",
+}
+DEFINES = {"MAX_LINE_WIDTH_MULTIPLIER": "5"}
+SUPPORT = [
+    {"key": "enable_support", "op": "true"},
+    {"key": "enforce_support_layers", "op": ">", "value": 0},
+    {"key": "raft_layers", "op": ">", "value": 0},
+]
+MODEL_NOTE = (
+    "Print::validate names spiral_mode in checks the panel does not judge – they need the model or the filaments, "
+    "only warn, or take a form not read"
+)
+
+
+def read(block: str, hpp: str, flow: str = FLOW) -> tuple[list[dict], list[str]]:
+    return object_checks(HEAD + block + TAIL, hpp, CONFIG_HEADER, flow, KEYS, DEFINES, ENUMS)
+
+
+def test_bambu_studio_holds_layers_and_widths_to_the_presets_own_nozzle():
+    checks, notes = read(BS_BLOCK, BS_HPP)
+    assert checks == [
+        {"kind": "layer_nozzle", "keys": ["initial_layer_print_height", "layer_height"], "nozzle": "primary"},
+        {
+            "kind": "object_line_width",
+            "keys": ["line_width", "support_line_width", "inner_wall_line_width", "outer_wall_line_width"],
+            "layer": "layer_height",
+            "percent_of_used_nozzle": False,
+            "times_nozzle": 2.5,
+            "nozzle": "primary",
+            "when": {"support_line_width": [SUPPORT]},
+        },
+    ]
+    # What needs the model is printed, never read.
+    assert notes == [MODEL_NOTE]
+
+
+def test_orcaslicer_holds_them_to_a_nozzle_the_print_uses_and_reads_the_bridge_and_the_organic_tree():
+    checks, notes = read(ORCA_BLOCK, ORCA_HPP)
+    assert notes == [MODEL_NOTE]
+    assert checks == [
+        {"kind": "layer_nozzle", "keys": ["initial_layer_print_height", "layer_height"], "nozzle": "used"},
+        {
+            "kind": "object_line_width",
+            "keys": [
+                "line_width",
+                "inner_wall_line_width",
+                "outer_wall_line_width",
+                "skin_infill_line_width",
+                "skeleton_infill_line_width",
+            ],
+            "layer": "layer_height",
+            "percent_of_used_nozzle": True,
+            "times_nozzle": 5,
+            "nozzle": "used",
+            "when": {
+                "skin_infill_line_width": [[{"key": "sparse_infill_pattern", "op": "in", "values": ["lockedzag"]}]],
+                "skeleton_infill_line_width": [[{"key": "sparse_infill_pattern", "op": "in", "values": ["lockedzag"]}]],
+            },
+        },
+        {
+            "kind": "bridge_layer",
+            "key": "bridge_line_width",
+            "layer": "layer_height",
+            "when": [[{"key": "thick_bridges", "op": "false"}, {"key": "thick_internal_bridges", "op": "false"}]],
+        },
+        {
+            "kind": "organic_tree",
+            "when": [
+                SUPPORT,
+                [{"key": "support_type", "op": "in", "values": ["tree(auto)", "tree(manual)"]}],
+                [
+                    {"key": "support_style", "op": "in", "values": ["organic"]},
+                    {"key": "support_style", "op": "in", "values": ["default"]},
+                ],
+            ],
+            "tip": "tree_support_tip_diameter",
+            "branch": "tree_support_branch_diameter_organic",
+            "width": ["support_line_width", "line_width"],
+            "branch_times": 2,
+        },
+    ]
+
+
+def test_a_width_checked_under_a_condition_not_read_is_printed():
+    odd = BS_BLOCK.replace("object->has_support() || object->has_raft()", "object->has_conveyor()")
+    checks, notes = read(odd, BS_HPP)
+    assert [c["kind"] for c in checks] == ["layer_nozzle"]
+    assert "Print::validate checks each object's line widths in a form not read" in notes
+    # The refusal it guards is printed with what it names.
+    assert any("support_line_width" in note and "does not judge" in note for note in notes)
+
+
+def test_a_width_checked_twice_is_printed():
+    twice = BS_BLOCK.replace(
+        '{ "inner_wall_line_width", "outer_wall_line_width" }', '{ "inner_wall_line_width", "line_width" }'
+    )
+    checks, notes = read(twice, BS_HPP)
+    assert [c["kind"] for c in checks] == ["layer_nozzle"]
+    assert "Print::validate checks each object's line widths in a form not read" in notes
+
+
+def test_a_layer_held_to_a_bound_not_read_is_printed():
+    odd = BS_BLOCK.replace(
+        "const double layer_height_nozzle_limit = (primary_diameter > EPSILON) ? primary_diameter : min_nozzle_diameter;",
+        "const double layer_height_nozzle_limit = 0.8 * min_nozzle_diameter;",
+    )
+    checks, notes = read(odd, BS_HPP)
+    assert "layer_nozzle" not in [c["kind"] for c in checks]
+    assert "Print::validate holds layer_height to the nozzle in a form not read" in notes
+    assert "Print::validate holds initial_layer_print_height to the nozzle in a form not read" in notes
+
+
+def test_the_organic_tree_with_a_support_line_not_read_is_printed():
+    flow = FLOW.replace("case frSupportMaterialInterface:\n", "")
+    checks, notes = read(ORCA_BLOCK, ORCA_HPP, flow)
+    assert "organic_tree" not in [c["kind"] for c in checks]
+    assert "Print::validate checks the organic tree in a form not read" in notes
+    assert any("tree_support_tip_diameter" in note for note in notes)
+
+
+def test_a_bridge_in_another_form_is_printed():
+    odd = ORCA_BLOCK.replace(
+        "if (!allow_thin_bridge_width && bridge_width < layer_height)", "if (bridge_width < 0.5 * layer_height)"
+    )
+    checks, notes = read(odd, ORCA_HPP)
+    assert "bridge_layer" not in [c["kind"] for c in checks]
+    assert "Print::validate checks the bridge width in a form not read" in notes
+
+
+def test_a_new_refusal_of_a_process_option_is_printed():
+    """A check a later release adds, that the panel could judge, is not passed over."""
+    added = BS_BLOCK.replace(
+        "            std::string err_msg;\n",
+        "            if (object->config().wall_loops > 9)\n"
+        '                return {L("Too many walls"), object, "wall_loops"};\n'
+        "            std::string err_msg;\n",
+    )
+    _, notes = object_checks(HEAD + added + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert any("wall_loops" in note for note in notes)
+
+
+def test_a_missing_print_validate_is_printed():
+    assert object_checks("", BS_HPP, CONFIG_HEADER, FLOW, KEYS, DEFINES, ENUMS) == (
+        [],
+        ["no Print::validate found: its checks not read"],
+    )
