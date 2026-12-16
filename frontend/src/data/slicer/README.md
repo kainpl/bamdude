@@ -59,43 +59,52 @@ Each holds:
   Studio; `fix` is the pattern its tab switches to), and the line widths – at
   most a number of times the largest nozzle, OrcaSlicer's bridge the smallest, a
   percent of the largest where the check reads one so. A check is read only when
-  it refuses by its own condition alone: its `if` starts a statement of
-  `validate` itself (or of a plain block in it) or is an `else if` after links
-  that do nothing but refuse, no `return`, `throw` or `goto` comes before it,
-  its chain ends in no plain `else`, and it governs nothing but its own refusal.
-  Any other shape – in a loop, a `switch`, a `try`, a lambda, another check or a
-  plain `else` – is printed, not read. The line widths are read only as a block
-  of `validate` itself before its first exit; the range loop and the widths only
-  while they name no other process option. Every other check of a process option
-  in `validate` is printed, and one that can never hold (the layer height's
-  `fmod` by a factor below its threshold) refuses nothing. What
-  `Print::validate` refuses of each object that the process and the printer
-  decide alone is listed too: a layer above the nozzle (`layer_nozzle`), a line
-  no wider than the layer or wider than a number of times the nozzle
-  (`object_line_width`, the support's only with support or a raft, OrcaSlicer's
-  locked zag lines only with that pattern), OrcaSlicer's bridge narrower than
-  the layer while thick bridges are not both on (`bridge_layer`) and its organic
-  tree's tip and branch against the support line (`organic_tree`). The nozzle is
-  Bambu Studio's process preset nozzle (`primary`: `printer_variant`, else the
-  first) or one the print uses (`used`): which ones depends on the model's
-  filaments, so the panel holds such a check against the nozzle that refuses
-  least. What needs the model (several objects in spiral vase mode, the prime
-  tower, the build volume) is the slicer's to judge; every other refusal of
-  `Print::validate` that names a process option is printed – named in its words
-  or in anything it runs under (an `if` or an `else`'s `if` around it, the
-  header of a loop or `switch` that holds it, the `if` of a skip before it),
-  through any configuration (an object's, a region's, the defaults, a name given
-  to one or declared of a configuration's type) or through a local, by every
-  write of it (an assignment, `++` / `--`, a member call that changes it, `<<`
-  at a statement's start, a declaration) and what that write runs under; a local
+  it refuses by its own condition alone: `validate` does nothing to its messages
+  but add one, read them and return them (after an `erase`, a `clear`, an
+  assignment or a subscript of them no check is read); its `if` starts a
+  statement of `validate` itself (or of a plain block in it) or is an `else if`
+  after links that do nothing but refuse; no exit comes before it (a `return`,
+  `throw` or `goto`, or a call whose name holds `throw`, `exit`, `abort` or
+  `terminate`); its chain ends in no plain `else`; and it governs nothing but
+  its own refusal. Any other shape – in a loop, a `switch`, a `try`, a lambda,
+  another check or a plain `else` – is printed, not read. The line widths are
+  read only as a block of `validate` itself before its first exit; the range
+  loop and the widths only while they name no other process option. Every other
+  process option `validate` names – a member of `cfg` or of any other name, or
+  quoted – is printed, and one that can never hold (the layer height's `fmod` by
+  a factor below its threshold) refuses nothing. What `Print::validate` refuses
+  of each object that the process and the printer decide alone is listed too: a
+  layer above the nozzle (`layer_nozzle`), a line no wider than the layer or
+  wider than a number of times the nozzle (`object_line_width`, the support's
+  only with support or a raft, OrcaSlicer's locked zag lines only with that
+  pattern), OrcaSlicer's bridge narrower than the layer while thick bridges are
+  not both on (`bridge_layer`) and its organic tree's tip and branch against the
+  support line (`organic_tree`). The nozzle is Bambu Studio's process preset
+  nozzle (`primary`: `printer_variant`, else the first) or one the print uses
+  (`used`): which ones depends on the model's filaments, so the panel holds such
+  a check against the nozzle that refuses least. What needs the model (several
+  objects in spiral vase mode, the prime tower, the build volume) is the
+  slicer's to judge; every other refusal of `Print::validate` that names a
+  process option is printed – named in its words or in anything it runs under
+  (an `if` or an `else`'s `if` around it, the header of a loop or `switch` that
+  holds it, the `if` of a skip before it), through any configuration (an
+  object's, a region's, the defaults, a name given to one or declared of a
+  configuration's type) or through a local, by each write of it (an assignment,
+  through a pointer too, `++` / `--`, a member call that changes it, `<<` at a
+  statement's start, a declaration of a type of any words) and what that write
+  runs under – read after the write, and before it in a loop that holds both
+  when the local is declared outside the loop's body; a name a `for` header or a
+  lambda's parameter list declares is another local, seen only there; a local
   written another way (passed by reference to a function, say) is not followed.
   A check under an `else` or a `switch`; after a `continue` or `break` of a loop
   that holds it, or after a `return` of no refusal (nothing, or an empty message
-  alone or before further fields; but the one taken when there are no objects);
-  or – the layer heights and the bridge, which carry no condition – under any
-  `if`, runs under a condition not read and is not read. A statement ends by its
-  kind; one no keyword heads, at its first `;` that no bracket holds, outside
-  string and character literals.
+  – `std::string()`, `""`, `{}` – alone or before further fields, braced or in
+  `StringObjectException(…)`; but the one taken when there are no objects); or –
+  the layer heights and the bridge, which carry no condition – under any `if`,
+  runs under a condition not read and is not read. A statement ends by its kind;
+  one no keyword heads, at its first `;` that no bracket holds, outside string
+  and character literals (a character literal of one character or more, a string
+  to its next unescaped quote; a digit separator opens none).
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 

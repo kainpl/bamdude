@@ -219,50 +219,63 @@ def split_top(text: str, sep: str = ",") -> list[str]:
     return [p.strip() for p in parts]
 
 
-# A character literal (`';'`, `'\''`, `'\x41'`); a digit separator (`1'000`) is none.
-_CHAR_LITERAL_RE = re.compile(r"'(?:\\.[^'\n]*|[^'\\\n])'")
-# A string or character literal, a raw string among them: what `_code` blanks.
-_LITERAL_RE = re.compile(
-    r'(?<!\w)(?:u8|[uUL])?R"([^(\s]*)\((?s:.*?)\)\1"|"(?:\\(?s:.)|[^"\\\n])*"|' + _CHAR_LITERAL_RE.pattern
-)
+# A raw string, its prefix written before its quote (`R"(…)"`, `u8R"d(…)d"`).
+_RAW_STRING_RE = re.compile(r'(?<!\w)(?:u8|[uUL])?R"([^(\s]*)\((?s:.*?)\)\1"')
 # What may prefix a raw string's quote.
 _RAW_PREFIX_RE = re.compile(r"(?<!\w)(?:u8|[uUL])?R")
+# An ordinary string: to its next unescaped quote, a backslash-newline among its escapes.
+_STRING_LITERAL_RE = re.compile(r'"(?:\\(?s:.)|[^"\\])*"')
+# A character literal of one character or more (`';'`, `'\''`, `'\x41'`, `'ab'`).
+_CHAR_LITERAL_RE = re.compile(r"'(?:\\(?s:.)|[^'\\\n])*'")
+_QUOTE_RE = re.compile("[\"']")
+
+
+def _literal_span(text: str, i: int) -> tuple[int, int, int] | None:
+    """The literal whose opening quote is at ``i`` (a raw string's prefix written before it): where what it holds
+    starts and ends – inside a raw string's parentheses – and just past it. ``None`` when a ``'`` opens none: a digit
+    separator (``1'000``, ``0x1'F'FF``: after a word that starts with a digit) or one no quote closes on its line."""
+    for k in (3, 2, 1):
+        if i >= k and _RAW_PREFIX_RE.fullmatch(text, i - k, i):
+            raw = _RAW_STRING_RE.match(text, i - k)
+            if raw:
+                return raw.end(1) + 1, raw.end() - len(raw.group(1)) - 2, raw.end()
+    if text[i] == "'":
+        word = i
+        while word > 0 and (text[word - 1].isalnum() or text[word - 1] in "_'"):
+            word -= 1
+        if word < i and text[word].isdigit():
+            return None
+        char = _CHAR_LITERAL_RE.match(text, i)
+        return (i + 1, char.end() - 1, char.end()) if char else None
+    string = _STRING_LITERAL_RE.match(text, i)
+    return (i + 1, string.end() - 1, string.end()) if string else (i + 1, len(text), len(text))
 
 
 def _literal_end(text: str, i: int) -> int | None:
-    """Just past the string or character literal whose opening quote is at ``i`` (a raw string's prefix written before
-    it), or ``None`` when a ``'`` opens none (a digit separator, ``1'000``). Every scan of the source skips a literal
-    through this, so a quote, a bracket or a comment's mark inside one is not taken for code."""
-    for k in (3, 2, 1):
-        if i >= k and _RAW_PREFIX_RE.fullmatch(text, i - k, i):
-            raw = _LITERAL_RE.match(text, i - k)
-            if raw:
-                return raw.end()
-    literal = _LITERAL_RE.match(text, i)
-    if literal:
-        return literal.end()
-    if text[i] == "'":
-        return None
-    j = i + 1  # A string the pattern does not take (a line break in it): to its next unescaped quote.
-    while j < len(text) and text[j] != '"':
-        j += 2 if text[j] == "\\" else 1
-    return j + 1
+    """Just past the literal whose opening quote is at ``i`` (``_literal_span``), or ``None`` when it opens none. Every
+    scan of the source skips a literal through this or ``_literal_span`` – ``_code`` too – so a quote, a bracket or a
+    comment's mark inside one is not taken for code."""
+    span = _literal_span(text, i)
+    return span[2] if span else None
 
 
 @functools.lru_cache(maxsize=32)
 def _code(text: str) -> str:
-    """``text`` with the inside of every string and character literal blanked, its length and line breaks kept: what
-    a scan of the code reads, so a ``;``, a bracket, a keyword or a name in a message is not taken for code."""
-
-    def blank(match: re.Match) -> str:
-        literal = match.group(0)
-        if match.group(1) is not None:
-            start, end = literal.index("(") + 1, len(literal) - len(match.group(1)) - 2
-        else:
-            start, end = literal.index(literal[-1]) + 1, len(literal) - 1
-        return literal[:start] + re.sub(r"[^\n]", " ", literal[start:end]) + literal[end:]
-
-    return _LITERAL_RE.sub(blank, text)
+    """``text`` with the inside of every string and character literal blanked (``_literal_span``), its length and line
+    breaks kept: what a scan of the code reads, so a ``;``, a bracket, a keyword or a name in a message is not taken
+    for code."""
+    parts, at = [], 0
+    while quote := _QUOTE_RE.search(text, at):
+        span = _literal_span(text, quote.start())
+        if span is None:
+            parts.append(text[at : quote.end()])
+            at = quote.end()
+            continue
+        inner, close, end = span
+        parts += [text[at:inner], re.sub(r"[^\n]", " ", text[inner:close]), text[close:end]]
+        at = end
+    parts.append(text[at:])
+    return "".join(parts)
 
 
 def _plain_end(code: str, at: int) -> int:
@@ -1154,6 +1167,8 @@ def _enclosing_block(body: str, pos: int) -> tuple[int, int]:
     raise ValueError("no block holds the position")
 
 
+# A member read (`cfg.wall_loops`, `c.wall_loops`, `opt->min`): the name `validate` may read an option by.
+_MEMBER_RE = r"(?:\.|->)\s*(\w+)"
 # What a check of `PrintConfig::validate` refuses with: a message written under one option's key.
 _EMPLACE_RE = re.compile(r'\s*error_message\.emplace\(\s*"(\w+)"\s*,')
 
@@ -1235,12 +1250,39 @@ def _top_level(body: str) -> tuple[int, ...]:
         at = at + 1 if code[at] == "{" else _statement_end(body, at)
 
 
+# An exit: a `return`, a `throw`, a `goto`, or a call of a function whose name says it does not return.
+_EXIT_RE = re.compile(r"\b(?:return|throw|goto)\b|\b\w*(?i:throw|exit|abort|terminate)\w*\s*\(")
+
+
 @functools.lru_cache(maxsize=16)
 def _first_exit(body: str) -> int:
-    """Where the first ``return``, ``throw`` or ``goto`` of a function body is, a lambda's among them: what follows
-    it may not run. The end of the body when there is none."""
-    found = re.search(r"\b(?:return|throw|goto)\b", _code(body))
+    """Where the first exit of a function body is, a lambda's among them: a ``return``, a ``throw``, a ``goto``, or a
+    call of a function whose name holds ``throw``, ``exit``, ``abort`` or ``terminate`` (``throw_error(…)``,
+    ``std::exit(…)``) – what follows it may not run. The end of the body when there is none."""
+    found = _EXIT_RE.search(_code(body))
     return found.start() if found else len(body)
+
+
+# What `validate` may do with its messages beside adding one: read them, return them, declare them.
+_MESSAGES_READ_RE = re.compile(
+    r"error_message\s*(?:\.\s*(?:emplace|find|count|contains|begin|end|cbegin|cend|empty|size)\s*\(|;)"
+)
+
+
+@functools.lru_cache(maxsize=16)
+def _messages_only_added(body: str) -> bool:
+    """Whether ``validate`` does nothing to its messages but add one (``error_message.emplace(…)``), read them
+    (``find``, ``end``, …), return them and declare them – so that a message once added is the slice's refusal. Any
+    other use – ``erase``, ``clear``, an assignment, a subscript, a reference or a call given the map – may take one
+    back."""
+    code = _code(body)
+    for use in re.finditer(r"\berror_message\b", code):
+        read = _MESSAGES_READ_RE.match(code, use.start())
+        if not read:
+            return False
+        if read.group(0).endswith(";") and not re.search(r"[\w>]\s*\Z", code[: use.start()]):
+            return False  # `= error_message;`: a name given to the map.
+    return True
 
 
 @functools.lru_cache(maxsize=16)
@@ -1249,7 +1291,9 @@ def _runs_alone(body: str) -> frozenset[int]:
     ``if`` that starts a statement of the body or of a plain block in it (``_top_level``), so that no ``if``, ``else``,
     loop, ``switch``, ``try`` or lambda holds it, or an ``else if`` of one whose earlier links refuse whenever they hold
     (``_refuses_only``); before the body's first exit (``_first_exit``); in a chain that ends in no plain ``else``
-    (``_ends_plainly``). The rule names what is read: an ``if`` of any shape it does not name is printed."""
+    (``_ends_plainly``). The rule names what is read: an ``if`` of any shape it does not name is printed.
+    ``validate_checks`` asks it only while ``validate`` does nothing to its messages but add one, read them and return
+    them (``_messages_only_added``)."""
     code = _code(body)
     by_start = {s["start"]: s for s in _if_statements(body)}
     alone = set()
@@ -1340,16 +1384,20 @@ def validate_checks(
     * a density that at 100 % takes only the patterns of another option (``full_density_pattern``);
     * the line widths, each at most a number of times the largest nozzle (``line_width``).
 
-    A value's own enum check is the panel's form check; the range loop is the range the definitions carry; a check
-    that can never hold (``fmod`` by a factor below its threshold) refuses nothing. A check is read only when it
-    refuses by its own condition alone (``_runs_alone``): its ``if`` starts a statement of the body or of a plain
-    block in it, or is an ``else if`` after links that do nothing but refuse; no ``return``, ``throw`` or ``goto``
-    comes before it; its chain ends in no plain ``else``; and what it governs is nothing but its own refusal
-    (``error_message.emplace`` under its option's key) – for an option that refuses others, nothing but such checks.
-    A check in any other shape – in a loop, a ``switch``, a ``try``, a lambda, another check or a plain ``else`` – is
-    not read. The line widths are read only as a block of the body itself before its first exit, and only while
-    they name no process option but their own; the range loop only while it names none. Every process option
-    ``validate`` names anywhere else is printed, never passed over.
+    A value's own enum check is the panel's form check; the range loop is the range the definitions carry; a check that
+    can never hold (``fmod`` by a factor below its threshold) refuses nothing. Nothing is read unless ``validate`` does
+    nothing to its messages but add one, read them and return them (``_messages_only_added``): a message an ``erase``, a
+    ``clear``, an assignment or a subscript may take back is no refusal. A check is read only when it refuses by its own
+    condition alone (``_runs_alone``): its ``if`` starts a statement of the body or of a plain block in it, or is an
+    ``else if`` after links that do nothing but refuse; no exit comes before it (``_first_exit``: a ``return``,
+    ``throw`` or ``goto``, or a call whose name holds ``throw``, ``exit``, ``abort`` or ``terminate``); its chain ends
+    in no plain ``else``; and what it governs is nothing but its own refusal (``error_message.emplace`` under its
+    option's key) – for an option that refuses others, nothing but such checks. A check in any other shape – in a loop,
+    a ``switch``, a ``try``, a lambda, another check or a plain ``else``, or one that reads the configuration by another
+    name – is not read. The line widths are read only as a block of the body itself before its first exit, and only
+    while they name no process option but their own; the range loop only while it names none. Every process option
+    ``validate`` names anywhere else – a member of ``cfg`` or of any other name, or quoted – is printed, never passed
+    over.
     """
     if _VALIDATE_SIGNATURE not in print_config:
         return {}, [], ["no validate(const FullPrintConfig&) found: its checks not read"]
@@ -1360,20 +1408,26 @@ def validate_checks(
     read_spans: list[tuple[int, int]] = []
 
     def named(start: int, end: int) -> set[str]:
-        """The process options a stretch of the body names: read from ``cfg`` or quoted."""
-        reads = re.findall(r"cfg\s*\.\s*(\w+)", _code(body)[start:end])
+        """The process options a stretch of the body names: a member read of ``cfg`` or of any other name, or quoted."""
+        reads = re.findall(_MEMBER_RE, _code(body)[start:end])
         return (set(reads) | set(re.findall(r'"(\w+)"', body[start:end]))) & keys
 
+    added_only = _messages_only_added(body)
+    if not added_only:
+        notes.append("validate changes its messages other than by adding one: none of its checks read")
     loop = _RANGE_LOOP_RE.search(body)
-    if loop:
+    if loop and added_only:
         end = balanced(body, loop.end() - 1)
         if not named(loop.start(), end):  # The range the definitions carry, of every option alike.
             read_spans.append((loop.start(), end))
     widths_at = re.search(r"const\s+char\s*\*\s*widths\s*\[", body)
     if widths_at:
-        start, end = _enclosing_block(body, widths_at.start())
+        try:
+            start, end = _enclosing_block(body, widths_at.start())
+        except ValueError:  # Written at the body's own level: no block of its own.
+            start, end = 0, len(body)
         check = _line_widths(body[start:end], defines, keys)
-        alone = start in _top_level(body) and start < _first_exit(body)
+        alone = added_only and start in _top_level(body) and start < _first_exit(body)
         if check and alone and named(start, end) <= set(check["keys"]):
             combined.append(check)
             read_spans.append((start, end))
@@ -1384,7 +1438,7 @@ def validate_checks(
         return any(a <= span[0] and span[1] <= b for a, b in read_spans)
 
     statements = _if_statements(body)
-    runs_alone = _runs_alone(body)
+    runs_alone = _runs_alone(body) if added_only else frozenset()
     for statement in statements:
         span = (statement["start"], statement["end"])
         if read(span) or statement["start"] not in runs_alone:
@@ -1438,7 +1492,7 @@ def validate_checks(
     for call in reversed(list(re.finditer(r"error_message\.emplace\(", code))):
         end = balanced(code, call.end() - 1)
         text = text[: call.start()] + " " * (end - call.start()) + text[end:]
-    leftover = sorted((set(re.findall(r"cfg\s*\.\s*(\w+)", _code(text))) | set(re.findall(r'"(\w+)"', text))) & keys)
+    leftover = sorted((set(re.findall(_MEMBER_RE, _code(text))) | set(re.findall(r'"(\w+)"', text))) & keys)
     if leftover:
         notes.append(f"validate checks {', '.join(leftover)} in a form not read")
     for check in combined:
@@ -1647,12 +1701,13 @@ _LAMBDA_RE = re.compile(
     r"\[[^\[\]]*\]\s*(?:\((?:[^()]|\([^()]*\))*\)\s*)?"
     r"(?:(?:mutable|constexpr|consteval|static|noexcept(?:\s*\([^()]*\))?)\s*)*(?:->\s*[\w:<>,\s*&]+?\s*)?\{"
 )
-# An empty message, which refuses nothing.
-_EMPTY_MESSAGE = r'(?:std::string\s*(?:\(\s*\)|\{\s*\})|"")'
-# A `return` of no refusal: nothing, or an empty message, alone or before further fields.
+# An empty message, which refuses nothing: `std::string()`, `std::string{}`, `""`, `{}`.
+_EMPTY_MESSAGE = r'(?:std::string\s*(?:\(\s*\)|\{\s*\})|""|\{\s*\})'
+# A `return` of no refusal: nothing, or an empty message, alone or before further fields – braced, or in the
+# parentheses of `StringObjectException(…)` (a bare `("", x)` is a comma expression: it returns `x`).
 _NO_REFUSAL_RE = re.compile(
-    rf"\breturn\s*(?:StringObjectException\s*)?(?:\{{\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\}}"
-    rf"|\(\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\)|{_EMPTY_MESSAGE})\s*;"
+    rf"\breturn\s*(?:(?:StringObjectException\s*)?\{{\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\}}"
+    rf"|StringObjectException\s*\(\s*(?:{_EMPTY_MESSAGE}(?:\s*,[^;]*?)?)?\s*\)|{_EMPTY_MESSAGE})\s*;"
 )
 # The one stop a slice never meets: there are no objects.
 _NOTHING_TO_SLICE_RE = re.compile(r"m_objects\s*\.\s*empty\s*\(\s*\)")
@@ -1718,12 +1773,17 @@ _NOT_A_TYPE = (
     r"(?!(?:return|throw|delete|new|else|do|if|for|while|switch|case|catch|try|goto|co_return|co_yield|co_await"
     r"|using|typedef|namespace|struct|class|union|enum|template|operator|sizeof|alignof|decltype)\b)"
 )
-# A declaration's start: its specifiers, its type, the name.
-_DECLARED = (
-    r"(?:(?:const|static|constexpr|volatile|thread_local)\s+)*"
+# A declaration's type, written before its name: its specifiers, its words (`unsigned int`, `long long`,
+# `std::vector<int>`, `Type::Inner`) and any `&` or `*`.
+_TYPE = (
+    r"(?<![\w:])(?:(?:const|static|constexpr|volatile|thread_local)\s+)*(?:(?:unsigned|signed|long|short)\s+)*"
     + _NOT_A_TYPE
-    + r"[\w:]+(?:\s*<[^;{}]*?>)?(?:\s*[&*]+\s*|\s+)(?P<name>\w+)"
+    + r"(?:::\s*)?\w+(?:\s*<[^;{}]*?>)?(?:\s*::\s*\w+(?:\s*<[^;{}]*?>)?)*(?:\s*[&*]+\s*|\s+)"
 )
+# A declaration's start: its type, the name.
+_DECLARED = _TYPE + r"(?P<name>\w+)"
+# A type written right before a position.
+_TYPE_BEFORE_RE = re.compile(_TYPE + r"\Z")
 # Every way a local is written: (pattern, whether it declares the local, whether only at a statement's start).
 _WRITES = (
     (re.compile(_TARGET + r"\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)"), None, False),  # `x = …`, `x += …`, `x.y = …`
@@ -1736,6 +1796,71 @@ _WRITES = (
 )
 # A declaration with nothing written: where its name is seen.
 _DECLARED_ONLY_RE = re.compile(_DECLARED + r"\s*;")
+_ELSE_DO_RE = re.compile(r"(?<!\w)(?:else|do)\Z")
+_CONTROL_BEFORE_RE = re.compile(r"\b(?:if(?:\s+constexpr)?|for|while|switch)\s*\Z")
+
+
+@functools.lru_cache(maxsize=16)
+def _header_closes(body: str) -> frozenset[int]:
+    """Where the ``)`` of every ``if``, ``for``, ``while`` and ``switch`` header is: a statement may start after it."""
+    closes = [s["cond_span"][1] for s in _if_statements(body)]
+    return frozenset(closes + [header[1] for _, _, kind, header in _scopes(body) if kind != "do"])
+
+
+def _starts_statement(body: str, at: int) -> bool:
+    """Whether a statement starts at ``at``: after nothing, a ``;``, a brace, a label's ``:``, the ``)`` of a control
+    header, an ``else`` or a ``do`` – never after a cast's or a call's ``)``."""
+    code = _code(body)
+    i = at
+    while i > 0 and code[i - 1].isspace():
+        i -= 1
+    if i == 0 or code[i - 1] in ";{}" or (code[i - 1] == ":" and code[max(0, i - 2) : i] != "::"):
+        return True
+    if code[i - 1] == ")":
+        return i - 1 in _header_closes(body)
+    return _ELSE_DO_RE.search(code, max(0, i - 4), i) is not None
+
+
+@functools.lru_cache(maxsize=16)
+def _lambda_parameters(body: str) -> dict[int, int]:
+    """Where each lambda's parameter list opens, and where the lambda's body ends: how far a parameter is seen."""
+    code = _code(body)
+    found = {}
+    for match in _LAMBDA_RE.finditer(code):
+        params = re.match(r"\[[^\[\]]*\]\s*\(", code[match.start() : match.end()])
+        if params:
+            found[match.start() + params.end() - 1] = balanced(code, match.end() - 1)
+    return found
+
+
+def _declaration_end(body: str, type_start: int, at: int) -> int | None:
+    """How far a name declared at ``at`` is seen, its type written from ``type_start``: a declaration that starts a
+    statement, to the end of its block; one in the header of an ``if``, a ``for``, a ``while`` or a ``switch``, to the
+    end of that statement; a lambda's parameter, to the end of the lambda's body. ``None`` anywhere else: nothing is
+    declared there."""
+    if _starts_statement(body, type_start):
+        return _scope_end(body, at)
+    code = _code(body)
+    depth, i = 0, type_start - 1
+    while i >= 0:  # The parenthesis the type is written in.
+        if code[i] == ")":
+            depth += 1
+        elif code[i] == "(":
+            if not depth:
+                break
+            depth -= 1
+        elif code[i] in ";{}" and not depth:
+            return None
+        i -= 1
+    if i < 0:
+        return None
+    between = code[i + 1 : type_start].strip()
+    control = _CONTROL_BEFORE_RE.search(code, max(0, i - 40), i)
+    if control and not between:
+        return _statement_end(body, control.start())
+    if i in _lambda_parameters(body) and (not between or between.endswith(",")):
+        return _lambda_parameters(body)[i]
+    return None
 
 
 @dataclass
@@ -1748,52 +1873,64 @@ class _Local:
     end: int
     value: str
     keys: set[str]
+    declared: int = -1
+
+
+def _sees(body: str, local: _Local, at: int) -> bool:
+    """Whether what a write of a local leaves is read at ``at``: after the write, as far as it is seen; or before it
+    in a loop that holds both, when the declaration it writes is outside the loop's body – the next pass reads it."""
+    if local.start < at < local.end:
+        return True
+    for start, end, kind, header in _scopes(body):
+        body_start = start if kind == "do" else header[1]
+        if kind != "switch" and start < at < local.start < end and local.declared < body_start:
+            return True
+    return False
 
 
 def _locals(body: str, source: str, keys: set[str], known: list[tuple[int, int]]) -> list[_Local]:
     """Every write of a local of a function body (``_WRITES``: ``x = …`` and a compound assignment, to it, a member or
-    an element of it; ``++`` / ``--``; a call of a member that changes it; ``<<`` at a statement's start; a
-    declaration, ``T x = …``, ``T x(…)``, ``T x{…}``, ``auto [a, b] = …``) and the process options it depends on:
-    what the write reads and what it runs under (``_conditions_over``) – through a configuration (``source``), by a
-    quoted name, or through another local seen there. A local written in another way – passed by reference to a
-    function, say – is not followed. A declaration is seen to the end of its block; a write to a name declared
-    before it, to the end of that declaration's block, and to the end of the body when the body does not declare
-    it."""
+    an element of it, through a pointer too; ``++`` / ``--``; a call of a member that changes it; ``<<`` at a
+    statement's start; a declaration of a type of any words, ``T x = …``, ``T x(…)``, ``T x{…}``, ``auto [a, b] = …``)
+    and the process options it depends on: what the write reads and what it runs under (``_conditions_over``) – through
+    a configuration (``source``), by a quoted name, or through another local it reads (``_sees``). A local written in
+    another way – passed by reference to a function, say – is not followed. A write is seen as far as the declaration it
+    writes reaches (``_declaration_end``: one that starts a statement, to the end of its block; one in a ``for`` or an
+    ``if`` header, to the end of that statement; a lambda's parameter, to the end of the lambda), to the end of the body
+    when the body does not declare it, and before it in a loop that holds both when that declaration is outside the
+    loop's body."""
     code = _code(body)
     found: list[_Local] = []
     declarations: list[tuple[str, int, int]] = []
-
-    def starts_statement(at: int) -> bool:
-        before = code[:at].rstrip()
-        return not before or before[-1] in ";{})" or re.search(r"\b(?:else|do)$", before) is not None
-
     for pattern, declares, at_start in _WRITES:
         for match in pattern.finditer(code):
             first = "names" if "names" in pattern.groupindex else "name"
             at = match.start(first)
-            if at_start and not starts_statement(match.start()):
+            if at_start and not _starts_statement(body, match.start()):
                 continue
-            declared = declares
-            if declared is None:  # An assignment declares what a type is written before.
-                before = code[:at].rstrip()
-                declared = bool(before) and before[-1] not in ";{}():" and not re.search(r"\b(?:else|do)$", before)
+            if declares:
+                reach = _declaration_end(body, match.start(), at)
+            elif declares is None:  # An assignment declares what a type is written right before.
+                typed = _TYPE_BEFORE_RE.search(code, max(0, at - 200), at)
+                reach = typed and _declaration_end(body, typed.start(), at)
+            else:
+                reach = None
             end = _plain_end(code, match.end())
             raw = body[match.end(first) : end] + " " + " ".join(_conditions_over(body, at, known))
             value = _code(raw)
             reads = (set(re.findall(rf"{source}(\w+)", value)) | set(re.findall(r'"(\w+)"', raw))) & keys
             for name in re.findall(r"\w+", match.group(first)):
-                local = _Local(name, at, _scope_end(body, at) if declared else len(body), value, reads)
-                found.append(local)
-                if declared:
-                    declarations.append((name, at, local.end))
+                found.append(_Local(name, at, reach or len(body), value, reads))
+                if reach:
+                    declarations.append((name, at, reach))
     for match in _DECLARED_ONLY_RE.finditer(code):
-        if starts_statement(match.start()):
+        if _starts_statement(body, match.start()):
             at = match.start("name")
             declarations.append((match.group("name"), at, _scope_end(body, at)))
-    for local in found:  # A write is seen as far as the declaration it writes.
+    for local in found:  # A write is seen as far as the declaration it writes, the innermost that holds it.
         holding = [d for d in declarations if d[0] == local.name and d[1] <= local.start < d[2]]
         if holding:
-            local.end = max(holding, key=lambda d: d[1])[2]
+            _, local.declared, local.end = max(holding, key=lambda d: d[1])
     changed = True
     while changed:  # A local read from another names what that one names.
         changed = False
@@ -1801,7 +1938,7 @@ def _locals(body: str, source: str, keys: set[str], known: list[tuple[int, int]]
             for other in found:
                 if (
                     other is not local
-                    and other.start < local.start < other.end
+                    and _sees(body, other, local.start)
                     and other.keys - local.keys
                     and re.search(rf"\b{other.name}\b", local.value)
                 ):
@@ -1873,17 +2010,20 @@ def object_checks(
       and than its tip (``organic_tree``).
 
     A check under an ``else`` or a ``switch``; after a ``continue`` or a ``break`` of a loop that holds it, or after a
-    ``return`` of no refusal – nothing, or an empty message alone or before further fields (but the one taken when there
-    are no objects); or – for the layer heights and the bridge, which carry no condition – under any ``if``, runs under
-    a condition not read: it is not read. What needs the model – several objects in spiral vase mode, materials, the
-    prime tower, the build volume – is the slicer's to judge. Every other refusal that names a process option is
-    printed, never passed over: named in its own words or in anything it runs under – an ``if`` or an ``else``'s ``if``
-    around it, the header of a loop or a ``switch`` that holds it, the ``if`` of a skip before it – through any
-    configuration (an object's, a region's, the defaults, a name given to one or declared of a configuration's type) or
-    through a local, by every write of it and what that runs under (``_locals``: an assignment, ``++`` / ``--``, a
-    member call that changes it, ``<<`` at a statement's start, a declaration – another local's options among them). A
-    local written in another way – passed by reference to a function, say – is not followed. A statement ends by its
-    kind; one no keyword heads, at its first ``;`` that no bracket holds, outside string and character literals.
+    ``return`` of no refusal – nothing, or an empty message (``std::string()``, ``""``, ``{}``) alone or before further
+    fields, braced or in ``StringObjectException(…)`` (but the one taken when there are no objects); or – for the layer
+    heights and the bridge, which carry no condition – under any ``if``, runs under a condition not read: it is not
+    read. What needs the model – several objects in spiral vase mode, materials, the prime tower, the build volume – is
+    the slicer's to judge. Every other refusal that names a process option is printed, never passed over: named in its
+    own words or in anything it runs under – an ``if`` or an ``else``'s ``if`` around it, the header of a loop or a
+    ``switch`` that holds it, the ``if`` of a skip before it – through any configuration (an object's, a region's, the
+    defaults, a name given to one or declared of a configuration's type) or through a local, by each write of it that
+    reaches the refusal and what that write runs under (``_locals``: an assignment, through a pointer too, ``++`` /
+    ``--``, a member call that changes it, ``<<`` at a statement's start, a declaration of a type of any words – another
+    local's options among them; read after the write, and before it in a loop that holds both when the local is declared
+    outside the loop's body). A local written in another way – passed by reference to a function, say – is not followed.
+    A statement ends by its kind; one no keyword heads, at its first ``;`` that no bracket holds, outside string and
+    character literals.
     """
     if _OBJECT_VALIDATE not in print_cpp:
         return [], ["no Print::validate found: its checks not read"]
@@ -2104,7 +2244,7 @@ def object_checks(
         named |= {
             key
             for local in locals_read
-            if local.start < at < local.end and re.search(rf"\b{local.name}\b", text)
+            if _sees(body, local, at) and re.search(rf"\b{local.name}\b", text)
             for key in local.keys
         }
     named |= set(re.findall(r'\.opt_key\s*=\s*"(\w+)"', body)) & keys

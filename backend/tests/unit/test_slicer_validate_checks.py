@@ -272,6 +272,22 @@ def _in_lambda(head: str) -> str:
 
 
 GOVERNS_MORE = {
+    "a check after a throw": (
+        "    if (cfg.wall_loops > 5)\n        throw 1;\n" + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
+    "a check after a goto": (
+        "    if (cfg.wall_loops > 5)\n        goto done;\n" + CHECK_TOP + "done:\n",
+        "top_shell_layers, wall_loops",
+    ),
+    "a check after a call that throws": (
+        '    if (cfg.wall_loops > 5)\n        throw_error("x");\n' + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
+    "a check after a call that exits": (
+        "    if (cfg.wall_loops > 5)\n        std::exit(1);\n" + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
     "a bound over another check": (
         """
     if (cfg.wall_loops < 0) {
@@ -398,9 +414,9 @@ GOVERNS_MORE = {
 @pytest.mark.parametrize("shape", GOVERNS_MORE)
 def test_a_check_that_governs_more_or_runs_under_another_is_printed(shape):
     """A check is read only when it refuses by its own condition alone and its `if` governs nothing but its refusal:
-    one inside another check, a loop, a `switch`, a `try`, a lambda or a plain `else`; after an exit or after a link
-    that may not refuse; in a chain that ends in a plain `else`; or over another check, is printed – never read as
-    applying always."""
+    one inside another check, a loop, a `switch`, a `try`, a lambda or a plain `else`; after an exit (a `return`, a
+    `throw`, a `goto`, a call that does not return) or after a link that may not refuse; in a chain that ends in a
+    plain `else`; or over another check, is printed – never read as applying always."""
     block, names = GOVERNS_MORE[shape]
     assert block not in (ENUM_SELF, SPIRAL, FULL_DENSITY)
     single, combined, notes = checks(block)
@@ -430,6 +446,38 @@ def test_a_check_in_a_plain_block_is_read_as_one_of_the_body():
     assert checks("    {\n" + SINGLE + "    }\n") == checks(SINGLE)
 
 
+TAKEN_BACK = "validate changes its messages other than by adding one: none of its checks read"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        '    if (cfg.wall_loops > 5)\n        error_message.erase("top_shell_layers");\n',
+        "    if (cfg.wall_loops > 5)\n        error_message.clear();\n",
+        "    if (cfg.wall_loops > 5)\n        error_message = {};\n",
+        '    if (cfg.wall_loops > 5)\n        error_message["top_shell_layers"] = "";\n',
+        "    auto &messages = error_message;\n    if (cfg.wall_loops > 5)\n        messages.clear();\n",
+    ],
+    ids=["an erase", "a clear", "an assignment", "a subscript", "a name given to the messages"],
+)
+def test_messages_that_may_be_taken_back_leave_no_check_read(change):
+    """A message may be taken back by a later statement: then no check refuses by its own condition alone, and none
+    is read – each is printed."""
+    single, combined, notes = checks(CHECK_TOP + change)
+    assert (single, combined) == ({}, [])
+    assert notes == [TAKEN_BACK, "validate checks top_shell_layers, wall_loops in a form not read"]
+
+
+def test_a_check_through_another_name_of_the_configuration_is_printed():
+    """A check that reads the configuration by another name is not read, and its option is printed."""
+    alias = (
+        "    const auto &c = cfg;\n"
+        "    if (c.top_shell_layers < 2)\n"
+        '        error_message.emplace("top_shell_layers", L("x"));\n'
+    )
+    assert checks(alias) == ({}, [], ["validate checks top_shell_layers in a form not read"])
+
+
 def test_a_name_inside_a_message_is_not_printed():
     """What is left is read in the code: an option named inside a message is no check of it."""
     assert checks('    BOOST_LOG_TRIVIAL(warning) << "see cfg.wall_loops";\n')[2] == []
@@ -446,6 +494,15 @@ def test_line_widths_under_a_condition_or_after_an_exit_are_printed(before):
     assert combined == []
     assert "validate checks the line widths in a form not read" in notes
     assert "validate checks line_width, outer_wall_line_width, wall_loops in a form not read" in notes
+
+
+def test_line_widths_at_the_bodys_own_level_are_printed():
+    """Line widths written at the body's own level, in no block of their own, are printed – never a failure."""
+    flat = WIDTHS_BS.replace("\n    {\n", "\n", 1).rsplit("    }\n", 1)[0]
+    assert flat != WIDTHS_BS
+    _, combined, notes = checks(flat)
+    assert combined == []
+    assert "validate checks the line widths in a form not read" in notes
 
 
 def test_a_range_loop_or_line_widths_that_name_another_option_are_printed():

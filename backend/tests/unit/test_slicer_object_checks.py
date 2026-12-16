@@ -594,6 +594,12 @@ CONDITIONED = {
         LOOP + '            if (object->config().spiral_mode) return {"", nullptr};\n',
         [HEIGHT_UNREAD, WIDTHS_UNREAD],
     ),
+    "a return of an empty message written as braces before a further field": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + "            if (object->config().spiral_mode) return {{}, nullptr};\n",
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
     "a return of an empty message among three fields": (
         BS_BLOCK,
         LOOP,
@@ -726,6 +732,14 @@ def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
     assert WIDTHS_UNREAD not in notes and HEIGHT_UNREAD not in notes
 
 
+def test_a_return_of_a_comma_expression_is_a_refusal():
+    """`return ("", err);` returns `err`, a refusal: the checks after it run whenever the slice is not refused."""
+    block = _changed(BS_BLOCK, LOOP, LOOP + '            if (object->config().spiral_mode) return ("", err);\n')
+    checks, notes = read(block, BS_HPP)
+    assert [c["kind"] for c in checks] == ["layer_nozzle", "object_line_width"]
+    assert WIDTHS_UNREAD not in notes and HEIGHT_UNREAD not in notes
+
+
 def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
     """The checks stop when there are no objects; a slice has objects, so that stop is no condition of theirs."""
     checks, notes = read("    if (m_objects.empty())\n        return {std::string()};\n" + BS_BLOCK, BS_HPP)
@@ -816,6 +830,38 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         '            if (many) return {L("Many")};\n',
         "            int i = 0;\n"
         '            do { if (i > 9) return {L("Many")}; } while (++i < object->config().wall_loops);\n',
+        "            int prev = 0;\n"
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        '                if (prev > 9) return {L("Many")};\n'
+        "                prev = region.config().wall_loops;\n"
+        "            }\n",
+        "            int n = 0;\n"
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        '                if (n > 1) return {L("Many")};\n'
+        "                if (region.config().wall_loops > 9) ++n;\n"
+        "            }\n",
+        "            const unsigned int many(object->config().wall_loops);\n"
+        '            if (many > 9) return {L("Many")};\n',
+        '            long long many{object->config().wall_loops};\n            if (many > 9) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            {\n"
+        "                for (int many = 0; many < 3; ++many) {}\n"
+        "                if (object->config().wall_loops > 9) many = true;\n"
+        "            }\n"
+        '            if (many) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            {\n"
+        "                auto f = [](int many = 0) { return many; };\n"
+        "                (void) f;\n"
+        "                if (object->config().wall_loops > 9) many = true;\n"
+        "            }\n"
+        '            if (many) return {L("Many")};\n',
+        "            bool flag = false;\n"
+        "            bool *many = &flag;\n"
+        "            {\n"
+        "                *many = object->config().wall_loops > 9;\n"
+        "            }\n"
+        '            if (*many) return {L("Many")};\n',
     ],
     ids=[
         "a local read from a configuration",
@@ -850,14 +896,23 @@ def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
         "a structured binding",
         "an assignment after an else in a block",
         "a do loop's while",
+        "a write a loop carries to the next pass",
+        "a counter a loop carries to the next pass",
+        "a local of a type of two words",
+        "a brace-initialised local of a type of two words",
+        "a write past a for header's local of the same name",
+        "a write past a lambda's parameter of the same name",
+        "a write through a pointer",
     ],
 )
 def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
     """However a refusal reaches the option, it is named: in its own words; in anything it runs under – an `if` or an
     `else`'s `if` around it, the header of a loop or `switch` that holds it, the `if` of a skip before it; through any
     configuration – an object's, the defaults, a name given to one or declared of its type; or through a local, by
-    every write of it – an assignment, `++` / `--`, a member call that changes it, `<<`, a declaration – and what
-    that write runs under. A message's semicolon ends nothing."""
+    each write of it – an assignment (through a pointer too), `++` / `--`, a member call that changes it, `<<`, a
+    declaration of a type of any words – and what that write runs under. A write is read after it, and before it in
+    a loop that holds both; a name a `for` header or a lambda's parameter list declares is another local, only there.
+    A message's semicolon ends nothing."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
@@ -874,12 +929,26 @@ def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
         "            { StringObjectException err;\n"
         '              if (object->has_raft()) err.string = "y";\n'
         "              if (!err.string.empty()) return err; }\n",
+        "            StringObjectException err;\n"
+        "            { StringObjectException err;\n"
+        '              err.string = object->config().wall_loops > 9 ? "x" : ""; (void) err; }\n'
+        "            if (!err.string.empty()) return err;\n",
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        "                std::string why;\n"
+        "                if (!why.empty()) return {why};\n"
+        '                why = region.config().wall_loops > 9 ? "x" : "";\n'
+        "            }\n",
     ],
-    ids=["a declaration", "a write to a block's own local"],
+    ids=[
+        "a declaration",
+        "a write to a block's own local",
+        "a write to an inner block's own local",
+        "a write to a loop's own local, read before it",
+    ],
 )
 def test_a_local_of_the_same_name_in_another_block_names_nothing(blocks):
-    """A local goes out of scope with its block, and so does a write to it: the same name in another block is another
-    value."""
+    """A local goes out of scope with its block, and so does a write to it: the same name in another block, or in an
+    outer one, is another value; so is a loop's own local on its next pass."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", blocks + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert not any("wall_loops" in note for note in notes)
@@ -915,12 +984,25 @@ def test_a_name_that_is_not_the_local_names_nothing(refusal):
         "            std::vector<int> seen;\n"
         "            if (object->config().wall_loops > 9) (void) seen.size();\n"
         '            if (!seen.empty()) return {L("Seen")};\n',
+        "            int flags = 1;\n"
+        "            const int mask = (int) flags << object->config().wall_loops;\n"
+        "            (void) mask;\n"
+        '            if (flags > 1) return {L("Flags")};\n',
+        "            {\n"
+        "            again: walls(object->config().wall_loops);\n"
+        '            if (walls(1)) return {L("x")};\n'
+        "            }\n",
     ],
-    ids=["a shift inside an expression", "a member call that changes nothing"],
+    ids=[
+        "a shift inside an expression",
+        "a member call that changes nothing",
+        "a shift after a cast",
+        "a call after a label",
+    ],
 )
 def test_a_read_that_writes_nothing_names_nothing(refusal):
-    """A local read where nothing is written to it keeps what it had: a `<<` that is no statement's start, a member
-    call that changes nothing."""
+    """A local read where nothing is written to it keeps what it had: a `<<` that starts no statement (after a cast's
+    `)`, say), a member call that changes nothing, a call after a label."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert not any("wall_loops" in note for note in notes)
@@ -934,9 +1016,10 @@ def test_a_character_literal_is_no_bracket_and_no_end():
 
 
 def test_a_raw_string_and_a_digit_separator_are_read_as_written():
-    """A string, a raw one among them, may hold a quote, a bracket, a comma, a semicolon and a comment's mark, and a
-    digit separator opens no literal: every scan of the source – comments, brackets, lists, statements – reads them
-    as the compiler does."""
+    """A string, a raw one among them, may hold a quote, a bracket, a comma, a semicolon and a comment's mark, and
+    run on past a backslash-newline; a character literal may be of several characters; a digit separator, a hex
+    number's among them, opens no literal: every scan of the source – comments, brackets, lists, statements – reads
+    them as the compiler does."""
     src = 'void f()\n{\n    auto s = R"x(a)"; // b)x";\n    int n = 1\'000; // it\'s\n    if (n) {}\n}\n'
     stripped = strip_comments(src)
     assert 'R"x(a)"; // b)x"' in stripped
@@ -946,6 +1029,9 @@ def test_a_raw_string_and_a_digit_separator_are_read_as_written():
     assert split_top('R"x(a)", b)x", c') == ['R"x(a)", b)x"', "c"]
     assert split_top("\"a, b\", '(', c") == ['"a, b"', "'('", "c"]
     assert def_statements('def->tooltip = L("a)"); def->min = 1;') == ['def->tooltip = L("a)")', "def->min = 1"]
+    assert strip_comments("int a = '//'; int b = 1; // c\n") == "int a = '//'; int b = 1; \n"
+    assert strip_comments("int h = 0x1'F'FF; // it's\n") == "int h = 0x1'F'FF; \n"
+    assert [s.text for s in statements('f("a\\\nb;c"); g();')] == ['f("a\\ b;c")', "g()"]
 
 
 def test_a_missing_print_validate_is_printed():
