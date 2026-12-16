@@ -932,10 +932,18 @@ async def get_preset_values(
     source: str = Query(..., description="Preset tier: 'local', 'cloud', 'orca_cloud' or 'standard'."),
     id: str = Query(..., description="Preset id within that tier."),
     slot: str = Query("process", description="Preset slot. Only 'process' is supported today."),
+    slicer: str | None = Query(
+        None,
+        description="The slicer the dialog slices with ('orcaslicer' or 'bambu_studio'); the preferred one when absent.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
 ) -> dict:
     """Effective values of a preset, with its ``inherits:`` chain flattened.
+
+    Flattened by the sidecar of ``slicer``, the one the slice will run on: the
+    slice route resolves the same preset there to count the slots it prints
+    with, and each slicer bundles its own profile tree.
 
     Drives the slice dialog's process-settings panel. Without this the panel can
     only show the option schema's compiled-in defaults, so a preset that sets a
@@ -972,7 +980,9 @@ async def get_preset_values(
         logger.info("Could not resolve %s preset %s for value lookup", slot, id)
         return unresolved("preset_unresolved")
 
-    api_url = await _resolve_slicer_api_url(db)
+    from backend.app.services.slicer_routing import resolve_sidecar_url
+
+    _, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
     if not api_url:
         return unresolved("not_configured")
 

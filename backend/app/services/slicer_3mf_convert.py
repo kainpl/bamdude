@@ -13,8 +13,6 @@ What remains:
 - ``count_plates_in_3mf`` — how many plates the source defines (slice-all loop).
 - ``extract_source_printer_model`` — canonical model code of the source 3MF.
 - ``merge_plate_3mfs`` — combine N single-plate slices into one multi-plate 3MF.
-- ``plate_object_settings`` — what the plate's objects set for themselves, for
-  the Slice dialog.
 - ``substitute_unused_plate_filaments`` — keep BambuStudio's loaded-filament
   printer-compatibility check happy on multi-plate projects.
 """
@@ -25,7 +23,6 @@ import json
 import logging
 import re
 import zipfile
-import zlib
 from io import BytesIO
 from pathlib import Path
 
@@ -361,28 +358,6 @@ def _with_own_colour(anchor_json: str, own_json: str) -> str:
     return json.dumps({**anchor, "filament_colour": own["filament_colour"]})
 
 
-def plate_object_settings(source_3mf: bytes | Path, plate_id: int) -> list[dict[str, object]]:
-    """What each object on ``plate_id`` sets for itself, as the Slice dialog takes it.
-
-    ``{"own": …, "parts": […]}`` per object (:func:`plate_object_slot_settings`).
-    The dialog lays them over its own settings as the slice route does
-    (:func:`plate_process_slots`): a support slot set in the dialog opens for an
-    object that switches its own supports on. Empty when the source is not a
-    readable 3MF or its entry is damaged: the dialog's other answers (the
-    nozzles, the rack groups, the inlet plan) are read after this, in the same
-    request; a caller on the event loop runs this in a thread.
-    """
-    from backend.app.utils.threemf_tools import plate_object_slot_settings
-
-    try:
-        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
-            objects = plate_object_slot_settings(zf, plate_id)
-    except (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError):
-        # A broken archive, a damaged or truncated entry, a compression zipfile cannot read.
-        return []
-    return [{"own": own, "parts": parts} for own, parts in objects]
-
-
 def plate_used_slots(
     source_3mf: bytes | Path, plate_id: int | None, support_slots: set[int] | None = None
 ) -> set[int] | None:
@@ -398,30 +373,36 @@ def plate_used_slots(
     from the 3MF's own ``project_settings.config`` and what the plate's objects
     set for themselves in ``model_settings.config``.
 
+    The plate's own slots are :func:`plate_model_slots`: its geometry, else
+    the filaments its slice used. The Slice dialog marks a slot used by the
+    same function (``services/dialog_filaments``) and adds the same process
+    slots of its own settings, so a row it offers is a slot this keeps.
+
     ``None`` means "treat every slot as used": ``plate_id`` is not a real plate
     (``None``, or ``0`` for slice-all), the source is not a readable 3MF, or it
-    carries no plate-extruder metadata. The last case usually means a
-    single-filament unsliced project, and reading "no info" as "every slot is
-    used" matches the Slice dialog's fail-open default. Callers that rewrite
-    slots must leave the person's picks alone on ``None``.
+    names neither the plate's objects' filaments nor its slice's. The last case
+    usually means a single-filament unsliced project, and reading "no info" as
+    "every slot is used" matches the Slice dialog's fail-open default. Callers
+    that rewrite slots must leave the person's picks alone on ``None``.
     """
     if plate_id is None or plate_id < 1:
         return None
     from backend.app.utils.threemf_tools import (
-        extract_plate_extruder_set_from_3mf,
+        ZIP_READ_ERRORS,
         extract_support_filament_slots_from_3mf,
+        plate_model_slots,
     )
 
     try:
         with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
-            # Geometry-derived slots (per-object metadata + paint_color) plus
-            # the process-derived ones. Supports aren't attached to object
-            # geometry, so the geometry pass alone misses PVA-in-support-slot
-            # setups (#1881).
-            used = extract_plate_extruder_set_from_3mf(zf, plate_id)
+            # Geometry-derived slots (per-object metadata, paint_color, height
+            # ranges) plus the process-derived ones. Supports aren't attached to
+            # object geometry, so the geometry pass alone misses
+            # PVA-in-support-slot setups (#1881).
+            used = plate_model_slots(zf, plate_id)
             if support_slots is None:
                 support_slots = extract_support_filament_slots_from_3mf(zf, plate_id)
-    except (zipfile.BadZipFile, OSError, DefusedXmlException) as exc:
+    except (DefusedXmlException, *ZIP_READ_ERRORS) as exc:
         # DefusedXmlException: a model_settings the safe parser refuses (a DOCTYPE
         # with entities) tells nothing about the plate either.
         logger.warning("Plate-filament parse failed (%s); leaving filament list unchanged", exc)

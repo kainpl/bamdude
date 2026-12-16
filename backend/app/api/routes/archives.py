@@ -53,19 +53,13 @@ from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
 from backend.app.services.design_settings import overrides_from_config
-from backend.app.services.filament_requirements import annotate_rack_groups
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
-from backend.app.services.track_switch_plan import read_track_switch_plan
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.threemf_tools import (
-    expand_to_project_slots,
     extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
-    extract_nozzle_mapping_from_3mf,
-    extract_project_filaments_from_3mf,
-    slice_filament_is_used,
 )
 
 logger = logging.getLogger(__name__)
@@ -3898,7 +3892,7 @@ async def get_filament_requirements(
             unsliced project files; lets the SliceModal poll matching live
             progress.
     """
-    import defusedxml.ElementTree as ET
+    from backend.app.services.dialog_filaments import finish_plate_filaments, mark_used, read_plate_filaments
 
     user, can_read_all = auth_result
     service = ArchiveService(db)
@@ -3908,164 +3902,33 @@ async def get_filament_requirements(
     if not file_path.is_file():
         raise HTTPException(404, "Archive file not found")
 
-    filaments = []
+    filaments: list[dict] = []
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
+    project_slot_settings: dict[str, object] = {}
 
+    # Read in worker threads, as the library's answer is (``services/dialog_filaments``).
     try:
-        with zipfile.ZipFile(file_path, "r") as zf:
-            # Parse slice_info.config for filament requirements
-            if "Metadata/slice_info.config" in zf.namelist():
-                content = zf.read("Metadata/slice_info.config").decode()
-                root = ET.fromstring(content)
-
-                # If plate_id is specified, find filaments for that specific plate
-                if plate_id is not None:
-                    # Find the plate element with matching index
-                    for plate_elem in root.findall(".//plate"):
-                        plate_index = None
-                        for meta in plate_elem.findall("metadata"):
-                            if meta.get("key") == "index":
-                                try:
-                                    plate_index = int(meta.get("value", "0"))
-                                except ValueError:
-                                    pass  # Skip plate with non-numeric index metadata
-                                break
-
-                        if plate_index == plate_id:
-                            # Extract filaments from this plate element
-                            for filament_elem in plate_elem.findall("filament"):
-                                filament_id = filament_elem.get("id")
-                                filament_type = filament_elem.get("type", "")
-                                filament_color = filament_elem.get("color", "")
-                                used_g = filament_elem.get("used_g", "0")
-                                used_m = filament_elem.get("used_m", "0")
-
-                                tray_info_idx = filament_elem.get("tray_info_idx", "")
-
-                                try:
-                                    used_grams = float(used_g)
-                                except (ValueError, TypeError):
-                                    used_grams = 0
-
-                                if slice_filament_is_used(filament_elem, used_grams) and filament_id:
-                                    filaments.append(
-                                        {
-                                            "slot_id": int(filament_id),
-                                            "type": filament_type,
-                                            "color": filament_color,
-                                            "used_grams": round(used_grams, 1),
-                                            "used_meters": float(used_m) if used_m else 0,
-                                            "tray_info_idx": tray_info_idx,
-                                            "used_in_plate": True,
-                                        }
-                                    )
-                            break
-                else:
-                    # No plate_id specified - extract all used filaments (slice_filament_is_used)
-                    # This is the legacy behavior for single-plate files
-                    for filament_elem in root.findall(".//filament"):
-                        filament_id = filament_elem.get("id")
-                        filament_type = filament_elem.get("type", "")
-                        filament_color = filament_elem.get("color", "")
-                        used_g = filament_elem.get("used_g", "0")
-                        used_m = filament_elem.get("used_m", "0")
-
-                        tray_info_idx = filament_elem.get("tray_info_idx", "")
-
-                        # Only include filaments the plate uses: weighed, or a 0 g one the slicer marks used
-                        try:
-                            used_grams = float(used_g)
-                        except (ValueError, TypeError):
-                            used_grams = 0
-
-                        if slice_filament_is_used(filament_elem, used_grams) and filament_id:
-                            filaments.append(
-                                {
-                                    "slot_id": int(filament_id),
-                                    "type": filament_type,
-                                    "color": filament_color,
-                                    "used_grams": round(used_grams, 1),
-                                    "used_meters": float(used_m) if used_m else 0,
-                                    "tray_info_idx": tray_info_idx,
-                                    "used_in_plate": True,
-                                }
-                            )
-
-            # Re-slicing a source that already carries slice_info (#2712).
-            # See library.py for the full rationale: the slice modal's list is
-            # positional, so a source using only slot 4 must still present four
-            # slots or the pick lands on slot 1. The print path keeps the
-            # used-only list it depends on.
-            if full_slots and filaments:
-                filaments = expand_to_project_slots(zf, filaments)
-
-            # What the plate's objects set for themselves, sliced file or not: the
-            # slice lays it over its settings for every 3MF, and the dialog lays it
-            # over its own.
-            if plate_id is not None:
-                from backend.app.services.slicer_3mf_convert import plate_object_settings
-
-                object_slot_settings = await asyncio.to_thread(plate_object_settings, file_path, plate_id)
-
-            # Unsliced project files: see library.py for full rationale.
-            # Return the FULL project_settings.config slot list with a
-            # used_in_plate flag derived from the preview slice; the
-            # CLI needs every slot pre-filled to avoid silent default
-            # substitution.
-            if not filaments:
-                project_filaments = extract_project_filaments_from_3mf(zf)
-                used_slot_ids: set[int] = set()
-                if project_filaments and plate_id is not None:
-                    # The slots the slice job keeps when the file names them: it
-                    # copies the lowest of these over every other slot, so the
-                    # dialog must offer exactly these. A preview slice on the
-                    # file's own settings can disagree, and then the slot the job
-                    # printed with was the one the dialog greyed out (upstream
-                    # #3797). The preview answers only files that do not say.
-                    from backend.app.services.slicer_3mf_convert import plate_used_slots
-
-                    used_slot_ids = await asyncio.to_thread(plate_used_slots, file_path, plate_id) or set()
-                    if not used_slot_ids:
-                        preview = await _try_preview_slice_filaments(
-                            db,
-                            kind="archive",
-                            source_id=archive_id,
-                            plate_id=plate_id,
-                            file_path=file_path,
-                            request_id=request_id,
-                        )
-                        if preview is not None:
-                            used_slot_ids = {f["slot_id"] for f in preview}
-                fallback_all_used = not used_slot_ids
-                for f in project_filaments:
-                    f["used_in_plate"] = fallback_all_used or f["slot_id"] in used_slot_ids
-                filaments = project_filaments
-
-            # Sort by slot ID
-            filaments.sort(key=lambda x: x["slot_id"])
-
-            # Enrich with nozzle mapping for dual-nozzle printers — of the plate
-            # asked, else of the plate this archive printed: a multi-plate file
-            # may put the same slot on a different nozzle on each plate, and
-            # unscoped the last plate in the file won (upstream 19212d066).
-            nozzle_mapping = extract_nozzle_mapping_from_3mf(
-                zf, plate_id if plate_id is not None else archive.plate_index
+        plate = await asyncio.to_thread(read_plate_filaments, file_path, plate_id, full_slots)
+        filaments = plate.filaments
+        object_slot_settings = plate.object_slot_settings
+        project_slot_settings = plate.project_slot_settings
+        if plate.needs_preview:
+            preview = await _try_preview_slice_filaments(
+                db,
+                kind="archive",
+                source_id=archive_id,
+                plate_id=plate_id,
+                file_path=file_path,
+                request_id=request_id,
             )
-            if nozzle_mapping:
-                for filament in filaments:
-                    filament["nozzle_id"] = nozzle_mapping.get(filament["slot_id"])
-
-            # Nozzle-rack machines (upstream #1784): the print dialog offers a
-            # rack position per filament group, which needs the group table as
-            # well as the carriage above.
-            annotate_rack_groups(filaments, file_path, plate_id)
-
-            # The slicer's Filament Track Switch inputs for the print
-            # dialog's inlet recommendation. A separate block, read by the
-            # dialog only — nothing that matches or dispatches reads it.
-            track_switch_plan = read_track_switch_plan(zf, plate_id)
-
+            if preview is not None:
+                mark_used(filaments, {f["slot_id"] for f in preview})
+        # The nozzles of the plate asked, else of the plate this archive printed.
+        nozzle_plate = plate_id if plate_id is not None else archive.plate_index
+        track_switch_plan = await asyncio.to_thread(
+            finish_plate_filaments, file_path, filaments, plate_id, nozzle_plate
+        )
     except Exception as e:
         logger.warning("Failed to parse filament requirements from archive %s: %s", archive_id, e)
 
@@ -4079,6 +3942,7 @@ async def get_filament_requirements(
         "filaments": filaments,
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
+        "project_slot_settings": project_slot_settings,
     }
 
 

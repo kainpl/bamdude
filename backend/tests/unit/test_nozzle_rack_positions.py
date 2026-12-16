@@ -440,10 +440,11 @@ class TestEveryRequirementsPathIsAnnotated:
     """The three filament-requirements paths must all carry the group data.
 
     They each build their filament list differently — the archive route and the
-    library route parse `slice_info.config` themselves rather than calling
-    `extract_filament_requirements` — so annotating only one of them shipped a
-    picker that never appeared in the print dialog. `annotate_rack_groups` is
-    the single implementation; these pin that all three reach it.
+    library route read the file through `services/dialog_filaments` rather than
+    calling `extract_filament_requirements` — so annotating only one of them
+    shipped a picker that never appeared in the print dialog.
+    `annotate_rack_groups` is the single implementation; these pin that all
+    three reach it.
     """
 
     def test_the_shared_annotator_tags_a_route_built_filament_list(self, benchy):
@@ -474,13 +475,27 @@ class TestEveryRequirementsPathIsAnnotated:
 
         assert filaments == [{"slot_id": 1}]
 
-    @pytest.mark.parametrize("module", ["archives", "library"])
-    def test_both_routes_import_the_annotator(self, module):
-        """A guard against the two hand-rolled routes drifting out again."""
-        import importlib
+    def test_the_dialog_answer_tags_the_groups(self, benchy):
+        """``finish_plate_filaments`` is the half of the routes' answer that annotates."""
+        from backend.app.services.dialog_filaments import finish_plate_filaments
 
-        route = importlib.import_module(f"backend.app.api.routes.{module}")
-        assert hasattr(route, "annotate_rack_groups")
+        filaments = [{"slot_id": 1}, {"slot_id": 2}, {"slot_id": 3}]
+        finish_plate_filaments(benchy, filaments, 1, 1)
+
+        assert [f["group_id"] for f in filaments] == [2, 0, 1]
+
+    @pytest.mark.parametrize("module", ["archives", "library"])
+    def test_both_routes_finish_through_the_dialog_answer(self, module):
+        """A guard against the two routes drifting out again: each answers through ``finish_plate_filaments``."""
+        import importlib
+        import inspect
+
+        source = inspect.getsource(importlib.import_module(f"backend.app.api.routes.{module}"))
+        assert "from backend.app.services.dialog_filaments import finish_plate_filaments" in source
+        assert (
+            "asyncio.to_thread(\n            finish_plate_filaments" in source
+            or "asyncio.to_thread(finish_plate_filaments" in source
+        )
 
 
 class TestAFilamentThePlateDoesNotUse:

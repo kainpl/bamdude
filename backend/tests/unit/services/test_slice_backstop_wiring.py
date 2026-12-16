@@ -90,6 +90,7 @@ async def _run(
 
     service = MagicMock()
     service.close = AsyncMock()
+    service.resolve_profile = AsyncMock(return_value=slicer_api_module.ResolvedProfile(None, "sidecar_outdated"))
     if embedded_fallback:
         # The real fallback: the CLI dies on the --load-settings path, so the
         # slice is re-run against the settings baked into the source file.

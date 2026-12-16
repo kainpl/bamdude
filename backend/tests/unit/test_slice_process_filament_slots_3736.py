@@ -233,7 +233,8 @@ class TestAnObjectsOwnSettings:
         with zipfile.ZipFile(BytesIO(source)) as zf, pytest.raises(zlib.error):
             zf.read("Metadata/model_settings.config")
 
-        assert slicer_3mf_convert.plate_object_settings(bytes(source), 1) == []
+        with zipfile.ZipFile(BytesIO(bytes(source))) as zf:
+            assert plate_object_slot_settings(zf, 1) == []
 
     def test_support_is_the_objects_not_a_parts(self):
         """Support material is generated for the whole object: a part's support keys print nothing."""
@@ -342,8 +343,12 @@ async def _resolve(_db, _user, ref, slot, **_kwargs) -> str:
     return json.dumps({"name": ref.id, "inherits": ref.id, "from": "system"})
 
 
-async def _slice(source: bytes, plate: int | None = 1, **request_fields) -> dict:
-    """What the unused-slot substitution was given and gave, and whether the slice reached the sidecar."""
+async def _slice(source: bytes, plate: int | None = 1, resolved=None, **request_fields) -> dict:
+    """What the unused-slot substitution was given and gave, and whether the slice reached the sidecar.
+
+    ``resolved``: what the process preset resolves to on the sidecar (a dict), an
+    exception it raises, or ``None`` – a sidecar that cannot say.
+    """
     from backend.app.services import preset_resolver, slicer_api, slicer_routing
 
     request = SliceRequest(
@@ -374,6 +379,11 @@ async def _slice(source: bytes, plate: int | None = 1, **request_fields) -> dict
     service.close = AsyncMock()
     service.slice_with_profiles = AsyncMock(side_effect=reached_the_sidecar)
     service.slice_without_profiles = AsyncMock(side_effect=reached_the_sidecar)
+    if isinstance(resolved, Exception):
+        service.resolve_profile = AsyncMock(side_effect=resolved)
+    else:
+        reason = "sidecar_outdated" if resolved is None else "ok"
+        service.resolve_profile = AsyncMock(return_value=slicer_api.ResolvedProfile(resolved, reason))
     with (
         patch.object(preset_resolver, "resolve_preset_ref", new=AsyncMock(side_effect=_resolve)),
         patch.object(slicer_routing, "resolve_sidecar_url", new=AsyncMock(return_value=("bambu_studio", "http://x"))),
@@ -450,6 +460,87 @@ class TestTheSlice:
     async def test_an_old_bambu_studio_default_keeps_slot_one_unused(self):
         """The plate prints with slot 2 only: slot 1 takes slot 2's profile, as the other unused slot does."""
         assert (await _slice(_plate_on_slot(2, FILE_OLD_BAMBU_STUDIO)))["sent"] == [PLA_2, PLA_2, PLA_2]
+
+
+SUPPORT_ON_SLOT_3 = {"enable_support": "1", "support_filament": "3", "support_interface_filament": "3"}
+
+
+@pytest.mark.asyncio
+class TestThePicksPreset:
+    """The slice runs with the picked preset, not the file's process settings: its slots are the preset's."""
+
+    async def test_a_support_slot_the_preset_names_keeps_its_profile(self):
+        """The file has supports off and carries nothing; the preset's own supports print with slot 3."""
+        seen = await _slice(_plate_uses_slot_1({"enable_support": "0"}), resolved=SUPPORT_ON_SLOT_3)
+
+        assert seen["sent"] == [PLA, PLA, PETG]
+
+    async def test_a_region_slot_of_the_file_is_not_the_presets(self):
+        """The file's own outer walls on slot 3 are replaced by the preset, which names none."""
+        source = _plate_uses_slot_1({"enable_support": "0", "outer_wall_filament_id": "3"})
+
+        assert (await _slice(source))["sent"] == [PLA, PLA, PETG]
+        assert (await _slice(source, resolved={"outer_wall_filament_id": "0"}))["sent"] == [PLA, PLA, PLA]
+
+    async def test_the_files_supports_are_carried_over_the_preset(self):
+        """#1881: a file with supports on keeps them, and their slot, over a preset that has them off."""
+        seen = await _slice(
+            _plate_uses_slot_1(SUPPORT_ON_SLOT_3), resolved={"enable_support": "0", "support_filament": "0"}
+        )
+
+        assert seen["sent"] == [PLA, PLA, PETG]
+
+    async def test_supports_unticked_among_the_designers_are_not_carried(self):
+        """#2942: the person turned the file's supports down; the preset's own settings stand."""
+        source = _plate_uses_slot_1(
+            {**SUPPORT_ON_SLOT_3, "different_settings_to_system": ["enable_support;support_filament", "", ""]}
+        )
+
+        seen = await _slice(source, resolved={"enable_support": "0", "support_filament": "0"}, design_overrides=[])
+
+        assert seen["sent"] == [PLA, PLA, PLA]
+
+    async def test_the_dialogs_own_settings_win_over_the_preset(self):
+        seen = await _slice(
+            _plate_uses_slot_1(FILE_NO_SUPPORT_SLOT),
+            resolved={"enable_support": "0", "support_filament": "0"},
+            process_overrides={"enable_support": "1", "support_filament": "3"},
+        )
+
+        assert seen["sent"] == [PLA, PLA, PETG]
+
+    async def test_a_sidecar_that_does_not_answer_counts_the_files_settings(self):
+        from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+        seen = await _slice(_plate_uses_slot_1(SUPPORT_ON_SLOT_3), resolved=SlicerApiUnavailableError("down"))
+
+        assert seen["sent"] == [PLA, PLA, PETG]
+
+    async def test_an_objects_own_setting_stays_over_the_preset(self):
+        source = _plate_with_objects({"enable_support": "0"}, _meta(enable_support="1", support_filament="3"))
+
+        seen = await _slice(source, resolved={"enable_support": "0", "support_filament": "0"})
+
+        assert seen["sent"] == [PLA, PLA, PETG]
+
+
+@pytest.mark.asyncio
+class TestOlderNamesAndThePrimeTower:
+    async def test_an_older_support_key_counts_under_its_current_name(self):
+        source = _plate_uses_slot_1({"enable_support": "1", "support_material_extruder": "3"})
+
+        assert (await _slice(source))["sent"] == [PLA, PLA, PETG]
+
+    async def test_the_prime_tower_slot_counts_while_the_tower_prints(self):
+        tower = {"enable_prime_tower": "1", "wipe_tower_filament": "3"}
+
+        assert (await _slice(_plate_uses_slot_1(tower)))["sent"] == [PLA, PLA, PETG]
+        assert (await _slice(_plate_uses_slot_1({**tower, "enable_prime_tower": "0"})))["sent"] == [PLA, PLA, PLA]
+
+    async def test_an_older_tower_key_counts_too(self):
+        source = _plate_uses_slot_1({"enable_wipe_tower": "1", "wipe_tower_extruder": "3"})
+
+        assert (await _slice(source))["sent"] == [PLA, PLA, PETG]
 
 
 def test_the_dialog_reads_an_old_bambu_studio_default_as_no_slot():

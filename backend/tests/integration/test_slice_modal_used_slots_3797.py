@@ -149,7 +149,13 @@ OWN = [{"own": {"enable_support": "1"}, "parts": [{"wall_filament": "2"}]}]
 async def test_library_modal_gets_what_the_plates_objects_set_for_themselves(
     async_client: AsyncClient, db_session, tmp_path
 ):
-    """The dialog lays them over its own settings, as the slice route does."""
+    """The dialog lays them over its own settings, as the slice route does.
+
+    The rows name what the plate's objects are made of; the slots their own
+    settings print with come in ``object_slot_settings``, and the dialog counts
+    them over its own settings (``plateProcessFilamentSlots``) – the slot 2 a
+    part picks for its walls included.
+    """
     from backend.app.core.config import settings
 
     file_id = await _library_file(db_session, tmp_path, _unsliced_object_on_extruder_4(MODEL_SETTINGS_OWN))
@@ -158,7 +164,7 @@ async def test_library_modal_gets_what_the_plates_objects_set_for_themselves(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["object_slot_settings"] == OWN
-    assert _enabled(body["filaments"]) == [2, 4]
+    assert _enabled(body["filaments"]) == [4]
 
 
 async def test_archive_modal_gets_what_the_plates_objects_set_for_themselves(
@@ -240,3 +246,43 @@ def test_a_slice_without_a_plate_is_logged_as_plate_one(caplog):
         _log_slice_request("ufo.3mf", b"x", plate=0, profiles=3)
 
     assert [r.getMessage().split(" plate=")[1].split(" with")[0] for r in caplog.records] == ["default (1)", "0"]
+
+
+@pytest.mark.parametrize("door", ["library", "archive"])
+async def test_the_file_is_read_off_the_event_loop(
+    door, async_client: AsyncClient, db_session, printer_factory, archive_factory, tmp_path
+):
+    """Both halves of the answer run in worker threads: a large project takes real time to inflate and parse."""
+    import threading
+
+    from backend.app.core.config import settings
+    from backend.app.services import dialog_filaments
+
+    threads: dict[str, int] = {}
+    real_read, real_finish = dialog_filaments.read_plate_filaments, dialog_filaments.finish_plate_filaments
+
+    def read(*args):
+        threads["read"] = threading.get_ident()
+        return real_read(*args)
+
+    def finish(*args):
+        threads["finish"] = threading.get_ident()
+        return real_finish(*args)
+
+    if door == "library":
+        file_id = await _library_file(db_session, tmp_path, _unsliced_object_on_extruder_4())
+        url, params = f"/api/v1/library/files/{file_id}/filament-requirements", {"plate_id": 1, "full_slots": "true"}
+    else:
+        (tmp_path / "ufo.3mf").write_bytes(_unsliced_object_on_extruder_4())
+        archive = await archive_factory((await printer_factory(model="P2S")).id, file_path="ufo.3mf")
+        url, params = f"/api/v1/archives/{archive.id}/filament-requirements", {"plate_id": 1}
+    with (
+        patch.object(settings, "base_dir", tmp_path),
+        patch.object(dialog_filaments, "read_plate_filaments", read),
+        patch.object(dialog_filaments, "finish_plate_filaments", finish),
+    ):
+        r = await async_client.get(url, params=params)
+    assert r.status_code == 200, r.text
+    assert _enabled(r.json()["filaments"]) == [4]
+    assert set(threads) == {"read", "finish"}
+    assert threading.get_ident() not in threads.values()
