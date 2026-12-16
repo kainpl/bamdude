@@ -13,6 +13,8 @@ the pinned sources by the reproducibility check.
 
 from __future__ import annotations
 
+import pytest
+
 from scripts.extract_slicer_process_schema import Enumerators, enum_maps, object_checks
 
 PRINT_CONFIG = """
@@ -450,6 +452,169 @@ def test_a_width_checked_under_an_else_is_not_read():
     checks, notes = read(branched, BS_HPP)
     assert [c["kind"] for c in checks] == ["layer_nozzle"]
     assert "Print::validate checks each object's line widths in a form not read" in notes
+
+
+# The shapes a later release may write a check in (review r6's probes). `LW` is Bambu Studio's line width check;
+# `LOOP` the loop over the objects that holds every check.
+LW = (
+    '            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))\n'
+    '                return {err_msg, object, "line_width"};\n'
+)
+LOOP = "        for (PrintObject *object : m_objects) {\n"
+REGION_WIDTHS = '            for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width" })\n'
+NESTED_LW = "    " + LW.replace("\n            ", "\n                ")
+WIDTHS_UNREAD = "Print::validate checks each object's line widths in a form not read"
+HEIGHT_UNREAD = "Print::validate holds layer_height to the nozzle in a form not read"
+BRIDGE_UNREAD = "Print::validate checks the bridge width in a form not read"
+
+
+def _changed(block: str, old: str, new: str) -> str:
+    assert block.count(old) == 1, old
+    return block.replace(old, new)
+
+
+CONDITIONED = {
+    "an else if block, the check after a first statement": (
+        BS_BLOCK,
+        LW,
+        "            if (object->config().spiral_mode) {\n"
+        "            } else if (object->config().raft_layers > 0) {\n"
+        '                err_msg = "";\n' + NESTED_LW + "            }\n",
+        [WIDTHS_UNREAD],
+    ),
+    "a braced else, the check after a first statement": (
+        BS_BLOCK,
+        LW,
+        "            if (object->config().spiral_mode) {\n"
+        "            } else {\n"
+        '                err_msg = "";\n' + NESTED_LW + "            }\n",
+        [WIDTHS_UNREAD],
+    ),
+    "a braceless else heading a range for": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        '            if (object->config().spiral_mode) err_msg = "";\n            else\n' + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "a braceless else heading a counted for": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        '            if (object->config().spiral_mode) err_msg = "";\n'
+        "            else for (int pass = 0; pass < 1; ++pass)\n" + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "a switch": (
+        BS_BLOCK,
+        LW,
+        "            switch (object->config().wall_loops) {\n            case 1:\n"
+        + NESTED_LW
+        + "                break;\n            }\n",
+        [WIDTHS_UNREAD],
+    ),
+    "a break of the loop before the checks": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + "            if (object->config().spiral_mode) break;\n",
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a layer height under an if": (
+        BS_BLOCK,
+        "            if (layer_height > layer_height_nozzle_limit)\n"
+        '                return  {L("Layer height cannot exceed nozzle diameter"), object, "layer_height"};\n',
+        "            if (object->config().wall_loops > 1) {\n"
+        "            if (layer_height > layer_height_nozzle_limit)\n"
+        '                return  {L("Layer height cannot exceed nozzle diameter"), object, "layer_height"};\n'
+        "            }\n",
+        [HEIGHT_UNREAD],
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", CONDITIONED)
+def test_a_check_under_a_condition_the_data_does_not_carry_is_not_read(shape):
+    """A check that runs only sometimes, for a reason its data cannot say, is printed and never read as always."""
+    block, old, new, unread = CONDITIONED[shape]
+    _, notes = read(_changed(block, old, new), BS_HPP)
+    for note in unread:
+        assert note in notes
+
+
+def test_a_bridge_under_an_if_or_after_its_objects_continue_is_not_read():
+    """The bridge carries no condition: under a braceless `if`, or after a `continue` of the loop over the objects
+    that holds its own loops, it is not read; its own skip of a 0 width is read with it."""
+    under = _changed(
+        ORCA_BLOCK,
+        "                    if (!allow_thin_bridge_width && bridge_width < layer_height) {\n",
+        "                    if (object->config().wall_loops > 1)\n"
+        "                    if (!allow_thin_bridge_width && bridge_width < layer_height) {\n",
+    )
+    after = _changed(
+        ORCA_BLOCK,
+        "            const bool allow_thin_bridge_width",
+        "            if (object->config().spiral_mode) continue;\n            const bool allow_thin_bridge_width",
+    )
+    for block in (under, after):
+        checks, notes = read(block, ORCA_HPP)
+        assert "bridge_layer" not in [c["kind"] for c in checks]
+        assert BRIDGE_UNREAD in notes
+    assert "bridge_layer" in [c["kind"] for c in read(ORCA_BLOCK, ORCA_HPP)[0]]
+
+
+@pytest.mark.parametrize(
+    "skip",
+    [
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        "                if (region.config().wall_loops > 0) continue;\n"
+        "            }\n",
+        "            auto count = [&]() { int n = 0; for (int i = 0; i < 3; ++i) { if (i == 1) continue; ++n; } "
+        "return n; };\n",
+        "            switch (object->config().wall_loops) { case 0: break; }\n",
+        "            do {\n                if (object->config().spiral_mode) continue;\n            } while (false);\n",
+    ],
+    ids=["a nested loop's continue", "a lambda's own loop", "a switch's break", "a do loop's continue"],
+)
+def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
+    """A `continue` or `break` that leaves a loop which ended before the checks is not theirs."""
+    checks, notes = read(_changed(BS_BLOCK, LOOP, LOOP + skip), BS_HPP)
+    assert [c["kind"] for c in checks] == ["layer_nozzle", "object_line_width"]
+    assert WIDTHS_UNREAD not in notes and HEIGHT_UNREAD not in notes
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "            const int walls = object->config().wall_loops;\n"
+        '            if (walls > 9) return {L("Too many walls")};\n',
+        "            if (object->config().wall_loops > 9) {\n"
+        "            } else if (object->model_object()->has_custom_layering()) {\n"
+        '                return {L("Layering needs many walls")};\n'
+        "            }\n",
+        '            if (m_default_object_config.wall_loops > 9) return {L("Too many walls")};\n',
+        "            const PrintObjectConfig &ocfg = object->config();\n"
+        '            if (ocfg.wall_loops > 9) return {L("Too many walls")};\n',
+    ],
+    ids=["a local read from a configuration", "an else's condition", "the defaults", "a named configuration"],
+)
+def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
+    """However a refusal reaches the option – a local, an `else`'s `if`, the default configuration, a name given to a
+    configuration – it is named."""
+    block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
+    _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
+
+
+def test_a_local_of_the_same_name_in_another_block_names_nothing():
+    """A local goes out of scope with its block: the same name in another block is another value."""
+    block = _changed(
+        BS_BLOCK,
+        "            std::string err_msg;\n",
+        "            { const int walls = object->config().wall_loops; (void) walls; }\n"
+        "            { const int walls = 3;\n"
+        '              if (walls > 9) return {L("Too many")}; }\n'
+        "            std::string err_msg;\n",
+    )
+    _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert not any("wall_loops" in note for note in notes)
 
 
 def test_a_missing_print_validate_is_printed():

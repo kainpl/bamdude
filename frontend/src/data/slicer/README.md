@@ -73,10 +73,13 @@ Each holds:
   ones depends on the model's filaments, so the panel holds such a check
   against the nozzle that refuses least. What needs the model (several objects
   in spiral vase mode, the prime tower, the build volume) is the slicer's to
-  judge; every other refusal of `Print::validate` that names a process option,
-  in its words or in any condition it sits under, is printed. A check under an
-  `else`, or after a loop's `continue`, runs under a condition not read and is
-  not read.
+  judge; every other refusal of `Print::validate` that names a process option
+  is printed – named in its words or in any condition it sits under (an
+  `else`'s `if` among them), through any configuration (an object's, a
+  region's, the defaults, a name given to one) or a local read from one. A
+  check under an `else` or a `switch`, after a `continue` or `break` of a loop
+  that holds it, or – the layer heights and the bridge, which carry no
+  condition – under any `if`, runs under a condition not read and is not read.
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
