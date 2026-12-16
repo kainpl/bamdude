@@ -10,7 +10,13 @@
  * rendered them regardless). A union narrower than the wire does not prevent
  * the value arriving; it only makes TypeScript describe a payload nobody sends.
  */
-import type { ArchivePlatesResponse, LibraryFilePlatesResponse, PlateMetadata, PlateObjectsResponse } from '../types/plates';
+import type {
+  ArchivePlatesResponse,
+  LibraryFilePlatesResponse,
+  ObjectSlotSettings,
+  PlateMetadata,
+  PlateObjectsResponse,
+} from '../types/plates';
 import type { MonitorSnapshot, MonitorView } from '../features/monitor/types';
 import type { PrintOptions as PrintDialogOptions } from '../components/PrintModal/types';
 import { isMonitorKioskLocation } from '../features/monitor/location';
@@ -14380,6 +14386,7 @@ export const api = {
         filament_type?: string;
       }>;
       track_switch_plan?: TrackSwitchPlan | null;
+      object_slot_settings?: ObjectSlotSettings[];
     }>(`/archives/${archiveId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
   retryArchiveDownload: (archiveId: number) =>
@@ -18165,6 +18172,7 @@ export const api = {
         filament_type?: string;
       }>;
       track_switch_plan?: TrackSwitchPlan | null;
+      object_slot_settings?: ObjectSlotSettings[];
     }>(`/library/files/${fileId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
 

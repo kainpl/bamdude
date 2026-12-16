@@ -1,4 +1,4 @@
-import type { DesignOverride } from '../types/plates';
+import type { DesignOverride, ObjectSlotSettings } from '../types/plates';
 import type { SettingValue } from '../types/slicerSettings';
 
 /**
@@ -77,6 +77,28 @@ export function processFilamentSlots(values: Record<string, SettingValue>): Set<
   for (const key of keys) {
     const slot = Number(single(values[key]));
     if (Number.isInteger(slot) && slot > 0) slots.add(slot);
+  }
+  return slots;
+}
+
+/**
+ * The slots these settings print with on a plate whose objects lay their own
+ * over them – an object's over the slice's, a part's over its object's – as
+ * the slicer does (backend `threemf_tools.plate_process_slots`). The slice's
+ * own count as well. An object that switches its own supports on prints the
+ * support slot set here.
+ */
+export function plateProcessFilamentSlots(
+  values: Record<string, SettingValue>,
+  objects: readonly ObjectSlotSettings[],
+): Set<number> {
+  const slots = processFilamentSlots(values);
+  for (const { own, parts } of objects) {
+    const effective = { ...values, ...own };
+    for (const slot of processFilamentSlots(effective)) slots.add(slot);
+    for (const part of parts) {
+      for (const slot of processFilamentSlots({ ...effective, ...part })) slots.add(slot);
+    }
   }
   return slots;
 }

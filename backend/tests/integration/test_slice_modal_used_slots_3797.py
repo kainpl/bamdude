@@ -137,6 +137,98 @@ async def test_archive_modal_offers_the_slot_the_job_keeps(
     preview.assert_not_awaited()
 
 
+# Object 2 switches its own supports on and one of its parts picks slot 2 for its walls.
+MODEL_SETTINGS_OWN = MODEL_SETTINGS.replace(
+    '<metadata key="extruder" value="4"/>',
+    '<metadata key="extruder" value="4"/>\n    <metadata key="enable_support" value="1"/>\n'
+    '    <part id="1" subtype="normal_part"><metadata key="wall_filament" value="2"/></part>',
+)
+OWN = [{"own": {"enable_support": "1"}, "parts": [{"wall_filament": "2"}]}]
+
+
+async def test_library_modal_gets_what_the_plates_objects_set_for_themselves(
+    async_client: AsyncClient, db_session, tmp_path
+):
+    """The dialog lays them over its own settings, as the slice route does."""
+    from backend.app.core.config import settings
+
+    file_id = await _library_file(db_session, tmp_path, _unsliced_object_on_extruder_4(MODEL_SETTINGS_OWN))
+    with patch.object(settings, "base_dir", tmp_path):
+        r = await async_client.get(f"/api/v1/library/files/{file_id}/filament-requirements?plate_id=1&full_slots=true")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["object_slot_settings"] == OWN
+    assert _enabled(body["filaments"]) == [2, 4]
+
+
+async def test_archive_modal_gets_what_the_plates_objects_set_for_themselves(
+    async_client: AsyncClient, printer_factory, archive_factory, tmp_path
+):
+    from backend.app.core.config import settings
+
+    (tmp_path / "ufo.3mf").write_bytes(_unsliced_object_on_extruder_4(MODEL_SETTINGS_OWN))
+    printer = await printer_factory(model="P2S")
+    archive = await archive_factory(printer.id, file_path="ufo.3mf")
+    with patch.object(settings, "base_dir", tmp_path):
+        r = await async_client.get(f"/api/v1/archives/{archive.id}/filament-requirements", params={"plate_id": 1})
+    assert r.status_code == 200, r.text
+    assert r.json()["object_slot_settings"] == OWN
+
+
+# The same project saved after a slice: its slice_info names what the plate printed with.
+SLICE_INFO_SLOT_4 = """<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <plate>
+    <metadata key="index" value="1"/>
+    <filament id="4" type="ABS" color="#898989" used_m="1.20" used_g="3.60"/>
+  </plate>
+</config>"""
+
+
+def _sliced_object_on_extruder_4(model_settings: str) -> bytes:
+    buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_unsliced_object_on_extruder_4(model_settings))) as src,
+        zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf,
+    ):
+        for name in src.namelist():
+            zf.writestr(name, src.read(name))
+        zf.writestr("Metadata/slice_info.config", SLICE_INFO_SLOT_4)
+    return buf.getvalue()
+
+
+async def test_a_sliced_library_file_gets_what_the_plates_objects_set_for_themselves(
+    async_client: AsyncClient, db_session, tmp_path
+):
+    """slice_info answers the plate's slots; the slice still lays the objects' own settings, so the dialog gets them."""
+    from backend.app.core.config import settings
+
+    file_id = await _library_file(db_session, tmp_path, _sliced_object_on_extruder_4(MODEL_SETTINGS_OWN))
+    with patch.object(settings, "base_dir", tmp_path):
+        r = await async_client.get(f"/api/v1/library/files/{file_id}/filament-requirements?plate_id=1&full_slots=true")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    # The file's own answer stands; the dialog opens the objects' slots from object_slot_settings.
+    assert _enabled(body["filaments"]) == [4]
+    assert body["object_slot_settings"] == OWN
+
+
+async def test_a_sliced_archive_gets_what_the_plates_objects_set_for_themselves(
+    async_client: AsyncClient, printer_factory, archive_factory, tmp_path
+):
+    from backend.app.core.config import settings
+
+    (tmp_path / "ufo.3mf").write_bytes(_sliced_object_on_extruder_4(MODEL_SETTINGS_OWN))
+    printer = await printer_factory(model="P2S")
+    archive = await archive_factory(printer.id, file_path="ufo.3mf")
+    with patch.object(settings, "base_dir", tmp_path):
+        r = await async_client.get(f"/api/v1/archives/{archive.id}/filament-requirements", params={"plate_id": 1})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert _enabled(body["filaments"]) == [4]
+    assert body["object_slot_settings"] == OWN
+
+
 def test_a_slice_without_a_plate_is_logged_as_plate_one(caplog):
     """The sidecar slices plate 1 when none is named (``--slice 1``), so the log says so, not "all"."""
     import logging

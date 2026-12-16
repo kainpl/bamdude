@@ -234,9 +234,14 @@ async def _persist_calibration_slice_to_library(
 
     Returns the new ``LibraryFile.id``.
     """
-    from backend.app.api.routes.library import _publish_prepared_thumbnail, get_library_files_dir, to_relative_path
+    from backend.app.api.routes.library import (
+        _publish_prepared_thumbnail,
+        _write_upload,
+        get_library_files_dir,
+        to_relative_path,
+    )
     from backend.app.models.library import LibraryFile
-    from backend.app.services.library_file_runtime import get_library_file_runtime
+    from backend.app.services.library_file_runtime import get_library_file_runtime, upload_writes
     from backend.app.services.library_helpers import skip_objects_supported_from_metadata, sync_system_tags
     from backend.app.services.library_ingest import LibraryReadAccess, find_reusable_row
 
@@ -244,7 +249,10 @@ async def _persist_calibration_slice_to_library(
     out_path = (
         get_library_files_dir() / unique_name
     )  # SEC-PATH-OK: unique_name = uuid4().hex + a fixed .gcode.3mf suffix (server-generated)
-    out_path.write_bytes(content)
+    # A write into library storage, owned until its thread ends, as every upload's: a restore
+    # drains it or refuses it (UploadWritesClosed, which the calibration routes answer 503, as
+    # the library answers an upload).
+    await upload_writes.run(_write_upload, out_path, content)
     prepared = await get_library_file_runtime().prepare(out_path, root=out_path.parent, filename=filename)
     thumbnail_path = await _publish_prepared_thumbnail(prepared)
 
@@ -491,12 +499,14 @@ class CalibrationService:
 
         # Studio's newer automatic PA builds its template only once the presets
         # are read (``calib_auto_pa_line``): the object speeds come from them.
+        # Every 3MF this method builds or rewrites is a whole zip: in a thread.
         auto_pa = cali_mode == CaliMode.AUTO_PA_LINE
         try:
             bake_bytes = (
                 b""
                 if auto_pa
-                else build_calibration_3mf(
+                else await asyncio.to_thread(
+                    build_calibration_3mf,
                     cali_mode=cali_mode,
                     spec=spec_with_bed,
                     extruder_count=1,
@@ -514,8 +524,11 @@ class CalibrationService:
         if pinned.get("nozzle_pos") is not None and not auto_pa:
             from backend.app.services.calib_3mf_writer import pin_direct_rack_nozzle
 
-            bake_bytes = pin_direct_rack_nozzle(
-                bake_bytes, addr=int(pinned["nozzle_pos"]) - 0x10, volume_type=nozzle_volume_type
+            bake_bytes = await asyncio.to_thread(
+                pin_direct_rack_nozzle,
+                bake_bytes,
+                addr=int(pinned["nozzle_pos"]) - 0x10,
+                volume_type=nozzle_volume_type,
             )
 
         from backend.app.services.slicer_api import (
@@ -618,57 +631,13 @@ class CalibrationService:
         except (SlicerInputError, SlicerApiUnavailableError, SlicerApiError) as exc:
             raise ValueError(f"Slicer sidecar failed for calibration slice: {exc}") from exc
 
-        # The slicer writes the model_settings.config of the file it exports with
-        # unescaped quotes (upstream #3898); the calibration file is stored repaired,
-        # as every other file BamDude slices.
-        from backend.app.utils.threemf_tools import repair_3mf_model_settings
-
-        slice_bytes = await asyncio.to_thread(repair_3mf_model_settings, slice_result.content)
-        if cali_mode == CaliMode.VOL_SPEED_TOWER:
-            from backend.app.services.calib_speed_ramp_patcher import patch_vol_speed_ramp
-
-            try:
-                slice_bytes = patch_vol_speed_ramp(
-                    slice_bytes,
-                    start=float(spec_with_bed["start"]),
-                    step=float(spec_with_bed["step"]),
-                    nozzle_diameter=nozzle_diameter,
-                )
-            except (KeyError, ValueError) as exc:
-                raise ValueError(f"Vol Speed ramp patch failed: {exc}") from exc
-        elif cali_mode == CaliMode.VFA_TOWER:
-            from backend.app.services.calib_speed_ramp_patcher import patch_vfa_ramp
-
-            try:
-                slice_bytes = patch_vfa_ramp(
-                    slice_bytes,
-                    start=float(spec_with_bed["start"]),
-                    step=float(spec_with_bed["step"]),
-                )
-            except (KeyError, ValueError) as exc:
-                raise ValueError(f"VFA ramp patch failed: {exc}") from exc
-        elif cali_mode == CaliMode.TEMP_TOWER:
-            from backend.app.services.calib_speed_ramp_patcher import patch_temp_tower
-
-            try:
-                slice_bytes = patch_temp_tower(slice_bytes, start=float(spec_with_bed["start"]))
-            except (KeyError, ValueError) as exc:
-                raise ValueError(f"Temp ramp patch failed: {exc}") from exc
-        elif cali_mode == CaliMode.RETRACTION_TOWER:
-            from backend.app.services.calib_speed_ramp_patcher import patch_retraction_tower
-
-            try:
-                slice_bytes = patch_retraction_tower(
-                    slice_bytes,
-                    start=float(spec_with_bed["start"]),
-                    step=float(spec_with_bed["step"]),
-                )
-            except (KeyError, ValueError) as exc:
-                raise ValueError(f"Retraction ramp patch failed: {exc}") from exc
-
-        from backend.app.services.calib_thumbnail import apply_calibration_thumbnail
-
-        sliced_content = apply_calibration_thumbnail(slice_bytes, cali_mode)
+        sliced_content = await asyncio.to_thread(
+            _finish_calibration_slice,
+            slice_result.content,
+            cali_mode=cali_mode,
+            spec=spec_with_bed,
+            nozzle_diameter=nozzle_diameter,
+        )
 
         library_file_id = await _persist_calibration_slice_to_library(
             content=sliced_content,
@@ -1533,6 +1502,64 @@ async def _effective_values(svc, profile_json: str, category: str) -> dict:
     return {**(resolved.values or {}), **own} if resolved.values else own
 
 
+def _finish_calibration_slice(content: bytes, *, cali_mode: CaliMode, spec: dict, nozzle_diameter: float) -> bytes:
+    """The sliced calibration file as it is stored: repaired, its ramp written in, its picture set.
+
+    Each step rewrites the whole 3MF: a worker thread's job, never the event loop's.
+    """
+    # The slicer writes the model_settings.config of the file it exports with
+    # unescaped quotes (upstream #3898); the calibration file is stored repaired,
+    # as every other file BamDude slices.
+    from backend.app.utils.threemf_tools import repair_3mf_model_settings
+
+    slice_bytes = repair_3mf_model_settings(content)
+    if cali_mode == CaliMode.VOL_SPEED_TOWER:
+        from backend.app.services.calib_speed_ramp_patcher import patch_vol_speed_ramp
+
+        try:
+            slice_bytes = patch_vol_speed_ramp(
+                slice_bytes,
+                start=float(spec["start"]),
+                step=float(spec["step"]),
+                nozzle_diameter=nozzle_diameter,
+            )
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Vol Speed ramp patch failed: {exc}") from exc
+    elif cali_mode == CaliMode.VFA_TOWER:
+        from backend.app.services.calib_speed_ramp_patcher import patch_vfa_ramp
+
+        try:
+            slice_bytes = patch_vfa_ramp(
+                slice_bytes,
+                start=float(spec["start"]),
+                step=float(spec["step"]),
+            )
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"VFA ramp patch failed: {exc}") from exc
+    elif cali_mode == CaliMode.TEMP_TOWER:
+        from backend.app.services.calib_speed_ramp_patcher import patch_temp_tower
+
+        try:
+            slice_bytes = patch_temp_tower(slice_bytes, start=float(spec["start"]))
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Temp ramp patch failed: {exc}") from exc
+    elif cali_mode == CaliMode.RETRACTION_TOWER:
+        from backend.app.services.calib_speed_ramp_patcher import patch_retraction_tower
+
+        try:
+            slice_bytes = patch_retraction_tower(
+                slice_bytes,
+                start=float(spec["start"]),
+                step=float(spec["step"]),
+            )
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Retraction ramp patch failed: {exc}") from exc
+
+    from backend.app.services.calib_thumbnail import apply_calibration_thumbnail
+
+    return apply_calibration_thumbnail(slice_bytes, cali_mode)
+
+
 async def _bake_auto_pa_line(
     *,
     db: AsyncSession,
@@ -1617,7 +1644,9 @@ async def _bake_auto_pa_line(
     for fj in filament_jsons:
         option_keys.update(await _effective_values(svc, fj, "filament"))
     bed = parse_bed_bbox_from_printer_json(json.dumps(printer)) or bed_bbox_for_model(model) or (0.0, 0.0, 256.0, 256.0)
-    bake = build_auto_pa_line_3mf(
+    # Builds a whole zip: in a thread.
+    bake = await asyncio.to_thread(
+        build_auto_pa_line_3mf,
         asset_path=ASSET_ROOT / "pressure_advance" / auto_pa_gate.new_auto_asset(extruder_count),
         filaments=filaments,
         outer_wall_speeds=speeds,

@@ -13,8 +13,10 @@ What remains:
 - ``count_plates_in_3mf`` — how many plates the source defines (slice-all loop).
 - ``extract_source_printer_model`` — canonical model code of the source 3MF.
 - ``merge_plate_3mfs`` — combine N single-plate slices into one multi-plate 3MF.
+- ``plate_object_settings`` — what the plate's objects set for themselves, for
+  the Slice dialog.
 - ``substitute_unused_plate_filaments`` — keep BambuStudio's loaded-filament
-  temperature validator happy on multi-plate projects.
+  printer-compatibility check happy on multi-plate projects.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import json
 import logging
 import re
 import zipfile
+import zlib
 from io import BytesIO
 from pathlib import Path
 
@@ -358,6 +361,28 @@ def _with_own_colour(anchor_json: str, own_json: str) -> str:
     return json.dumps({**anchor, "filament_colour": own["filament_colour"]})
 
 
+def plate_object_settings(source_3mf: bytes | Path, plate_id: int) -> list[dict[str, object]]:
+    """What each object on ``plate_id`` sets for itself, as the Slice dialog takes it.
+
+    ``{"own": …, "parts": […]}`` per object (:func:`plate_object_slot_settings`).
+    The dialog lays them over its own settings as the slice route does
+    (:func:`plate_process_slots`): a support slot set in the dialog opens for an
+    object that switches its own supports on. Empty when the source is not a
+    readable 3MF or its entry is damaged: the dialog's other answers (the
+    nozzles, the rack groups, the inlet plan) are read after this, in the same
+    request; a caller on the event loop runs this in a thread.
+    """
+    from backend.app.utils.threemf_tools import plate_object_slot_settings
+
+    try:
+        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
+            objects = plate_object_slot_settings(zf, plate_id)
+    except (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError):
+        # A broken archive, a damaged or truncated entry, a compression zipfile cannot read.
+        return []
+    return [{"own": own, "parts": parts} for own, parts in objects]
+
+
 def plate_used_slots(
     source_3mf: bytes | Path, plate_id: int | None, support_slots: set[int] | None = None
 ) -> set[int] | None:
@@ -370,7 +395,8 @@ def plate_used_slots(
     settings the slice runs with. A caller that knows them passes them: a slot
     picked in the slice dialog is in no file, and a support slot the dialog
     switched off is still in the file (upstream #3736). ``None`` reads them
-    from the 3MF's own ``project_settings.config``.
+    from the 3MF's own ``project_settings.config`` and what the plate's objects
+    set for themselves in ``model_settings.config``.
 
     ``None`` means "treat every slot as used": ``plate_id`` is not a real plate
     (``None``, or ``0`` for slice-all), the source is not a readable 3MF, or it
@@ -394,7 +420,7 @@ def plate_used_slots(
             # setups (#1881).
             used = extract_plate_extruder_set_from_3mf(zf, plate_id)
             if support_slots is None:
-                support_slots = extract_support_filament_slots_from_3mf(zf)
+                support_slots = extract_support_filament_slots_from_3mf(zf, plate_id)
     except (zipfile.BadZipFile, OSError, DefusedXmlException) as exc:
         # DefusedXmlException: a model_settings the safe parser refuses (a DOCTYPE
         # with entities) tells nothing about the plate either.
@@ -422,18 +448,22 @@ def substitute_unused_plate_filaments(
     slot that needed it most, and — with more than one unused slot — it
     propagated slot 1's own preset (in the reported case an ``@Bambu Lab H2D``
     profile baked into the source 3MF) into every other unused slot, blocking an
-    A1 slice on slots the plate doesn't even use. BambuStudio validates every
-    loaded filament for printer compatibility too ("filament preset X (slot N)
-    is not compatible with printer Y", exit -5), not just material spread.
+    A1 slice on slots the plate doesn't even use: BambuStudio checks every
+    loaded filament profile against the printer ("filament preset X (slot N)
+    is not compatible with printer Y", exit -5), the slots the plate prints
+    with or not.
 
     Why: the slice modal lets the user pick a filament profile per slot, but
     each plate in a multi-plate project only uses a subset of those slots.
-    The modal still submits the unused rows' dropdown values, and BambuStudio
-    validates every loaded filament for material compatibility — PLA in a used
-    slot + ABS defaulted into an unused slot trips "the temperature difference
-    of the filaments used is too large" (exit 194). Substituting unused entries
-    with slot 1's filament keeps the array length intact (so the source 3MF's
-    per-slot references stay valid) while making the loaded set homogeneous.
+    The modal still submits the unused rows' dropdown values, and that check
+    reads them all. Substituting unused entries with the anchor's filament
+    keeps the array length intact (so the source 3MF's per-slot references
+    stay valid) while every loaded profile is one the plate prints with.
+
+    The temperature check ("the temperature difference of the filaments used
+    is too large", exit 194) is no reason for it: it reads only the filaments
+    the plate prints with (``Print::extruders()``), in OrcaSlicer and in every
+    Bambu Studio that had it (2.9.1 removed it), so no unused slot trips it.
 
     ``support_slots``: see :func:`plate_used_slots`.
 
@@ -464,7 +494,7 @@ def substitute_unused_plate_filaments(
     if substituted:
         logger.info(
             "Substituted slot-%s filament for unused slot(s) %s on plate %s "
-            "(avoids the loaded-filament temp-spread and printer-compat validators)",
+            "(avoids the loaded-filament printer-compatibility check)",
             anchor_slot,
             substituted,
             plate_id,

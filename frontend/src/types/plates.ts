@@ -124,6 +124,15 @@ export interface DesignOverride {
   preset_defining?: boolean;
 }
 
+/** What one object on the plate sets for itself in the project file, and each of
+ *  its parts — the filament-requirements answer for a project not sliced yet
+ *  (backend `slicer_3mf_convert.plate_object_settings`). The Slice dialog lays
+ *  it over its own process settings, as the slice does. */
+export interface ObjectSlotSettings {
+  own: Record<string, string>;
+  parts: Record<string, string>[];
+}
+
 /** Read-only plate object preview — GET /{library|archives}/…/plate-objects.
  *
  * Deliberately has no `skipped` field. Nothing in the preview is skippable —

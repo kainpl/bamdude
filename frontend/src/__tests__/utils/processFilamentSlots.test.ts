@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveProcessValues, processFilamentSlots } from '../../utils/processFilamentSlots';
+import {
+  effectiveProcessValues,
+  plateProcessFilamentSlots,
+  processFilamentSlots,
+} from '../../utils/processFilamentSlots';
 
 // Upstream #3736: the slots a slice's process settings print with beyond the geometry.
 describe('processFilamentSlots', () => {
@@ -66,5 +70,51 @@ describe('effectiveProcessValues', () => {
     );
 
     expect(merged).toEqual({ enable_support: '1', support_filament: '2' });
+  });
+});
+
+// What an object or a part sets for itself in the file, laid over the slice's settings as the slicer lays it.
+describe('plateProcessFilamentSlots', () => {
+  const object = (own: Record<string, string>, parts: Record<string, string>[] = []) => ({ own, parts });
+
+  it("an object that switches its own supports on prints the slice's support slot", () => {
+    const values = { enable_support: '0', support_filament: '2' };
+
+    expect(processFilamentSlots(values)).toEqual(new Set());
+    expect(plateProcessFilamentSlots(values, [object({ enable_support: '1' })])).toEqual(new Set([2]));
+  });
+
+  it("an object's own support slot and raft count", () => {
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0' }, [object({ enable_support: '1', support_filament: '3' })]),
+    ).toEqual(new Set([3]));
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0', support_interface_filament: '4' }, [object({ raft_layers: '2' })]),
+    ).toEqual(new Set([4]));
+  });
+
+  it("a part's region picker counts over its object", () => {
+    expect(plateProcessFilamentSlots({ enable_support: '0' }, [object({}, [{ wall_filament: '2' }])])).toEqual(
+      new Set([2]),
+    );
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0' }, [object({ wall_filament: '2' }, [{ wall_filament: '3' }])]),
+    ).toEqual(new Set([2, 3]));
+  });
+
+  it('every object on the plate counts', () => {
+    expect(
+      plateProcessFilamentSlots({ enable_support: '0', support_filament: '2' }, [
+        object({}),
+        object({ enable_support: '1' }),
+      ]),
+    ).toEqual(new Set([2]));
+  });
+
+  it("the slice's own slots count beside the objects'", () => {
+    const values = { enable_support: '1', support_filament: '2' };
+
+    expect(plateProcessFilamentSlots(values, [object({ enable_support: '0' })])).toEqual(new Set([2]));
+    expect(plateProcessFilamentSlots(values, [])).toEqual(new Set([2]));
   });
 });

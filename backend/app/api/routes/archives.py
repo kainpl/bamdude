@@ -3910,6 +3910,7 @@ async def get_filament_requirements(
 
     filaments = []
     track_switch_plan = None
+    object_slot_settings: list[dict[str, object]] = []
 
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
@@ -3999,6 +4000,14 @@ async def get_filament_requirements(
             if full_slots and filaments:
                 filaments = expand_to_project_slots(zf, filaments)
 
+            # What the plate's objects set for themselves, sliced file or not: the
+            # slice lays it over its settings for every 3MF, and the dialog lays it
+            # over its own.
+            if plate_id is not None:
+                from backend.app.services.slicer_3mf_convert import plate_object_settings
+
+                object_slot_settings = await asyncio.to_thread(plate_object_settings, file_path, plate_id)
+
             # Unsliced project files: see library.py for full rationale.
             # Return the FULL project_settings.config slot list with a
             # used_in_plate flag derived from the preview slice; the
@@ -4069,6 +4078,7 @@ async def get_filament_requirements(
         "plate_id": plate_id,
         "filaments": filaments,
         "track_switch_plan": track_switch_plan,
+        "object_slot_settings": object_slot_settings,
     }
 
 

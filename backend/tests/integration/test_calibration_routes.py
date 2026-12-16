@@ -191,6 +191,59 @@ async def test_post_session_concurrent_409(async_client, printer_factory):
     assert r2.status_code == 409
 
 
+async def _pa_line_session(db_session, printer_id: int) -> CalibrationSession:
+    s = CalibrationSession(
+        printer_id=printer_id,
+        user_id=None,
+        cali_mode="pa_line",
+        method="manual",
+        nozzle_diameter=0.4,
+        nozzle_volume_type="standard",
+        extruder_id=0,
+        filaments_json="[]",
+        status="awaiting_user_input",
+        stage=1,
+    )
+    db_session.add(s)
+    await db_session.commit()
+    await db_session.refresh(s)
+    return s
+
+
+_UPLOADS_CLOSED = "Library uploads are unavailable while storage is being restored"
+
+
+@pytest.mark.asyncio
+async def test_a_start_during_a_restore_is_a_wait_as_an_upload_is(async_client, printer_factory):
+    """The sliced file goes into library storage, which a restore is replacing: 503, the upload's own refusal."""
+    from backend.app.services.library_file_runtime import UploadWritesClosed
+
+    p = await printer_factory(model="X1C")
+    with patch(
+        "backend.app.api.routes.filament_calibration._service.start_calibration",
+        side_effect=UploadWritesClosed(),
+    ):
+        r = await _start(async_client, p.id)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == _UPLOADS_CLOSED
+
+
+@pytest.mark.asyncio
+async def test_a_fine_pass_during_a_restore_is_a_wait_as_an_upload_is(async_client, printer_factory, db_session):
+    """Flow Rate's fine pass slices and stores its file when the coarse result is saved."""
+    from backend.app.services.library_file_runtime import UploadWritesClosed
+
+    p = await printer_factory(model="P1S")
+    s = await _pa_line_session(db_session, p.id)
+    with patch(
+        "backend.app.api.routes.filament_calibration._service.submit_manual_result",
+        side_effect=UploadWritesClosed(),
+    ):
+        r = await async_client.post(f"/api/v1/calibration/sessions/{s.id}/manual-result", json={"coarse_modifier": 0})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"] == _UPLOADS_CLOSED
+
+
 @pytest.mark.asyncio
 async def test_post_manual_result_pa(async_client, printer_factory, db_session):
     p = await printer_factory(model="P1S")
