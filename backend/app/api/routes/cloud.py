@@ -39,6 +39,7 @@ from backend.app.services.bambu_cloud import (
     _SLICER_API_VERSION,
     BambuCloudAuthError,
     BambuCloudError,
+    BambuCloudNameTaken,
     BambuCloudService,
     BambuCloudUpdateFailed,
     cloud_setting_id,
@@ -95,10 +96,14 @@ def _cloud_failure(exc: BambuCloudError) -> HTTPException:
     failure, not the caller's and not ours. The stored token is never cleared
     here: an expiry is already recorded by the service's handler (the status
     then says "expired", and the email and region stay for the next sign-in),
-    and a network failure proves nothing about it.
+    and a network failure proves nothing about it. A rename onto a name another
+    preset holds is our own check, made before anything changed: the caller's
+    to change (409 ``preset_name_taken``), never retried as an upstream failure.
     """
     if isinstance(exc, BambuCloudAuthError):
         return HTTPException(status_code=401, detail="Authentication expired")
+    if isinstance(exc, BambuCloudNameTaken):
+        return HTTPException(status_code=409, detail={"error": "preset_name_taken", "message": str(exc)})
     return HTTPException(status_code=502, detail=str(exc))
 
 
@@ -1072,6 +1077,16 @@ async def create_setting(
             await cloud.close()
         raise HTTPException(status_code=401, detail="Not authenticated")
 
+    # The editor creates again a preset an edit of this account lost (upstream #3930): the
+    # token the edit's refusal carried proves which id, of which type. Nothing else moves
+    # what names a preset: an id the token does not prove moves nothing and is said so.
+    lost_id = (
+        cloud_preset_refs.lost_setting_id(
+            request.replaces_token, cloud.credential_snapshot.account_identity, request.type
+        )
+        if request.replaces_token
+        else None
+    )
     replaced_gone: bool | None = None
     try:
         data = await cloud.create_setting(
@@ -1081,20 +1096,23 @@ async def create_setting(
             setting=request.setting,
             version=request.version,
         )
-        if request.replaces:
-            replaced_gone = await _is_gone(cloud, request.type, request.replaces)
+        if lost_id:
+            replaced_gone = await _is_gone(cloud, request.type, lost_id)
     except BambuCloudError as e:
         raise _cloud_failure(e)
     finally:
         await cloud.close()
     data = data if isinstance(data, dict) else {}
     followed = cloud_preset_refs.Followed()
-    if request.replaces and replaced_gone is not False:
-        # The editor creates again a preset an edit lost (upstream #3930): what still names the
-        # lost id follows the new one. Only a lost id: a preset the list still shows keeps its own;
-        # unread, nothing moves and what names it is reported.
-        new_id = cloud_setting_id(data) if replaced_gone else None
-        followed = await cloud_preset_refs.follow(db, request.replaces, new_id, data.get("name") or request.name)
+    new_id = cloud_setting_id(data)
+    if request.replaces_token and not lost_id:
+        followed.left_behind.append("not_moved")
+    elif lost_id and replaced_gone and new_id:
+        # Still gone: what names the lost id follows the new preset.
+        followed = await cloud_preset_refs.follow(db, lost_id, new_id, data.get("name") or request.name)
+    elif lost_id and replaced_gone is not False:
+        # Unread, or no id in the answer: nothing moves, and what names the lost id is told.
+        followed = await cloud_preset_refs.report_unmoved(db, lost_id)
     cloud_preset_refs.listings_changed()
     return {**data, "references_left_behind": followed.left_behind}
 
@@ -1141,12 +1159,20 @@ async def update_setting(
         # is none, so its next Save does not name the deleted one.
         followed = await cloud_preset_refs.follow(db, setting_id, e.restored_setting_id)
         cloud_preset_refs.listings_changed()
+        # Gone with no new id: the editor creates it again, and the create hands this token back
+        # to prove the loss, so what names the old id follows the new preset.
+        lost_token = (
+            cloud_preset_refs.lost_token(cloud.credential_snapshot.account_identity, e.preset_type, setting_id)
+            if e.restored_setting_id is None and e.preset_type
+            else None
+        )
         raise HTTPException(
             status_code=502,
             detail={
                 "error": "cloud_edit_refused",
                 "message": str(e),
                 "restored_setting_id": e.restored_setting_id,
+                "lost_token": lost_token,
                 "references_left_behind": followed.left_behind,
             },
         ) from e

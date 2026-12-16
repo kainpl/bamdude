@@ -263,6 +263,17 @@ class BambuCloudAuthError(BambuCloudError):
     pass
 
 
+class BambuCloudNameTaken(BambuCloudError):
+    """An edit would rename a preset onto a name another of this account's presets holds.
+
+    Our own check, made before anything is deleted: Bambu is never asked, so it is
+    the caller's to change, not an upstream failure (409 ``preset_name_taken``).
+    """
+
+    def __init__(self, message: str):
+        super().__init__(message, status_code=409)
+
+
 class BambuCloudUpdateFailed(BambuCloudError):
     """An edit whose new copy was not saved, or not confirmed, after the old preset was deleted (upstream #3930).
 
@@ -275,6 +286,9 @@ class BambuCloudUpdateFailed(BambuCloudError):
     def __init__(self, message: str, *, restored_setting_id: str | None, status_code: int | None = None):
         super().__init__(message, status_code=status_code)
         self.restored_setting_id = restored_setting_id
+        # The type of the preset the edit was for (``update_setting`` fills it in): a preset
+        # lost with no new id is created again as this type only.
+        self.preset_type: str | None = None
 
 
 def _is_refusal(exc: BambuCloudError) -> bool:
@@ -1170,7 +1184,16 @@ class BambuCloudService:
         # Fetch current setting to get metadata (type, base_id, version)
         current = await self.get_setting_detail(setting_id)
         preset_type = current.get("type", "filament")
+        try:
+            return await self._replace_setting(setting_id, name, setting, current, preset_type)
+        except BambuCloudUpdateFailed as failed:
+            failed.preset_type = preset_type
+            raise
 
+    async def _replace_setting(
+        self, setting_id: str, name: str | None, setting: dict | None, current: dict, preset_type: str
+    ) -> dict:
+        """``update_setting`` from the read detail on: the old preset deleted, its copy posted."""
         # Use provided settings directly (complete replacement, not merge)
         # This allows the frontend to edit the full settings JSON
         if setting is not None:
@@ -1206,9 +1229,7 @@ class BambuCloudService:
         # and a rename onto a name another of them holds is refused here, before the delete.
         known = await self._presets_before_edit(preset_type)
         if known is not None and any(name == updated_name and sid != setting_id for sid, name in known):
-            raise BambuCloudError(
-                f'A preset named "{updated_name}" exists already – choose another name.', status_code=409
-            )
+            raise BambuCloudNameTaken(f'A preset named "{updated_name}" exists already – choose another name.')
         known_ids = None if known is None else frozenset(sid for sid, _name in known)
 
         # Delete the old setting FIRST to avoid name conflicts
@@ -1274,11 +1295,7 @@ class BambuCloudService:
             logger.error("Could not find out whether cloud preset %r was saved: no list from before the edit", name)
             _raise_unconfirmed(cause)
         try:
-            saved = await self._new_setting_named(preset_type, name, known)
-            if saved is None:
-                await asyncio.sleep(_LIST_LAG_SECONDS)
-                saved = await self._new_setting_named(preset_type, name, known)
-            return saved
+            return await self._new_setting_listed(preset_type, name, known)
         except BambuCloudError as exc:
             logger.error("Could not find out whether cloud preset %r was saved: %s", name, exc)
             _raise_unconfirmed(cause, exc)
@@ -1313,6 +1330,17 @@ class BambuCloudService:
             for row in private
             if isinstance(row, dict) and (row.get("setting_id") or row.get("id"))
         ]
+
+    async def _new_setting_listed(self, preset_type: str, name: str, known: frozenset[str]) -> str | None:
+        """``_new_setting_named``, read a second time after a pause when the first read does not list it.
+
+        Bambu's list may lag behind a preset it has just saved. Raises ``BambuCloudError`` as that does.
+        """
+        saved = await self._new_setting_named(preset_type, name, known)
+        if saved is None:
+            await asyncio.sleep(_LIST_LAG_SECONDS)
+            saved = await self._new_setting_named(preset_type, name, known)
+        return saved
 
     async def _new_setting_named(self, preset_type: str, name: str, known: frozenset[str]) -> str | None:
         """The id of this account's own preset ``name`` that ``known`` did not have; None when it has none.
@@ -1366,7 +1394,7 @@ class BambuCloudService:
             )
             return None
         try:
-            return await self._new_setting_named(preset_type, payload["name"], known)
+            return await self._new_setting_listed(preset_type, payload["name"], known)
         except BambuCloudError as exc:
             logger.error("Could not find out whether cloud preset %r was restored: %s", payload["name"], exc)
             return None

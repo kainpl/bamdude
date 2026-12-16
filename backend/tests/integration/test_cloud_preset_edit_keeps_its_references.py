@@ -26,7 +26,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from backend.app.api.routes import slicer_presets
+from backend.app.api.routes import cloud as cloud_routes, slicer_presets
 from backend.app.models.calibration_session import CalibrationSession
 from backend.app.models.local_preset import LocalPreset
 from backend.app.models.slicer_pipeline import SlicerPipeline
@@ -110,11 +110,13 @@ def _edit(post, *after, before=None) -> dict:
     }
 
 
-async def _sign_in(db_session) -> None:
+async def _sign_in(db_session) -> str:
+    """Signs the test admin in to Bambu Cloud; their account identity, which a lost preset's token names."""
     admin = (await db_session.execute(select(User).where(User.username == "test_admin"))).scalar_one()
     admin.cloud_token, admin.cloud_refresh_token = "acc", "ref"
     admin.cloud_email, admin.cloud_region = "me@example.com", "global"
     await db_session.commit()
+    return admin.account_identity
 
 
 async def _references(db_session) -> tuple[int, int, int]:
@@ -194,6 +196,7 @@ async def test_a_refused_copy_restores_the_old_preset_and_the_references_follow_
         "error": "cloud_edit_refused",
         "message": "Failed to update setting: The name is taken. The previous version was restored.",
         "restored_setting_id": BACK,
+        "lost_token": None,
         "references_left_behind": [],
     }
     # The second POST is the old preset as it was read before the delete.
@@ -257,9 +260,64 @@ async def test_when_the_restore_is_refused_too_nothing_moves(async_client, db_se
     assert detail["message"].endswith("The previous version could not be restored.")
     assert (detail["error"], detail["restored_setting_id"]) == ("cloud_edit_refused", None)
     # Nothing to move them to: what still names the lost preset is named, so the person is told.
-    assert detail["references_left_behind"] == ["database", "spoolman"]
+    assert detail["references_left_behind"] == ["database_lost", "spoolman_lost"]
     pipeline, spool, pushed = await _read(db_session, ids)
     assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (OLD, OLD, OLD)
+
+
+async def test_a_lost_edit_hands_the_editor_a_token_for_its_own_preset(async_client, db_session, bambu):
+    """The token proves this account lost OLD, a filament preset: of no other account or type."""
+    identity = await _sign_in(db_session)
+    bambu(_edit((400, {"message": "The name is taken"})))
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    token = resp.json()["detail"]["lost_token"]
+    assert cloud_preset_refs.lost_setting_id(token, identity, "filament") == OLD
+    assert cloud_preset_refs.lost_setting_id(token, identity, "print") is None
+    assert cloud_preset_refs.lost_setting_id(token, "another-account", "filament") is None
+
+
+async def test_a_restored_preset_carries_no_token(async_client, db_session, bambu):
+    await _sign_in(db_session)
+    bambu(_edit([(400, {"message": "The name is taken"}), (200, {"setting_id": BACK})]))
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.json()["detail"]["restored_setting_id"] == BACK
+    assert resp.json()["detail"]["lost_token"] is None
+
+
+async def test_a_lost_restore_is_found_on_the_second_read(async_client, db_session, bambu):
+    """The restore's answer is lost and the first read still lags: the second names it."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    bambu(
+        _edit(
+            [(400, {"message": "The name is taken"}), httpx.ReadTimeout("slow")],
+            _listing((OLD, "Mine")),
+            _listing((BACK, "Mine")),
+        )
+    )
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.json()["detail"]["restored_setting_id"] == BACK
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == BACK
+
+
+async def test_an_expired_sign_in_on_the_first_read_deletes_nothing(async_client, db_session, bambu, monkeypatch):
+    """The list before the edit answers Bambu's expiry, and it cannot be renewed: nothing is deleted."""
+    await _sign_in(db_session)
+    fake = bambu(_edit((200, {"setting_id": NEW}), before=(401, {"code": 4, "error": "Please login.", "message": ""})))
+    monkeypatch.setattr(cloud_routes, "_refresh_or_invalidate", AsyncMock(return_value="invalidated"))
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.status_code == 401, resp.text
+    assert ("DELETE", f"{SETTINGS}/{OLD}") not in fake.asked
+    assert fake.posted == []
 
 
 @pytest.mark.parametrize(
@@ -438,8 +496,12 @@ async def test_a_rename_onto_a_taken_name_is_refused_before_anything_is_deleted(
         f"/api/v1/cloud/settings/{OLD}", json={"name": "Taken", "setting": {"filament_settings_id": '"Taken"'}}
     )
 
-    assert resp.status_code == 502, resp.text
-    assert resp.json()["detail"] == 'A preset named "Taken" exists already – choose another name.'
+    # Our own check, made before anything changed: the caller's to change, never retried as Bambu's failure.
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == {
+        "error": "preset_name_taken",
+        "message": 'A preset named "Taken" exists already – choose another name.',
+    }
     assert ("DELETE", f"{SETTINGS}/{OLD}") not in fake.asked
     assert fake.posted == []
     pipeline, spool, pushed = await _read(db_session, ids)
@@ -525,14 +587,15 @@ def _create_again(listing) -> dict:
 async def test_creating_a_lost_preset_again_takes_its_references(
     async_client, db_session, bambu, monkeypatch, listing, follows, left
 ):
-    await _sign_in(db_session)
+    identity = await _sign_in(db_session)
     ids = await _references(db_session)
     bambu(_create_again(listing))
     _spoolman(monkeypatch, enabled=False)
+    token = cloud_preset_refs.lost_token(identity, "filament", OLD)
 
     resp = await async_client.post(
         "/api/v1/cloud/settings",
-        json={"type": "filament", "name": "Mine 2", "base_id": "GFSA00", "setting": {}, "replaces": OLD},
+        json={"type": "filament", "name": "Mine 2", "base_id": "GFSA00", "setting": {}, "replaces_token": token},
     )
 
     assert resp.status_code == 200, resp.text  # the preset is created whatever the list says
@@ -543,6 +606,91 @@ async def test_creating_a_lost_preset_again_takes_its_references(
     assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (expected,) * 3
     if follows:
         assert spool.slicer_filament_name == "Mine 2"
+
+
+def _unproven(identity: str) -> dict[str, str]:
+    """Tokens that prove nothing for ``identity``'s filament presets."""
+    signed = cloud_preset_refs.lost_token(identity, "filament", OLD)
+    encoded, _signature = signed.split(".")
+    return {
+        "another-type": cloud_preset_refs.lost_token(identity, "print", OLD),
+        "another-account": cloud_preset_refs.lost_token("another-account", "filament", OLD),
+        "forged": f"{encoded}.{'0' * 64}",
+        "a-bare-id": OLD,
+    }
+
+
+@pytest.mark.parametrize("which", ["another-type", "another-account", "forged", "a-bare-id", "expired", "old-process"])
+async def test_a_create_moves_only_what_a_proven_loss_names(async_client, db_session, bambu, monkeypatch, which):
+    """Without proof that this account lost the id as a preset of this type, nothing moves, and it says so."""
+    identity = await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu(_create_again(_listing(("GFL99", "Other"))))
+    if which == "expired":
+        token = cloud_preset_refs.lost_token(identity, "filament", OLD)
+        clock = cloud_preset_refs.time.monotonic() + cloud_preset_refs.LOST_TOKEN_SECONDS + 1
+        monkeypatch.setattr(cloud_preset_refs.time, "monotonic", lambda: clock)
+    elif which == "old-process":
+        token = cloud_preset_refs.lost_token(identity, "filament", OLD)
+        monkeypatch.setattr(cloud_preset_refs, "_TOKEN_KEY", b"a key another process drew")
+    else:
+        token = _unproven(identity)[which]
+
+    resp = await async_client.post(
+        "/api/v1/cloud/settings",
+        json={"type": "filament", "name": "Mine 2", "base_id": "GFSA00", "setting": {}, "replaces_token": token},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["references_left_behind"] == ["not_moved"]
+    assert LISTING not in fake.asked
+    pipeline, spool, pushed = await _read(db_session, ids)
+    assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (OLD, OLD, OLD)
+
+
+async def test_an_id_named_without_a_token_moves_nothing(async_client, db_session, bambu):
+    """``replaces`` is no field: an id a caller names is never a reason to move what names it."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    fake = bambu(_create_again(_listing(("GFL99", "Other"))))
+
+    resp = await async_client.post(
+        "/api/v1/cloud/settings",
+        json={"type": "filament", "name": "Mine 2", "base_id": "GFSA00", "setting": {}, "replaces": OLD},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["references_left_behind"] == []
+    assert LISTING not in fake.asked
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == OLD
+
+
+async def test_the_lost_edits_token_takes_the_references_to_the_new_preset(
+    async_client, db_session, bambu, monkeypatch
+):
+    """End to end: an edit loses OLD, the editor creates it again with the refusal's token, the references follow."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    _spoolman(monkeypatch, enabled=False)
+    bambu(_edit((400, {"message": "The name is taken"})))
+    lost = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+    bambu(_create_again(_listing(("GFL99", "Other"))))
+
+    resp = await async_client.post(
+        "/api/v1/cloud/settings",
+        json={
+            "type": "filament",
+            "name": "Mine",
+            "base_id": "GFSA00",
+            "setting": {},
+            "replaces_token": lost.json()["detail"]["lost_token"],
+        },
+    )
+
+    assert resp.json()["references_left_behind"] == []
+    pipeline, spool, pushed = await _read(db_session, ids)
+    assert (pipeline.printer_preset_id, spool.slicer_filament, pushed.pushed_cloud_id) == (CREATED,) * 3
 
 
 async def test_a_plain_create_moves_nothing(async_client, db_session, bambu):
@@ -640,7 +788,56 @@ async def test_a_refused_push_keeps_the_copy_it_has(db_session, restored):
     pipeline = await db_session.get(SlicerPipeline, pipeline_id)
     assert json.loads(pipeline.filament_presets_json) == [{"source": "cloud", "id": restored or OLD}]
     # A lost copy leaves the pipeline on its old id, and the person is told.
-    assert results[0].get("references_left_behind") == (None if restored else ["database"])
+    assert results[0].get("references_left_behind") == (None if restored else ["database_lost"])
+
+
+async def test_each_pushed_row_is_told_only_its_own_left_behind(db_session, monkeypatch):
+    """One copy renumbered cleanly, one lost: only the lost one's row says what still names it."""
+    cloud, _row_id, _pipeline_id = await _pushed_family(db_session)
+    lost_id = "PFUSlost005"
+    first = (await db_session.execute(select(UserFilamentPreset))).scalars().one()
+    second = UserFilamentPreset(
+        owner_user_id=None,
+        bambu_pushed_owner_identity=first.bambu_pushed_owner_identity,
+        ecosystem="bambu",
+        source="local",
+        name="Mine HF",
+        family_filament_id="Pabc1234",
+        pushed_cloud_id=lost_id,
+        push_dirty=True,
+    )
+    db_session.add_all([second, Spool(material="PETG", slicer_filament=lost_id)])
+    await db_session.commit()
+    _spoolman(monkeypatch, enabled=False)
+
+    async def update_setting(old_id, **_kwargs):
+        if old_id == lost_id:
+            raise bambu_cloud.BambuCloudUpdateFailed("refused", restored_setting_id=None)
+        return {"setting_id": NEW, "name": "Mine"}
+
+    cloud.update_setting.side_effect = update_setting
+
+    with patch("backend.app.services.filament_push._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
+        results = await push_family(db_session, filament_id="Pabc1234")
+
+    by_name = {result["name"]: result for result in results}
+    assert by_name["Mine"]["status"] == "updated"
+    assert "references_left_behind" not in by_name["Mine"]
+    assert by_name["Mine HF"]["references_left_behind"] == ["database_lost"]
+
+
+async def test_a_push_failure_is_said_in_the_readers_language(async_client, db_session):
+    """A push answers 200 with a result per preset: its refusal is translated at the boundary all the same."""
+    cloud, _row_id, _pipeline_id = await _pushed_family(db_session)
+    cloud.update_setting.side_effect = bambu_cloud.BambuCloudNameTaken(
+        'A preset named "Mine" exists already – choose another name.'
+    )
+
+    with patch("backend.app.services.filament_push._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
+        resp = await async_client.post("/api/v1/filament-families/Pabc1234/push", headers={"X-BamDude-Language": "uk"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["results"][0]["detail"] == "Пресет із назвою «Mine» уже існує – оберіть іншу назву."
 
 
 async def test_a_push_names_what_it_could_not_move(db_session, monkeypatch):
@@ -843,7 +1040,7 @@ async def test_a_name_field_spoolman_refuses_still_moves_the_ids(db_session, mon
 
 @pytest.mark.parametrize(
     ("rows", "spools", "left"),
-    [(False, [], []), (True, [], ["database"]), (False, ["spool"], ["spoolman"])],
+    [(False, [], []), (True, [], ["database_lost"]), (False, ["spool"], ["spoolman_lost"])],
     ids=["named-nowhere", "rows", "spools"],
 )
 async def test_a_lost_preset_names_what_still_names_it(db_session, monkeypatch, rows, spools, left):
@@ -866,7 +1063,25 @@ async def test_a_lost_preset_whose_names_cannot_be_read_is_reported(db_session, 
 
     followed = await cloud_preset_refs.follow(db_session, OLD, None)
 
-    assert followed.left_behind == ["database", "spoolman"]
+    assert followed.left_behind == ["database_lost", "spoolman_lost"]
+
+
+async def test_no_transaction_is_held_while_spoolman_is_asked(db_session, monkeypatch):
+    """The report reads the database, ends that read, and only then waits for Spoolman."""
+    await _references(db_session)
+    seen: list[bool] = []
+
+    async def spools(**_kwargs):
+        seen.append(db_session.in_transaction())
+        return _on(OLD)
+
+    _spoolman(monkeypatch).get_all_spools.side_effect = spools
+
+    followed = await cloud_preset_refs.follow(db_session, OLD, None)
+
+    assert seen == [False]
+    assert followed.left_behind == ["database_lost", "spoolman_lost"]
+    assert followed.by_preset == {OLD: ["database_lost", "spoolman_lost"]}
 
 
 async def test_spoolman_off_is_not_asked(db_session, monkeypatch):

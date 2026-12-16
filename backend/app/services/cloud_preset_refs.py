@@ -23,15 +23,23 @@ The cloud edit is done by the time this runs, so nothing here fails it: what
 could not be moved keeps the old id, is logged, and is named in the answer
 (``Followed.left_behind``) so the person is told. An edit that lost the preset
 (deleted, and neither its copy nor the old one saved again) has no new id: what
-still names the old one is named the same way, and moves when the person creates
-the preset again from the editor (``replaces`` on the create).
+still names the old one is named as lost (``database_lost``, ``spoolman_lost``),
+and moves when the person creates the preset again from the editor. The editor
+is handed a token for that (``lost_token``) and the create hands it back
+(``replaces_token``): it proves this account lost that id as a preset of that
+type, so a create can move only the references of a preset its own edit lost.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
+import secrets
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import cast
@@ -54,12 +62,56 @@ SPOOLMAN_SECONDS = 20.0
 # (old id, new id – None when the preset is gone with none, the name the new one was saved under)
 Move = tuple[str, str | None, str | None]
 
+# A lost preset's token is signed with this process's key: a restart forgets it, and the
+# create then moves nothing and says so (``not_moved``).
+_TOKEN_KEY = secrets.token_bytes(32)
+LOST_TOKEN_SECONDS = 24 * 3600
+_TOKEN_MAX_LENGTH = 4096
+
 
 @dataclass
 class Followed:
-    """What ``follow`` could not move: ``left_behind`` names the places, "database" and "spoolman"."""
+    """What ``follow`` could not move: ``left_behind`` names the places.
+
+    ``database`` / ``spoolman``: references that still name the old id although a new one
+    exists (a move that failed, or a create that could not confirm the loss);
+    ``database_lost`` / ``spoolman_lost``: references to a preset gone with no new id yet.
+    ``by_preset`` says the same per old id, for a door that answers per preset (a push).
+    """
 
     left_behind: list[str] = field(default_factory=list)
+    by_preset: dict[str, list[str]] = field(default_factory=dict)
+
+
+def lost_token(account_identity: str, preset_type: str, setting_id: str) -> str:
+    """A token proving that this account's edit lost ``setting_id``, a ``preset_type`` preset, with no new id."""
+    payload = {"account": account_identity, "type": preset_type, "id": setting_id}
+    data = json.dumps({**payload, "expires": time.monotonic() + LOST_TOKEN_SECONDS}, sort_keys=True).encode()
+    encoded = base64.urlsafe_b64encode(data).rstrip(b"=")
+    return (encoded + b"." + hmac.new(_TOKEN_KEY, encoded, hashlib.sha256).hexdigest().encode()).decode()
+
+
+def lost_setting_id(token: str | None, account_identity: str, preset_type: str) -> str | None:
+    """The id ``token`` proves this account lost as a ``preset_type`` preset; None when it proves nothing.
+
+    Nothing is proven by a token of another account or type, an expired one, or one an
+    earlier process signed.
+    """
+    if not isinstance(token, str) or len(token) > _TOKEN_MAX_LENGTH:
+        return None
+    try:
+        encoded, signature = token.encode("ascii").split(b".")
+        if not hmac.compare_digest(hmac.new(_TOKEN_KEY, encoded, hashlib.sha256).hexdigest().encode(), signature):
+            return None
+        payload = json.loads(base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4)))
+        if payload["account"] != account_identity or payload["type"] != preset_type:
+            return None
+        if time.monotonic() > payload["expires"]:
+            return None
+        setting_id = payload["id"]
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        return None
+    return setting_id if isinstance(setting_id, str) and setting_id else None
 
 
 def listings_changed() -> None:
@@ -89,7 +141,7 @@ async def follow(db: AsyncSession, old_id: str, new_id: str | None, new_name: st
 async def follow_many(db: AsyncSession, moves: Iterable[Move]) -> Followed:
     """``follow`` for several renumbered presets at once: one commit, one Spoolman sweep; never raises.
 
-    A preset gone with no new id moves nothing: what still names it is reported left behind.
+    A preset gone with no new id moves nothing: what still names it is reported left behind as lost.
     """
     moves = [(old_id, new_id, new_name) for old_id, new_id, new_name in moves if old_id and old_id != new_id]
     followed = Followed()
@@ -98,7 +150,17 @@ async def follow_many(db: AsyncSession, moves: Iterable[Move]) -> Followed:
     if renumbered:
         await _move(db, renumbered, followed)
     if gone:
-        await _report_stranded(db, gone, followed)
+        await _report_stranded(db, gone, followed, lost=True)
+    return followed
+
+
+async def report_unmoved(db: AsyncSession, old_id: str) -> Followed:
+    """A preset was created again for ``old_id``, but the loss is unconfirmed: nothing moves, what names it is told.
+
+    Ends ``db``'s read before Spoolman is asked; never raises.
+    """
+    followed = Followed()
+    await _report_stranded(db, [old_id], followed, lost=False)
     return followed
 
 
@@ -111,7 +173,7 @@ async def _move(db: AsyncSession, moves: list[Move], followed: Followed) -> None
     except Exception:  # noqa: BLE001 -- the cloud edit stands; the references keep the old id
         await db.rollback()
         logger.exception("Cloud presets were renumbered (%s), but their stored references could not be moved", moves)
-        _note(followed, "database")
+        _note(followed, "database", [old_id for old_id, _new, _name in moves])
     try:
         async with asyncio.timeout(SPOOLMAN_SECONDS):
             complete = await _retarget_spoolman(moves)
@@ -123,33 +185,50 @@ async def _move(db: AsyncSession, moves: list[Move], followed: Followed) -> None
         )
         complete = False
     if not complete:
-        _note(followed, "spoolman")
+        # One sweep for every move: which spools it missed is not known, so every moved preset is named.
+        _note(followed, "spoolman", [old_id for old_id, _new, _name in moves])
 
 
-async def _report_stranded(db: AsyncSession, old_ids: list[str], followed: Followed) -> None:
-    """Presets gone with no new id: whatever still names one is left behind (or might be, unread)."""
+async def _report_stranded(db: AsyncSession, old_ids: list[str], followed: Followed, *, lost: bool) -> None:
+    """Presets nothing was moved from: whatever still names one is left behind (or might be, unread).
+
+    ``lost``: gone with no new id (``database_lost`` / ``spoolman_lost``); else a new preset
+    exists that the references could not be moved to (``database`` / ``spoolman``). The
+    database read ends before Spoolman is asked: no transaction is held across its answer.
+    """
+    database, spoolman = ("database_lost", "spoolman_lost") if lost else ("database", "spoolman")
     try:
-        stranded = any([await _rows_naming(db, old_id) for old_id in old_ids])
+        named = [old_id for old_id in old_ids if await _rows_naming(db, old_id)]
+        await db.commit()
     except Exception:  # noqa: BLE001 -- unread is not "nothing": the person is told to look
-        logger.exception("Could not read what still names the lost cloud presets %s", old_ids)
-        stranded = True
-    if stranded:
-        _note(followed, "database")
+        await db.rollback()
+        logger.exception("Could not read what still names the cloud presets %s", old_ids)
+        named = list(old_ids)
+    _note(followed, database, named)
     try:
         async with asyncio.timeout(SPOOLMAN_SECONDS):
-            stranded = await _spoolman_naming(set(old_ids))
+            named = sorted(await _spoolman_naming(set(old_ids)))
     except Exception as exc:  # noqa: BLE001 -- unread is not "nothing"
-        logger.warning("Could not read which Spoolman spools name the lost cloud presets: %s", exc)
-        stranded = True
-    if stranded:
-        _note(followed, "spoolman")
+        logger.warning("Could not read which Spoolman spools name the cloud presets %s: %s", old_ids, exc)
+        named = list(old_ids)
+    _note(followed, spoolman, named)
     if followed.left_behind:
-        logger.warning("Cloud presets %s are gone with no new id; still named in: %s", old_ids, followed.left_behind)
+        logger.warning(
+            "Cloud presets %s %s; still named in: %s",
+            old_ids,
+            "are gone with no new id" if lost else "were created again, but their references stay",
+            followed.left_behind,
+        )
 
 
-def _note(followed: Followed, place: str) -> None:
-    if place not in followed.left_behind:
-        followed.left_behind.append(place)
+def _note(followed: Followed, place: str, old_ids: Iterable[str]) -> None:
+    """``place`` holds references to each of ``old_ids`` that could not be moved; nothing when there are none."""
+    for old_id in old_ids:
+        if place not in followed.left_behind:
+            followed.left_behind.append(place)
+        places = followed.by_preset.setdefault(old_id, [])
+        if place not in places:
+            places.append(place)
 
 
 async def _rows_naming(db: AsyncSession, old_id: str) -> bool:
@@ -194,20 +273,21 @@ async def _rows_naming(db: AsyncSession, old_id: str) -> bool:
     return False
 
 
-async def _spoolman_naming(old_ids: set[str]) -> bool:
-    """Whether a Spoolman spool names one of ``old_ids`` as its slicer preset; False with Spoolman off."""
+async def _spoolman_naming(old_ids: set[str]) -> set[str]:
+    """Which of ``old_ids`` a Spoolman spool names as its slicer preset; none with Spoolman off."""
     from backend.app.api.routes._spoolman_helpers import _extract_extra_str  # noqa: PLC0415
     from backend.app.api.routes.spoolman_inventory import _client_for  # noqa: PLC0415
     from backend.app.services import spoolman_source_changes  # noqa: PLC0415
 
     source = await spoolman_source_changes.settled_snapshot()
     if not source.enabled:
-        return False
+        return set()
     client = await _client_for(source.enabled, source.url)
-    return any(
-        _extract_extra_str(spool.get("extra") or {}, "bambu_slicer_filament") in old_ids
+    return {
+        named
         for spool in await client.get_all_spools(allow_archived=True)
-    )
+        if (named := _extract_extra_str(spool.get("extra") or {}, "bambu_slicer_filament")) in old_ids
+    }
 
 
 def _is_cloud_ref(ref, old_id: str) -> bool:

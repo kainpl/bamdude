@@ -100,7 +100,7 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
     results: list[dict] = []
     # A cloud copy an update renumbered: (old id, new id, name), followed after the commit (upstream #3930).
     moved: list[tuple[str, str, str | None]] = []
-    moved_results: list[dict] = []  # the results of the rows whose copy was renumbered
+    moved_results: list[tuple[str, dict]] = []  # (old id, result) of the rows whose copy was renumbered or lost
     with db.no_autoflush:
         try:
             for row in rows:
@@ -152,17 +152,17 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
                     results.append({"name": name, "status": "error", "setting_id": None, "detail": str(e)})
                 finally:
                     if old_id is not None and moved and moved[-1][0] == old_id:
-                        moved_results.append(results[-1])
+                        moved_results.append((old_id, results[-1]))
         finally:
             await cloud.close()
         await guard_snapshot(db, captured)
     await db.commit()
     followed = await cloud_preset_refs.follow_many(db, moved)
     cloud_preset_refs.listings_changed()
-    if followed.left_behind:
-        # What still names a renumbered copy's old id: the person is told (en/uk in the page).
-        for result in moved_results:
-            result["references_left_behind"] = followed.left_behind
+    # What still names a renumbered or lost copy's old id, each row its own: the person is told (en/uk in the page).
+    for old_id, result in moved_results:
+        if followed.by_preset.get(old_id):
+            result["references_left_behind"] = followed.by_preset[old_id]
     return results
 
 
