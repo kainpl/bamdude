@@ -308,3 +308,75 @@ async def test_a_send_ending_after_the_print_was_kept_leaves_it_in_place(vp, tmp
 
     assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
     assert vp._arrivals == {}
+
+
+async def _print_then_send(vp, tmp_path, *, md5_in_command: bool, print_ends_first: bool):
+    # Print U1, its command during U1's storing (right after its 226), then a Send U2 of the name arrives
+    # while U1 is still being stored (review r3).
+    printed, send = _write(tmp_path, "print", b"plate 1"), _write(tmp_path, "send", b"send all")
+    save = _GatedSave({printed: PRINT_FILE, send: SEND_FILE})
+    vp._save_to_library = save
+
+    print_task = asyncio.create_task(vp.on_file_received(printed, "10.0.0.5"))
+    await save.entered[printed].wait()
+    command = {"file": NAME, "sequence_id": "9"}
+    if md5_in_command:
+        command["md5"] = _md5(printed)
+    await vp.on_print_command("part", command)
+    send_task = asyncio.create_task(vp.on_file_received(send, "10.0.0.5"))
+    await save.entered[send].wait()
+    first, second = (print_task, send_task) if print_ends_first else (send_task, print_task)
+    save.gates[printed if print_ends_first else send].set()
+    await first
+    save.gates[send if print_ends_first else printed].set()
+    await second
+
+
+@pytest.mark.parametrize("md5_in_command", [False, True])
+@pytest.mark.parametrize("print_ends_first", [True, False])
+async def test_a_print_whose_command_came_keeps_it_when_a_send_of_its_name_follows(
+    vp, tmp_path, md5_in_command, print_ends_first
+):
+    await _print_then_send(vp, tmp_path, md5_in_command=md5_in_command, print_ends_first=print_ends_first)
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._kept_uploads[NAME].library_file is SEND_FILE
+    assert vp._arrivals == {} and vp._bound_commands == {}
+
+
+async def test_two_plates_printed_back_to_back_under_one_name_are_both_queued(vp, tmp_path):
+    # Plate 2 of the same project arrives while plate 1 is still being stored (review r3).
+    plate1, plate2 = _write(tmp_path, "p1", b"plate 1"), _write(tmp_path, "p2", b"plate 2")
+    save = _GatedSave({plate1: LIBRARY_FILE, plate2: PRINT_FILE})
+    vp._save_to_library = save
+
+    t1 = asyncio.create_task(vp.on_file_received(plate1, "10.0.0.5"))
+    await save.entered[plate1].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    t2 = asyncio.create_task(vp.on_file_received(plate2, "10.0.0.5"))
+    await save.entered[plate2].wait()
+    save.gates[plate1].set()
+    await t1
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "10"})
+    save.gates[plate2].set()
+    await t2
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [LIBRARY_FILE, PRINT_FILE]
+
+
+async def test_a_command_bound_to_an_upload_whose_save_fails_is_dropped(vp, tmp_path):
+    # The upload it was bound to never reached the library: the command does not wait for a later one.
+    failed, later = _write(tmp_path, "failed", b"plate 1"), _write(tmp_path, "later", b"sent")
+    save = _GatedSave({failed: None, later: SEND_FILE})
+    vp._save_to_library = save
+
+    task = asyncio.create_task(vp.on_file_received(failed, "10.0.0.5"))
+    await save.entered[failed].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    save.gates[failed].set()
+    await task
+    save.gates[later].set()
+    await vp.on_file_received(later, "10.0.0.5")
+
+    vp._enqueue_print_queue.assert_not_awaited()
+    assert vp._slicer_print_options == {} and vp._bound_commands == {}

@@ -527,8 +527,9 @@ class VirtualPrinterInstance:
         self._kept_uploads: dict[str, _KeptUpload] = {}
         # The ``sequence_id`` of the command that queued each name's upload, and when (a repeat is ignored).
         self._used_commands: dict[str, tuple[str, float]] = {}
-        # The newest arrival of each name still being stored; only it decides Print or Send.
+        # The newest arrival of each name still being stored, and the command bound to an arrival being stored.
         self._arrivals: dict[str, object] = {}
+        self._bound_commands: dict[object, tuple[dict, float]] = {}
 
         # Queue items recently committed by ``_add_to_print_queue``, keyed by
         # FTP filename. Used by ``on_print_command`` to retroactively stamp the
@@ -945,8 +946,9 @@ class VirtualPrinterInstance:
         key = _options_key(file_path.name, sender)
         # This upload supersedes one of its name still waiting for a command, before the first await: Bambu
         # Studio sends Print's command right after the FTP 226, while this upload is still being stored, and
-        # it must find no earlier Send to attach to. That one stays a Send in the library. An earlier upload
-        # of the name still being stored is superseded too: only the newest arrival decides (review r2).
+        # it must find no earlier Send to attach to. That one stays a Send in the library. A command that comes
+        # while uploads of the name are being stored is bound to the newest of them at that moment, whichever
+        # ends first (reviews r2, r3); an older one with no command of its own ends as a Send.
         self._kept_uploads.pop(key, None)
         token = object()
         self._arrivals[key] = token
@@ -958,8 +960,18 @@ class VirtualPrinterInstance:
             newest = self._arrivals.get(key) is token
             if newest:
                 del self._arrivals[key]
+            bound = self._bound_commands.pop(token, None)
         if not library_file:
             return
+        if bound is not None:
+            command, came = bound
+            if _md5_agrees(command, md5):
+                logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, file_path.name)
+                self._note_used_command(key, command)
+                await self._enqueue_printed(library_file, command, sender, key)
+                return
+            # It names other bytes: an upload of the name still on its way is its own.
+            self._stash_command(key, command, came)
         if not newest:
             logger.info(
                 "[VP %s] %s: a newer upload of the name came while it was stored – it stays a Send in the library",
@@ -1041,6 +1053,13 @@ class VirtualPrinterInstance:
             # Already used: waiting in the stash, it would turn the next Send of this name into a print.
             logger.info("[VP %s] %s: a repeat of the print command that queued it – ignored", self.name, key)
             return
+        storing = self._arrivals.get(key)
+        if storing is not None and storing not in self._bound_commands:
+            # An upload of the name is being stored now -- Bambu Studio sends Print's command right after the
+            # FTP 226. The command is that upload's, the newest of the name at this moment, however the
+            # storing of it and of any other upload of the name ends.
+            self._bound_commands[storing] = (dict(data), time.monotonic())
+            return
         kept = self._kept_uploads.get(key)
         if kept is not None and time.monotonic() - kept.at > _PRINT_COMMAND_WINDOW:
             del self._kept_uploads[key]
@@ -1053,6 +1072,10 @@ class VirtualPrinterInstance:
             return
         # No upload of it in the window yet: the command came first. It waits for its upload, as long as
         # the window lasts.
+        self._stash_command(key, data, time.monotonic())
+
+    def _stash_command(self, key: str, data: dict, came: float) -> None:
+        """Let a print command wait for its upload, with the time it came (it is used only within the window)."""
         while len(self._slicer_print_options) >= _SLICER_OPTIONS_CACHE_LIMIT:
             stale_key = next(iter(self._slicer_print_options))
             self._slicer_print_options.pop(stale_key, None)
@@ -1062,7 +1085,7 @@ class VirtualPrinterInstance:
         self._slicer_print_options_at = {
             k: v for k, v in self._slicer_print_options_at.items() if k in self._slicer_print_options
         }
-        self._slicer_print_options_at[key] = time.monotonic()
+        self._slicer_print_options_at[key] = came
 
     async def _enqueue_printed(self, library_file, command: dict, sender: "Sender | None", key: str) -> None:
         """Queue an upload the slicer printed, as this virtual printer's queue mode says."""
