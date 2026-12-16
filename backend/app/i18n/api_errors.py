@@ -168,7 +168,15 @@ def reload_catalog() -> None:
 
 
 def translate_sentence(text: str, lang: str) -> str:
-    """The sentence in ``lang``, or unchanged when English, machine-read or unknown."""
+    """The sentence in ``lang``, or unchanged when English, machine-read or unknown.
+
+    A value a template captured is said in ``lang`` too when it is itself one of our
+    sentences (a failure that names its cause: "Failed to update setting: {}"), one level deep.
+    """
+    return _translated(text, lang, nested=True)
+
+
+def _translated(text: str, lang: str, *, nested: bool) -> str:
     if lang == FALLBACK_LANG or not text or text in MACHINE_READ or is_code(text):
         return text
     exact, templates = _catalog(lang)
@@ -178,7 +186,10 @@ def translate_sentence(text: str, lang: str) -> str:
     for pattern, translated in templates:
         match = pattern.fullmatch(text)
         if match:
-            return _fill(translated, match.groups())
+            values = match.groups()
+            if nested:
+                values = tuple(_translated(value, lang, nested=False) for value in values)
+            return _fill(translated, values)
     return text
 
 
