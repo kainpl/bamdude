@@ -1043,6 +1043,12 @@ class VirtualPrinterInstance:
             while len(self._used_commands) >= _KEPT_UPLOADS_LIMIT:
                 self._used_commands.pop(next(iter(self._used_commands)))
         self._used_commands.setdefault(key, {})[str(sequence)] = now
+        # A copy of it already waiting in the stash (a command-first slicer firing twice) goes now: kept, it
+        # could outlive this record and queue the next Send of the name (review r5).
+        stashed = self._slicer_print_options.get(key)
+        if stashed is not None and str(stashed.get("sequence_id")) == str(sequence):
+            self._slicer_print_options.pop(key, None)
+            self._slicer_print_options_at.pop(key, None)
 
     def _forget_command(self, key: str, command: dict) -> None:
         """A bound command that named other bytes goes back to wait for its own upload: it is no repeat."""

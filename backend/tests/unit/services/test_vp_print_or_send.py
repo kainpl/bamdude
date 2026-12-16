@@ -446,3 +446,31 @@ async def test_every_plates_number_is_remembered_when_they_are_queued_out_of_ord
 
     assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE, LIBRARY_FILE]
     assert vp._kept_uploads[NAME].library_file is THIRD_FILE
+
+
+async def test_a_stashed_copy_goes_when_its_number_is_noted_and_never_prints_a_slow_send(vp, tmp_path, monkeypatch):
+    # A command-first slicer firing twice: the original waits in the stash, the copy binds to the upload. The
+    # original must not outlive the record and print a Send of the name stored slowly (review r5).
+    clock = [1000.0]
+    monkeypatch.setattr(vp_manager, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    printed, later = _write(tmp_path, "print", b"plate 1"), _write(tmp_path, "later", b"sent")
+    save = _GatedSave({printed: PRINT_FILE, later: THIRD_FILE})
+    vp._save_to_library = save
+
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    task = asyncio.create_task(vp.on_file_received(printed, "10.0.0.5"))
+    await save.entered[printed].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    assert vp._slicer_print_options == {}
+    clock[0] += 3
+    save.gates[printed].set()
+    await task
+    clock[0] += 10
+    task = asyncio.create_task(vp.on_file_received(later, "10.0.0.5"))
+    await save.entered[later].wait()
+    clock[0] += 6  # the Send's storing ends after the record of the number has run out
+    save.gates[later].set()
+    await task
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._kept_uploads[NAME].library_file is THIRD_FILE
