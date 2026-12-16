@@ -6,12 +6,15 @@ from pathlib import Path
 import pytest
 
 from backend.app.services.process_overrides import (
-    REFUSED_KEYS,
     apply_process_overrides,
     normalise_process_overrides,
 )
 
 SLICER_DATA = Path(__file__).resolve().parents[3] / "frontend" / "src" / "data" / "slicer"
+# The keys whose value is a program or plugin to run: Bambu Studio's and
+# OrcaSlicer's post-processing scripts, and OrcaSlicer's plugins. Named here,
+# not read from the module, so emptying its list fails these tests.
+PROGRAM_KEYS = ("post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides")
 
 
 def _process(**values: str) -> str:
@@ -43,7 +46,7 @@ class TestNormaliseProcessOverrides:
         result = normalise_process_overrides({"wall_loops": 2, "Wall Loops": 3, "__proto__": 1, "a-b": 1, "": 1})
         assert result == {"wall_loops": "2"}
 
-    @pytest.mark.parametrize("key", sorted(REFUSED_KEYS))
+    @pytest.mark.parametrize("key", PROGRAM_KEYS)
     def test_a_key_that_names_a_program_to_run_is_refused(self, key):
         """A slice request is no way to put a command into the sliced file a desktop slicer would run."""
         assert normalise_process_overrides({key: "/bin/sh -c x", "wall_loops": 2}) == {"wall_loops": "2"}
@@ -52,7 +55,7 @@ class TestNormaliseProcessOverrides:
     def test_the_dialog_offers_no_refused_key(self, slicer):
         tree = json.loads((SLICER_DATA / slicer / "process-ui-tree.json").read_text(encoding="utf-8"))
         offered = {key for page in tree for group in page["groups"] for key in group["options"]}
-        assert not offered & REFUSED_KEYS
+        assert not offered & set(PROGRAM_KEYS)
 
     def test_values_a_preset_cannot_hold_are_dropped_not_serialised(self):
         result = normalise_process_overrides({"wall_loops": 2, "nested": {"a": 1}, "none": None})
