@@ -347,3 +347,74 @@ async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(t
         release[second].set()
         await asyncio.wait_for(two, timeout=5)
     assert vp.get_status()["pending_files"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["..", ".", "", "/", "dir/.."])
+async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name):
+    """``Path(arg).name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file. It is refused
+    with 553 before the data connection is used, and nothing is written or handed on."""
+    session = _make_session(tmp_path, data_chunks=[_valid_3mf_bytes()])
+    session.send, session.on_file_received = AsyncMock(), AsyncMock()
+
+    await session.cmd_STOR(name)
+
+    assert _codes(session) == [553]
+    session.on_file_received.assert_not_called()
+    assert not (session.upload_dir / "incoming").exists() or list((session.upload_dir / "incoming").iterdir()) == []
+    assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+async def test_a_cache_folder_that_cannot_be_read_does_not_stop_the_server(tmp_path, caplog):
+    """Nothing reads or writes ``cache`` (``CWD`` accepts any folder): a stat it cannot take – a network data folder
+    answering EIO – is logged, and the server goes on starting (review r3, out of scope)."""
+    upload_dir = tmp_path / "uploads"
+    (upload_dir / "cache").mkdir(parents=True)
+    mkdir = Path.mkdir
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "cache":
+            raise OSError(5, "Input/output error", str(self))
+        return mkdir(self, *args, **kwargs)
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="cache-test",
+    )
+    with (
+        patch.object(Path, "mkdir", refuse),
+        patch(
+            "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+            side_effect=RuntimeError("reached TLS"),
+        ),
+        pytest.raises(RuntimeError, match="reached TLS"),
+    ):
+        await server.start()
+
+    assert "cache" in caplog.text
+
+
+def test_an_instance_is_made_when_its_cache_folder_cannot_be(tmp_path):
+    mkdir = Path.mkdir
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "cache":
+            raise OSError(5, "Input/output error", str(self))
+        return mkdir(self, *args, **kwargs)
+
+    with patch.object(Path, "mkdir", refuse):
+        vp = VirtualPrinterInstance(
+            vp_id=1,
+            name="BamDude",
+            mode="file_manager",
+            model="C11",
+            access_code="12345678",
+            serial_suffix="391800001",
+            base_dir=tmp_path,
+        )
+    assert vp.upload_dir.is_dir()

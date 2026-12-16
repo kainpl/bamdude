@@ -180,6 +180,32 @@ def test_archive_downloads_in_progress_stay_out_of_the_backup(tmp_path, monkeypa
     assert not (staging / "archive" / files.ARCHIVE_TEMP).exists()
 
 
+@pytest.mark.parametrize("uploads_exist", [True, False])
+def test_virtual_printer_uploads_stay_out_of_the_backup(tmp_path, monkeypatch, uploads_exist):
+    """A slicer sending a file to a virtual printer during the backup writes it under virtual_printer/uploads: that
+    neither fails the strict copy nor travels in the ZIP. The virtual printers' certificates are data and stay."""
+    live, staging = tmp_path / "live", tmp_path / "stage"
+    vp = live / "virtual_printer"
+    (vp / "certs/1").mkdir(parents=True)
+    (vp / "certs/1/ca.crt").write_bytes(b"ca")
+    if uploads_exist:
+        (vp / "uploads/1/incoming/a").mkdir(parents=True)
+        (vp / "uploads/1/incoming/a/Cube.gcode.3mf").write_bytes(b"arriving")
+    staging.mkdir()
+    original = files.copy_file
+
+    def upload_meanwhile(source, target):
+        original(source, target)
+        (vp / "uploads/1/incoming/b").mkdir(parents=True, exist_ok=True)
+        (vp / "uploads/1/incoming/b/Cube.gcode.3mf").write_bytes(b"new")
+        (vp / "uploads/1/incoming/a/Cube.gcode.3mf").unlink(missing_ok=True)
+
+    monkeypatch.setattr(files, "copy_file", upload_meanwhile)
+    files.stage_files(settings(live), live, staging)
+    assert (staging / "virtual_printer/certs/1/ca.crt").read_bytes() == b"ca"
+    assert not (staging / "virtual_printer" / files.VP_UPLOADS).exists()
+
+
 @pytest.mark.parametrize("damage", ["changed", "missing", "extra", "missing-directory"])
 def test_manifest_rejects_incomplete_or_changed_files(tmp_path, damage):
     model = tmp_path / "model.3mf"

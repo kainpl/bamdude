@@ -481,7 +481,11 @@ class VirtualPrinterInstance:
 
         # Ensure directories exist
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-        (self.upload_dir / "cache").mkdir(exist_ok=True)
+        # Nothing reads or writes ``cache`` (``ftp_server.start``): a folder that cannot be made never stops a VP.
+        try:
+            (self.upload_dir / "cache").mkdir(exist_ok=True)
+        except OSError as e:
+            logger.warning("[VP %s] Could not make %s: %s", name, self.upload_dir / "cache", e)
         self.cert_dir.mkdir(parents=True, exist_ok=True)
 
         # Certificate service (shared CA, per-instance printer cert)

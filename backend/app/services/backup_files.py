@@ -138,6 +138,10 @@ THUMBNAILS = "thumbnails"  # the library's pictures: copied in a phase of their 
 # and the ones behind the printer card's objects (routes/printers). They come and go while a backup runs, and a
 # restore has no use for them (upstream Bambuddy 3013e8487).
 ARCHIVE_TEMP = "temp"
+# The virtual printers' uploads of the moment (virtual_printer/ftp_server): each slicer upload is written there and
+# removed once it is stored in the library. They come and go while a backup runs, and a restore has no use for them.
+# The virtual printers' certificates (virtual_printer/certs) are data and stay in the backup.
+VP_UPLOADS = "uploads"
 
 
 def copy_tree(source: Path, target: Path, *, exclude: Path | None = None) -> None:
@@ -182,6 +186,18 @@ def copy_archive(archive: Path, archive_copy: Path) -> None:
     copy_tree(archive, archive_copy, exclude=archive / ARCHIVE_TEMP)
 
 
+def copy_virtual_printer(virtual_printer: Path, virtual_printer_copy: Path) -> None:
+    """The virtual printers' folder, strictly, without their uploads in progress (VP_UPLOADS): a slicer sending a file
+    during the backup no longer fails it. The folder is made before the first inventory if it is missing (the virtual
+    printers make it when they start anyway), so its creation mid-copy cannot change the parent. A restore leaves the
+    folder without it; the virtual printers make it again."""
+    try:
+        (virtual_printer / VP_UPLOADS).mkdir(exist_ok=True)  # SEC-PATH-OK: a fixed subtree name under the VP root.
+    except OSError:
+        pass  # a read-only folder: no upload can be written into it during the copy either
+    copy_tree(virtual_printer, virtual_printer_copy, exclude=virtual_printer / VP_UPLOADS)
+
+
 def stage_library_thumbnails(library: Path, library_copy: Path) -> None:
     """The library's pictures, last and strictly: the caller holds the library preview publications paused, so
     nothing is published into them meanwhile (Codex A-R5). A library that never had pictures has none to copy."""
@@ -198,6 +214,8 @@ def stage_files(settings, data_dir: Path, staging: Path) -> None:
                 copy_library(source, target)  # its pictures: stage_library_thumbnails, under the publication pause
             elif name == "archive":
                 copy_archive(source, target)  # without its downloads in progress
+            elif name == "virtual_printer":
+                copy_virtual_printer(source, target)  # without its uploads in progress
             else:
                 copy_tree(source, target)
         else:

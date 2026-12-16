@@ -533,9 +533,14 @@ class FTPSession:
         _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
+            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file.
+            if filename in ("", ".", ".."):
+                await self.send(553, "File name not allowed")
+                await self._close_data_connection()
+                return
             file_path = (
                 arrival / filename
-            )  # SEC-PATH-OK: filename = Path(arg).name — basename only; pathlib .name never yields '..'
+            )  # SEC-PATH-OK: filename = Path(arg).name, a basename, and never "", "." or ".." (refused above)
 
             logger.info("FTP receiving file: %s from %s", filename, self.remote_ip)
 
@@ -830,8 +835,13 @@ class VirtualPrinterFTPServer:
 
         # Ensure upload directory exists
         self.upload_dir.mkdir(parents=True, exist_ok=True)
+        # ``cache`` comes from upstream; nothing reads or writes it (``CWD`` accepts any folder), so a folder
+        # that cannot be made or read – a network data folder answering EIO – never stops the server.
         cache_dir = self.upload_dir / "cache"
-        cache_dir.mkdir(exist_ok=True)
+        try:
+            cache_dir.mkdir(exist_ok=True)
+        except OSError as e:
+            logger.warning("[%s] Could not make %s: %s", self.vp_name, cache_dir, e)
         await asyncio.to_thread(_clear_unheld_arrivals, self.upload_dir)
 
         # Create SSL context for implicit FTPS (TLS from byte 0)
