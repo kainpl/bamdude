@@ -1847,9 +1847,10 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
     producing a single-material print (#1881).
 
     The wall, surface and infill pickers name slots the same way and count
-    too (:func:`process_slots_in_config`, upstream #3736). Returns the empty
-    set when no such key names a slot (supports off for the support pair,
-    0 == "same as model"), the project has no embedded settings, or the
+    too (:func:`process_slots_in_config`, upstream #3736), Bambu Studio's own
+    only when the designer picked them (:func:`file_slot_settings`). Returns
+    the empty set when no such key names a slot (supports off for the support
+    pair, 0 == "same as model"), the project has no embedded settings, or the
     file isn't a valid 3MF.
     """
     if "Metadata/project_settings.config" not in zf.namelist():
@@ -1860,7 +1861,7 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
         return set()
     if not isinstance(cfg, dict):
         return set()
-    return process_slots_in_config(cfg)
+    return process_slots_in_config(file_slot_settings(cfg))
 
 
 # Process keys whose value names a filament slot (1..N, 0 = "the object's own
@@ -1870,6 +1871,7 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile) -> set[int]:
 # ``wall_filament`` / ``sparse_infill_filament`` / ``solid_infill_filament``
 # (which OrcaSlicer also reads, as older names of its own).
 SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
+BAMBU_REGION_SLOT_KEYS = ("wall_filament", "sparse_infill_filament", "solid_infill_filament")
 REGION_SLOT_KEYS = (
     "outer_wall_filament_id",
     "inner_wall_filament_id",
@@ -1877,10 +1879,29 @@ REGION_SLOT_KEYS = (
     "bottom_surface_filament_id",
     "internal_solid_filament_id",
     "sparse_infill_filament_id",
-    "wall_filament",
-    "sparse_infill_filament",
-    "solid_infill_filament",
+    *BAMBU_REGION_SLOT_KEYS,
 )
+
+
+def file_slot_settings(cfg: dict[str, object]) -> dict[str, object]:
+    """A 3MF's ``project_settings.config`` as the slot readers take it.
+
+    Bambu Studio up to 2.3 wrote its three region pickers into every project as
+    ``"1"``, a default the part's own filament overrode; from 2.4 the default is
+    ``"0"``. A file's value is the designer's only when the file lists the key
+    among the process settings it changed from the system preset
+    (``different_settings_to_system``, entry 0), so an unlisted one is left
+    out: the way the Bambu Studio that wrote it read it, the way OrcaSlicer reads
+    a legacy ``"1"`` (as Default), and the way every profile slice sees it (the
+    resolved preset's ``"0"`` replaces the file's). Bambu Studio from 2.9.1
+    slicing such a file *as designed* does print walls and infill with slot 1,
+    but that slice loads none of the filament profiles this count decides.
+    """
+    changed = cfg.get("different_settings_to_system")
+    picked: set[str] = set()
+    if isinstance(changed, list) and changed and isinstance(changed[0], str):
+        picked = {part.strip() for part in changed[0].split(";")}
+    return {k: v for k, v in cfg.items() if k not in BAMBU_REGION_SLOT_KEYS or k in picked}
 
 
 def process_slots_in_config(cfg: dict[str, object]) -> set[int]:

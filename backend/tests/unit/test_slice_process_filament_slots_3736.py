@@ -35,6 +35,15 @@ def _source(project_settings: dict | None) -> bytes:
 
 FILE_NO_SUPPORT_SLOT = {"enable_support": "1", "support_filament": "0", "support_interface_filament": "0"}
 FILE_PVA_SUPPORT = {"enable_support": "1", "support_filament": "2", "support_interface_filament": "2"}
+# What Bambu Studio up to 2.3 wrote into every project: its own region pickers at
+# "1", a default the part's filament overrode, and not among the changed keys.
+FILE_OLD_BAMBU_STUDIO = {
+    "enable_support": "0",
+    "wall_filament": "1",
+    "sparse_infill_filament": "1",
+    "solid_infill_filament": "1",
+    "different_settings_to_system": ["enable_support;wall_loops", "", ""],
+}
 
 
 class TestProcessFilamentSlots:
@@ -65,7 +74,12 @@ class TestProcessFilamentSlots:
         assert _process_filament_slots(process, _source(None)) == {4}
 
     def test_a_raft_in_the_file_keeps_its_support_slot_under_a_standard_preset(self):
-        """The file's raft is read as the file's supports are: the stub does not set it."""
+        """The stub does not set the raft, so the file's raft counts its support slot.
+
+        This slice may not print it: the resolved standard preset has no raft, and
+        the #1881 carry takes supports, not a raft. The count errs on the side that
+        keeps the slot's own profile.
+        """
         process = json.dumps({"inherits": "0.20mm Standard", "from": "system"})
         source = _source({"enable_support": "0", "raft_layers": "2", "support_filament": "2"})
 
@@ -79,6 +93,18 @@ class TestProcessFilamentSlots:
 
     def test_unreadable_process_json_falls_back_to_the_file(self):
         assert _process_filament_slots("not json", _source(FILE_PVA_SUPPORT)) is None
+
+    def test_an_old_bambu_studio_default_names_no_slot(self):
+        """Bambu Studio before 2.4 wrote "1" into its region pickers; the resolved preset's "0" replaces it."""
+        process = json.dumps({"inherits": "0.20mm Standard", "from": "system"})
+
+        assert _process_filament_slots(process, _source(FILE_OLD_BAMBU_STUDIO)) == set()
+
+    def test_a_region_picker_the_designer_picked_counts(self):
+        process = json.dumps({"inherits": "0.20mm Standard", "from": "system"})
+        picked = {"wall_filament": "3", "different_settings_to_system": ["wall_filament;wall_loops", ""]}
+
+        assert _process_filament_slots(process, _source({**FILE_OLD_BAMBU_STUDIO, **picked})) == {3}
 
 
 class TestProcessSlotsInConfig:
@@ -129,6 +155,10 @@ PLA, PLA_2, PETG = "Bambu PLA Basic @BBL A1M", "Bambu PLA Matte @BBL A1M", "Bamb
 
 
 def _plate_uses_slot_1(project_settings: dict) -> bytes:
+    return _plate_on_slot(1, project_settings)
+
+
+def _plate_on_slot(slot: int, project_settings: dict) -> bytes:
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("3D/3dmodel.model", "<model/>")
@@ -136,7 +166,7 @@ def _plate_uses_slot_1(project_settings: dict) -> bytes:
         zf.writestr(
             "Metadata/model_settings.config",
             '<?xml version="1.0" encoding="UTF-8"?>\n<config>'
-            '<object id="1"><metadata key="extruder" value="1"/></object>'
+            f'<object id="1"><metadata key="extruder" value="{slot}"/></object>'
             '<plate><metadata key="plater_id" value="1"/><model_instance>'
             '<metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/>'
             '<metadata key="identify_id" value="1"/></model_instance></plate></config>',
@@ -237,3 +267,12 @@ class TestTheSlice:
 
     async def test_slice_all_rewrites_nothing(self):
         assert await _slice(_plate_uses_slot_1(FILE_NO_SUPPORT_SLOT), plate=0) == {"sliced": True}
+
+    async def test_an_old_bambu_studio_default_keeps_slot_one_unused(self):
+        """The plate prints with slot 2 only: slot 1 takes slot 2's profile, as the other unused slot does."""
+        assert (await _slice(_plate_on_slot(2, FILE_OLD_BAMBU_STUDIO)))["sent"] == [PLA_2, PLA_2, PLA_2]
+
+
+def test_the_dialog_reads_an_old_bambu_studio_default_as_no_slot():
+    """The Slice dialog's slots come from the file alone (``plate_used_slots`` without process slots)."""
+    assert slicer_3mf_convert.plate_used_slots(_plate_on_slot(2, FILE_OLD_BAMBU_STUDIO), 1) == {2}

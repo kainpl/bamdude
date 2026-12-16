@@ -186,6 +186,7 @@ from backend.app.utils.threemf_tools import (
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
+    file_slot_settings,
     process_slots_in_config,
     repair_3mf_model_settings,
     sanitize_project_settings_sentinels,
@@ -2964,12 +2965,13 @@ _PROCESS_SLOT_KEYS = ("enable_support", "enforce_support_layers", "raft_layers",
 def _process_filament_slots(process_json: str, source_3mf_bytes: bytes) -> set[int] | None:
     """The support and region-picker slots of the settings the slice runs with (upstream #3736).
 
-    Starts from the source 3MF's settings for those keys and lets every key the
-    process JSON sets win: the #1881 carry, the design picks and the slice
-    dialog's own settings are all written into it. A standard preset arrives
-    as an ``inherits`` stub without these keys, so the file's values still
-    count there, as before. ``None`` when the process JSON can't be read, and
-    the caller then reads the file alone.
+    Starts from the source 3MF's settings for those keys (a Bambu Studio region
+    picker only when its designer picked it, :func:`file_slot_settings`) and
+    lets every key the process JSON sets win: the #1881 carry, the design picks
+    and the slice dialog's own settings are all written into it. A standard
+    preset arrives as an ``inherits`` stub without these keys, so the file's
+    values still count there, as before. ``None`` when the process JSON can't
+    be read, and the caller then reads the file alone.
     """
     from io import BytesIO
 
@@ -2985,6 +2987,7 @@ def _process_filament_slots(process_json: str, source_3mf_bytes: bytes) -> set[i
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 src_cfg = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
                 if isinstance(src_cfg, dict):
+                    src_cfg = file_slot_settings(src_cfg)
                     merged.update({k: src_cfg[k] for k in _PROCESS_SLOT_KEYS if k in src_cfg})
     except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError):
         pass
