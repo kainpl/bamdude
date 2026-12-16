@@ -997,33 +997,6 @@ class TestVirtualPrinterInstance:
         assert item.manual_start is True
         assert item.position == 6  # appended after the 5 existing pending items
 
-    # ========================================================================
-    # _extract_plate_id_from_metadata helper (Audit-2 redesign)
-    # ========================================================================
-
-    def test_extract_plate_id_from_metadata_single_plate(self):
-        """Single-entry plates list → return that plate's index."""
-        from backend.app.services.virtual_printer.manager import VirtualPrinterInstance
-
-        meta = {"plates": [{"index": 3}]}
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata(meta) == 3
-
-    def test_extract_plate_id_from_metadata_multi_plate_returns_none(self):
-        """Multi-plate container → caller should default to plate 1, helper returns None."""
-        from backend.app.services.virtual_printer.manager import VirtualPrinterInstance
-
-        meta = {"plates": [{"index": 1}, {"index": 2}]}
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata(meta) is None
-
-    def test_extract_plate_id_from_metadata_no_plates_returns_none(self):
-        """Missing / non-dict / empty plates list → None."""
-        from backend.app.services.virtual_printer.manager import VirtualPrinterInstance
-
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata(None) is None
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata({}) is None
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata({"plates": []}) is None
-        assert VirtualPrinterInstance._extract_plate_id_from_metadata({"plates": "broken"}) is None
-
     @pytest.mark.asyncio
     async def test_add_to_auto_queue_skips_non_3mf(self, tmp_path):
         """Non-3MF uploads are deleted, no AutoQueueItem created."""
@@ -1249,6 +1222,8 @@ class TestVirtualPrinterManager:
             # comparison, and the third that would restart every VP on every
             # sync if left as a truthy MagicMock attribute.
             "save_ams_mapping": False,
+            # m314 (#153): the instance's own default, for the same reason.
+            "send_to_library": False,
             "nozzle_diameter": "0.4",
             "nozzle_flow": "standard",
             "tailscale_disabled": True,

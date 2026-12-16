@@ -2382,7 +2382,7 @@
   "r3": "n/a",
   "rule": "the apply's attach: product gate -> orders -> working plan (before_publish), then every touched lane ascending, the preview recomputed under them, then _write; a changed revision writes nothing"
  },
- "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_auto_queue.attach": {
+ "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._enqueue_auto_queue.attach": {
   "class": "shared-new",
   "filament": "door: the sender of a personal access code, by author_filament_scope before the publication (N37); the virtual printer's own code is no person (N7)",
   "fk": {
@@ -2394,9 +2394,9 @@
   "lock": "shared-new",
   "owner": "publication",
   "r3": "missing",
-  "rule": "new AutoQueue row"
+  "rule": "new AutoQueue rows, one per plate of the upload, in one publication"
  },
- "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._add_to_print_queue.attach": {
+ "backend/app/services/virtual_printer/manager.py::VirtualPrinterInstance._enqueue_print_queue.attach": {
   "class": "lane:queue_scope_lock",
   "filament": "door: the sender of a personal access code, by author_filament_scope in prepare_routing (N37); the virtual printer's own code is no person (N7)",
   "fk": {

@@ -5,11 +5,14 @@ bound to its dedicated IP address, regardless of mode.
 """
 
 import asyncio
+import hashlib
 import logging
 import math
+import re
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -190,6 +193,43 @@ _SLICER_OPTIONS_WAIT_TIMEOUT = 5.0
 # wireless slicer, NIC drop+retry) and the scheduler tick interval before
 # dispatch picks the item up.
 _RECENT_QUEUE_ITEM_TTL = 30.0
+
+# «Send» goes to the library (#153): how far apart a slicer's print command and its upload may stand and
+# still be one Print, in either order. The worst lag measured is 2.1 s (#1780 round 3); this is room for a
+# loaded network, not for a person pressing Print later -- that is a new upload with its own command.
+_PRINT_COMMAND_WINDOW = 15.0
+# Bound on uploads waiting out that window for their print command.
+_KEPT_UPLOADS_LIMIT = 128
+# A print command names its bytes only by a real MD5 digest. Orca sends one; Bambu Studio's LAN print sends
+# none or a sentinel, which proves nothing either way.
+_MD5_DIGEST = re.compile(r"[0-9a-fA-F]{32}")
+
+
+@dataclass(frozen=True)
+class _KeptUpload:
+    """An upload in the library that the slicer's print command, within the window, still queues."""
+
+    library_file: object
+    md5: str
+    sender: "Sender | None"
+    at: float
+
+
+def _file_md5(path: Path) -> str:
+    digest = hashlib.md5(usedforsecurity=False)
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _md5_agrees(command: dict, upload_md5: str) -> bool:
+    """Whether a print command may be this upload's: one naming a digest is only for those bytes."""
+    named = command.get("md5")
+    if isinstance(named, str) and _MD5_DIGEST.fullmatch(named):
+        return named.lower() == upload_md5
+    return True
+
 
 # How often the camera worker's bridge gets the accepted codes anew while its lease lives (N37):
 # a person who loses the camera, the printer or their code is out within this, a new one is in.
@@ -398,6 +438,7 @@ class VirtualPrinterInstance:
         queue_force_color_match: bool = False,
         gcode_injection: bool = False,
         save_ams_mapping: bool = False,
+        send_to_library: bool = False,
         nozzle_diameter: str = "0.4",
         nozzle_flow: str = "standard",
         bind_ip: str = "",
@@ -423,6 +464,8 @@ class VirtualPrinterInstance:
         self.queue_force_color_match = queue_force_color_match
         self.gcode_injection = gcode_injection
         self.save_ams_mapping = save_ams_mapping
+        # Queue modes: only an upload the slicer prints is queued; a Send stays in the library (#153).
+        self.send_to_library = send_to_library
         self.nozzle_diameter = nozzle_diameter
         self.nozzle_flow = nozzle_flow
         self.bind_ip = bind_ip
@@ -478,6 +521,15 @@ class VirtualPrinterInstance:
         # so the dict stays bounded.
         self._slicer_print_options: dict[str, dict] = {}
         self._slicer_print_options_events: dict[str, asyncio.Event] = {}
+        # «Send» goes to the library (#153): when each stashed command came, and the uploads in the
+        # library still waiting out ``_PRINT_COMMAND_WINDOW`` for theirs.
+        self._slicer_print_options_at: dict[str, float] = {}
+        self._kept_uploads: dict[str, _KeptUpload] = {}
+        # Every ``sequence_id`` bound to or used by an upload of each name, and when (a repeat is ignored).
+        self._used_commands: dict[str, dict[str, float]] = {}
+        # The newest arrival of each name still being stored, and the command bound to an arrival being stored.
+        self._arrivals: dict[str, object] = {}
+        self._bound_commands: dict[object, tuple[dict, float]] = {}
 
         # Queue items recently committed by ``_add_to_print_queue``, keyed by
         # FTP filename. Used by ``on_print_command`` to retroactively stamp the
@@ -700,7 +752,9 @@ class VirtualPrinterInstance:
         # Anything unexpected falls back to file_manager rather than
         # silently dropping the file.
         try:
-            if self.mode == "print_queue":
+            if self.mode in ("print_queue", "auto_queue") and self.send_to_library:
+                await self._receive_print_or_send(file_path, source_ip, sender=sender)
+            elif self.mode == "print_queue":
                 await self._add_to_print_queue(file_path, source_ip, sender=sender)
             elif self.mode == "auto_queue":
                 await self._add_to_auto_queue(file_path, source_ip, sender=sender)
@@ -717,6 +771,8 @@ class VirtualPrinterInstance:
             if (
                 self.activities.closing
                 and self.mode in ("print_queue", "auto_queue")
+                # A Send carries no print command by design: nothing is missing.
+                and not self.send_to_library
                 and file_path.suffix.lower() == ".3mf"
                 and options_key not in self._options_seen
             ):
@@ -831,6 +887,9 @@ class VirtualPrinterInstance:
         # those defaults to the real printer.
         if self.mode not in ("print_queue", "auto_queue"):
             return
+        if self.send_to_library:
+            await self._print_command_decides(_options_key(data.get("file") or filename, sender), data)
+            return
         # Stash key must match ``_add_to_print_queue``'s lookup, which uses
         # ``file_path.name`` (the FTP filename WITH extension). The slicer's
         # ``subtask_name`` (== this method's ``filename`` arg) is the bare
@@ -865,6 +924,198 @@ class VirtualPrinterInstance:
             await self._restamp_recent_auto_item(stash_key, data)
         else:
             await self._restamp_recent_queue_item(stash_key, data)
+
+    async def _receive_print_or_send(self, file_path: Path, source_ip: str, sender: "Sender | None" = None) -> None:
+        """Store the upload, and queue it only when the slicer printed it («Send» goes to the library, #153).
+
+        Bambu Studio and Orca tell their two buttons apart on the wire: Print follows the upload with an
+        MQTT ``project_file``, Send uploads and nothing more. The file goes to the library at once -- the
+        FTP session waits for nothing -- and becomes a queued job only by a print command of its own: the
+        same sender and name, the same bytes when the command names a digest, one that came no more than
+        ``_PRINT_COMMAND_WINDOW`` before the upload ended, while it was being stored, or within the window
+        after. A stashed command older than that is dropped, never used, and a repeat of a command already
+        used (its ``sequence_id``) queues nothing.
+        """
+        if not self._session_factory:
+            logger.error("Cannot store the upload: no database session factory configured")
+            return
+        if file_path.suffix.lower() != ".3mf":
+            # Not a job (a cover image, slicer junk): dropped, as in every mode.
+            await self._save_to_library(file_path, source_ip, sender=sender)
+            return
+        key = _options_key(file_path.name, sender)
+        # This upload supersedes one of its name still waiting for a command, before the first await: Bambu
+        # Studio sends Print's command right after the FTP 226, while this upload is still being stored, and
+        # it must find no earlier Send to attach to. That one stays a Send in the library. A command that comes
+        # while uploads of the name are being stored is bound to the newest of them at that moment, whichever
+        # ends first (reviews r2, r3); an older one with no command of its own ends as a Send.
+        self._kept_uploads.pop(key, None)
+        token = object()
+        self._arrivals[key] = token
+        arrived = time.monotonic()
+        try:
+            md5 = await asyncio.to_thread(_file_md5, file_path)
+            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
+        finally:
+            newest = self._arrivals.get(key) is token
+            if newest:
+                del self._arrivals[key]
+            bound = self._bound_commands.pop(token, None)
+        if not library_file:
+            return
+        if bound is not None:
+            command, came = bound
+            if _md5_agrees(command, md5):
+                logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, file_path.name)
+                self._note_used_command(key, command)
+                await self._enqueue_printed(library_file, command, sender, key)
+                return
+            # It names other bytes: an upload of the name still on its way is its own.
+            self._forget_command(key, command)
+            self._stash_command(key, command, came)
+        if not newest:
+            logger.info(
+                "[VP %s] %s: a newer upload of the name came while it was stored – it stays a Send in the library",
+                self.name,
+                file_path.name,
+            )
+            return
+        # A command that landed first -- before the upload, or during the awaits above.
+        command = self._fresh_print_command(key, md5, arrived)
+        if command is not None:
+            logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, file_path.name)
+            self._note_used_command(key, command)
+            await self._enqueue_printed(library_file, command, sender, key)
+            return
+        now = time.monotonic()
+        self._kept_uploads = {k: v for k, v in self._kept_uploads.items() if now - v.at <= _PRINT_COMMAND_WINDOW}
+        self._kept_uploads.pop(key, None)
+        while len(self._kept_uploads) >= _KEPT_UPLOADS_LIMIT:
+            self._kept_uploads.pop(next(iter(self._kept_uploads)))
+        self._kept_uploads[key] = _KeptUpload(library_file, md5, sender, now)
+        logger.info(
+            "[VP %s] %s saved to the library; a print command within %.0f s queues it, else it was a Send",
+            self.name,
+            file_path.name,
+            _PRINT_COMMAND_WINDOW,
+        )
+
+    def _fresh_print_command(self, key: str, md5: str, arrived: float) -> dict | None:
+        """The stashed print command of the upload under ``key``, if it is fresh and for these bytes.
+
+        Fresh is measured from when the upload ``arrived``, not after its storing: a command that came while
+        a large file was being stored is this upload's however long that took.
+        """
+        command = self._slicer_print_options.get(key)
+        if command is None:
+            return None
+        at = self._slicer_print_options_at.get(key)
+        if at is None or arrived - at > _PRINT_COMMAND_WINDOW:
+            # Stale: it never turns a Send into a print.
+            self._slicer_print_options.pop(key, None)
+            self._slicer_print_options_at.pop(key, None)
+            return None
+        if self._is_repeat(key, command):
+            # A copy of a command an upload of the name already took (it came first and stayed): never used.
+            self._slicer_print_options.pop(key, None)
+            self._slicer_print_options_at.pop(key, None)
+            return None
+        if not _md5_agrees(command, md5):
+            # It names other bytes: an upload still on its way is its own.
+            return None
+        self._slicer_print_options.pop(key, None)
+        self._slicer_print_options_at.pop(key, None)
+        return command
+
+    def _note_used_command(self, key: str, command: dict) -> None:
+        """Remember the ``sequence_id`` of a command bound to or used by an upload of ``key``, for the window."""
+        sequence = command.get("sequence_id")
+        if sequence is None:
+            return
+        now = time.monotonic()
+        pruned = {}
+        for name, sequences in self._used_commands.items():
+            fresh = {s: at for s, at in sequences.items() if now - at <= _PRINT_COMMAND_WINDOW}
+            if fresh:
+                pruned[name] = fresh
+        self._used_commands = pruned
+        if key not in self._used_commands:
+            while len(self._used_commands) >= _KEPT_UPLOADS_LIMIT:
+                self._used_commands.pop(next(iter(self._used_commands)))
+        self._used_commands.setdefault(key, {})[str(sequence)] = now
+        # A copy of it already waiting in the stash (a command-first slicer firing twice) goes now: kept, it
+        # could outlive this record and queue the next Send of the name (review r5).
+        stashed = self._slicer_print_options.get(key)
+        if stashed is not None and str(stashed.get("sequence_id")) == str(sequence):
+            self._slicer_print_options.pop(key, None)
+            self._slicer_print_options_at.pop(key, None)
+
+    def _forget_command(self, key: str, command: dict) -> None:
+        """A bound command that named other bytes goes back to wait for its own upload: it is no repeat."""
+        sequence = command.get("sequence_id")
+        if sequence is not None and key in self._used_commands:
+            self._used_commands[key].pop(str(sequence), None)
+
+    def _is_repeat(self, key: str, data: dict) -> bool:
+        """Whether a command is a copy of one already bound to or used by an upload of this name (``sequence_id``).
+
+        A slicer may send ``project_file`` twice. Bambu Studio numbers every command anew, so a second Print
+        -- of the next plate of the same project, which uploads under the same name -- is never a repeat.
+        """
+        sequence = data.get("sequence_id")
+        if sequence is None:
+            return False
+        at = self._used_commands.get(key, {}).get(str(sequence))
+        return at is not None and time.monotonic() - at <= _PRINT_COMMAND_WINDOW
+
+    async def _print_command_decides(self, key: str, data: dict) -> None:
+        """A print command, with «Send» going to the library: it queues its upload, or waits for it."""
+        if self._is_repeat(key, data):
+            # Already used: waiting in the stash, it would turn the next Send of this name into a print.
+            logger.info("[VP %s] %s: a repeat of the print command that queued it – ignored", self.name, key)
+            return
+        storing = self._arrivals.get(key)
+        if storing is not None and storing not in self._bound_commands:
+            # An upload of the name is being stored now -- Bambu Studio sends Print's command right after the
+            # FTP 226. The command is that upload's, the newest of the name at this moment, however the
+            # storing of it and of any other upload of the name ends. Only the first is bound; a copy of it is a
+            # repeat from now on (review r4).
+            self._bound_commands[storing] = (dict(data), time.monotonic())
+            self._note_used_command(key, data)
+            return
+        kept = self._kept_uploads.get(key)
+        if kept is not None and time.monotonic() - kept.at > _PRINT_COMMAND_WINDOW:
+            del self._kept_uploads[key]
+            kept = None
+        if kept is not None and _md5_agrees(data, kept.md5):
+            del self._kept_uploads[key]
+            logger.info("[VP %s] %s: the slicer printed it – queuing", self.name, key.rpartition("/")[2])
+            self._note_used_command(key, data)
+            await self._enqueue_printed(kept.library_file, dict(data), kept.sender, key)
+            return
+        # No upload of it in the window yet: the command came first. It waits for its upload, as long as
+        # the window lasts.
+        self._stash_command(key, data, time.monotonic())
+
+    def _stash_command(self, key: str, data: dict, came: float) -> None:
+        """Let a print command wait for its upload, with the time it came (it is used only within the window)."""
+        while len(self._slicer_print_options) >= _SLICER_OPTIONS_CACHE_LIMIT:
+            stale_key = next(iter(self._slicer_print_options))
+            self._slicer_print_options.pop(stale_key, None)
+            self._slicer_print_options_at.pop(stale_key, None)
+        self._slicer_print_options.pop(key, None)
+        self._slicer_print_options[key] = dict(data)
+        self._slicer_print_options_at = {
+            k: v for k, v in self._slicer_print_options_at.items() if k in self._slicer_print_options
+        }
+        self._slicer_print_options_at[key] = came
+
+    async def _enqueue_printed(self, library_file, command: dict, sender: "Sender | None", key: str) -> None:
+        """Queue an upload the slicer printed, as this virtual printer's queue mode says."""
+        if self.mode == "auto_queue":
+            await self._enqueue_auto_queue(library_file, command, sender, key, retro=False)
+        else:
+            await self._enqueue_print_queue(library_file, command, sender, key, retro=False)
 
     async def _consume_late_slicer_options(self, filename: str) -> None:
         """Apply a slicer command that landed during a queue-add's own awaits.
@@ -1507,20 +1758,30 @@ class VirtualPrinterInstance:
         options_key = _options_key(file_path.name, sender)
         slicer_opts = await self._take_slicer_options(options_key)
 
+        # Step 1: save to library (handles file copy + metadata extraction
+        # + cleanup of source temp + WS broadcast). Returns the persisted
+        # ``LibraryFile`` row or None on failure; it never raises.
+        library_file = await self._save_to_library(file_path, source_ip, sender=sender)
+        if not library_file:
+            logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
+            return
+        await self._enqueue_print_queue(library_file, slicer_opts, sender, options_key, retro=True)
+
+    async def _enqueue_print_queue(
+        self, library_file, slicer_opts: dict | None, sender: "Sender | None", options_key: str, *, retro: bool
+    ) -> None:
+        """Queue a library file the virtual printer has stored, on a printer's queue (step 2).
+
+        ``slicer_opts``: the slicer's ``project_file`` options, or None. ``retro``: the upload's own
+        intake, which waited for the options -- it registers the rows for the late-MQTT stamp and takes a
+        command that landed during its awaits. A print command that decided a Send-or-Print upload
+        (#153) brought its options with it: nothing is late, and a stashed command is the NEXT upload's.
+        """
         from fastapi import HTTPException
 
         from backend.app.services.virtual_printer import user_codes
 
-        library_file = None
         try:
-            # Step 1: save to library (handles file copy + metadata extraction
-            # + cleanup of source temp + WS broadcast). Returns the persisted
-            # ``LibraryFile`` row or None on failure.
-            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
-            if not library_file:
-                logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
-                return
-
             # Step 2: pick a queue based on the library row's metadata, copy the
             # file into queue-sources and link the queue items to that copy.
             from backend.app.models.print_queue import PrintQueueItem
@@ -1831,20 +2092,21 @@ class VirtualPrinterInstance:
                 # handed straight back rather than left for the grace window.
                 await discard_staged(staged)
                 raise
-            # Track the freshly-committed queue items so ``on_print_command``
-            # can retroactively stamp slicer-side fields if the MQTT
-            # ``project_file`` lands AFTER the ``_SLICER_OPTIONS_WAIT_TIMEOUT``
-            # window expired — the #1780 round-3 race. Eviction of stale
-            # entries here keeps the dict bounded; the queue path is the only
-            # writer, so doing it on commit is enough.
-            now = time.monotonic()
-            cutoff = now - _RECENT_QUEUE_ITEM_TTL
-            self._recent_queue_items = {k: v for k, v in self._recent_queue_items.items() if v[1] > cutoff}
-            self._recent_queue_items[options_key] = (list(queue_item_ids), now)
-            # Last-chance check for a command that landed while we were
-            # saving/committing — shared with the auto-queue path so the
-            # two cannot drift (see ``_consume_late_slicer_options``).
-            await self._consume_late_slicer_options(options_key)
+            if retro:
+                # Track the freshly-committed queue items so ``on_print_command``
+                # can retroactively stamp slicer-side fields if the MQTT
+                # ``project_file`` lands AFTER the ``_SLICER_OPTIONS_WAIT_TIMEOUT``
+                # window expired — the #1780 round-3 race. Eviction of stale
+                # entries here keeps the dict bounded; the queue path is the only
+                # writer, so doing it on commit is enough.
+                now = time.monotonic()
+                cutoff = now - _RECENT_QUEUE_ITEM_TTL
+                self._recent_queue_items = {k: v for k, v in self._recent_queue_items.items() if v[1] > cutoff}
+                self._recent_queue_items[options_key] = (list(queue_item_ids), now)
+                # Last-chance check for a command that landed while we were
+                # saving/committing — shared with the auto-queue path so the
+                # two cannot drift (see ``_consume_late_slicer_options``).
+                await self._consume_late_slicer_options(options_key)
             from backend.app.services.queue_add_effects import announce_queue_add
 
             await announce_queue_add(staged.receipt.display_filename, printer_id, sessions=self._session_factory)
@@ -1869,9 +2131,9 @@ class VirtualPrinterInstance:
                     library_file.id,
                 )
         except user_codes.SenderRefused as refused:
-            logger.warning("[VP %s] %s not queued: %s", self.name, file_path.name, refused)
+            logger.warning("[VP %s] %s not queued: %s", self.name, library_file.filename, refused)
         except HTTPException as exc:
-            if sender is not None and library_file is not None and _is_routing_refusal(exc):
+            if sender is not None and _is_routing_refusal(exc):
                 await self._tell_sender_not_queued(sender, library_file.filename, exc.detail)
             else:
                 logger.exception("[VP %s] Error adding to print queue: %s", self.name, exc)
@@ -1960,19 +2222,27 @@ class VirtualPrinterInstance:
         options_key = _options_key(file_path.name, sender)
         slicer_opts = await self._take_slicer_options(options_key)
 
+        # Step 1: save to library. Returns the persisted LibraryFile or
+        # None on failure (handles file copy + metadata + cleanup); it never raises.
+        library_file = await self._save_to_library(file_path, source_ip, sender=sender)
+        if not library_file:
+            logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
+            return
+        await self._enqueue_auto_queue(library_file, slicer_opts, sender, options_key, retro=True)
+
+    async def _enqueue_auto_queue(
+        self, library_file, slicer_opts: dict | None, sender: "Sender | None", options_key: str, *, retro: bool
+    ) -> None:
+        """Drop a library file the virtual printer has stored into the auto-queue tier (step 2).
+
+        One row per plate of a multi-plate upload (Print all / Send all), as the printer-queue intake
+        (#1733) and the web door's ``plate_ids`` make them. ``retro``: as ``_enqueue_print_queue``.
+        """
         from fastapi import HTTPException
 
         from backend.app.services.virtual_printer import user_codes
 
-        library_file = None
         try:
-            # Step 1: save to library. Returns the persisted LibraryFile or
-            # None on failure (handles file copy + metadata + cleanup).
-            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
-            if not library_file:
-                logger.error("[VP %s] Failed to save to library: %s", self.name, file_path.name)
-                return
-
             import json
 
             from sqlalchemy import func as sa_func, select as sa_select
@@ -1996,14 +2266,15 @@ class VirtualPrinterInstance:
             plan = plan_capture(library_file=library_file)
             staged = await capture_staged(plan)
             try:
-                plate_id = self._extract_plate_id_from_metadata(library_file.file_metadata)
-                strict_requirements = await staged_requirements(
-                    staged,
-                    PrintRequirementsCache(),
-                    library_file=library_file,
-                    plate_id=plate_id,
-                )
-                plate_id = strict_requirements.resolved_plate_id
+                # Each plate's requirements out of the ONE copy; a single plate -- or metadata naming
+                # none -- is one row whose plate the captured bytes resolve (or refuse as ambiguous).
+                cache = PrintRequirementsCache()
+                plate_requirements = [
+                    await staged_requirements(staged, cache, library_file=library_file, plate_id=plate)
+                    for plate in self._extract_plate_indices_from_metadata(library_file.file_metadata)
+                ]
+                # The file's model and nozzle are the same on every plate.
+                strict_requirements = plate_requirements[0]
                 filament_overrides_json = None
 
                 sliced_model: str | None = None
@@ -2018,9 +2289,9 @@ class VirtualPrinterInstance:
                         from backend.app.services.filament_intake import ensure_job_allowed
                         from backend.app.services.filament_policy import choices_policy
 
-                        ensure_job_allowed(
-                            await author_filament_scope(db, sender.user_id), strict_requirements, choices_policy({})
-                        )
+                        scope = await author_filament_scope(db, sender.user_id)
+                        for requirements in plate_requirements:
+                            ensure_job_allowed(scope, requirements, choices_policy({}))
                     # Precedence per flag: slicer value -> system fallback row for
                     # the TARGET MODEL -> column default — the same ladder as
                     # ``_add_to_print_queue``, resolved before a printer exists.
@@ -2051,11 +2322,11 @@ class VirtualPrinterInstance:
                 # parser, which then treats the row as if it had no
                 # requirements. The /auto-queue/ POST route already does this
                 # right (`auto_queue.py:268`); this aligns the VP path.
-                required_types_json = (
-                    json.dumps(list(dict.fromkeys(f["type"] for f in strict_requirements.used_filaments)))
-                    if strict_requirements.used_filaments
-                    else None
-                )
+                def required_types_json(requirements) -> str | None:
+                    if not requirements.used_filaments:
+                        return None
+                    return json.dumps(list(dict.fromkeys(f["type"] for f in requirements.used_filaments)))
+
                 target_model = strict_requirements.model or sliced_model
                 created_ids: list[int] = []
 
@@ -2068,39 +2339,42 @@ class VirtualPrinterInstance:
                             AutoQueueItem.status == "pending"
                         )
                     )
-                    item = AutoQueueItem(
-                        # The sender of a personal code (N37); NULL for the virtual printer's own.
-                        created_by_id=sender.user_id if sender is not None else None,
-                        queue_source_id=source.id,
-                        source_snapshot=queue_sources.snapshot_for(staged.receipt, source),
-                        library_file_id=library_file.id,
-                        archive_id=None,  # archive created at print-start by _run_print_library_file
-                        target_model=target_model,
-                        required_filament_types=required_types_json,
-                        filament_overrides=(json.dumps(filament_overrides_json) if filament_overrides_json else None),
-                        plate_id=plate_id,
-                        position=(max_pos or 0) + 1,
-                        status="pending",
-                        manual_start=not self.auto_dispatch,
-                        bed_levelling=bed_levelling,
-                        flow_cali=flow_cali,
-                        layer_inspect=layer_inspect,
-                        timelapse=timelapse,
-                        timelapse_storage=timelapse_storage,
-                        # Without a physical target, the slicer's AMS flag cannot specify a feed.
-                        feed_policy="auto",
-                        force_color_match=self.queue_force_color_match,
-                        nozzle_mapping=nozzle_mapping_json,
-                        # What the slicer itself chose; the assignment lays it over the profile (m243).
-                        slicer_options=_slicer_choices(slicer_opts) or None,
-                        # Per-VP auto-print G-code injection opt-in (#1516). Copied
-                        # onto the per-printer print_queue item when the scheduler
-                        # promotes this router row. No-op unless snippets exist.
-                        gcode_injection=self.gcode_injection,
-                    )
-                    db.add(item)
-                    await db.flush()
-                    created_ids.append(item.id)
+                    for offset, requirements in enumerate(plate_requirements, start=1):
+                        item = AutoQueueItem(
+                            # The sender of a personal code (N37); NULL for the virtual printer's own.
+                            created_by_id=sender.user_id if sender is not None else None,
+                            queue_source_id=source.id,
+                            source_snapshot=queue_sources.snapshot_for(staged.receipt, source),
+                            library_file_id=library_file.id,
+                            archive_id=None,  # archive created at print-start by _run_print_library_file
+                            target_model=target_model,
+                            required_filament_types=required_types_json(requirements),
+                            filament_overrides=(
+                                json.dumps(filament_overrides_json) if filament_overrides_json else None
+                            ),
+                            plate_id=requirements.resolved_plate_id,
+                            position=(max_pos or 0) + offset,
+                            status="pending",
+                            manual_start=not self.auto_dispatch,
+                            bed_levelling=bed_levelling,
+                            flow_cali=flow_cali,
+                            layer_inspect=layer_inspect,
+                            timelapse=timelapse,
+                            timelapse_storage=timelapse_storage,
+                            # Without a physical target, the slicer's AMS flag cannot specify a feed.
+                            feed_policy="auto",
+                            force_color_match=self.queue_force_color_match,
+                            nozzle_mapping=nozzle_mapping_json,
+                            # What the slicer itself chose; the assignment lays it over the profile (m243).
+                            slicer_options=_slicer_choices(slicer_opts) or None,
+                            # Per-VP auto-print G-code injection opt-in (#1516). Copied
+                            # onto the per-printer print_queue item when the scheduler
+                            # promotes this router row. No-op unless snippets exist.
+                            gcode_injection=self.gcode_injection,
+                        )
+                        db.add(item)
+                        await db.flush()
+                        created_ids.append(item.id)
 
                 # The row and the blob's own row are committed together, after the
                 # file is in its final place (§5 step 6). A personal code's sender is
@@ -2114,95 +2388,42 @@ class VirtualPrinterInstance:
                 # waiting out the GC's one-hour orphan grace for nothing.
                 await discard_staged(staged)
                 raise
-            # Same late-MQTT insurance as the print_queue path: if the
-            # slicer's command lands after the wait window, the retro
-            # stamp patches this still-pending row (see #1780 round 3).
-            # Prune on write, exactly as the print_queue registry does —
-            # nothing pops an entry whose MQTT arrived on time, so without
-            # this the dict grows one entry per print over the VP's uptime.
-            now = time.monotonic()
-            cutoff = now - _RECENT_QUEUE_ITEM_TTL
-            self._recent_auto_items = {k: v for k, v in self._recent_auto_items.items() if v[1] > cutoff}
-            self._recent_auto_items[options_key] = (list(created_ids), now)
-            # ...and the same last-chance: the registry above did not exist
-            # while the library save and commit were running, so a command
-            # that landed in that window is still sitting in the stash.
-            await self._consume_late_slicer_options(options_key)
+            if retro:
+                # Same late-MQTT insurance as the print_queue path: if the
+                # slicer's command lands after the wait window, the retro
+                # stamp patches this still-pending row (see #1780 round 3).
+                # Prune on write, exactly as the print_queue registry does —
+                # nothing pops an entry whose MQTT arrived on time, so without
+                # this the dict grows one entry per print over the VP's uptime.
+                now = time.monotonic()
+                cutoff = now - _RECENT_QUEUE_ITEM_TTL
+                self._recent_auto_items = {k: v for k, v in self._recent_auto_items.items() if v[1] > cutoff}
+                self._recent_auto_items[options_key] = (list(created_ids), now)
+                # ...and the same last-chance: the registry above did not exist
+                # while the library save and commit were running, so a command
+                # that landed in that window is still sitting in the stash.
+                await self._consume_late_slicer_options(options_key)
             from backend.app.services.queue_add_effects import announce_queue_add
 
             await announce_queue_add(staged.receipt.display_filename, sessions=self._session_factory)
             logger.info(
-                "[VP %s] Added to auto-queue (item %s, library_file=%s, target_model=%s, filaments=%s, force_color=%s)",
+                "[VP %s] Added to auto-queue (items %s, plates %s, library_file=%s, target_model=%s, force_color=%s)",
                 self.name,
-                created_ids[0],
+                created_ids,
+                [requirements.resolved_plate_id for requirements in plate_requirements],
                 library_file.id,
                 target_model,
-                required_types_json,
                 bool(filament_overrides_json),
             )
         except user_codes.SenderRefused as refused:
-            logger.warning("[VP %s] %s not queued: %s", self.name, file_path.name, refused)
+            logger.warning("[VP %s] %s not queued: %s", self.name, library_file.filename, refused)
         except HTTPException as exc:
-            if sender is not None and library_file is not None and _is_routing_refusal(exc):
+            if sender is not None and _is_routing_refusal(exc):
                 await self._tell_sender_not_queued(sender, library_file.filename, exc.detail)
             else:
                 logger.exception("[VP %s] Error adding to auto-queue: %s", self.name, exc)
         except Exception as e:
             logger.exception("[VP %s] Error adding to auto-queue: %s", self.name, e)
-
-    @staticmethod
-    def _extract_plate_id(file_path: Path) -> int | None:
-        """Extract plate index from 3MF slice_info.config (on-disk fallback).
-
-        Kept as a fallback for code paths that don't yet have a parsed
-        ``library_file.file_metadata`` to read from. The Audit-2 redesign
-        prefers ``_extract_plate_id_from_metadata`` so VP file ingestion
-        doesn't reopen the ZIP a second time.
-        """
-        try:
-            import xml.etree.ElementTree as ET
-            import zipfile
-
-            with zipfile.ZipFile(file_path, "r") as zf:
-                if "Metadata/slice_info.config" in zf.namelist():
-                    content = zf.read("Metadata/slice_info.config").decode()
-                    root = ET.fromstring(content)  # noqa: S314  # nosec B314
-                    plate = root.find(".//plate")
-                    if plate is not None:
-                        for meta in plate.findall("metadata"):
-                            if meta.get("key") == "index" and meta.get("value"):
-                                return int(meta.get("value"))
-        except Exception as e:
-            # Log at debug rather than swallowing silently — a malformed 3MF
-            # otherwise produced a wrong-plate dispatch with no diagnostic trail
-            # in the support bundle (upstream Bambuddy v0.2.4.5).
-            logger.debug("[VP] _extract_plate_id failed for %s: %s", file_path.name, e)
-            return None
-        return None
-
-    @staticmethod
-    def _extract_plate_id_from_metadata(file_metadata: dict | None) -> int | None:
-        """Pick a plate index out of an already-parsed ``file_metadata`` dict.
-
-        Audit-2 redesign helper: ``_save_to_library`` already opens the
-        3MF and caches per-plate info under ``file_metadata['plates']``
-        (each entry has an ``index`` field). The slicer's "Send to
-        printer" workflow exports ONE plate per upload, so a sliced
-        ``.gcode.3mf`` arriving via VP should have a single-entry
-        plates list whose index is the user-picked plate.
-
-        Returns ``None`` when the metadata is missing / multi-plate /
-        malformed; strict intake then resolves a unique printable plate
-        or refuses an ambiguous source.
-        """
-        if not isinstance(file_metadata, dict):
-            return None
-        plates = file_metadata.get("plates")
-        if isinstance(plates, list) and len(plates) == 1:
-            idx = plates[0].get("index") if isinstance(plates[0], dict) else None
-            if isinstance(idx, int) and idx >= 1:
-                return idx
-        return None
 
     @staticmethod
     def _extract_plate_indices_from_metadata(file_metadata: dict | None) -> list[int | None]:
@@ -3153,6 +3374,7 @@ class VirtualPrinterManager:
                 or instance.queue_force_color_match != vp.queue_force_color_match
                 or instance.gcode_injection != vp.gcode_injection
                 or instance.save_ams_mapping != vp.save_ams_mapping
+                or instance.send_to_library != vp.send_to_library
                 or proxy_target_changed
                 # tailscale_disabled is informational only (#1070 post-rip-out):
                 # the toggle decides whether the VP card surfaces the host's
@@ -3225,6 +3447,7 @@ class VirtualPrinterManager:
                         queue_force_color_match=vp.queue_force_color_match,
                         gcode_injection=vp.gcode_injection,
                         save_ams_mapping=vp.save_ams_mapping,
+                        send_to_library=vp.send_to_library,
                         nozzle_diameter=vp.nozzle_diameter,
                         nozzle_flow=vp.nozzle_flow,
                         bind_ip=vp.bind_ip or "",
@@ -3256,6 +3479,7 @@ class VirtualPrinterManager:
                         queue_force_color_match=vp.queue_force_color_match,
                         gcode_injection=vp.gcode_injection,
                         save_ams_mapping=vp.save_ams_mapping,
+                        send_to_library=vp.send_to_library,
                         nozzle_diameter=vp.nozzle_diameter,
                         nozzle_flow=vp.nozzle_flow,
                         bind_ip=vp.bind_ip or "",

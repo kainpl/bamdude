@@ -42,6 +42,11 @@ class VirtualPrinter(Base):
     # routing (#2186) have nothing left to decide for them. Off (the default) is
     # exactly today's behaviour.
     save_ams_mapping: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Queue modes only (#153): the slicer's button decides. Print (an upload followed by the slicer's
+    # ``project_file``) is queued as the mode says; Send (an upload with no print command of its own)
+    # stays in the library. On for a VP made now; a VP that existed before m314 keeps queueing every
+    # upload until a person turns it on.
+    send_to_library: Mapped[bool] = mapped_column(Boolean, default=True, server_default="0")
     model: Mapped[str | None] = mapped_column(String(50), nullable=True)  # SSDP model code (server mode)
     # Advertised main nozzle only when unbound. Bound VPs mirror the target.
     nozzle_diameter: Mapped[str] = mapped_column(String(3), default="0.4", server_default="0.4")

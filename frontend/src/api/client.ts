@@ -19687,6 +19687,8 @@ export interface VPConnectPrinter {
   serial: string;
   address: string;
   target_printer_name: string | null;
+  /** Queue modes: only Print in the slicer queues a file; Send keeps it in the library (#153). */
+  send_to_library: boolean;
   running: boolean;
 }
 
@@ -19772,6 +19774,9 @@ export interface VirtualPrinterConfig {
    *  loaded with the right material in the wrong colour (#1188). */
   queue_force_color_match: boolean;
   save_ams_mapping: boolean;
+  /** Queue modes (#153): only an upload the slicer prints (Print) is queued; a Send stays in
+   *  the library. On for a VP made now, off for one that existed before. */
+  send_to_library: boolean;
   /** Per-VP opt-in for auto-print G-code injection (#1516). When on, files this VP
    *  queues (print_queue or auto_queue mode) carry gcode_injection=True so the
    *  dispatcher splices the per-model start/end snippets. No-op unless snippets exist. */
@@ -19852,6 +19857,7 @@ export const multiVirtualPrinterApi = {
     auto_dispatch?: boolean;
     queue_force_color_match?: boolean;
     save_ams_mapping?: boolean;
+    send_to_library?: boolean;
     gcode_injection?: boolean;
     bind_ip?: string;
     remote_interface_ip?: string;
@@ -19879,6 +19885,7 @@ export const multiVirtualPrinterApi = {
     auto_dispatch?: boolean;
     queue_force_color_match?: boolean;
     save_ams_mapping?: boolean;
+    send_to_library?: boolean;
     gcode_injection?: boolean;
     bind_ip?: string;
     remote_interface_ip?: string;

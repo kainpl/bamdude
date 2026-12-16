@@ -142,6 +142,7 @@ async def test_sync_hot_updates_both_fields_without_dropping_sessions(db_session
         model=vp.model,
         access_code=vp.access_code,
         serial_suffix=vp.serial_suffix,
+        send_to_library=vp.send_to_library,
         base_dir=tmp_path,
     )
     inst._mqtt = server()

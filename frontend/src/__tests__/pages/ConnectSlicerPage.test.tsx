@@ -47,6 +47,7 @@ const INFO: VPConnectInfo = {
       serial: '01P00A000000001',
       address: '192.0.2.10',
       target_printer_name: 'P1S one',
+      send_to_library: true,
       running: true,
     },
     {
@@ -58,6 +59,8 @@ const INFO: VPConnectInfo = {
       serial: '01P00A000000002',
       address: '192.0.2.11',
       target_printer_name: null,
+      // The Library mode never queues: the setting says nothing there.
+      send_to_library: true,
       running: false,
     },
     {
@@ -69,6 +72,7 @@ const INFO: VPConnectInfo = {
       serial: '03919A000000003',
       address: '192.0.2.12',
       target_printer_name: null,
+      send_to_library: false,
       running: true,
     },
   ],
@@ -94,6 +98,10 @@ describe('ConnectSlicerPage', () => {
     expect(
       screen.getByText('Files you send go to the Auto Queue, which picks one of your printers by model and filaments.'),
     ).toBeInTheDocument();
+    // Only the queue VP with «Send» going to the library says that Print alone queues.
+    expect(
+      screen.getAllByText('Only “Print” in the slicer queues a file; “Send” saves it to the File Manager.'),
+    ).toHaveLength(1);
     expect(screen.getByText('Your slicer shows the live status of P1S one.')).toBeInTheDocument();
     expect(screen.getAllByText('Not running')).toHaveLength(1);
     expect(screen.getByText('192.0.2.11')).toBeInTheDocument();

@@ -30,6 +30,7 @@ def _instance(mode="auto_queue"):
     vp._recent_queue_items = {}
     vp._recent_auto_items = {}
     vp._session_factory = None
+    vp.send_to_library = False
     return vp
 
 
@@ -170,11 +171,14 @@ class TestLateOptionsDuringQueueAdd:
         # a helper only one path invokes is how the two drifted apart before.
         import inspect
 
-        for method in (
-            VirtualPrinterInstance._add_to_print_queue,
-            VirtualPrinterInstance._add_to_auto_queue,
+        # The upload's own intake hands its rows over with ``retro=True``; the enqueue step is where
+        # the late command is taken (a Send-or-Print decision passes ``retro=False``, #153).
+        for intake, enqueue in (
+            (VirtualPrinterInstance._add_to_print_queue, VirtualPrinterInstance._enqueue_print_queue),
+            (VirtualPrinterInstance._add_to_auto_queue, VirtualPrinterInstance._enqueue_auto_queue),
         ):
-            source = inspect.getsource(method)
-            assert "_consume_late_slicer_options" in source, (
-                f"{method.__name__} must consume a slicer command that landed during its own awaits"
+            assert f"self.{enqueue.__name__}(" in inspect.getsource(intake)
+            assert "retro=True" in inspect.getsource(intake)
+            assert "_consume_late_slicer_options" in inspect.getsource(enqueue), (
+                f"{enqueue.__name__} must consume a slicer command that landed during its own awaits"
             )

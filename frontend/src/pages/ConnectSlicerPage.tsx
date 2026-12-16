@@ -119,6 +119,9 @@ function ConnectPrinterCard({ printer }: { printer: VPConnectPrinter }) {
           <dd className="text-white">{printer.model_name}</dd>
         </dl>
         <p className="text-xs text-bambu-gray">{destination}</p>
+        {printer.send_to_library && printer.mode !== 'file_manager' && (
+          <p className="text-xs text-bambu-gray">{t('connectSlicer.destination.sendToLibrary')}</p>
+        )}
         <p className="text-xs text-bambu-gray">
           {printer.target_printer_name
             ? t('connectSlicer.liveStatus', { printer: printer.target_printer_name })

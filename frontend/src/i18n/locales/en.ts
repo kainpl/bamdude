@@ -6900,6 +6900,7 @@ export default {
       queuePrinter: 'Files you send are queued for {{printer}}. When it is offline or does not fit a file, the file goes to the least busy of your printers that fits it; with none, it stays in the File Manager.',
       queueModel: 'Files you send are queued for the least busy of your online printers that fits them; with none, the file stays in the File Manager.',
       autoQueue: 'Files you send go to the Auto Queue, which picks one of your printers by model and filaments.',
+      sendToLibrary: 'Only “Print” in the slicer queues a file; “Send” saves it to the File Manager.',
     },
     liveStatus: 'Your slicer shows the live status of {{printer}}.',
     noLiveStatus: 'Your slicer shows no live printer status.',
@@ -14039,6 +14040,10 @@ export default {
     saveAmsMapping: {
       title: "Use the slicer's AMS slots",
       description: "Keep the exact slots picked in Bambu Studio instead of matching by filament type and colour – the only way to tell two spools of the same colour apart. Turns off BamDude's own slot picking for these prints, including lowest-spool-first and the Flow-Through routing rule."
+    },
+    sendToLibrary: {
+      title: '“Send” saves to the library only',
+      description: '“Print” in the slicer queues the job; “Send” only saves the file to the library, to print it from there later.'
     },
     gcodeInjection: {
       title: 'G-code injection',

@@ -316,7 +316,7 @@ DOORS = {
     "services/queue_batch.py": {"claim_printer_for_direct_print", "enqueue_batch_copies"},
     "services/telegram_handlers/library_scene.py": {"cb_library_add_queue"},
     "services/telegram_handlers/queue_scene.py": {"cb_qadd_confirm"},
-    "services/virtual_printer/manager.py": {"_add_to_print_queue"},
+    "services/virtual_printer/manager.py": {"_enqueue_print_queue"},
 }
 # The edit routes ask through one helper, which DOORS holds to the gate; each route must call it.
 # (``routing_update`` asks again as a backstop, so a route that stopped would not show in a refusal.)

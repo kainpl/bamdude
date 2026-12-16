@@ -1642,6 +1642,14 @@
     },
     {
       "site": [
+        "services/kotushkin.py::update",
+        "sqlalchemy.delete",
+        "backend.app.models.settings.Settings"
+      ],
+      "owner_policy": "Outside C parent purge: services/kotushkin.py::update retains its domain-owned transaction and policy (only the Kotushkin connection's own settings keys, under the installation credential anchor); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/kprofile_autolink.py::_apply_links",
         "db.delete",
         "ln"
