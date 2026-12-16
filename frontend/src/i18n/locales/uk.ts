@@ -13696,7 +13696,7 @@ export default {
     showOnlyModel: 'Показати тільки принтери {{model}}',
     selectAtLeastOne: 'Виберіть принаймні один принтер',
     selectAtLeastOnePrinter: 'Будь ласка, виберіть принаймні один принтер',
-    slicedForWarning: 'Файл нарізано для {{slicedModel}}, але друкується на {{printerModel}}',
+    printerIncompatible: 'Файл нарізано для {{sliced}}, і його не можна друкувати на {{name}} ({{model}}): його G-code – для іншого принтера. Виберіть сумісний принтер.',
     compatibleModelWarning: 'Файл нарізано для {{slicedModel}}. Bambu Studio позначає {{printerModel}} сумісним; перевірте конфігурацію перед друком.',
     unknownModelWarning: 'Сумісність {{slicedModel}} і {{printerModel}} не вдалося перевірити.',
     archiveDataUnavailable: 'Дані архіву недоступні. Вихідний файл міг бути видалений. Призначення філаменту вимкнено.',
@@ -13720,6 +13720,7 @@ export default {
     forceColorMatch: 'Примусова відповідність кольору',
     printerSelector: {
       auto: 'Авто',
+      incompatibleSuffix: ' – не може друкувати файл, нарізаний для {{model}}',
     },
     trayNumber: 'Слот {{id}}',
   },

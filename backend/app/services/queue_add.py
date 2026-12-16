@@ -35,7 +35,7 @@ from backend.app.models.queue_source import QueueSource
 from backend.app.models.user import User
 from backend.app.schemas.calibration_mode import mode_to_bool
 from backend.app.schemas.print_queue import PrintQueueItemCreate
-from backend.app.services import archive_listing, queue_sources
+from backend.app.services import archive_listing, printer_model_gate, queue_sources
 from backend.app.services.filament_intake import (
     ensure_job_allowed,
     item_descriptor,
@@ -65,28 +65,11 @@ from backend.app.services.queue_source_capture import (
 )
 from backend.app.services.source_io import SourceUnavailable
 from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
-from backend.app.utils.model_compatibility import model_compatibility
 
 
 def _rack_choice_json(data: PrintQueueItemCreate) -> str | None:
     """The rack-position pick as the column stores it (upstream #1784); None = auto."""
     return json.dumps(data.nozzle_rack_choice) if data.nozzle_rack_choice else None
-
-
-async def _check_captured_model(db: AsyncSession, printer_id: int | None, file_model: str | None) -> None:
-    """Decide from the captured file, never stale archive or library metadata."""
-    if printer_id is None or not file_model:
-        return
-    from backend.app.models.printer import Printer
-
-    printer_model = await db.scalar(select(Printer.model).where(Printer.id == printer_id))
-    if (
-        model_compatibility(file_model, printer_manager.effective_model_for(printer_id, printer_model))
-        == "incompatible"
-    ):
-        raise HTTPException(
-            400, f"File was sliced for {file_model} and cannot be dispatched to a {printer_model} printer"
-        )
 
 
 async def _ensure_filaments_allowed(db, authority, current_user, requirements, data) -> None:
@@ -250,7 +233,7 @@ async def add_items_to_printer_queue(
             if any(override.slot_id not in used_slots for override in data.filament_overrides or []):
                 raise HTTPException(422, routing_detail("override_slot_not_used"))
             data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
-            await _check_captured_model(db, queue.printer_id, requirements.model)
+            await printer_model_gate.ensure(db, queue.printer_id, requirements.model)
             await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
         created_ids = await _publish_items(
             data,
@@ -357,22 +340,7 @@ async def _add_items_from_queue_source(
         if any(override.slot_id not in used_slots for override in data.filament_overrides or []):
             raise HTTPException(422, routing_detail("override_slot_not_used"))
         data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
-        if requirements.model and queue.printer_id is not None:
-            from backend.app.models.printer import Printer
-
-            printer_model = (
-                await db.execute(select(Printer.model).where(Printer.id == queue.printer_id))
-            ).scalar_one_or_none()
-            if (
-                model_compatibility(
-                    requirements.model, printer_manager.effective_model_for(queue.printer_id, printer_model)
-                )
-                == "incompatible"
-            ):
-                raise HTTPException(
-                    400,
-                    f"File was sliced for {requirements.model} and cannot be dispatched to a {printer_model} printer",
-                )
+        await printer_model_gate.ensure(db, queue.printer_id, requirements.model)
         await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
 
     effective_project_id, _ = await resolve_link(db, data.project_id, data.project_line_id)
@@ -911,7 +879,7 @@ async def add_next_block_to_printer_queue(
                 if any(override.slot_id not in used_slots for override in data.filament_overrides or []):
                     raise HTTPException(422, routing_detail("override_slot_not_used"))
                 data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
-                await _check_captured_model(db, queue.printer_id, requirements.model)
+                await printer_model_gate.ensure(db, queue.printer_id, requirements.model)
                 await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
             swap_columns = swap_request(
                 staged.receipt.swap_fact.value,
@@ -1044,22 +1012,7 @@ async def _add_next_block_from_queue_source(
                     if any(override.slot_id not in used_slots for override in data.filament_overrides or []):
                         raise HTTPException(422, routing_detail("override_slot_not_used"))
                     data = data.model_copy(update={"plate_id": requirements.resolved_plate_id})
-                    if requirements.model and queue.printer_id is not None:
-                        from backend.app.models.printer import Printer
-
-                        printer_model = (
-                            await db.execute(select(Printer.model).where(Printer.id == queue.printer_id))
-                        ).scalar_one_or_none()
-                        if (
-                            model_compatibility(
-                                requirements.model, printer_manager.effective_model_for(queue.printer_id, printer_model)
-                            )
-                            == "incompatible"
-                        ):
-                            raise HTTPException(
-                                400,
-                                f"File was sliced for {requirements.model} and cannot be dispatched to a {printer_model} printer",
-                            )
+                    await printer_model_gate.ensure(db, queue.printer_id, requirements.model)
                     await _ensure_filaments_allowed(db, authority, current_user, requirements, data)
                 resolved.append((data, requirements, effective_project_id))
     except HTTPException:

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.services import printer_model_gate
 from backend.app.services.filament_intake import (
     enrich_family_filament_types,
     ensure_job_allowed,
@@ -195,14 +196,11 @@ async def routing_update(db, item, changes, cache=None, *, snapshot=None, filame
             target = snapshot.printer(queue_id) if snapshot is not None and snapshot.queue(queue_id) else None
             if target is None:
                 target = await db.get(Printer, queue.printer_id) if queue.printer_id is not None else None
+            file_model = requirements.model if requirements else None
+            if target is not None:
+                printer_model_gate.check(file_model, queue.printer_id, target.model)
             effective = printer_manager.effective_model_for(queue.printer_id, target.model) if target else None
-            verdict = model_compatibility(requirements.model if requirements else None, effective)
-            if verdict == "incompatible":
-                raise HTTPException(
-                    400,
-                    f"File was sliced for {requirements.model} and cannot be dispatched to a {target.model} printer",
-                )
-            stored["exact_model"] = verdict == "exact"
+            stored["exact_model"] = model_compatibility(file_model, effective) == "exact"
         else:
             previous_snapshot = decode(item.filament_routing, {})
             if isinstance(previous_snapshot, dict):
