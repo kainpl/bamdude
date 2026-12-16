@@ -1975,21 +1975,22 @@ class VirtualPrinterInstance:
                         for plate in plate_ids
                     ]
                     # The captured bytes, not the library metadata used for the
-                    # initial queue search, decide whether each plate may print.
+                    # initial queue search, decide whether each plate may print,
+                    # by the rule every door that names a printer asks (upstream #3843).
+                    from backend.app.services import printer_model_gate
                     from backend.app.services.printer_manager import printer_manager
                     from backend.app.utils.model_compatibility import model_compatibility
 
-                    target_model = printer_manager.effective_model_for(printer_id)
+                    printer_model = printer_manager.get_model(printer_id)
+                    target_model = printer_manager.effective_model_for(printer_id, printer_model)
                     validated_plates = []
                     for routing, plate_id in routed_plates:
                         if routing:
                             intent = json.loads(routing)
-                            verdict = model_compatibility(intent.get("file_model"), target_model)
-                            if verdict == "incompatible":
-                                raise ValueError(
-                                    f"File was sliced for {intent['file_model']} and cannot target a {target_model} printer"
-                                )
-                            intent["exact_model"] = verdict == "exact"
+                            printer_model_gate.check(intent.get("file_model"), printer_id, printer_model)
+                            intent["exact_model"] = (
+                                model_compatibility(intent.get("file_model"), target_model) == "exact"
+                            )
                             routing = json.dumps(intent)
                         validated_plates.append((routing, plate_id))
                     routed_plates = validated_plates

@@ -498,7 +498,7 @@ export function PrintModal({
     queryKey: ['printers'],
     queryFn: api.getPrinters,
   });
-  const { data: modelMatrix } = useQuery({
+  const { data: modelMatrix, isPending: modelMatrixPending } = useQuery({
     queryKey: ['modelCompatibility'],
     queryFn: api.getModelCompatibility,
     staleTime: 60 * 60 * 1000,
@@ -2533,14 +2533,33 @@ export function PrintModal({
 
   const isPending = isSubmitting || updateQueueMutation.isPending || addNextQueueBlockMutation.isPending;
 
+  // Picked printers that cannot run the file (upstream #3843): a printer runs whatever G-code it is
+  // sent, so Print stays off and each one is named in red, as the server refuses it.
+  const printersIncompatible = !slicedForModel || isAutoMode
+    ? []
+    : selectedPrinters.flatMap((id, index) => {
+        const printer = printers?.find((candidate) => candidate.id === id);
+        const target = timelapseStatuses[index]?.data?.effective_model || printer?.model;
+        if (!printer || modelCompatibility(slicedForModel, target, modelMatrix?.models) !== 'incompatible') return [];
+        return [{ id: printer.id, name: printer.name, model: target }];
+      });
+
+  // Until the compatibility matrix has arrived every pair that is not the file's own model reads
+  // "unknown", which the server may still refuse: such a pick waits for it rather than going out.
+  // A request that failed (after the client's retry) holds nothing: the server's gate decides,
+  // and refuses each printer that cannot run the file by name.
+  const notYetJudged = (target: string | null | undefined) =>
+    modelMatrixPending && modelCompatibility(slicedForModel, target) !== 'exact';
   const incompatibleModelSelection = !!slicedForModel && (
     isAutoMode
-      ? !!autoModeOptions.target_model && modelCompatibility(slicedForModel, autoModeOptions.target_model, modelMatrix?.models) === 'incompatible'
-      : selectedPrinters.some((id, index) => {
-          const printer = printers?.find((candidate) => candidate.id === id);
-          const target = timelapseStatuses[index]?.data?.effective_model || printer?.model;
-          return modelCompatibility(slicedForModel, target, modelMatrix?.models) === 'incompatible';
-        })
+      ? !!autoModeOptions.target_model && (
+        modelCompatibility(slicedForModel, autoModeOptions.target_model, modelMatrix?.models) === 'incompatible'
+        || notYetJudged(autoModeOptions.target_model)
+      )
+      : printersIncompatible.length > 0 || selectedPrinters.some((id, index) => {
+        const printer = printers?.find((candidate) => candidate.id === id);
+        return notYetJudged(timelapseStatuses[index]?.data?.effective_model || printer?.model);
+      })
   );
 
   // Our swap macros are requested for this job when a selected printer is in
@@ -3186,21 +3205,35 @@ export function PrintModal({
                 onUpdatePrinterConfig={multiPrinterMapping.updatePrinterConfig}
                 slicedForModel={slicedForModel}
                 modelMatrix={modelMatrix?.models}
+                modelMatrixPending={modelMatrixPending}
                 swapCompatible={swapFact === true}
               />
             )}
+
+            {/* A picked printer that cannot run the file: refused (upstream #3843). */}
+            {printersIncompatible.map((p) => (
+              <div
+                key={p.id}
+                className="p-3 mb-2 bg-red-50 dark:bg-red-500/10 border border-red-300 dark:border-red-500/30 rounded-lg flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0" />
+                <span className="text-sm text-red-700 dark:text-red-400">
+                  {t('printModal.printerIncompatible', { sliced: slicedForModel, name: p.name, model: p.model })}
+                </span>
+              </div>
+            ))}
 
             {/* Compatibility is directed and comes from the backend mirror. */}
             {!isAutoMode && slicedForModel && selectedPrinters.length === 1 && (() => {
               const selectedPrinter = printers?.find(p => p.id === selectedPrinters[0]);
               const targetModel = selectedPrinter && (printerStatus?.effective_model || selectedPrinter.model);
               const verdict = modelCompatibility(slicedForModel, targetModel, modelMatrix?.models);
-              if (selectedPrinter && verdict !== 'exact') {
+              if (selectedPrinter && (verdict === 'compatible' || verdict === 'unknown')) {
                 return (
                   <div className="p-3 mb-2 bg-yellow-50 dark:bg-yellow-500/10 border border-yellow-300 dark:border-yellow-500/30 rounded-lg flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-yellow-600 dark:text-yellow-400 flex-shrink-0" />
                     <span className="text-sm text-yellow-700 dark:text-yellow-400">
-                      {t(verdict === 'compatible' ? 'printModal.compatibleModelWarning' : verdict === 'unknown' ? 'printModal.unknownModelWarning' : 'printModal.slicedForWarning', { slicedModel: slicedForModel, printerModel: targetModel })}
+                      {t(verdict === 'compatible' ? 'printModal.compatibleModelWarning' : 'printModal.unknownModelWarning', { slicedModel: slicedForModel, printerModel: targetModel })}
                     </span>
                   </div>
                 );

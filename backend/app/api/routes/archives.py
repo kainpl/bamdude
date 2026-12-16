@@ -61,6 +61,7 @@ from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.threemf_tools import (
     expand_to_project_slots,
+    extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
@@ -3642,8 +3643,11 @@ async def get_archive_plates(
     # the offer appear and disappear depending on which door the same 3MF was
     # opened from. One ZIP open, two answers.
     design_overrides: list[dict] = []
+    # The bed the file was prepared for, for the preview grid (upstream #3813).
+    build_volume: dict[str, float] | None = None
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
+            build_volume = extract_build_volume_from_3mf(zf)
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
@@ -3685,6 +3689,7 @@ async def get_archive_plates(
             "plates": plates,
             "is_multi_plate": len(plates) > 1,
             "has_gcode": has_gcode,
+            "build_volume": build_volume,
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "design_overrides": design_overrides,
@@ -3721,6 +3726,7 @@ async def get_archive_plates(
         "plates": plates,
         "is_multi_plate": len(plates) > 1,
         "has_gcode": has_gcode,
+        "build_volume": build_volume,
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
@@ -4002,16 +4008,26 @@ async def get_filament_requirements(
                 project_filaments = extract_project_filaments_from_3mf(zf)
                 used_slot_ids: set[int] = set()
                 if project_filaments and plate_id is not None:
-                    preview = await _try_preview_slice_filaments(
-                        db,
-                        kind="archive",
-                        source_id=archive_id,
-                        plate_id=plate_id,
-                        file_path=file_path,
-                        request_id=request_id,
-                    )
-                    if preview is not None:
-                        used_slot_ids = {f["slot_id"] for f in preview}
+                    # The slots the slice job keeps when the file names them: it
+                    # copies the lowest of these over every other slot, so the
+                    # dialog must offer exactly these. A preview slice on the
+                    # file's own settings can disagree, and then the slot the job
+                    # printed with was the one the dialog greyed out (upstream
+                    # #3797). The preview answers only files that do not say.
+                    from backend.app.services.slicer_3mf_convert import plate_used_slots
+
+                    used_slot_ids = await asyncio.to_thread(plate_used_slots, file_path, plate_id) or set()
+                    if not used_slot_ids:
+                        preview = await _try_preview_slice_filaments(
+                            db,
+                            kind="archive",
+                            source_id=archive_id,
+                            plate_id=plate_id,
+                            file_path=file_path,
+                            request_id=request_id,
+                        )
+                        if preview is not None:
+                            used_slot_ids = {f["slot_id"] for f in preview}
                 fallback_all_used = not used_slot_ids
                 for f in project_filaments:
                     f["used_in_plate"] = fallback_all_used or f["slot_id"] in used_slot_ids

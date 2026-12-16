@@ -26,7 +26,7 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 
 from backend.app.services.library_helpers import names_carry_sliced_gcode
-from backend.app.utils.threemf_tools import slice_filament_is_used
+from backend.app.utils.threemf_tools import extract_build_volume_from_3mf, slice_filament_is_used
 
 # X1/P1/A1 family default. Matches the slicer's curr_bed_type fallback —
 # a sensible "if we couldn't read it, assume the most common Bambu" guess.
@@ -85,7 +85,9 @@ def _parse_project_settings(zf: zipfile.ZipFile, names: list[str]) -> tuple[dict
     when the config isn't present or the relevant key is missing —
     callers fall back to the previous best signal.
     """
-    volume = dict(_DEFAULT_VOLUME)
+    # The bed: its size, decimals and an origin below 0 included, read by the one helper
+    # the plates answers use too (upstream #3813).
+    volume = extract_build_volume_from_3mf(zf) or dict(_DEFAULT_VOLUME)
     colors: list[str] = []
     if "Metadata/project_settings.config" not in names:
         return volume, colors
@@ -94,33 +96,8 @@ def _parse_project_settings(zf: zipfile.ZipFile, names: list[str]) -> tuple[dict
         config_data = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
     except Exception:  # noqa: BLE001 — malformed JSON, treat as missing
         return volume, colors
-
-    # printable_area: ['0x0', '256x0', '256x256', '0x256']
-    printable_area = config_data.get("printable_area") or []
-    if isinstance(printable_area, list) and len(printable_area) >= 3:
-        max_x = max_y = 0
-        for coord in printable_area:
-            if not isinstance(coord, str) or "x" not in coord:
-                continue
-            parts = coord.split("x")
-            if len(parts) != 2:
-                continue
-            try:
-                x, y = int(parts[0]), int(parts[1])
-            except ValueError:
-                continue
-            max_x = max(max_x, x)
-            max_y = max(max_y, y)
-        if max_x > 0 and max_y > 0:
-            volume["x"] = max_x
-            volume["y"] = max_y
-
-    printable_height = config_data.get("printable_height")
-    if printable_height:
-        try:
-            volume["z"] = int(printable_height)
-        except (ValueError, TypeError):
-            pass
+    if not isinstance(config_data, dict):
+        return volume, colors
 
     raw_colors = config_data.get("filament_colour") or []
     if isinstance(raw_colors, list):

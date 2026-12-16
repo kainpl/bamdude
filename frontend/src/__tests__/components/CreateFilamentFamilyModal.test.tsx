@@ -4,6 +4,8 @@
  * per-variant checkbox logic (local vs Bambu-tab).
  */
 
+import { useEffect } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { render } from '../utils';
@@ -43,6 +45,14 @@ vi.mock('../../api/client', () => ({
     }),
   },
 }));
+
+let queryClient: QueryClient;
+
+function CaptureQueryClient() {
+  const client = useQueryClient();
+  useEffect(() => { queryClient = client; }, [client]);
+  return null;
+}
 
 describe('CreateFilamentFamilyModal', () => {
   beforeEach(() => {
@@ -100,6 +110,25 @@ describe('CreateFilamentFamilyModal', () => {
       });
     });
     expect(onCreated).toHaveBeenCalledWith('Pabc1234', 'Poly PETG Basic');
+  });
+
+  it('a created family reads the cloud preset lists again', async () => {
+    // Its roots may be pushed to Bambu Cloud: every list that offers presets is read again.
+    render(<><CreateFilamentFamilyModal open onClose={() => {}} onCreated={() => {}} /><CaptureQueryClient /></>);
+    await waitFor(() => expect(screen.getByText('PETG')).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText('Polymaker'), { target: { value: 'Poly' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'PETG' } });
+    fireEvent.change(screen.getByPlaceholderText('Basic'), { target: { value: 'Basic' } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create filament' }));
+
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey?: unknown[] }).queryKey?.[0]);
+      expect(keys).toEqual(
+        expect.arrayContaining(['cloudSettings', 'slicerPresets', 'slicer-pipelines', 'filamentPresets', 'slicerLoadedFilaments']),
+      );
+    });
   });
 
   it('bambu variant forces the push and offers "keep locally" instead', async () => {

@@ -72,6 +72,40 @@ def test_indexed_placeholders_reorder_the_values():
     assert api_errors.translate_sentence("Printer P1S not found in Kitchen", "uk") == "У Kitchen немає принтера P1S"
 
 
+def test_a_captured_sentence_of_ours_is_said_in_the_language_too():
+    """A failure that names its cause: the cause, when it is one of our sentences, is translated with it."""
+    text = "Spool created but slot assignment failed: Printer 42 not found"
+    assert (
+        api_errors.translate_sentence(text, "uk")
+        == "Котушку створено, але призначити слот не вдалося: Принтер 42 не знайдено"
+    )
+
+
+def test_only_one_level_of_captured_sentences_is_translated():
+    text = "Spool created but slot assignment failed: Spool created but slot assignment failed: Printer not found"
+    assert api_errors.translate_sentence(text, "uk") == (
+        "Котушку створено, але призначити слот не вдалося: "
+        "Котушку створено, але призначити слот не вдалося: Printer not found"
+    )
+
+
+@pytest.mark.parametrize(
+    ("template", "translated"),
+    [
+        ('A preset named "{}" exists already', "Пресет «{}» уже існує"),
+        ("A preset named '{}' exists already", "Пресет «{}» уже існує"),
+        ("A preset named «{}» exists already", "Пресет «{}» уже існує"),
+    ],
+)
+def test_a_quoted_name_is_never_translated(tmp_path, template, translated):
+    """A value the template quotes is a name a person chose, even when it reads like one of our sentences."""
+    catalog = {**CATALOG, template: translated}
+    (tmp_path / "api_errors_uk.json").write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    api_errors.reload_catalog()
+    text = template.replace("{}", "Printer not found")
+    assert api_errors.translate_sentence(text, "uk") == translated.replace("{}", "Printer not found")
+
+
 def test_a_captured_value_may_span_lines_and_contain_braces():
     text = "Printer {weird}\nname not found"
     assert api_errors.translate_sentence(text, "uk") == "Принтер {weird}\nname не знайдено"

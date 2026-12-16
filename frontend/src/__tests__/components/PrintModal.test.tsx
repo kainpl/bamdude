@@ -620,6 +620,84 @@ describe('PrintModal', () => {
   });
 
   describe('edit-queue-item mode', () => {
+    it('names a printer that cannot run the file in red and keeps Save off (upstream #3843)', async () => {
+      server.use(
+        http.get('/api/v1/printers/model-compatibility', () =>
+          HttpResponse.json({ models: { A1: [], P1S: [], X1C: ['P1S'] } }),
+        ),
+        http.get('/api/v1/archives/:id', () =>
+          HttpResponse.json({ id: 1, filename: 'bracket.gcode.3mf', print_name: 'Bracket', sliced_for_model: 'A1' }),
+        ),
+      );
+      const item = createMockQueueItem({ queue_id: 2, printer_id: 2 });
+
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Bracket"
+          queueItem={item}
+          onClose={mockOnClose}
+        />
+      );
+
+      expect(
+        await screen.findByText('File was sliced for A1 and cannot print on P1S (P1S): its G-code is for another printer. Pick a compatible printer.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+    });
+
+    it('keeps Save off for a printer of another model until the compatibility matrix has arrived', async () => {
+      const { delay } = await import('msw');
+      server.use(
+        http.get('/api/v1/printers/model-compatibility', async () => {
+          await delay('infinite');
+          return HttpResponse.json({ models: {} });
+        }),
+        http.get('/api/v1/archives/:id', () =>
+          HttpResponse.json({ id: 1, filename: 'bracket.gcode.3mf', print_name: 'Bracket', sliced_for_model: 'P1S' }),
+        ),
+      );
+      const item = createMockQueueItem({ queue_id: 1, printer_id: 1 });
+
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Bracket"
+          queueItem={item}
+          onClose={mockOnClose}
+        />
+      );
+
+      expect(await screen.findByText('Compatibility between P1S and X1C could not be verified.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+    });
+
+    it('lets Save through when the compatibility matrix cannot be loaded: the server decides', async () => {
+      server.use(
+        http.get('/api/v1/printers/model-compatibility', () => new HttpResponse(null, { status: 500 })),
+        http.get('/api/v1/archives/:id', () =>
+          HttpResponse.json({ id: 1, filename: 'bracket.gcode.3mf', print_name: 'Bracket', sliced_for_model: 'P1S' }),
+        ),
+      );
+      const item = createMockQueueItem({ queue_id: 1, printer_id: 1 });
+
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Bracket"
+          queueItem={item}
+          onClose={mockOnClose}
+        />
+      );
+
+      expect(await screen.findByText('Compatibility between P1S and X1C could not be verified.')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: /save/i })).toBeEnabled());
+      expect(screen.queryByText(/cannot print on/)).toBeNull();
+    });
+
     it('renders the modal title', () => {
       const item = createMockQueueItem();
 

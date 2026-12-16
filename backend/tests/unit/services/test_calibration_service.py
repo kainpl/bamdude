@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import defusedxml.ElementTree as ET
 import pytest
 from sqlalchemy import select
 
@@ -300,8 +303,18 @@ async def test_start_calibration_manual_enqueues_print(
     # Stand in for SlicerApiService's async context manager: ``async with
     # SlicerApiService(base_url=...) as svc`` → svc.slice_with_profiles
     # returns SliceResult.
+    # The slicer's export, with its model_settings quotes unescaped (upstream #3898).
+    broken_export = io.BytesIO()
+    with zipfile.ZipFile(broken_export, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Metadata/plate_1.gcode", b"G28\n")
+        zf.writestr(
+            "Metadata/model_settings.config",
+            b'<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="1">\n'
+            b'    <metadata key="compatible_printers" value=""Bambu Lab P1S 0.4 nozzle""/>\n'
+            b"  </object>\n</config>\n",
+        )
     fake_slice_result = SliceResult(
-        content=b"sliced gcode 3mf bytes",
+        content=broken_export.getvalue(),
         print_time_seconds=600,
         filament_used_g=5.0,
         filament_used_mm=1500.0,
@@ -401,6 +414,10 @@ async def test_start_calibration_manual_enqueues_print(
     # Library file came from the persisted sliced bytes — the dispatcher
     # received that id, not the bake bytes directly.
     persist.assert_awaited_once()
+    # ...stored with its model_settings repaired, as every file BamDude slices.
+    with zipfile.ZipFile(io.BytesIO(persist.await_args.kwargs["content"])) as stored:
+        root = ET.fromstring(stored.read("Metadata/model_settings.config"))
+    assert [m.get("value") for m in root.iter("metadata")] == ['"Bambu Lab P1S 0.4 nozzle"']
     enqueue_kwargs = enq.call_args.kwargs
     assert enqueue_kwargs["library_file_id"] == 99
     assert enqueue_kwargs["calibration_session_id"] == session.id

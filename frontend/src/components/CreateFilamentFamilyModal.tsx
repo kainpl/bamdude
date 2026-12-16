@@ -17,6 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
 import type { CreateFamilyResponse, PresetRef } from '../api/client';
+import { refreshCloudPresetLists } from '../utils/cloudPresetLists';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { useToast } from '../contexts/ToastContext';
@@ -172,7 +173,7 @@ export function CreateFilamentFamilyModal({ open, onClose, onCreated, variant = 
     onSuccess: (result: CreateFamilyResponse) => {
       queryClient.invalidateQueries({ queryKey: ['filamentFamilies'] });
       queryClient.invalidateQueries({ queryKey: ['localPresets'] });
-      queryClient.invalidateQueries({ queryKey: ['cloud-settings'] });
+      refreshCloudPresetLists(queryClient);
       const notes: string[] = [...result.warnings];
       for (const root of result.roots) {
         if (root.error) notes.push(`${root.printer_name || root.printer_id}: ${root.error}`);

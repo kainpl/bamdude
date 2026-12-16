@@ -6,6 +6,7 @@ import {
   Play, Pause, Download, Eye, EyeOff,
 } from 'lucide-react';
 import { getAuthToken } from '../api/client';
+import { bedFromGcode } from '../lib/gcodeBed';
 
 interface GcodeViewerProps {
   gcodeUrl: string;
@@ -74,6 +75,12 @@ export function GcodeViewer({
   // Memoise colors so the init effect only re-runs when the array
   // contents actually change (not on every parent re-render).
   const colorsKey = useMemo(() => JSON.stringify(filamentColors), [filamentColors]);
+  // The bed by its value: the prop's default is a new object on every render.
+  const volumeKey = `${buildVolume.x}x${buildVolume.y}x${buildVolume.z}`;
+  // The bed the G-code itself states (upstream #3813) wins over the one passed in;
+  // the one passed in is applied in place when it arrives after the viewer opened.
+  const gcodeBedRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const appliedVolumeRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current || initRef.current) return;
@@ -101,6 +108,8 @@ export function GcodeViewer({
       renderExtrusion: true,
     });
     previewRef.current = preview;
+    gcodeBedRef.current = null;
+    appliedVolumeRef.current = volumeKey;
 
     setLoading(true);
     setError(null);
@@ -206,6 +215,15 @@ export function GcodeViewer({
           })
           .join('\n');
 
+        // The slicer writes its bed into the G-code (`; printable_area`, `; printable_height`),
+        // so a plain .gcode file is drawn on its own bed. gcode-preview has no bed origin; a
+        // Bambu bed starts at 0,0.
+        const bed = bedFromGcode(gcode);
+        if (bed) {
+          gcodeBedRef.current = { x: bed.x, y: bed.y, z: bed.z };
+          preview.buildVolume = { x: bed.x, y: bed.y, z: bed.z };
+        }
+
         if (remappedColors.length > 0) {
           (preview as unknown as { extrusionColor: string[] }).extrusionColor = remappedColors;
         }
@@ -259,11 +277,23 @@ export function GcodeViewer({
     //    init for them would tear down and reload the gcode for a state flip.
     //  - filamentColors: covered by `colorsKey`, which is its VALUE. Depending
     //    on the array itself would re-init whenever the parent re-rendered.
-    //  - buildVolume: a prop with an object-literal default, i.e. a new object
-    //    every render. ⚠️ The cost is that a changed build volume does not
-    //    re-init on its own; in practice `gcodeUrl` changes with it.
+    //  - buildVolume, volumeKey: a bed that arrives later is applied in place by
+    //    the bed effect below, without loading the G-code again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gcodeUrl, colorsKey]);
+
+  // A bed passed in after the viewer opened (a printer file's bed comes with its
+  // plates answer) replaces the drawn one in place; render() redraws the bed and
+  // the toolpath. The G-code's own bed, once read, is kept.
+  useEffect(() => {
+    const preview = previewRef.current;
+    if (!preview || gcodeBedRef.current || appliedVolumeRef.current === volumeKey) return;
+    appliedVolumeRef.current = volumeKey;
+    preview.buildVolume = { x: buildVolume.x, y: buildVolume.y, z: buildVolume.z };
+    preview.render();
+    // Keyed by the bed's value; `buildVolume` itself is a new object on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [volumeKey]);
 
   // Theme sync — flip canvas background live without recreating the
   // preview (avoids re-fetching + re-parsing the gcode on theme toggle).

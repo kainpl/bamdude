@@ -535,6 +535,10 @@ async def _delete_pushed_copies(db: AsyncSession, mirrors, user) -> int:
                 logger.info("cloud delete of %s failed: %s", row.pushed_cloud_id, e)
     finally:
         await cloud.close()
+    if deleted:
+        from backend.app.services import cloud_preset_refs
+
+        cloud_preset_refs.listings_changed()
     return deleted
 
 

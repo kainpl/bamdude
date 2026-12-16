@@ -26,7 +26,7 @@ from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer_queue import PrinterQueue
 from backend.app.models.queue_source import QueueSource
 from backend.app.schemas.calibration_mode import normalize_mode
-from backend.app.services import queue_sources
+from backend.app.services import printer_model_gate, queue_sources
 from backend.app.services.filament_intake import item_source
 from backend.app.services.filament_policy import record_queue_source
 from backend.app.services.filament_policy_write import prepare_routing
@@ -107,6 +107,11 @@ def _item_columns(
         "project_id": project_id,
         "project_line_id": project_line_id,
     }
+
+
+def _file_model(routing: str | None) -> str | None:
+    """The model the captured file was sliced for, as its routing intent records it."""
+    return json.loads(routing).get("file_model") if routing else None
 
 
 async def direct_print_capture_plan(db: AsyncSession, *, kind: str, source_id: int) -> CaptureRequest:
@@ -223,6 +228,9 @@ async def claim_printer_for_direct_print(
             staged=staged,
             filament_scope=filament_scope,
         )
+        # The printer runs whatever it is sent: a file sliced for a model it cannot run is refused
+        # here, before anything is written or sent, as every queue door refuses it (upstream #3843).
+        await printer_model_gate.ensure(db, printer_id, _file_model(routing))
     columns = {**(options or {}), "plate_id": plate}
     # The printer's header as the claim is validated against it (G03 B, A25): one that is gone or another
     # incarnation under the lane -- a deleted printer's id given to the next one -- is no claim.
@@ -456,6 +464,8 @@ async def enqueue_batch_copies(
             },
             filament_scope=filament_scope,
         )
+        # Every copy goes to this one printer: refused, as one copy is, when it cannot run the file.
+        await printer_model_gate.ensure(db, printer_id, _file_model(routing))
         # Every copy's swap fields, from the declaration the CAPTURE confirmed -- the
         # caller's look at the row before the copy was a preview (swap-source-lifecycle
         # spec r4 §8). A refusal here discards the staging; no copy is written.

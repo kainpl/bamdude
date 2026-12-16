@@ -59,7 +59,7 @@ from backend.app.schemas.print_queue import (
     QueueSummaryResponse,
     QueueTodoResponse,
 )
-from backend.app.services import farm_forecast, queue_sources, swap_compatibility
+from backend.app.services import farm_forecast, printer_model_gate, queue_sources, swap_compatibility
 from backend.app.services.filament_intake import (
     item_descriptor,
     item_source,
@@ -90,7 +90,6 @@ from backend.app.services.queue_times import (
 from backend.app.services.source_io import SourceUnavailable
 from backend.app.services.version_lag import fresh_shares, on_previous_version
 from backend.app.utils.failure_reasons import USER_CANCELLED
-from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.threemf_tools import plate_picture_entry
 
 logger = logging.getLogger(__name__)
@@ -196,11 +195,7 @@ async def _check_item_model_for_queue(
     if queue.printer_id is None:
         return
     sliced_for = await _item_file_model(db, item, plate_id, cache)
-    target = printer_manager.effective_model_for(queue.printer_id, printer_model)
-    if model_compatibility(sliced_for, target) == "incompatible":
-        raise HTTPException(
-            400, f"File was sliced for {sliced_for} and cannot be dispatched to a {printer_model} printer"
-        )
+    printer_model_gate.check(sliced_for, queue.printer_id, printer_model)
 
 
 def _set_item_field(item: PrintQueueItem, field: str, value) -> None:

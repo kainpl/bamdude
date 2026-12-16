@@ -14,6 +14,7 @@ import type { AuthoredFamily, FamilyPushResult } from '../api/client';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { useToast } from '../contexts/ToastContext';
+import { referencesLeftBehindWarnings, refreshCloudPresetLists } from '../utils/cloudPresetLists';
 
 interface ConflictState {
   familyId: string;
@@ -58,8 +59,14 @@ export function AuthoredFamiliesSection() {
   const pushMutation = useMutation({
     mutationFn: ({ familyId, ecosystem }: { familyId: string; ecosystem: 'bambu' | 'orca' }) =>
       api.pushFilamentFamily(familyId, ecosystem),
-    onSuccess: ({ results }, { familyId }) => {
+    onSuccess: ({ results }, { familyId, ecosystem }) => {
       refresh();
+      if (ecosystem === 'bambu') {
+        // A push creates or renumbers Bambu Cloud copies (upstream #3930).
+        refreshCloudPresetLists(queryClient);
+        const leftBehind = [...new Set(results.flatMap((r) => r.references_left_behind ?? []))];
+        for (const warning of referencesLeftBehindWarnings(t, leftBehind, 'push')) showToast(warning, 'warning');
+      }
       const conflictRows = results.filter((r) => r.status === 'conflict');
       const errors = results.filter((r) => r.status === 'error');
       const ok = results.length - conflictRows.length - errors.length;
@@ -91,9 +98,10 @@ export function AuthoredFamiliesSection() {
   const deleteMutation = useMutation({
     mutationFn: ({ familyId, cloud }: { familyId: string; cloud: boolean }) =>
       api.deleteFilamentFamily(familyId, cloud),
-    onSuccess: () => {
+    onSuccess: (_out, { cloud }) => {
       refresh();
       queryClient.invalidateQueries({ queryKey: ['localPresets'] });
+      if (cloud) refreshCloudPresetLists(queryClient);
       showToast(t('authoring.families.deleted'));
       setDeleting(null);
     },

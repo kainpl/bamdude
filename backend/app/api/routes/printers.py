@@ -174,6 +174,7 @@ from backend.app.utils.printer_models import normalize_model_name
 from backend.app.utils.printer_storage import storage_capability_for
 from backend.app.utils.slot_nozzle import slot_nozzle
 from backend.app.utils.temperature_limits import is_within, limits_for
+from backend.app.utils.threemf_tools import extract_build_volume_from_3mf
 from backend.app.utils.timelapse import capability_for as timelapse_capability_for
 from backend.app.utils.tray_ids import TrayLayout
 
@@ -2943,6 +2944,8 @@ async def get_printer_file_plates(
         "plates": [],
         "is_multi_plate": False,
         "archive_id": None,
+        # The bed the file was prepared for, for the preview grid (upstream #3813).
+        "build_volume": None,
     }
     if not filename.lower().endswith(".3mf"):
         return empty
@@ -2951,12 +2954,14 @@ async def get_printer_file_plates(
     # FTP, and holding the request's session across that is exactly the pool
     # exhaustion #2572 / ``_load_printer_or_404`` exist to prevent. ⚠️ The zip
     # parse inside ``_plates_from_archive`` is file I/O for the same reason, so it
-    # runs AFTER the block: the session maker is ``expire_on_commit=False`` and
-    # nothing commits here, so the row's loaded columns still read once it is
+    # runs AFTER the block, in a thread: the session maker is ``expire_on_commit=False``
+    # and nothing commits here, so the row's loaded columns still read once it is
     # detached — and the pooled connection is back before the parse starts.
     async with database.async_session() as db:
         archive = await find_archive_for_sd_file(db, printer_id, filename)
-    answer = None if archive is None else _plates_from_archive(printer_id, path, filename, archive)
+    answer = (
+        None if archive is None else await asyncio.to_thread(_plates_from_archive, printer_id, path, filename, archive)
+    )
     if answer is not None:
         return answer
 
@@ -2972,6 +2977,7 @@ async def get_printer_file_plates(
     plates: list[dict] = []
     try:
         with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            build_volume = extract_build_volume_from_3mf(zf)
             names = set(zf.namelist())
             for plate in parse_plates_from_3mf(zf):
                 png = f"Metadata/plate_{plate['index']}.png"
@@ -2987,7 +2993,7 @@ async def get_printer_file_plates(
         # random corruptions — so a guard without it fails one torn file in five.
         logger.warning("Failed to parse plates from printer file %s: %s", path, e)
         return empty
-    answer = {**empty, "plates": plates, "is_multi_plate": len(plates) > 1}
+    answer = {**empty, "plates": plates, "is_multi_plate": len(plates) > 1, "build_volume": build_volume}
     _plates_cache_put(key, answer)
     return answer
 
@@ -3014,12 +3020,22 @@ def _plates_from_archive(printer_id: int, path: str, filename: str, archive: Pri
     cached = extra.get("plates")
     local_3mf = settings.base_dir / archive.file_path if archive.file_path else None
     local_3mf_on_disk = local_3mf is not None and local_3mf.is_file()  # one stat; the loop asks the same question
+    # The bed the file was prepared for (upstream #3813): only the 3MF states it, so
+    # cached plates with no file on disk leave it to the viewer's default.
+    build_volume = None
     if isinstance(cached, list) and cached:
         raw = cached
+        if local_3mf_on_disk:
+            try:
+                with zipfile.ZipFile(local_3mf, "r") as zf:
+                    build_volume = extract_build_volume_from_3mf(zf)
+            except (zipfile.BadZipFile, EOFError, OSError, zlib.error):
+                build_volume = None
     elif local_3mf_on_disk:
         try:
             with zipfile.ZipFile(local_3mf, "r") as zf:
                 raw = parse_plates_from_3mf(zf)
+                build_volume = extract_build_volume_from_3mf(zf)
         except (zipfile.BadZipFile, EOFError, OSError, zlib.error) as e:
             # The archive on disk is unreadable — the printer may still hold the
             # file, so fall through to the one read instead of failing the modal.
@@ -3056,6 +3072,7 @@ def _plates_from_archive(printer_id: int, path: str, filename: str, archive: Pri
         "plates": plates,
         "is_multi_plate": len(plates) > 1,
         "archive_id": archive.id,
+        "build_volume": build_volume,
     }
 
 
