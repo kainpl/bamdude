@@ -407,6 +407,51 @@ def test_a_new_refusal_of_a_process_option_is_printed():
     assert any("wall_loops" in note for note in notes)
 
 
+def test_a_refusal_naming_an_option_under_an_outer_condition_or_another_objects_config_is_printed():
+    """An option named only by a condition above the innermost one, or through any object's configuration
+    (``print_object.config()``), is still named."""
+    added = BS_BLOCK.replace(
+        "            std::string err_msg;\n",
+        "            if (object->config().wall_loops > 9) {\n"
+        "                if (object->model_object()->has_custom_layering())\n"
+        '                    return {L("Too many walls with layering")};\n'
+        "            }\n"
+        "            if (print_object.config().top_shell_layers.value > 50)\n"
+        '                return {L("Too many top shells")};\n'
+        "            std::string err_msg;\n",
+    )
+    keys = KEYS | {"wall_loops", "top_shell_layers"}
+    _, notes = object_checks(HEAD + added + TAIL, BS_HPP, CONFIG_HEADER, FLOW, keys, DEFINES, ENUMS)
+    note = next(note for note in notes if note.startswith("Print::validate names"))
+    assert "wall_loops" in note
+    assert "top_shell_layers" in note
+
+
+def test_a_check_after_a_continue_of_its_loop_is_not_read():
+    """A skip before the checks makes them conditional on what it tests: not read as applying always."""
+    skipped = BS_BLOCK.replace(
+        "        for (PrintObject *object : m_objects) {\n",
+        "        for (PrintObject *object : m_objects) {\n            if (object->config().spiral_mode) continue;\n",
+    )
+    checks, notes = read(skipped, BS_HPP)
+    assert checks == []
+    assert "Print::validate holds layer_height to the nozzle in a form not read" in notes
+    assert "Print::validate checks each object's line widths in a form not read" in notes
+
+
+def test_a_width_checked_under_an_else_is_not_read():
+    """An ``else`` runs when its ``if`` does not hold: a width checked there is conditional, not read."""
+    branched = BS_BLOCK.replace(
+        '            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))\n',
+        "            if (object->config().spiral_mode) {\n"
+        '            } else if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))\n',
+    )
+    assert branched != BS_BLOCK
+    checks, notes = read(branched, BS_HPP)
+    assert [c["kind"] for c in checks] == ["layer_nozzle"]
+    assert "Print::validate checks each object's line widths in a form not read" in notes
+
+
 def test_a_missing_print_validate_is_printed():
     assert object_checks("", BS_HPP, CONFIG_HEADER, FLOW, KEYS, DEFINES, ENUMS) == (
         [],

@@ -1235,6 +1235,11 @@ def validate_checks(
 
 _OBJECT_VALIDATE = "StringObjectException Print::validate("
 _SOURCE = r"(?:object->config\(\)|region\.config\(\)|m_config|config|this)\s*(?:\.|->)\s*"
+# Any configuration a refusal not read may name an option through: `_SOURCE`'s, or any object's or region's
+# (`print_object.config()`, `m_objects[i]->config()`).
+_ANY_SOURCE = r"(?:[\w\])]\s*(?:\.|->)\s*config\(\)|\bm_config|\bconfig|\bthis)\s*(?:\.|->)\s*"
+# OrcaSlicer's bridge loop skips a width of 0, which the slicer does not check: read with the bridge.
+_BRIDGE_SKIP_RE = r"if\s*\(\s*bridge_width\s*<=\s*0\.?\s*\)\s*continue\s*;"
 _FOR_KEYS_RE = re.compile(r"for\s*\(\s*const\s+char\s*\*\s*opt_key\s*:\s*\{([^}]*)\}\s*\)")
 _WIDTH_CALL_RE = re.compile(
     r'validate_extrusion_width\(\s*(?:object->config\(\)|region\.config\(\))\s*,\s*(?:"(\w+)"|(opt_key))\s*,'
@@ -1349,6 +1354,48 @@ def _statement_span(body: str, start: int, header_open: int) -> int:
     return balanced(body, after) if body[after : after + 1] == "{" else body.index(";", after) + 1
 
 
+def _else_spans(body: str, ifs: list[dict]) -> list[tuple[int, int]]:
+    """The span of every ``else`` branch: what it governs runs only when its ``if``'s condition does not hold."""
+    by_start = {s["start"]: s for s in ifs}
+
+    def else_of(s: dict) -> tuple[int, int] | None:
+        rest = body[s["end"] :]
+        at = s["end"] + len(rest) - len(rest.lstrip())
+        if not re.match(r"else\b", body[at:]):
+            return None
+        head = at + len("else")
+        head += len(body[head:]) - len(body[head:].lstrip())
+        if body[head : head + 1] == "{":
+            return at, balanced(body, head)
+        if head in by_start:  # `else if`: to the end of its own chain.
+            chained = by_start[head]
+            further = else_of(chained)
+            return at, further[1] if further else chained["end"]
+        return at, body.index(";", head) + 1
+
+    return [span for s in ifs if (span := else_of(s))]
+
+
+def _skips_before(body: str, pos: int, known: list[tuple[int, int]]) -> bool:
+    """Whether a loop that holds ``pos`` may ``continue`` past it: a ``continue`` of that loop before ``pos``,
+    outside the spans ``known`` (skips read)."""
+    loops = [
+        (match.start(), _statement_span(body, match.start(), body.index("(", match.start())))
+        for match in re.finditer(r"\b(?:for|while)\s*\(", body)
+    ]
+    for start, end in loops:
+        if not start < pos < end:
+            continue
+        for skip in re.finditer(r"\bcontinue\s*;", body[start:pos]):
+            at = start + skip.start()
+            if any(a <= at < b for a, b in known):
+                continue
+            # A `continue` of this loop: the innermost loop that holds it.
+            if min((lp for lp in loops if lp[0] < at < lp[1]), key=lambda lp: lp[1] - lp[0]) == (start, end):
+                return True
+    return False
+
+
 def _organic_width(flow_cpp: str) -> list[str] | None:
     """The support line width the organic tree's checks compare: ``support_material_flow`` and its interface twin
     take ``support_line_width`` when above 0, else ``line_width``; a width of 0 (not a percent) is the automatic
@@ -1411,8 +1458,10 @@ def object_checks(
     * OrcaSlicer's organic tree: its tip no narrower than the support line, its branch no narrower than twice that
       and than its tip (``organic_tree``).
 
-    What needs the model – several objects in spiral vase mode, materials, the prime tower, the build volume – is
-    the slicer's to judge. Every other refusal that names a process option is printed, never passed over.
+    A check under an ``else``, or after a ``continue`` of a loop that holds it, runs under a condition not read:
+    it is not read. What needs the model – several objects in spiral vase mode, materials, the prime tower, the
+    build volume – is the slicer's to judge. Every other refusal that names a process option, in its own words or in
+    any condition it sits under, through any object's or region's configuration, is printed, never passed over.
     """
     if _OBJECT_VALIDATE not in print_cpp:
         return [], ["no Print::validate found: its checks not read"]
@@ -1423,9 +1472,15 @@ def object_checks(
     notes: list[str] = []
     read_spans: list[tuple[int, int]] = []
     ifs = _if_statements(body)
+    elses = _else_spans(body, ifs)
+    known_skips = [(m.start(), m.end()) for m in re.finditer(_BRIDGE_SKIP_RE, body)]  # Skips a check is read with.
 
     def conditions_at(pos: int) -> list[str]:
         return [s["cond"] for s in ifs if s["start"] < pos < s["end"] and "validate_extrusion_width" not in s["cond"]]
+
+    def unconditioned(pos: int) -> bool:
+        """Whether a check at ``pos`` runs under its ``if``s alone: no ``else``, no ``continue`` before it."""
+        return not any(a < pos < b for a, b in elses) and not _skips_before(body, pos, known_skips)
 
     def tests_of(conds: list[str]) -> list[list[dict]] | None:
         groups = [_option_tests(cond, keys, enums, predicates, trees) for cond in conds]
@@ -1441,7 +1496,7 @@ def object_checks(
         declared = re.search(rf"double\s+{key}\s*=\s*{source}\s*;", body)
         compared = re.search(rf"if\s*\(\s*{key}\s*>\s*(\w+)\s*\)\s*return\b", body)
         nozzle = compared and _nozzle_bound(body, compared.group(1))
-        if not declared or not compared or nozzle is None or key not in keys:
+        if not declared or not compared or nozzle is None or key not in keys or not unconditioned(compared.start()):
             notes.append(f"Print::validate holds {key} to the nozzle in a form not read")
             continue
         by_nozzle.setdefault(nozzle, []).append(key)
@@ -1484,7 +1539,7 @@ def object_checks(
                     continue
                 names = re.findall(r'"(\w+)"', header.group(1))
             groups = tests_of(conditions_at(call.start()))
-            if groups is None or not set(names) <= keys:
+            if groups is None or not set(names) <= keys or not unconditioned(call.start()):
                 unread = True
                 continue
             for name in names:
@@ -1518,7 +1573,7 @@ def object_checks(
         )
         option = re.search(r"const\s+auto\s*&\s*bridge_width_opt\s*=\s*region\.config\(\)\.(\w+)\s*;", body)
         taken = re.search(r"bridge_width\s*=\s*bridge_width_opt\.get_abs_value\(\s*nozzle_diameter\s*\)\s*;", body)
-        skipped = re.search(r"if\s*\(\s*bridge_width\s*<=\s*0\.?\s*\)\s*continue\s*;", body)
+        skipped = re.search(_BRIDGE_SKIP_RE, body)
         thin = thick and re.search(rf"if\s*\(\s*!\s*{thick.group(1)}\s*&&\s*bridge_width\s*<\s*layer_height\s*\)", body)
         if (
             thick
@@ -1527,6 +1582,7 @@ def object_checks(
             and skipped
             and thin
             and {thick.group(2), thick.group(3), option.group(1)} <= keys
+            and unconditioned(thin.start())
         ):
             checks.append(
                 {
@@ -1572,6 +1628,7 @@ def object_checks(
             and len(tip_branch) == 3
             and pair[1] == branch[1]
             and pair[3].endswith(f".{tip[1]}")
+            and all(unconditioned(offset + found.start()) for found in tip_branch)
         ):
             checks.append(
                 {
@@ -1598,10 +1655,10 @@ def object_checks(
         if read(ret.start()):
             continue
         statement = body[ret.start() : body.index(";", ret.start()) + 1]
-        conds = [s["cond"] for s in ifs if s["start"] < ret.start() < s["end"]][-1:]
+        conds = [s["cond"] for s in ifs if s["start"] < ret.start() < s["end"]]
         text = statement + " " + " ".join(conds)
         named |= set(re.findall(r'"(\w+)"', text)) & keys
-        named |= set(re.findall(rf"{_SOURCE}(\w+)", text)) & keys
+        named |= set(re.findall(rf"{_ANY_SOURCE}(\w+)", text)) & keys
     named |= set(re.findall(r'\.opt_key\s*=\s*"(\w+)"', body)) & keys
     if named:
         notes.append(
