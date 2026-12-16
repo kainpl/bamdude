@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -197,11 +198,22 @@ def test_single_template_and_object_range():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("machine_resolves", [True, False])
-async def test_bake_maps_the_left_extruder_from_a_stub_printer_preset(machine_resolves):
+async def test_bake_maps_the_left_extruder_from_a_stub_printer_preset(machine_resolves, monkeypatch):
     """A Standard printer pick is an ``inherits`` stub: the physical map comes from the
     sidecar's resolve (category ``machine``), else Studio's two-nozzle [1, 0] — never the
-    identity map, which put the X2D's left extruder on its Bowden (seen on the owner's X2D)."""
+    identity map, which put the X2D's left extruder on its Bowden (seen on the owner's X2D).
+    The template, a whole zip, is built off the event loop."""
+    from backend.app.services import calib_auto_pa_line
     from backend.app.services.calibration_service import _bake_auto_pa_line
+
+    built = calib_auto_pa_line.build_auto_pa_line_3mf
+    threads: list[int] = []
+
+    def build(**kwargs):
+        threads.append(threading.get_ident())
+        return built(**kwargs)
+
+    monkeypatch.setattr(calib_auto_pa_line, "build_auto_pa_line_3mf", build)
 
     values = {
         "process": {
@@ -243,6 +255,7 @@ async def test_bake_maps_the_left_extruder_from_a_stub_printer_preset(machine_re
     assert re.findall(r'key="filament_maps" value="([^"]*)"', plate) == ["1"]
     min_x, max_x, _, _ = _model_bbox_xy(z)
     assert abs((min_x + max_x) / 2 - 128) < 1e-3  # the X2D's 256 mm bed
+    assert threads and threading.get_ident() not in threads
 
 
 # ---------- the name the printer measures by, and our tracking ----------
