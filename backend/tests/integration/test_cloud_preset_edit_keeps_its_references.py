@@ -286,7 +286,7 @@ class _Source:
     enabled, url, generation = True, "http://spoolman.lan:7912", 7
 
 
-async def test_spoolman_spools_of_the_old_id_move(monkeypatch):
+async def test_spoolman_spools_of_the_old_id_move(db_session, monkeypatch):
     from backend.app.api.routes import spoolman_inventory
     from backend.app.services import spoolman_source, spoolman_source_changes
 
@@ -300,7 +300,7 @@ async def test_spoolman_spools_of_the_old_id_move(monkeypatch):
     monkeypatch.setattr(spoolman_source, "generation", lambda: 7)
     monkeypatch.setattr(spoolman_inventory, "_client_for", AsyncMock(return_value=client))
 
-    await cloud_preset_refs._retarget_spoolman(OLD, NEW, "Mine 2")
+    await cloud_preset_refs.follow(db_session, OLD, NEW, "Mine 2")
 
     client.get_all_spools.assert_awaited_once_with(allow_archived=True)
     client.merge_spool_extra.assert_awaited_once_with(
@@ -308,7 +308,7 @@ async def test_spoolman_spools_of_the_old_id_move(monkeypatch):
     )
 
 
-async def test_spoolman_off_is_not_asked(monkeypatch):
+async def test_spoolman_off_is_not_asked(db_session, monkeypatch):
     from backend.app.api.routes import spoolman_inventory
     from backend.app.services import spoolman_source_changes
 
@@ -318,6 +318,6 @@ async def test_spoolman_off_is_not_asked(monkeypatch):
     monkeypatch.setattr(spoolman_source_changes, "settled_snapshot", AsyncMock(return_value=off))
     monkeypatch.setattr(spoolman_inventory, "_client_for", client_for)
 
-    await cloud_preset_refs._retarget_spoolman(OLD, NEW, None)
+    await cloud_preset_refs.follow(db_session, OLD, NEW, None)
 
     client_for.assert_not_awaited()
