@@ -42,7 +42,7 @@ interface ModelViewerProps {
 interface MeshData {
   vertices: number[];
   triangles: number[];
-  // A component's own placement inside its object, applied with the build item's (upstream #3690).
+  // A component's own placement inside its object, applied with the build item's (upstream #3674).
   componentTransform?: THREE.Matrix4;
   extruder: number; // Per-mesh extruder index for coloring
 }
@@ -92,7 +92,7 @@ function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
 
   // 3MF stores an affine transform for row vectors ("m00 m01 m02 m10 m11 m12 m20 m21
   // m22 m30 m31 m32", the translation last). Transpose its linear part for Three.js
-  // column vectors and put the translation in column four (upstream #3690).
+  // column vectors and put the translation in column four (upstream #3674).
   const values = transformStr.trim().split(/\s+/).map(parseFloat);
   if (values.length >= 12) {
     matrix.set(
@@ -476,7 +476,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
 
 function createGeometryFromMesh(mesh: MeshData, buildTransform?: THREE.Matrix4): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
-  // The build item's transform, then the component's, in 3MF space (upstream #3690).
+  // The build item's transform, then the component's, in 3MF space (upstream #3674).
   const transform = new THREE.Matrix4();
   if (buildTransform) transform.copy(buildTransform);
   if (mesh.componentTransform) transform.multiply(mesh.componentTransform);

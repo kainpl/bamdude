@@ -1,5 +1,5 @@
 /**
- * A source 3MF is drawn the right way out, where the slicer placed it (upstream #3690).
+ * A source 3MF is drawn the right way out, where the slicer placed it (upstream #3674).
  *
  * The viewer turned printer space into the viewer's by swapping Y and Z — a
  * mirror, so every 3MF model was drawn inside out — read the 3MF matrix
@@ -81,7 +81,7 @@ async function loaded() {
   await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
 }
 
-describe('ModelViewer 3MF placement (upstream #3690)', () => {
+describe('ModelViewer 3MF placement (upstream #3674)', () => {
   beforeEach(() => {
     mocks.scene = null;
     mocks.controls.length = 0;
