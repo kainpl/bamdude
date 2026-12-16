@@ -3,7 +3,8 @@
 The template, the direct-rack pin, the repair of the slicer's export, the ramp
 patch and the picture each rewrite a whole zip; the stored file goes into
 library storage through the owned upload write, which a restore drains or
-refuses.
+refuses (the routes answer the refusal 503, as the library answers an upload:
+``test_calibration_routes.py``).
 """
 
 import threading
@@ -133,7 +134,7 @@ async def test_a_restore_refuses_the_calibration_file_and_writes_nothing(monkeyp
     monkeypatch.setattr(library_file_runtime.upload_writes, "closed", True)
     files = get_library_files_dir()
 
-    with pytest.raises(ValueError, match="^Library uploads are unavailable while storage is being restored$"):
+    with pytest.raises(library_file_runtime.UploadWritesClosed):
         await _persist_calibration_slice_to_library(
             content=b"sliced",
             filename="calibration_temp_tower.gcode.3mf",

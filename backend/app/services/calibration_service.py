@@ -241,7 +241,7 @@ async def _persist_calibration_slice_to_library(
         to_relative_path,
     )
     from backend.app.models.library import LibraryFile
-    from backend.app.services.library_file_runtime import UploadWritesClosed, get_library_file_runtime, upload_writes
+    from backend.app.services.library_file_runtime import get_library_file_runtime, upload_writes
     from backend.app.services.library_helpers import skip_objects_supported_from_metadata, sync_system_tags
     from backend.app.services.library_ingest import LibraryReadAccess, find_reusable_row
 
@@ -250,11 +250,9 @@ async def _persist_calibration_slice_to_library(
         get_library_files_dir() / unique_name
     )  # SEC-PATH-OK: unique_name = uuid4().hex + a fixed .gcode.3mf suffix (server-generated)
     # A write into library storage, owned until its thread ends, as every upload's: a restore
-    # drains it or refuses it.
-    try:
-        await upload_writes.run(_write_upload, out_path, content)
-    except UploadWritesClosed as exc:
-        raise ValueError("Library uploads are unavailable while storage is being restored") from exc
+    # drains it or refuses it (UploadWritesClosed, which the calibration routes answer 503, as
+    # the library answers an upload).
+    await upload_writes.run(_write_upload, out_path, content)
     prepared = await get_library_file_runtime().prepare(out_path, root=out_path.parent, filename=filename)
     thumbnail_path = await _publish_prepared_thumbnail(prepared)
 
