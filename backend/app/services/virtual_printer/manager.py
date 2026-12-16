@@ -527,6 +527,8 @@ class VirtualPrinterInstance:
         self._kept_uploads: dict[str, _KeptUpload] = {}
         # The ``sequence_id`` of the command that queued each name's upload, and when (a repeat is ignored).
         self._used_commands: dict[str, tuple[str, float]] = {}
+        # The newest arrival of each name still being stored; only it decides Print or Send.
+        self._arrivals: dict[str, object] = {}
 
         # Queue items recently committed by ``_add_to_print_queue``, keyed by
         # FTP filename. Used by ``on_print_command`` to retroactively stamp the
@@ -943,12 +945,27 @@ class VirtualPrinterInstance:
         key = _options_key(file_path.name, sender)
         # This upload supersedes one of its name still waiting for a command, before the first await: Bambu
         # Studio sends Print's command right after the FTP 226, while this upload is still being stored, and
-        # it must find no earlier Send to attach to. That one stays a Send in the library.
+        # it must find no earlier Send to attach to. That one stays a Send in the library. An earlier upload
+        # of the name still being stored is superseded too: only the newest arrival decides (review r2).
         self._kept_uploads.pop(key, None)
+        token = object()
+        self._arrivals[key] = token
         arrived = time.monotonic()
-        md5 = await asyncio.to_thread(_file_md5, file_path)
-        library_file = await self._save_to_library(file_path, source_ip, sender=sender)
+        try:
+            md5 = await asyncio.to_thread(_file_md5, file_path)
+            library_file = await self._save_to_library(file_path, source_ip, sender=sender)
+        finally:
+            newest = self._arrivals.get(key) is token
+            if newest:
+                del self._arrivals[key]
         if not library_file:
+            return
+        if not newest:
+            logger.info(
+                "[VP %s] %s: a newer upload of the name came while it was stored – it stays a Send in the library",
+                self.name,
+                file_path.name,
+            )
             return
         # A command that landed first -- before the upload, or during the awaits above.
         command = self._fresh_print_command(key, md5, arrived)

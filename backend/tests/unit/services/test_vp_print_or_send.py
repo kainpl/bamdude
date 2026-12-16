@@ -8,6 +8,7 @@ a stale command never turns one into a print.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from types import SimpleNamespace
@@ -254,3 +255,56 @@ async def test_the_next_plates_print_under_the_same_name_is_queued_too(vp, tmp_p
     await vp.on_print_command("part", {"file": NAME, "sequence_id": "8"})
 
     assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [LIBRARY_FILE, PRINT_FILE]
+
+
+class _GatedSave:
+    """A library save that, per path, waits for the test to let it end (a slow host)."""
+
+    def __init__(self, results):
+        self.results = results
+        self.gates = {path: asyncio.Event() for path in results}
+        self.entered = {path: asyncio.Event() for path in results}
+
+    async def __call__(self, file_path, source_ip, sender=None):
+        self.entered[file_path].set()
+        await self.gates[file_path].wait()
+        return self.results[file_path]
+
+
+async def test_a_send_still_being_stored_never_takes_the_next_prints_command(vp, tmp_path):
+    # Only the newest arrival of a name decides (review r2): the Send's storing ends first, after the Print
+    # of the same name arrived and its command came.
+    send, printed = _write(tmp_path, "send", b"send all"), _write(tmp_path, "print", b"plate 1")
+    save = _GatedSave({send: SEND_FILE, printed: PRINT_FILE})
+    vp._save_to_library = save
+
+    send_task = asyncio.create_task(vp.on_file_received(send, "10.0.0.5"))
+    await save.entered[send].wait()
+    print_task = asyncio.create_task(vp.on_file_received(printed, "10.0.0.5"))
+    await save.entered[printed].wait()
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+    save.gates[send].set()
+    await send_task
+    save.gates[printed].set()
+    await print_task
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._kept_uploads == {}
+
+
+async def test_a_send_ending_after_the_print_was_kept_leaves_it_in_place(vp, tmp_path):
+    # The second order: the Print is stored and waits for its command; the older Send's storing ends later.
+    send, printed = _write(tmp_path, "send", b"send all"), _write(tmp_path, "print", b"plate 1")
+    save = _GatedSave({send: SEND_FILE, printed: PRINT_FILE})
+    vp._save_to_library = save
+
+    send_task = asyncio.create_task(vp.on_file_received(send, "10.0.0.5"))
+    await save.entered[send].wait()
+    save.gates[printed].set()
+    await vp.on_file_received(printed, "10.0.0.5")
+    save.gates[send].set()
+    await send_task
+    await vp.on_print_command("part", {"file": NAME, "sequence_id": "9"})
+
+    assert [call.args[0] for call in vp._enqueue_print_queue.call_args_list] == [PRINT_FILE]
+    assert vp._arrivals == {}
