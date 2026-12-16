@@ -13,6 +13,8 @@ What remains:
 - ``count_plates_in_3mf`` — how many plates the source defines (slice-all loop).
 - ``extract_source_printer_model`` — canonical model code of the source 3MF.
 - ``merge_plate_3mfs`` — combine N single-plate slices into one multi-plate 3MF.
+- ``plate_object_settings`` — what the plate's objects set for themselves, for
+  the Slice dialog.
 - ``substitute_unused_plate_filaments`` — keep BambuStudio's loaded-filament
   printer-compatibility check happy on multi-plate projects.
 """
@@ -358,6 +360,25 @@ def _with_own_colour(anchor_json: str, own_json: str) -> str:
     return json.dumps({**anchor, "filament_colour": own["filament_colour"]})
 
 
+def plate_object_settings(source_3mf: bytes | Path, plate_id: int) -> list[dict[str, object]]:
+    """What each object on ``plate_id`` sets for itself, as the Slice dialog takes it.
+
+    ``{"own": …, "parts": […]}`` per object (:func:`plate_object_slot_settings`).
+    The dialog lays them over its own settings as the slice route does
+    (:func:`plate_process_slots`): a support slot set in the dialog opens for an
+    object that switches its own supports on. Empty when the source is not a
+    readable 3MF; a caller on the event loop runs this in a thread.
+    """
+    from backend.app.utils.threemf_tools import plate_object_slot_settings
+
+    try:
+        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
+            objects = plate_object_slot_settings(zf, plate_id)
+    except (zipfile.BadZipFile, OSError):
+        return []
+    return [{"own": own, "parts": parts} for own, parts in objects]
+
+
 def plate_used_slots(
     source_3mf: bytes | Path, plate_id: int | None, support_slots: set[int] | None = None
 ) -> set[int] | None:
@@ -370,7 +391,8 @@ def plate_used_slots(
     settings the slice runs with. A caller that knows them passes them: a slot
     picked in the slice dialog is in no file, and a support slot the dialog
     switched off is still in the file (upstream #3736). ``None`` reads them
-    from the 3MF's own ``project_settings.config``.
+    from the 3MF's own ``project_settings.config`` and what the plate's objects
+    set for themselves in ``model_settings.config``.
 
     ``None`` means "treat every slot as used": ``plate_id`` is not a real plate
     (``None``, or ``0`` for slice-all), the source is not a readable 3MF, or it
@@ -394,7 +416,7 @@ def plate_used_slots(
             # setups (#1881).
             used = extract_plate_extruder_set_from_3mf(zf, plate_id)
             if support_slots is None:
-                support_slots = extract_support_filament_slots_from_3mf(zf)
+                support_slots = extract_support_filament_slots_from_3mf(zf, plate_id)
     except (zipfile.BadZipFile, OSError, DefusedXmlException) as exc:
         # DefusedXmlException: a model_settings the safe parser refuses (a DOCTYPE
         # with entities) tells nothing about the plate either.
