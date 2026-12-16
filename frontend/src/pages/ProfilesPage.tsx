@@ -1381,8 +1381,8 @@ function CreatePresetModal({
   // A new preset starts from the base picked here: only `inherits`, the base's values show as
   // placeholders. The settings start again only when a base is picked – never because the editor
   // changed mode (a preset lost to a refused edit turns Save into Create, and the editor is the
-  // last place that holds it) or opened on a preset's own values (an edit, a duplicate). An edit
-  // keeps its saved values when its base changes.
+  // last place that holds it) or opened on a preset's own values (an edit, a duplicate). An edit's
+  // base select is locked, so its saved values never start again; the guard below holds that too.
   const valuesFromBase = useRef(initialData?.base_id ?? '');
   const selectedBaseName = availableBasePresets.find(p => p.setting_id === baseId)?.name;
   useEffect(() => {

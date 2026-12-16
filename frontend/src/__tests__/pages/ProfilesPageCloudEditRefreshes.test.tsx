@@ -165,6 +165,8 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     });
     await waitFor(() => expect(dropped(invalidate.mock.calls)).toEqual(expect.arrayContaining(EVERY_LIST)));
     expect(await screen.findByText(/Spoolman spools may still name this preset's previous version/)).toBeInTheDocument();
+    // The token proved the loss, so nothing is said to have stayed behind that moved.
+    expect(screen.queryByText(/Nothing was moved to this preset/)).not.toBeInTheDocument();
   });
 
   it('a lost root preset is created again with no base', async () => {
@@ -243,6 +245,9 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Duplicate' }));
 
     const editor = await screen.findByRole('dialog', { name: 'Duplicate Preset' });
+    // A copy is a new preset: its type and base may still be chosen.
+    expect(within(editor).getByDisplayValue('Filament preset')).toBeEnabled();
+    expect(within(editor).getByDisplayValue(builtin.name)).toBeEnabled();
     await user.click(within(editor).getByRole('button', { name: 'Duplicate' }));
 
     await waitFor(() => expect(posted).toHaveLength(1));

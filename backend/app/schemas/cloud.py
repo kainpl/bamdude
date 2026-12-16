@@ -101,7 +101,8 @@ class SlicerSettingCreate(BaseModel):
         description=(
             "The `lost_token` of an edit's refusal that lost its preset (deleted, and not saved again): "
             "what BamDude stored under the lost id follows the new preset, once the list shows it gone. "
-            "A token of another account or type, or one this process did not sign, moves nothing"
+            "A token of another account, Bambu Cloud sign-in or type, an expired one, or one this process "
+            "did not sign, moves nothing"
         ),
     )
 
