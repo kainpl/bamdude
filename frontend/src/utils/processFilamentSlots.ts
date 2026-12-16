@@ -137,9 +137,10 @@ const countsLayers = (value: SettingValue | undefined) => {
  *
  * Wider than what OrcaSlicer prints, never narrower, on purpose (backend
  * `plate_process_slots`): it reads a Bambu Studio picker "1" as the object's
- * own filament and prints the tower's filament only on a plate of more than
- * one, but a slot left out takes another slot's profile, while a slot kept
- * only asks for one more.
+ * own filament and prints the tower's filament only on a plate whose objects
+ * and supports name more than one filament between them (one named by both
+ * counts twice), but a slot left out takes another slot's profile, while a
+ * slot kept only asks for one more.
  */
 export function processFilamentSlots(settings: Record<string, SettingValue>): Set<number> {
   const values = normaliseSlotKeys(settings);

@@ -2055,9 +2055,11 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile, plate_id: int |
 # (which OrcaSlicer also reads, as older names of its own). OrcaSlicer's
 # ``wipe_tower_filament`` prints the prime tower while there is one; Bambu
 # Studio has no such key. OrcaSlicer adds it to the plate's filaments only
-# while the tower prints and the plate already prints with more than one
-# (``Print::append_wipe_tower_extruder``); the count takes it whenever the tower
-# is on (:func:`plate_process_slots` says why).
+# while the tower prints and the plate's objects and supports name more than
+# one filament between them, one named by both counting twice
+# (``Print::append_wipe_tower_extruder``: the list's size before its duplicates
+# go); the count takes it whenever the tower is on (:func:`plate_process_slots`
+# says why).
 SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
 PRIME_TOWER_SLOT_KEYS = ("wipe_tower_filament",)
 BAMBU_REGION_SLOT_KEYS = ("wall_filament", "sparse_infill_filament", "solid_infill_filament")
@@ -2354,7 +2356,8 @@ def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings
     one under an older name such as ``perimeter_extruder`` – as "the object's
     own filament" (``handle_legacy``; a slice as designed reads the project's
     that way already, :func:`project_slot_settings`), and adds its prime tower
-    filament only while the plate prints with more than one filament. So the
+    filament only while the plate's objects and supports name more than one
+    filament between them, one named by both counting twice. So the
     count can be wider than what prints, never narrower, on purpose: a slot
     left out of it takes another slot's profile, which is wrong for a slot the
     plate prints with, while a slot kept only keeps the profile picked for it.
