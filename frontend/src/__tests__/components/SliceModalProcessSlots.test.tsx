@@ -219,6 +219,58 @@ describe('SliceModal – values the slicer refuses in combination', () => {
     await waitFor(() => expect(slot2().disabled).toBe(false), { timeout: 5000 });
   });
 
+  it("opens no slot for a panel value held back while the preset's values are not known", async () => {
+    // The sidecar cannot read the preset: the slots start from the file's own settings, supports off with
+    // the interface in slot 2. Supports and the spiral vase turned on here refuse each other whatever the
+    // preset holds, so both are held back and the slice runs without supports.
+    serve({});
+    server.use(
+      http.get('*/api/v1/slicer/preset-values', ({ request }) =>
+        new URL(request.url).searchParams.get('slot') === 'printer'
+          ? HttpResponse.json({ resolved: true, values: { nozzle_diameter: ['0.4'] }, reason: 'ok' })
+          : HttpResponse.json({ resolved: false, values: {}, reason: 'sidecar_outdated' }),
+      ),
+      http.get('*/api/v1/library/files/:id/filament-requirements', () =>
+        HttpResponse.json({
+          file_id: 1,
+          filename: 'Helmet.3mf',
+          filaments: [
+            { slot_id: 1, type: 'PLA', color: '#FFFFFF', used_grams: 80, used_meters: 27, used_in_plate: true },
+            { slot_id: 2, type: 'PETG', color: '#808080', used_grams: 0, used_meters: 0, used_in_plate: false },
+            WITNESS,
+          ],
+          object_slot_settings: [],
+          project_slot_settings: {
+            designer: { enable_support: '0', support_interface_filament: '2', sparse_infill_filament_id: '3' },
+            support_carry: {},
+            as_designed: { bambu_studio: {}, orcaslicer: {} },
+          },
+        }),
+      ),
+    );
+    open();
+    const user = userEvent.setup();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    expect(slot2().disabled).toBe(true);
+    // Open in a narrow window; always open in a wide one.
+    const settings = screen.getByRole('button', { name: /^Process settings/ });
+    if (settings.getAttribute('aria-expanded') !== 'true') await user.click(settings);
+    await user.click(await screen.findByRole('button', { name: 'Advanced' }, { timeout: 5000 }));
+    const search = screen.getByPlaceholderText('Search settings');
+    for (const [label, words] of [
+      ['Enable support', 'enable support'],
+      ['Spiral vase', 'spiral vase'],
+    ]) {
+      await user.clear(search);
+      await user.type(search, words);
+      await user.click(await screen.findByLabelText(new RegExp(`^${label}`), undefined, { timeout: 5000 }));
+    }
+
+    expect(await screen.findByText(/Not sent: Spiral vase, Enable support\./, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(slot2().disabled).toBe(true);
+  }, 30000);
+
   it("asks the printer preset's values, whose nozzles the line widths are held to", async () => {
     const asked: string[] = [];
     serve({ sparse_infill_filament_id: '3' }, [], true);

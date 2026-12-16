@@ -608,13 +608,17 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     // slicer takes and no refused combination holds back.
     if (presetValuesKnown && settled) return plateProcessFilamentSlots(settled.effective, objects);
     const base = presetValuesKnown ? sliceBaseline : projectSlotSettings?.designer;
+    // The panel's values the slicer takes, less those a refused combination
+    // holds back – the request leaves them out.
+    const panelRun = panelData
+      ? Object.fromEntries(
+          Object.entries(takenValues(processOverrides, panelData.schema, valueOrigin)).filter(
+            ([key]) => !settled?.held.has(key),
+          ),
+        )
+      : {};
     return plateProcessFilamentSlots(
-      effectiveProcessValues(
-        base,
-        designOverrides,
-        settled ? new Set(settled.designSent) : designKeys,
-        panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {},
-      ),
+      effectiveProcessValues(base, designOverrides, settled ? new Set(settled.designSent) : designKeys, panelRun),
       objects,
     );
   }, [

@@ -371,11 +371,11 @@ describe('each object’s checks (Print::validate), on the committed data', () =
     // No support line set: the default line's 0 is the nozzle.
     const sized = { ...tree, tree_support_tip_diameter: '0.3', tree_support_branch_diameter_organic: '0.25' };
     expect(of('organic_tree', validateConflicts(sized, ORCA, orcaChecks, [0.4]))).toEqual([
-      { kind: 'organic_tree', check: 'tip', keys: ['tree_support_tip_diameter', 'line_width', ...switches], min: 0.4 },
+      { kind: 'organic_tree', check: 'tip', keys: ['tree_support_tip_diameter', 'line_width', 'support_line_width', ...switches], min: 0.4 },
       {
         kind: 'organic_tree',
         check: 'branch',
-        keys: ['tree_support_branch_diameter_organic', 'line_width', ...switches],
+        keys: ['tree_support_branch_diameter_organic', 'line_width', 'support_line_width', ...switches],
         min: 0.8,
         times: 2,
       },
@@ -409,6 +409,94 @@ describe('each object’s checks (Print::validate), on the committed data', () =
     expect(of('organic_tree', validateConflicts({ ...sized, support_style: 'tree_slim' }, ORCA, orcaChecks, [0.4]))).toEqual([]);
     // The branch below the tip needs no nozzle.
     expect(of('organic_tree', validateConflicts(sized, ORCA, orcaChecks)).map((c) => c.check)).toEqual(['branch_tip']);
+  });
+
+  it('holds a percent of the nozzle each check to the nozzle that refuses least', () => {
+    // OrcaSlicer's bridge: 50 % of the largest nozzle a print may use (0.8) is 0.4, as wide as a 0.4 layer.
+    expect(
+      of('bridge_layer', validateConflicts({ bridge_line_width: '50%', layer_height: '0.4' }, ORCA, orcaChecks, [0.4, 0.8])),
+    ).toEqual([]);
+    expect(
+      of('bridge_layer', validateConflicts({ bridge_line_width: '50%', layer_height: '0.42' }, ORCA, orcaChecks, [0.4, 0.8])),
+    ).toHaveLength(1);
+    // The organic support line: 100 % of the smallest nozzle (0.4); a 0.5 tip is wider, whichever the print uses.
+    const tree = { enable_support: true, support_type: 'tree(auto)', support_style: 'organic' };
+    const line = { ...tree, support_line_width: '100%', tree_support_branch_diameter_organic: '2' };
+    expect(
+      of('organic_tree', validateConflicts({ ...line, tree_support_tip_diameter: '0.5' }, ORCA, orcaChecks, [0.4, 0.8])),
+    ).toEqual([]);
+    expect(
+      of('organic_tree', validateConflicts({ ...line, tree_support_tip_diameter: '0.35' }, ORCA, orcaChecks, [0.4, 0.8])),
+    ).toMatchObject([{ check: 'tip', min: 0.4 }]);
+    // Its 0 is the nozzle itself: the smallest again.
+    expect(
+      of(
+        'organic_tree',
+        validateConflicts({ ...tree, line_width: '0', tree_support_tip_diameter: '0.5' }, ORCA, orcaChecks, [0.4, 0.8]),
+      ),
+    ).toEqual([]);
+  });
+
+  it('holds back a support line of 0 set here, whose fallback makes the organic tip refused', () => {
+    const baseline = {
+      enable_support: '1',
+      support_type: 'tree(auto)',
+      support_style: 'organic',
+      support_line_width: '0.3',
+      line_width: '0.5',
+      tree_support_tip_diameter: '0.4',
+      tree_support_branch_diameter_organic: '2',
+    };
+    const s = settleSlice({
+      schema: ORCA,
+      checks: orcaChecks,
+      values: { support_line_width: '0' },
+      baseline,
+      baselineKnown: true,
+      origin: { slicer: 'orcaslicer' },
+      design: { offered: [], selected: new Set(), slicer: null },
+      nozzles: [0.4],
+    });
+    expect([...s.held]).toEqual(['support_line_width']);
+    expect(s.sent).toEqual({});
+    expect(s.remaining).toEqual([]);
+  });
+
+  it('while the preset is unknown, only says an organic tip held to a fallback line the preset may not choose', () => {
+    // The support line is the preset's: one of its own (as OrcaSlicer's Bambu Lab presets set, 0.42) takes the tip.
+    const values = {
+      enable_support: true,
+      support_type: 'tree(auto)',
+      support_style: 'organic',
+      tree_support_tip_diameter: '0.5',
+      line_width: '0.6',
+    };
+    const s = settleSlice({
+      schema: ORCA,
+      checks: orcaChecks,
+      values,
+      baseline: undefined,
+      baselineKnown: false,
+      origin: { slicer: 'orcaslicer' },
+      design: { offered: [], selected: new Set(), slicer: null },
+      nozzles: [0.4],
+    });
+    expect(of('organic_tree', s.conflicts).map((c) => c.check)).toEqual(['tip']);
+    expect([...s.held]).toEqual([]);
+    expect(Object.keys(s.sent).sort()).toEqual(Object.keys(values).sort());
+    // A support line set here is the slice's own: the tip under it is held.
+    const own = settleSlice({
+      schema: ORCA,
+      checks: orcaChecks,
+      values: { ...values, support_line_width: '0.55' },
+      baseline: undefined,
+      baselineKnown: false,
+      origin: { slicer: 'orcaslicer' },
+      design: { offered: [], selected: new Set(), slicer: null },
+      nozzles: [0.4],
+    });
+    expect(own.held.has('support_line_width')).toBe(true);
+    expect(own.held.has('tree_support_tip_diameter')).toBe(true);
   });
 
   it('holds back a layer set above the nozzle, and the slice runs with the preset’s', () => {

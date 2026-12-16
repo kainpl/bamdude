@@ -46,8 +46,9 @@ import { changedValues, designNotTaken, takenValues } from './slicerSettings';
  * `layer` mm. `bridge_layer`: the bridge narrower than the layer while the
  * `thick` switches are not all on. `organic_tree`: the tip or the branch
  * below `min` mm (`times` the support line for the branch), or the branch
- * below the tip. Each one's `keys`: the values compared first, then the
- * switches its condition holds by.
+ * below the tip; the support line is its own width or, where that is 0, the
+ * fallback, and then both are named. Each one's `keys`: the values compared
+ * first, then the switches its condition holds by.
  */
 export type Conflict =
   | { kind: 'requires'; keys: string[]; when: string; needs: Array<{ key: string; value: SettingValue | undefined }> }
@@ -295,6 +296,8 @@ export function validateConflicts(
       if (met === null) continue;
       const [own, fallback] = check.width;
       const widthKey = (asNumber(read(own)) ?? 0) > 0 ? own : fallback;
+      // The support line's own 0 chooses the fallback: it is part of the combination.
+      const lineKeys = widthKey === fallback ? [widthKey, own] : [widthKey];
       const width = widthText(read(widthKey));
       // The support line: an amount, a percent of the support filament's nozzle or, at 0, the nozzle itself;
       // a nozzle the print uses is at least the smallest, so the line is at least what this makes it.
@@ -312,13 +315,13 @@ export function validateConflicts(
       if (line !== undefined) {
         const least = Math.fround(line);
         if (tip !== undefined && tip < least - EPSILON) {
-          out.push({ kind: 'organic_tree', check: 'tip', keys: unique([check.tip, widthKey, ...met]), min: round(least) });
+          out.push({ kind: 'organic_tree', check: 'tip', keys: unique([check.tip, ...lineKeys, ...met]), min: round(least) });
         }
         if (branch !== undefined && branch < check.branch_times * least - EPSILON) {
           out.push({
             kind: 'organic_tree',
             check: 'branch',
-            keys: unique([check.branch, widthKey, ...met]),
+            keys: unique([check.branch, ...lineKeys, ...met]),
             min: round(check.branch_times * least),
             times: check.branch_times,
           });
