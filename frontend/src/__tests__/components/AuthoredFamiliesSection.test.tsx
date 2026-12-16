@@ -116,7 +116,7 @@ describe('AuthoredFamiliesSection', () => {
 
     fireEvent.click(bambu);
 
-    expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+    expect(await screen.findByText(/Spoolman spools may still name this preset's previous version/)).toBeInTheDocument();
     const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey?: unknown[] }).queryKey?.[0]);
     expect(keys).toEqual(
       expect.arrayContaining(['cloudSettings', 'slicerPresets', 'slicer-pipelines', 'filamentPresets', 'slicerLoadedFilaments']),

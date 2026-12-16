@@ -1557,7 +1557,9 @@ function CreatePresetModal({
     },
     onSuccess: async (saved) => {
       showToast(t('profiles.presets.toast.created'));
-      for (const warning of referencesLeftBehindWarnings(t, saved.references_left_behind, 'editor')) showToast(warning, 'warning');
+      // A lost preset whose refusal carried no token is created without proof: nothing moved.
+      const places = lost && !lost.token ? [...(saved.references_left_behind ?? []), 'not_moved'] : saved.references_left_behind;
+      for (const warning of referencesLeftBehindWarnings(t, places, 'editor')) showToast(warning, 'warning');
       refreshCloudPresetLists(queryClient);
       // Force immediate refetch of the settings list
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
@@ -1779,7 +1781,7 @@ function CreatePresetModal({
               <Select
                 className="w-full"
                 value={presetType}
-                disabled={presetGone}
+                disabled={isEditMode || presetGone}
                 onChange={(e) => { setPresetType(e.target.value as 'filament' | 'print' | 'printer'); setBaseId(''); }}
               >
                 <option value="filament">{t('profiles.presets.types.filament')}</option>
@@ -1792,7 +1794,7 @@ function CreatePresetModal({
               <Select
                 className="w-full"
                 value={baseId}
-                disabled={presetGone}
+                disabled={isEditMode || presetGone}
                 onChange={(e) => setBaseId(e.target.value)}
               >
                 <option value="">{t('profiles.presets.selectBasePreset')}</option>

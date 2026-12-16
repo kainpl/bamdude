@@ -112,7 +112,7 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     ));
     await saveAnEdit();
 
-    expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+    expect(await screen.findByText(/Spoolman spools may still name this preset's previous version/)).toBeInTheDocument();
   });
 
   it('after a refused edit, reads the lists again and saves the next edit onto the restored preset', async () => {
@@ -164,7 +164,7 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
       type: 'filament', name: custom.name, base_id: builtin.setting_id, setting: EDITED, replaces_token: LOST_TOKEN,
     });
     await waitFor(() => expect(dropped(invalidate.mock.calls)).toEqual(expect.arrayContaining(EVERY_LIST)));
-    expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+    expect(await screen.findByText(/Spoolman spools may still name this preset's previous version/)).toBeInTheDocument();
   });
 
   it('a lost root preset is created again with no base', async () => {
@@ -188,6 +188,49 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     await waitFor(() => expect(posted).toHaveLength(1));
     // Never a child of a preset it was not: a root preset has no base.
     expect(posted[0]).toMatchObject({ base_id: '', replaces_token: LOST_TOKEN });
+  });
+
+  it('Type and Base stay as the preset was read while it is edited', async () => {
+    const user = await openPreset();
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await waitFor(() => expect(edit).not.toBeDisabled());
+    await user.click(edit);
+
+    // A Save never sends them, and a lost preset's Create posts them: they cannot drift.
+    expect(await screen.findByDisplayValue('Filament preset')).toBeDisabled();
+    expect(screen.getByDisplayValue(builtin.name)).toBeDisabled();
+  });
+
+  it('a lost preset whose refusal carried no token is created and told that nothing moved', async () => {
+    const posted: unknown[] = [];
+    server.use(
+      http.put(`${base}/cloud/settings/:id`, () =>
+        HttpResponse.json(
+          {
+            detail: {
+              error: 'cloud_edit_refused',
+              message: 'Failed to update setting: The name is taken. The previous version could not be restored.',
+              restored_setting_id: null,
+              lost_token: null,
+              references_left_behind: ['database_lost'],
+            },
+          },
+          { status: 502 },
+        )),
+      http.post(`${base}/cloud/settings`, async ({ request }) => {
+        posted.push(await request.json());
+        return HttpResponse.json({ setting_id: 'PFUS-new-8', name: custom.name, references_left_behind: [] });
+      }),
+    );
+    const { user } = await saveAnEdit();
+
+    const create = await screen.findByRole('button', { name: 'Create' });
+    await waitFor(() => expect(create).not.toBeDisabled());
+    await user.click(create);
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).not.toHaveProperty('replaces_token');
+    expect(await screen.findByText(/Nothing was moved to this preset/)).toBeInTheDocument();
   });
 
   it('a duplicate starts from the copied preset\'s values', async () => {
