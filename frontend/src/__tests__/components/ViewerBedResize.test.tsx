@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render } from '@testing-library/react';
 
-const made = vi.hoisted(() => ({ renderers: 0, grids: [] as number[] }));
+const made = vi.hoisted(() => ({ renderers: 0, grids: [] as number[], scenes: [] as unknown[] }));
 
 vi.mock('three', async (importOriginal) => {
   const actual = await importOriginal<typeof import('three')>();
@@ -35,7 +35,13 @@ vi.mock('three', async (importOriginal) => {
       made.grids.push(size ?? 0);
     }
   }
-  return { ...actual, WebGLRenderer: FakeWebGLRenderer, GridHelper: RecordingGridHelper };
+  class RecordingScene extends actual.Scene {
+    constructor() {
+      super();
+      made.scenes.push(this);
+    }
+  }
+  return { ...actual, WebGLRenderer: FakeWebGLRenderer, GridHelper: RecordingGridHelper, Scene: RecordingScene };
 });
 
 vi.mock('three/examples/jsm/controls/OrbitControls.js', () => ({
@@ -56,12 +62,24 @@ import { bedFromGcode } from '../../lib/gcodeBed';
 
 const H2D = { x: 350, y: 320, z: 325 };
 
+// Grids still in a scene: a swap that leaves the old one would draw two beds.
+function liveGrids(): number {
+  let count = 0;
+  for (const scene of made.scenes as { traverse: (f: (o: { type: string }) => void) => void }[]) {
+    scene.traverse((o) => {
+      if (o.type === 'GridHelper') count += 1;
+    });
+  }
+  return count;
+}
+
 describe('viewer bed (upstream #3813)', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     made.renderers = 0;
     made.grids = [];
+    made.scenes = [];
     // Held pending: the scene is what is under test, not the file.
     fetchMock = vi.fn(() => new Promise(() => {}));
     vi.stubGlobal('fetch', fetchMock);
@@ -84,6 +102,7 @@ describe('viewer bed (upstream #3813)', () => {
     rerender(<GcodeToolpathViewer gcodeUrl="/api/v1/library/files/7/gcode" buildVolume={H2D} />);
     expect(made.renderers).toBe(1);
     expect(made.grids).toEqual([256, 350]);
+    expect(liveGrids()).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -93,6 +112,18 @@ describe('viewer bed (upstream #3813)', () => {
     render(<GcodeToolpathViewer gcodeUrl="/api/v1/printers/1/files/gcode?path=/cache/part.gcode" />);
     await vi.waitFor(() => expect(made.grids).toEqual([256, 350]));
     expect(made.renderers).toBe(1);
+    expect(liveGrids()).toBe(1);
+  });
+
+  it("the G-code viewer keeps the G-code's bed over the one passed in", async () => {
+    const gcode = '; printable_area = 0x0,350x0,350x320,0x320\n; printable_height = 325\nG28\n';
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(gcode, { status: 200 })));
+    const url = '/api/v1/printers/1/files/gcode?path=/cache/part.gcode';
+    const { rerender } = render(<GcodeToolpathViewer gcodeUrl={url} buildVolume={{ x: 180, y: 180, z: 180 }} />);
+    await vi.waitFor(() => expect(made.grids.at(-1)).toBe(350));
+    rerender(<GcodeToolpathViewer gcodeUrl={url} buildVolume={{ x: 200, y: 200, z: 200 }} />);
+    expect(made.grids.at(-1)).toBe(350);
+    expect(liveGrids()).toBe(1);
   });
 
   it('the model viewer resizes its bed without loading the model again', () => {
@@ -100,6 +131,7 @@ describe('viewer bed (upstream #3813)', () => {
     rerender(<ModelViewer url="/api/v1/library/files/7/download" fileType="stl" buildVolume={H2D} />);
     expect(made.renderers).toBe(1);
     expect(made.grids).toEqual([256, 350]);
+    expect(liveGrids()).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
