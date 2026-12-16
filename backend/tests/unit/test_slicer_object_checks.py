@@ -503,6 +503,13 @@ CONDITIONED = {
         "            else for (int pass = 0; pass < 1; ++pass)\n" + REGION_WIDTHS,
         [WIDTHS_UNREAD],
     ),
+    "an organic tip under an if of its own": (
+        ORCA_BLOCK,
+        "                        if (object->config().tree_support_tip_diameter < extrusion_width - EPSILON)\n",
+        "                        if (object->config().wall_loops > 1)\n"
+        "                        if (object->config().tree_support_tip_diameter < extrusion_width - EPSILON)\n",
+        ["Print::validate checks the organic tree in a form not read"],
+    ),
     "a switch": (
         BS_BLOCK,
         LW,
@@ -534,9 +541,34 @@ CONDITIONED = {
 def test_a_check_under_a_condition_the_data_does_not_carry_is_not_read(shape):
     """A check that runs only sometimes, for a reason its data cannot say, is printed and never read as always."""
     block, old, new, unread = CONDITIONED[shape]
-    _, notes = read(_changed(block, old, new), BS_HPP)
+    _, notes = read(_changed(block, old, new), ORCA_HPP if block is ORCA_BLOCK else BS_HPP)
     for note in unread:
         assert note in notes
+
+
+def test_a_braceless_if_over_a_counted_for_carries_its_condition():
+    """A braceless `if` governs the whole statement it heads – a counted `for` and what it holds – not only up to the
+    first semicolon of the `for`'s header."""
+    block = _changed(
+        BS_BLOCK,
+        REGION_WIDTHS,
+        "            if (object->config().spiral_mode)\n            for (int pass = 0; pass < 1; ++pass)\n"
+        + REGION_WIDTHS,
+    )
+    checks, _ = read(block, BS_HPP)
+    widths = next(c for c in checks if c["kind"] == "object_line_width")
+    assert widths["when"]["inner_wall_line_width"] == [[{"key": "spiral_mode", "op": "true"}]]
+
+
+def test_a_refusal_in_a_check_read_is_still_named_beside_it():
+    """The width check is read by the lines it is known by; a refusal added inside it is not the check's."""
+    block = _changed(
+        BS_BLOCK,
+        "            if (extrusion_width_min == 0) {\n",
+        '            if (config.opt_bool("wall_loops")) return false;\n            if (extrusion_width_min == 0) {\n',
+    )
+    _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
 
 
 def test_a_bridge_under_an_if_or_after_its_objects_continue_is_not_read():
@@ -592,8 +624,19 @@ def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
         '            if (m_default_object_config.wall_loops > 9) return {L("Too many walls")};\n',
         "            const PrintObjectConfig &ocfg = object->config();\n"
         '            if (ocfg.wall_loops > 9) return {L("Too many walls")};\n',
+        "            if (object->config().wall_loops > 9) {\n"
+        "            } else if (object->has_raft()) {\n"
+        "            } else {\n"
+        '                return {L("Layering needs many walls")};\n'
+        "            }\n",
     ],
-    ids=["a local read from a configuration", "an else's condition", "the defaults", "a named configuration"],
+    ids=[
+        "a local read from a configuration",
+        "an else's condition",
+        "the defaults",
+        "a named configuration",
+        "the last else of a chain",
+    ],
 )
 def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
     """However a refusal reaches the option – a local, an `else`'s `if`, the default configuration, a name given to a

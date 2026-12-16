@@ -1607,7 +1607,6 @@ def object_checks(
             checks.append(check)
             for call in calls:
                 read_spans.append((call.start(), body.index(";", call.end()) + 1))
-            read_spans.append((lam.start(), balanced(body, lam.end() - 1)))
 
     # OrcaSlicer's bridge against the layer.
     if "bridge_width" in body:
