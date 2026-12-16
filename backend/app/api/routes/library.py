@@ -4204,7 +4204,8 @@ async def slice_and_persist_as_archive(
         archive_id=new_archive.id,
         name=new_archive.print_name or out_filename,
         print_time_seconds=result.print_time_seconds,
-        filament_used_g=result.filament_used_g,
+        # The weight the archive holds, read from the sliced file (upstream #3764).
+        filament_used_g=filament_g,
         filament_used_mm=result.filament_used_mm,
         used_embedded_settings=used_embedded_settings,
     )

@@ -1,9 +1,10 @@
 """A multi-colour slice weighs the whole print, not its first filament (upstream #3764).
 
 Sidecar images before version 3 took the grams from the first value of the G-code header's
-per-filament list ("; total filament weight [g] : 18.40,18.33"), so a two-colour slice was stored
-at about half its weight -- on the library row and, for a re-slice, on the archive, whose weight is
-the print's own. The produced 3MF's slice_info names every plate's weight; it is read first, and
+per-filament list ("; total filament weight [g] : 18.40,18.33"), so a two-colour re-slice gave its
+archive, whose weight is the print's own, about half its weight, and the slice's answer the same
+half. A library slice kept the same half in its row's metadata, which nothing shows: the library
+reads the weight from the file. The produced 3MF's slice_info names every plate's weight; it is read first, and
 the slicer service's figure is the fallback for a file that names none.
 """
 
@@ -142,3 +143,4 @@ async def test_a_re_slice_gives_the_archive_the_files_weight(
     archive = await db_session.get(PrintArchive, answer.archive_id, populate_existing=True)
     assert archive.filament_used_grams == 36.73
     assert archive.extra_data["filament_used_g"] == 36.73
+    assert answer.filament_used_g == 36.73, "the answer tells the weight the archive holds"
