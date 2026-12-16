@@ -10,6 +10,7 @@ from backend.app.services.slicer_3mf_convert import (
     count_plates_in_3mf,
     extract_source_printer_model,
     merge_plate_3mfs,
+    plate_used_slots,
     substitute_unused_plate_filaments,
 )
 
@@ -67,17 +68,19 @@ def test_substitute_noop_when_no_plate_extruder_metadata():
 
 
 def test_substitute_replaces_unused_slots_with_slot1():
-    # Plate 0 uses only extruder 1; slots 2 and 3 are unused → become slot 1's.
+    # Plate 1 uses only extruder 1; slots 2 and 3 are unused → become slot 1's.
     model_settings = (
         b"<config>"
         b'<object id="1"><metadata key="extruder" value="1"/></object>'
-        b'<plate><metadata key="plater_id" value="0"/>'
+        b'<plate><metadata key="plater_id" value="1"/>'
         b'<model_instance><metadata key="object_id" value="1"/></model_instance></plate>'
         b"</config>"
     )
     z = _zip({"Metadata/model_settings.config": model_settings})
-    out = substitute_unused_plate_filaments(z, 0, ["pla", "abs", "petg"])
+    out = substitute_unused_plate_filaments(z, 1, ["pla", "abs", "petg"])
     assert out == ["pla", "pla", "pla"]
+    # Plate 0 is slice-all: every slot of every plate is used, nothing is rewritten.
+    assert substitute_unused_plate_filaments(z, 0, ["pla", "abs", "petg"]) == ["pla", "abs", "petg"]
 
 
 def test_substitute_support_material_slot_preserved():
@@ -173,3 +176,78 @@ def test_merge_overlays_per_plate_artifacts():
         assert "Metadata/plate_2.gcode" in names  # overlaid from the second plate
         info = zf.read("Metadata/slice_info.config").decode()
         assert "P1" in info and "P2" in info  # both blocks reassembled
+
+
+# ── the slots the slice settings print with (upstream #3736) ───────────────
+
+
+_PLATE_1_SLOT_1 = (
+    b"<config>"
+    b'<object id="1"><metadata key="extruder" value="1"/></object>'
+    b'<plate><metadata key="plater_id" value="1"/>'
+    b'<model_instance><metadata key="object_id" value="1"/></model_instance></plate>'
+    b"</config>"
+)
+
+
+def _source(project_settings: dict | None = None, geometry: bool = True) -> bytes:
+    entries: dict[str, bytes] = {}
+    if geometry:
+        entries["Metadata/model_settings.config"] = _PLATE_1_SLOT_1
+    if project_settings is not None:
+        entries["Metadata/project_settings.config"] = json.dumps(project_settings).encode()
+    return _zip(entries)
+
+
+def test_a_support_slot_picked_in_the_dialog_is_kept():
+    """The report: supports on but both slots 0 in the file, interface on slot 3 in the dialog."""
+    source = _source({"enable_support": "1", "support_filament": "0", "support_interface_filament": "0"})
+    items = ["pla.json", "pla_unused.json", "petg_interface.json"]
+
+    result = substitute_unused_plate_filaments(source, plate_id=1, items=items, support_slots={3})
+
+    assert result == ["pla.json", "pla.json", "petg_interface.json"]
+    assert plate_used_slots(source, 1, {3}) == {1, 3}
+
+
+def test_a_support_slot_the_dialog_switched_off_is_substituted():
+    source = _source({"enable_support": "1", "support_filament": "2", "support_interface_filament": "2"})
+
+    assert substitute_unused_plate_filaments(
+        source, plate_id=1, items=["pla.json", "pva.json"], support_slots=set()
+    ) == [
+        "pla.json",
+        "pla.json",
+    ]
+
+
+def test_without_given_slots_the_file_still_decides():
+    source = _source({"enable_support": "1", "support_filament": "2", "support_interface_filament": "2"})
+
+    assert plate_used_slots(source, 1) == {1, 2}
+
+
+def test_a_region_picker_slot_in_the_file_counts():
+    source = _source({"enable_support": "0", "sparse_infill_filament_id": "3"})
+
+    assert plate_used_slots(source, 1) == {1, 3}
+
+
+def test_support_slots_without_geometry_rewrite_nothing():
+    """No plate metadata means every slot is used; a support slot must not make it
+    "only the support slot", which would print the model in PVA."""
+    source = _source({"enable_support": "1", "support_filament": "2"}, geometry=False)
+    items = ["pla.json", "pva.json"]
+
+    assert plate_used_slots(source, 1, {2}) is None
+    assert plate_used_slots(source, 1) is None
+    assert substitute_unused_plate_filaments(source, plate_id=1, items=items, support_slots={2}) == items
+
+
+def test_the_slots_are_read_from_a_path_too(tmp_path):
+    path = tmp_path / "project.3mf"
+    path.write_bytes(_source({"enable_support": "1", "support_filament": "2"}))
+
+    assert plate_used_slots(path, 1) == {1, 2}
+    assert plate_used_slots(path, 0) is None  # slice-all
+    assert plate_used_slots(path, None) is None

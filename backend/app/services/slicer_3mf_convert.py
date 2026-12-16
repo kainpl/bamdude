@@ -24,6 +24,7 @@ import logging
 import re
 import zipfile
 from io import BytesIO
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +225,57 @@ def _with_own_colour(anchor_json: str, own_json: str) -> str:
     return json.dumps({**anchor, "filament_colour": own["filament_colour"]})
 
 
-def substitute_unused_plate_filaments(source_3mf_bytes: bytes, plate_id: int | None, items: list[str]) -> list[str]:
+def plate_used_slots(
+    source_3mf: bytes | Path, plate_id: int | None, support_slots: set[int] | None = None
+) -> set[int] | None:
+    """The 1-indexed filament slots ``plate_id`` prints with, or ``None`` when unknown.
+
+    ``source_3mf`` is the file's bytes, or its path (read without loading it whole;
+    a caller on the event loop runs this in a thread).
+
+    ``support_slots`` are the support and region-picker slots of the process
+    settings the slice runs with. A caller that knows them passes them: a slot
+    picked in the slice dialog is in no file, and a support slot the dialog
+    switched off is still in the file (upstream #3736). ``None`` reads them
+    from the 3MF's own ``project_settings.config``.
+
+    ``None`` means "treat every slot as used": ``plate_id`` is not a real plate
+    (``None``, or ``0`` for slice-all), the source is not a readable 3MF, or it
+    carries no plate-extruder metadata. The last case usually means a
+    single-filament unsliced project, and reading "no info" as "every slot is
+    used" matches the Slice dialog's fail-open default. Callers that rewrite
+    slots must leave the person's picks alone on ``None``.
+    """
+    if plate_id is None or plate_id < 1:
+        return None
+    from backend.app.utils.threemf_tools import (
+        extract_plate_extruder_set_from_3mf,
+        extract_support_filament_slots_from_3mf,
+    )
+
+    try:
+        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
+            # Geometry-derived slots (per-object metadata + paint_color) plus
+            # the process-derived ones. Supports aren't attached to object
+            # geometry, so the geometry pass alone misses PVA-in-support-slot
+            # setups (#1881).
+            used = extract_plate_extruder_set_from_3mf(zf, plate_id)
+            if support_slots is None:
+                support_slots = extract_support_filament_slots_from_3mf(zf)
+    except (zipfile.BadZipFile, OSError) as exc:
+        logger.warning("Plate-filament parse failed (%s); leaving filament list unchanged", exc)
+        return None
+    # No geometry means "every slot is used". The process slots must not turn
+    # that into "only the support slot is used", which would rewrite the
+    # model's own filament to the support material (upstream #3736).
+    if not used:
+        return None
+    return used | support_slots
+
+
+def substitute_unused_plate_filaments(
+    source_3mf_bytes: bytes, plate_id: int | None, items: list[str], support_slots: set[int] | None = None
+) -> list[str]:
     """Replace any filament-list entry whose 1-indexed slot isn't used by
     ``plate_id`` with the entry from the plate's lowest *used* slot — its
     profile, that is; the slot keeps its own ``filament_colour``
@@ -249,30 +300,15 @@ def substitute_unused_plate_filaments(source_3mf_bytes: bytes, plate_id: int | N
     with slot 1's filament keeps the array length intact (so the source 3MF's
     per-slot references stay valid) while making the loaded set homogeneous.
 
-    No-op when: ``plate_id`` is None, the source isn't a valid 3MF, it carries
-    no plate-extruder metadata, or ``items`` has fewer than 2 entries.
-    """
-    if plate_id is None or len(items) < 2:
-        return items
-    from backend.app.utils.threemf_tools import (
-        extract_plate_extruder_set_from_3mf,
-        extract_support_filament_slots_from_3mf,
-    )
+    ``support_slots``: see :func:`plate_used_slots`.
 
-    try:
-        with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
-            # Geometry-derived slots (per-object metadata + paint_color)
-            # plus process-derived support-filament slots. Supports aren't
-            # attached to object geometry so the geometry pass alone
-            # misses PVA-in-support-slot setups (#1881).
-            used = extract_plate_extruder_set_from_3mf(zf, plate_id)
-            used |= extract_support_filament_slots_from_3mf(zf)
-    except (zipfile.BadZipFile, OSError) as exc:
-        logger.warning("Plate-filament parse failed (%s); leaving filament list unchanged", exc)
+    No-op when :func:`plate_used_slots` does not know the plate's slots, or
+    ``items`` has fewer than 2 entries.
+    """
+    if len(items) < 2:
         return items
-    if not used:
-        # No per-object extruder metadata → treat "no info" as "every slot
-        # used" (fail-open, matches the SliceModal default).
+    used = plate_used_slots(source_3mf_bytes, plate_id, support_slots)
+    if used is None:
         return items
     out = list(items)
     # Anchor on the lowest used slot that actually exists in the list. A plate
