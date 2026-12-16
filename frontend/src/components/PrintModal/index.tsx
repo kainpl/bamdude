@@ -498,7 +498,7 @@ export function PrintModal({
     queryKey: ['printers'],
     queryFn: api.getPrinters,
   });
-  const { data: modelMatrix } = useQuery({
+  const { data: modelMatrix, isPending: modelMatrixPending } = useQuery({
     queryKey: ['modelCompatibility'],
     queryFn: api.getModelCompatibility,
     staleTime: 60 * 60 * 1000,
@@ -2544,10 +2544,20 @@ export function PrintModal({
         return [{ id: printer.id, name: printer.name, model: target }];
       });
 
+  // Until the compatibility matrix has arrived every pair that is not the file's own model reads
+  // "unknown", which the server may still refuse: such a pick waits for it rather than going out.
+  const notYetJudged = (target: string | null | undefined) =>
+    modelMatrixPending && modelCompatibility(slicedForModel, target) !== 'exact';
   const incompatibleModelSelection = !!slicedForModel && (
     isAutoMode
-      ? !!autoModeOptions.target_model && modelCompatibility(slicedForModel, autoModeOptions.target_model, modelMatrix?.models) === 'incompatible'
-      : printersIncompatible.length > 0
+      ? !!autoModeOptions.target_model && (
+        modelCompatibility(slicedForModel, autoModeOptions.target_model, modelMatrix?.models) === 'incompatible'
+        || notYetJudged(autoModeOptions.target_model)
+      )
+      : printersIncompatible.length > 0 || selectedPrinters.some((id, index) => {
+        const printer = printers?.find((candidate) => candidate.id === id);
+        return notYetJudged(timelapseStatuses[index]?.data?.effective_model || printer?.model);
+      })
   );
 
   // Our swap macros are requested for this job when a selected printer is in

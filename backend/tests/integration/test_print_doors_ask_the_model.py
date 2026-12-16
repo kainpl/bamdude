@@ -1,13 +1,15 @@
 """A file sliced for one model goes to a printer of another only when that printer accepts it (upstream #3843).
 
-Every door that names a printer asks the captured file's model through ``services/printer_model_gate``,
-as POST /queue/ always did: the printer runs whatever G-code it is sent, and another model's G-code
-drives the toolhead where this one has no room. «Print now», «Reprint» and a print of several copies
-did not ask -- the job was accepted and waited in the queue for a printer that could never take it.
+Every door that puts a captured file on a named printer asks its model through
+``services/printer_model_gate``, as POST /queue/ always did: the printer runs whatever G-code it is
+sent, and another model's G-code drives the toolhead where this one has no room. «Print now» and
+«Reprint» did not ask -- the print was accepted and then failed when it was sent -- and neither did
+a print of several copies, which waited in the queue for a printer that would never take them.
 """
 
+import ast
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import func, select
@@ -23,6 +25,13 @@ from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.printer_manager import printer_manager
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
+from backend.tests.integration.test_queue_writers_all_capture import (
+    a_callback,
+    a_state,
+    answered,
+    blobs,
+    staging_litter,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -96,6 +105,7 @@ async def test_print_now_refuses_a_file_the_printer_cannot_run(
     _refused(await committing_client.post(f"/api/v1/library/files/{a1.id}/print?printer_id={printer.id}"))
 
     assert await _rows(db_session) == 0
+    assert await blobs(db_session) == [] and staging_litter() == []
     mqtt._client.publish.assert_not_called()
 
 
@@ -112,6 +122,7 @@ async def test_several_copies_are_refused_as_one(
     )
 
     assert await _rows(db_session) == 0
+    assert await blobs(db_session) == [] and staging_litter() == []
 
 
 async def test_reprint_refuses_an_archive_the_printer_cannot_run(
@@ -199,12 +210,151 @@ async def test_a_row_from_before_is_held_at_dispatch(
         await preflight_item(db_session, row, printer.id)
 
 
+@pytest.mark.parametrize("door", ["library-file", "archive", "next-block", "copy-of-a-job", "next-block-copy"])
+async def test_the_queue_add_doors_refuse_it(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch, sessions, door
+):
+    """POST /queue/ and /queue/next-block, with a file, an archive or a copy of a queued job."""
+    printer, _mqtt = await _printer(db_session, printer_factory, monkeypatch, "P1S")
+    a1 = await _file(db_session, tmp_path, A1, "a1.gcode.3mf")
+    source: dict = {"library_file_id": a1.id}
+    if door == "archive":
+        path = _3mf(tmp_path, A1, "a1-archive.gcode.3mf")
+        archive = PrintArchive(
+            printer_id=printer.id,
+            filename=path.name,
+            print_name="Bracket",
+            file_path=path.name,
+            file_size=path.stat().st_size,
+            status="completed",
+        )
+        db_session.add(archive)
+        await db_session.commit()
+        source = {"archive_id": archive.id}
+    elif door.endswith("copy-of-a-job") or door == "next-block-copy":
+        a1_printer, _ = await _printer(db_session, printer_factory, monkeypatch, "A1")
+        queued = await committing_client.post(
+            "/api/v1/queue/", json={"queue_id": a1_printer.id, "library_file_id": a1.id}
+        )
+        assert queued.status_code == 200, queued.text
+        source = {"source_queue_item_id": queued.json()["id"]}
+    rows, kept = await _rows(db_session), len(await blobs(db_session))
+
+    with (
+        patch("backend.app.api.routes.archives.settings.base_dir", tmp_path),
+        patch("backend.app.services.filament_intake.settings.base_dir", tmp_path),
+    ):
+        if door.startswith("next-block"):
+            item = {"queue_id": printer.id, "enqueue_position": "next", **source}
+            response = await committing_client.post("/api/v1/queue/next-block", json={"items": [item]})
+        else:
+            response = await committing_client.post("/api/v1/queue/", json={"queue_id": printer.id, **source})
+
+    _refused(response)
+    assert await _rows(db_session) == rows
+    assert len(await blobs(db_session)) == kept and staging_litter() == []
+
+
+@pytest.mark.parametrize("scene", ["library", "queue"])
+async def test_the_bot_refuses_it_and_says_why(db_session, tmp_path, printer_factory, monkeypatch, sessions, scene):
+    """The library scene's «add to queue» and the queue scene's confirm, with the door's own sentence."""
+    from backend.app.services.telegram_handlers.library_scene import cb_library_add_queue
+    from backend.app.services.telegram_handlers.queue_scene import cb_qadd_confirm
+
+    printer, _mqtt = await _printer(db_session, printer_factory, monkeypatch, "P1S")
+    a1 = await _file(db_session, tmp_path, A1, "a1.gcode.3mf")
+    callback, state = a_callback(), a_state({"file_id": a1.id, "printer_id": printer.id})
+
+    with (
+        patch("backend.app.services.telegram_handlers.start.cmd_start", new=AsyncMock()),
+        patch("backend.app.services.telegram_handlers.queue.render_queue", new=AsyncMock()),
+    ):
+        if scene == "library":
+            await cb_library_add_queue(callback, state, tg_chat=None)
+        else:
+            await cb_qadd_confirm(callback, state, tg_chat=None)
+
+    assert answered(callback) == REFUSED
+    assert await _rows(db_session) == 0
+    assert await blobs(db_session) == [] and staging_litter() == []
+
+
+# The doors that put a captured file on a named printer, each of which asks the gate.
+DOORS = {
+    "api/routes/print_queue.py": {"_check_item_model_for_queue"},
+    "api/routes/projects.py": {"_enqueue_order_plan"},
+    "services/filament_policy_write.py": {"routing_update"},
+    "services/queue_add.py": {
+        "add_items_to_printer_queue",
+        "_add_items_from_queue_source",
+        "add_next_block_to_printer_queue",
+        "_add_next_block_from_queue_source",
+    },
+    "services/queue_batch.py": {"claim_printer_for_direct_print", "enqueue_batch_copies"},
+    "services/telegram_handlers/library_scene.py": {"cb_library_add_queue"},
+    "services/telegram_handlers/queue_scene.py": {"cb_qadd_confirm"},
+    "services/virtual_printer/manager.py": {"_add_to_print_queue"},
+}
+# Rules that refuse on an "incompatible" verdict of their own: they judge a model, not a captured
+# file on a named printer, and say it in their own words.
+OWN_RULES = {
+    "api/routes/auto_queue.py": {"_validate_model_update"},  # an AutoQueue job's target model
+    "services/auto_queue_add.py": {"add_items_to_auto_queue"},  # the target model of a new AutoQueue job
+    "services/auto_queue_scheduler.py": {"_assign"},  # AutoQueue picking a printer for a model
+    "services/order_plan_submission.py": {"claim", "register"},  # an order plan's recipe for a printer
+    "services/printer_model_gate.py": {"check"},  # the gate itself
+}
+APP = Path(__file__).resolve().parents[2] / "app"
+
+
+def _walk(visit) -> dict[str, set[str]]:
+    """``{module: {function}}`` for every function in which ``visit(node)`` holds for a node."""
+    found: dict[str, set[str]] = {}
+    for path in APP.rglob("*.py"):
+        module = str(path.relative_to(APP)).replace("\\", "/")
+        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) and any(visit(node) for node in ast.walk(fn)):
+                found.setdefault(module, set()).add(fn.name)
+    return found
+
+
+def _asks_the_gate(node) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "printer_model_gate"
+        and node.func.attr in {"check", "ensure"}
+    )
+
+
+def _refuses_on_incompatible(node) -> bool:
+    if not isinstance(node, ast.If):
+        return False
+    compares = [c for c in ast.walk(node.test) if isinstance(c, ast.Compare)]
+    names = any(
+        isinstance(side, ast.Constant) and side.value == "incompatible"
+        for c in compares
+        for side in (c.left, *c.comparators)
+    )
+    return names and any(isinstance(inner, ast.Raise) for stmt in node.body for inner in ast.walk(stmt))
+
+
+def test_every_door_asks_the_gate():
+    asked = _walk(_asks_the_gate)
+    missing = {module: functions - asked.get(module, set()) for module, functions in DOORS.items()}
+    assert {module: functions for module, functions in missing.items() if functions} == {}
+
+
+def test_no_other_function_refuses_a_model_on_its_own():
+    """A refusal on an "incompatible" verdict is the gate's, or one of the rules named in OWN_RULES."""
+    assert _walk(_refuses_on_incompatible) == OWN_RULES
+
+
 def test_the_refusal_is_said_in_one_place():
-    """One function decides it, so no door words or judges it on its own."""
-    root = Path(__file__).resolve().parents[2] / "app"
     sayers = sorted(
-        str(path.relative_to(root)).replace("\\", "/")
-        for path in root.rglob("*.py")
+        str(path.relative_to(APP)).replace("\\", "/")
+        for path in APP.rglob("*.py")
         if "cannot be dispatched to a" in path.read_text(encoding="utf-8")
     )
     assert sayers == ["services/printer_model_gate.py"]

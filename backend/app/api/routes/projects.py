@@ -192,6 +192,7 @@ from backend.app.services import (
     part_images,
     part_stock,
     plate_fit,
+    printer_model_gate,
     product_delete,
     product_gate as product_gate_module,
     product_skus,
@@ -4923,6 +4924,11 @@ async def _enqueue_order_plan(
             product_plate_id=plate.id,
         )
         ensure_job_allowed(filament_scope, requirements, choices_policy({}))
+        if printer_id is not None:
+            # Judged with every plate before the first is written, as the filament
+            # scope is: a refused second plate leaves no first behind. The writer
+            # asks again against the captured bytes (upstream #3843).
+            printer_model_gate.check(requirements.model, printer_id, printer_model)
         resolved.append(
             _ResolvedPlate(
                 line_id=line.id,

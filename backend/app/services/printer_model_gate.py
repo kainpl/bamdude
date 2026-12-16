@@ -1,11 +1,14 @@
 """A file sliced for one printer model goes to a printer of another only when that printer accepts it.
 
-Every door that names a printer asks here, with the model the captured file was sliced for (upstream
-#2578, #3843): a printer runs whatever G-code it is sent, and another model's G-code drives the
-toolhead where this one has no room. The queue's add, edit, bulk move and batch edit, «Print now»,
-«Reprint», a print of several copies and the bot all ask; the dispatch preflight asks again at
-dispatch (``filament_routing.feed_preconditions``), which is what holds a row that names such a
-printer from before.
+Every door that puts a captured file on a named printer asks here, with the model that file was
+sliced for (upstream #2578, #3843): a printer runs whatever G-code it is sent, and another model's
+G-code drives the toolhead where this one has no room. The queue's add, edit, bulk move and batch
+edit, «Print now», «Reprint», a print of several copies, a project plan's enqueue, the bot and the
+virtual printer all ask (``test_print_doors_ask_the_model.py`` keeps the list); the dispatch
+preflight asks again at dispatch (``filament_routing.feed_preconditions``), which is what holds a
+row that names such a printer from before. Rules that judge a model rather than a captured file
+on a printer are their own: the AutoQueue's target model, the order plans' printer choice and the
+version wizard (by the new version's library record).
 
 The verdict is ``model_compatibility``'s — Bambu Studio's directed ``compatible_machine`` — against
 the printer's effective model, so an upgrade kit counts. A file that names no model passes, and so
@@ -30,7 +33,7 @@ def check(file_model: str | None, printer_id: int, printer_model: str | None) ->
     target = printer_manager.effective_model_for(printer_id, printer_model)
     if model_compatibility(file_model, target) == "incompatible":
         raise HTTPException(
-            400, f"File was sliced for {file_model} and cannot be dispatched to a {printer_model} printer"
+            400, f"File was sliced for {file_model} and cannot be dispatched to a {printer_model or target} printer"
         )
 
 

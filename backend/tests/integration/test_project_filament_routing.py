@@ -305,3 +305,49 @@ async def test_n52_a_plan_with_one_plate_its_author_may_not_print_writes_nothing
     assert "PETG" in response.json()["detail"]["message"]
     for model in (AutoQueueItem, PrintQueueItem):
         assert (await db_session.execute(select(func.count()).select_from(model))).scalar() == 0
+
+
+async def test_a_plan_with_one_plate_the_printer_cannot_run_writes_nothing(committing_client, db_session, tmp_path):
+    """Every plate's model is judged before the first row, as the filament scope is (upstream #3843):
+    a second plate sliced for an A1 refuses the plan for a P1P, and the first is not queued either."""
+    files = []
+    for index, code in enumerate(("C11", "N2S"), start=1):  # P1P, A1
+        path = write_routing_3mf(tmp_path / f"part-{index}.gcode.3mf", {1: FILAMENT}, model=code)
+        files.append(
+            LibraryFile(
+                filename=path.name,
+                file_path=str(path),
+                file_size=path.stat().st_size,
+                file_type="gcode",
+                file_metadata={
+                    "has_gcode": True,
+                    "sliced_for_model": "P1P",
+                    "plates": [{"index": 1, "printable_objects": {"1": "part"}, "print_time_seconds": 3600}],
+                },
+            )
+        )
+    product = Product(name="Two plates")
+    db_session.add_all([*files, product])
+    await db_session.flush()
+    plates = [ProductPlate(product_id=product.id, library_file_id=f.id, plate_index=0) for f in files]
+    db_session.add_all(
+        [*plates, ProductPart(product_id=product.id, kind="printed", name="part", name_key="part", qty_per_unit=1)]
+    )
+    await db_session.commit()
+    order = await committing_client.post(
+        "/api/v1/projects/", json={"name": "Plan", "lines": [{"product_id": product.id, "quantity": 2}]}
+    )
+    assert order.status_code == 200, order.text
+    project_id, line_id = order.json()["id"], order.json()["lines"][0]["id"]
+
+    response = await committing_client.post(
+        f"/api/v1/projects/{project_id}/plan/enqueue",
+        json={
+            "items": [{"plate_id": plate.id, "line_id": line_id, "count": 1} for plate in plates],
+            "target": await target_for(db_session, "printer"),
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "File was sliced for A1 and cannot be dispatched to a P1P printer"
+    assert (await db_session.execute(select(func.count()).select_from(PrintQueueItem))).scalar() == 0

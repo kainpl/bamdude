@@ -647,6 +647,33 @@ describe('PrintModal', () => {
       expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
     });
 
+    it('keeps Save off for a printer of another model until the compatibility matrix has arrived', async () => {
+      const { delay } = await import('msw');
+      server.use(
+        http.get('/api/v1/printers/model-compatibility', async () => {
+          await delay('infinite');
+          return HttpResponse.json({ models: {} });
+        }),
+        http.get('/api/v1/archives/:id', () =>
+          HttpResponse.json({ id: 1, filename: 'bracket.gcode.3mf', print_name: 'Bracket', sliced_for_model: 'P1S' }),
+        ),
+      );
+      const item = createMockQueueItem({ queue_id: 1, printer_id: 1 });
+
+      render(
+        <PrintModal
+          mode="edit-queue-item"
+          archiveId={1}
+          archiveName="Bracket"
+          queueItem={item}
+          onClose={mockOnClose}
+        />
+      );
+
+      expect(await screen.findByText('Compatibility between P1S and X1C could not be verified.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+    });
+
     it('renders the modal title', () => {
       const item = createMockQueueItem();
 
