@@ -165,8 +165,10 @@ def repair_model_settings_xml(data: bytes) -> bytes:
 def read_model_settings(zf: zipfile.ZipFile) -> XmlElement:
     """A 3MF's ``model_settings.config``, parsed through :func:`repair_model_settings_xml`.
 
-    Raises ``KeyError`` when the archive has none, and ``ParseError`` when it
-    does not parse even after the repair.
+    Raises ``KeyError`` when the archive has none, ``ParseError`` when it
+    does not parse even after the repair, and ``DefusedXmlException`` when the
+    safe parser refuses it (a DOCTYPE with entities: the repair leaves such a
+    file as it is).
     """
     return ET.fromstring(repair_model_settings_xml(zf.read(MODEL_SETTINGS_PATH)))
 
