@@ -187,6 +187,7 @@ from backend.app.utils.threemf_tools import (
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
     process_slots_in_config,
+    repair_3mf_model_settings,
     sanitize_project_settings_sentinels,
     slice_filament_is_used,
     supports_enabled_in_config,
@@ -3354,6 +3355,9 @@ async def _run_slicer_with_fallback(
         # supplied --load-settings (and the fallback's embedded values for
         # keys we didn't touch) still drive the slice.
         primary_bytes = sanitize_project_settings_sentinels(primary_bytes)
+        # A file we sliced before carries the slicer's unescaped
+        # model_settings.config, which the CLI refuses to load (upstream #3898).
+        primary_bytes = repair_3mf_model_settings(primary_bytes)
 
         # #1881: preserve the source 3MF's support configuration on top of
         # the picked process preset. Bambu's shipped process presets set
@@ -3667,6 +3671,12 @@ async def _run_slicer_with_fallback(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
         await service.close()
+
+    # The CLI writes model_settings.config with unescaped quotes when given
+    # settings files (BambuStudio#9699, upstream #3898). Stored repaired, so
+    # Bambu Studio and our own readers can open the file.
+    if request.export_3mf:
+        result = result._replace(content=await asyncio.to_thread(repair_3mf_model_settings, result.content))
 
     # Backstop for upstream #2838. Only the standard tier, and only when the
     # presets we sent were actually used: there the sidecar resolved a bundled

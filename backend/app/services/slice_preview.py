@@ -38,7 +38,7 @@ from backend.app.services.slicer_api import (
     SlicerApiError,
     SlicerApiService,
 )
-from backend.app.utils.threemf_tools import sanitize_project_settings_sentinels
+from backend.app.utils.threemf_tools import repair_3mf_model_settings, sanitize_project_settings_sentinels
 
 logger = logging.getLogger(__name__)
 
@@ -216,8 +216,10 @@ async def get_preview_filaments(
         # matters more here: the preview runs on the file's OWN settings, so no
         # --load-settings pass can replace a field the CLI's range validator
         # already rejected. The G-code retry below starts from these bytes too.
-        # The cache key stays the source's hash.
-        slice_bytes = sanitize_project_settings_sentinels(file_bytes)
+        # The cache key stays the source's hash. A file the CLI sliced before
+        # carries its unescaped model_settings.config, which the CLI then
+        # refuses to load (upstream #3898).
+        slice_bytes = repair_3mf_model_settings(sanitize_project_settings_sentinels(file_bytes))
         try:
             # A preview slice is bounded the same way a real one is (#2730):
             # a heavy plate can take a long time and must not be cut off while
