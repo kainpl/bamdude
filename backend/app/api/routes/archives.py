@@ -61,6 +61,7 @@ from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.threemf_tools import (
     expand_to_project_slots,
+    extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
@@ -3642,8 +3643,11 @@ async def get_archive_plates(
     # the offer appear and disappear depending on which door the same 3MF was
     # opened from. One ZIP open, two answers.
     design_overrides: list[dict] = []
+    # The bed the file was prepared for, for the preview grid (upstream #3813).
+    build_volume: dict[str, float] | None = None
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
+            build_volume = extract_build_volume_from_3mf(zf)
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
@@ -3685,6 +3689,7 @@ async def get_archive_plates(
             "plates": plates,
             "is_multi_plate": len(plates) > 1,
             "has_gcode": has_gcode,
+            "build_volume": build_volume,
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "design_overrides": design_overrides,
@@ -3721,6 +3726,7 @@ async def get_archive_plates(
         "plates": plates,
         "is_multi_plate": len(plates) > 1,
         "has_gcode": has_gcode,
+        "build_volume": build_volume,
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,

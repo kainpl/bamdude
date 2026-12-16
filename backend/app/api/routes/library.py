@@ -180,6 +180,7 @@ from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
     expand_to_project_slots,
+    extract_build_volume_from_3mf,
     extract_embedded_filament_presets_from_3mf,
     extract_embedded_presets_from_3mf,
     extract_nozzle_mapping_from_3mf,
@@ -5047,6 +5048,7 @@ async def get_library_file_plates(
             "filename": lib_file.filename,
             "plates": [],
             "is_multi_plate": False,
+            "build_volume": None,
         }
 
     # Printer / process preset names the 3MF was prepared with — used by the
@@ -5055,6 +5057,8 @@ async def get_library_file_plates(
     # back to its own defaults. Done outside the fast/slow plate split so both
     # return paths carry it.
     embedded_presets: dict[str, str | None] = {"printer": None, "process": None}
+    # The bed the file was prepared for, for the preview grid (upstream #3813).
+    build_volume: dict[str, float] | None = None
     # ... and the filament preset it names for each slot, offered the same way.
     embedded_filaments: list[str | None] = []
     # Process settings the designer changed away from the stock preset (#2622).
@@ -5065,6 +5069,7 @@ async def get_library_file_plates(
     design_overrides: list[dict] = []
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
+            build_volume = extract_build_volume_from_3mf(zf)
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             embedded_filaments = extract_embedded_filament_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
@@ -5098,6 +5103,7 @@ async def get_library_file_plates(
             "filename": lib_file.filename,
             "plates": plates,
             "is_multi_plate": len(plates) > 1,
+            "build_volume": build_volume,
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "embedded_filaments": embedded_filaments,
@@ -5130,6 +5136,7 @@ async def get_library_file_plates(
         "filename": lib_file.filename,
         "plates": plates,
         "is_multi_plate": len(plates) > 1,
+        "build_volume": build_volume,
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "embedded_filaments": embedded_filaments,
