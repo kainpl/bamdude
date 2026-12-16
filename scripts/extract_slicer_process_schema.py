@@ -1396,8 +1396,8 @@ def validate_checks(
     a ``switch``, a ``try``, a lambda, another check or a plain ``else``, or one that reads the configuration by another
     name – is not read. The line widths are read only as a block of the body itself before its first exit, and only
     while they name no process option but their own; the range loop only while it names none. Every process option
-    ``validate`` names anywhere else – a member of ``cfg`` or of any other name, or quoted – is printed, never passed
-    over.
+    ``validate`` names anywhere else, outside the messages it adds – a member of ``cfg`` or of any other name, or quoted
+    – is printed, never passed over.
     """
     if _VALIDATE_SIGNATURE not in print_config:
         return {}, [], ["no validate(const FullPrintConfig&) found: its checks not read"]
@@ -1891,14 +1891,14 @@ def _sees(body: str, local: _Local, at: int) -> bool:
 def _locals(body: str, source: str, keys: set[str], known: list[tuple[int, int]]) -> list[_Local]:
     """Every write of a local of a function body (``_WRITES``: ``x = …`` and a compound assignment, to it, a member or
     an element of it, through a pointer too; ``++`` / ``--``; a call of a member that changes it; ``<<`` at a
-    statement's start; a declaration of a type of any words, ``T x = …``, ``T x(…)``, ``T x{…}``, ``auto [a, b] = …``)
-    and the process options it depends on: what the write reads and what it runs under (``_conditions_over``) – through
-    a configuration (``source``), by a quoted name, or through another local it reads (``_sees``). A local written in
-    another way – passed by reference to a function, say – is not followed. A write is seen as far as the declaration it
-    writes reaches (``_declaration_end``: one that starts a statement, to the end of its block; one in a ``for`` or an
-    ``if`` header, to the end of that statement; a lambda's parameter given a default, to the end of the lambda), to the
-    end of the body when the body does not declare it, and before it in a loop that holds both when that declaration is
-    outside the loop's body."""
+    statement's start; a declaration, ``T x = …``, ``T x(…)``, ``T x{…}``, ``auto [a, b] = …``, ``T`` one name that
+    ``unsigned``, ``signed``, ``long`` or ``short`` may precede) and the process options it depends on: what the write
+    reads and what it runs under (``_conditions_over``) – through a configuration (``source``), by a quoted name, or
+    through another local it reads (``_sees``). A local written in another way – passed by reference to a function, say
+    – is not followed. A write is seen as far as the declaration it writes reaches (``_declaration_end``: one that
+    starts a statement, to the end of its block; one in a ``for`` or an ``if`` header, to the end of that statement; a
+    lambda's parameter given a default, to the end of the lambda), to the end of the body when the body does not declare
+    it, and before it in a loop that holds both when that declaration is outside the loop's body."""
     code = _code(body)
     found: list[_Local] = []
     declarations: list[tuple[str, int, int]] = []
@@ -2019,11 +2019,11 @@ def object_checks(
     ``switch`` that holds it, the ``if`` of a skip before it – through any configuration (an object's, a region's, the
     defaults, a name given to one or declared of a configuration's type) or through a local, by each write of it that
     reaches the refusal and what that write runs under (``_locals``: an assignment, through a pointer too, ``++`` /
-    ``--``, a member call that changes it, ``<<`` at a statement's start, a declaration of a type of any words – another
-    local's options among them; read after the write, and before it in a loop that holds both when the local is declared
-    outside the loop's body). A local written in another way – passed by reference to a function, say – is not followed.
-    A statement ends by its kind; one no keyword heads, at its first ``;`` that no bracket holds, outside string and
-    character literals.
+    ``--``, a member call that changes it, ``<<`` at a statement's start, a declaration of a type of one name that
+    ``unsigned``, ``signed``, ``long`` or ``short`` may precede – another local's options among them; read after the
+    write, and before it in a loop that holds both when the local is declared outside the loop's body). A local written
+    in another way – passed by reference to a function, say – is not followed. A statement ends by its kind; one no
+    keyword heads, at its first ``;`` that no bracket holds, outside string and character literals.
     """
     if _OBJECT_VALIDATE not in print_cpp:
         return [], ["no Print::validate found: its checks not read"]

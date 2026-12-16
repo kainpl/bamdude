@@ -914,9 +914,9 @@ def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
     `else`'s `if` around it, the header of a loop or `switch` that holds it, the `if` of a skip before it; through any
     configuration – an object's, the defaults, a name given to one or declared of its type; or through a local, by each
     write of it – an assignment (through a pointer too), `++` / `--`, a member call that changes it, `<<`, a declaration
-    of a type of any words – and what that write runs under. A write is read after it, and before it in a loop that
-    holds both; a `for` header's local, or a lambda's parameter given a default, is another local, only there. A
-    message's semicolon ends nothing."""
+    of a type of one name that `unsigned`, `signed`, `long` or `short` may precede – and what that write runs under. A
+    write is read after it, and before it in a loop that holds both; a `for` or `if` header's local, or a lambda's
+    parameter given a default, is another local, only there. A message's semicolon ends nothing."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
@@ -949,6 +949,9 @@ def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
         "            auto f = [&](int many = 0) { many = object->config().wall_loops; (void) many; };\n"
         "            (void) f;\n"
         '            if (many) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            if (int many = object->config().wall_loops; many > 9) {}\n"
+        '            if (many) return {L("Many")};\n',
     ],
     ids=[
         "a declaration",
@@ -957,12 +960,13 @@ def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
         "a write to a loop's own local, read before it",
         "a for header's own local",
         "a write to a lambda's own parameter",
+        "an if header's own local",
     ],
 )
 def test_a_local_of_the_same_name_in_another_block_names_nothing(blocks):
     """A local goes out of scope with its block, and so does a write to it: the same name in another block, or in an
-    outer one, is another value; so is a loop's own local on its next pass, and a `for` header's local or a lambda's
-    parameter given a default."""
+    outer one, is another value; so is a loop's own local on its next pass, and a `for` or `if` header's local or a
+    lambda's parameter given a default."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", blocks + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert not any("wall_loops" in note for note in notes)

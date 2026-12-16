@@ -288,6 +288,10 @@ GOVERNS_MORE = {
         "    if (cfg.wall_loops > 5)\n        std::exit(1);\n" + CHECK_TOP,
         "top_shell_layers, wall_loops",
     ),
+    "a check after a call that aborts": (
+        "    if (cfg.wall_loops > 5)\n        std::abort();\n" + CHECK_TOP,
+        "top_shell_layers, wall_loops",
+    ),
     "a bound over another check": (
         """
     if (cfg.wall_loops < 0) {
