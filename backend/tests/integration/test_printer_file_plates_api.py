@@ -501,6 +501,7 @@ async def test_a_torn_3mf_on_the_card_answers_empty_instead_of_failing(committin
         "plates": [],
         "is_multi_plate": False,
         "archive_id": None,
+        "build_volume": None,  # a torn file states no bed (upstream #3813)
     }
     assert transport.reads == 1
 

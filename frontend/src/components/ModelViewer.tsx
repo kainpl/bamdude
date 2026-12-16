@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -42,6 +42,8 @@ interface ModelViewerProps {
 interface MeshData {
   vertices: number[];
   triangles: number[];
+  // A component's own placement inside its object, applied with the build item's (upstream #3674).
+  componentTransform?: THREE.Matrix4;
   extruder: number; // Per-mesh extruder index for coloring
 }
 
@@ -88,26 +90,20 @@ function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
     return matrix; // Identity matrix
   }
 
-  // 3MF transform is a 3x4 affine matrix in row-major order:
-  // "m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32"
-  // Where (m30, m31, m32) is the translation vector
+  // 3MF stores an affine transform for row vectors ("m00 m01 m02 m10 m11 m12 m20 m21
+  // m22 m30 m31 m32", the translation last). Transpose its linear part for Three.js
+  // column vectors and put the translation in column four (upstream #3674).
   const values = transformStr.trim().split(/\s+/).map(parseFloat);
   if (values.length >= 12) {
-    // Three.js Matrix4.set takes row-major order arguments:
-    // set(n11, n12, n13, n14, n21, n22, n23, n24, n31, n32, n33, n34, n41, n42, n43, n44)
-    // 3MF row-major: m00, m01, m02, m10, m11, m12, m20, m21, m22, m30, m31, m32
     matrix.set(
-      values[0], values[1], values[2], values[9],   // m00, m01, m02, tx
-      values[3], values[4], values[5], values[10],  // m10, m11, m12, ty
-      values[6], values[7], values[8], values[11],  // m20, m21, m22, tz
+      values[0], values[3], values[6], values[9],
+      values[1], values[4], values[7], values[10],
+      values[2], values[5], values[8], values[11],
       0, 0, 0, 1
     );
   }
   return matrix;
 }
-
-// Alias for backwards compatibility
-const parseTransform = parseTransform3MF;
 
 async function parseMeshFromDoc(doc: Document, defaultExtruder: number = 0): Promise<MeshData[]> {
   const meshes: MeshData[] = [];
@@ -443,23 +439,10 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
 
           const extMeshes = await parseMeshFromDoc(extDoc, compExtruder);
 
-          // Apply component transform if present
-          const compTransformStr = compEl.getAttribute('transform');
-          const compTransform = parseTransform(compTransformStr);
-
+          // Applied with the build item's transform when the geometry is made.
+          const componentTransform = parseTransform3MF(compEl.getAttribute('transform'));
           for (const mesh of extMeshes) {
-            if (compTransformStr) {
-              // Apply transform to vertices (in 3MF coordinate space, before Y/Z swap)
-              const transformedVertices: number[] = [];
-              for (let k = 0; k < mesh.vertices.length; k += 3) {
-                const v = new THREE.Vector3(mesh.vertices[k], mesh.vertices[k + 1], mesh.vertices[k + 2]);
-                v.applyMatrix4(compTransform);
-                transformedVertices.push(v.x, v.y, v.z);
-              }
-              meshes.push({ vertices: transformedVertices, triangles: mesh.triangles, extruder: mesh.extruder });
-            } else {
-              meshes.push(mesh);
-            }
+            meshes.push({ ...mesh, componentTransform });
           }
         }
       }
@@ -479,7 +462,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
       const objectId = itemEl.getAttribute('objectid');
       if (!objectId) continue;
 
-      const transform = parseTransform(itemEl.getAttribute('transform'));
+      const transform = parseTransform3MF(itemEl.getAttribute('transform'));
       const itemPlateId = parsePlateIdFromAttributes(itemEl);
       const objectPlateId = objects.get(objectId)?.plateId ?? null;
       const objectName = objectNameById.get(objectId);
@@ -491,20 +474,36 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   return { objects, buildItems, plateBounds, plateOffsets };
 }
 
-function createGeometryFromMesh(mesh: MeshData): THREE.BufferGeometry {
+function createGeometryFromMesh(mesh: MeshData, buildTransform?: THREE.Matrix4): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
+  // The build item's transform, then the component's, in 3MF space (upstream #3674).
+  const transform = new THREE.Matrix4();
+  if (buildTransform) transform.copy(buildTransform);
+  if (mesh.componentTransform) transform.multiply(mesh.componentTransform);
 
-  // Convert from 3MF Z-up to Three.js Y-up coordinate system
-  // 3MF: X right, Y back, Z up -> Three.js: X right, Y up, Z forward
   const positions = new Float32Array(mesh.vertices.length);
+  const vertex = new THREE.Vector3();
   for (let i = 0; i < mesh.vertices.length; i += 3) {
-    positions[i] = mesh.vertices[i];       // X stays X
-    positions[i + 1] = mesh.vertices[i + 2]; // Y becomes Z (up)
-    positions[i + 2] = mesh.vertices[i + 1]; // Z becomes Y
+    vertex.fromArray(mesh.vertices, i).applyMatrix4(transform);
+    // Rotate -90° about X: printer +Z is up and printer +Y points away. A swap of
+    // Y and Z instead is a mirror, which turned every model inside out.
+    positions[i] = vertex.x;
+    positions[i + 1] = vertex.z;
+    positions[i + 2] = -vertex.y;
   }
 
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(mesh.triangles);
+  // The instance transform is baked into the vertices, so Three.js cannot
+  // switch front-face winding itself for a mirrored build item or component.
+  if (transform.determinant() < 0) {
+    const index = geometry.getIndex()!;
+    for (let i = 0; i < index.count; i += 3) {
+      const second = index.getX(i + 1);
+      index.setX(i + 1, index.getX(i + 2));
+      index.setX(i + 2, second);
+    }
+  }
 
   // Compute normals
   geometry.computeVertexNormals();
@@ -567,23 +566,7 @@ function buildModelGroup(
         // Use mesh's extruder, or item override, or object default
         const extruder = item.extruder ?? meshData.extruder;
 
-        // Apply build transform to vertices in 3MF space BEFORE coordinate conversion
-        const transformedVertices: number[] = [];
-        for (let k = 0; k < meshData.vertices.length; k += 3) {
-          const v = new THREE.Vector3(
-            meshData.vertices[k],
-            meshData.vertices[k + 1],
-            meshData.vertices[k + 2]
-          );
-          v.applyMatrix4(item.transform);
-          transformedVertices.push(v.x, v.y, v.z);
-        }
-        // Now create geometry with coordinate conversion
-        const geometry = createGeometryFromMesh({
-          vertices: transformedVertices,
-          triangles: meshData.triangles,
-          extruder: extruder,
-        });
+        const geometry = createGeometryFromMesh(meshData, item.transform);
 
         if (!geometriesByExtruder.has(extruder)) {
           geometriesByExtruder.set(extruder, []);
@@ -671,6 +654,18 @@ export function ModelViewer({
   const plateRef = useRef<THREE.Mesh | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const volumeBoxRef = useRef<THREE.Box3Helper | null>(null);
+  // A stable bed: the default prop is a new object on every render, and the
+  // bed may arrive after the model (upstream #3813). The scene is built with the
+  // bed of the moment and the bed effect below resizes it in place.
+  const volumeKey = `${buildVolume.x}x${buildVolume.y}x${buildVolume.z}`;
+  const volume = useMemo(
+    () => ({ x: buildVolume.x, y: buildVolume.y, z: buildVolume.z }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [volumeKey],
+  );
+  const builtVolumeRef = useRef<BuildVolume | null>(null);
+  // The theme of the moment, for a grid the bed effect draws anew.
+  const themeRef = useRef(theme);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [parsedData, setParsedData] = useState<Parsed3MFData | null>(null);
@@ -732,8 +727,9 @@ export function ModelViewer({
     directionalLight2.position.set(-100, 50, -100);
     scene.add(directionalLight2);
 
+    builtVolumeRef.current = volume;
     // Grid - use the larger dimension for the grid size
-    const gridSize = Math.max(buildVolume.x, buildVolume.y);
+    const gridSize = Math.max(volume.x, volume.y);
     const gridDivisions = Math.ceil(gridSize / 16);
     const gridColors = gridColorsForTheme(theme);
     const gridHelper = new THREE.GridHelper(gridSize, gridDivisions, gridColors.major, gridColors.minor);
@@ -741,7 +737,7 @@ export function ModelViewer({
     gridRef.current = gridHelper;
 
     // Build plate indicator
-    const plateGeometry = new THREE.PlaneGeometry(buildVolume.x, buildVolume.y);
+    const plateGeometry = new THREE.PlaneGeometry(volume.x, volume.y);
     const plateMaterial = new THREE.MeshBasicMaterial({
       color: 0x00ae42,
       transparent: true,
@@ -765,7 +761,7 @@ export function ModelViewer({
     // layout in the post-load positioning block.
     const volumeBox = new THREE.Box3(
       new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(buildVolume.x, buildVolume.z, buildVolume.y),
+      new THREE.Vector3(volume.x, volume.z, volume.y),
     );
     const volumeBoxHelper = new THREE.Box3Helper(volumeBox, 0x666666);
     (volumeBoxHelper.material as THREE.LineBasicMaterial).transparent = true;
@@ -907,13 +903,44 @@ export function ModelViewer({
       modelGroupRef.current = null;
       plateRef.current = null;
       gridRef.current = null;
+      volumeBoxRef.current = null;
     };
     // `theme` is read here for the INITIAL background and grid only; the "Live
     // theme sync" effect below keeps both current without rebuilding. Listing it
     // would dispose and recreate the whole renderer on a theme toggle, and reset
-    // the camera with it.
+    // the camera with it. The bed likewise: read when the scene is built and kept
+    // up to date by the effect below, so a bed that arrives later (upstream #3813)
+    // does not reload the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, buildVolume, fileType, maxTriangles, t]);
+  }, [url, fileType, maxTriangles, t]);
+
+  // --- The bed follows the build volume without reloading the model (upstream #3813) --
+  // Declared before the placement effect, which moves the new grid and plate to
+  // the plate centre in the same commit.
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || builtVolumeRef.current === volume) return;
+    builtVolumeRef.current = volume;
+    const size = Math.max(volume.x, volume.y);
+    const old = gridRef.current;
+    const colors = gridColorsForTheme(themeRef.current);
+    const grid = new THREE.GridHelper(size, Math.ceil(size / 16), colors.major, colors.minor);
+    if (old) {
+      grid.position.copy(old.position);
+      scene.remove(old);
+      old.geometry.dispose();
+      (old.material as THREE.Material).dispose();
+    }
+    scene.add(grid);
+    gridRef.current = grid;
+    const plate = plateRef.current;
+    if (plate) {
+      plate.geometry.dispose();
+      plate.geometry = new THREE.PlaneGeometry(volume.x, volume.y);
+    }
+    // Box3Helper draws its box every frame: setting the box is enough.
+    volumeBoxRef.current?.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(volume.x, volume.z, volume.y));
+  }, [volume]);
 
   useEffect(() => {
     if (!sceneRef.current || !cameraRef.current || !controlsRef.current) return;
@@ -988,35 +1015,23 @@ export function ModelViewer({
     const selectedPlateOffset = (!isMeshOnly && selectedPlateId != null)
       ? parsedData!.plateOffsets.get(selectedPlateId)
       : undefined;
-    const shouldCenterOnPlate = isMeshOnly
-      || (parsedData ? parsedData.buildItems.length === 0 : true)
-      || (selectedPlateId != null && !selectedPlateBounds && !selectedPlateOffset);
-    const centerOffsetX = shouldCenterOnPlate ? -center.x : 0;
-    const centerOffsetZ = shouldCenterOnPlate ? -center.z : 0;
+    const plateCenterX = volume.x / 2;
+    const plateCenterZ = volume.y / 2;
 
-    let plateOffsetX = 0;
-    let plateOffsetZ = 0;
-    if (!isMeshOnly && selectedPlateId != null && parsedData!.buildItems.length > 0 && selectedPlateBounds) {
-      const plateBox = new THREE.Box3().setFromObject(group);
-      plateOffsetX = plateBox.min.x - selectedPlateBounds.minX;
-      plateOffsetZ = plateBox.min.z - selectedPlateBounds.minY;
-    }
-
-    const plateCenterX = buildVolume.x / 2;
-    const plateCenterZ = buildVolume.y / 2;
-
-    if (!isMeshOnly && selectedPlateId != null && parsedData!.buildItems.length > 0 && selectedPlateBounds) {
-      group.position.x = centerOffsetX - plateOffsetX;
-      group.position.z = centerOffsetZ - plateOffsetZ;
-    } else if (!isMeshOnly && selectedPlateId != null && selectedPlateOffset) {
-      group.position.x = centerOffsetX + (plateCenterX - selectedPlateOffset.offsetX);
-      group.position.z = centerOffsetZ + (plateCenterZ - selectedPlateOffset.offsetY);
-    } else if (shouldCenterOnPlate) {
-      group.position.x = centerOffsetX + plateCenterX;
-      group.position.z = centerOffsetZ + plateCenterZ;
+    // The model is in printer space turned -90° about X (printer +Y runs along viewer -Z).
+    if (selectedPlateBounds) {
+      // Printer minimum Y is the front edge: maximum Z in the viewer.
+      group.position.x = selectedPlateBounds.minX - box.min.x;
+      group.position.z = volume.y - selectedPlateBounds.minY - box.max.z;
+    } else if (selectedPlateOffset && parsedData && parsedData.buildItems.length > 0) {
+      group.position.x = plateCenterX - selectedPlateOffset.offsetX;
+      group.position.z = plateCenterZ + selectedPlateOffset.offsetY;
+    } else if (isMeshOnly || !parsedData || parsedData.buildItems.length === 0 || selectedPlateId != null) {
+      group.position.x = plateCenterX - center.x;
+      group.position.z = plateCenterZ - center.z;
     } else {
-      group.position.x = centerOffsetX;
-      group.position.z = centerOffsetZ;
+      // The printer origin is the front-left corner of the displayed bed.
+      group.position.z = volume.y;
     }
 
     if (plateRef.current) {
@@ -1059,11 +1074,12 @@ export function ModelViewer({
     // materials still pick up the current ``wireframe`` value via closure
     // so the first render is already correct.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsedData, stlGeometry, objGroup, selectedPlateId, filamentColors, buildVolume]);
+  }, [parsedData, stlGeometry, objGroup, selectedPlateId, filamentColors, volume]);
 
   // Live theme sync — flip scene background + grid colours without
   // recreating the renderer so the user's camera position is preserved.
   useEffect(() => {
+    themeRef.current = theme;
     if (!sceneRef.current) return;
     sceneRef.current.background = new THREE.Color(bgColorForTheme(theme));
     if (gridRef.current) {

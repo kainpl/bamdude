@@ -13645,6 +13645,8 @@ export const api = {
         }>;
       }>;
       is_multi_plate: boolean;
+      // The bed the file was prepared for (upstream #3813); null when it does not say.
+      build_volume?: { x: number; y: number; z: number } | null;
     }>(`/printers/${printerId}/files/plates?path=${encodeURIComponent(path)}${storageParam(storage)}`),
   // No per-plate image URL here on purpose: an <img> cannot carry the
   // Authorization header, so `getPrinterFilePlates` answers each plate's

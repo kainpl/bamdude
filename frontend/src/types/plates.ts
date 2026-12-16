@@ -43,6 +43,15 @@ export interface PlateMetadata {
   bed_type?: string | null; // Per-plate build plate type (#1281)
 }
 
+// The bed the 3MF was prepared for, in mm, from its printable_area and
+// printable_height (upstream #3813). Null when the file does not say; viewers then
+// keep their 256 mm default.
+export interface BuildVolume {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface ArchivePlatesResponse {
   archive_id: number;
   filename: string;
@@ -72,6 +81,7 @@ export interface ArchivePlatesResponse {
   // the designer's settings from one door and not the other would look like a
   // property of the file rather than of the route.
   design_overrides?: DesignOverride[];
+  build_volume?: BuildVolume | null;
 }
 
 export interface LibraryFilePlatesResponse {
@@ -95,6 +105,7 @@ export interface LibraryFilePlatesResponse {
   // losing them to the picked process profile. Empty for STL, for OrcaSlicer
   // files, and for older exports that predate the field.
   design_overrides?: DesignOverride[];
+  build_volume?: BuildVolume | null;
 }
 
 /** One process setting the designer deviated on.
