@@ -568,8 +568,8 @@ class FTPSession:
         _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
-            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; on Windows a device, a forbidden
-            # character or a trailing dot names no file either (``_names_no_file``).
+            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; on Windows a name other than the one
+            # sent, a forbidden character, a trailing dot or a device names no file either (``_names_no_file``).
             refusal = _names_no_file(arg, filename, _ON_WINDOWS, arrival)
             if refusal is not None:
                 logger.warning("FTP upload %r from %s refused: %s", arg, self.remote_ip, refusal)
