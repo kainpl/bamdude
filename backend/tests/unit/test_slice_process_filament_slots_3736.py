@@ -19,6 +19,7 @@ import contextlib
 import json
 import threading
 import zipfile
+import zlib
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -168,6 +169,15 @@ def _plate_with_objects(
     return buf.getvalue()
 
 
+def _deflated(source: bytes) -> bytes:
+    """``source`` with every entry deflated."""
+    buf = BytesIO()
+    with zipfile.ZipFile(BytesIO(source)) as src, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst:
+        for name in src.namelist():
+            dst.writestr(name, src.read(name))
+    return buf.getvalue()
+
+
 def _meta(**settings: str) -> str:
     return "".join(f'<metadata key="{key}" value="{value}"/>' for key, value in settings.items())
 
@@ -211,6 +221,19 @@ class TestAnObjectsOwnSettings:
         source = _plate_with_objects(FILE_OLD_BAMBU_STUDIO, _meta(wall_filament="2"))
 
         assert slicer_3mf_convert.plate_used_slots(source, 1) == {1, 2}
+
+    def test_a_damaged_entry_names_no_object_setting_for_the_dialog(self):
+        """The dialog's other answers are read after this one, in the same request: a damaged entry is no setting."""
+        source = bytearray(
+            _deflated(_plate_with_objects({"enable_support": "0"}, _meta(enable_support="1") + " " * 2000))
+        )
+        # The entry's deflated bytes follow its name in the local header: damage them.
+        start = source.find(b"Metadata/model_settings.config") + len("Metadata/model_settings.config")
+        source[start : start + 10] = b"\xff" * 10
+        with zipfile.ZipFile(BytesIO(source)) as zf, pytest.raises(zlib.error):
+            zf.read("Metadata/model_settings.config")
+
+        assert slicer_3mf_convert.plate_object_settings(bytes(source), 1) == []
 
     def test_support_is_the_objects_not_a_parts(self):
         """Support material is generated for the whole object: a part's support keys print nothing."""

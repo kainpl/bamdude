@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import zipfile
+import zlib
 from io import BytesIO
 from pathlib import Path
 
@@ -367,14 +368,17 @@ def plate_object_settings(source_3mf: bytes | Path, plate_id: int) -> list[dict[
     The dialog lays them over its own settings as the slice route does
     (:func:`plate_process_slots`): a support slot set in the dialog opens for an
     object that switches its own supports on. Empty when the source is not a
-    readable 3MF; a caller on the event loop runs this in a thread.
+    readable 3MF or its entry is damaged: the dialog's other answers (the
+    nozzles, the rack groups, the inlet plan) are read after this, in the same
+    request; a caller on the event loop runs this in a thread.
     """
     from backend.app.utils.threemf_tools import plate_object_slot_settings
 
     try:
         with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
             objects = plate_object_slot_settings(zf, plate_id)
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError):
+        # A broken archive, a damaged or truncated entry, a compression zipfile cannot read.
         return []
     return [{"own": own, "parts": parts} for own, parts in objects]
 
