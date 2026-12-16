@@ -276,3 +276,10 @@ class TestTheSlice:
 def test_the_dialog_reads_an_old_bambu_studio_default_as_no_slot():
     """The Slice dialog's slots come from the file alone (``plate_used_slots`` without process slots)."""
     assert slicer_3mf_convert.plate_used_slots(_plate_on_slot(2, FILE_OLD_BAMBU_STUDIO), 1) == {2}
+
+
+def test_the_dialog_opens_a_region_picker_the_designer_picked():
+    """The dialog and the slice read a file's picker by the same rule."""
+    picked = {"wall_filament": "3", "different_settings_to_system": ["wall_filament;wall_loops", ""]}
+
+    assert slicer_3mf_convert.plate_used_slots(_plate_on_slot(2, {**FILE_OLD_BAMBU_STUDIO, **picked}), 1) == {2, 3}
