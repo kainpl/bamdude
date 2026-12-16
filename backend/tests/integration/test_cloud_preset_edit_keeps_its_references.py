@@ -428,11 +428,13 @@ async def _pushed_family(db_session):
 async def test_a_push_that_renumbers_its_copy_takes_the_references_along(db_session):
     cloud, row_id, pipeline_id = await _pushed_family(db_session)
     cloud.update_setting.return_value = {"setting_id": NEW, "name": "Mine"}
+    slicer_presets._cloud_cache[(0, "stale")] = (0.0, None)  # type: ignore[assignment]
 
     with patch("backend.app.services.filament_push._build_bambu_cloud", new=AsyncMock(return_value=cloud)):
         results = await push_family(db_session, filament_id="Pabc1234")
 
     assert results[0]["status"] == "updated"
+    assert slicer_presets._cloud_cache == {}
     db_session.expire_all()
     assert (await db_session.get(UserFilamentPreset, row_id)).pushed_cloud_id == NEW
     pipeline = await db_session.get(SlicerPipeline, pipeline_id)
