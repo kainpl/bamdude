@@ -20,6 +20,8 @@ describe('processFilamentSlots', () => {
 
   it('reads one-element lists, and 0 or junk is no slot', () => {
     expect(processFilamentSlots({ enable_support: ['1'], support_interface_filament: ['3'] })).toEqual(new Set([3]));
+    // A list that turns supports off is off: the array itself is no value of the off set.
+    expect(processFilamentSlots({ enable_support: ['0'], support_filament: ['2'] })).toEqual(new Set());
     expect(processFilamentSlots({ enable_support: '1', support_filament: '0', support_interface_filament: 'x' })).toEqual(
       new Set(),
     );
