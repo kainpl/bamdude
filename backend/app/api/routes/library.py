@@ -3584,7 +3584,9 @@ async def _run_slicer_with_fallback(
                     )
                     per_plate_results.append((plate_num, per_plate))
 
-                merged_bytes = merge_plate_3mfs(
+                # Rewrites whole zips (the base's repair among them): in a thread.
+                merged_bytes = await asyncio.to_thread(
+                    merge_plate_3mfs,
                     [(n, r.content) for n, r in per_plate_results],
                     source_3mf_bytes=primary_bytes,
                 )
