@@ -41,17 +41,16 @@ class ProcessValueUnsupported(Exception):
         self.value = value
 
 
-# Bambu Studio v02.09.01.70 PrintConfig.cpp defines the supported tokens.
-# Crosshatch, crosszag and lockedzag are supported by this version.
-_STUDIO_SPARSE_UNSUPPORTED = frozenset(
-    {
-        "quartercubic",
-        "lateral-honeycomb",
-        "lateral-lattice",
-        "tpmsd",
-        "tpmsfk",
-    }
-)
+# The portable choices Bambu Studio has no way to slice, by its own enums at the
+# release the sidecar runs (frontend/src/data/slicer/bambu_studio, extracted from
+# its PrintConfig.cpp; test_batch_choices_mirror_the_server.py holds the two
+# together). Its `brim_ears` are ears a person paints – Studio labels the choice
+# "Painted" – never OrcaSlicer's automatic mouse ears, and nobody paints an assembly.
+_STUDIO_UNSUPPORTED = {
+    "sparse_infill_pattern": frozenset({"quartercubic", "lateral-honeycomb", "lateral-lattice", "tpmsd", "tpmsfk"}),
+    "seam_position": frozenset({"aligned_back"}),
+    "brim_type": frozenset({"brim_ears"}),
+}
 
 
 PROJECT_VERSION = "02.05.00.66"  # the project format the writer declares; the slicer rewrites it on save
@@ -90,11 +89,9 @@ def compose_project_settings(
 
     clean = normalise_process_overrides(overrides or {})
     if slicer == "bambu_studio":
-        sparse = clean.get("sparse_infill_pattern")
-        if sparse in _STUDIO_SPARSE_UNSUPPORTED:
-            raise ProcessValueUnsupported("sparse_infill_pattern", sparse)
-        if clean.get("seam_position") == "aligned_back":
-            raise ProcessValueUnsupported("seam_position", "aligned_back")
+        for field, unsupported in _STUDIO_UNSUPPORTED.items():
+            if clean.get(field) in unsupported:
+                raise ProcessValueUnsupported(field, clean[field])
         # Studio serializes Rectilinear as zig-zag, distinct from its Zig Zag pattern.
         for field in ("sparse_infill_pattern", "top_surface_pattern", "bottom_surface_pattern"):
             if clean.get(field) == "rectilinear":

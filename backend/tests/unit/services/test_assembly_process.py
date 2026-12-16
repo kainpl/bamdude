@@ -86,7 +86,10 @@ def test_brim_reserves_edges_and_obstacles():
     assert any(Polygon(p).contains(Point(38, 45)) for p in zone.excluded)
 
 
-@pytest.mark.parametrize(("key", "value"), [("sparse_infill_pattern", "tpmsd"), ("seam_position", "aligned_back")])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("sparse_infill_pattern", "tpmsd"), ("seam_position", "aligned_back"), ("brim_type", "brim_ears")],
+)
 def test_studio_refuses_values_it_cannot_slice(key, value):
     overrides = AssemblyProcessOverrides(**{key: value}).model_dump(exclude_none=True)
     process, filament, machine = (preset(slot, {}) for slot in ("process", "filament", "printer"))
