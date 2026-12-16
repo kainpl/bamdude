@@ -102,6 +102,7 @@ from backend.app.services.design_settings import (
     apply_design_overrides,
     changed_process_keys,
     extract_design_process_overrides,
+    file_slicer,
     overrides_from_config,
     record_process_changes,
 )
@@ -5159,6 +5160,8 @@ async def get_library_file_plates(
     # the ZIP already being opened for the embedded preset names — one open, two
     # answers, and both degrade to "nothing to offer" on any parse failure.
     design_overrides: list[dict] = []
+    # Which slicer wrote those settings: a value the two read differently is sent only to that one.
+    design_slicer: str | None = None
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             build_volume = extract_build_volume_from_3mf(zf)
@@ -5172,6 +5175,7 @@ async def get_library_file_plates(
                     ]
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+            design_slicer = file_slicer(zf)
     except Exception:
         pass
 
@@ -5200,6 +5204,7 @@ async def get_library_file_plates(
             "embedded_process": embedded_presets["process"],
             "embedded_filaments": embedded_filaments,
             "design_overrides": design_overrides,
+            "design_slicer": design_slicer,
         }
 
     # Slow path: open ZIP + parse. Used for files uploaded before m023 ran,
@@ -5233,6 +5238,7 @@ async def get_library_file_plates(
         "embedded_process": embedded_presets["process"],
         "embedded_filaments": embedded_filaments,
         "design_overrides": design_overrides,
+        "design_slicer": design_slicer,
     }
 
 

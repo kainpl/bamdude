@@ -52,7 +52,7 @@ from backend.app.services import archive_listing, archive_outcome, meter_watch, 
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
-from backend.app.services.design_settings import overrides_from_config
+from backend.app.services.design_settings import file_slicer, overrides_from_config
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
@@ -3637,6 +3637,8 @@ async def get_archive_plates(
     # the offer appear and disappear depending on which door the same 3MF was
     # opened from. One ZIP open, two answers.
     design_overrides: list[dict] = []
+    # Which slicer wrote those settings: a value the two read differently is sent only to that one.
+    design_slicer: str | None = None
     # The bed the file was prepared for, for the preview grid (upstream #3813).
     build_volume: dict[str, float] | None = None
     try:
@@ -3651,6 +3653,7 @@ async def get_archive_plates(
                     ]
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+            design_slicer = file_slicer(zf)
     except Exception:
         pass
 
@@ -3687,6 +3690,7 @@ async def get_archive_plates(
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "design_overrides": design_overrides,
+            "design_slicer": design_slicer,
         }
 
     # Slow path: open ZIP + parse. Used for archives created before m023 ran.
@@ -3724,6 +3728,7 @@ async def get_archive_plates(
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
+        "design_slicer": design_slicer,
     }
 
 

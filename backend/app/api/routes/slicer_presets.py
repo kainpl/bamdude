@@ -931,7 +931,10 @@ async def get_preview_slice_progress(
 async def get_preset_values(
     source: str = Query(..., description="Preset tier: 'local', 'cloud', 'orca_cloud' or 'standard'."),
     id: str = Query(..., description="Preset id within that tier."),
-    slot: str = Query("process", description="Preset slot. Only 'process' is supported today."),
+    slot: str = Query(
+        "process",
+        description="Preset slot: 'process', or 'printer' for the nozzle the line widths are judged against.",
+    ),
     slicer: str | None = Query(
         None,
         description="The slicer the dialog slices with ('orcaslicer' or 'bambu_studio'); the preferred one when absent.",
@@ -948,7 +951,8 @@ async def get_preset_values(
     Drives the slice dialog's process-settings panel. Without this the panel can
     only show the option schema's compiled-in defaults, so a preset that sets a
     0.42 mm line width appears as the C++ default of 0 — which means "derive
-    from the nozzle", not "zero".
+    from the nozzle", not "zero". A printer preset's values give the panel the
+    nozzle diameters the slicer's ``validate`` holds the line widths to.
 
     ⚠️ The flattening is done by the SIDECAR, deliberately. A "Standard" pick is
     only an ``{inherits: "<name>"}`` stub on our side, and even local/cloud
@@ -964,8 +968,10 @@ async def get_preset_values(
     endpoint — which the user fixes by rebuilding, if we say so instead of
     "could not read the values".
     """
-    if slot != "process":
-        raise HTTPException(status_code=400, detail="Only the 'process' slot is supported")
+    # The sidecar's resolver names a printer preset by its profile directory, `machine`.
+    category = {"process": "process", "printer": "machine"}.get(slot)
+    if category is None:
+        raise HTTPException(status_code=400, detail="Only the 'process' and 'printer' slots are supported")
 
     ref = PresetRef(source=source, id=id)
 
@@ -988,7 +994,7 @@ async def get_preset_values(
 
     service = SlicerApiService(api_url)
     try:
-        resolved = await service.resolve_profile(profile_json, "process")
+        resolved = await service.resolve_profile(profile_json, category)
     except SlicerApiUnavailableError:
         return unresolved("sidecar_unavailable")
     finally:

@@ -21,7 +21,9 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 URLS = {"bambu_studio": "http://bambu-sidecar:3001", "orcaslicer": "http://orca-sidecar:3003"}
 
 
-async def _values(async_client: AsyncClient, db_session, **params) -> tuple[dict, list[str]]:
+async def _values(
+    async_client: AsyncClient, db_session, resolved: list | None = None, **params
+) -> tuple[dict, list[str]]:
     from backend.app.api.routes import slicer_presets
     from backend.app.api.routes.settings import set_setting
     from backend.app.services.slicer_api import ResolvedProfile
@@ -36,11 +38,19 @@ async def _values(async_client: AsyncClient, db_session, **params) -> tuple[dict
     def service(api_url, *_args, **_kwargs):
         asked.append(api_url)
         svc = MagicMock()
-        svc.resolve_profile = AsyncMock(return_value=ResolvedProfile({"wall_loops": "3"}, "ok"))
+
+        async def resolve(_profile, category):
+            if resolved is not None:
+                resolved.append(("category", category))
+            return ResolvedProfile({"wall_loops": "3"}, "ok")
+
+        svc.resolve_profile = AsyncMock(side_effect=resolve)
         svc.close = AsyncMock()
         return svc
 
-    async def preset(_db, _user, ref, _slot, **_kwargs) -> str:
+    async def preset(_db, _user, ref, slot, **_kwargs) -> str:
+        if resolved is not None:
+            resolved.append(("slot", slot))
         return json.dumps({"name": ref.id, "inherits": ref.id, "from": "system"})
 
     with (
@@ -72,3 +82,30 @@ async def test_an_unknown_slicer_is_the_preferred_one(async_client: AsyncClient,
     _, asked = await _values(async_client, db_session, slicer="cura")
 
     assert asked == [URLS["bambu_studio"]]
+
+
+async def test_a_process_preset_is_flattened_as_a_process(async_client: AsyncClient, db_session):
+    resolved: list = []
+    await _values(async_client, db_session, resolved, slicer="orcaslicer")
+
+    assert resolved == [("slot", "process"), ("category", "process")]
+
+
+async def test_a_printer_preset_is_flattened_as_a_machine(async_client: AsyncClient, db_session):
+    """The dialog reads the printer's nozzle diameters, which the slicer's `validate` holds the line widths
+    to; the sidecar's resolver names a printer preset by its profile directory, `machine`."""
+    resolved: list = []
+    body, asked = await _values(async_client, db_session, resolved, slicer="orcaslicer", slot="printer")
+
+    assert resolved == [("slot", "printer"), ("category", "machine")]
+    assert asked == [URLS["orcaslicer"]]
+    assert body["resolved"] is True
+
+
+async def test_another_slot_is_refused(async_client: AsyncClient, db_session):
+    r = await async_client.get(
+        "/api/v1/slicer/preset-values", params={"source": "standard", "id": "Generic PLA", "slot": "filament"}
+    )
+
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Only the 'process' and 'printer' slots are supported"

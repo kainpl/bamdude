@@ -976,7 +976,7 @@
   "Only pending queue jobs can be filed under an order": "До замовлення можна прив’язати лише завдання черги, що очікують",
   "Only skipped items can be unskipped, current status: '{}'": "Скасувати пропуск можна лише для пропущених елементів, поточний статус: «{}»",
   "Only STL, OBJ and STEP files can be assembled: {}": "Зібрати можна лише файли STL, OBJ та STEP: {}",
-  "Only the 'process' slot is supported": "Підтримується лише слот «process»",
+  "Only the 'process' and 'printer' slots are supported": "Підтримуються лише слоти «process» і «printer»",
   "Only the folder's owner can rename or move it": "Перейменувати чи перемістити теку може лише її власник",
   "Only the folder's owner can share it": "Зробити теку спільною чи приватною може лише її власник",
   "Only the record's printer's maintenance tasks can be completed in it": "У записі можна виконати лише завдання ТО його принтера",

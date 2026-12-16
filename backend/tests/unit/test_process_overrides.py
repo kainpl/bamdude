@@ -12,9 +12,18 @@ from backend.app.services.process_overrides import (
 
 SLICER_DATA = Path(__file__).resolve().parents[3] / "frontend" / "src" / "data" / "slicer"
 # The keys whose value is a program or plugin to run: Bambu Studio's and
-# OrcaSlicer's post-processing scripts, OrcaSlicer's plugins and their manifest.
+# OrcaSlicer's post-processing scripts, OrcaSlicer's plugins, their per-preset
+# configurations, its printer agent and the plugins' manifest.
 # Named here, not read from the module, so emptying its list fails these tests.
-PROGRAM_KEYS = ("post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides", "plugins")
+PROGRAM_KEYS = (
+    "post_process",
+    "slicing_pipeline_plugin",
+    "print_plugin_config_overrides",
+    "printer_plugin_config_overrides",
+    "filament_plugin_config_overrides",
+    "printer_agent",
+    "plugins",
+)
 
 
 def _process(**values: str) -> str:
@@ -50,6 +59,13 @@ class TestNormaliseProcessOverrides:
     def test_a_key_that_names_a_program_to_run_is_refused(self, key):
         """A slice request is no way to put a command into the sliced file a desktop slicer would run."""
         assert normalise_process_overrides({key: "/bin/sh -c x", "wall_loops": 2}) == {"wall_loops": "2"}
+
+    def test_the_list_is_the_one_refused(self):
+        """Every program key the extractor finds is refused here (`plugin_keys`), and the frontend
+        mirrors the list (`test_program_keys_mirror_the_server.py`)."""
+        from backend.app.services.process_overrides import REFUSED_KEYS
+
+        assert frozenset(PROGRAM_KEYS) == REFUSED_KEYS
 
     @pytest.mark.parametrize("slicer", ["bambu_studio", "orcaslicer"])
     def test_the_dialog_offers_no_refused_key(self, slicer):

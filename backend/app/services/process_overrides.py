@@ -40,7 +40,17 @@ _KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # capability); nothing runs it alone, but it is a reference to a plugin all the
 # same. A person sets these in their own slicer; the Slice dialog does not offer
 # them.
-REFUSED_KEYS = frozenset({"post_process", "slicing_pipeline_plugin", "print_plugin_config_overrides", "plugins"})
+REFUSED_KEYS = frozenset(
+    {
+        "post_process",
+        "slicing_pipeline_plugin",
+        "print_plugin_config_overrides",
+        "printer_plugin_config_overrides",
+        "filament_plugin_config_overrides",
+        "printer_agent",
+        "plugins",
+    }
+)
 
 # A process JSON is a flat string map; nesting a structure inside it produces a
 # file the CLI rejects outright.

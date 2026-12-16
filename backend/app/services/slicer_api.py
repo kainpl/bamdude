@@ -12,7 +12,7 @@ with metadata in the ``X-Print-Time-Seconds`` / ``X-Filament-Used-G`` /
 Pinned to BamDude's ``kainpl/orca-slicer-api`` fork on the
 ``bamdude/profile-resolver`` branch — patches OrcaSlicer / BambuStudio CLI
 quirks the official ``AFKFelix/orca-slicer-api`` upstream hasn't merged
-yet (inherits-chain resolver, sentinel-value strip, multi-filament input,
+yet (inherits-chain resolver, empty-value strip, multi-filament input,
 ``--pipe`` live progress).
 """
 

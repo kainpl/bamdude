@@ -20,9 +20,12 @@ import io
 import json
 import zipfile
 
+import pytest
+
 from backend.app.services.design_settings import (
     apply_design_overrides,
     extract_design_process_overrides,
+    file_slicer,
     is_printer_coupled,
     overrides_from_config,
 )
@@ -135,6 +138,21 @@ class TestApplying:
     def test_selecting_nothing_leaves_the_profile_untouched(self) -> None:
         assert apply_design_overrides('{"wall_loops": 2}', self._overrides(), []) == '{"wall_loops": 2}'
 
+    @pytest.mark.parametrize("key", ["post_process", "slicing_pipeline_plugin", "plugins", "printer_agent"])
+    def test_a_key_that_names_a_program_is_not_carried(self, key) -> None:
+        """The file's own settings are no way to put a program into the slice: the door refuses what the
+        slice request's own door refuses (`process_overrides.REFUSED_KEYS`)."""
+        overrides = overrides_from_config(_config([f"{key};wall_loops", "f", "p"], wall_loops=5, **{key: "/bin/sh x"}))
+
+        out = json.loads(apply_design_overrides('{"wall_loops": 2}', overrides, [key, "wall_loops"]))
+
+        assert out == {"wall_loops": 5}
+
+    def test_only_a_program_selected_leaves_the_profile_untouched(self) -> None:
+        overrides = overrides_from_config(_config(["post_process", "f", "p"], post_process="/bin/sh x"))
+
+        assert apply_design_overrides('{"wall_loops": 2}', overrides, ["post_process"]) == '{"wall_loops": 2}'
+
     def test_unparseable_json_degrades_to_a_plain_slice(self) -> None:
         """A bad input must not fail the slice — it falls back to the picked
         preset, which is exactly the pre-feature behaviour."""
@@ -156,6 +174,52 @@ class TestReadingFromAFile:
             zf.writestr("3D/3dmodel.model", "<model/>")
 
         assert extract_design_process_overrides(buf.getvalue()) == []
+
+
+def _model_zip(head: str | None) -> zipfile.ZipFile:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        if head is not None:
+            zf.writestr("3D/3dmodel.model", f'<?xml version="1.0"?><model unit="millimeter">{head}<resources/></model>')
+    buf.seek(0)
+    return zipfile.ZipFile(buf)
+
+
+class TestWhichSlicerWroteTheFile:
+    """The dialog sends a value the two slicers read differently only to the one that wrote it."""
+
+    def test_orcaslicer_names_itself_beside_bambu_studios_application(self) -> None:
+        head = (
+            '<metadata name="Application">BambuStudio-02.03.00.70</metadata>'
+            '<metadata name="OrcaSlicer">2.3.2</metadata>'
+        )
+        assert file_slicer(_model_zip(head)) == "orcaslicer"
+
+    def test_an_older_orcaslicer_names_its_application(self) -> None:
+        assert file_slicer(_model_zip('<metadata name="Application">OrcaSlicer-2.2.0</metadata>')) == "orcaslicer"
+
+    def test_bambu_studio_names_only_its_application(self) -> None:
+        assert file_slicer(_model_zip('<metadata name="Application">BambuStudio-02.04.00.70</metadata>')) == (
+            "bambu_studio"
+        )
+
+    def test_a_minimal_export_says_nothing(self) -> None:
+        assert file_slicer(_model_zip('<metadata name="Title">Cube</metadata>')) is None
+
+    def test_a_name_in_the_mesh_is_not_the_files_slicer(self) -> None:
+        """Only the head before the resources is read; an object's own metadata is not the file's."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "3D/3dmodel.model",
+                '<model><metadata name="Application">BambuStudio-02.04.00.70</metadata><resources>'
+                '<object><metadata name="OrcaSlicer">2.3.2</metadata></object></resources></model>',
+            )
+        buf.seek(0)
+        assert file_slicer(zipfile.ZipFile(buf)) == "bambu_studio"
+
+    def test_a_file_without_a_model_says_nothing(self) -> None:
+        assert file_slicer(_model_zip(None)) is None
 
 
 class TestThePickedPresetWins:
