@@ -396,7 +396,7 @@ def plate_used_slots(
     try:
         with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
             # Geometry-derived slots (per-object metadata, paint_color, height
-            # ranges) plus the process-derived ones. Supports aren't attached to
+            # ranges, tool changes) plus the process-derived ones. Supports aren't attached to
             # object geometry, so the geometry pass alone misses
             # PVA-in-support-slot setups (#1881).
             used = plate_model_slots(zf, plate_id)

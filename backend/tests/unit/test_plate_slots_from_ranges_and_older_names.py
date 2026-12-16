@@ -10,6 +10,9 @@
 - An entry that cannot be read – a damaged deflate stream, a compression
   method Python does not know – names nothing from that source; the others
   still count.
+- The plate's tool changes (``Metadata/custom_gcode_per_layer.xml``): both
+  slicers count the filament a tool change switches to among the plate's
+  (``Print::extruders(true)``).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from backend.app.utils.threemf_tools import (
     extract_plate_extruder_set_from_3mf,
     normalise_slot_keys,
     plate_model_slots,
+    plate_tool_change_slots,
     process_slots_in_config,
     project_slot_settings,
     read_project_settings,
@@ -221,6 +225,96 @@ class TestThePlatesModelSlots:
     def test_a_file_that_says_neither_is_unknown(self):
         with zipfile.ZipFile(BytesIO(_file({"3D/3dmodel.model": "<model/>"}))) as zf:
             assert plate_model_slots(zf, 1) is None
+
+
+CUSTOM_GCODE = "Metadata/custom_gcode_per_layer.xml"
+
+
+def _codes(*plates: tuple[int, str]) -> str:
+    """Bambu Studio's ``custom_gcode_per_layer.xml``: each plate's codes under its ``<plate_info id>``."""
+    body = "".join(
+        f'<plate><plate_info id="{plate_id}"/>{layers}<mode value="MultiAsSingle"/></plate>'
+        for plate_id, layers in plates
+    )
+    return f'<?xml version="1.0" encoding="utf-8"?><custom_gcodes_per_layer>{body}</custom_gcodes_per_layer>'
+
+
+def _layer(kind: int, extruder: int, gcode: str = "") -> str:
+    return f'<layer top_z="2.4" type="{kind}" extruder="{extruder}" color="#FF0000" extra="" gcode="{gcode}"/>'
+
+
+TOOL_CHANGE = 2
+
+
+class TestToolChanges:
+    def _plate_slots(self, codes: str, plate_id: int = 1) -> set[int] | None:
+        with zipfile.ZipFile(BytesIO(_file({**_plate(), CUSTOM_GCODE: codes}))) as zf:
+            return plate_model_slots(zf, plate_id)
+
+    def test_the_filament_a_tool_change_switches_to_counts(self):
+        assert self._plate_slots(_codes((1, _layer(TOOL_CHANGE, 3, "tool_change")))) == {1, 3}
+
+    def test_only_a_tool_change_counts(self):
+        """A colour change, a pause, a template and a custom code switch to no filament of their own."""
+        others = "".join(_layer(kind, 4) for kind in (0, 1, 3, 4))
+
+        assert self._plate_slots(_codes((1, others))) == {1}
+
+    def test_only_the_plates_own_codes_count(self):
+        codes = _codes((1, _layer(TOOL_CHANGE, 3)), (2, _layer(TOOL_CHANGE, 4)))
+
+        assert self._plate_slots(codes) == {1, 3}
+        with zipfile.ZipFile(BytesIO(_file({CUSTOM_GCODE: codes}))) as zf:
+            assert plate_tool_change_slots(zf, 2) == {4}
+
+    def test_a_file_without_plates_holds_plate_ones_codes(self):
+        flat = f"<custom_gcodes_per_layer>{_layer(TOOL_CHANGE, 3)}</custom_gcodes_per_layer>"
+
+        with zipfile.ZipFile(BytesIO(_file({CUSTOM_GCODE: flat}))) as zf:
+            assert plate_tool_change_slots(zf, 1) == {3}
+            assert plate_tool_change_slots(zf, 2) == set()
+
+    def test_a_code_from_before_the_type_attribute_is_named_by_its_gcode(self):
+        old = '<layer top_z="2.4" extruder="3" color="" gcode="tool_change"/><layer top_z="3" extruder="4" color="" gcode="M600"/>'
+
+        assert self._plate_slots(_codes((1, old))) == {1, 3}
+
+    def test_a_tool_change_does_not_make_an_unknown_plate_known(self):
+        with zipfile.ZipFile(BytesIO(_file({CUSTOM_GCODE: _codes((1, _layer(TOOL_CHANGE, 3)))}))) as zf:
+            assert plate_model_slots(zf, 1) is None
+
+    def test_a_slot_that_is_no_number_names_nothing(self):
+        assert self._plate_slots(_codes((1, _layer(TOOL_CHANGE, 0) + '<layer type="2" extruder="x"/>'))) == {1}
+
+    @pytest.mark.parametrize(
+        "codes",
+        [
+            "<custom_gcodes_per_layer><plate>",
+            '<!DOCTYPE x [<!ENTITY e "3">]><custom_gcodes_per_layer><layer type="2" extruder="&e;"/>'
+            "</custom_gcodes_per_layer>",
+            f"<other>{_layer(TOOL_CHANGE, 3)}</other>",
+        ],
+        ids=["malformed", "entity", "other-root"],
+    )
+    def test_a_file_that_cannot_be_read_names_nothing(self, codes):
+        assert self._plate_slots(codes) == {1}
+
+    @pytest.mark.parametrize("damage", [_damaged, _unknown_method], ids=["deflate", "method"])
+    def test_a_damaged_entry_leaves_the_rest(self, damage):
+        entries = {**_plate(), CUSTOM_GCODE: _codes((1, _layer(TOOL_CHANGE, 3)))}
+
+        with zipfile.ZipFile(BytesIO(damage(entries, CUSTOM_GCODE))) as zf:
+            assert plate_model_slots(zf, 1) == {1}
+
+    def test_the_slice_keeps_the_tool_change_slots_profile(self):
+        """The slot a tool change switches to keeps the profile picked for it; an unused one takes the anchor's."""
+        from backend.app.services.slicer_3mf_convert import substitute_unused_plate_filaments
+
+        source = _file({**_plate(), CUSTOM_GCODE: _codes((1, _layer(TOOL_CHANGE, 3)))})
+        picks = ['{"name": "one"}', '{"name": "two"}', '{"name": "three"}']
+
+        out = substitute_unused_plate_filaments(source, 1, picks, support_slots=set())
+        assert [json.loads(p)["name"] for p in out] == ["one", "one", "three"]
 
 
 class TestOlderNamesAndThePrimeTower:

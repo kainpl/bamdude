@@ -2053,8 +2053,11 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile, plate_id: int |
 # (upstream #3736): OrcaSlicer's ``*_filament_id`` and Bambu Studio's own
 # ``wall_filament`` / ``sparse_infill_filament`` / ``solid_infill_filament``
 # (which OrcaSlicer also reads, as older names of its own). OrcaSlicer's
-# ``wipe_tower_filament`` prints the prime tower while there is one
-# (``Print::extruders``); Bambu Studio has no such key.
+# ``wipe_tower_filament`` prints the prime tower while there is one; Bambu
+# Studio has no such key. OrcaSlicer adds it to the plate's filaments only
+# while the tower prints and the plate already prints with more than one
+# (``Print::append_wipe_tower_extruder``); the count takes it whenever the tower
+# is on (:func:`plate_process_slots` says why).
 SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
 PRIME_TOWER_SLOT_KEYS = ("wipe_tower_filament",)
 BAMBU_REGION_SLOT_KEYS = ("wall_filament", "sparse_infill_filament", "solid_infill_filament")
@@ -2263,15 +2266,77 @@ def plate_model_slots(zf: zipfile.ZipFile, plate_id: int) -> set[int] | None:
     The plate's geometry (:func:`extract_plate_extruder_set_from_3mf`: object
     and part filaments, paint, height ranges); for a file that names none of
     it, the filaments its slice of the plate used (``slice_info.config``),
-    which cover the geometry. What process settings add – supports, region
-    pickers, the prime tower – is not here: that depends on the settings a
-    slice runs with (:func:`plate_process_slots`).
+    which cover the geometry. The filaments the plate's tool changes switch to
+    count as well (:func:`plate_tool_change_slots`), once the file has said
+    the rest: a tool change alone does not make an unknown plate known. What
+    process settings add – supports, region pickers, the prime tower – is not
+    here: that depends on the settings a slice runs with
+    (:func:`plate_process_slots`).
     """
     used = extract_plate_extruder_set_from_3mf(zf, plate_id)
-    if used:
-        return used
-    sliced = {f["slot_id"] for f in extract_filament_usage_from_3mf(zf, plate_id) if f["slicer_used"]}
-    return sliced or None
+    if not used:
+        used = {f["slot_id"] for f in extract_filament_usage_from_3mf(zf, plate_id) if f["slicer_used"]}
+    if not used:
+        return None
+    return used | plate_tool_change_slots(zf, plate_id)
+
+
+CUSTOM_GCODE_PATH = "Metadata/custom_gcode_per_layer.xml"
+# ``CustomGCode::Type::ToolChange`` in both slicers (ColorChange, PausePrint,
+# ToolChange, Template, Custom); a file from before the ``type`` attribute
+# names a tool change by its ``gcode``.
+_TOOL_CHANGE_TYPE = "2"
+_TOOL_CHANGE_GCODE = "tool_change"
+
+
+def plate_tool_change_slots(zf: zipfile.ZipFile, plate_id: int) -> set[int]:
+    """The slots ``plate_id``'s tool changes switch to (``Metadata/custom_gcode_per_layer.xml``).
+
+    A tool change placed at a layer prints the plate from there with another
+    filament. Both slicers count it among the filaments a plate prints with
+    (``Print::extruders(true)``: every ``ToolChange`` of the plate), which is
+    what their filament checks read, so its slot is one the slice keeps. The
+    file lists each plate's codes under ``<plate>`` with its ``<plate_info
+    id>``; a file with no ``<plate>`` holds plate 1's codes directly, as both
+    slicers read it.
+
+    A slot past the file's filament list names no row and no profile, so it is
+    not checked here. Empty when the file has no such entry or it cannot be
+    read: the rest of the plate then decides.
+    """
+    if CUSTOM_GCODE_PATH not in zf.namelist():
+        return set()
+    try:
+        root = ET.fromstring(zf.read(CUSTOM_GCODE_PATH))
+    except (ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS) as exc:
+        logger.warning("custom_gcode_per_layer.xml unreadable (%s); its tool changes name no slot", exc)
+        return set()
+    if root.tag != "custom_gcodes_per_layer":
+        return set()
+    plates = root.findall("plate")
+    if not plates:
+        codes = root.findall("layer") if plate_id == 1 else []
+    else:
+        codes = []
+        for plate in plates:
+            info = plate.find("plate_info")
+            if info is not None and info.get("id", "").strip() == str(plate_id):
+                codes.extend(plate.findall("layer"))
+    slots: set[int] = set()
+    for code in codes:
+        kind = code.get("type")
+        is_tool_change = (
+            kind.strip() == _TOOL_CHANGE_TYPE if kind is not None else code.get("gcode") == _TOOL_CHANGE_GCODE
+        )
+        if not is_tool_change:
+            continue
+        try:
+            slot = int(code.get("extruder", ""))
+        except ValueError:
+            continue
+        if slot > 0:
+            slots.add(slot)
+    return slots
 
 
 def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings]) -> set[int]:
@@ -2285,9 +2350,14 @@ def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings
 
     The values are read as Bambu Studio reads them, and every part counts. A
     negative volume or a support blocker or enforcer builds no region in either
-    slicer, and OrcaSlicer reads an object's Bambu Studio picker "1" as "the
-    object's own filament": the count can be wider than what prints, never
-    narrower.
+    slicer; OrcaSlicer reads a Bambu Studio picker "1" – an object's, a part's,
+    one under an older name such as ``perimeter_extruder`` – as "the object's
+    own filament" (``handle_legacy``; a slice as designed reads the project's
+    that way already, :func:`project_slot_settings`), and adds its prime tower
+    filament only while the plate prints with more than one filament. So the
+    count can be wider than what prints, never narrower, on purpose: a slot
+    left out of it takes another slot's profile, which is wrong for a slot the
+    plate prints with, while a slot kept only keeps the profile picked for it.
     """
     slots = process_slots_in_config(cfg)
     for own, parts in objects:
