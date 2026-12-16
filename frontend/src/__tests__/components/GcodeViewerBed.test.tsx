@@ -104,6 +104,25 @@ describe('the classic G-code view and its bed (upstream #3813)', () => {
     expect(preview.events).not.toContain('render@350x320');
   });
 
+  it("starts a new file without the previous file's bed", async () => {
+    const OTHER = '/api/v1/printers/1/files/gcode?path=/cache/other.gcode';
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(new Response(url === URL_ ? stating(300, 300, 300) : 'G28\nG1 X10 Y10 Z0.2 E1\n', { status: 200 })),
+    );
+    const { rerender } = render(<GcodeViewer gcodeUrl={URL_} />);
+    await vi.waitFor(() => expect(made.previews[0]?.events).toContain('render@300x300'));
+
+    // The next file states no bed: a bed passed in later is the one drawn.
+    rerender(<GcodeViewer gcodeUrl={OTHER} />);
+    await vi.waitFor(() => expect(made.previews[1]?.events.some((e) => e.startsWith('process@'))).toBe(true));
+    const next = made.previews[1];
+    next.events.length = 0;
+    rerender(<GcodeViewer gcodeUrl={OTHER} buildVolume={H2D} />);
+
+    expect(next.buildVolume).toEqual(H2D);
+    expect(next.events).toEqual(['render@350x320']);
+  });
+
   it('draws nothing again for an unchanged bed of a new identity', () => {
     const { rerender } = render(<GcodeViewer gcodeUrl={URL_} buildVolume={{ ...H2D }} />);
     const [preview] = made.previews;
