@@ -234,7 +234,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **Color names — single source of truth.** The `color_catalog` table; never reintroduce hardcoded colour tables.
 - **Bulk inventory actions are selection-scoped, never filter-scoped.**
 - **The slicer, the bed plate and the presets are chosen through one family, `components/slicing-setup/`** (`slicingSetupOwnership.test.ts`). Vault: `inv-one-slicing-setup-family`.
-- **A preset is found by its identity, and one the slicer cannot resolve refuses the slice** (422 `preset_unresolved`, never defaults). Vault: `inv-preset-identity-and-unresolved-refusal`.
+- **A preset is found by its identity, and one the slicer cannot resolve refuses the slice** (422 `preset_unresolved`, never defaults). A Bambu Cloud edit is a new copy under a new id: every door that edits a cloud preset (the Profiles page, a push) moves what was stored under the old id through `services/cloud_preset_refs.follow`, and a refused copy brings the old preset back (`test_cloud_preset_edit_keeps_its_references.py`). Vault: `inv-preset-identity-and-unresolved-refusal`.
 
 ### Maintenance · [full text](docs/development/invariants/maintenance.md)
 

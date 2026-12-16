@@ -34,11 +34,14 @@ from backend.app.schemas.cloud import (
     SlicerSettingsResponse,
     SlicerSettingUpdate,
 )
+from backend.app.services import cloud_preset_refs
 from backend.app.services.bambu_cloud import (
     _SLICER_API_VERSION,
     BambuCloudAuthError,
     BambuCloudError,
     BambuCloudService,
+    BambuCloudUpdateFailed,
+    cloud_setting_id,
 )
 
 # Credential storage is a service seam (upstream #2845); these names stay
@@ -1077,6 +1080,7 @@ async def create_setting(
             setting=request.setting,
             version=request.version,
         )
+        cloud_preset_refs.listings_changed()
         return data
     except BambuCloudError as e:
         raise _cloud_failure(e)
@@ -1110,11 +1114,22 @@ async def update_setting(
             name=request.name,
             setting=request.setting,
         )
-        return data
+    except BambuCloudUpdateFailed as e:
+        # The old preset was deleted and its copy refused; it was created again
+        # from what was read before, under yet another id, which the references
+        # then follow (upstream #3930).
+        cloud_preset_refs.listings_changed()
+        await cloud_preset_refs.follow(db, setting_id, e.restored_setting_id)
+        raise _cloud_failure(e)
     except BambuCloudError as e:
         raise _cloud_failure(e)
     finally:
         await cloud.close()
+    # The edit is a new copy under a new id: the cached lists and what BamDude
+    # stored under the old id follow it (upstream #3930).
+    cloud_preset_refs.listings_changed()
+    await cloud_preset_refs.follow(db, setting_id, cloud_setting_id(data), data.get("name"))
+    return data
 
 
 @router.delete("/settings/{setting_id}", response_model=SlicerSettingDeleteResponse)
@@ -1138,6 +1153,7 @@ async def delete_setting(
 
     try:
         result = await cloud.delete_setting(setting_id)
+        cloud_preset_refs.listings_changed()
         return SlicerSettingDeleteResponse(
             success=result.get("success", True),
             message=result.get("message", "Setting deleted"),

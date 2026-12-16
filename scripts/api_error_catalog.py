@@ -95,6 +95,7 @@ FORWARDED_EXCEPTIONS = frozenset(
         "PlateAnswerBusy",
         "BambuCloudError",
         "BambuCloudAuthError",
+        "BambuCloudUpdateFailed",
         "OrcaCloudError",
         "OrcaCloudAuthError",
         "PartStockError",

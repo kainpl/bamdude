@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.local_preset import LocalPreset
 from backend.app.models.user_filament import UserFilamentPreset
+from backend.app.services import cloud_preset_refs
+from backend.app.services.bambu_cloud import BambuCloudUpdateFailed, cloud_setting_id
 from backend.app.services.filament_authoring import AuthoringError
 
 logger = logging.getLogger(__name__)
@@ -64,12 +66,6 @@ def _preset_blob(preset, row, filament_id: str) -> tuple[str, dict]:
     return name, content
 
 
-def _extract_setting_id(data) -> str | None:
-    if not isinstance(data, dict):
-        return None
-    return data.get("setting_id") or (data.get("data") or {}).get("setting_id")
-
-
 async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "bambu", user=None) -> list[dict]:
     if not PUSH_CAPABLE.get(ecosystem):
         raise AuthoringError(f"push to {ecosystem} is not available yet")
@@ -102,6 +98,8 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
     }
     await db.commit()
     results: list[dict] = []
+    # A cloud copy an update renumbered: (old id, new id, name), followed after the commit (upstream #3930).
+    moved: list[tuple[str, str, str | None]] = []
     with db.no_autoflush:
         try:
             for row in rows:
@@ -123,13 +121,25 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
                         )
                         continue
                     if row.bambu_pushed_owner_identity == captured.account_identity and row.pushed_cloud_id:
-                        data = await cloud.update_setting(row.pushed_cloud_id, name=name, setting=content)
+                        old_id = row.pushed_cloud_id
+                        try:
+                            data = await cloud.update_setting(old_id, name=name, setting=content)
+                        except BambuCloudUpdateFailed as failed:
+                            # The copy was deleted and its new one refused: the old
+                            # copy is back under another id, or gone, and the push
+                            # stays to be made (upstream #3930).
+                            row.pushed_cloud_id = failed.restored_setting_id
+                            if failed.restored_setting_id:
+                                moved.append((old_id, failed.restored_setting_id, None))
+                            raise
                         # Bambu "update" is delete+recreate — a NEW id comes back.
-                        row.pushed_cloud_id = _extract_setting_id(data) or row.pushed_cloud_id
+                        row.pushed_cloud_id = cloud_setting_id(data) or row.pushed_cloud_id
+                        if row.pushed_cloud_id != old_id:
+                            moved.append((old_id, row.pushed_cloud_id, data.get("name")))
                         status = "updated"
                     else:
                         data = await cloud.create_setting("filament", name, "", content)  # roots have no base
-                        row.pushed_cloud_id = _extract_setting_id(data)
+                        row.pushed_cloud_id = cloud_setting_id(data)
                         status = "pushed"
                     row.bambu_pushed_owner_identity = captured.account_identity
                     row.pushed_at = datetime.now(timezone.utc)
@@ -142,6 +152,9 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
             await cloud.close()
         await guard_snapshot(db, captured)
     await db.commit()
+    cloud_preset_refs.listings_changed()
+    for old_id, new_id, new_name in moved:
+        await cloud_preset_refs.follow(db, old_id, new_id, new_name)
     return results
 
 
@@ -314,14 +327,13 @@ async def push_blobs(db: AsyncSession, *, blobs: list[dict], user=None, ecosyste
             name = blob.get("name") or ""
             try:
                 data = await cloud.create_setting("filament", name, "", blob)  # roots have no base
-                results.append(
-                    {"name": name, "status": "pushed", "setting_id": _extract_setting_id(data), "detail": None}
-                )
+                results.append({"name": name, "status": "pushed", "setting_id": cloud_setting_id(data), "detail": None})
             except Exception as e:  # noqa: BLE001 — best-effort per preset (spec §5)
                 logger.info("push of %s failed: %s", name, e)
                 results.append({"name": name, "status": "error", "setting_id": None, "detail": str(e)})
     finally:
         await cloud.close()
+    cloud_preset_refs.listings_changed()
     return results
 
 

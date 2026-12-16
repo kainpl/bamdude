@@ -262,6 +262,26 @@ class BambuCloudAuthError(BambuCloudError):
     pass
 
 
+class BambuCloudUpdateFailed(BambuCloudError):
+    """An edit whose new copy Bambu Cloud refused after the old preset was deleted (upstream #3930).
+
+    ``restored_setting_id`` is the id under which the old preset was created
+    again from what was read before the delete, None when that failed too.
+    Either way the old id is gone.
+    """
+
+    def __init__(self, message: str, *, restored_setting_id: str | None, status_code: int | None = None):
+        super().__init__(message, status_code=status_code)
+        self.restored_setting_id = restored_setting_id
+
+
+def cloud_setting_id(data) -> str | None:
+    """The ``setting_id`` of a preset Bambu Cloud saved, from its answer; None when it names none."""
+    if not isinstance(data, dict):
+        return None
+    return data.get("setting_id") or (data.get("data") or {}).get("setting_id") or None
+
+
 # What an ``on_auth_failure`` handler may answer after Bambu's expiry 401.
 # ``RENEWED``: the refresh token bought a new access token, now loaded in this
 # service — the request is worth repeating once. ``RENEW_UNREACHABLE``: the
@@ -1107,7 +1127,11 @@ class BambuCloudService:
             setting: Dict of setting key-value pairs - this REPLACES the old settings entirely
 
         Returns:
-            Updated preset data with new setting_id
+            Updated preset data with new setting_id and the name it was saved under
+
+        Raises:
+            BambuCloudUpdateFailed: the new copy was refused; the old preset is
+                created again from what was read, under yet another id
         """
         if not self.is_authenticated:
             raise BambuCloudAuthError("Not authenticated")
@@ -1157,16 +1181,55 @@ class BambuCloudService:
             "base_id": current.get("base_id", ""),
             "setting": updated_setting,
         }
+        try:
+            data = await self._post_setting(payload)
+        except BambuCloudError as exc:
+            # The old preset is deleted and its copy refused: it is created again
+            # from what was read above, so a refused edit does not lose the preset
+            # (upstream #3930). It comes back under a new id as well.
+            restored = await self._restore_setting(current, preset_type)
+            if restored:
+                raise BambuCloudUpdateFailed(
+                    f"Failed to update setting: {exc}. The previous version was restored.",
+                    restored_setting_id=restored,
+                    status_code=exc.status_code,
+                ) from exc
+            raise BambuCloudUpdateFailed(
+                f"Failed to update setting: {exc}. The previous version could not be restored.",
+                restored_setting_id=None,
+                status_code=exc.status_code,
+            ) from exc
+        # The name the copy was saved under, for the callers that store it beside its id.
+        data.setdefault("name", updated_name)
+        return data
 
+    async def _post_setting(self, payload: dict) -> dict:
+        """POST one preset: Bambu's answer (with the new ``setting_id``), or a BambuCloudError in Bambu's words."""
         response = await self._send(
             lambda: self._client.post(
                 f"{self.base_url}/v1/iot-service/api/slicer/setting", headers=self._get_headers(), json=payload
             )
         )
         if response.status_code == 200:
-            return _cloud_json(response)
+            data = _cloud_json(response)
+            return data if isinstance(data, dict) else {}
+        raise BambuCloudError(_refusal_text(response), status_code=response.status_code)
 
-        raise BambuCloudError(f"Failed to update setting: {_refusal_text(response)}", status_code=response.status_code)
+    async def _restore_setting(self, current: dict, preset_type: str) -> str | None:
+        """Create a deleted preset again from its detail as it was read; its new id, or None."""
+        payload = {
+            "type": preset_type,
+            "name": current.get("name", "Untitled"),
+            "version": current.get("version", "2.0.0.0"),
+            "base_id": current.get("base_id", ""),
+            "setting": current.get("setting", {}),
+        }
+        try:
+            data = await self._post_setting(payload)
+        except BambuCloudError as exc:
+            logger.error("Restoring cloud preset %r after a refused edit failed: %s", payload["name"], exc)
+            return None
+        return cloud_setting_id(data)
 
     async def delete_setting(self, setting_id: str) -> dict:
         """

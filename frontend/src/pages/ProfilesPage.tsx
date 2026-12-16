@@ -526,6 +526,7 @@ function PresetDetailModal({
     onSuccess: () => {
       showToast(t('profiles.presets.toast.deleted'));
       queryClient.invalidateQueries({ queryKey: ['cloudSettings'] });
+      queryClient.invalidateQueries({ queryKey: ['slicerPresets'] });
       onDeleted();
     },
     onError: (error: Error) => showToast(error.message, 'error'),
@@ -1545,6 +1546,7 @@ function CreatePresetModal({
     },
     onSuccess: async () => {
       showToast(t('profiles.presets.toast.created'));
+      queryClient.invalidateQueries({ queryKey: ['slicerPresets'] });
       // Force immediate refetch of the settings list
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
       onClose();
@@ -1559,13 +1561,21 @@ function CreatePresetModal({
     },
     onSuccess: async () => {
       showToast(t('profiles.presets.toast.updated'));
-      // Clear all detail caches to ensure fresh data
+      // An edit is a new copy under a new id (upstream #3930): every list that
+      // named the old one is read again.
       queryClient.removeQueries({ queryKey: ['cloudSettingDetail'] });
-      // Force immediate refetch of the settings list
+      queryClient.invalidateQueries({ queryKey: ['slicerPresets'] });
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
       onClose();
     },
-    onError: (error: Error) => showToast(error.message, 'error'),
+    onError: (error: Error) => {
+      showToast(error.message, 'error');
+      // A refused edit has still deleted the old preset; it was created again
+      // under another id, or not at all, so the lists are read again too.
+      queryClient.removeQueries({ queryKey: ['cloudSettingDetail'] });
+      queryClient.invalidateQueries({ queryKey: ['slicerPresets'] });
+      queryClient.invalidateQueries({ queryKey: ['cloudSettings'] });
+    },
   });
 
   const saveMutation = isEditMode ? updateMutation : createMutation;
