@@ -184,7 +184,7 @@ class CertificateService:
         A new one is written when it would differ: the serial (CN and SAN), the addresses (``_build_san_entries``
         with today's host IP and ``additional_ips``), the CA (signature, and the CA the chain carries), the key (its
         own), the extensions (``_leaf_extensions``, the SAN compared as a set), a validity not begun yet (written
-        while the clock ran ahead) or ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and always while the CA itself
+        while the clock ran ahead – unless its CA has not begun either) or ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and always while the CA itself
         is missing or about to be rotated. Anything unreadable counts as not current.
         """
         try:
@@ -203,7 +203,9 @@ class CertificateService:
             if [a.value for a in leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)] != [self.serial]:
                 return False
             now = datetime.now(timezone.utc)
-            if leaf.not_valid_before_utc > now:
+            # Not begun yet – written while the clock ran ahead. A new one never starts before its CA, so while
+            # the CA itself has not begun (it is not rotated for that) the one on disk is the best there is.
+            if leaf.not_valid_before_utc > max(now, ca[1].not_valid_before_utc):
                 return False
             if (leaf.not_valid_after_utc - now).days < CA_EXPIRY_THRESHOLD_DAYS:
                 return False

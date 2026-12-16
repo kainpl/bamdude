@@ -201,3 +201,27 @@ def test_a_certificate_built_by_another_recipe_gets_a_new_one(tmp_path):
         assert _written(vp) == again
     usage = _leaf(vp).extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     assert list(usage) == [x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]
+
+
+def test_a_ca_not_valid_yet_does_not_make_every_start_rewrite_the_certificate(tmp_path):
+    """A CA made while the clock ran ahead is not rotated (every slicer would import it again), and a new certificate
+    never starts before its CA: such a certificate is the best one there is and is kept (review r3, F1)."""
+    from datetime import timedelta
+
+    real = certificate.datetime
+
+    class Ahead(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) + timedelta(days=30)
+
+    vp = _vp(tmp_path)
+    with patch.object(certificate, "datetime", Ahead):
+        vp.generate_certificates()  # the CA and the certificate, both starting in the future
+    vp.generate_certificates()  # the clock is right again
+    before = _written(vp)
+
+    vp.generate_certificates()
+    vp.generate_certificates()
+
+    assert _written(vp) == before
