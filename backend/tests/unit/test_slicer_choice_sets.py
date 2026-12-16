@@ -169,3 +169,47 @@ def test_every_narrowed_field_is_read_not_only_the_first():
     )
     assert notes == []
     assert [c["field"] for c in choices] == ["support_style", "brim_type", "wipe_tower_wall_type"]
+
+
+def test_two_narrowings_in_one_field_are_printed_not_read_by_the_first():
+    """Review r3 R2: a second skip in the block is not dropped by reading the first."""
+    two = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(
+        "continue;\n",
+        'continue;\n            if (def->enum_values[i] == "outer_only" && ! offer_leading_edge)\n                continue;\n',
+    )
+    choices, notes = read(two)
+    assert choices == []
+    assert notes == ["toggle_options narrows brim_type in more than one statement: not read"]
+
+
+def test_a_flag_assigned_again_is_printed():
+    """`offer = offer || …` after its declaration decides by more than the declaration says."""
+    again = (BRIM_TYPE % ('"belt_printer"', "is_belt_printer || current == btLeadingEdgeOnly")).replace(
+        "        for (size_t i",
+        "        offer_leading_edge = offer_leading_edge || has_conveyor;\n        for (size_t i",
+    )
+    # The declaration is `const bool`; the assignment is what matters, not whether it compiles.
+    choices, notes = read(again)
+    assert choices == []
+    assert notes == ["toggle_options assigns brim_type's flag `offer_leading_edge` again: not read"]
+
+
+def test_a_narrowing_before_the_first_field_is_printed():
+    before = """
+    {
+        std::vector<int> enum_set_a = {wtwRectangle};
+        std::vector<int> enum_set_b = {wtwRectangle, wtwCone};
+        auto &set = is_bbl ? enum_set_a : enum_set_b;
+    }
+"""
+    choices, notes = read(before, WIPE_TOWER_WALL)
+    assert [c["field"] for c in choices] == ["wipe_tower_wall_type"]
+    assert notes == ["toggle_options narrows a choice before its first field: not read"]
+
+
+def test_a_field_asked_with_more_arguments_is_still_a_field():
+    """`get_field("x", 0)` opens a field's block as `get_field("x")` does; it is not part of the one before."""
+    indexed = WIPE_TOWER_WALL.replace('get_field("wipe_tower_wall_type")', 'get_field("wipe_tower_wall_type", 0)')
+    choices, notes = read(SUPPORT_STYLE % "is_tree(support_type)", indexed)
+    assert notes == []
+    assert [c["field"] for c in choices] == ["support_style", "wipe_tower_wall_type"]

@@ -12,15 +12,22 @@ slicer: the two name, bound, group and translate their options differently.
 
 Each holds:
 
-- `process-schema.json` – every option the tab shows or a rule reads: type,
-  mode, label, tooltip, unit, bounds, choices, default (`PrintConfig.cpp`).
+- `process-schema.json` – every option a process preset holds
+  (`s_Preset_print_options` in `Preset.cpp`), so a file's own settings are
+  judged as the panel's are: type, mode, label, tooltip, unit, bounds, choices,
+  default (`PrintConfig.cpp`), and `validate_min` – a lower bound the slicer's
+  `validate` holds the option to besides its range (a layer height or bridge
+  flow of 0, a negative skirt height), `exclusive` when the bound itself is
+  refused.
 - `process-ui-tree.json` – the slicer's own process tab: pages, groups, options
   in order (`TabPrint::build` in `Tab.cpp`, a line added by its key or through
   an `Option` object alike), the process preset's options only
   (`s_Preset_print_options` in `Preset.cpp`) and none of the developer mode.
   An option the panel does not offer is left out by name, with its reason
   (`LEFT_OUT` in the extractor): what names a program or plugin to run (the
-  server refuses those keys too), the exported file's name, and text of many
+  server refuses those keys too, from the panel and from a file's own
+  settings; the extractor stops on an option with a plugin type the server's
+  `REFUSED_KEYS` does not name), the exported file's name, and text of many
   lines the panel's one-line field cannot hold.
 - `process-toggle-rules.json` – when the slicer greys out an option
   (`toggle_field`) or hides it (`"hide": true`, `toggle_line`), read from
@@ -35,8 +42,19 @@ Each holds:
   Support style offers the tree styles for tree supports, grid and snug for
   normal ones; OrcaSlicer offers no Cone wipe tower wall on a Bambu Lab
   printer, and «Leading edge only» brims only on a belt printer); the panel
-  offers only those, and keeps a value already set. A field the tab narrows in
-  a form the extractor does not read is printed, never passed over.
+  offers only those, and keeps a value already set. Every narrowing statement
+  (a list picked, a choice skipped) is read whole or printed: a field's block is
+  read only when it holds exactly one, a flag assigned again after its
+  declaration is printed, so is a narrowing before the first field, and a field
+  is found by `get_field("x"` whatever follows it. `validate` lists what the
+  slicer's `validate` refuses of a combination: an option that refuses others'
+  values when on (the spiral vase: one wall, no infill, no top shells, no
+  supports), a 100 % density with a pattern the top surface does not take (Bambu
+  Studio; `fix` is the pattern its tab switches to), and the line widths – at
+  most a number of times the largest nozzle, OrcaSlicer's bridge the smallest,
+  a percent of the largest where the check reads one so. Every other check of a
+  process option in `validate` is printed, and one that can never hold (the
+  layer height's `fmod` by a factor below its threshold) refuses nothing.
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
@@ -55,12 +73,20 @@ Keys, enum values, defaults and bounds stay in the slicer's own form; what a
 slice is sent is serialised through the same slicer's schema, and a value the
 slicing slicer does not take is shown, said and never sent: an OrcaSlicer
 choice under Bambu Studio, a percentage where it takes an amount, a number
-outside its own range (its command line refuses the whole slice for one), or a
-value set under the other slicer that this one reads as something else
+outside the range its fields take or below its `validate_min` (its command
+line refuses the whole slice for one; a list of amounts or percents, which no
+`validate` loop checks, is held to the range as its field holds it), or a value
+set under the other slicer that this one reads as something else
 (`NAMED_ALIKE`: Bambu Studio's painted `brim_ears` and OrcaSlicer's mouse ears;
-support walls 0 and an ironing inset of 0). Every shared choice labelled
-differently and every shared number whose range or stated sentinel differs is
-judged in a test, so a new release's difference fails until it is read.
+support walls 0 and an ironing inset of 0; `PERCENT_IN_ONE`: a seam gap or
+wipe speed without `%`, a percentage in Bambu Studio and an amount in
+OrcaSlicer). A file's own value is judged the same way, as written under the
+slicer the file names (`design_settings.file_slicer`); one the two read
+differently is not sent while the file names neither. A value of the panel or
+the file in a combination `validate` refuses is held back too, and the slice
+runs with the preset's. Every shared choice labelled differently and every
+shared number whose range or stated sentinel differs is judged in a test, so a
+new release's difference fails until it is read.
 
 ## Regenerate
 

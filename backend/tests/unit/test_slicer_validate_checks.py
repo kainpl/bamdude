@@ -1,0 +1,359 @@
+"""What the slicer's command line refuses besides each option's range, read from its sources.
+
+Both command lines run ``PrintConfig::validate`` on every slice (``under_cli``
+true) and exit on any message, so the Slice dialog judges what it refuses as it
+judges a range: a number at or below which an option is refused (``validate_min``),
+an option that refuses others' values when on (``requires``), a 100 % density's
+patterns and the line widths against the nozzle. A check in any other form is
+printed, never passed over. Read here from sources shaped as the slicers write
+them; the regenerated data is held to the pinned sources by the reproducibility
+check.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from backend.app.services.process_overrides import REFUSED_KEYS
+from scripts import extract_slicer_process_schema as extractor
+from scripts.extract_slicer_process_schema import (
+    Enumerators,
+    enum_maps,
+    full_density_fix,
+    plugin_keys,
+    server_refused_keys,
+    validate_checks,
+)
+
+KEYS = {
+    "layer_height",
+    "wall_loops",
+    "periodic_modifier_apply_layers",
+    "sparse_infill_density",
+    "sparse_infill_pattern",
+    "top_surface_pattern",
+    "spiral_mode",
+    "enable_support",
+    "top_shell_layers",
+    "outer_wall_line_width",
+    "line_width",
+    "bridge_line_width",
+    "bridge_flow",
+}
+SCHEMA = {
+    "outer_wall_line_width": {"type": "coFloatOrPercent"},
+    "line_width": {"type": "coFloatOrPercent"},
+    "bridge_line_width": {"type": "coFloatOrPercent"},
+}
+
+HEAD = "std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)\n{\n"
+TAIL = """
+    for (const std::string &opt_key : cfg.keys()) {
+        const ConfigOption *opt = cfg.optptr(opt_key);
+        const ConfigOptionDef *optdef = print_config_def.get(opt_key);
+        if (opt->is_vector()) { error_message.emplace(opt_key, "range"); }
+    }
+    return error_message;
+}
+"""
+
+LAYER_HEIGHT = """
+    if (cfg.get_abs_value("layer_height") <= 0) {
+        error_message.emplace("layer_height", L("invalid value ") + std::to_string(cfg.layer_height));
+    }
+    else if (fabs(fmod(cfg.get_abs_value("layer_height"), SCALING_FACTOR)) > 1e-4) {
+        error_message.emplace("layer_height", L("invalid value ") + std::to_string(cfg.layer_height));
+    }
+"""
+
+SINGLE = """
+    if (cfg.wall_loops < 0) {
+        error_message.emplace("wall_loops", L("invalid value ") + std::to_string(cfg.wall_loops));
+    }
+    if (cfg.periodic_modifier_apply_layers < 1)
+        error_message.emplace("periodic_modifier_apply_layers", L("invalid value"));
+    if (cfg.bridge_flow <= 0)
+        error_message.emplace("bridge_flow", L("invalid value"));
+"""
+
+ENUM_SELF = """
+    if (!print_config_def.get("sparse_infill_pattern")->has_enum_value(cfg.sparse_infill_pattern.serialize())) {
+        error_message.emplace("sparse_infill_pattern", L("invalid value"));
+    }
+"""
+
+FULL_DENSITY = """
+    if (fabs(cfg.sparse_infill_density.value - 100.) < EPSILON &&
+        ! print_config_def.get("top_surface_pattern")->has_enum_value(cfg.sparse_infill_pattern.serialize())) {
+        error_message.emplace("sparse_infill_pattern", cfg.sparse_infill_pattern.serialize());
+    }
+"""
+
+SPIRAL = """
+    if (cfg.spiral_mode && under_cli) {
+        if (cfg.wall_loops != 1) {
+            error_message.emplace("wall_loops", L("invalid value"));
+        }
+        if (cfg.sparse_infill_density > 0) {
+            error_message.emplace("sparse_infill_density", L("invalid value"));
+        }
+        if (cfg.top_shell_layers > 0)
+            error_message.emplace("top_shell_layers", L("invalid value"));
+        if (cfg.enable_support) {
+            error_message.emplace("enable_support", L("invalid value"));
+        }
+    }
+"""
+
+WIDTHS_BS = """
+    {
+        double max_nozzle_diameter = 0.;
+        for (double dmr : cfg.nozzle_diameter.values)
+            max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
+        const char *widths[] = { "outer_wall_line_width", "line_width" };
+        for (size_t i = 0; i < sizeof(widths) / sizeof(widths[i]); ++ i) {
+            std::string key(widths[i]);
+            if (cfg.get_abs_value(key) > 2.5 * max_nozzle_diameter) {
+                error_message.emplace(key, L("too large line width ") + std::to_string(cfg.get_abs_value(key)));
+            }
+        }
+    }
+"""
+
+WIDTHS_ORCA = """
+    {
+        double max_nozzle_diameter = 0.;
+        double min_nozzle_diameter = 1000.;
+        for (double dmr : cfg.nozzle_diameter.values) {
+            max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
+            min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
+        }
+        const char *widths[] = { "outer_wall_line_width", "line_width", "bridge_line_width" };
+        for (size_t i = 0; i < sizeof(widths) / sizeof(widths[i]); ++ i) {
+            std::string key(widths[i]);
+            double allowed_max = (key == "bridge_line_width") ? min_nozzle_diameter : MAX_LINE_WIDTH_MULTIPLIER * max_nozzle_diameter;
+            if (cfg.get_abs_value(key, max_nozzle_diameter) > allowed_max) {
+                error_message.emplace(key, L("too large line width "));
+            }
+        }
+    }
+"""
+
+BS_DEFINES = {"SCALING_FACTOR": "0.00001"}
+ORCA_DEFINES = {"SCALING_FACTOR": "0.000001", "MAX_LINE_WIDTH_MULTIPLIER": "5"}
+
+
+def checks(*blocks: str, defines: dict[str, str] | None = None):
+    return validate_checks(HEAD + "".join(blocks) + TAIL, KEYS, defines or BS_DEFINES, SCHEMA)
+
+
+def test_a_number_an_option_may_not_reach_is_read_with_its_edge():
+    single, combined, notes = checks(LAYER_HEIGHT, SINGLE)
+    assert notes == []
+    assert combined == []
+    assert single == {
+        "layer_height": {"value": 0, "exclusive": True},
+        "wall_loops": {"value": 0, "exclusive": False},
+        "periodic_modifier_apply_layers": {"value": 1, "exclusive": False},
+        "bridge_flow": {"value": 0, "exclusive": True},
+    }
+
+
+def test_a_check_that_can_never_hold_refuses_nothing():
+    """`fmod` by a factor below its threshold is never above it: Bambu Studio's 1e-5, OrcaSlicer's 1e-6."""
+    for defines in (BS_DEFINES, ORCA_DEFINES):
+        _, _, notes = checks(LAYER_HEIGHT, defines=defines)
+        assert notes == [], defines
+
+
+def test_a_check_that_could_hold_is_printed():
+    _, _, notes = checks(LAYER_HEIGHT, defines={"SCALING_FACTOR": "0.001"})
+    assert notes == ["validate checks layer_height in a form not read"]
+
+
+def test_an_options_own_enum_check_is_the_panels_form_check():
+    single, combined, notes = checks(ENUM_SELF)
+    assert (single, combined, notes) == ({}, [], [])
+
+
+def test_an_option_that_refuses_others_when_on_is_read():
+    _, combined, notes = checks(SPIRAL)
+    assert notes == []
+    assert combined == [
+        {
+            "kind": "requires",
+            "when": "spiral_mode",
+            "refuses": [
+                {"key": "wall_loops", "op": "!=", "value": 1},
+                {"key": "sparse_infill_density", "op": ">", "value": 0},
+                {"key": "top_shell_layers", "op": ">", "value": 0},
+                {"key": "enable_support", "op": "true"},
+            ],
+        }
+    ]
+
+
+def test_a_requirement_in_another_form_is_printed():
+    odd = SPIRAL.replace("if (cfg.wall_loops != 1)", "if (cfg.wall_loops != cfg.top_shell_layers)")
+    _, combined, notes = checks(odd)
+    assert combined == []
+    assert len(notes) == 1 and "spiral_mode" in notes[0] and "wall_loops" in notes[0], notes
+
+
+def test_a_full_density_and_its_patterns_are_read():
+    _, combined, notes = checks(FULL_DENSITY)
+    assert notes == []
+    assert combined == [
+        {
+            "kind": "full_density_pattern",
+            "density": "sparse_infill_density",
+            "at": 100,
+            "patterns_of": "top_surface_pattern",
+            "pattern": "sparse_infill_pattern",
+        }
+    ]
+
+
+def test_bambu_studios_line_widths_are_amounts_against_the_largest_nozzle():
+    _, combined, notes = checks(WIDTHS_BS)
+    assert combined == [
+        {
+            "kind": "line_width",
+            "keys": ["outer_wall_line_width", "line_width"],
+            "times_largest_nozzle": 2.5,
+            "percent_of_largest_nozzle": False,
+        }
+    ]
+    # A percent width is read by Bambu Studio's `get_abs_value(key)` as its number: said, not guessed.
+    assert notes == [
+        "validate reads the line widths outer_wall_line_width, line_width as amounts, which may be percents"
+    ]
+
+
+def test_orcaslicers_line_widths_hold_the_bridge_to_the_smallest_nozzle():
+    _, combined, notes = checks(WIDTHS_ORCA, defines=ORCA_DEFINES)
+    assert notes == []
+    assert combined == [
+        {
+            "kind": "line_width",
+            "keys": ["outer_wall_line_width", "line_width", "bridge_line_width"],
+            "times_largest_nozzle": 5,
+            "smallest_nozzle": ["bridge_line_width"],
+            "percent_of_largest_nozzle": True,
+        }
+    ]
+
+
+def test_widths_against_a_factor_not_named_are_printed():
+    _, combined, notes = checks(WIDTHS_ORCA, defines=BS_DEFINES)
+    assert combined == []
+    assert "validate checks the line widths in a form not read" in notes
+
+
+def test_a_process_option_checked_in_another_form_is_printed():
+    odd = """
+    if (cfg.wall_loops > 3 && cfg.enable_support)
+        error_message.emplace("wall_loops", L("too many"));
+"""
+    _, _, notes = checks(odd)
+    assert notes == ["validate checks enable_support, wall_loops in a form not read"]
+
+
+def test_a_missing_validate_is_printed():
+    assert validate_checks("void other() {}", KEYS, BS_DEFINES, SCHEMA) == (
+        {},
+        [],
+        ["no validate(const FullPrintConfig&) found: its checks not read"],
+    )
+
+
+MANIPULATION = """
+void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, const bool is_global_config)
+{
+    if (config->option<ConfigOptionPercent>("sparse_infill_density")->value == 100) {
+        std::string sparse_infill_pattern = config->option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern")->serialize();
+        if (!correct_100p_fill) {
+            DynamicPrintConfig new_conf = *config;
+            if (is_object_config || answer == wxID_YES) {
+                new_conf.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+            }
+        }
+    }
+}
+"""
+INFILL = """
+static t_config_enum_values s_keys_map_InfillPattern {
+    { "concentric", ipConcentric }, { "zig-zag", ipRectilinear }, { "grid", ipGrid }
+};
+"""
+FULL = {
+    "kind": "full_density_pattern",
+    "density": "sparse_infill_density",
+    "at": 100,
+    "patterns_of": "top_surface_pattern",
+    "pattern": "sparse_infill_pattern",
+}
+
+
+def test_the_pattern_bambu_studios_tab_switches_to_is_read():
+    assert full_density_fix(MANIPULATION, Enumerators(enum_maps(INFILL)), FULL) == "zig-zag"
+
+
+def test_a_tab_that_switches_to_nothing_offers_no_fix():
+    plain = MANIPULATION.replace(
+        'new_conf.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));', ""
+    )
+    assert full_density_fix(plain, Enumerators(enum_maps(INFILL)), FULL) is None
+
+
+PLUGINS = """
+    def = this->add("slicing_pipeline_plugin", coString);
+    def->label = L("Slicing pipeline plugin");
+    def->gui_type = ConfigOptionDef::GUIType::plugin_slicing_pipeline;
+
+    for (const char *opt_key : { "print_plugin_config_overrides", "printer_plugin_config_overrides" }) {
+        def = this->add(opt_key, coString);
+        def->plugin_type = "config";
+    }
+
+    def = this->add("wall_loops", coInt);
+    def->label = L("Wall loops");
+
+    def = this->add("plugins", coStrings);
+    def->label = L("Plugins");
+"""
+
+
+def test_every_option_that_names_a_plugin_is_found():
+    assert plugin_keys(PLUGINS) == {
+        "slicing_pipeline_plugin",
+        "print_plugin_config_overrides",
+        "printer_plugin_config_overrides",
+        "plugins",
+    }
+
+
+def test_a_plugin_option_defined_by_a_name_not_read_stops_the_extractor():
+    odd = 'def = this->add(name_of(i), coString);\n    def->plugin_type = "config";\n'
+    with pytest.raises(SystemExit, match="a plugin option is defined by a name not read"):
+        plugin_keys(odd)
+
+
+def test_the_extractor_reads_the_servers_own_refused_keys():
+    assert server_refused_keys() == REFUSED_KEYS
+
+
+def test_a_plugin_key_the_server_does_not_refuse_stops_the_extractor(tmp_path: Path, monkeypatch):
+    """A regeneration that finds a new plugin option fails until the server refuses it too."""
+    (tmp_path / "src/libslic3r").mkdir(parents=True)
+    (tmp_path / "src/libslic3r/PrintConfig.cpp").write_text(
+        "void PrintConfigDef::init_fff_params()\n{\n    ConfigOptionDef* def;\n"
+        '    def = this->add("new_plugin_hook", coString);\n'
+        "    def->gui_type = ConfigOptionDef::GUIType::plugin_hook;\n}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(extractor, "server_refused_keys", lambda: frozenset())
+    with pytest.raises(SystemExit, match="new_plugin_hook"):
+        extractor.extract(tmp_path)

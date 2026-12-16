@@ -63,6 +63,7 @@ definitions lack) for review; never writes anything but ``--out``.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 from dataclasses import dataclass, field
@@ -902,6 +903,17 @@ def toggle_rules(
     return {"locals": locals_, "rules": rules}, notes
 
 
+_PICK_RE = r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;"
+_SKIP_RE = r'if\s*\(\s*def->enum_values\[\s*\w+\s*\]\s*==\s*"(\w+)"\s*&&\s*!\s*(\w+)\s*\)\s*continue\s*;'
+
+
+def _narrowings(text: str) -> int:
+    """How many statements narrow a field's choices: a list picked by a condition, or a choice skipped by one."""
+    picks = len(re.findall(r"auto\s*&\s*set\s*=", text))
+    skips = len(re.findall(r"def->enum_values\[[^\]]*\][^;{}]*continue\s*;", text))
+    return picks + skips
+
+
 def _condition_read(cond: str, held: dict[str, str]) -> bool:
     """Whether a choice condition names only settings (``config->opt…("key")``) and held facts."""
     rest = re.sub(r'config->\w+(?:<[^>]*>)?\(\s*"\w+"\s*\)', " ", cond)
@@ -915,7 +927,7 @@ def _picked_set(
     key: str, block: str, config_header: str, enums: Enumerators, held: dict[str, str]
 ) -> dict | str | None:
     """One of two lists of enumerators, picked by a condition (``auto& set = cond ? a : b``)."""
-    pick = re.search(r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;", block)
+    pick = re.search(_PICK_RE, block)
     if not pick:
         return None
     sets = {
@@ -949,13 +961,15 @@ def _left_out_choice(
     The condition's ``current == <that choice>`` keeps a value already set, as the panel always does; what is
     left must be a held fact the block reads from the printer preset by the fact's own option.
     """
-    skip = re.search(
-        r'if\s*\(\s*def->enum_values\[\s*\w+\s*\]\s*==\s*"(\w+)"\s*&&\s*!\s*(\w+)\s*\)\s*continue\s*;', block
-    )
+    skip = re.search(_SKIP_RE, block)
     if not skip:
         return None
     value, flag = skip.groups()
     offer = re.search(rf"\bbool\s+{flag}\s*=\s*([^;]+);", block)
+    # The declaration is the flag's only assignment: one assigned again (`flag = flag || …`) is decided by more
+    # than the declaration says.
+    if len(re.findall(rf"(?<![\w.>]){flag}\s*(?:\|\||&&|[|&])?=(?!=)", block)) > 1:
+        return f"toggle_options assigns {key}'s flag `{flag}` again: not read"
     choices = defs.get(key, {}).get("enum_values")
     if not offer or not choices or value not in choices:
         return f"toggle_options leaves {key} {value!r} out by a condition not read"
@@ -987,18 +1001,26 @@ def choice_sets(
     styles for normal supports and the tree styles for tree supports (``is_tree(support_type)``), and OrcaSlicer
     no Cone wipe tower wall on a Bambu Lab printer (``get_is_BBL_Printer()``, held). Every choice but one, offered
     only by a condition: OrcaSlicer's Brim type «Leading edge only» on a belt printer (held false) or when it is
-    already set. Written as the condition and the values offered when it holds and when it does not; a field
-    narrowed in another form is printed, never passed over.
+    already set. Written as the condition and the values offered when it holds and when it does not.
+
+    Every narrowing statement (a list picked, a choice skipped) must be read whole or printed: a field's block is
+    read only when it holds exactly one, a flag assigned again is not read, a narrowing before the first field
+    is printed, and a field is found by ``get_field("x"`` whatever follows it.
     """
     body = function_body(tab_src, "void TabPrint::toggle_options()")
-    fields = list(re.finditer(r'get_field\(\s*"(\w+)"\s*\)\s*;', body))
+    fields = list(re.finditer(r'get_field\(\s*"(\w+)"', body))
     if not fields:
         return [], ["toggle_options narrows no field's choices"]
     choices: list[dict] = []
     notes: list[str] = []
+    if _narrowings(body[: fields[0].start()]):
+        notes.append("toggle_options narrows a choice before its first field: not read")
     for i, found in enumerate(fields):
         key = found.group(1)
         block = body[found.end() : fields[i + 1].start() if i + 1 < len(fields) else len(body)]
+        if _narrowings(block) > 1:
+            notes.append(f"toggle_options narrows {key} in more than one statement: not read")
+            continue
         read = _picked_set(key, block, config_header, enums, held) or _left_out_choice(key, block, enums, defs, held)
         if read is None:
             notes.append(f"toggle_options narrows {key} in a form not read")
@@ -1007,6 +1029,256 @@ def choice_sets(
         else:
             choices.append(read)
     return choices, notes
+
+
+# --- What the command line refuses besides the range ---------------------------------------------------------------
+
+_VALIDATE_SIGNATURE = "std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool under_cli)"
+_NUM = r"-?\d+(?:\.\d+)?\.?"
+_OPERAND = r'cfg\s*\.\s*(?:get_abs_value\(\s*"(?P<abs>\w+)"\s*\)|(?P<key>\w+)(?:\s*\.\s*value)?)'
+_COMPARE_RE = re.compile(rf"{_OPERAND}\s*(?P<op><=|<|>=|>|!=|==)\s*(?P<num>{_NUM})")
+_TRUTHY_RE = re.compile(rf"{_OPERAND}")
+_ENUM_SELF_RE = re.compile(
+    r'!\s*print_config_def\.get\(\s*"(\w+)"\s*\)->has_enum_value\(\s*cfg\.(\w+)\.serialize\(\)\s*\)'
+)
+_NEVER_RE = re.compile(
+    r'fabs\(\s*fmod\(\s*cfg\.get_abs_value\(\s*"(\w+)"\s*\)\s*,\s*(\w+)\s*\)\s*\)\s*>\s*([\d.]+(?:e-?\d+)?)'
+)
+_REQUIRES_RE = re.compile(r"cfg\s*\.\s*(\w+)(?:\s*\.\s*value)?\s*&&\s*under_cli")
+_FULL_DENSITY_RE = re.compile(
+    r"fabs\(\s*cfg\.(\w+)\.value\s*-\s*(\d+)\.?\s*\)\s*<\s*EPSILON\s*&&\s*"
+    r'!\s*print_config_def\.get\(\s*"(\w+)"\s*\)->has_enum_value\(\s*cfg\.(\w+)\.serialize\(\)\s*\)'
+)
+_RANGE_LOOP_RE = re.compile(r"for\s*\(\s*const\s+std::string\s*&\s*opt_key\s*:\s*cfg\.keys\(\)\s*\)\s*\{")
+
+
+def _number_of(text: str) -> int | float:
+    value = _number(text.rstrip("."))
+    if isinstance(value, str):
+        raise ValueError(text)
+    return value
+
+
+def _if_statements(body: str) -> list[dict]:
+    """Every ``if (…)`` of a function body: its condition, and the span of the statement or block it governs."""
+    out = []
+    for match in re.finditer(r"\bif\s*\(", body):
+        close = balanced(body, match.end() - 1)
+        after = close + len(body[close:]) - len(body[close:].lstrip())
+        end = balanced(body, after) if body[after : after + 1] == "{" else body.index(";", after) + 1
+        out.append({"start": match.start(), "cond": " ".join(body[match.end() : close - 1].split()), "end": end})
+    return out
+
+
+def _enclosing_block(body: str, pos: int) -> tuple[int, int]:
+    """The ``{…}`` that holds ``pos``."""
+    depth = 0
+    for i in range(pos, -1, -1):
+        if body[i] == "}":
+            depth += 1
+        elif body[i] == "{":
+            if depth == 0:
+                return i, balanced(body, i)
+            depth -= 1
+    raise ValueError("no block holds the position")
+
+
+def _requirement(cond: str, keys: set[str]) -> dict | None:
+    """One option's refused value read from a check (``cfg.wall_loops != 1``, ``cfg.enable_support``)."""
+    compare = _COMPARE_RE.fullmatch(cond)
+    if compare:
+        key = compare.group("abs") or compare.group("key")
+        return (
+            {"key": key, "op": compare.group("op"), "value": _number_of(compare.group("num"))} if key in keys else None
+        )
+    truthy = _TRUTHY_RE.fullmatch(cond)
+    key = truthy and (truthy.group("abs") or truthy.group("key"))
+    return {"key": key, "op": "true"} if key in keys else None
+
+
+def _line_widths(scope: str, defines: dict[str, str], keys: set[str]) -> dict | None:
+    """The line-width check: the widths it reads, how many times the largest nozzle each may be, and the one held
+    to the smallest nozzle (OrcaSlicer's bridge)."""
+    listed = re.search(r"const\s+char\s*\*\s*widths\s*\[\s*\]\s*=\s*\{([^}]*)\}", scope)
+    times = re.search(r"(\w+|\d+(?:\.\d+)?)\s*\*\s*max_nozzle_diameter", scope)
+    if not listed or not times:
+        return None
+    factor = defines.get(times.group(1), times.group(1)).rstrip("fF")
+    try:
+        factor_value = _number_of(factor)
+    except ValueError:
+        return None
+    widths = re.findall(r'"(\w+)"', listed.group(1))
+    if not widths or not set(widths) <= keys:
+        return None
+    check: dict = {"kind": "line_width", "keys": widths, "times_largest_nozzle": factor_value}
+    bridge = re.search(r'\(\s*key\s*==\s*"(\w+)"\s*\)\s*\?\s*min_nozzle_diameter\s*:', scope)
+    if bridge:
+        check["smallest_nozzle"] = [bridge.group(1)]
+    # A percent is of the largest nozzle where the check asks for it so; a width of another reading is not read.
+    check["percent_of_largest_nozzle"] = bool(re.search(r"get_abs_value\(\s*key\s*,\s*max_nozzle_diameter\s*\)", scope))
+    if not check["percent_of_largest_nozzle"] and not re.search(r"get_abs_value\(\s*key\s*\)", scope):
+        return None
+    return check
+
+
+def validate_checks(
+    print_config: str, keys: set[str], defines: dict[str, str], schema: dict[str, dict]
+) -> tuple[dict[str, dict], list[dict], list[str]]:
+    """What ``validate`` refuses besides each option's range. Both command lines run it on every slice (``under_cli``
+    true) and exit on any message, so the panel judges these as it judges a range.
+
+    Read into data:
+
+    * a check of one process option against a number below which (``<``) or at or below which (``<=``) the slice is
+      refused – written on the option as ``validate_min``;
+    * an option that, when on, refuses others' values (``if (cfg.spiral_mode && under_cli) { if (cfg.wall_loops !=
+      1) … }``) – a ``requires`` check;
+    * a density that at 100 % takes only the patterns of another option (``full_density_pattern``);
+    * the line widths, each at most a number of times the largest nozzle (``line_width``).
+
+    A value's own enum check is the panel's form check; the range loop is the range the definitions carry; a check
+    that can never hold (``fmod`` by a factor below its threshold) refuses nothing. Every process option ``validate``
+    names anywhere else is printed, never passed over.
+    """
+    if _VALIDATE_SIGNATURE not in print_config:
+        return {}, [], ["no validate(const FullPrintConfig&) found: its checks not read"]
+    body = function_body(print_config, _VALIDATE_SIGNATURE)
+    single: dict[str, dict] = {}
+    combined: list[dict] = []
+    notes: list[str] = []
+    read_spans: list[tuple[int, int]] = []
+
+    loop = _RANGE_LOOP_RE.search(body)
+    if loop:
+        read_spans.append((loop.start(), balanced(body, loop.end() - 1)))
+    widths_at = re.search(r"const\s+char\s*\*\s*widths\s*\[", body)
+    if widths_at:
+        start, end = _enclosing_block(body, widths_at.start())
+        check = _line_widths(body[start:end], defines, keys)
+        if check:
+            combined.append(check)
+            read_spans.append((start, end))
+        else:
+            notes.append("validate checks the line widths in a form not read")
+
+    def read(span: tuple[int, int]) -> bool:
+        return any(a <= span[0] and span[1] <= b for a, b in read_spans)
+
+    statements = _if_statements(body)
+    for statement in statements:
+        span = (statement["start"], statement["end"])
+        if read(span):
+            continue
+        cond = statement["cond"]
+        compare = _COMPARE_RE.fullmatch(cond)
+        if compare and compare.group("op") in ("<", "<="):
+            key = compare.group("abs") or compare.group("key")
+            if key in keys:
+                single[key] = {"value": _number_of(compare.group("num")), "exclusive": compare.group("op") == "<="}
+                read_spans.append(span)
+            continue
+        enum_self = _ENUM_SELF_RE.fullmatch(cond)
+        if enum_self and enum_self.group(1) == enum_self.group(2):
+            read_spans.append(span)
+            continue
+        never = _NEVER_RE.fullmatch(cond)
+        if never and never.group(2) in defines:
+            if float(defines[never.group(2)].rstrip("fF")) <= float(never.group(3)):
+                read_spans.append(span)
+            continue
+        requires = _REQUIRES_RE.fullmatch(cond)
+        if requires and requires.group(1) in keys:
+            inner = [s for s in statements if statement["start"] < s["start"] and s["end"] <= statement["end"]]
+            refuses = [_requirement(s["cond"], keys) for s in inner]
+            if inner and None not in refuses:
+                combined.append({"kind": "requires", "when": requires.group(1), "refuses": refuses})
+                read_spans.append(span)
+            continue
+        full = _FULL_DENSITY_RE.fullmatch(cond)
+        if full and {full.group(1), full.group(3), full.group(4)} <= keys:
+            combined.append(
+                {
+                    "kind": "full_density_pattern",
+                    "density": full.group(1),
+                    "at": _number_of(full.group(2)),
+                    "patterns_of": full.group(3),
+                    "pattern": full.group(4),
+                }
+            )
+            read_spans.append(span)
+
+    # What is left: every process option named outside what was read, but for the key a message is written under.
+    rest = list(body)
+    for start, end in read_spans:
+        rest[start:end] = " " * (end - start)
+    text = "".join(rest)
+    for call in reversed(list(re.finditer(r"error_message\.emplace\(", text))):
+        end = balanced(text, call.end() - 1)
+        text = text[: call.start()] + " " * (end - call.start()) + text[end:]
+    leftover = sorted((set(re.findall(r"cfg\s*\.\s*(\w+)", text)) | set(re.findall(r'"(\w+)"', text))) & keys)
+    if leftover:
+        notes.append(f"validate checks {', '.join(leftover)} in a form not read")
+    for check in combined:
+        if check["kind"] == "line_width" and not check["percent_of_largest_nozzle"]:
+            percent = [k for k in check["keys"] if schema.get(k, {}).get("type") in ("coPercent", "coFloatOrPercent")]
+            if percent:
+                notes.append(f"validate reads the line widths {', '.join(percent)} as amounts, which may be percents")
+    return single, combined, notes
+
+
+def full_density_fix(manipulation_src: str, enums: Enumerators, check: dict) -> str | None:
+    """The pattern Bambu Studio's tab switches to when a density at 100 % refuses the one set
+    (``ConfigManipulation::update_print_fff_config``: "Switch to rectilinear pattern?")."""
+    at = re.search(rf'option<\w+>\(\s*"{check["density"]}"\s*\)->value\s*==\s*{check["at"]}\b', manipulation_src)
+    if not at:
+        return None
+    block_start = manipulation_src.index("{", at.end())
+    block = manipulation_src[block_start : balanced(manipulation_src, block_start)]
+    switch = re.search(
+        rf'set_key_value\(\s*"{check["pattern"]}"\s*,\s*new\s+ConfigOptionEnum<\w+>\(\s*(\w+)\s*\)\s*\)', block
+    )
+    return enums.text(switch.group(1)) if switch else None
+
+
+def plugin_keys(print_config: str) -> set[str]:
+    """Every option that names a plugin or configures one (``plugin_type``, ``GUIType::plugin_*``), and the
+    ``plugins`` manifest of them – keys a slice request may not set."""
+    keys: set[str] = set()
+    starts = list(re.finditer(r"(?<![\w>.])def\s*=(?!=)", print_config))
+    for index, start in enumerate(starts):
+        end = starts[index + 1].start() if index + 1 < len(starts) else len(print_config)
+        stretch = print_config[start.start() : end]
+        if not re.search(r"def->plugin_type\s*=|GUIType::plugin_\w+", stretch):
+            continue
+        literal = re.match(r'def\s*=\s*this->add(?:_nullable)?\(\s*"(\w+)"', stretch)
+        if literal:
+            keys.add(literal.group(1))
+            continue
+        variable = re.match(r"def\s*=\s*this->add(?:_nullable)?\(\s*(\w+)\s*,", stretch)
+        loop = variable and list(
+            re.finditer(
+                rf"for\s*\(\s*(?:const\s+)?(?:char\s*\*|auto|std::string)\s*&?\s*(?:const\s+)?{variable.group(1)}\s*:\s*\{{([^}}]*)\}}",
+                print_config[: start.start()],
+            )
+        )
+        if not loop:
+            raise SystemExit(f"a plugin option is defined by a name not read: {stretch[:120]!r}")
+        keys.update(re.findall(r'"(\w+)"', loop[-1].group(1)))
+    if re.search(r'this->add\(\s*"plugins"\s*,', print_config):
+        keys.add("plugins")
+    return keys
+
+
+def server_refused_keys() -> frozenset[str]:
+    """``process_overrides.REFUSED_KEYS``, read from its source (the extractor imports nothing of the backend)."""
+    path = Path(__file__).resolve().parents[1] / "backend" / "app" / "services" / "process_overrides.py"
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "REFUSED_KEYS" for t in node.targets):
+            call = node.value
+            if isinstance(call, ast.Call) and call.args and isinstance(call.args[0], ast.Set):
+                return frozenset(ast.literal_eval(call.args[0]))
+    raise SystemExit(f"{path}: REFUSED_KEYS is no frozenset of literals")
 
 
 # --- Output -------------------------------------------------------------------------------------------------------
@@ -1023,12 +1295,19 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
         for p in (source / "src/libslic3r").glob("*.hpp")
     ]
     defs, notes = option_defs(print_config, enums, constants([print_config, *headers]))
+    unrefused = sorted(plugin_keys(print_config) - server_refused_keys())
+    if unrefused:
+        raise SystemExit(
+            f"plugin keys a slice request may still set: {', '.join(unrefused)} – add them to "
+            "backend/app/services/process_overrides.py REFUSED_KEYS"
+        )
     preset_keys = print_preset_keys(read("src/libslic3r/Preset.cpp"))
     tab_src = read("src/slic3r/GUI/Tab.cpp")
     config_header = read("src/libslic3r/PrintConfig.hpp")
+    manipulation = read("src/slic3r/GUI/ConfigManipulation.cpp")
     pages = process_tab(tab_src)
     held_facts = bbl_machine_facts(source, defs)
-    rules, rule_notes = toggle_rules(read("src/slic3r/GUI/ConfigManipulation.cpp"), config_header, enums, held_facts)
+    rules, rule_notes = toggle_rules(manipulation, config_header, enums, held_facts)
     choices, choice_notes = choice_sets(tab_src, config_header, enums, defs, {**HELD, **held_facts})
 
     tree = []
@@ -1062,17 +1341,52 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
     ]
     for text in texts:
         referenced.update(k for k in re.findall(r'"(\w+)"', text) if k in defs and k in preset_keys)
-    schema = {key: {f: defs[key][f] for f in KEEP if f in defs[key]} for key in sorted(referenced)}
+    # Every option a process preset holds, not only the ones the tab shows: a file's own settings (#2622) may name
+    # one this slicer's tab hides, and the panel judges each by this slicer's definition before it is sent.
+    schema = {
+        key: {f: defs[key][f] for f in KEEP if f in defs[key]}
+        for key in sorted(referenced | (preset_keys & defs.keys()))
+    }
     notes = [note for note in notes if not re.match(r"\w+: ", note) or note.split(":")[0] in schema]
-    notes += [f"{key}: no label" for key, option in schema.items() if "label" not in option]
-    notes += [f"{key}: no default" for key, option in schema.items() if "default" not in option]
+    notes += [f"{key}: no label" for key in sorted(referenced) if "label" not in schema[key]]
+    notes += [f"{key}: no default" for key in sorted(referenced) if "default" not in schema[key]]
     rules["rules"] = [
         {**rule, "fields": [f for f in rule["fields"] if f in schema]}
         for rule in rules["rules"]
         if any(f in schema for f in rule["fields"])
     ]
     rules["choices"] = [choice for choice in choices if choice["field"] in schema]
-    return schema, tree, rules, notes + rule_notes + choice_notes
+    libslic3r_h = strip_comments((source / "src/libslic3r/libslic3r.h").read_text(encoding="utf-8", errors="replace"))
+    validate_defines = constants([print_config, *headers, libslic3r_h])
+    # OrcaSlicer's scaling factor is a variable (`double SCALING_FACTOR = SCALING_FACTOR_INTERNAL;`), which only its
+    # GUI changes; the command line keeps the value it starts with.
+    libslic3r_cpp = source / "src/libslic3r/libslic3r.cpp"
+    if libslic3r_cpp.exists():
+        for name, value in re.findall(
+            r"^\s*double\s+(\w+)\s*=\s*(\w+)\s*;",
+            strip_comments(libslic3r_cpp.read_text(encoding="utf-8", errors="replace")),
+            re.M,
+        ):
+            if value in validate_defines:
+                validate_defines.setdefault(name, validate_defines[value])
+    single, combined, check_notes = validate_checks(print_config, set(schema), validate_defines, schema)
+    for key, check in single.items():
+        schema[key]["validate_min"] = check
+    for check in combined:
+        if check["kind"] == "full_density_pattern":
+            fix = full_density_fix(manipulation, enums, check)
+            if fix is None:
+                check_notes.append(
+                    f"the tab's switch of {check['pattern']} at {check['density']} {check['at']} not read"
+                )
+            elif fix in schema[check["patterns_of"]].get("enum_values", []):
+                check["fix"] = fix
+            else:
+                check_notes.append(
+                    f"the tab switches {check['pattern']} to {fix}, which {check['patterns_of']} has not"
+                )
+    rules["validate"] = combined
+    return schema, tree, rules, notes + rule_notes + choice_notes + check_notes
 
 
 def main() -> None:
