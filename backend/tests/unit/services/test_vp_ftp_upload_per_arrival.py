@@ -368,6 +368,12 @@ WINDOWS_ONLY = [
     # A drive letter: Path("A:Frame.gcode.3mf").name is "Frame.gcode.3mf" on Windows, a name the slicer never sent
     # (review r5, N1).
     "A:Frame.gcode.3mf",
+    # A trailing separator: Path(arg).name is the part before it, which the slicer did not send as a name; with a
+    # colon it would write an NTFS stream (review r6, F1).
+    "Cube:stream/",
+    "x<y.3mf/",
+    "Cube.gcode.3mf\\",
+    "Cube.gcode.3mf/.",
 ]
 # Names some Windows opens as a device. Which ones, the running Windows decides for the path the upload is written
 # to (reviews r4 and r5): it depends on the version and on where the name stands.
@@ -509,3 +515,11 @@ async def test_an_ordinary_file_name_is_taken(tmp_path, name):
 
     assert 226 in _codes(session)
     assert seen["name"] == name
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_logs_what_the_slicer_sent(tmp_path, caplog):
+    """The log names the argument, not the name Path made of it (review r6, N1)."""
+    with patch.object(ftp_server, "_ON_WINDOWS", True):
+        await _refused(tmp_path, "A:Frame.gcode.3mf")
+    assert "'A:Frame.gcode.3mf'" in caplog.text
