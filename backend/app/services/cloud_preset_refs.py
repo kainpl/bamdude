@@ -26,8 +26,9 @@ could not be moved keeps the old id, is logged, and is named in the answer
 still names the old one is named as lost (``database_lost``, ``spoolman_lost``),
 and moves when the person creates the preset again from the editor. The editor
 is handed a token for that (``lost_token``) and the create hands it back
-(``replaces_token``): it proves this account lost that id as a preset of that
-type, so a create can move only the references of a preset its own edit lost.
+(``replaces_token``): it proves this account, under this Bambu Cloud sign-in, lost
+that id as a preset of that type, so a create can move only the references of a
+preset its own edit lost.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ import secrets
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import CursorResult, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +52,9 @@ from backend.app.models.calibration_session import CalibrationSession
 from backend.app.models.slicer_pipeline import SlicerPipeline
 from backend.app.models.spool import Spool
 from backend.app.models.user_filament import UserFilamentPreset
+
+if TYPE_CHECKING:
+    from backend.app.services.cloud_credentials import CredentialSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -83,19 +87,29 @@ class Followed:
     by_preset: dict[str, list[str]] = field(default_factory=dict)
 
 
-def lost_token(account_identity: str, preset_type: str, setting_id: str) -> str:
-    """A token proving that this account's edit lost ``setting_id``, a ``preset_type`` preset, with no new id."""
-    payload = {"account": account_identity, "type": preset_type, "id": setting_id}
+def lost_token(credential: CredentialSnapshot, preset_type: str, setting_id: str) -> str:
+    """A token proving that this account's edit lost ``setting_id``, a ``preset_type`` preset, with no new id.
+
+    Bound to the BamDude account and to its Bambu Cloud sign-in: the credential's
+    generation changes with every sign-in (another Bambu account or the same one again)
+    and every renewal, so a token outlives none of them.
+    """
+    payload = {
+        "account": credential.account_identity,
+        "sign_in": credential.generation,
+        "type": preset_type,
+        "id": setting_id,
+    }
     data = json.dumps({**payload, "expires": time.monotonic() + LOST_TOKEN_SECONDS}, sort_keys=True).encode()
     encoded = base64.urlsafe_b64encode(data).rstrip(b"=")
     return (encoded + b"." + hmac.new(_TOKEN_KEY, encoded, hashlib.sha256).hexdigest().encode()).decode()
 
 
-def lost_setting_id(token: str | None, account_identity: str, preset_type: str) -> str | None:
+def lost_setting_id(token: str | None, credential: CredentialSnapshot, preset_type: str) -> str | None:
     """The id ``token`` proves this account lost as a ``preset_type`` preset; None when it proves nothing.
 
-    Nothing is proven by a token of another account or type, an expired one, or one an
-    earlier process signed.
+    Nothing is proven by a token of another account, another Bambu Cloud sign-in or
+    another type, an expired one, or one an earlier process signed.
     """
     if not isinstance(token, str) or len(token) > _TOKEN_MAX_LENGTH:
         return None
@@ -104,7 +118,9 @@ def lost_setting_id(token: str | None, account_identity: str, preset_type: str) 
         if not hmac.compare_digest(hmac.new(_TOKEN_KEY, encoded, hashlib.sha256).hexdigest().encode(), signature):
             return None
         payload = json.loads(base64.urlsafe_b64decode(encoded + b"=" * (-len(encoded) % 4)))
-        if payload["account"] != account_identity or payload["type"] != preset_type:
+        if payload["account"] != credential.account_identity or payload["sign_in"] != credential.generation:
+            return None
+        if payload["type"] != preset_type:
             return None
         if time.monotonic() > payload["expires"]:
             return None

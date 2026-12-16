@@ -1078,12 +1078,11 @@ async def create_setting(
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     # The editor creates again a preset an edit of this account lost (upstream #3930): the
-    # token the edit's refusal carried proves which id, of which type. Nothing else moves
-    # what names a preset: an id the token does not prove moves nothing and is said so.
+    # token the edit's refusal carried proves which id, of which type, under which Bambu Cloud
+    # sign-in. Nothing else moves what names a preset: an id the token does not prove moves
+    # nothing and is said so.
     lost_id = (
-        cloud_preset_refs.lost_setting_id(
-            request.replaces_token, cloud.credential_snapshot.account_identity, request.type
-        )
+        cloud_preset_refs.lost_setting_id(request.replaces_token, cloud.credential_snapshot, request.type)
         if request.replaces_token
         else None
     )
@@ -1162,7 +1161,7 @@ async def update_setting(
         # Gone with no new id: the editor creates it again, and the create hands this token back
         # to prove the loss, so what names the old id follows the new preset.
         lost_token = (
-            cloud_preset_refs.lost_token(cloud.credential_snapshot.account_identity, e.preset_type, setting_id)
+            cloud_preset_refs.lost_token(cloud.credential_snapshot, e.preset_type, setting_id)
             if e.restored_setting_id is None and e.preset_type
             else None
         )

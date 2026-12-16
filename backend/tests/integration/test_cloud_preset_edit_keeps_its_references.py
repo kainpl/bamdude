@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -34,6 +35,7 @@ from backend.app.models.spool import Spool
 from backend.app.models.user import User
 from backend.app.models.user_filament import UserFilamentPreset
 from backend.app.services import bambu_cloud, cloud_credentials, cloud_preset_refs, filament_preset_sync
+from backend.app.services.cloud_credentials import CredentialSnapshot
 from backend.app.services.filament_push import push_blobs, push_family
 
 pytestmark = pytest.mark.asyncio
@@ -110,13 +112,21 @@ def _edit(post, *after, before=None) -> dict:
     }
 
 
-async def _sign_in(db_session) -> str:
-    """Signs the test admin in to Bambu Cloud; their account identity, which a lost preset's token names."""
+async def _sign_in(db_session) -> CredentialSnapshot:
+    """Signs the test admin in to Bambu Cloud; the credential a lost preset's token is bound to."""
     admin = (await db_session.execute(select(User).where(User.username == "test_admin"))).scalar_one()
     admin.cloud_token, admin.cloud_refresh_token = "acc", "ref"
     admin.cloud_email, admin.cloud_region = "me@example.com", "global"
     await db_session.commit()
-    return admin.account_identity
+    return await cloud_credentials.snapshot(db_session, admin, "bambu")
+
+
+async def _sign_in_again(db_session) -> None:
+    """The test admin signs in to Bambu Cloud again (another account): the credential's generation moves on."""
+    admin = (await db_session.execute(select(User).where(User.username == "test_admin"))).scalar_one()
+    admin.cloud_token, admin.cloud_email = "other", "other@example.com"
+    admin.bambu_cloud_generation += 1
+    await db_session.commit()
 
 
 async def _references(db_session) -> tuple[int, int, int]:
@@ -267,15 +277,18 @@ async def test_when_the_restore_is_refused_too_nothing_moves(async_client, db_se
 
 async def test_a_lost_edit_hands_the_editor_a_token_for_its_own_preset(async_client, db_session, bambu):
     """The token proves this account lost OLD, a filament preset: of no other account or type."""
-    identity = await _sign_in(db_session)
+    credential = await _sign_in(db_session)
     bambu(_edit((400, {"message": "The name is taken"})))
 
     resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
 
     token = resp.json()["detail"]["lost_token"]
-    assert cloud_preset_refs.lost_setting_id(token, identity, "filament") == OLD
-    assert cloud_preset_refs.lost_setting_id(token, identity, "print") is None
-    assert cloud_preset_refs.lost_setting_id(token, "another-account", "filament") is None
+    assert cloud_preset_refs.lost_setting_id(token, credential, "filament") == OLD
+    assert cloud_preset_refs.lost_setting_id(token, credential, "print") is None
+    another_account = replace(credential, account_identity="another-account")
+    assert cloud_preset_refs.lost_setting_id(token, another_account, "filament") is None
+    another_sign_in = replace(credential, generation=credential.generation + 1)
+    assert cloud_preset_refs.lost_setting_id(token, another_sign_in, "filament") is None
 
 
 async def test_a_restored_preset_carries_no_token(async_client, db_session, bambu):
@@ -587,11 +600,11 @@ def _create_again(listing) -> dict:
 async def test_creating_a_lost_preset_again_takes_its_references(
     async_client, db_session, bambu, monkeypatch, listing, follows, left
 ):
-    identity = await _sign_in(db_session)
+    credential = await _sign_in(db_session)
     ids = await _references(db_session)
     bambu(_create_again(listing))
     _spoolman(monkeypatch, enabled=False)
-    token = cloud_preset_refs.lost_token(identity, "filament", OLD)
+    token = cloud_preset_refs.lost_token(credential, "filament", OLD)
 
     resp = await async_client.post(
         "/api/v1/cloud/settings",
@@ -608,33 +621,42 @@ async def test_creating_a_lost_preset_again_takes_its_references(
         assert spool.slicer_filament_name == "Mine 2"
 
 
-def _unproven(identity: str) -> dict[str, str]:
-    """Tokens that prove nothing for ``identity``'s filament presets."""
-    signed = cloud_preset_refs.lost_token(identity, "filament", OLD)
+def _unproven(credential: CredentialSnapshot) -> dict[str, str]:
+    """Tokens that prove nothing for ``credential``'s filament presets."""
+    signed = cloud_preset_refs.lost_token(credential, "filament", OLD)
     encoded, _signature = signed.split(".")
     return {
-        "another-type": cloud_preset_refs.lost_token(identity, "print", OLD),
-        "another-account": cloud_preset_refs.lost_token("another-account", "filament", OLD),
+        "another-type": cloud_preset_refs.lost_token(credential, "print", OLD),
+        "another-account": cloud_preset_refs.lost_token(
+            replace(credential, account_identity="another-account"), "filament", OLD
+        ),
         "forged": f"{encoded}.{'0' * 64}",
         "a-bare-id": OLD,
     }
 
 
-@pytest.mark.parametrize("which", ["another-type", "another-account", "forged", "a-bare-id", "expired", "old-process"])
+@pytest.mark.parametrize(
+    "which",
+    ["another-type", "another-account", "another-sign-in", "forged", "a-bare-id", "expired", "old-process"],
+)
 async def test_a_create_moves_only_what_a_proven_loss_names(async_client, db_session, bambu, monkeypatch, which):
     """Without proof that this account lost the id as a preset of this type, nothing moves, and it says so."""
-    identity = await _sign_in(db_session)
+    credential = await _sign_in(db_session)
     ids = await _references(db_session)
     fake = bambu(_create_again(_listing(("GFL99", "Other"))))
     if which == "expired":
-        token = cloud_preset_refs.lost_token(identity, "filament", OLD)
+        token = cloud_preset_refs.lost_token(credential, "filament", OLD)
         clock = cloud_preset_refs.time.monotonic() + cloud_preset_refs.LOST_TOKEN_SECONDS + 1
         monkeypatch.setattr(cloud_preset_refs.time, "monotonic", lambda: clock)
     elif which == "old-process":
-        token = cloud_preset_refs.lost_token(identity, "filament", OLD)
+        token = cloud_preset_refs.lost_token(credential, "filament", OLD)
         monkeypatch.setattr(cloud_preset_refs, "_TOKEN_KEY", b"a key another process drew")
+    elif which == "another-sign-in":
+        # The edit lost the preset under one Bambu sign-in; Create comes after another.
+        token = cloud_preset_refs.lost_token(credential, "filament", OLD)
+        await _sign_in_again(db_session)
     else:
-        token = _unproven(identity)[which]
+        token = _unproven(credential)[which]
 
     resp = await async_client.post(
         "/api/v1/cloud/settings",
