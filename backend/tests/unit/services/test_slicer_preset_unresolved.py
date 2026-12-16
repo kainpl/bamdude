@@ -128,6 +128,19 @@ class TestSettingsPanelReason:
         resolved = await service.resolve_profile("{}", "process")
         assert resolved.reason == "sidecar_unavailable"
 
+    @pytest.mark.asyncio
+    async def test_an_answer_that_is_not_json_is_the_sidecars_too(self):
+        """A proxy's page in place of the sidecar: the slice reads the file's settings, it does not fail."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(status_code=200, text="<html>gateway</html>")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=10.0)
+        service = SlicerApiService("http://sidecar:3000", client=client)
+        resolved = await service.resolve_profile("{}", "process")
+        assert resolved.values is None
+        assert resolved.reason == "sidecar_unavailable"
+
 
 class TestTheSentenceReachesTheDialogTranslated:
     @pytest.mark.asyncio

@@ -210,12 +210,15 @@ async def _pa_line_session(db_session, printer_id: int) -> CalibrationSession:
     return s
 
 
-_UPLOADS_CLOSED = "Library uploads are unavailable while storage is being restored"
+_UPLOADS_CLOSED = "Library uploads are unavailable from the start of a data restore until BamDude restarts"
 
 
 @pytest.mark.asyncio
-async def test_a_start_during_a_restore_is_a_wait_as_an_upload_is(async_client, printer_factory):
-    """The sliced file goes into library storage, which a restore is replacing: 503, the upload's own refusal."""
+async def test_a_start_during_a_restore_is_a_wait_as_an_upload_is(async_client, printer_factory, db_session):
+    """The sliced file goes into library storage, which a restore is replacing: 503, the upload's own refusal.
+
+    The refused start is in the printer's calibration audit, named by its cause.
+    """
     from backend.app.services.library_file_runtime import UploadWritesClosed
 
     p = await printer_factory(model="X1C")
@@ -226,6 +229,12 @@ async def test_a_start_during_a_restore_is_a_wait_as_an_upload_is(async_client, 
         r = await _start(async_client, p.id)
     assert r.status_code == 503, r.text
     assert r.json()["detail"] == _UPLOADS_CLOSED
+    rows = (
+        (await db_session.execute(select(CalibrationAudit).where(CalibrationAudit.printer_id == p.id))).scalars().all()
+    )
+    assert [(row.action, row.result, row.error_message) for row in rows] == [
+        ("start_session", "error", "upload_writes_closed")
+    ]
 
 
 @pytest.mark.asyncio

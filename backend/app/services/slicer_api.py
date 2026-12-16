@@ -12,7 +12,7 @@ with metadata in the ``X-Print-Time-Seconds`` / ``X-Filament-Used-G`` /
 Pinned to BamDude's ``kainpl/orca-slicer-api`` fork on the
 ``bamdude/profile-resolver`` branch — patches OrcaSlicer / BambuStudio CLI
 quirks the official ``AFKFelix/orca-slicer-api`` upstream hasn't merged
-yet (inherits-chain resolver, sentinel-value strip, multi-filament input,
+yet (inherits-chain resolver, empty-value strip, multi-filament input,
 ``--pipe`` live progress).
 """
 
@@ -130,7 +130,11 @@ _shared_http_client: httpx.AsyncClient | None = None
 #   2  a printer profile named as a stock preset is that stock preset (a
 #      cloud / imported copy of a 0.2 / 0.6 / 0.8 printer is no longer sliced
 #      as a user preset of its 0.4 sibling).
-REQUIRED_SIDECAR_VERSION = 2
+#   3  nothing this backend asks for.
+#   4  a -1 the slice is sent is kept (Bambu Studio's automatic support walls
+#      and raft expansion, the bottom interface layers "the same as the top");
+#      an older sidecar replaced it with the preset's value.
+REQUIRED_SIDECAR_VERSION = 4
 
 
 def sidecar_version_of(health_body: object) -> int | None:
@@ -830,7 +834,11 @@ class SlicerApiService:
             )
             return ResolvedProfile(None, "sidecar_unavailable")
 
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError:
+            # A 200 that is not JSON (a proxy's page) says nothing about the preset.
+            body = None
         resolved = body.get("profile") if isinstance(body, dict) else None
         if not isinstance(resolved, dict):
             logger.warning("Slicer sidecar /profiles/resolve returned no profile object")

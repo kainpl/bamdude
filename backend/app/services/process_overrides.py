@@ -1,8 +1,8 @@
 """Apply the user's own process-setting choices to an outgoing slice.
 
-BamDude's slice modal can edit OrcaSlicer's full process parameter set (layer
-height, wall count, supports, speeds — the same tree the desktop slicer shows
-under Print Settings). Those edits arrive as a sparse ``{key: value}`` map and
+BamDude's slice modal edits the process settings of the slicer that slices –
+Bambu Studio's or OrcaSlicer's own option set, the tree the desktop slicer shows
+under its process settings. Those edits arrive as a sparse ``{key: value}`` map and
 are written into the process JSON that goes out as ``--load-settings``, using
 the same mechanism ``_patch_process_support_settings`` and ``apply_design_overrides``
 already use.
@@ -31,6 +31,26 @@ logger = logging.getLogger(__name__)
 # Config keys are lowercase identifiers. Anything else did not come from the
 # option schema, so it cannot be a real process setting.
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# Keys that name a program or a plugin to run, never a setting of the print. The
+# slicer CLIs do not run them, but the sliced 3MF carries its process settings,
+# and a desktop slicer that opens it and exports runs its post-processing
+# scripts: a slice request is no way to put a command into a file. OrcaSlicer's
+# `plugins` is the manifest of the plugins its plugin options name (name, uuid,
+# capability); nothing runs it alone, but it is a reference to a plugin all the
+# same. A person sets these in their own slicer; the Slice dialog does not offer
+# them.
+REFUSED_KEYS = frozenset(
+    {
+        "post_process",
+        "slicing_pipeline_plugin",
+        "print_plugin_config_overrides",
+        "printer_plugin_config_overrides",
+        "filament_plugin_config_overrides",
+        "printer_agent",
+        "plugins",
+    }
+)
 
 # A process JSON is a flat string map; nesting a structure inside it produces a
 # file the CLI rejects outright.
@@ -63,6 +83,9 @@ def normalise_process_overrides(overrides: dict[str, object]) -> dict[str, str |
     for key, value in overrides.items():
         if not isinstance(key, str) or not _KEY_RE.match(key):
             logger.warning("Ignoring process override with unusable key: %r", key)
+            continue
+        if key in REFUSED_KEYS:
+            logger.warning("Ignoring process override %s: it names a program or plugin to run, not a setting", key)
             continue
 
         if isinstance(value, list):

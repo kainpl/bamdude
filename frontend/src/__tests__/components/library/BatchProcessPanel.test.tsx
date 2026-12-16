@@ -1,16 +1,26 @@
 import { describe, it, expect } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { render } from '../../utils';
 import { BatchProcessPanel } from '../../../components/library/BatchProcessPanel';
 import { initialForm, emptyTarget, toRequest, formFromRecord } from '../../../components/library/assembleForm';
 import type { AssemblyProcessOverrides, AssemblyRecordResponse } from '../../../api/client';
+import type { SlicerKind } from '../../../hooks/useSlicerHealth';
 import { defaultDesignKeys } from '../../../lib/slicerSettings';
 
-function Harness() {
-  const [values, setValues] = useState<AssemblyProcessOverrides>({});
-  return <><BatchProcessPanel values={values} onChange={setValues} /><output data-testid="values">{JSON.stringify(values)}</output></>;
+function Harness({ slicer = 'orcaslicer', initial = {} }: { slicer?: SlicerKind; initial?: AssemblyProcessOverrides }) {
+  const [values, setValues] = useState<AssemblyProcessOverrides>(initial);
+  return <><BatchProcessPanel slicer={slicer} values={values} onChange={setValues} /><output data-testid="values">{JSON.stringify(values)}</output></>;
 }
+
+async function open(slicer: SlicerKind, initial: AssemblyProcessOverrides = {}) {
+  render(<Harness slicer={slicer} initial={initial} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Configure for the whole batch' }));
+  await screen.findByRole('checkbox', { name: 'Enable support' });
+}
+
+const offered = (label: string) =>
+  within(screen.getByLabelText(`${label}: value`)).getAllByRole('option').map((o) => [o.getAttribute('value'), o.textContent]);
 describe('batch process choices', () => {
   it('carries an explicit batch layer height into slicing without auto-selecting arbitrary designer heights or machine tuning', () => {
     const source = [
@@ -39,6 +49,48 @@ describe('batch process choices', () => {
     fireEvent.change(screen.getByLabelText('Brim width: value'), { target: { value: '8.5' } });
     expect(screen.getByTestId('values')).toHaveTextContent('{"brim_type":"auto_brim","brim_width":8.5}');
   });
+  it("offers a Studio assembly Studio's own choices, in the names the server takes", async () => {
+    await open('bambu_studio');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sparse infill pattern' }));
+    const sparse = offered('Sparse infill pattern');
+    // Studio writes Rectilinear as `zig-zag`; the server takes it as `rectilinear`.
+    expect(sparse).toContainEqual(['rectilinear', 'Rectilinear']);
+    expect(sparse).toContainEqual(['zigzag', 'Zig Zag']);
+    expect(sparse.map(([value]) => value)).not.toContain('zig-zag');
+    // OrcaSlicer's patterns Studio has no way to slice are not offered.
+    expect(sparse.map(([value]) => value)).not.toContain('tpmsd');
+  });
+
+  it("never offers a choice that needs painting – Studio's brim ears are painted", async () => {
+    await open('bambu_studio');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Brim type' }));
+    expect(offered('Brim type').map(([value]) => value)).toEqual(['auto_brim', 'outer_only', 'inner_only', 'outer_and_inner', 'no_brim']);
+  });
+
+  it("offers OrcaSlicer's automatic mouse ears, and only the choices the server takes", async () => {
+    await open('orcaslicer');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Brim type' }));
+    const brim = offered('Brim type');
+    expect(brim).toContainEqual(['brim_ears', 'Mouse ear']);
+    expect(brim.map(([value]) => value)).not.toContain('painted');
+    expect(brim.map(([value]) => value)).not.toContain('leading_edge_only');
+  });
+
+  it("starts a ticked field at the slicer's default, under its portable name", async () => {
+    await open('bambu_studio');
+    fireEvent.click(screen.getByText('More settings'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Top surface pattern' }));
+    expect(screen.getByTestId('values')).toHaveTextContent('"top_surface_pattern":"rectilinear"');
+  });
+
+  it('names a value the slicer does not offer instead of swapping it silently', async () => {
+    await open('bambu_studio', { seam_position: 'aligned_back' });
+    fireEvent.click(screen.getByText('More settings'));
+    expect(screen.getByLabelText('Seam position: value')).toHaveValue('aligned_back');
+    expect(screen.getByText(/has no such choice/)).toBeInTheDocument();
+    expect(screen.getByTestId('values')).toHaveTextContent('"seam_position":"aligned_back"');
+  });
+
   it('carries the same sparse overrides to all targets and back from a saved project', () => {
     const form = initialForm([{ id: 1, filename: 'part.stl' }]);
     form.processOverrides = { layer_height: 0.12, sparse_infill_pattern: 'gyroid', sparse_infill_density: 15, enable_support: false };

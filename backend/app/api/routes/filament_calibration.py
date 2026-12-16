@@ -41,7 +41,7 @@ from backend.app.services.calibration_service import (
     SlicerSidecarRequiredError,
     reconcile_session_status,
 )
-from backend.app.services.library_file_runtime import UploadWritesClosed
+from backend.app.services.library_file_runtime import UPLOADS_CLOSED, UploadWritesClosed
 from backend.app.services.printer_capabilities import compute_calibration_supports
 from backend.app.services.printer_manager import printer_manager
 
@@ -49,9 +49,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["filament-calibration"])
 _service = CalibrationService()
-
-# The library's own refusal of an upload while a restore replaces its storage.
-_UPLOADS_CLOSED = "Library uploads are unavailable while storage is being restored"
 
 
 async def _audit(
@@ -232,7 +229,7 @@ async def start_session(
             )
         except Exception:
             pass
-        raise HTTPException(503, _UPLOADS_CLOSED) from e
+        raise HTTPException(503, UPLOADS_CLOSED) from e
     except ValueError as e:
         msg = str(e)
         if msg.startswith("active_session_exists"):
@@ -373,7 +370,7 @@ async def submit_manual_result(
         )
     except UploadWritesClosed as e:
         # Flow Rate's fine pass slices and stores its file here.
-        raise HTTPException(503, _UPLOADS_CLOSED) from e
+        raise HTTPException(503, UPLOADS_CLOSED) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 

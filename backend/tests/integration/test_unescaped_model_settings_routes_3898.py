@@ -128,6 +128,7 @@ async def test_the_slice_hands_the_cli_a_repaired_file_and_stores_one():
     service = MagicMock()
     service.close = AsyncMock()
     service.slice_with_profiles = AsyncMock(side_effect=slice_with_profiles)
+    service.resolve_profile = AsyncMock(return_value=slicer_api.ResolvedProfile(None, "sidecar_outdated"))
     # Sanitising and the repair rewrite the whole zip: they run off the event loop's thread.
     from backend.app.api.routes import library as library_routes
 

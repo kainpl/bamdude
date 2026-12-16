@@ -96,6 +96,7 @@ async def _run(
     service.close = AsyncMock()
     service.slice_with_profiles = _sidecar(True)
     service.slice_without_profiles = _sidecar(False)
+    service.resolve_profile = AsyncMock(return_value=slicer_api_module.ResolvedProfile(None, "sidecar_outdated"))
 
     async def _setting(_db, key):
         return {

@@ -39,7 +39,7 @@ DRAIN_SECONDS = 30
 COMPACTION_INTERVAL_SECONDS = 6 * 3600
 FENCE_NAME = ".connector-restore-pending"
 
-RESTORING = "The slicer connector is unavailable while storage is being restored."
+RESTORING = "The slicer connector is unavailable from the start of a data restore until BamDude restarts."
 T = TypeVar("T")
 BUSY = "The slicer connector is busy; retry shortly."
 
@@ -71,6 +71,9 @@ class ConnectorRuntime:
         return self._fenced
 
     def ensure_admitting(self) -> None:
+        # Retryable although it lasts until the restart: the restart reopens admission, so the same request sent
+        # again then is right. OrcaBamDude reads the code, not this flag: it shows the submission as refused, with
+        # the message, and the person sends it again once BamDude is back.
         if not self.admitting:
             raise ConnectorRefusal(503, "storage_restoring", RESTORING, retryable=True)
 

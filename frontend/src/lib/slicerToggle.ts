@@ -1,10 +1,14 @@
 /**
- * Evaluates OrcaSlicer's `toggle_print_fff_options` enable/disable rules so our
- * process-settings panel greys out the same fields the real slicer does.
+ * Evaluates a slicer's `toggle_print_fff_options` rules (Bambu Studio's or
+ * OrcaSlicer's) so the process-settings panel greys out and hides the same
+ * options the slicer does.
  *
- * The vendored `process-toggle-rules.json` carries the rules verbatim from the
- * C++ source: each rule is a list of option keys plus an `enable_if` expression
- * written in C++, referencing named locals that are themselves C++ expressions.
+ * A slicer's `process-toggle-rules.json` carries the rules as its C++ source
+ * runs them (`scripts/extract_slicer_process_schema.py`): each rule is a list
+ * of option keys plus an `enable_if` expression written in C++ – one per
+ * option and kind, the later toggle of it already folded in – referencing
+ * named locals that are themselves C++ expressions. A rule marked `hide` is a
+ * `toggle_line`, which hides the option; the rest grey it out.
  * Rather than hand-translate a subset (which is what upstream's own evaluator
  * does — 11 of 68 locals, the rest silently enabled), this interprets the
  * expressions directly and resolves locals recursively, so a local defined in
@@ -23,7 +27,7 @@
  * a regex pipeline that rewrites C++ into JavaScript.
  */
 
-import type { ProcessSchema, SettingValue } from '../types/slicerSettings';
+import type { ProcessSchema, SettingValue, ValidateCheck } from '../types/slicerSettings';
 
 /**
  * A read of an enum-typed option, carrying the key so a comparison against a
@@ -155,13 +159,13 @@ class Evaluator {
   private pos = 0;
 
   private readonly cfg: ConfigReader;
-  private readonly locals: Record<string, string>;
+  private readonly locals: Record<string, Local>;
   private readonly schema: ProcessSchema;
   /** Locals currently being resolved — guards the (unlikely) cyclic definition. */
   private readonly resolving: Set<string>;
   private readonly memo: Map<string, Value>;
 
-  constructor(cfg: ConfigReader, locals: Record<string, string>, schema: ProcessSchema, resolving: Set<string>, memo: Map<string, Value>) {
+  constructor(cfg: ConfigReader, locals: Record<string, Local>, schema: ProcessSchema, resolving: Set<string>, memo: Map<string, Value>) {
     this.cfg = cfg;
     this.locals = locals;
     this.schema = schema;
@@ -333,14 +337,29 @@ class Evaluator {
     return raw;
   }
 
-  private resolveLocal(name: string, source: string): Value {
+  private resolveLocal(name: string, source: Local): Value {
     const cached = this.memo.get(name);
     if (cached !== undefined || this.memo.has(name)) return cached;
     if (this.resolving.has(name)) return undefined;
 
     this.resolving.add(name);
     const nested = new Evaluator(this.cfg, this.locals, this.schema, this.resolving, this.memo);
-    const value = nested.evaluate(source);
+    let value: Value;
+    if (typeof source === 'string') {
+      value = nested.evaluate(source);
+    } else {
+      // A local the source assigns again under a condition: the new value
+      // while it holds, the old one when it does not; when the condition is
+      // unknown, only a value both sides agree on.
+      const holds = asBoolean(nested.evaluate(source.if));
+      if (holds === true) value = nested.evaluate(source.then);
+      else if (holds === false) value = nested.evaluate(source.else);
+      else {
+        const then = nested.evaluate(source.then);
+        const other = nested.evaluate(source.else);
+        value = then !== undefined && typeof then !== 'object' && then === other ? then : undefined;
+      }
+    }
     this.resolving.delete(name);
 
     this.memo.set(name, value);
@@ -422,21 +441,50 @@ function enumCandidates(symbol: string): string[] {
 
 // --- Public API ------------------------------------------------------------
 
+/**
+ * A named local: a C++ expression, or – where the source assigns it again
+ * under a condition – the choice between the new value and the old one.
+ */
+export type Local = string | { if: string; then: string; else: string };
+
+/** A field whose choices the slicer's tab narrows by another setting (`TabPrint::toggle_options`). */
+export interface ChoiceSet {
+  field: string;
+  if: string;
+  /** The values offered while `if` holds. */
+  then: string[];
+  /** The values offered while it does not. */
+  else: string[];
+}
+
 export interface ToggleRules {
-  locals: Record<string, string>;
-  rules: Array<{ fields: string[]; enable_if: string }>;
+  locals: Record<string, Local>;
+  /** `hide`: the slicer hides the option's line (`toggle_line`); otherwise it greys the field out. */
+  rules: Array<{ fields: string[]; enable_if: string; hide?: boolean }>;
+  choices?: ChoiceSet[];
+  /** The checks of the slicer's `validate` that read more than one option. */
+  validate?: ValidateCheck[];
+}
+
+export interface ToggleStates {
+  /** Every option the current settings switch off, hidden or greyed. */
+  off: Set<string>;
+  /** Those of them the slicer hides rather than greys out. */
+  hidden: Set<string>;
 }
 
 /**
- * Returns the set of option keys the current settings disable.
+ * The options the current settings switch off, and which of them the slicer
+ * hides.
  *
  * Only rules that evaluate to a definite `false` contribute; unknown and true
- * both leave the field enabled.
+ * both leave the option enabled and shown.
  */
-export function disabledKeys(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Set<string> {
+export function toggleStates(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): ToggleStates {
   const cfg = makeConfigReader(settings, schema);
   const memo = new Map<string, Value>();
-  const disabled = new Set<string>();
+  const off = new Set<string>();
+  const hidden = new Set<string>();
 
   for (const rule of toggles.rules) {
     // The C++ helper takes `(expr, variant_index)`; only the first part is the
@@ -445,10 +493,34 @@ export function disabledKeys(settings: Record<string, SettingValue>, schema: Pro
     if (!condition) continue;
     const evaluator = new Evaluator(cfg, toggles.locals, schema, new Set(), memo);
     if (asBoolean(evaluator.evaluate(condition)) === false) {
-      for (const field of rule.fields) disabled.add(field);
+      for (const field of rule.fields) {
+        off.add(field);
+        if (rule.hide) hidden.add(field);
+      }
     }
   }
-  return disabled;
+  return { off, hidden };
+}
+
+/**
+ * The choices the slicer's tab offers for each narrowed field under the current
+ * settings: Support style offers the tree styles for tree supports and grid
+ * and snug for normal ones. A field whose condition is unknown is not narrowed.
+ */
+export function offeredChoices(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Map<string, string[]> {
+  const cfg = makeConfigReader(settings, schema);
+  const memo = new Map<string, Value>();
+  const out = new Map<string, string[]>();
+  for (const choice of toggles.choices ?? []) {
+    const holds = asBoolean(new Evaluator(cfg, toggles.locals, schema, new Set(), memo).evaluate(choice.if));
+    if (holds !== undefined) out.set(choice.field, holds ? choice.then : choice.else);
+  }
+  return out;
+}
+
+/** The option keys the current settings switch off, hidden or greyed. */
+export function disabledKeys(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Set<string> {
+  return toggleStates(settings, schema, toggles).off;
 }
 
 /**

@@ -87,9 +87,9 @@
       "version": "the tags recorded in each folder's README",
       "license": "AGPL-3.0 (the licence of BamDude itself; see LICENSE)",
       "platforms": ["windows", "docker"],
-      "where": {"windows": "app\\backend\\app\\data\\ (printers, calib_assets, hms, filament_catalog), app\\static\\img\\addons\\", "docker": "/app/backend/app/data/ (printers, calib_assets, hms, filament_catalog), /app/static/img/addons/"},
+      "where": {"windows": "app\\backend\\app\\data\\ (printers, calib_assets, hms, filament_catalog), app\\static\\img\\addons\\, app\\static\\assets\\ (the Slice dialog's process settings)", "docker": "/app/backend/app/data/ (printers, calib_assets, hms, filament_catalog), /app/static/img/addons/, /app/static/assets/ (the Slice dialog's process settings)"},
       "source": "https://github.com/bambulab/BambuStudio and https://github.com/SoftFever/OrcaSlicer; BamDude's copies are in https://github.com/kainpl/bamdude",
-      "note": "Printer configurations, calibration models and G-code, HMS message texts, the filament catalogue and the add-on images are copied or derived from these projects."
+      "note": "Printer configurations, calibration models and G-code, HMS message texts, the filament catalogue, the add-on images, and each slicer's process-settings descriptions with their Ukrainian translations (by the Bambu Studio and OrcaSlicer Ukrainian translation contributors) are copied or derived from these projects."
     },
     {
       "name": "HMS messages from Bambu Lab's HMS service",

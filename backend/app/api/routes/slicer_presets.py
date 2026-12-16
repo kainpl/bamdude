@@ -931,16 +931,28 @@ async def get_preview_slice_progress(
 async def get_preset_values(
     source: str = Query(..., description="Preset tier: 'local', 'cloud', 'orca_cloud' or 'standard'."),
     id: str = Query(..., description="Preset id within that tier."),
-    slot: str = Query("process", description="Preset slot. Only 'process' is supported today."),
+    slot: str = Query(
+        "process",
+        description="Preset slot: 'process', or 'printer' for the nozzle the line widths are judged against.",
+    ),
+    slicer: str | None = Query(
+        None,
+        description="The slicer the dialog slices with ('orcaslicer' or 'bambu_studio'); the preferred one when absent.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
 ) -> dict:
     """Effective values of a preset, with its ``inherits:`` chain flattened.
 
+    Flattened by the sidecar of ``slicer``, the one the slice will run on: the
+    slice route resolves the same preset there to count the slots it prints
+    with, and each slicer bundles its own profile tree.
+
     Drives the slice dialog's process-settings panel. Without this the panel can
     only show the option schema's compiled-in defaults, so a preset that sets a
     0.42 mm line width appears as the C++ default of 0 — which means "derive
-    from the nozzle", not "zero".
+    from the nozzle", not "zero". A printer preset's values give the panel the
+    nozzle diameters the slicer's ``validate`` holds the line widths to.
 
     ⚠️ The flattening is done by the SIDECAR, deliberately. A "Standard" pick is
     only an ``{inherits: "<name>"}`` stub on our side, and even local/cloud
@@ -956,8 +968,10 @@ async def get_preset_values(
     endpoint — which the user fixes by rebuilding, if we say so instead of
     "could not read the values".
     """
-    if slot != "process":
-        raise HTTPException(status_code=400, detail="Only the 'process' slot is supported")
+    # The sidecar's resolver names a printer preset by its profile directory, `machine`.
+    category = {"process": "process", "printer": "machine"}.get(slot)
+    if category is None:
+        raise HTTPException(status_code=400, detail="Only the 'process' and 'printer' slots are supported")
 
     ref = PresetRef(source=source, id=id)
 
@@ -972,13 +986,15 @@ async def get_preset_values(
         logger.info("Could not resolve %s preset %s for value lookup", slot, id)
         return unresolved("preset_unresolved")
 
-    api_url = await _resolve_slicer_api_url(db)
+    from backend.app.services.slicer_routing import resolve_sidecar_url
+
+    _, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
     if not api_url:
         return unresolved("not_configured")
 
     service = SlicerApiService(api_url)
     try:
-        resolved = await service.resolve_profile(profile_json, "process")
+        resolved = await service.resolve_profile(profile_json, category)
     except SlicerApiUnavailableError:
         return unresolved("sidecar_unavailable")
     finally:

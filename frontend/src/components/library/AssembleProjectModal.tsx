@@ -1013,7 +1013,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
         </section>
 
         {issues.includes('process') && <p role="alert" className="text-sm text-red-300">{t('batchProcess.invalid')}</p>}
-        <BatchProcessPanel values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
+        <BatchProcessPanel slicer={slicer.forPresets} values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="block text-xs text-bambu-gray">

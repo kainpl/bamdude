@@ -11,6 +11,7 @@ import logging
 import math
 import re
 import zipfile
+import zlib
 from collections.abc import Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -26,6 +27,11 @@ from defusedxml import DefusedXmlException
 
 logger = logging.getLogger(__name__)
 _ZIP_FILE_TYPE = zipfile.ZipFile
+
+# What reading one entry of a 3MF can raise beyond a missing name: a damaged
+# archive (a bad CRC included), a truncated or corrupt deflate stream, a
+# compression ``zipfile`` cannot read, and the I/O under them.
+ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError)
 
 # Flags newer Bambu Studio writes on each plate filament in slice_info. Any one
 # "true" means the G-code switches to that filament, however little it prints.
@@ -272,6 +278,28 @@ def supports_enabled_in_config(cfg: dict[str, object]) -> bool:
     print at all is a wider question, :func:`support_material_in_config`.
     """
     return cfg.get("enable_support") not in _SUPPORTS_DISABLED_VALUES
+
+
+#: The support settings a slice with profiles carries from a file over the picked process preset (#1881).
+SUPPORT_CARRY_KEYS = ("enable_support", "support_filament", "support_interface_filament", "support_type")
+
+
+def support_carry(cfg: dict[str, object]) -> dict[str, object]:
+    """What a slice with profiles carries from the file's settings over the picked process preset (#1881).
+
+    Bambu's shipped process presets switch supports off, and ``--load-settings``
+    replaces the file's: without the carry a file with supports on – PVA in its
+    interface slot – slices with none. One way only: a file with supports off
+    carries nothing, so a preset that switched them on keeps them. Older key
+    names are carried under their current ones (:func:`normalise_slot_keys`),
+    as the slicer reads them. The slice route lays this over the process JSON,
+    less the keys the person unticked among the designer's (#2942); the Slice
+    dialog lays it over the preset's values the same way.
+    """
+    cfg = normalise_slot_keys(cfg)
+    if not supports_enabled_in_config(cfg):
+        return {}
+    return {key: cfg[key] for key in SUPPORT_CARRY_KEYS if key in cfg}
 
 
 def _counts_layers(value: object) -> bool:
@@ -1758,12 +1786,20 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
     Without (3) the painted-face data is invisible: model_settings says
     every object on a multi-color plate uses extruder 1 by default but the
     actual print also uses the filaments painted on (#1150 follow-up).
+
+    A fourth source is the object's height ranges (``layer_config_ranges.xml``,
+    :func:`_height_range_slots`): a band printed with a filament of its own, or
+    with its own wall or infill filament. Like the three above, it is the
+    file's and no slice setting changes it.
+
+    An archive, an entry or a ``model_settings.config`` that cannot be read
+    names nothing from that source.
     """
     if MODEL_SETTINGS_PATH not in zf.namelist():
         return set()
     try:
         root = read_model_settings(zf)
-    except (ET.ParseError, OSError):
+    except (ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
         return set()
 
     # Pass 1: object → set of extruders from XML metadata (sources 1 + 2)
@@ -1772,6 +1808,8 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
     object_model_paths: dict[str, list[str]] = {}
     # Paint on a mesh kept inside 3D/3dmodel.model itself, by object id.
     inline_paint: dict[str, set[int]] = {}
+    # The objects in the order the build names them: height ranges name an object by its place in it.
+    build_order: list[str] = []
     for obj_elem in root.findall(".//object"):
         obj_id = obj_elem.get("id")
         if not obj_id:
@@ -1805,8 +1843,9 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
     if "3D/3dmodel.model" in zf.namelist():
         try:
             data = zf.read("3D/3dmodel.model")
-        except OSError:
+        except ZIP_READ_ERRORS:
             data = b""  # No 3dmodel — paint scan just won't apply
+        build_order = _build_object_order(data)
         inline_components: dict[str, list[str]] = {}
         objects = list(_MODEL_OBJECT_TAG_RE.finditer(data))
         for index, obj_match in enumerate(objects):
@@ -1850,7 +1889,7 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
             return out
         try:
             data = zf.read(path)
-        except OSError:
+        except ZIP_READ_ERRORS:
             paint_cache[path] = out
             return out
         # Whole-triangle paints repeat ("4", "8", ...): decode each string once.
@@ -1859,14 +1898,94 @@ def extract_plate_extruder_set_from_3mf(zf: zipfile.ZipFile, plate_id: int) -> s
         paint_cache[path] = out
         return out
 
+    range_slots = _height_range_slots(zf, build_order)
+
     # Collect extruders for objects on the requested plate.
     used: set[int] = set()
     for obj_id in _plate_object_ids(root, plate_id):
         used.update(object_extruders.get(obj_id, set()))
         used.update(inline_paint.get(obj_id, set()))
+        used.update(range_slots.get(obj_id, set()))
         for path in object_model_paths.get(obj_id, []):
             used.update(_scan_paint(path))
     return used
+
+
+LAYER_CONFIG_RANGES_PATH = "Metadata/layer_config_ranges.xml"
+_MODEL_BUILD_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?build\b")
+_MODEL_ITEM_TAG_RE = re.compile(rb"<(?:[\w.-]+:)?item\b([^<>]*)>")
+
+
+def _build_object_order(model: bytes) -> list[str]:
+    """The ids of the objects ``3D/3dmodel.model``'s build names, each once, in the order it first names them.
+
+    Both slicers number the objects they load in this order, from 0
+    (``_create_object_instance``), and ``layer_config_ranges.xml`` names an
+    object by that number plus one.
+    """
+    build = _MODEL_BUILD_TAG_RE.search(model)
+    if build is None:
+        return []
+    ids = (
+        match.group(1).decode(errors="ignore")
+        for item in _MODEL_ITEM_TAG_RE.finditer(model, build.end())
+        if (match := _MODEL_OBJECTID_ATTR_RE.search(item.group(1)))
+    )
+    return list(dict.fromkeys(ids))
+
+
+def _height_range_slots(zf: zipfile.ZipFile, build_order: list[str]) -> dict[str, set[int]]:
+    """The slots each object's height ranges print with, by object id.
+
+    ``Metadata/layer_config_ranges.xml`` keeps the settings a person gave a band
+    of an object's height: ``<object id="N">`` (N counts the build's objects from
+    1, :func:`_build_object_order`), each ``<range>`` with ``<option
+    opt_key="…">value</option>`` children. A band's ``extruder`` prints its
+    walls and infill with that slot; its wall and infill pickers name slots of
+    their own. Bambu Studio counts every one of them above 0 among the slots a
+    print uses (``Print::extruders``), and so does this. The first entry for an
+    object counts, as in the slicer; a file without one, or one that cannot be
+    read, names none.
+    """
+    if LAYER_CONFIG_RANGES_PATH not in zf.namelist() or not build_order:
+        return {}
+    try:
+        root = ET.fromstring(zf.read(LAYER_CONFIG_RANGES_PATH))
+    except (ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
+        return {}
+    out: dict[str, set[int]] = {}
+    for obj in root.findall("object"):
+        try:
+            index = int(obj.get("id", ""))
+        except ValueError:
+            continue
+        if not 1 <= index <= len(build_order) or build_order[index - 1] in out:
+            continue
+        slots: set[int] = set()
+        for band in obj.findall("range"):
+            options = {
+                opt.get("opt_key"): (opt.text or "").strip() for opt in band.findall("option") if opt.get("opt_key")
+            }
+            options = normalise_slot_keys(options)
+            for key in RANGE_SLOT_KEYS:
+                slot = _slot_number(options.get(key))
+                if slot:
+                    slots.add(slot)
+        out[build_order[index - 1]] = slots
+    return out
+
+
+def _slot_number(raw: object) -> int | None:
+    """The slot a slot key's value names, or ``None`` (0 is "the object's own filament")."""
+    if isinstance(raw, list) and len(raw) == 1:
+        raw = raw[0]
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        return None
+    try:
+        slot = int(raw)
+    except (ValueError, TypeError):
+        return None
+    return slot if slot > 0 else None
 
 
 def _plate_object_ids(root: XmlElement, plate_id: int) -> list[str]:
@@ -1923,13 +2042,7 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile, plate_id: int |
     support pair, 0 == "same as model") or the project has no readable
     settings and no object settings of its own.
     """
-    cfg: object = {}
-    if "Metadata/project_settings.config" in zf.namelist():
-        try:
-            cfg = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
-            cfg = {}
-    base = file_slot_settings(cfg) if isinstance(cfg, dict) else {}
+    base = file_slot_settings(read_project_settings(zf))
     objects = plate_object_slot_settings(zf, plate_id) if plate_id is not None else []
     return plate_process_slots(base, objects)
 
@@ -1939,8 +2052,16 @@ def extract_support_filament_slots_from_3mf(zf: zipfile.ZipFile, plate_id: int |
 # region pickers (walls, surfaces, infill) count whenever they name a slot
 # (upstream #3736): OrcaSlicer's ``*_filament_id`` and Bambu Studio's own
 # ``wall_filament`` / ``sparse_infill_filament`` / ``solid_infill_filament``
-# (which OrcaSlicer also reads, as older names of its own).
+# (which OrcaSlicer also reads, as older names of its own). OrcaSlicer's
+# ``wipe_tower_filament`` prints the prime tower while there is one; Bambu
+# Studio has no such key. OrcaSlicer adds it to the plate's filaments only
+# while the tower prints and the plate's objects, supports and tool changes
+# name more than one filament between them, one named twice counting twice
+# (``Print::extruders`` then ``append_wipe_tower_extruder``: the list's size
+# before its duplicates go); the count takes it whenever the tower is on
+# (:func:`plate_process_slots` says why).
 SUPPORT_SLOT_KEYS = ("support_filament", "support_interface_filament")
+PRIME_TOWER_SLOT_KEYS = ("wipe_tower_filament",)
 BAMBU_REGION_SLOT_KEYS = ("wall_filament", "sparse_infill_filament", "solid_infill_filament")
 REGION_SLOT_KEYS = (
     "outer_wall_filament_id",
@@ -1951,9 +2072,67 @@ REGION_SLOT_KEYS = (
     "sparse_infill_filament_id",
     *BAMBU_REGION_SLOT_KEYS,
 )
-# Every process key the slot count reads: the switches of support material and
-# the keys that name a slot.
-PROCESS_SLOT_KEYS = ("enable_support", "enforce_support_layers", "raft_layers", *SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS)
+# The keys an object may set for itself: the switches of support material and
+# the keys of support and regions that name a slot.
+OBJECT_SLOT_KEYS = ("enable_support", "enforce_support_layers", "raft_layers", *SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS)
+# Every process key the slot count reads: an object's, and the prime tower's
+# switch and slot, which are the print's alone.
+PROCESS_SLOT_KEYS = (*OBJECT_SLOT_KEYS, "enable_prime_tower", *PRIME_TOWER_SLOT_KEYS)
+# A height range's keys that name a slot (Bambu Studio's ``Print::extruders``):
+# ``extruder`` prints the band's walls and infill with one filament, the region
+# pickers a part of it.
+RANGE_SLOT_KEYS = ("extruder", *REGION_SLOT_KEYS)
+
+# Older names of these keys, each with the name both slicers read it as (their
+# ``handle_legacy``): PrusaSlicer's ``*_extruder`` names and the prime tower's
+# first switch. OrcaSlicer's own earlier region names follow; it reads a "1" in
+# one of them as "0", the object's own filament, and Bambu Studio does not know
+# them at all, so a "1" there names no slot.
+_LEGACY_SLOT_KEYS = {
+    "enable_wipe_tower": "enable_prime_tower",
+    "support_material_enforce_layers": "enforce_support_layers",
+    "support_material_extruder": "support_filament",
+    "support_material_interface_extruder": "support_interface_filament",
+    "wipe_tower_extruder": "wipe_tower_filament",
+    "perimeter_extruder": "wall_filament",
+    "infill_extruder": "sparse_infill_filament",
+    "solid_infill_extruder": "solid_infill_filament",
+}
+_ORCA_LEGACY_REGION_KEYS = {
+    "wall_filament_id": "outer_wall_filament_id",
+    "outer_wall_filament": "outer_wall_filament_id",
+    "inner_wall_filament": "inner_wall_filament_id",
+    "top_solid_infill_filament": "top_surface_filament_id",
+    "bottom_solid_infill_filament": "bottom_surface_filament_id",
+}
+
+
+def normalise_slot_keys(cfg: dict[str, object]) -> dict[str, object]:
+    """``cfg`` with the older names of the slot keys under the names the slicers read them as.
+
+    A key already under its current name wins over an older one. Everything
+    else is kept as it is.
+    """
+    out = dict(cfg)
+    for old, new in (*_LEGACY_SLOT_KEYS.items(), *_ORCA_LEGACY_REGION_KEYS.items()):
+        if old not in out:
+            continue
+        value = out.pop(old)
+        if old in _ORCA_LEGACY_REGION_KEYS and _slot_number(value) == 1:
+            value = "0"
+        out.setdefault(new, value)
+    return out
+
+
+def read_project_settings(zf: zipfile.ZipFile) -> dict[str, object]:
+    """A 3MF's ``project_settings.config``; empty when it has none or it cannot be read."""
+    if PROJECT_SETTINGS_PATH not in zf.namelist():
+        return {}
+    try:
+        cfg = json.loads(zf.read(PROJECT_SETTINGS_PATH).decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, *ZIP_READ_ERRORS):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def file_slot_settings(cfg: dict[str, object]) -> dict[str, object]:
@@ -1969,40 +2148,70 @@ def file_slot_settings(cfg: dict[str, object]) -> dict[str, object]:
     resolved preset's ``"0"`` replaces the file's). Bambu Studio from 2.9.1
     slicing such a file *as designed* does print walls and infill with slot 1,
     but that slice loads none of the filament profiles this count decides.
+
+    Older key names are read under their current ones (:func:`normalise_slot_keys`).
     """
     changed = cfg.get("different_settings_to_system")
     picked: set[str] = set()
     if isinstance(changed, list) and changed and isinstance(changed[0], str):
         picked = {part.strip() for part in changed[0].split(";")}
+    picked |= {_LEGACY_SLOT_KEYS[key] for key in picked if key in _LEGACY_SLOT_KEYS}
+    cfg = normalise_slot_keys(cfg)
     return {k: v for k, v in cfg.items() if k not in BAMBU_REGION_SLOT_KEYS or k in picked}
+
+
+def project_slot_settings(zf: zipfile.ZipFile) -> dict[str, object]:
+    """The project's own slot settings (:data:`PROCESS_SLOT_KEYS`), as each kind of slice reads them.
+
+    ``designer``: what a slice with profiles takes from the file when it cannot
+    learn the picked preset's own values – the designer's picks only
+    (:func:`file_slot_settings`), as the slice route falls back to them.
+
+    ``support_carry``: what a slice with profiles carries from the file over the
+    picked preset whatever it resolves to (:func:`support_carry`).
+
+    ``as_designed``: what a slice as designed runs with, per slicer. The file's
+    settings are the slice's own there, so nothing is filtered: Bambu Studio
+    prints a wall or infill picker of "1" with slot 1 (from 2.9.1, its global
+    feature filament) and has no prime tower slot; OrcaSlicer reads a Bambu
+    Studio picker of "1" as "0", the object's own filament (``handle_legacy``).
+    """
+    cfg = read_project_settings(zf)
+    designer = file_slot_settings(cfg)
+    current = normalise_slot_keys(cfg)
+    orca = {k: ("0" if k in BAMBU_REGION_SLOT_KEYS and _slot_number(v) == 1 else v) for k, v in current.items()}
+
+    def slot_keys(settings: dict[str, object], keys: tuple[str, ...] = PROCESS_SLOT_KEYS) -> dict[str, object]:
+        return {k: settings[k] for k in keys if k in settings}
+
+    return {
+        "designer": slot_keys(designer),
+        "support_carry": support_carry(cfg),
+        "as_designed": {
+            "bambu_studio": slot_keys(current, OBJECT_SLOT_KEYS),
+            "orcaslicer": slot_keys(orca),
+        },
+    }
 
 
 def process_slots_in_config(cfg: dict[str, object]) -> set[int]:
     """The slots a set of process settings prints with beyond the object geometry.
 
     Support / support-interface slots while support material prints (supports
-    on, enforced support layers or a raft), and the slots the region pickers
-    name (walls, surfaces, infill). Read from a 3MF's
-    ``project_settings.config`` above, and by the slice route from the
-    settings the slice really runs with (upstream #3736): a slot picked in the
-    slice dialog lives only there.
+    on, enforced support layers or a raft), the slots the region pickers name
+    (walls, surfaces, infill), and OrcaSlicer's prime tower slot while the
+    prime tower is on. Read from a 3MF's ``project_settings.config`` above, and
+    by the slice route from the settings the slice really runs with (upstream
+    #3736): a slot picked in the slice dialog lives only there. Older key names
+    count under their current ones (:func:`normalise_slot_keys`).
     """
     # A preset JSON may carry a value as a one-element list.
-    cfg = {k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in cfg.items()}
+    cfg = normalise_slot_keys({k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in cfg.items()})
     keys = REGION_SLOT_KEYS + (SUPPORT_SLOT_KEYS if support_material_in_config(cfg) else ())
-    out: set[int] = set()
-    for key in keys:
-        raw = cfg.get(key)
-        if not isinstance(raw, (int, str)):
-            continue
-        try:
-            slot = int(raw)
-        except (ValueError, TypeError):
-            continue
-        # Slot 0 means "same as model" — no dedicated slot to preserve.
-        if slot > 0:
-            out.add(slot)
-    return out
+    if cfg.get("enable_prime_tower") not in _SUPPORTS_DISABLED_VALUES:
+        keys += PRIME_TOWER_SLOT_KEYS
+    # Slot 0 means "same as model" — no dedicated slot to preserve.
+    return {slot for key in keys if (slot := _slot_number(cfg.get(key)))}
 
 
 ObjectSlotSettings = tuple[dict[str, str], list[dict[str, str]]]
@@ -2015,10 +2224,14 @@ def plate_object_slot_settings(zf: zipfile.ZipFile, plate_id: int) -> list[Objec
     (``<metadata>`` under its ``<object>``) or one part or modifier (under its
     ``<part>``); the slicer lays them over the project's process settings,
     object over project and part over object. An object's are the keys of
-    :data:`PROCESS_SLOT_KEYS`; a part's only the region pickers
+    :data:`OBJECT_SLOT_KEYS`; a part's only the region pickers
     (:data:`REGION_SLOT_KEYS`): support material is the object's. Every value
     here was set on purpose, so none is filtered the way
-    :func:`file_slot_settings` filters the project's.
+    :func:`file_slot_settings` filters the project's. Older key names are read
+    under their current ones (:func:`normalise_slot_keys`).
+
+    What an object's height ranges print with is the plate's geometry, not
+    these settings (:func:`extract_plate_extruder_set_from_3mf`).
 
     Empty when the file has no readable ``model_settings.config`` or the plate
     no objects: the project's settings then decide alone.
@@ -2027,8 +2240,9 @@ def plate_object_slot_settings(zf: zipfile.ZipFile, plate_id: int) -> list[Objec
         return []
     try:
         root = read_model_settings(zf)
-    except (ET.ParseError, OSError, DefusedXmlException):
-        # A model_settings the safe parser refuses (a DOCTYPE with entities) names no setting either.
+    except (ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
+        # A model_settings the safe parser refuses (a DOCTYPE with entities), or one
+        # that cannot be read, names no setting either.
         return []
     objects = {obj.get("id"): obj for obj in root.findall(".//object") if obj.get("id")}
     out: list[ObjectSlotSettings] = []
@@ -2036,15 +2250,95 @@ def plate_object_slot_settings(zf: zipfile.ZipFile, plate_id: int) -> list[Objec
         obj = objects.get(obj_id)
         if obj is None:
             continue
-        own = _slot_metadata(obj, PROCESS_SLOT_KEYS)
+        own = _slot_metadata(obj, OBJECT_SLOT_KEYS)
         parts = [_slot_metadata(part, REGION_SLOT_KEYS) for part in obj.findall("part")]
         out.append((own, [part for part in parts if part]))
     return out
 
 
 def _slot_metadata(elem: XmlElement, keys: tuple[str, ...]) -> dict[str, str]:
-    """``keys`` among ``elem``'s own ``<metadata key=… value=…>`` children."""
-    return {meta.get("key"): meta.get("value", "") for meta in elem.findall("metadata") if meta.get("key") in keys}
+    """``keys`` among ``elem``'s own ``<metadata key=… value=…>`` children, older names read as current."""
+    found = {meta.get("key"): meta.get("value", "") for meta in elem.findall("metadata") if meta.get("key")}
+    return {k: v for k, v in normalise_slot_keys(found).items() if k in keys}
+
+
+def plate_model_slots(zf: zipfile.ZipFile, plate_id: int) -> set[int] | None:
+    """The slots ``plate_id``'s objects print with by themselves, or ``None`` when the file does not say.
+
+    The plate's geometry (:func:`extract_plate_extruder_set_from_3mf`: object
+    and part filaments, paint, height ranges); for a file that names none of
+    it, the filaments its slice of the plate used (``slice_info.config``),
+    which cover the geometry. The filaments the plate's tool changes switch to
+    count as well (:func:`plate_tool_change_slots`), once the file has said
+    the rest: a tool change alone does not make an unknown plate known. What
+    process settings add – supports, region pickers, the prime tower – is not
+    here: that depends on the settings a slice runs with
+    (:func:`plate_process_slots`).
+    """
+    used = extract_plate_extruder_set_from_3mf(zf, plate_id)
+    if not used:
+        used = {f["slot_id"] for f in extract_filament_usage_from_3mf(zf, plate_id) if f["slicer_used"]}
+    if not used:
+        return None
+    return used | plate_tool_change_slots(zf, plate_id)
+
+
+CUSTOM_GCODE_PATH = "Metadata/custom_gcode_per_layer.xml"
+# ``CustomGCode::Type::ToolChange`` in both slicers (ColorChange, PausePrint,
+# ToolChange, Template, Custom); a file from before the ``type`` attribute
+# names a tool change by its ``gcode``.
+_TOOL_CHANGE_TYPE = "2"
+_TOOL_CHANGE_GCODE = "tool_change"
+
+
+def plate_tool_change_slots(zf: zipfile.ZipFile, plate_id: int) -> set[int]:
+    """The slots ``plate_id``'s tool changes switch to (``Metadata/custom_gcode_per_layer.xml``).
+
+    A tool change placed at a layer prints the plate from there with another
+    filament. Both slicers count it among the filaments a plate prints with
+    (``Print::extruders(true)``: every ``ToolChange`` of the plate), which is
+    what their filament checks read, so its slot is one the slice keeps. The
+    file lists each plate's codes under ``<plate>`` with its ``<plate_info
+    id>``; a file with no ``<plate>`` holds plate 1's codes directly, as both
+    slicers read it.
+
+    A slot past the file's filament list names no row and no profile, so it is
+    not checked here. Empty when the file has no such entry or it cannot be
+    read: the rest of the plate then decides.
+    """
+    if CUSTOM_GCODE_PATH not in zf.namelist():
+        return set()
+    try:
+        root = ET.fromstring(zf.read(CUSTOM_GCODE_PATH))
+    except (ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS) as exc:
+        logger.warning("custom_gcode_per_layer.xml unreadable (%s); its tool changes name no slot", exc)
+        return set()
+    if root.tag != "custom_gcodes_per_layer":
+        return set()
+    plates = root.findall("plate")
+    if not plates:
+        codes = root.findall("layer") if plate_id == 1 else []
+    else:
+        codes = []
+        for plate in plates:
+            info = plate.find("plate_info")
+            if info is not None and info.get("id", "").strip() == str(plate_id):
+                codes.extend(plate.findall("layer"))
+    slots: set[int] = set()
+    for code in codes:
+        kind = code.get("type")
+        is_tool_change = (
+            kind.strip() == _TOOL_CHANGE_TYPE if kind is not None else code.get("gcode") == _TOOL_CHANGE_GCODE
+        )
+        if not is_tool_change:
+            continue
+        try:
+            slot = int(code.get("extruder", ""))
+        except ValueError:
+            continue
+        if slot > 0:
+            slots.add(slot)
+    return slots
 
 
 def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings]) -> set[int]:
@@ -2058,9 +2352,15 @@ def plate_process_slots(cfg: dict[str, object], objects: list[ObjectSlotSettings
 
     The values are read as Bambu Studio reads them, and every part counts. A
     negative volume or a support blocker or enforcer builds no region in either
-    slicer, and OrcaSlicer reads an object's Bambu Studio picker "1" as "the
-    object's own filament": the count can be wider than what prints, never
-    narrower.
+    slicer; OrcaSlicer reads a Bambu Studio picker "1" – an object's, a part's,
+    one under an older name such as ``perimeter_extruder`` – as "the object's
+    own filament" (``handle_legacy``; a slice as designed reads the project's
+    that way already, :func:`project_slot_settings`), and adds its prime tower
+    filament only while the plate's objects, supports and tool changes name
+    more than one filament between them, one named twice counting twice. So the
+    count can be wider than what prints, never narrower, on purpose: a slot
+    left out of it takes another slot's profile, which is wrong for a slot the
+    plate prints with, while a slot kept only keeps the profile picked for it.
     """
     slots = process_slots_in_config(cfg)
     for own, parts in objects:

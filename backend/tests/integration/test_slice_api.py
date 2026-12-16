@@ -53,8 +53,20 @@ def _make_3mf_with_settings(settings_payload: dict | None = None) -> bytes:
 def _install_mock_sidecar(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.AsyncClient:
     """Pin a MockTransport-backed httpx client onto the slicer_api singleton
     so per-request ``SlicerApiService`` instances reuse it instead of opening
-    a real connection."""
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=10.0)
+    a real connection.
+
+    A slice with profiles first asks the sidecar what its process preset
+    resolves to (``POST /profiles/resolve``, for the slot count). These tests
+    are about the slice requests ``handler`` sees, so the mock answers that one
+    as a sidecar without the endpoint does: the count then reads the file's own
+    settings (``test_preset_values_on_the_slices_sidecar.py`` covers the ask)."""
+
+    def routed(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/profiles/resolve":
+            return httpx.Response(404)
+        return handler(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(routed), timeout=10.0)
     slicer_api_module.set_shared_http_client(client)
     return client
 

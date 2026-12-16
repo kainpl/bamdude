@@ -102,11 +102,12 @@ from backend.app.services.design_settings import (
     apply_design_overrides,
     changed_process_keys,
     extract_design_process_overrides,
+    file_slicer,
     overrides_from_config,
     record_process_changes,
 )
 from backend.app.services.entity_codes import code_for
-from backend.app.services.filament_requirements import annotate_rack_groups
+from backend.app.services.library_file_runtime import UPLOADS_CLOSED
 from backend.app.services.library_folder_access import (
     FolderActor,
     FolderIndex,
@@ -168,7 +169,6 @@ from backend.app.services.slice_output_check import (
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.services.threemf_card import CARD_PICTURE_CATEGORIES, ThreeMFCardParser, content_type_for
-from backend.app.services.track_switch_plan import read_track_switch_plan
 from backend.app.utils.filename import (
     MAX_FILENAME_BYTES,
     InvalidFilenameError,
@@ -180,19 +180,19 @@ from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
     PROCESS_SLOT_KEYS,
-    expand_to_project_slots,
+    ZIP_READ_ERRORS,
     extract_build_volume_from_3mf,
     extract_embedded_filament_presets_from_3mf,
     extract_embedded_presets_from_3mf,
-    extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
     file_slot_settings,
+    normalise_slot_keys,
     plate_object_slot_settings,
     plate_process_slots,
+    read_project_settings,
     repair_3mf_model_settings,
     sanitize_project_settings_sentinels,
-    slice_filament_is_used,
-    supports_enabled_in_config,
+    support_carry,
 )
 
 logger = logging.getLogger(__name__)
@@ -974,7 +974,7 @@ async def save_3mf_bytes_to_library(
             await upload_writes.run(_write_upload, file_path, content)
             content_size = len(content)
     except UploadWritesClosed as exc:
-        raise HTTPException(503, "Library uploads are unavailable while storage is being restored") from exc
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 
@@ -2925,22 +2925,6 @@ def _patch_process_bed_type(process_json: str, bed_type: str) -> str:
     return json.dumps(profile)
 
 
-# Support-related keys we lift from the source 3MF's project_settings.config
-# into the picked process preset before `--load-settings` sees it (#1881).
-# BambuStudio's shipped process presets ("0.20mm Standard @BBL H2D" etc.)
-# define `enable_support: 0` as their default — supports are a per-print
-# decision, not a per-quality one. `--load-settings` is authoritative, so
-# without preserving these fields the source's per-project support intent
-# (supports on, PVA in the interface slot, tree vs normal) gets discarded
-# and the slicer produces a single-material output with no supports at all.
-_SOURCE_PROCESS_SUPPORT_KEYS_TO_PRESERVE = (
-    "enable_support",
-    "support_filament",
-    "support_interface_filament",
-    "support_type",
-)
-
-
 def _declined_source_keys(offered: list[DesignOverride], requested: list[str] | None) -> set[str]:
     """Settings the file offered and the caller left unticked (upstream b1f5ec96, #2942).
 
@@ -2960,19 +2944,25 @@ def _declined_source_keys(offered: list[DesignOverride], requested: list[str] | 
     return {override.key for override in offered} - set(requested)
 
 
-def _process_filament_slots(process_json: str, source_3mf_bytes: bytes, plate_id: int = 1) -> set[int] | None:
-    """The support and region-picker slots of the settings the slice runs with (upstream #3736).
+def _process_filament_slots(
+    process_json: str, source_3mf_bytes: bytes, plate_id: int = 1, preset_values: dict | None = None
+) -> set[int] | None:
+    """The support, region-picker and prime-tower slots of the settings the slice runs with (upstream #3736).
 
-    Starts from the source 3MF's settings for those keys (a Bambu Studio region
-    picker only when its designer picked it, :func:`file_slot_settings`) and
-    lets every key the process JSON sets win: the #1881 carry, the design picks
-    and the slice dialog's own settings are all written into it. A standard
-    preset arrives as an ``inherits`` stub without these keys, so the file's
-    values still count there, as before. What an object on ``plate_id`` sets
-    for itself is laid over the result, as the slicer lays it
-    (:func:`plate_process_slots`): the dialog replaces the project's settings,
-    never an object's own. ``None`` when the process JSON can't be read, and
-    the caller then reads the file alone.
+    The process JSON names only part of them – a standard preset is an
+    ``inherits`` stub, a local or cloud one names what it changes – so its own
+    keys are laid over ``preset_values``, what the picked preset resolves to on
+    the slice's sidecar (:func:`_resolved_process_values`; the Slice dialog's
+    panel shows the same values). The #1881 carry, the design picks and the
+    dialog's own settings are all written into the JSON, so they win. Without
+    ``preset_values`` (a sidecar that cannot resolve the preset), the source
+    3MF's own settings for those keys stand in – a Bambu Studio region picker
+    only when its designer picked it (:func:`file_slot_settings`) – as the
+    dialog's do then. What an object on ``plate_id`` sets for itself is laid
+    over the result, as the slicer lays it (:func:`plate_process_slots`): the
+    dialog replaces the project's settings, never an object's own. Older key
+    names count under their current ones. ``None`` when the process JSON can't
+    be read, and the caller then reads the file alone.
 
     Reads the 3MF: a caller on the event loop runs this in a thread.
     """
@@ -2989,15 +2979,33 @@ def _process_filament_slots(process_json: str, source_3mf_bytes: bytes, plate_id
     try:
         with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
             objects = plate_object_slot_settings(zf, plate_id)
-            if _PROJECT_SETTINGS_PATH in zf.namelist():
-                src_cfg = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
-                if isinstance(src_cfg, dict):
-                    src_cfg = file_slot_settings(src_cfg)
-                    merged.update({k: src_cfg[k] for k in PROCESS_SLOT_KEYS if k in src_cfg})
-    except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError):
+            if preset_values is None:
+                src_cfg = file_slot_settings(read_project_settings(zf))
+                merged.update({k: src_cfg[k] for k in PROCESS_SLOT_KEYS if k in src_cfg})
+    except ZIP_READ_ERRORS:
         pass
-    merged.update({k: process_cfg[k] for k in PROCESS_SLOT_KEYS if k in process_cfg})
+    for layer in (preset_values or {}, process_cfg):
+        layer = normalise_slot_keys(layer)
+        merged.update({k: layer[k] for k in PROCESS_SLOT_KEYS if k in layer})
     return plate_process_slots(merged, objects)
+
+
+async def _resolved_process_values(service, process_json: str) -> dict | None:
+    """What the slice's process preset resolves to on the slice's own sidecar, or ``None`` when it cannot say.
+
+    The sidecar flattens the preset's ``inherits`` chain (``POST
+    /profiles/resolve``), as it does for the Slice dialog's panel
+    (``GET /slicer/preset-values``). A sidecar too old for it, a preset it
+    cannot resolve, or one that does not answer gives ``None``: the slot count
+    then reads the file's settings instead, as the dialog does.
+    """
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    try:
+        resolved = await service.resolve_profile(process_json, "process")
+    except SlicerApiUnavailableError:
+        return None
+    return resolved.values if isinstance(resolved.values, dict) else None
 
 
 def _patch_process_support_settings(
@@ -3026,12 +3034,8 @@ def _patch_process_support_settings(
 
     try:
         with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
-            if "Metadata/project_settings.config" not in zf.namelist():
-                return process_json
-            src_cfg = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
-    except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError):
-        return process_json
-    if not isinstance(src_cfg, dict):
+            src_cfg = read_project_settings(zf)
+    except ZIP_READ_ERRORS:
         return process_json
 
     try:
@@ -3041,7 +3045,8 @@ def _patch_process_support_settings(
     if not isinstance(process_cfg, dict):
         return process_json
 
-    # ⚠️ The carry is ONE-WAY: a source can switch supports ON, never off.
+    # ⚠️ The carry is ONE-WAY: a source can switch supports ON, never off
+    # (``support_carry``, which the Slice dialog lays over the preset too).
     #
     # The original rule was "source wins in both directions", and the off
     # direction is the one nobody asked for: a downloaded model nearly always
@@ -3054,12 +3059,7 @@ def _patch_process_support_settings(
     # ships has supports off, so a preset that has them ON is a deliberate
     # choice by whoever wrote it, and a file that wants supports still gets
     # them along with its slot assignments.
-    if not supports_enabled_in_config(src_cfg):
-        return process_json
-
-    carried = {
-        key: src_cfg[key] for key in _SOURCE_PROCESS_SUPPORT_KEYS_TO_PRESERVE if key in src_cfg and key not in declined
-    }
+    carried = {key: value for key, value in support_carry(src_cfg).items() if key not in declined}
     if not carried:
         return process_json
     process_cfg.update(carried)
@@ -3492,13 +3492,14 @@ async def _run_slicer_with_fallback(
         from backend.app.services.slicer_3mf_convert import substitute_unused_plate_filaments
 
         plate = request.plate or 1
+        preset_values = await _resolved_process_values(service, presets["process"])
 
         def _plate_filaments(process_json: str, items: list[str]) -> list[str]:
             # The support and region slots of the settings the slice runs with, not
             # of the file: a support slot picked in the slice dialog is in no file,
             # and one the dialog or an unticked design key switched off is still in
             # it (upstream #3736).
-            support_slots = _process_filament_slots(process_json, primary_bytes, plate)
+            support_slots = _process_filament_slots(process_json, primary_bytes, plate, preset_values)
             return substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots)
 
         # Both read the whole 3MF: in a thread.
@@ -3840,7 +3841,14 @@ async def slice_and_persist(
     # already has a PNG, so it only fills the blanks. Best-effort: returns the
     # bytes unchanged on any render error, so a slice never fails on a thumb.
     await db.commit()  # release destination lookup before file preparation
-    await preview_disk(out_path.write_bytes, sliced_bytes)
+    # A new library file's initial write, owned like every other (``upload_writes``): a
+    # restore drains it before replacing the storage, or refuses.
+    from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
+
+    try:
+        await upload_writes.run(_write_upload, out_path, sliced_bytes)
+    except UploadWritesClosed as exc:
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     prepared = await _prepare_library_source(out_path, out_filename)
     thumbnail_relative = await _publish_prepared_thumbnail(prepared)
@@ -4058,6 +4066,8 @@ async def slice_and_persist_as_archive(
     # in headless --export-3mf, so a re-sliced archive often has no thumbnail.
     # Render + inject server-side (SliceResult is a NamedTuple, so _replace).
     # No-op when the slicer did embed (desktop Studio); best-effort on error.
+    # The write is the slice job's: a restore closes slice_dispatch and waits for each job's end, and
+    # preview_disk joins this thread even when the job is cancelled -- storage is never replaced under it.
     await preview_disk(out_path.write_bytes, result.content)
 
     # Thumbnail for the new archive card. Priority: (1) the source archive's
@@ -4463,7 +4473,7 @@ async def store_library_upload(
     try:
         content_size = await upload_writes.run(_adopt_staged, file_path, staged)
     except UploadWritesClosed as exc:
-        raise HTTPException(503, "Library uploads are unavailable while storage is being restored") from exc
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 
@@ -5150,6 +5160,8 @@ async def get_library_file_plates(
     # the ZIP already being opened for the embedded preset names — one open, two
     # answers, and both degrade to "nothing to offer" on any parse failure.
     design_overrides: list[dict] = []
+    # Which slicer wrote those settings: a value the two read differently is sent only to that one.
+    design_slicer: str | None = None
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             build_volume = extract_build_volume_from_3mf(zf)
@@ -5163,6 +5175,7 @@ async def get_library_file_plates(
                     ]
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+            design_slicer = file_slicer(zf)
     except Exception:
         pass
 
@@ -5191,6 +5204,7 @@ async def get_library_file_plates(
             "embedded_process": embedded_presets["process"],
             "embedded_filaments": embedded_filaments,
             "design_overrides": design_overrides,
+            "design_slicer": design_slicer,
         }
 
     # Slow path: open ZIP + parse. Used for files uploaded before m023 ran,
@@ -5224,6 +5238,7 @@ async def get_library_file_plates(
         "embedded_process": embedded_presets["process"],
         "embedded_filaments": embedded_filaments,
         "design_overrides": design_overrides,
+        "design_slicer": design_slicer,
     }
 
 
@@ -5828,7 +5843,7 @@ async def get_library_file_filament_requirements(
             unsliced project files; lets the SliceModal's inline spinner +
             toast poll matching live progress.
     """
-    import defusedxml.ElementTree as ET
+    from backend.app.services.dialog_filaments import finish_plate_filaments, mark_used, read_plate_filaments
 
     user, can_read_all = auth_result
     # Get the library file
@@ -5845,177 +5860,31 @@ async def get_library_file_filament_requirements(
     if not lib_file.filename.lower().endswith(".3mf"):
         return {"file_id": file_id, "filename": lib_file.filename, "plate_id": plate_id, "filaments": []}
 
-    filaments = []
+    filaments: list[dict] = []
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
+    project_slot_settings: dict[str, object] = {}
 
+    # The whole file is read in worker threads (``services/dialog_filaments``), the
+    # one awaited step between the halves being the preview slice of a plate whose
+    # unsliced file names no filament.
     try:
-        with zipfile.ZipFile(file_path, "r") as zf:
-            # Parse slice_info.config for filament requirements
-            if "Metadata/slice_info.config" in zf.namelist():
-                content = zf.read("Metadata/slice_info.config").decode()
-                root = ET.fromstring(content)
-
-                if plate_id is not None:
-                    # Find filaments for specific plate
-                    for plate_elem in root.findall(".//plate"):
-                        # Check if this is the requested plate
-                        plate_index = None
-                        for meta in plate_elem.findall("metadata"):
-                            if meta.get("key") == "index":
-                                try:
-                                    plate_index = int(meta.get("value", ""))
-                                except ValueError:
-                                    pass  # Skip plate with non-numeric index value
-                                break
-
-                        if plate_index == plate_id:
-                            # Extract filaments from this plate
-                            for filament_elem in plate_elem.findall("filament"):
-                                filament_id = filament_elem.get("id")
-                                filament_type = filament_elem.get("type", "")
-                                filament_color = filament_elem.get("color", "")
-                                used_g = filament_elem.get("used_g", "0")
-                                used_m = filament_elem.get("used_m", "0")
-
-                                tray_info_idx = filament_elem.get("tray_info_idx", "")
-
-                                try:
-                                    used_grams = float(used_g)
-                                except (ValueError, TypeError):
-                                    used_grams = 0
-
-                                if slice_filament_is_used(filament_elem, used_grams) and filament_id:
-                                    filaments.append(
-                                        {
-                                            "slot_id": int(filament_id),
-                                            "type": filament_type,
-                                            "color": filament_color,
-                                            "used_grams": round(used_grams, 1),
-                                            "used_meters": float(used_m) if used_m else 0,
-                                            "tray_info_idx": tray_info_idx,
-                                            # Sliced output already pre-filtered to the used
-                                            # filaments, so every entry that survives is used by
-                                            # this plate. SliceModal uses the flag to enable/
-                                            # disable rows; print-dispatch consumers ignore it.
-                                            "used_in_plate": True,
-                                        }
-                                    )
-                            break
-                else:
-                    # Extract all used filaments (for single-plate or overview)
-                    for filament_elem in root.findall(".//filament"):
-                        filament_id = filament_elem.get("id")
-                        filament_type = filament_elem.get("type", "")
-                        filament_color = filament_elem.get("color", "")
-                        used_g = filament_elem.get("used_g", "0")
-                        used_m = filament_elem.get("used_m", "0")
-
-                        tray_info_idx = filament_elem.get("tray_info_idx", "")
-
-                        try:
-                            used_grams = float(used_g)
-                        except (ValueError, TypeError):
-                            used_grams = 0
-
-                        if slice_filament_is_used(filament_elem, used_grams) and filament_id:
-                            filaments.append(
-                                {
-                                    "slot_id": int(filament_id),
-                                    "type": filament_type,
-                                    "color": filament_color,
-                                    "used_grams": round(used_grams, 1),
-                                    "used_meters": float(used_m) if used_m else 0,
-                                    "tray_info_idx": tray_info_idx,
-                                    "used_in_plate": True,
-                                }
-                            )
-
-            # Re-slicing a source that already carries slice_info (#2712).
-            # The block above answers "what does this plate consume", which is
-            # what print-time AMS matching needs. The slice modal needs "what
-            # slots exist", because its list is positional and the CLI binds
-            # entry N to slot N — so a source using only slot 4 handed the
-            # user's single pick to slot 1 and sliced slot 4 with the source's
-            # embedded default. Widen here rather than in the modal, so the
-            # print path keeps the narrow list it depends on.
-            if full_slots and filaments:
-                filaments = expand_to_project_slots(zf, filaments)
-
-            # What the plate's objects set for themselves, sliced file or not: the
-            # slice lays it over its settings for every 3MF, and the dialog lays it
-            # over its own.
-            if plate_id is not None:
-                from backend.app.services.slicer_3mf_convert import plate_object_settings
-
-                object_slot_settings = await asyncio.to_thread(plate_object_settings, file_path, plate_id)
-
-            # Unsliced project files: slice_info had no per-plate data.
-            # Return the FULL project_settings.config AMS slot list so the
-            # slicer CLI receives a profile for every project slot
-            # (otherwise it silently fills the gap from embedded defaults
-            # — the source's grey support filament leaks into the output
-            # even when the user picked white). Use the preview slice to
-            # mark which slots the picked plate actually consumes; the
-            # SliceModal disables the unused rows so the user only
-            # interacts with the dropdowns that matter, while the backend
-            # still has the complete list to pass to the CLI.
-            if not filaments:
-                with zipfile.ZipFile(file_path, "r") as zf2:
-                    project_filaments = extract_project_filaments_from_3mf(zf2)
-                used_slot_ids: set[int] = set()
-                if project_filaments and plate_id is not None:
-                    # The slots the slice job keeps when the file names them: it
-                    # copies the lowest of these over every other slot, so the
-                    # dialog must offer exactly these. A preview slice on the
-                    # file's own settings can disagree, and then the slot the job
-                    # printed with was the one the dialog greyed out (upstream
-                    # #3797). The preview answers only files that do not say.
-                    from backend.app.services.slicer_3mf_convert import plate_used_slots
-
-                    used_slot_ids = await asyncio.to_thread(plate_used_slots, file_path, plate_id) or set()
-                    if not used_slot_ids:
-                        preview = await _try_preview_slice_filaments(
-                            db,
-                            kind="library_file",
-                            source_id=file_id,
-                            plate_id=plate_id,
-                            file_path=file_path,
-                            request_id=request_id,
-                        )
-                        if preview is not None:
-                            used_slot_ids = {f["slot_id"] for f in preview}
-                # Default to "every slot is used" when preview-slice didn't
-                # produce data: better to over-enable dropdowns than
-                # under-enable and leave the user unable to pick a filament
-                # the plate actually uses.
-                fallback_all_used = not used_slot_ids
-                for f in project_filaments:
-                    f["used_in_plate"] = fallback_all_used or f["slot_id"] in used_slot_ids
-                filaments = project_filaments
-
-            # Sort by slot ID
-            filaments.sort(key=lambda x: x["slot_id"])
-
-            # Enrich with nozzle mapping for dual-nozzle printers — of the plate
-            # asked: a multi-plate file may put the same slot on a different
-            # nozzle on each plate, and unscoped the last plate in the file won
-            # (upstream 19212d066).
-            nozzle_mapping = extract_nozzle_mapping_from_3mf(zf, plate_id)
-            if nozzle_mapping:
-                for filament in filaments:
-                    filament["nozzle_id"] = nozzle_mapping.get(filament["slot_id"])
-
-            # Nozzle-rack machines (upstream #1784): the print dialog offers a
-            # rack position per filament group, which needs the group table as
-            # well as the carriage above.
-            annotate_rack_groups(filaments, file_path, plate_id)
-
-            # The slicer's Filament Track Switch inputs for the print
-            # dialog's inlet recommendation. A separate block, read by the
-            # dialog only — nothing that matches or dispatches reads it.
-            track_switch_plan = read_track_switch_plan(zf, plate_id)
-
+        plate = await asyncio.to_thread(read_plate_filaments, file_path, plate_id, full_slots)
+        filaments = plate.filaments
+        object_slot_settings = plate.object_slot_settings
+        project_slot_settings = plate.project_slot_settings
+        if plate.needs_preview:
+            preview = await _try_preview_slice_filaments(
+                db,
+                kind="library_file",
+                source_id=file_id,
+                plate_id=plate_id,
+                file_path=file_path,
+                request_id=request_id,
+            )
+            if preview is not None:
+                mark_used(filaments, {f["slot_id"] for f in preview})
+        track_switch_plan = await asyncio.to_thread(finish_plate_filaments, file_path, filaments, plate_id, plate_id)
     except Exception as e:
         logger.warning("Failed to parse filament requirements from library file %s: %s", file_id, e)
 
@@ -6029,6 +5898,7 @@ async def get_library_file_filament_requirements(
         "filaments": filaments,
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
+        "project_slot_settings": project_slot_settings,
     }
 
 
