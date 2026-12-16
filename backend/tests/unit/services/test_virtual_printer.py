@@ -294,7 +294,7 @@ class TestVirtualPrinterInstance:
 
     def test_get_status_returns_correct_format(self, instance):
         """Verify get_status returns expected fields."""
-        instance._pending_files = {"file1.3mf": Path("/tmp/file1.3mf")}  # nosec B108
+        instance._pending_files = {Path("/tmp/file1.3mf"): "file1.3mf"}  # nosec B108
         mock_task = MagicMock(done=MagicMock(return_value=False))
         instance._tasks = [mock_task]
 
@@ -323,7 +323,7 @@ class TestVirtualPrinterInstance:
             mock_save.assert_called_once_with(file_path, "192.168.1.100", sender=None)
         # The pending-file marker is cleared in on_file_received's finally once
         # handling completes (V16 leak fix) — it's only live during processing.
-        assert "test.3mf" not in instance._pending_files
+        assert file_path not in instance._pending_files
 
     @pytest.mark.asyncio
     async def test_on_file_received_routes_to_print_queue(self, instance):
@@ -1027,13 +1027,13 @@ class TestVirtualPrinterInstance:
         # Non-3MF — should be skipped + deleted
         bad_file = tmp_path / "test.gcode"
         bad_file.write_bytes(b"not 3mf")
-        inst._pending_files[bad_file.name] = bad_file
+        inst._pending_files[bad_file] = bad_file.name
 
         await inst._add_to_auto_queue(bad_file, "192.168.1.100")
 
         assert added_items == []
         assert not bad_file.exists()
-        assert bad_file.name not in inst._pending_files
+        assert bad_file not in inst._pending_files
 
 
 class TestVirtualPrinterManager:
@@ -1134,7 +1134,7 @@ class TestVirtualPrinterManager:
         )
         mock_task = MagicMock(done=MagicMock(return_value=False))
         inst._tasks = [mock_task]
-        inst._pending_files = {"file1.3mf": Path("/tmp/file1.3mf")}  # nosec B108
+        inst._pending_files = {Path("/tmp/file1.3mf"): "file1.3mf"}  # nosec B108
         manager._instances[1] = inst
 
         status = manager.get_status()
@@ -1587,7 +1587,9 @@ class TestFTPSession:
 
         start = MagicMock()
         end = MagicMock()
-        received = MagicMock()
+        # The upload's folder is removed once the handler returns: read it inside.
+        read: list[bytes] = []
+        received = MagicMock(side_effect=lambda path, ip: read.append(path.read_bytes()))
         session = FTPSession(
             reader=mock_reader,
             writer=mock_writer,
@@ -1618,7 +1620,7 @@ class TestFTPSession:
         start.assert_called_once()
         end.assert_called_once()
         received.assert_called_once()
-        assert (tmp_path / "test.3mf").read_bytes() == zip_bytes
+        assert read == [zip_bytes]
 
     @pytest.mark.asyncio
     async def test_stor_enforces_max_upload_cap(self, mock_reader, mock_writer, ssl_context, tmp_path, monkeypatch):

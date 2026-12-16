@@ -42,6 +42,24 @@ def _valid_3mf_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _received(session) -> dict:
+    """Hand ``session`` a handler that reads the upload while it is there: the upload's folder
+    (``incoming/<id>``) is removed once the handler returns."""
+    seen: dict = {}
+
+    async def handler(path, ip):
+        seen["path"] = path
+        seen["bytes"] = path.read_bytes()
+
+    session.on_file_received = handler
+    return seen
+
+
+def _nothing_left(session) -> bool:
+    incoming = session.upload_dir / "incoming"
+    return not incoming.exists() or list(incoming.iterdir()) == []
+
+
 def _make_session(tmp_path, *, data_chunks: list[bytes]) -> FTPSession:
     """Build an FTPSession primed with a pre-fed StreamReader so cmd_STOR
     can iterate through the chunks without a real TCP connection.
@@ -85,20 +103,20 @@ def _make_session(tmp_path, *, data_chunks: list[bytes]) -> FTPSession:
 
 @pytest.mark.asyncio
 async def test_stor_writes_payload_to_disk(tmp_path):
-    """Happy path: chunks fed to the data reader land in the upload_dir
+    """Happy path: chunks fed to the data reader land in the upload's folder
     with the right content + the slicer gets 226."""
     payload = _valid_3mf_bytes()  # spans several 64 KiB chunks, opens as ZIP
     chunks = [payload[i : i + 65536] for i in range(0, len(payload), 65536)]
     assert len(chunks) > 3  # exercise the multi-chunk read loop
     session = _make_session(tmp_path, data_chunks=chunks)
     session.send = AsyncMock()
+    seen = _received(session)
 
     await session.cmd_STOR("Untitled.gcode.3mf")
 
-    saved = session.upload_dir / "Untitled.gcode.3mf"
-    assert saved.exists()
-    assert saved.stat().st_size == len(payload)
-    assert saved.read_bytes() == payload
+    assert seen["path"].name == "Untitled.gcode.3mf"
+    assert seen["bytes"] == payload
+    assert _nothing_left(session)
 
     sent_codes = [args[0][0] for args in session.send.call_args_list]
     assert 150 in sent_codes  # "Opening data connection"
@@ -125,7 +143,7 @@ async def test_stor_rejects_truncated_3mf(tmp_path):
     await session.cmd_STOR("truncated.gcode.3mf")
 
     # Corrupt file dropped, not left in the upload dir.
-    assert not (session.upload_dir / "truncated.gcode.3mf").exists()
+    assert _nothing_left(session)
     sent_codes = [args[0][0] for args in session.send.call_args_list]
     assert 426 in sent_codes
     assert 226 not in sent_codes
@@ -142,12 +160,11 @@ async def test_stor_skips_zip_validation_for_non_3mf(tmp_path):
     chunks = [payload[i : i + 65536] for i in range(0, len(payload), 65536)]
     session = _make_session(tmp_path, data_chunks=chunks)
     session.send = AsyncMock()
+    seen = _received(session)
 
     await session.cmd_STOR("plain.gcode")
 
-    saved = session.upload_dir / "plain.gcode"
-    assert saved.exists()
-    assert saved.read_bytes() == payload
+    assert seen["bytes"] == payload
     sent_codes = [args[0][0] for args in session.send.call_args_list]
     assert 226 in sent_codes
     assert 426 not in sent_codes
@@ -172,7 +189,7 @@ async def test_stor_rejects_upload_over_max_upload_bytes(tmp_path, monkeypatch):
     await session.cmd_STOR("toobig.gcode.3mf")
 
     # Partial file must be unlinked.
-    assert not (session.upload_dir / "toobig.gcode.3mf").exists()
+    assert _nothing_left(session)
     # 426 (transfer failed) sent — not 226.
     sent_codes = [args[0][0] for args in session.send.call_args_list]
     assert 426 in sent_codes
@@ -204,7 +221,7 @@ async def test_stor_cleans_up_partial_file_on_read_error(tmp_path):
     await session.cmd_STOR("aborted.gcode.3mf")
 
     # Partial file removed.
-    assert not (session.upload_dir / "aborted.gcode.3mf").exists()
+    assert _nothing_left(session)
     sent_codes = [args[0][0] for args in session.send.call_args_list]
     assert 426 in sent_codes
 

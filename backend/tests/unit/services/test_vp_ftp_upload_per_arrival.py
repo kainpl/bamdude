@@ -1,0 +1,240 @@
+"""Every FTP upload of a virtual printer is written in a folder of its own.
+
+Two uploads of one name – two slicers, or a Send and a Print sent from two windows – used to share
+``upload_dir / name``: the second ``STOR`` truncated the file the first was still writing or its
+handler was still reading, a failed upload unlinked the other one's file, and the first handler's
+cleanup removed the second's. Each upload now lands in ``incoming/<id>/<name>``: the name stays the
+file's own (the print command is matched by it), the folder is the upload's, and its FTP session
+removes it once the handler has returned. A server that starts clears the folders no upload of this
+process holds – what a process that died left behind.
+"""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from backend.app.services.virtual_printer import ftp_server
+from backend.app.services.virtual_printer.ftp_server import VirtualPrinterFTPServer
+from backend.app.services.virtual_printer.manager import VirtualPrinterInstance
+from backend.tests.unit.services.test_vp_ftp_stor import _make_session, _valid_3mf_bytes
+
+
+def _chunks(payload: bytes) -> list[bytes]:
+    return [payload[i : i + 65536] for i in range(0, len(payload), 65536)]
+
+
+def _payload(tag: bytes) -> bytes:
+    """A valid 3MF whose bytes differ by ``tag``, so two uploads can be told apart."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("Metadata/slice_info.config", "<config/>")
+        zf.writestr("plate_1.gcode", tag * 20000)
+    return buf.getvalue()
+
+
+def _codes(session) -> list[int]:
+    return [args[0][0] for args in session.send.call_args_list]
+
+
+def _incoming(session) -> Path:
+    return session.upload_dir / "incoming"
+
+
+@pytest.mark.asyncio
+async def test_two_uploads_of_one_name_keep_their_own_bytes(tmp_path):
+    """A second upload of the name while the first one's handler still reads its file."""
+    first_bytes, second_bytes = _payload(b"A"), _payload(b"B")
+    seen: dict[str, tuple[Path, bytes]] = {}
+    first_inside, release_first = asyncio.Event(), asyncio.Event()
+
+    async def first_handler(path, ip):
+        first_inside.set()
+        await release_first.wait()
+        seen["first"] = (path, path.read_bytes())
+
+    async def second_handler(path, ip):
+        seen["second"] = (path, path.read_bytes())
+
+    first = _make_session(tmp_path, data_chunks=_chunks(first_bytes))
+    first.send, first.on_file_received = AsyncMock(), first_handler
+    second = _make_session(tmp_path, data_chunks=_chunks(second_bytes))
+    second.send, second.on_file_received = AsyncMock(), second_handler
+
+    first_upload = asyncio.create_task(first.cmd_STOR("Cube.gcode.3mf"))
+    await asyncio.wait_for(first_inside.wait(), timeout=5)
+    await second.cmd_STOR("Cube.gcode.3mf")
+    release_first.set()
+    await asyncio.wait_for(first_upload, timeout=5)
+
+    assert seen["first"][1] == first_bytes
+    assert seen["second"][1] == second_bytes
+    assert seen["first"][0] != seen["second"][0]
+    # The name is the slicer's: the print command is matched by it.
+    assert seen["first"][0].name == seen["second"][0].name == "Cube.gcode.3mf"
+    assert 226 in _codes(first) and 226 in _codes(second)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_upload_leaves_the_other_upload_of_its_name_alone(tmp_path):
+    first_bytes = _payload(b"A")
+    seen: dict[str, bytes] = {}
+    first_inside, release_first = asyncio.Event(), asyncio.Event()
+
+    async def first_handler(path, ip):
+        first_inside.set()
+        await release_first.wait()
+        seen["first"] = path.read_bytes()
+
+    first = _make_session(tmp_path, data_chunks=_chunks(first_bytes))
+    first.send, first.on_file_received = AsyncMock(), first_handler
+    failing = _make_session(tmp_path, data_chunks=[b"X" * 65536])
+    failing.send, failing.on_file_received = AsyncMock(), AsyncMock()
+    reads = {"n": 0}
+    read = failing._data_reader.read
+
+    async def read_then_reset(n):
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return await read(n)
+        raise OSError("connection reset")
+
+    failing._data_reader.read = read_then_reset  # type: ignore[assignment]
+
+    first_upload = asyncio.create_task(first.cmd_STOR("Cube.gcode.3mf"))
+    await asyncio.wait_for(first_inside.wait(), timeout=5)
+    await failing.cmd_STOR("Cube.gcode.3mf")
+    release_first.set()
+    await asyncio.wait_for(first_upload, timeout=5)
+
+    assert 426 in _codes(failing)
+    failing.on_file_received.assert_not_called()
+    assert seen["first"] == first_bytes
+
+
+@pytest.mark.asyncio
+async def test_the_upload_folder_is_removed_once_the_handler_returns(tmp_path):
+    payload = _valid_3mf_bytes()
+    during: dict[str, object] = {}
+
+    async def handler(path, ip):
+        during["path"] = path
+        during["bytes"] = path.read_bytes()
+
+    session = _make_session(tmp_path, data_chunks=_chunks(payload))
+    session.send, session.on_file_received = AsyncMock(), handler
+
+    await session.cmd_STOR("Untitled.gcode.3mf")
+
+    path = during["path"]
+    assert during["bytes"] == payload
+    assert path.parent.parent == _incoming(session)
+    assert not path.parent.exists()
+    assert list(_incoming(session).iterdir()) == []
+    assert not (session.upload_dir / "Untitled.gcode.3mf").exists()
+    assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+async def test_a_handler_that_raises_still_leaves_no_folder(tmp_path):
+    session = _make_session(tmp_path, data_chunks=_chunks(_valid_3mf_bytes()))
+    session.send = AsyncMock()
+    session.on_file_received = AsyncMock(side_effect=RuntimeError("handler failed"))
+
+    await session.cmd_STOR("Untitled.gcode.3mf")
+
+    assert list(_incoming(session).iterdir()) == []
+    assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+async def test_a_failed_upload_leaves_no_folder(tmp_path):
+    payload = _valid_3mf_bytes()
+    truncated = payload[: len(payload) - 4096]
+    session = _make_session(tmp_path, data_chunks=_chunks(truncated))
+    session.send, session.on_file_received = AsyncMock(), AsyncMock()
+
+    await session.cmd_STOR("truncated.gcode.3mf")
+
+    assert 426 in _codes(session)
+    assert list(_incoming(session).iterdir()) == []
+    assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+async def test_a_starting_server_clears_only_folders_no_upload_holds(tmp_path):
+    upload_dir = tmp_path / "uploads"
+    incoming = upload_dir / "incoming"
+    left = incoming / "left-by-a-dead-process"
+    left.mkdir(parents=True)
+    (left / "Cube.gcode.3mf").write_bytes(b"stale")
+    held = incoming / "held-by-an-upload"
+    held.mkdir()
+    (held / "Cube.gcode.3mf").write_bytes(b"live")
+    # An earlier version wrote the upload straight into the folder; such a file is never read again.
+    (upload_dir / "Old.gcode.3mf").write_bytes(b"stale")
+    (upload_dir / "cache").mkdir()
+    (upload_dir / "cache" / "kept.bin").write_bytes(b"cache")
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="sweep-test",
+    )
+    ftp_server._HELD_ARRIVALS.add(held)
+    try:
+        # The folders are cleared before the server's TLS is set up: stop there.
+        with (
+            patch(
+                "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+                side_effect=RuntimeError("stop after the sweep"),
+            ),
+            pytest.raises(RuntimeError, match="stop after the sweep"),
+        ):
+            await server.start()
+    finally:
+        ftp_server._HELD_ARRIVALS.discard(held)
+
+    assert not left.exists()
+    assert (held / "Cube.gcode.3mf").read_bytes() == b"live"
+    assert not (upload_dir / "Old.gcode.3mf").exists()
+    assert (upload_dir / "cache" / "kept.bin").read_bytes() == b"cache"
+
+
+@pytest.mark.asyncio
+async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(tmp_path):
+    vp = VirtualPrinterInstance(
+        vp_id=1,
+        name="BamDude",
+        mode="file_manager",
+        model="C11",
+        access_code="12345678",
+        serial_suffix="391800001",
+        base_dir=tmp_path,
+    )
+    first = tmp_path / "uploads" / "1" / "incoming" / "a" / "Cube.gcode.3mf"
+    second = tmp_path / "uploads" / "1" / "incoming" / "b" / "Cube.gcode.3mf"
+    release = {first: asyncio.Event(), second: asyncio.Event()}
+
+    async def save(path, ip, sender=None):
+        await release[path].wait()
+
+    with patch.object(vp, "_save_to_library", side_effect=save):
+        one = asyncio.create_task(vp.on_file_received(first, "192.168.1.10"))
+        two = asyncio.create_task(vp.on_file_received(second, "192.168.1.11"))
+        await asyncio.sleep(0)
+        assert vp.get_status()["pending_files"] == 2
+        release[first].set()
+        await asyncio.wait_for(one, timeout=5)
+        assert vp.get_status()["pending_files"] == 1
+        assert second in vp._pending_files
+        release[second].set()
+        await asyncio.wait_for(two, timeout=5)
+    assert vp.get_status()["pending_files"] == 0

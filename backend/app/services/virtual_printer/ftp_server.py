@@ -12,7 +12,9 @@ import hmac
 import logging
 import os
 import random
+import shutil
 import ssl
+import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -45,6 +47,33 @@ MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
 # address - breaking multi-VP setups with different bind IPs.
 # Requires CAP_NET_BIND_SERVICE or root.
 FTP_PORT = 990
+
+# Every upload is written in a folder of its own, ``incoming/<id>/<name>``: two uploads of one name
+# (two slicers, a Send and a Print from two windows) never share a file, and the name stays the
+# file's own – the print command is matched by it. The upload's FTP session removes its folder once
+# the handler has returned.
+INCOMING_DIR = "incoming"
+
+# The folders of the uploads this process is receiving or handing over, across every virtual
+# printer and every server instance of one. A starting server clears only the folders not held
+# here: what is not, a process that died left behind.
+_HELD_ARRIVALS: set[Path] = set()
+
+
+def _clear_unheld_arrivals(upload_dir: Path) -> None:
+    """Remove what no upload of this process holds: unheld upload folders, and the files an
+    earlier version wrote straight into ``upload_dir`` (``cache`` and other folders stay)."""
+    incoming = upload_dir / INCOMING_DIR  # SEC-PATH-OK: INCOMING_DIR is this module's constant
+    if incoming.is_dir():
+        for folder in incoming.iterdir():
+            if folder not in _HELD_ARRIVALS:
+                if folder.is_dir():
+                    shutil.rmtree(folder, ignore_errors=True)
+                else:
+                    folder.unlink(missing_ok=True)
+    for entry in upload_dir.iterdir():
+        if entry.is_file():
+            entry.unlink(missing_ok=True)
 
 
 class FTPSession:
@@ -479,10 +508,13 @@ class FTPSession:
         # MQTT side's in-flight-upload counter is balanced and a failed upload
         # can't leave the slicer reading "busy with another print job".
         await self._notify_upload_start()
+        # Held before the folder exists, so a server starting meanwhile never clears it.
+        arrival = self.upload_dir / INCOMING_DIR / uuid.uuid4().hex  # SEC-PATH-OK: a constant and a generated id
+        _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
             file_path = (
-                self.upload_dir / filename
+                arrival / filename
             )  # SEC-PATH-OK: filename = Path(arg).name — basename only; pathlib .name never yields '..'
 
             logger.info("FTP receiving file: %s from %s", filename, self.remote_ip)
@@ -512,6 +544,7 @@ class FTPSession:
             total_received = 0
             write_failed: Exception | None = None
             try:
+                arrival.mkdir(parents=True)
                 with file_path.open("wb") as f:
                     while True:
                         chunk = await asyncio.wait_for(self._data_reader.read(65536), timeout=60)
@@ -600,6 +633,9 @@ class FTPSession:
                 except Exception as e:
                     logger.error("File received callback error: %s", e)
         finally:
+            # The handler has returned (or never ran): nothing reads this upload's folder any more.
+            shutil.rmtree(arrival, ignore_errors=True)
+            _HELD_ARRIVALS.discard(arrival)
             await self._notify_upload_end()
 
     async def cmd_SIZE(self, arg: str) -> None:
@@ -776,6 +812,7 @@ class VirtualPrinterFTPServer:
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         cache_dir = self.upload_dir / "cache"
         cache_dir.mkdir(exist_ok=True)
+        await asyncio.to_thread(_clear_unheld_arrivals, self.upload_dir)
 
         # Create SSL context for implicit FTPS (TLS from byte 0)
         self._ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
