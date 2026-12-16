@@ -11,7 +11,7 @@ process holds – what a process that died left behind.
 
 import asyncio
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -365,9 +365,12 @@ WINDOWS_ONLY = [
     # Windows drops trailing dots and spaces: the file written would not bear the name handed on.
     "Cube.gcode.3mf.",
     "Cube.gcode.3mf ",
+    # A drive letter: Path("A:Frame.gcode.3mf").name is "Frame.gcode.3mf" on Windows, a name the slicer never sent
+    # (review r5, N1).
+    "A:Frame.gcode.3mf",
 ]
-# Names some Windows opens as a device. Which ones, the running Windows decides (review r4, F1): Windows 11 takes
-# ``Con.gcode.3mf`` as a file and only a bare ``Con`` as the console.
+# Names some Windows opens as a device. Which ones, the running Windows decides for the path the upload is written
+# to (reviews r4 and r5): it depends on the version and on where the name stands.
 DEVICE_LIKE = ["NUL", "CON", "PRN", "AUX", "COM1", "LPT1", "CONIN$", "Con.gcode.3mf", "COM1.gcode.3mf", "nul.3mf"]
 
 
@@ -408,7 +411,7 @@ async def test_a_name_windows_opens_as_a_device_is_refused_on_windows(tmp_path, 
     """Wired to Windows' own answer: whatever ``_is_windows_device`` says is a device is refused."""
     with (
         patch.object(ftp_server, "_ON_WINDOWS", True),
-        patch.object(ftp_server, "_is_windows_device", lambda name: name == "Con.gcode.3mf"),
+        patch.object(ftp_server, "_is_windows_device", lambda path: path.name == "Con.gcode.3mf"),
     ):
         await _refused(tmp_path, "Con.gcode.3mf")
     assert "device" in caplog.text
@@ -416,12 +419,13 @@ async def test_a_name_windows_opens_as_a_device_is_refused_on_windows(tmp_path, 
 
 @pytest.mark.skipif(os.name != "nt", reason="asks the running Windows")
 @pytest.mark.parametrize("name", DEVICE_LIKE)
-def test_windows_itself_decides_which_names_are_devices(name):
-    """A bare device name is a device on every Windows; with an extension it is a file on Windows 11 and the
-    console on Windows 10 – the rule follows what this Windows resolves, never a list of ours."""
-    is_device = os.path.abspath(name).startswith("\\\\.\\")
-    assert ftp_server._is_windows_device(name) is is_device
-    if name.split(".", 1)[0] == name:  # bare
+def test_windows_itself_decides_which_names_are_devices(tmp_path, name):
+    """Asked of the path the upload is written to – inside a folder – never of a bare name: the rule follows what
+    this Windows resolves there, never a list of ours. NUL is the null device inside a folder on every Windows."""
+    path = tmp_path / "incoming" / "a" / name
+    is_device = os.path.abspath(path).startswith("\\\\.\\")
+    assert ftp_server._is_windows_device(path) is is_device
+    if name.upper() == "NUL":
         assert is_device
 
 
@@ -430,7 +434,7 @@ def test_a_name_windows_cannot_hold_is_an_ordinary_file_elsewhere(name):
     """On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project,
     and a project called «Con» sent to a server in Docker worked before (review r2, F2). Judged by the rule alone:
     this test machine may be Windows."""
-    assert ftp_server._names_no_file(name, windows=False) is None
+    assert ftp_server._names_no_file(name, PurePosixPath(name).name, windows=False, folder=Path("incoming")) is None
 
 
 @pytest.mark.asyncio

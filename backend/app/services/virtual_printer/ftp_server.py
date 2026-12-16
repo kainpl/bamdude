@@ -65,27 +65,31 @@ _ON_WINDOWS = os.name == "nt"
 _WINDOWS_FORBIDDEN = frozenset('<>:"|?*') | frozenset(chr(code) for code in range(32))
 
 
-def _is_windows_device(filename: str) -> bool:
-    r"""Whether the running Windows opens ``filename`` as a device, decided by Windows itself: it resolves a device
-    name to ``\\.\<device>``. Which names those are depends on the version – Windows 10 takes ``Con.gcode.3mf``
-    for the console, Windows 11 only a bare ``Con`` – so no list of ours decides. False elsewhere."""
-    return os.path.abspath(filename).startswith("\\\\.\\")
+def _is_windows_device(path: Path) -> bool:
+    r"""Whether the running Windows opens ``path`` as a device, decided by Windows itself: it resolves a device to
+    ``\\.\<device>``. Asked of the path the upload is written to, never of a bare name: which names are devices
+    depends on the version and on where the name stands (Windows 11 opens only ``NUL`` as a device inside a
+    folder). False elsewhere."""
+    return os.path.abspath(path).startswith("\\\\.\\")
 
 
-def _names_no_file(filename: str, windows: bool) -> str | None:
-    """Why a STOR's basename names no ordinary file here, or None. Everywhere: empty (``.``, ``/``) or ``..``.
-    On Windows also a character it forbids, trailing dots or spaces (it would store the file without them, so
-    not under the name handed on), or a name the running Windows opens as a device. On Linux and macOS
-    ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project."""
+def _names_no_file(arg: str, filename: str, windows: bool, folder: Path) -> str | None:
+    """Why a STOR names no ordinary file here, or None. ``filename`` is ``Path(arg).name``, the name the upload is
+    stored and handed on under; ``folder`` the upload's own. Everywhere: empty (``.``, ``/``) or ``..``. On Windows
+    also a character it forbids in what the slicer sent after its last separator (``A:Frame.gcode.3mf`` would
+    otherwise lose ``A:`` as a drive), trailing dots or spaces (Windows would store the file without them), or a
+    path Windows opens as a device. On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names
+    an upload after its project."""
     if filename in ("", ".", ".."):
         return "it names no file"
     if not windows:
         return None
-    if any(char in _WINDOWS_FORBIDDEN for char in filename):
+    last = arg.replace("\\", "/").rsplit("/", 1)[-1]
+    if any(char in _WINDOWS_FORBIDDEN for char in last):
         return "it holds a character Windows does not allow in a file name"
     if filename != filename.rstrip(" ."):
         return "Windows drops its trailing dots and spaces"
-    if _is_windows_device(filename):
+    if _is_windows_device(folder / filename):  # SEC-PATH-OK: filename is a basename, "" "." ".." refused above
         return "Windows opens it as a device"
     return None
 
@@ -565,7 +569,7 @@ class FTPSession:
             filename = Path(arg).name  # Sanitize filename
             # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; on Windows a device, a forbidden
             # character or a trailing dot names no file either (``_names_no_file``).
-            refusal = _names_no_file(filename, _ON_WINDOWS)
+            refusal = _names_no_file(arg, filename, _ON_WINDOWS, arrival)
             if refusal is not None:
                 logger.warning("FTP upload %r from %s refused: %s", filename, self.remote_ip, refusal)
                 await self.send(553, "File name not allowed")
