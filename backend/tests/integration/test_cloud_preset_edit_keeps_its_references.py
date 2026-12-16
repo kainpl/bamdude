@@ -791,8 +791,12 @@ async def test_a_refused_push_keeps_the_copy_it_has(db_session, restored):
     assert results[0].get("references_left_behind") == (None if restored else ["database_lost"])
 
 
-async def test_each_pushed_row_is_told_only_its_own_left_behind(db_session, monkeypatch):
-    """One copy renumbered cleanly, one lost: only the lost one's row says what still names it."""
+@pytest.mark.parametrize(
+    ("spoolman", "renumbered", "lost"),
+    [("off", None, ["database_lost"]), ("unread", ["spoolman"], ["database_lost", "spoolman_lost"])],
+)
+async def test_each_pushed_row_is_told_only_its_own_left_behind(db_session, monkeypatch, spoolman, renumbered, lost):
+    """One copy renumbered, one lost: each row says only what still names its own old id."""
     cloud, _row_id, _pipeline_id = await _pushed_family(db_session)
     lost_id = "PFUSlost005"
     first = (await db_session.execute(select(UserFilamentPreset))).scalars().one()
@@ -808,7 +812,8 @@ async def test_each_pushed_row_is_told_only_its_own_left_behind(db_session, monk
     )
     db_session.add_all([second, Spool(material="PETG", slicer_filament=lost_id)])
     await db_session.commit()
-    _spoolman(monkeypatch, enabled=False)
+    client = _spoolman(monkeypatch, enabled=spoolman != "off")
+    client.get_all_spools.side_effect = httpx.ConnectError("no Spoolman")
 
     async def update_setting(old_id, **_kwargs):
         if old_id == lost_id:
@@ -822,8 +827,8 @@ async def test_each_pushed_row_is_told_only_its_own_left_behind(db_session, monk
 
     by_name = {result["name"]: result for result in results}
     assert by_name["Mine"]["status"] == "updated"
-    assert "references_left_behind" not in by_name["Mine"]
-    assert by_name["Mine HF"]["references_left_behind"] == ["database_lost"]
+    assert by_name["Mine"].get("references_left_behind") == renumbered
+    assert by_name["Mine HF"]["references_left_behind"] == lost
 
 
 async def test_a_push_failure_is_said_in_the_readers_language(async_client, db_session):
