@@ -7,6 +7,9 @@ Run from any directory. ``--slicer`` picks one slicer (default: every one);
 
 Each slicer's catalog is pinned to the release its panel data was extracted from
 (``scripts/extract_slicer_process_schema.py``), by commit and SHA-256.
+
+Interface text takes the en dash, never the em dash, so a catalogue's em dash
+is written as an en dash.
 """
 
 from __future__ import annotations
@@ -128,7 +131,7 @@ def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
         if not target:
             missing.append(source)
         else:
-            result[source] = target
+            result[source] = target.replace("\u2014", "\u2013")
     if missing:
         raise SystemExit(f"{pin.name}: missing translations:\n" + "\n---\n".join(missing))
     text = json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"

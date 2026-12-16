@@ -159,13 +159,13 @@ class Evaluator {
   private pos = 0;
 
   private readonly cfg: ConfigReader;
-  private readonly locals: Record<string, string>;
+  private readonly locals: Record<string, Local>;
   private readonly schema: ProcessSchema;
   /** Locals currently being resolved — guards the (unlikely) cyclic definition. */
   private readonly resolving: Set<string>;
   private readonly memo: Map<string, Value>;
 
-  constructor(cfg: ConfigReader, locals: Record<string, string>, schema: ProcessSchema, resolving: Set<string>, memo: Map<string, Value>) {
+  constructor(cfg: ConfigReader, locals: Record<string, Local>, schema: ProcessSchema, resolving: Set<string>, memo: Map<string, Value>) {
     this.cfg = cfg;
     this.locals = locals;
     this.schema = schema;
@@ -337,14 +337,29 @@ class Evaluator {
     return raw;
   }
 
-  private resolveLocal(name: string, source: string): Value {
+  private resolveLocal(name: string, source: Local): Value {
     const cached = this.memo.get(name);
     if (cached !== undefined || this.memo.has(name)) return cached;
     if (this.resolving.has(name)) return undefined;
 
     this.resolving.add(name);
     const nested = new Evaluator(this.cfg, this.locals, this.schema, this.resolving, this.memo);
-    const value = nested.evaluate(source);
+    let value: Value;
+    if (typeof source === 'string') {
+      value = nested.evaluate(source);
+    } else {
+      // A local the source assigns again under a condition: the new value
+      // while it holds, the old one when it does not; when the condition is
+      // unknown, only a value both sides agree on.
+      const holds = asBoolean(nested.evaluate(source.if));
+      if (holds === true) value = nested.evaluate(source.then);
+      else if (holds === false) value = nested.evaluate(source.else);
+      else {
+        const then = nested.evaluate(source.then);
+        const other = nested.evaluate(source.else);
+        value = then !== undefined && typeof then !== 'object' && then === other ? then : undefined;
+      }
+    }
     this.resolving.delete(name);
 
     this.memo.set(name, value);
@@ -426,10 +441,27 @@ function enumCandidates(symbol: string): string[] {
 
 // --- Public API ------------------------------------------------------------
 
+/**
+ * A named local: a C++ expression, or – where the source assigns it again
+ * under a condition – the choice between the new value and the old one.
+ */
+export type Local = string | { if: string; then: string; else: string };
+
+/** A field whose choices the slicer's tab narrows by another setting (`TabPrint::toggle_options`). */
+export interface ChoiceSet {
+  field: string;
+  if: string;
+  /** The values offered while `if` holds. */
+  then: string[];
+  /** The values offered while it does not. */
+  else: string[];
+}
+
 export interface ToggleRules {
-  locals: Record<string, string>;
+  locals: Record<string, Local>;
   /** `hide`: the slicer hides the option's line (`toggle_line`); otherwise it greys the field out. */
   rules: Array<{ fields: string[]; enable_if: string; hide?: boolean }>;
+  choices?: ChoiceSet[];
 }
 
 export interface ToggleStates {
@@ -466,6 +498,22 @@ export function toggleStates(settings: Record<string, SettingValue>, schema: Pro
     }
   }
   return { off, hidden };
+}
+
+/**
+ * The choices the slicer's tab offers for each narrowed field under the current
+ * settings: Support style offers the tree styles for tree supports and grid
+ * and snug for normal ones. A field whose condition is unknown is not narrowed.
+ */
+export function offeredChoices(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Map<string, string[]> {
+  const cfg = makeConfigReader(settings, schema);
+  const memo = new Map<string, Value>();
+  const out = new Map<string, string[]>();
+  for (const choice of toggles.choices ?? []) {
+    const holds = asBoolean(new Evaluator(cfg, toggles.locals, schema, new Set(), memo).evaluate(choice.if));
+    if (holds !== undefined) out.set(choice.field, holds ? choice.then : choice.else);
+  }
+  return out;
 }
 
 /** The option keys the current settings switch off, hidden or greyed. */

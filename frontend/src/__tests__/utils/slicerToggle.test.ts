@@ -7,7 +7,7 @@ import processTree from '../../data/slicer/orcaslicer/process-ui-tree.json';
 import studioSchemaJson from '../../data/slicer/bambu_studio/process-schema.json';
 import studioTogglesJson from '../../data/slicer/bambu_studio/process-toggle-rules.json';
 import studioTreeJson from '../../data/slicer/bambu_studio/process-ui-tree.json';
-import { disabledKeys, makeConfigReader, toggleStates, type ToggleRules } from '../../lib/slicerToggle';
+import { disabledKeys, makeConfigReader, offeredChoices, toggleStates, type ToggleRules } from '../../lib/slicerToggle';
 import type { ProcessSchema, ProcessUiTree, SettingValue } from '../../types/slicerSettings';
 
 const schema = processSchema as unknown as ProcessSchema;
@@ -130,6 +130,74 @@ describe("Bambu Studio's rules", () => {
     expect(ribbed.off.has('prime_tower_width')).toBe(true);
     expect(ribbed.hidden.has('prime_tower_width')).toBe(false);
     expect(studio({ enable_prime_tower: true, prime_tower_rib_wall: false }).off.has('prime_tower_width')).toBe(false);
+  });
+
+  it("hides the Klipper-only lines, as Studio does for every Bambu Lab printer's marlin flavour", () => {
+    // `if (gcflavor != gcfKlipper) toggle_line(accel_to_decel…, false)`, `toggle_line("exclude_object", gcflavor == gcfKlipper)`.
+    expect(studioToggles.locals.gcflavor).toBe('"marlin"');
+    const { hidden } = studio({});
+    for (const key of ['accel_to_decel_enable', 'accel_to_decel_factor', 'exclude_object']) expect(hidden.has(key), key).toBe(true);
+  });
+
+  it('reads the support gap a multi-diameter project replaces as unknown, never as the preset alone', () => {
+    // `top_z_distance = project_gap;` inside `if (is_global_config && multi_nozzle_diameter_mode_enabled(…))`.
+    expect(studioToggles.locals.top_z_distance__2).toEqual({
+      if: expect.stringContaining('multi_nozzle_diameter_mode_enabled'),
+      then: 'project_gap',
+      else: 'top_z_distance',
+    });
+    // With a raft, raft_contact_distance hides only for soluble supports; the gap is not known, so it stays.
+    const raft = { raft_layers: 2, enable_support: true, support_top_z_distance: 0 };
+    expect(studio(raft).hidden.has('raft_contact_distance')).toBe(false);
+  });
+});
+
+describe("OrcaSlicer's rules for a Bambu Lab printer", () => {
+  const orca = (settings: Record<string, SettingValue>) => toggleStates(settings, schema, toggles);
+
+  it("hides the Klipper and Marlin 2 lines a Bambu Lab printer's marlin flavour has no use for", () => {
+    const { hidden } = orca({ exclude_object: true });
+    for (const key of ['accel_to_decel_enable', 'accel_to_decel_factor', 'exclude_object_tolerance', 'default_junction_deviation']) {
+      expect(hidden.has(key), key).toBe(true);
+    }
+  });
+
+  it('reads a local the source assigns under a condition that does not hold as its first value', () => {
+    // `is_belt_tilted = …` only `if (is_belt_printer && …)`: a Bambu Lab printer is no belt printer.
+    expect(toggles.locals.is_belt_tilted__2).toMatchObject({ else: 'is_belt_tilted' });
+    expect(orca({ brim_type: 'outer_only', brim_width: 5 }).off.has('brim_use_efc_outline')).toBe(false);
+  });
+});
+
+describe('conditional locals', () => {
+  const rules = (local: ToggleRules['locals'][string]): ToggleRules => ({
+    locals: { x: local },
+    rules: [{ fields: ['wall_loops'], enable_if: 'x == 1' }],
+  });
+  const off = (local: ToggleRules['locals'][string], settings: Record<string, SettingValue> = {}) =>
+    disabledKeys(settings, schema, rules(local)).has('wall_loops');
+
+  it('takes the new value while the condition holds and the old one when it does not', () => {
+    const local = { if: 'config->opt_bool("enable_support")', then: '1', else: '2' };
+    expect(off(local, { enable_support: true })).toBe(false);
+    expect(off(local, { enable_support: false })).toBe(true);
+  });
+
+  it('is unknown under an unknown condition unless both values agree', () => {
+    expect(off({ if: 'unknown_call(app)', then: '1', else: '2' })).toBe(false);
+    expect(off({ if: 'unknown_call(app)', then: '2', else: '2' })).toBe(true);
+  });
+});
+
+describe('offeredChoices', () => {
+  it.each([
+    ['Bambu Studio', studioSchema, studioToggles],
+    ['OrcaSlicer', schema, toggles],
+  ] as const)('%s offers tree styles for tree supports and grid and snug for normal ones', (_name, options, rules) => {
+    const tree = offeredChoices({ support_type: 'tree(auto)' }, options, rules).get('support_style');
+    expect(tree).toContain('tree_slim');
+    expect(tree).not.toContain('snug');
+    expect(offeredChoices({ support_type: 'normal(auto)' }, options, rules).get('support_style')).toEqual(['default', 'grid', 'snug']);
   });
 });
 

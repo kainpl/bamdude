@@ -134,6 +134,12 @@ const countsLayers = (value: SettingValue | undefined) => {
  * OrcaSlicer's prime tower slot while the prime tower is on. Older key names
  * count under their current ones. The backend reads the same keys the same way
  * (`threemf_tools.process_slots_in_config`).
+ *
+ * Wider than what OrcaSlicer prints, never narrower, on purpose (backend
+ * `plate_process_slots`): it reads a Bambu Studio picker "1" as the object's
+ * own filament and prints the tower's filament only on a plate of more than
+ * one, but a slot left out takes another slot's profile, while a slot kept
+ * only asks for one more.
  */
 export function processFilamentSlots(settings: Record<string, SettingValue>): Set<number> {
   const values = normaliseSlotKeys(settings);

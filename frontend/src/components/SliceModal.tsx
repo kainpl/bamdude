@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Modal } from './Modal';
 import SlicerSettingsPanel from './SlicerSettingsPanel';
 import type { SettingValue } from '../types/slicerSettings';
+import type { SlicerKind } from '../hooks/useSlicerHealth';
 import {
   api,
   type PresetRef,
@@ -20,7 +21,7 @@ import { SlicePlateSelector } from './SlicePlateSelector';
 import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField, overridesToSend } from '../lib/slicerSettings';
+import { defaultDesignKeys, designOverridesField, overridesToSend, takenValues } from '../lib/slicerSettings';
 import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
 import { effectiveProcessValues, plateProcessFilamentSlots, withSupportCarry } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
@@ -280,6 +281,20 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // on, else – while that is not decided – the one the presets are listed for.
   const panelSlicer = sliceSlicer ?? slicer.forPresets;
   const { data: panelData } = useSlicerProcessData(panelSlicer);
+  // Which slicer each panel value was set under, so a choice the other slicer
+  // names alike for something else is not sent to it (`NAMED_ALIKE`).
+  const [overridesSetUnder, setOverridesSetUnder] = useState<Record<string, SlicerKind>>({});
+  const changeProcessOverrides = (next: Record<string, SettingValue>) => {
+    const setUnder: Record<string, SlicerKind> = {};
+    for (const key of Object.keys(next)) {
+      const kept = overridesSetUnder[key];
+      const by = next[key] === processOverrides[key] && kept ? kept : (panelSlicer ?? kept);
+      if (by) setUnder[key] = by;
+    }
+    setOverridesSetUnder(setUnder);
+    setProcessOverrides(next);
+  };
+  const valueOrigin = useMemo(() => ({ slicer: panelSlicer, setUnder: overridesSetUnder }), [panelSlicer, overridesSetUnder]);
 
   // The picked process preset's effective values, flattened by the sidecar of
   // the slicer this slice runs on – the one the slice route asks too, to count
@@ -520,8 +535,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   );
   // How many of the panel's values the slice would be sent now – the header's count.
   const processOverridesSent = useMemo(
-    () => (panelData ? Object.keys(overridesToSend(processOverrides, panelData.schema, sliceBaseline)).length : 0),
-    [panelData, processOverrides, sliceBaseline],
+    () => (panelData ? Object.keys(overridesToSend(processOverrides, panelData.schema, sliceBaseline, valueOrigin)).length : 0),
+    [panelData, processOverrides, sliceBaseline, valueOrigin],
   );
   const processSlots = useMemo(() => {
     const objects = objectSlotSettings ?? [];
@@ -536,8 +551,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       return slots;
     }
     const base = presetValuesKnown ? sliceBaseline : projectSlotSettings?.designer;
+    // What the panel sends, never a value the slicing slicer does not take.
     return plateProcessFilamentSlots(
-      effectiveProcessValues(base, designOverrides, designKeys, processOverrides),
+      effectiveProcessValues(base, designOverrides, designKeys, panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {}),
       objects,
     );
   }, [
@@ -549,6 +565,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     designOverrides,
     designKeys,
     processOverrides,
+    panelData,
+    valueOrigin,
     objectSlotSettings,
   ]);
 
@@ -802,7 +820,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // carry them.
       const processOverridesBody =
         !useEmbedded && panelSlicer !== null && Object.keys(processOverrides).length > 0
-          ? overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline)
+          ? overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline, valueOrigin)
           : {};
       const body: SliceRequest = {
         printer_preset: printerPreset as PresetRef,
@@ -1383,9 +1401,12 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                     <span className="block text-xs text-bambu-gray/70">{t('slice.processSettingsHint')}</span>
                   </span>
                   <span className="shrink-0 text-xs text-bambu-gray">
-                    {processOverridesSent > 0
-                      ? t('slice.processSettingsChanged', { count: processOverridesSent })
-                      : t('slice.processSettingsUnchanged')}
+                    {/* The file's own settings send none of the panel's values. */}
+                    {useEmbedded
+                      ? t('slice.processSettingsFromFile')
+                      : processOverridesSent > 0
+                        ? t('slice.processSettingsChanged', { count: processOverridesSent })
+                        : t('slice.processSettingsUnchanged')}
                   </span>
                 </button>
                 {panelOpen && !useEmbedded && (
@@ -1393,7 +1414,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                     <SlicerSettingsPanel
                       slicer={panelSlicer}
                       values={processOverrides}
-                      onChange={setProcessOverrides}
+                      onChange={changeProcessOverrides}
+                      valuesSetUnder={overridesSetUnder}
                       presetValues={sliceBaseline}
                       presetValuesResolved={presetValuesResolved}
                       presetValuesReason={presetValuesReason}

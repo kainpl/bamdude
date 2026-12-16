@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import orcaSchemaJson from '../../data/slicer/orcaslicer/process-schema.json';
 import studioSchemaJson from '../../data/slicer/bambu_studio/process-schema.json';
-import { overridesToSend } from '../../lib/slicerSettings';
+import { fitsOption, overridesToSend, takenValues } from '../../lib/slicerSettings';
 import type { ProcessSchema } from '../../types/slicerSettings';
 
 const orca = orcaSchemaJson as unknown as ProcessSchema;
@@ -36,5 +36,81 @@ describe('overridesToSend', () => {
     expect(studio.staggered_inner_seams).toBeUndefined();
     expect(overridesToSend(values, studio)).toEqual({ wall_loops: '4' });
     expect(overridesToSend(values, orca)).toEqual({ staggered_inner_seams: '1', wall_loops: '4' });
+  });
+
+  it("sends a slicer no value it would read otherwise than it was set, and keeps them for a switch back", () => {
+    // Set under OrcaSlicer: choices Studio does not have, a percent where
+    // Studio takes millimetres, a per-extruder list where it takes one number.
+    const values = {
+      sparse_infill_pattern: 'rectilinear',
+      line_width: '105%',
+      ensure_vertical_shell_thickness: 'ensure_critical_only',
+      seam_position: 'aligned_back',
+      brim_type: 'painted',
+      enable_arc_fitting: 'enabled',
+      default_jerk: '8, 9',
+    };
+    expect(overridesToSend(values, studio)).toEqual({});
+    expect(Object.keys(overridesToSend(values, orca)).sort()).toEqual(Object.keys(values).sort());
+  });
+
+  it('sends a value both slicers read alike to either', () => {
+    const values = { sparse_infill_pattern: 'gyroid', line_width: '0.45', wall_loops: '3' };
+    expect(overridesToSend(values, studio)).toEqual(values);
+    expect(overridesToSend(values, orca)).toEqual(values);
+  });
+
+  it('sends a choice the slicers name alike for different things only to the slicer it was picked under', () => {
+    // brim_ears: Bambu Studio's painted brim, OrcaSlicer's mouse ears.
+    const values = { brim_type: 'brim_ears' };
+    const underOrca = { brim_type: 'orcaslicer' as const };
+    expect(overridesToSend(values, studio, undefined, { slicer: 'bambu_studio', setUnder: underOrca })).toEqual({});
+    expect(overridesToSend(values, orca, undefined, { slicer: 'orcaslicer', setUnder: underOrca })).toEqual(values);
+    const underStudio = { brim_type: 'bambu_studio' as const };
+    expect(overridesToSend(values, studio, undefined, { slicer: 'bambu_studio', setUnder: underStudio })).toEqual(values);
+    expect(takenValues(values, orca, { slicer: 'orcaslicer', setUnder: underStudio })).toEqual({});
+  });
+});
+
+describe('fitsOption', () => {
+  it('takes a number only as the option reads one', () => {
+    expect(fitsOption(studio.wall_loops, '3')).toBe(true);
+    expect(fitsOption(studio.wall_loops, '2.5')).toBe(false);
+    expect(fitsOption(studio.line_width, '0.42')).toBe(true);
+    expect(fitsOption(studio.line_width, '105%')).toBe(false);
+    expect(fitsOption(orca.line_width, '105%')).toBe(true);
+    expect(fitsOption(studio.sparse_infill_density, '20')).toBe(true);
+    expect(fitsOption(studio.sparse_infill_density, '20%')).toBe(true);
+    expect(fitsOption(studio.sparse_infill_density, 'abc')).toBe(false);
+  });
+
+  it('takes a switch as on or off, and a choice only among its own', () => {
+    expect(fitsOption(studio.enable_arc_fitting, true)).toBe(true);
+    expect(fitsOption(studio.enable_arc_fitting, '0')).toBe(true);
+    expect(fitsOption(studio.enable_arc_fitting, 'enabled')).toBe(false);
+    expect(fitsOption(orca.enable_arc_fitting, true)).toBe(false);
+    expect(fitsOption(studio.seam_position, 'aligned')).toBe(true);
+    expect(fitsOption(studio.seam_position, 'aligned_back')).toBe(false);
+  });
+
+  it("takes a per-extruder list only of values its element takes", () => {
+    expect(fitsOption(orca.default_jerk, '8, 9')).toBe(true);
+    expect(fitsOption(orca.default_jerk, ['8', '9'])).toBe(true);
+    expect(fitsOption(orca.default_jerk, '8, 9%')).toBe(false);
+    expect(fitsOption(studio.default_jerk, ['8'])).toBe(true);
+    expect(fitsOption(studio.default_jerk, ['8', '9'])).toBe(false);
+  });
+});
+
+describe('a value keeps its meaning across the slicers', () => {
+  it('no option the slicers share reads a bare number as a percent in one and an amount in the other', () => {
+    // fitsOption cannot tell `20` meant 20 % from `20` meant 20 mm: such a pair would
+    // need the value's slicer, as a choice named alike does (NAMED_ALIKE).
+    const percent = (type: string) => type === 'coPercent';
+    const amount = (type: string) => !percent(type) && type !== 'coEnum' && type !== 'coBool' && type !== 'coBools' && type !== 'coString';
+    const crossed = Object.keys(studio).filter(
+      (key) => orca[key] && ((percent(studio[key].type) && amount(orca[key].type)) || (amount(studio[key].type) && percent(orca[key].type))),
+    );
+    expect(crossed).toEqual([]);
   });
 });

@@ -20,9 +20,17 @@ describe('SliceModal – the process settings it sends', () => {
     expect(panel.slice(0, panel.indexOf('/>'))).toContain('slicer={panelSlicer}');
   });
 
+  it('tells the panel which slicer each value was set under, and records it on every change', () => {
+    const panel = modalSource.slice(modalSource.indexOf('<SlicerSettingsPanel'));
+    const props = panel.slice(0, panel.indexOf('/>'));
+    expect(props).toContain('onChange={changeProcessOverrides}');
+    expect(props).toContain('valuesSetUnder={overridesSetUnder}');
+    expect(modalSource).toContain('const valueOrigin = useMemo(() => ({ slicer: panelSlicer, setUnder: overridesSetUnder })');
+  });
+
   it("works out the request's overrides when it is sent, through that slicer's schema and the slice's baseline", () => {
     expect(modalSource).toContain(
-      'overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline)',
+      'overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline, valueOrigin)',
     );
     expect(modalSource).toContain('process_overrides: processOverridesBody');
   });
@@ -32,7 +40,12 @@ describe('SliceModal – the process settings it sends', () => {
     expect(modalSource).not.toContain('setSerializedProcessOverrides');
   });
 
-  it("counts in the header what the slice would be sent now", () => {
-    expect(modalSource).toContain('overridesToSend(processOverrides, panelData.schema, sliceBaseline)');
+  it("counts in the header what the slice would be sent now, and none while it slices with the file's own settings", () => {
+    expect(modalSource).toContain('overridesToSend(processOverrides, panelData.schema, sliceBaseline, valueOrigin)');
+    expect(modalSource).toMatch(/\{useEmbedded\s*\?\s*t\('slice\.processSettingsFromFile'\)/);
+  });
+
+  it('counts the slots of what the slice is sent, never a value the slicer does not take', () => {
+    expect(modalSource).toContain('panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {}');
   });
 });

@@ -20,20 +20,35 @@ a key replaces an earlier one, a ``toggle_line`` (hiding) and a ``toggle_field``
 (greying) both leave a field unavailable, and a toggle inside an ``if`` counts
 only while the condition holds. An enumerator is written as the value the
 slicer serialises it as (``ipRectilinear`` is Bambu Studio's ``"zig-zag"``),
-and the slicer's own helpers (``is_tree``, ``is_auto``) are expanded. What the
-panel cannot know – the printer preset, the application, a value an ``if``
-reassigns – is left in place for the evaluator to treat as unknown, which
-leaves the field available. BamDude slices for Bambu Lab printers only, and the
-panel edits the process preset, never an object's settings: ``is_BBL_Printer``
-and ``is_global_config`` are true. A rule from ``toggle_line`` carries
-``"hide": true`` – the slicer hides that line where a ``toggle_field`` only
-greys the field out.
+and the slicer's own helpers (``is_tree``, ``is_auto``) are expanded. A local
+the source assigns again is a new value from there on – under an ``if``, a
+choice between the new value and the old one by the condition, which the
+evaluator decides or, when it cannot, leaves unknown. What the panel cannot
+know – a printer preset's own value, the project, the application – is left in
+place for the evaluator to treat as unknown, which leaves the field available.
+
+BamDude slices for Bambu Lab printers only, and the panel edits the process
+preset, never an object's settings: ``is_BBL_Printer`` and ``is_global_config``
+are true, and a printer fact every Bambu Lab machine profile of the release
+shares is held at that value (``MACHINE_FACTS``: the G-code flavour is
+``marlin``, no printer is a belt printer), checked against the profiles in
+``resources/profiles/BBL/machine`` – a release where one differs stops the
+extraction. A rule from ``toggle_line`` carries ``"hide": true`` – the slicer
+hides that line where a ``toggle_field`` only greys the field out.
+
+The process tab adds a line by the option's key or through an ``Option``
+object (``option = optgroup->get_option("x"); … append_single_option_line(option)``);
+both are read. A key the panel does not offer is left out by name
+(``LEFT_OUT``, with the reason) and printed. Where the tab narrows a field's
+choices by another setting (``TabPrint::toggle_options``: Support style by the
+support type), the narrowing is written beside the rules as ``choices``.
 
 Read the release the slicer-api sidecar runs (its ``BAMBU_VERSION`` /
 ``ORCA_VERSION``), byte for byte, then extract it. From the repository root::
 
     git -C <BambuStudio clone> -c core.autocrlf=false -c core.eol=lf archive v02.09.02.65 \\
-        src/libslic3r src/slic3r/GUI/Tab.cpp src/slic3r/GUI/ConfigManipulation.cpp | tar -x -C <dir>
+        src/libslic3r src/slic3r/GUI/Tab.cpp src/slic3r/GUI/ConfigManipulation.cpp \\
+        resources/profiles/BBL/machine | tar -x -C <dir>
     python scripts/extract_slicer_process_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
 
 (OrcaSlicer: tag ``v2.5.4``, ``--out frontend/src/data/slicer/orcaslicer``.) Then
@@ -599,10 +614,27 @@ _TAB_OPTION_RE = re.compile(
 )
 
 
+# Keys the process tab shows that the panel leaves out, and why. Printed on every extraction.
+LEFT_OUT = {
+    "post_process": "names programs to run on the exported G-code; the server refuses it (process_overrides)",
+    "slicing_pipeline_plugin": "names a plugin to run; the server refuses it, and the sidecar has no plugins",
+    "print_plugin_config_overrides": "configures plugins; the server refuses it, and the sidecar has no plugins",
+    "filename_format": "names the exported file; BamDude names the slice's file",
+    "process_change_extrusion_role_gcode": "G-code text of many lines; the panel's field holds one line",
+    "small_area_infill_flow_compensation_model": "a table of many lines; the panel's field holds one line",
+    "process_notes": "a note of many lines that changes nothing the slice prints",
+    "notes": "a note of many lines that changes nothing the slice prints",
+}
+
+_OPTION_OBJECT_RE = re.compile(r'^(?:Option\s+)?option\s*=\s*optgroup->get_option\(\s*"(\w+)"\s*\)$')
+_APPEND_OPTION_OBJECT_RE = re.compile(r"append_single_option_line\(\s*option\s*[,)]")
+
+
 def process_tab(tab_src: str) -> list[dict]:
     """``TabPrint::build``'s pages, groups and option keys in order, as the process preset's tab shows them."""
     body = function_body(tab_src, "void TabPrint::build()")
     pages: list[dict] = []
+    held_option: list[str] = []  # the key of the last `option = optgroup->get_option("x")`
 
     def walk(nodes: list) -> None:
         for node in nodes:
@@ -629,6 +661,12 @@ def process_tab(tab_src: str) -> list[dict]:
                     pages[-1]["groups"].append({"group": c_string(group.group(1)), "options": []})
                 elif re.search(r"=\s*\[", text):
                     continue  # A lambda's own body names no option of the tab.
+                elif _OPTION_OBJECT_RE.match(text):
+                    held_option[:] = [_OPTION_OBJECT_RE.match(text).group(1)]
+                elif _APPEND_OPTION_OBJECT_RE.search(text) and held_option and pages and pages[-1]["groups"]:
+                    options = pages[-1]["groups"][-1]["options"]
+                    if held_option[0] not in options:
+                        options.append(held_option[0])
                 elif pages and pages[-1]["groups"]:
                     options = pages[-1]["groups"][-1]["options"]
                     for match in _TAB_OPTION_RE.finditer(text):
@@ -648,6 +686,52 @@ _DECL_RE = re.compile(
     r"^(?:const\s+)?(?:[A-Za-z_][\w:]*(?:\s*<.*>)?)(?:\s+|\s*[&*]+\s*)([A-Za-z_]\w*)\s*=\s*(.+)$", re.S
 )
 _CALL_RE = re.compile(r"^(toggle_field|toggle_line)\s*\((.*)\)$", re.S)
+_ASSIGN_RE = re.compile(r"^([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$", re.S)
+_COMPOUND_RE = re.compile(r"^([A-Za-z_]\w*)\s*([-+*/|&^])=\s*(.+)$", re.S)
+_LONE_EQUALS_RE = re.compile(r"(?<![=!<>])=(?!=)")
+
+# BamDude slices for Bambu Lab printers only, and the panel edits the process preset, never an object's or a
+# plate's settings.
+HELD = {"is_BBL_Printer": "true", "is_global_config": "true"}
+
+# A local reading a printer fact that every Bambu Lab machine profile of the release shares: the local, the
+# machine option, the value the profiles write and the value the local holds as an expression.
+MACHINE_FACTS = {
+    "gcflavor": ("gcode_flavor", "marlin", '"marlin"'),
+    "is_belt_printer": ("belt_printer", "0", "false"),
+}
+
+
+def bbl_machine_facts(source: Path, defs: dict[str, dict]) -> dict[str, str]:
+    """``MACHINE_FACTS`` checked against the release's Bambu Lab machine profiles: local -> held expression.
+
+    A fact holds when every profile that writes the option writes that value, and the option's default is that
+    value when no profile writes it. A release where one does not hold stops the extraction: the panel would hide
+    or show a field for a printer it does not describe.
+    """
+    folder = source / "resources" / "profiles" / "BBL" / "machine"
+    profiles = sorted(folder.glob("*.json"))
+    if not profiles:
+        raise SystemExit(f"no Bambu Lab machine profiles under {folder}: extract resources/profiles/BBL/machine too")
+    written: dict[str, set[str]] = {}
+    for path in profiles:
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        for _, (option, _, _) in MACHINE_FACTS.items():
+            if option in profile:
+                value = profile[option]
+                written.setdefault(option, set()).add(value[0] if isinstance(value, list) and value else str(value))
+    held = {}
+    for local, (option, value, expression) in MACHINE_FACTS.items():
+        seen = written.get(option)
+        if seen is None:
+            default = defs.get(option, {}).get("default")
+            seen = (
+                {"1" if default is True else "0" if default is False else str(default)} if option in defs else {value}
+            )
+        if seen != {value}:
+            raise SystemExit(f"Bambu Lab machine profiles write {option} = {sorted(seen)}, not only {value!r}")
+        held[local] = expression
+    return held
 
 
 def substitute(nodes: list, var: str, key: str) -> list:
@@ -670,19 +754,36 @@ def substitute(nodes: list, var: str, key: str) -> list:
     return out
 
 
-def toggle_rules(manip_src: str, config_header: str, enums: Enumerators) -> dict:
+def toggle_rules(
+    manip_src: str, config_header: str, enums: Enumerators, held_facts: dict[str, str]
+) -> tuple[dict, list[str]]:
     body = function_body(manip_src, "void ConfigManipulation::toggle_print_fff_options(")
     known_helpers = helpers(config_header)
-    locals_: dict[str, str] = {}
+    held = {**HELD, **held_facts}
+    locals_: dict[str, str | dict[str, str]] = {}
     renamed_scopes: list[dict[str, str]] = [{}]
+    declared: list[set[str]] = [set()]  # the names each open block declares
     state: dict[str, str] = {}  # key -> the expression the last toggle of each kind left it enabled by
+    notes: list[str] = []
+
+    def names() -> dict[str, str]:
+        """What each local is called from here: an inner block's name for it wins over an outer one's."""
+        out: dict[str, str] = {}
+        for scope in renamed_scopes:
+            out.update(scope)
+        return out
 
     def clean(expr: str) -> str:
         expr = " ".join(expr.split())
-        for scope in renamed_scopes:
-            for old, new in scope.items():
-                expr = re.sub(rf"(?<![\w\"]){old}(?![\w\"])", new, expr)
+        for old, new in names().items():
+            expr = re.sub(rf"(?<![\w\"]){old}(?![\w\"])", new, expr)
         return enums.resolve(expand_helpers(expr, known_helpers))
+
+    def fresh(name: str) -> str:
+        suffix = 2
+        while f"{name}__{suffix}" in locals_:
+            suffix += 1
+        return f"{name}__{suffix}"
 
     def declare(name: str, expr: str) -> None:
         # A lambda (`auto f = [](InfillPattern p) { return …; };`) is a helper,
@@ -692,14 +793,44 @@ def toggle_rules(manip_src: str, config_header: str, enums: Enumerators) -> dict
             params = [p.split()[-1].strip("&*") for p in split_top(lam.group(1)) if p]
             known_helpers[name] = (params, f"({clean(lam.group(2))})")
             return
+        declared[-1].add(name)
+        value = held.get(name, clean(expr))
         target = name
-        if name in locals_ and locals_[name] != clean(expr):
-            suffix = 2
-            while f"{name}__{suffix}" in locals_:
-                suffix += 1
-            target = f"{name}__{suffix}"
+        if name in locals_ and locals_[name] != value:
+            target = fresh(name)
             renamed_scopes[-1][name] = target
-        locals_[target] = clean(expr)
+        locals_[target] = value
+
+    def reassign(name: str, expr: str, context: list[str]) -> None:
+        """``name = expr;`` of a local: a new value from here on, chosen by the conditions it stands under."""
+        if name in held:
+            notes.append(f"{name} is held; the source's assignment `{name} = {' '.join(expr.split())}` is not read")
+            return
+        current = names().get(name, name)
+        if current not in locals_:
+            notes.append(f"assignment to {name}, which is no local: not read")
+            return
+        value = clean(expr)
+        target = fresh(name)
+        if context:
+            guard = " && ".join(f"({c})" for c in context)
+            locals_[target] = {"if": guard, "then": value, "else": current}
+            notes.append(f"{name} reassigned under {guard}")
+        else:
+            locals_[target] = value
+            notes.append(f"{name} reassigned")
+        depth = max((i for i, names in enumerate(declared) if name in names), default=0)
+        renamed_scopes[depth][name] = target
+
+    def condition(raw: str) -> str:
+        """An ``if``'s condition; an initialiser in it (``if (T x = e; cond)``, ``if (T *x = e)``) declares ``x``."""
+        parts = split_top(raw, ";")
+        head, cond = (parts[0], parts[1]) if len(parts) == 2 else (raw, None)
+        decl = _DECL_RE.match(head.strip()) if _LONE_EQUALS_RE.search(head) else None
+        if decl:
+            declare(decl.group(1), decl.group(2))
+            return clean(cond if cond is not None else decl.group(1))
+        return clean(raw)
 
     def toggle(kind: str, key: str, cond: str, context: list[str]) -> None:
         slot = f"{kind}:{key}"
@@ -714,10 +845,12 @@ def toggle_rules(manip_src: str, config_header: str, enums: Enumerators) -> dict
         for node in nodes:
             if isinstance(node, Block):
                 renamed_scopes.append({})
+                declared.append(set())
                 walk(node.body, context)
+                declared.pop()
                 renamed_scopes.pop()
             elif isinstance(node, If):
-                cond = clean(node.cond)
+                cond = condition(node.cond)
                 walk(node.then, [*context, cond])
                 walk(node.other, [*context, f"!({cond})"])
             elif isinstance(node, For):
@@ -738,13 +871,19 @@ def toggle_rules(manip_src: str, config_header: str, enums: Enumerators) -> dict
                 decl = _DECL_RE.match(node.text)
                 if decl and not node.text.startswith("return"):
                     declare(decl.group(1), decl.group(2))
+                    continue
+                assign = _ASSIGN_RE.match(node.text)
+                if assign:
+                    reassign(assign.group(1), assign.group(2), context)
+                    continue
+                compound = _COMPOUND_RE.match(node.text)
+                if compound and names().get(compound.group(1), compound.group(1)) in locals_:
+                    notes.append(f"compound assignment `{node.text}` of a local: not read")
 
     walk(statements(body), [])
 
-    # BamDude slices for Bambu Lab printers only, and the panel edits the process preset,
-    # never an object's or a plate's settings.
-    locals_["is_BBL_Printer"] = "true"
-    locals_["is_global_config"] = "true"
+    # Parameters and members the function reads, not locals it declares.
+    locals_.update(HELD)
 
     by_condition: dict[tuple[str, str], list[str]] = {}
     for slot, expr in state.items():
@@ -758,7 +897,39 @@ def toggle_rules(manip_src: str, config_header: str, enums: Enumerators) -> dict
         {"fields": fields, "enable_if": expr, **({"hide": True} if kind == "toggle_line" else {})}
         for (kind, expr), fields in by_condition.items()
     ]
-    return {"locals": locals_, "rules": rules}
+    return {"locals": locals_, "rules": rules}, notes
+
+
+def choice_sets(tab_src: str, config_header: str, enums: Enumerators) -> tuple[list[dict], list[str]]:
+    """``TabPrint::toggle_options``: a field whose choices the tab narrows by another setting.
+
+    Both slicers offer Support style's grid and snug styles for normal supports and the tree styles for tree
+    supports (``enum_set_normal`` / ``enum_set_tree``, picked by ``is_tree(support_type)``). Written as the
+    condition and the values offered when it holds and when it does not.
+    """
+    body = function_body(tab_src, "void TabPrint::toggle_options()")
+    field = re.search(r'get_field\(\s*"(\w+)"\s*\)\s*;', body)
+    if not field:
+        return [], ["toggle_options narrows no field's choices"]
+    block = body[field.end() :]
+    local_reads = {
+        name: expr.replace("m_config->", "config->")
+        for name, expr in re.findall(r"auto\s+(\w+)\s*=\s*(m_config->[^;]+);", block)
+    }
+    sets = {
+        name: [enums.text(symbol.strip()) for symbol in members.split(",") if symbol.strip()]
+        for name, members in re.findall(r"std::vector<int>\s+(\w+)\s*=\s*\{([^}]*)\}", block)
+    }
+    pick = re.search(r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;", block)
+    if not pick or pick.group(2) not in sets or pick.group(3) not in sets:
+        return [], [f"toggle_options narrows {field.group(1)} in a form not read"]
+    if any(value is None for name in (pick.group(2), pick.group(3)) for value in sets[name]):
+        return [], [f"toggle_options names a {field.group(1)} enumerator with no text"]
+    cond = " ".join(pick.group(1).split())
+    for name, expr in local_reads.items():
+        cond = re.sub(rf"(?<![\w\"]){name}(?![\w\"])", expr, cond)
+    cond = enums.resolve(expand_helpers(cond, helpers(config_header)))
+    return [{"field": field.group(1), "if": cond, "then": sets[pick.group(2)], "else": sets[pick.group(3)]}], []
 
 
 # --- Output -------------------------------------------------------------------------------------------------------
@@ -776,8 +947,13 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
     ]
     defs, notes = option_defs(print_config, enums, constants([print_config, *headers]))
     preset_keys = print_preset_keys(read("src/libslic3r/Preset.cpp"))
-    pages = process_tab(read("src/slic3r/GUI/Tab.cpp"))
-    rules = toggle_rules(read("src/slic3r/GUI/ConfigManipulation.cpp"), read("src/libslic3r/PrintConfig.hpp"), enums)
+    tab_src = read("src/slic3r/GUI/Tab.cpp")
+    config_header = read("src/libslic3r/PrintConfig.hpp")
+    pages = process_tab(tab_src)
+    rules, rule_notes = toggle_rules(
+        read("src/slic3r/GUI/ConfigManipulation.cpp"), config_header, enums, bbl_machine_facts(source, defs)
+    )
+    choices, choice_notes = choice_sets(tab_src, config_header, enums)
 
     tree = []
     for page in pages:
@@ -785,7 +961,9 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
         for group in page["groups"]:
             options = []
             for key in group["options"]:
-                if key not in defs:
+                if key in LEFT_OUT:
+                    notes.append(f"left out {key}: {LEFT_OUT[key]}")
+                elif key not in defs:
                     notes.append(f"tree names {key}, which no definition has")
                 elif key not in preset_keys:
                     notes.append(f"tree names {key}, which a process preset does not hold")
@@ -797,7 +975,15 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
             tree.append({"page": page["page"], "icon": page["icon"], "groups": groups})
 
     referenced = {key for page in tree for group in page["groups"] for key in group["options"]}
-    texts = [*rules["locals"].values(), *(rule["enable_if"] for rule in rules["rules"])]
+    texts = [
+        *(
+            part
+            for value in rules["locals"].values()
+            for part in ([value] if isinstance(value, str) else value.values())
+        ),
+        *(rule["enable_if"] for rule in rules["rules"]),
+        *(choice["if"] for choice in choices),
+    ]
     for text in texts:
         referenced.update(k for k in re.findall(r'"(\w+)"', text) if k in defs and k in preset_keys)
     schema = {key: {f: defs[key][f] for f in KEEP if f in defs[key]} for key in sorted(referenced)}
@@ -809,7 +995,8 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
         for rule in rules["rules"]
         if any(f in schema for f in rule["fields"])
     ]
-    return schema, tree, rules, notes
+    rules["choices"] = [choice for choice in choices if choice["field"] in schema]
+    return schema, tree, rules, notes + rule_notes + choice_notes
 
 
 def main() -> None:

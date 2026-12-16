@@ -24,9 +24,9 @@ import { useTranslation } from 'react-i18next';
 import { useSlicerSettingLabels } from '../hooks/useSlicerSettingLabels';
 import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
-import { toggleStates } from '../lib/slicerToggle';
+import { offeredChoices, toggleStates } from '../lib/slicerToggle';
 import { useSlicerProcessData } from '../lib/slicerProcessData';
-import { baselineForDisplay, displaySidetext, isModified, numericBound } from '../lib/slicerSettings';
+import { baselineForDisplay, displaySidetext, isModified, numericBound, takenValues, takes } from '../lib/slicerSettings';
 import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
 import { effectiveProcessValues, FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
@@ -47,6 +47,12 @@ interface Props {
    * serialised copy behind.
    */
   onChange: (values: Record<string, SettingValue>) => void;
+  /**
+   * Which slicer each value was set under. A choice the other slicer names
+   * alike for something else (`NAMED_ALIKE`) is then not this slicer's, and
+   * its row says so.
+   */
+  valuesSetUnder?: Record<string, SlicerKind>;
   disabled?: boolean;
   /**
    * Process settings the source 3MF's designer moved off the stock preset
@@ -107,6 +113,7 @@ export default function SlicerSettingsPanel({
   slicer,
   values,
   onChange,
+  valuesSetUnder,
   disabled = false,
   sourceOverrides = [],
   sourceSelected,
@@ -121,6 +128,7 @@ export default function SlicerSettingsPanel({
   // The extracted data has no business in the main bundle – it is only
   // needed once someone opens this panel, and only the slicing slicer's.
   const { data, failed } = useSlicerProcessData(slicer);
+  const origin = useMemo(() => ({ slicer, setUnder: valuesSetUnder }), [slicer, valuesSetUnder]);
   const [chosenMode, setMode] = useState<OptionMode>('simple');
   const [page, setPage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -143,9 +151,11 @@ export default function SlicerSettingsPanel({
   // What this slice will actually run with, in the precedence the rows display:
   // the picked preset underneath, the designer's value for each key that is
   // switched on, anything typed here on top.
+  // A value this slicer does not take is not sent, so it is not part of what
+  // the slice runs with either.
   const effectiveValues = useMemo(
-    () => effectiveProcessValues(presetValues, sourceOverrides, sourceSelected, values),
-    [presetValues, sourceOverrides, sourceSelected, values],
+    () => effectiveProcessValues(presetValues, sourceOverrides, sourceSelected, data ? takenValues(values, data.schema, origin) : {}),
+    [presetValues, sourceOverrides, sourceSelected, values, data, origin],
   );
 
   // The slicer's own `enable_if` rules, read against that rather than against
@@ -160,6 +170,13 @@ export default function SlicerSettingsPanel({
       data
         ? toggleStates(effectiveValues, data.schema, data.toggles)
         : { off: new Set<string>(), hidden: new Set<string>() },
+    [data, effectiveValues],
+  );
+
+  // The choices the slicer's tab narrows by another setting (Support style by
+  // the support type), read against what the slice runs with.
+  const offered = useMemo(
+    () => (data ? offeredChoices(effectiveValues, data.schema, data.toggles) : new Map<string, string[]>()),
     [data, effectiveValues],
   );
 
@@ -228,8 +245,8 @@ export default function SlicerSettingsPanel({
 
   const modifiedCount = useMemo(() => {
     if (!data) return 0;
-    return Object.keys(values).filter((k) => data.schema[k] && isModified(data.schema[k], values[k], presetValues?.[k])).length;
-  }, [data, values, presetValues]);
+    return Object.entries(takenValues(values, data.schema, origin)).filter(([k, v]) => isModified(data.schema[k], v, presetValues?.[k])).length;
+  }, [data, values, presetValues, origin]);
 
   if (!data && failed) {
     return (
@@ -357,6 +374,7 @@ export default function SlicerSettingsPanel({
                       optionKey={key}
                       option={data.schema[key]}
                       value={values[key]}
+                      taken={values[key] === undefined || values[key] === '' || takes(data.schema, key, values[key], origin)}
                       onChange={(v) => setValue(key, v)}
                       disabled={disabled || off.has(key)}
                       disabledBySlicer={off.has(key)}
@@ -366,6 +384,7 @@ export default function SlicerSettingsPanel({
                       onToggleSource={onToggleSource}
                       filamentChoices={FILAMENT_SLOT_OPTIONS.has(key) ? filamentChoices : undefined}
                       presetValue={presetValues?.[key]}
+                      offered={offered.get(key)}
                     />
                   ))}
                 </fieldset>
@@ -438,6 +457,10 @@ interface RowProps {
   filamentChoices?: FilamentChoice[];
   /** The picked preset's value for this option, when known. */
   presetValue?: SettingValue;
+  /** Whether this slicer takes `value` (`takes`): one it does not is shown, said and never sent. */
+  taken: boolean;
+  /** The choices the slicer offers now, where its tab narrows them; else every choice. */
+  offered?: string[];
 }
 
 function OptionRow({
@@ -445,6 +468,7 @@ function OptionRow({
   optionKey,
   option,
   value,
+  taken,
   onChange,
   disabled,
   disabledBySlicer,
@@ -454,9 +478,13 @@ function OptionRow({
   onToggleSource,
   filamentChoices,
   presetValue,
+  offered,
 }: RowProps) {
   const { t } = useTranslation();
-  const modified = isModified(option, value, presetValue);
+  // A value this slicer does not take – set under the other slicer, or typed
+  // but not yet a value – stays in the field and is said, never sent.
+  const notTaken = !taken;
+  const modified = !notTaken && isModified(option, value, presetValue);
   const unit = displaySidetext(option);
   // What this slice will actually use, in precedence order: a value typed here
   // wins, then the designer's value if it is switched on, then the preset's own
@@ -469,6 +497,7 @@ function OptionRow({
         : baselineForDisplay(option, presetValue);
 
   return (
+    <div>
     <div className="flex items-center gap-2 group" data-hint={option.tooltip ? localize(option.tooltip) : undefined}>
       {/* Label takes the slack; the control group is a fixed width anchored to
           the right edge. Fixed widths on the control *and* the unit are what
@@ -544,6 +573,7 @@ function OptionRow({
             onChange={onChange}
             disabled={disabled}
             filamentChoices={filamentChoices}
+            offered={offered}
           />
         </div>
         {/* Fixed width so the control column stays straight, but wide enough
@@ -554,13 +584,19 @@ function OptionRow({
         <button
           type="button"
           onClick={() => onChange(undefined)}
-          disabled={disabled || !modified}
+          disabled={disabled || !(modified || notTaken)}
           aria-label={t('slicerSettings.resetOption', 'Reset to default')}
-          className={`p-0.5 transition-opacity ${modified ? 'text-bambu-gray hover:text-white' : 'opacity-0 pointer-events-none'}`}
+          className={`p-0.5 transition-opacity ${modified || notTaken ? 'text-bambu-gray hover:text-white' : 'opacity-0 pointer-events-none'}`}
         >
           <RotateCcw className="w-3 h-3" />
         </button>
       </div>
+    </div>
+    {notTaken && (
+      <p className="mt-0.5 text-right text-[0.65rem] text-amber-500 dark:text-amber-400">
+        {t('slicerSettings.valueNotTaken', { value: formatSourceValue(value) })}
+      </p>
+    )}
     </div>
   );
 }
@@ -585,9 +621,10 @@ interface ControlProps {
   onChange: (value: SettingValue | undefined) => void;
   disabled: boolean;
   filamentChoices?: FilamentChoice[];
+  offered?: string[];
 }
 
-function OptionControl({ id, option, current, onChange, disabled, filamentChoices, localize }: ControlProps) {
+function OptionControl({ id, option, current, onChange, disabled, filamentChoices, localize, offered }: ControlProps) {
   const { t } = useTranslation();
   // Theme tokens rather than raw black/white: bambu-dark and
   // bambu-dark-tertiary are CSS variables that follow the active theme, and
@@ -650,11 +687,16 @@ function OptionControl({ id, option, current, onChange, disabled, filamentChoice
           disabled={disabled}
           className={`${inputClass} w-full cursor-pointer appearance-none pr-5`}
         >
-          {option.enum_values.map((v, i) => (
-            <option key={v} value={v}>
-              {localize(option.enum_labels?.[i] ?? v)}
-            </option>
-          ))}
+          {/* A value set under the other slicer that this one has no choice for is shown as it is. */}
+          {!option.enum_values.includes(current) && <option value={current}>{current}</option>}
+          {/* Where the slicer narrows the choices, the rest are not offered – the current one stays, as the slicer keeps it. */}
+          {option.enum_values.map((v, i) =>
+            !offered || offered.includes(v) || v === current ? (
+              <option key={v} value={v}>
+                {localize(option.enum_labels?.[i] ?? v)}
+              </option>
+            ) : null,
+          )}
         </select>
         <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-bambu-gray" />
       </div>

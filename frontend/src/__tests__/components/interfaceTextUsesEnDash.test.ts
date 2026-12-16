@@ -68,9 +68,30 @@ function offenders(): string[] {
   return found;
 }
 
+/** The slicer panel's Ukrainian catalogues: strings shown as they are, so read as JSON values. */
+function catalogueOffenders(): string[] {
+  const found: string[] = [];
+  const root = join(SRC, 'data', 'slicer');
+  for (const slicer of readdirSync(root, { withFileTypes: true })) {
+    if (!slicer.isDirectory()) continue;
+    for (const name of ['process-uk.json', 'process-uk-overrides.json']) {
+      const strings = JSON.parse(readFileSync(join(root, slicer.name, name), 'utf8')) as Record<string, string>;
+      for (const [source, text] of Object.entries(strings)) {
+        if (text.includes('\u2014')) found.push(`${slicer.name}/${name}: ${source.slice(0, 60)}`);
+      }
+    }
+  }
+  return found;
+}
+
 describe('interface text', () => {
   it('uses the en dash, never the em dash', () => {
     expect(offenders()).toEqual([]);
+  });
+
+  it("uses the en dash in the slicer panel's Ukrainian catalogues", () => {
+    // scripts/sync_slicer_translations.py writes a catalogue's em dash as an en dash.
+    expect(catalogueOffenders()).toEqual([]);
   });
 
   it('reads the dash as it is shown, however the source spells it', () => {

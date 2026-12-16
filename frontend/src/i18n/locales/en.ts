@@ -7803,6 +7803,7 @@ export default {
     searchPlaceholder: 'Search settings',
     resetAll: 'Reset {{count}}',
     resetOption: 'Reset to default',
+    valueNotTaken: 'This slicer does not take the value {{value}} – it is not sent.',
     noMatches: 'No settings match this search.',
   },
 
@@ -7861,6 +7862,7 @@ export default {
     processSettingsHint: "Adjust the picked preset for this slice. Anything you don't touch stays as the preset defines it.",
     processSettingsChanged: '{{count}} changed',
     processSettingsUnchanged: 'Preset defaults',
+    processSettingsFromFile: "The file's own settings",
     autoArrange: 'Auto-arrange on the bed',
     autoArrangeHint: 'Let the slicer reposition objects before slicing. Applied automatically when re-slicing for a different nozzle class.',
     farmFilter: {
@@ -8697,7 +8699,7 @@ export default {
         source_changed: 'A source file changed while the project was being assembled – nothing was saved',
         staging_failed: 'The files could not be prepared for assembling',
         not_allowed: 'You no longer have permission to save to the library',
-        restore_in_progress: 'The library is being restored – nothing was saved',
+        restore_in_progress: 'Library writes are closed from the start of a data restore until BamDude restarts – nothing was saved',
         destination_changed: 'The destination folder changed while the project was being assembled',
         publish_failed: 'The file could not be saved to the library',
         nothing_published: 'Nothing was saved',

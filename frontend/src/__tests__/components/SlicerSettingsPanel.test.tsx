@@ -633,6 +633,30 @@ describe('SlicerSettingsPanel – the slicer that slices', () => {
     });
   });
 
+  it('says a value Studio does not take, keeps it in the field and sends nothing for it', async () => {
+    // "rectilinear" is OrcaSlicer's; Studio writes its rectilinear infill as "zig-zag".
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel({ sparse_infill_pattern: 'rectilinear' }, { slicer: 'bambu_studio' });
+    const pattern = await showStudioOption(user, 'Sparse infill pattern', 'sparse infill pattern');
+    expect(pattern).toHaveValue('rectilinear');
+    expect(screen.getByText('This slicer does not take the value rectilinear – it is not sent.')).toBeInTheDocument();
+    const density = await showStudioOption(user, 'Sparse infill density', 'sparse infill density');
+    await user.clear(density);
+    await user.type(density, '35');
+    await waitFor(() => {
+      const [, serialized] = onChange.mock.calls.at(-1)!;
+      expect(serialized).toEqual({ sparse_infill_density: '35%' });
+    });
+  });
+
+  it('offers the support styles Studio offers for the support type', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ enable_support: true, support_type: 'tree(auto)' }, { slicer: 'bambu_studio' });
+    const style = await showStudioOption(user, 'Style', 'support_style');
+    const offered = within(style).getAllByRole('option').map((o) => o.textContent);
+    expect(offered).toEqual(['Default', 'Tree Slim', 'Tree Strong', 'Tree Hybrid', 'Tree Organic']);
+  });
+
   it("lists a file's setting that Studio's tab does not show among the file's other settings", async () => {
     // staggered_inner_seams is OrcaSlicer's; Studio's tab has no row for it.
     await renderPanel({}, {

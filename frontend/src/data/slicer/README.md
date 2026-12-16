@@ -15,20 +15,43 @@ Each holds:
 - `process-schema.json` – every option the tab shows or a rule reads: type,
   mode, label, tooltip, unit, bounds, choices, default (`PrintConfig.cpp`).
 - `process-ui-tree.json` – the slicer's own process tab: pages, groups, options
-  in order (`TabPrint::build` in `Tab.cpp`), the process preset's options only
+  in order (`TabPrint::build` in `Tab.cpp`, a line added by its key or through
+  an `Option` object alike), the process preset's options only
   (`s_Preset_print_options` in `Preset.cpp`) and none of the developer mode.
+  An option the panel does not offer is left out by name, with its reason
+  (`LEFT_OUT` in the extractor): what names a program or plugin to run (the
+  server refuses those keys too), the exported file's name, and text of many
+  lines the panel's one-line field cannot hold.
 - `process-toggle-rules.json` – when the slicer greys out an option
   (`toggle_field`) or hides it (`"hide": true`, `toggle_line`), read from
   `toggle_print_fff_options` in `ConfigManipulation.cpp` as the slicer runs it:
   a later toggle of an option wins, `if`/`else` and loops are kept, enumerators
   are written as the values the slicer serialises them to, and the slicer's own
-  helpers are expanded. BamDude slices for Bambu Lab printers only and the panel
-  edits the process preset, so `is_BBL_Printer` and `is_global_config` are true.
+  helpers are expanded. A local the source assigns again is a new local from
+  there on; assigned under an `if`, it is `{"if", "then", "else"}` – the new
+  value while the condition holds, the old one when it does not, and unknown
+  when the condition is, unless both agree. `choices` lists the fields whose
+  choices the tab narrows by another setting (`TabPrint::toggle_options`:
+  Support style offers the tree styles for tree supports, grid and snug for
+  normal ones); the panel offers only those, and keeps a value already set.
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
+BamDude slices for Bambu Lab printers only and the panel edits the process
+preset, so `is_BBL_Printer` and `is_global_config` are true. A printer fact
+every Bambu Lab machine profile of the release shares is held at its value –
+the G-code flavour is `marlin`, so the Klipper and Marlin 2 lines are hidden as
+the slicer hides them; no printer is a belt printer (OrcaSlicer). The extractor
+checks each against `resources/profiles/BBL/machine` and stops on a release
+where one differs. What the panel cannot know stays unknown and leaves the
+field available: other printer facts (`printer_type`, a hotend handled as an
+extruder), the application's state and the project (the support gap a
+multi-diameter project replaces).
+
 Keys, enum values, defaults and bounds stay in the slicer's own form; what a
-slice is sent is serialised through the same slicer's schema.
+slice is sent is serialised through the same slicer's schema, and a value the
+slicing slicer does not take (an OrcaSlicer choice under Bambu Studio, a
+percentage where it takes an amount) is shown, said and never sent.
 
 ## Regenerate
 
@@ -39,8 +62,8 @@ Development only, from the repository root. Bump both pins here and in
 ```sh
 # The slicer's sources at its release, byte for byte (no line-ending conversion):
 git -C <BambuStudio clone> -c core.autocrlf=false -c core.eol=lf archive v02.09.02.65 \
-    src/libslic3r src/slic3r/GUI/Tab.cpp src/slic3r/GUI/ConfigManipulation.cpp bbl/i18n/uk \
-    | tar -x -C <dir>
+    src/libslic3r src/slic3r/GUI/Tab.cpp src/slic3r/GUI/ConfigManipulation.cpp \
+    resources/profiles/BBL/machine bbl/i18n/uk | tar -x -C <dir>
 python scripts/extract_slicer_process_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
 
 python -m pip install polib==1.2.0
@@ -54,7 +77,8 @@ OrcaSlicer is the same with tag `v2.5.4`, `localization/i18n/uk` in the archive,
 downloads the pinned catalogue and checks its SHA-256.
 
 The extractor prints what it could not read (a default, a bound, a key the tab
-names that no definition has) for review. The sync script uses polib, never a
+names that no definition has), what it left out and why, each local the source
+assigns again and each held value it found assigned, for review. The sync script uses polib, never a
 parser of its own; it ignores fuzzy, obsolete, plural and contextual entries,
 matches only text equal but for whitespace, and fails on a string of the tab
 without a translation or on a supplement nothing uses.
@@ -80,16 +104,19 @@ tower is a «Підставка для очищення форсунки», Orca
 English text so a schema update cannot reuse a translation describing other
 behaviour:
 
-- text the catalogue has no entry for – written in that slicer's own words
-  (Bambu Studio's: «Розріджене», «Підставка для очищення форсунки», «раммінг»),
+- text the catalogue has no entry for – written in that slicer's own words,
+  as its catalogue says them most (Bambu Studio's: «Розріджене», «Підставка для
+  очищення форсунки», «згладжування», «раммінг»),
   proper names as OrcaSlicer's catalogue gives them (Перлін, Вороного), the
   apostrophe ʼ and the quotes «»;
 - an entry of the catalogue that is plainly wrong: a typo («Кібічний»), English
   left as the translation, or a meaning the English does not have (Bambu
   Studio's «Дозвіл нарізки» for Resolution, «нитка розжарення» for filament,
   «Порівняння з підтримкою» for flushing into support; OrcaSlicer's second
-  lateral lattice angle labelled as the first). The catalogue's style is left
-  as the slicer ships it.
+  lateral lattice angle labelled as the first; Bambu Studio's «основна башта»
+  for the prime tower). The catalogue's style is left as the slicer ships it,
+  but for the em dash: interface text takes the en dash, so the sync script
+  writes a catalogue's em dash as an en dash.
 
 Review numbers, limits and conditions with special care.
 

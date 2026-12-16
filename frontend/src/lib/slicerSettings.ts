@@ -12,6 +12,7 @@
 
 import type { DesignOverride } from '../types/plates';
 import type { ProcessOption, ProcessSchema, SettingValue } from '../types/slicerSettings';
+import type { SlicerKind } from '../hooks/useSlicerHealth';
 
 /** Option types whose config value is a per-extruder vector. */
 const VECTOR_TYPES = new Set(['coBools', 'coFloats', 'coFloatsOrPercents']);
@@ -118,22 +119,100 @@ export function serializeSetting(option: ProcessOption, value: SettingValue): st
   return raw;
 }
 
+/** A number as the slicer reads one: `12`, `-0.5`, `.4`, `1e-3`. */
+const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+
+function fitsScalar(type: ProcessOption['type'], value: SettingValue, option: ProcessOption): boolean {
+  if (type === 'coBool') {
+    return typeof value === 'boolean' || value === 0 || value === 1 || ['0', '1', 'true', 'false'].includes(String(value));
+  }
+  if (typeof value === 'boolean') return false;
+  const text = String(value).trim();
+  switch (type) {
+    case 'coInt':
+      return NUMBER.test(text) && Number.isInteger(Number(text));
+    case 'coFloat':
+      return NUMBER.test(text);
+    case 'coPercent':
+    case 'coFloatOrPercent':
+      return NUMBER.test(text.replace(/%$/, ''));
+    case 'coEnum':
+      return option.enum_values === undefined || option.enum_values.includes(text);
+    default:
+      return true;
+  }
+}
+
+/**
+ * Whether this slicer's option takes a value as it is. The panel keeps one map
+ * of values across a change of slicer; a value set under the other slicer that
+ * this one reads differently – a choice it does not have, a percent where it
+ * takes millimetres, a list where it takes one number – is kept for a switch
+ * back but neither sent nor counted, and the row says so.
+ */
+export function fitsOption(option: ProcessOption, value: SettingValue): boolean {
+  if (isVectorOption(option)) {
+    const element = option.type === 'coBools' ? 'coBool' : option.type === 'coFloats' ? 'coFloat' : 'coFloatOrPercent';
+    const parts = (Array.isArray(value) ? value.map(String) : String(value).split(',')).map((p) => p.trim()).filter((p) => p !== '');
+    return parts.length > 0 && parts.every((p) => fitsScalar(element, p, option));
+  }
+  if (Array.isArray(value)) return value.length === 1 && fitsScalar(option.type, value[0], option);
+  return fitsScalar(option.type, value, option);
+}
+
+/**
+ * Choices the two slicers spell alike for different things: Bambu Studio's
+ * `brim_ears` is its painted brim, OrcaSlicer's the automatic mouse ears. One
+ * picked under the other slicer is not this one's choice, and is kept, never
+ * sent to it. Every other shared choice whose labels differ names one thing in
+ * other words (`slicerChoicesNamedAlike.test.ts` holds each one to one list).
+ */
+export const NAMED_ALIKE: Readonly<Record<string, readonly string[]>> = { brim_type: ['brim_ears'] };
+
+/** Which slicer the values are read for, and which slicer each was set under. */
+export interface ValueOrigin {
+  slicer: SlicerKind | null;
+  setUnder?: Readonly<Record<string, SlicerKind>>;
+}
+
+/** Whether this slicer takes a value of the panel: an option it has, a value it reads as it is, its own choice. */
+export function takes(schema: ProcessSchema, key: string, value: SettingValue, origin?: ValueOrigin): boolean {
+  const option = schema[key];
+  if (!option || !fitsOption(option, value)) return false;
+  const setUnder = origin?.setUnder?.[key];
+  return !(setUnder && setUnder !== origin?.slicer && NAMED_ALIKE[key]?.includes(String(value)));
+}
+
+/** The panel's values this slicer takes (`takes`). */
+export function takenValues(
+  values: Record<string, SettingValue>,
+  schema: ProcessSchema,
+  origin?: ValueOrigin,
+): Record<string, SettingValue> {
+  const out: Record<string, SettingValue> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (takes(schema, key, value, origin)) out[key] = value;
+  }
+  return out;
+}
+
 /**
  * What a slice is sent of the panel's values: the options the slicing
- * slicer has, each only when it differs from the baseline the slice runs
- * with, serialised through that slicer's schema. Worked out from the values
- * when they are read, so a change of preset or of slicer leaves no older
- * reading behind; a value of an option the slicer does not have is kept for a
- * switch back and sent to no slicer that lacks it.
+ * slicer has, holding a value it takes (`takes`), each only when it
+ * differs from the baseline the slice runs with, serialised through that
+ * slicer's schema. Worked out from the values when they are read, so a change
+ * of preset or of slicer leaves no older reading behind; any other value is
+ * kept for a switch back and sent to no slicer that cannot take it.
  */
 export function overridesToSend(
   values: Record<string, SettingValue>,
   schema: ProcessSchema,
   baseline?: Record<string, SettingValue>,
+  origin?: ValueOrigin,
 ): Record<string, string | string[]> {
   const changed: Record<string, SettingValue> = {};
-  for (const [key, value] of Object.entries(values)) {
-    if (schema[key] && isModified(schema[key], value, baseline?.[key])) changed[key] = value;
+  for (const [key, value] of Object.entries(takenValues(values, schema, origin))) {
+    if (isModified(schema[key], value, baseline?.[key])) changed[key] = value;
   }
   return serializeOverrides(changed, schema);
 }
