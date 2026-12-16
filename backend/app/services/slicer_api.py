@@ -830,7 +830,11 @@ class SlicerApiService:
             )
             return ResolvedProfile(None, "sidecar_unavailable")
 
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError:
+            # A 200 that is not JSON (a proxy's page) says nothing about the preset.
+            body = None
         resolved = body.get("profile") if isinstance(body, dict) else None
         if not isinstance(resolved, dict):
             logger.warning("Slicer sidecar /profiles/resolve returned no profile object")
