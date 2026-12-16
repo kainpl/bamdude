@@ -184,8 +184,9 @@ class CertificateService:
         A new one is written when it would differ: the serial (CN and SAN), the addresses (``_build_san_entries``
         with today's host IP and ``additional_ips``), the CA (signature, and the CA the chain carries), the key (its
         own), the extensions (``_leaf_extensions``, the SAN compared as a set), a validity not begun yet (written
-        while the clock ran ahead – unless its CA has not begun either) or ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and always while the CA itself
-        is missing or about to be rotated. Anything unreadable counts as not current.
+        while the clock ran ahead – unless its CA has not begun either) or ending within
+        ``CA_EXPIRY_THRESHOLD_DAYS`` – and always while the CA itself is missing or about to be rotated. Anything
+        unreadable counts as not current.
         """
         try:
             if not (self.cert_path.exists() and self.key_path.exists()):

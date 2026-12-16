@@ -10,6 +10,7 @@ process holds – what a process that died left behind.
 """
 
 import asyncio
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -351,20 +352,6 @@ async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(t
 
 WINDOWS_ONLY = [
     "...",
-    # Devices, with or without an extension, in any case (review r1, F3): NUL swallows the bytes and hands on no
-    # file, COM1 writes to a serial port.
-    "NUL",
-    "nul.gcode.3mf",
-    "CON",
-    "Con.gcode.3mf",
-    "PRN.3mf",
-    "AUX",
-    "COM1",
-    "com9.3mf",
-    "LPT1.gcode.3mf",
-    "COM\u00b9",
-    "CONIN$",
-    "NUL .3mf",
     # A colon names a device (NUL:) or an NTFS stream (review r2, F1); the other characters Windows forbids.
     "NUL:",
     "nul:.3mf",
@@ -379,6 +366,9 @@ WINDOWS_ONLY = [
     "Cube.gcode.3mf.",
     "Cube.gcode.3mf ",
 ]
+# Names some Windows opens as a device. Which ones, the running Windows decides (review r4, F1): Windows 11 takes
+# ``Con.gcode.3mf`` as a file and only a bare ``Con`` as the console.
+DEVICE_LIKE = ["NUL", "CON", "PRN", "AUX", "COM1", "LPT1", "CONIN$", "Con.gcode.3mf", "COM1.gcode.3mf", "nul.3mf"]
 
 
 async def _refused(tmp_path, name):
@@ -413,7 +403,29 @@ async def test_a_name_windows_cannot_hold_is_refused_on_windows(tmp_path, name, 
     assert "refused" in caplog.text
 
 
-@pytest.mark.parametrize("name", WINDOWS_ONLY)
+@pytest.mark.asyncio
+async def test_a_name_windows_opens_as_a_device_is_refused_on_windows(tmp_path, caplog):
+    """Wired to Windows' own answer: whatever ``_is_windows_device`` says is a device is refused."""
+    with (
+        patch.object(ftp_server, "_ON_WINDOWS", True),
+        patch.object(ftp_server, "_is_windows_device", lambda name: name == "Con.gcode.3mf"),
+    ):
+        await _refused(tmp_path, "Con.gcode.3mf")
+    assert "device" in caplog.text
+
+
+@pytest.mark.skipif(os.name != "nt", reason="asks the running Windows")
+@pytest.mark.parametrize("name", DEVICE_LIKE)
+def test_windows_itself_decides_which_names_are_devices(name):
+    """A bare device name is a device on every Windows; with an extension it is a file on Windows 11 and the
+    console on Windows 10 – the rule follows what this Windows resolves, never a list of ours."""
+    is_device = os.path.abspath(name).startswith("\\\\.\\")
+    assert ftp_server._is_windows_device(name) is is_device
+    if name.split(".", 1)[0] == name:  # bare
+        assert is_device
+
+
+@pytest.mark.parametrize("name", WINDOWS_ONLY + DEVICE_LIKE)
 def test_a_name_windows_cannot_hold_is_an_ordinary_file_elsewhere(name):
     """On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project,
     and a project called «Con» sent to a server in Docker worked before (review r2, F2). Judged by the rule alone:

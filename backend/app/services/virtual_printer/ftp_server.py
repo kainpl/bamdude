@@ -61,21 +61,22 @@ _HELD_ARRIVALS: set[Path] = set()
 
 
 _ON_WINDOWS = os.name == "nt"
-# On Windows a device name is the device, whatever the extension (``NUL.3mf`` is NUL): the bytes go to the null
-# device or a port and no file is handed on. On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu
-# Studio names an upload after its project – so these rules hold only where the server runs on Windows.
-_WINDOWS_DEVICES = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789\u00b9\u00b2\u00b3"}
-)
 # Characters a Windows file name cannot hold; ``:`` would also name an NTFS stream or a device (``NUL:``).
 _WINDOWS_FORBIDDEN = frozenset('<>:"|?*') | frozenset(chr(code) for code in range(32))
 
 
+def _is_windows_device(filename: str) -> bool:
+    r"""Whether the running Windows opens ``filename`` as a device, decided by Windows itself: it resolves a device
+    name to ``\\.\<device>``. Which names those are depends on the version – Windows 10 takes ``Con.gcode.3mf``
+    for the console, Windows 11 only a bare ``Con`` – so no list of ours decides. False elsewhere."""
+    return os.path.abspath(filename).startswith("\\\\.\\")
+
+
 def _names_no_file(filename: str, windows: bool) -> str | None:
     """Why a STOR's basename names no ordinary file here, or None. Everywhere: empty (``.``, ``/``) or ``..``.
-    On Windows also a character it forbids, trailing dots or spaces (it would write the file without them, so
-    not under the name handed on), or a device name."""
+    On Windows also a character it forbids, trailing dots or spaces (it would store the file without them, so
+    not under the name handed on), or a name the running Windows opens as a device. On Linux and macOS
+    ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project."""
     if filename in ("", ".", ".."):
         return "it names no file"
     if not windows:
@@ -84,8 +85,8 @@ def _names_no_file(filename: str, windows: bool) -> str | None:
         return "it holds a character Windows does not allow in a file name"
     if filename != filename.rstrip(" ."):
         return "Windows drops its trailing dots and spaces"
-    if filename.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICES:
-        return "it is a Windows device name"
+    if _is_windows_device(filename):
+        return "Windows opens it as a device"
     return None
 
 
