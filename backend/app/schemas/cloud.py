@@ -95,6 +95,13 @@ class SlicerSettingCreate(BaseModel):
     base_id: str = Field(..., description="Base preset ID to inherit from")
     version: str = Field(default="2.0.0.0", description="Version string for the preset")
     setting: dict = Field(default_factory=dict, description="Setting key-value pairs (delta from base)")
+    replaces: str | None = Field(
+        default=None,
+        description=(
+            "The id of this account's preset an edit lost (deleted, and not saved again): what BamDude "
+            "stored under it follows the new preset, once the list shows it gone"
+        ),
+    )
 
 
 class SlicerSettingUpdate(BaseModel):

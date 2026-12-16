@@ -87,6 +87,7 @@
   "A parts line needs at least one part": "Позиція з деталей потребує хоча б однієї деталі",
   "A parts line takes nothing from the shelf": "Позиція з деталей нічого не бере зі складу",
   "A photo may be at most {} bytes": "Фото може мати щонайбільше {} байтів",
+  "A preset named \"{}\" exists already – choose another name.": "Пресет із назвою «{}» уже існує – оберіть іншу назву.",
   "A previous print context is blocking this start. Check print states on the System page.": "Контекст попереднього друку блокує запуск. Перевірте стани друку на сторінці системи.",
   "A print cannot be set to printing by hand": "Друк не можна вручну перевести в стан «друкується»",
   "A print is being charged to Spoolman right now. Try again in a moment": "Друк саме списується у Spoolman. Спробуйте за мить",

@@ -1072,6 +1072,7 @@ async def create_setting(
             await cloud.close()
         raise HTTPException(status_code=401, detail="Not authenticated")
 
+    replaced_gone: bool | None = None
     try:
         data = await cloud.create_setting(
             preset_type=request.type,
@@ -1080,12 +1081,31 @@ async def create_setting(
             setting=request.setting,
             version=request.version,
         )
-        cloud_preset_refs.listings_changed()
-        return data
+        if request.replaces:
+            replaced_gone = await _is_gone(cloud, request.type, request.replaces)
     except BambuCloudError as e:
         raise _cloud_failure(e)
     finally:
         await cloud.close()
+    data = data if isinstance(data, dict) else {}
+    followed = cloud_preset_refs.Followed()
+    if request.replaces and replaced_gone is not False:
+        # The editor creates again a preset an edit lost (upstream #3930): what still names the
+        # lost id follows the new one. Only a lost id: a preset the list still shows keeps its own;
+        # unread, nothing moves and what names it is reported.
+        new_id = cloud_setting_id(data) if replaced_gone else None
+        followed = await cloud_preset_refs.follow(db, request.replaces, new_id, data.get("name") or request.name)
+    cloud_preset_refs.listings_changed()
+    return {**data, "references_left_behind": followed.left_behind}
+
+
+async def _is_gone(cloud, preset_type: str, setting_id: str) -> bool | None:
+    """Whether this account's list no longer shows ``setting_id``; None when the list cannot be read."""
+    try:
+        return not await cloud.has_own_setting(preset_type, setting_id)
+    except BambuCloudError as exc:
+        logger.warning("Could not read whether cloud preset %s is gone: %s", setting_id, exc)
+        return None
 
 
 @router.put("/settings/{setting_id}")

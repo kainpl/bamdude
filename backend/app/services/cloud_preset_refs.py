@@ -21,7 +21,10 @@ The user tier's mirrors of private cloud presets are the sync's own
 
 The cloud edit is done by the time this runs, so nothing here fails it: what
 could not be moved keeps the old id, is logged, and is named in the answer
-(``Followed.left_behind``) so the person is told.
+(``Followed.left_behind``) so the person is told. An edit that lost the preset
+(deleted, and neither its copy nor the old one saved again) has no new id: what
+still names the old one is named the same way, and moves when the person creates
+the preset again from the editor (``replaces`` on the create).
 """
 
 from __future__ import annotations
@@ -48,7 +51,8 @@ CLOUD_SOURCE = "cloud"  # a PresetRef's source for Bambu Cloud (slicer_pipeline:
 # keeps the answer waiting no longer than this, and its spools are reported left behind.
 SPOOLMAN_SECONDS = 20.0
 
-Move = tuple[str, str | None, str | None]  # (old id, new id, the name the new one was saved under)
+# (old id, new id – None when the preset is gone with none, the name the new one was saved under)
+Move = tuple[str, str | None, str | None]
 
 
 @dataclass
@@ -83,11 +87,23 @@ async def follow(db: AsyncSession, old_id: str, new_id: str | None, new_name: st
 
 
 async def follow_many(db: AsyncSession, moves: Iterable[Move]) -> Followed:
-    """``follow`` for several renumbered presets at once: one commit, one Spoolman sweep; never raises."""
-    moves = [(old_id, new_id, new_name) for old_id, new_id, new_name in moves if old_id and new_id and old_id != new_id]
+    """``follow`` for several renumbered presets at once: one commit, one Spoolman sweep; never raises.
+
+    A preset gone with no new id moves nothing: what still names it is reported left behind.
+    """
+    moves = [(old_id, new_id, new_name) for old_id, new_id, new_name in moves if old_id and old_id != new_id]
     followed = Followed()
-    if not moves:
-        return followed
+    renumbered = [move for move in moves if move[1]]
+    gone = [old_id for old_id, new_id, _name in moves if not new_id]
+    if renumbered:
+        await _move(db, renumbered, followed)
+    if gone:
+        await _report_stranded(db, gone, followed)
+    return followed
+
+
+async def _move(db: AsyncSession, moves: list[Move], followed: Followed) -> None:
+    """Move the rows and the Spoolman spools of renumbered presets; what could not move is noted in ``followed``."""
     try:
         for old_id, new_id, new_name in moves:
             await _retarget_rows(db, old_id, cast(str, new_id), new_name)
@@ -95,7 +111,7 @@ async def follow_many(db: AsyncSession, moves: Iterable[Move]) -> Followed:
     except Exception:  # noqa: BLE001 -- the cloud edit stands; the references keep the old id
         await db.rollback()
         logger.exception("Cloud presets were renumbered (%s), but their stored references could not be moved", moves)
-        followed.left_behind.append("database")
+        _note(followed, "database")
     try:
         async with asyncio.timeout(SPOOLMAN_SECONDS):
             complete = await _retarget_spoolman(moves)
@@ -107,8 +123,91 @@ async def follow_many(db: AsyncSession, moves: Iterable[Move]) -> Followed:
         )
         complete = False
     if not complete:
-        followed.left_behind.append("spoolman")
-    return followed
+        _note(followed, "spoolman")
+
+
+async def _report_stranded(db: AsyncSession, old_ids: list[str], followed: Followed) -> None:
+    """Presets gone with no new id: whatever still names one is left behind (or might be, unread)."""
+    try:
+        stranded = any([await _rows_naming(db, old_id) for old_id in old_ids])
+    except Exception:  # noqa: BLE001 -- unread is not "nothing": the person is told to look
+        logger.exception("Could not read what still names the lost cloud presets %s", old_ids)
+        stranded = True
+    if stranded:
+        _note(followed, "database")
+    try:
+        async with asyncio.timeout(SPOOLMAN_SECONDS):
+            stranded = await _spoolman_naming(set(old_ids))
+    except Exception as exc:  # noqa: BLE001 -- unread is not "nothing"
+        logger.warning("Could not read which Spoolman spools name the lost cloud presets: %s", exc)
+        stranded = True
+    if stranded:
+        _note(followed, "spoolman")
+    if followed.left_behind:
+        logger.warning("Cloud presets %s are gone with no new id; still named in: %s", old_ids, followed.left_behind)
+
+
+def _note(followed: Followed, place: str) -> None:
+    if place not in followed.left_behind:
+        followed.left_behind.append(place)
+
+
+async def _rows_naming(db: AsyncSession, old_id: str) -> bool:
+    """Whether a row ``_retarget_rows`` would move still names Bambu Cloud preset ``old_id``."""
+    from backend.app.services.calibration_archive_prune import TERMINAL_SESSION_STATES  # noqa: PLC0415
+
+    pipelines = await db.execute(
+        select(
+            SlicerPipeline.printer_preset_source,
+            SlicerPipeline.printer_preset_id,
+            SlicerPipeline.process_preset_source,
+            SlicerPipeline.process_preset_id,
+            SlicerPipeline.filament_presets_json,
+        ).where(
+            or_(
+                SlicerPipeline.printer_preset_id == old_id,
+                SlicerPipeline.process_preset_id == old_id,
+                SlicerPipeline.filament_presets_json.contains(old_id, autoescape=True),
+            )
+        )
+    )
+    for printer_source, printer_id, process_source, process_id, filaments in pipelines:
+        if (printer_source, printer_id) == (CLOUD_SOURCE, old_id) or (process_source, process_id) == (
+            CLOUD_SOURCE,
+            old_id,
+        ):
+            return True
+        # Moved onto itself: not None exactly when a Bambu Cloud reference names it.
+        if _retarget_filaments(filaments, old_id, old_id) is not None:
+            return True
+    sessions = await db.execute(
+        select(CalibrationSession.dispatch_args_json).where(
+            CalibrationSession.status.not_in(TERMINAL_SESSION_STATES),
+            CalibrationSession.dispatch_args_json.contains(old_id, autoescape=True),
+        )
+    )
+    if any(_retarget_dispatch_args(args, old_id, old_id) is not None for (args,) in sessions):
+        return True
+    for column in (Spool.slicer_filament, UserFilamentPreset.pushed_cloud_id):
+        if (await db.execute(select(column).where(column == old_id).limit(1))).first() is not None:
+            return True
+    return False
+
+
+async def _spoolman_naming(old_ids: set[str]) -> bool:
+    """Whether a Spoolman spool names one of ``old_ids`` as its slicer preset; False with Spoolman off."""
+    from backend.app.api.routes._spoolman_helpers import _extract_extra_str  # noqa: PLC0415
+    from backend.app.api.routes.spoolman_inventory import _client_for  # noqa: PLC0415
+    from backend.app.services import spoolman_source_changes  # noqa: PLC0415
+
+    source = await spoolman_source_changes.settled_snapshot()
+    if not source.enabled:
+        return False
+    client = await _client_for(source.enabled, source.url)
+    return any(
+        _extract_extra_str(spool.get("extra") or {}, "bambu_slicer_filament") in old_ids
+        for spool in await client.get_all_spools(allow_archived=True)
+    )
 
 
 def _is_cloud_ref(ref, old_id: str) -> bool:
@@ -244,7 +343,8 @@ async def _retarget_spoolman(moves: list[Move]) -> bool:
     Spoolman keeps a spool's preset in its extra fields, so this writes to the
     Spoolman server named by one settled snapshot of the source, and stops when
     the source changes on the way. Spoolman off leaves nothing behind; a spool it
-    refuses is skipped and the others still move.
+    refuses is skipped and the others still move. A name field Spoolman will not
+    create costs the shown name, never the id: the spools move without it.
     """
     from backend.app.api.routes._spoolman_helpers import _extract_extra_str  # noqa: PLC0415
     from backend.app.api.routes.spoolman_inventory import _client_for  # noqa: PLC0415
@@ -256,7 +356,7 @@ async def _retarget_spoolman(moves: list[Move]) -> bool:
     client = await _client_for(source.enabled, source.url)
     renumbered = {old_id: (cast(str, new_id), new_name) for old_id, new_id, new_name in moves}
     moved = refused = 0
-    name_field_ready = False
+    name_field: bool | None = None  # unknown until a spool needs it; False when Spoolman refused it
     for spool in await client.get_all_spools(allow_archived=True):
         target = renumbered.get(_extract_extra_str(spool.get("extra") or {}, "bambu_slicer_filament") or "")
         if target is None:
@@ -266,10 +366,14 @@ async def _retarget_spoolman(moves: list[Move]) -> bool:
             return False
         new_id, new_name = target
         fields = {"bambu_slicer_filament": json.dumps(new_id)}
-        if new_name:
-            if not name_field_ready:
+        if new_name and name_field is None:
+            try:
                 await client.ensure_extra_field("bambu_slicer_filament_name")
-                name_field_ready = True
+                name_field = True
+            except Exception as exc:  # noqa: BLE001 -- the ids still move, without the shown name
+                logger.warning("Spoolman refused the slicer preset name field; spools move without it: %s", exc)
+                name_field = False
+        if new_name and name_field:
             fields["bambu_slicer_filament_name"] = json.dumps(new_name)
         try:
             await client.merge_spool_extra(spool["id"], fields)

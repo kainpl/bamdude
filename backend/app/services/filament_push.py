@@ -129,10 +129,10 @@ async def push_family(db: AsyncSession, *, filament_id: str, ecosystem: str = "b
                         except BambuCloudUpdateFailed as failed:
                             # The copy was deleted and its new one refused: the old
                             # copy is back under another id, or gone, and the push
-                            # stays to be made (upstream #3930).
+                            # stays to be made (upstream #3930). Gone, what still
+                            # names it is reported left behind.
                             row.pushed_cloud_id = failed.restored_setting_id
-                            if failed.restored_setting_id:
-                                moved.append((old_id, failed.restored_setting_id, None))
+                            moved.append((old_id, failed.restored_setting_id, None))
                             raise
                         # Bambu "update" is delete+recreate — a NEW id comes back.
                         row.pushed_cloud_id = cloud_setting_id(data) or row.pushed_cloud_id
