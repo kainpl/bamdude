@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.extract_slicer_process_schema import Enumerators, enum_maps, object_checks
+from scripts.extract_slicer_process_schema import Enumerators, balanced, enum_maps, object_checks, statements
 
 PRINT_CONFIG = """
 static t_config_enum_values s_keys_map_SupportType {
@@ -466,6 +466,8 @@ NESTED_LW = "    " + LW.replace("\n            ", "\n                ")
 WIDTHS_UNREAD = "Print::validate checks each object's line widths in a form not read"
 HEIGHT_UNREAD = "Print::validate holds layer_height to the nozzle in a form not read"
 BRIDGE_UNREAD = "Print::validate checks the bridge width in a form not read"
+ORGANIC_UNREAD = "Print::validate checks the organic tree in a form not read"
+TIP = "                        if (object->config().tree_support_tip_diameter < extrusion_width - EPSILON)\n"
 
 
 def _changed(block: str, old: str, new: str) -> str:
@@ -523,6 +525,64 @@ CONDITIONED = {
         LOOP,
         LOOP + "            if (object->config().spiral_mode) break;\n",
         [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "an else after a message holding a semicolon": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        '            if (object->config().spiral_mode) err_msg = "spiral; no width";\n            else\n'
+        + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "an else after a character literal": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        "            if (object->config().spiral_mode) err_msg = ';';\n            else\n" + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "an else after a lambda": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        "            if (object->config().spiral_mode)\n"
+        '                std::for_each(walls.begin(), walls.end(), [&](int v) { err_msg = ""; (void) v; });\n'
+        "            else\n" + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "an else after a try": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        '            if (object->config().spiral_mode) try { err_msg = ""; } catch (...) { err_msg = "x"; }\n'
+        "            else\n" + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
+    ),
+    "a return of no refusal in the loop before the checks": (
+        BS_BLOCK,
+        LOOP,
+        LOOP + "            if (object->config().spiral_mode) return {};\n",
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "a return of no refusal before the loop": (
+        BS_BLOCK,
+        LOOP,
+        "        if (m_config.spiral_mode) return {std::string()};\n" + LOOP,
+        [HEIGHT_UNREAD, WIDTHS_UNREAD],
+    ),
+    "an organic tip under an else": (
+        ORCA_BLOCK,
+        TIP,
+        "                        if (object->config().wall_loops > 1) {}\n                        else\n" + TIP,
+        [ORGANIC_UNREAD],
+    ),
+    "an organic tip after a skip": (
+        ORCA_BLOCK,
+        TIP,
+        "                        if (object->config().wall_loops > 1) continue;\n" + TIP,
+        [ORGANIC_UNREAD],
+    ),
+    "a constexpr if": (
+        BS_BLOCK,
+        REGION_WIDTHS,
+        "            if constexpr (sizeof(double) > 4)\n" + REGION_WIDTHS,
+        [WIDTHS_UNREAD],
     ),
     "a layer height under an if": (
         BS_BLOCK,
@@ -602,13 +662,31 @@ def test_a_bridge_under_an_if_or_after_its_objects_continue_is_not_read():
         "return n; };\n",
         "            switch (object->config().wall_loops) { case 0: break; }\n",
         "            do {\n                if (object->config().spiral_mode) continue;\n            } while (false);\n",
+        "            do if (object->config().spiral_mode) continue; while (false);\n",
+        "            auto none = [&]() -> StringObjectException { if (object->config().spiral_mode) return {}; "
+        'return {L("x")}; };\n',
     ],
-    ids=["a nested loop's continue", "a lambda's own loop", "a switch's break", "a do loop's continue"],
+    ids=[
+        "a nested loop's continue",
+        "a lambda's own loop",
+        "a switch's break",
+        "a do loop's continue",
+        "a braceless do loop's continue",
+        "a lambda's own return of no refusal",
+    ],
 )
 def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
-    """A `continue` or `break` that leaves a loop which ended before the checks is not theirs."""
+    """A `continue` or `break` that leaves a loop which ended before the checks, or a `return` that ends a lambda the
+    checks are not in, is not theirs."""
     checks, notes = read(_changed(BS_BLOCK, LOOP, LOOP + skip), BS_HPP)
     assert [c["kind"] for c in checks] == ["layer_nozzle", "object_line_width"]
+    assert WIDTHS_UNREAD not in notes and HEIGHT_UNREAD not in notes
+
+
+def test_a_return_when_there_are_no_objects_leaves_the_checks_read():
+    """The checks stop when there are no objects; a slice has objects, so that stop is no condition of theirs."""
+    checks, notes = read("    if (m_objects.empty())\n        return {std::string()};\n" + BS_BLOCK, BS_HPP)
+    assert checks == read(BS_BLOCK, BS_HPP)[0]
     assert WIDTHS_UNREAD not in notes and HEIGHT_UNREAD not in notes
 
 
@@ -629,6 +707,40 @@ def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
         "            } else {\n"
         '                return {L("Layering needs many walls")};\n'
         "            }\n",
+        "            const PrintRegionConfig &rc = m_default_region_config;\n"
+        '            if (rc.wall_loops > 9) return {L("Too many walls")};\n',
+        "            const bool two = object->config().spiral_mode && object->config().wall_loops > 3;\n"
+        '            if (two) return {L("Two")};\n',
+        "            const bool belt = m_config.belt_printer.value && object->config().wall_loops > 3;\n"
+        '            if (belt) return {L("Belt")};\n',
+        "            const bool one = m_objects.size() == 1 && object->config().wall_loops > 3;\n"
+        '            if (one) return {L("One")};\n',
+        "            const int walls = object->config().wall_loops;\n"
+        "            const bool many = walls > 9;\n"
+        '            if (many) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        "                if (region.config().wall_loops > 9) many = true;\n"
+        "            }\n"
+        '            if (many) return {L("Many")};\n',
+        "            bool many = false;\n"
+        "            many |= object->config().wall_loops > 9;\n"
+        '            if (many) return {L("Many")};\n',
+        "            StringObjectException walls_err;\n"
+        '            walls_err.string = object->config().wall_loops > 9 ? L("Many") : "";\n'
+        "            if (!walls_err.string.empty()) return walls_err;\n",
+        '            switch (object->config().wall_loops) { case 1: return {L("One")}; default: break; }\n',
+        "            for (int i = 0; i < object->config().wall_loops; ++i)\n"
+        '                if (i > 9) return {L("Many")};\n',
+        "            for (const PrintRegion &region : object->all_regions()) {\n"
+        "                if (region.config().wall_loops < 9) continue;\n"
+        '                return {L("Many walls")};\n'
+        "            }\n",
+        "            if (object->config().wall_loops > 9) return {};\n"
+        '            if (object->has_raft()) return {L("Raft")};\n',
+        '            if (object->config().wall_loops > 9) BOOST_LOG_TRIVIAL(info) << "many; walls";\n'
+        '            else return {L("Few walls")};\n',
+        '            if (object->has_raft()) return {L("Too many walls; reduce them"), object, "wall_loops"};\n',
     ],
     ids=[
         "a local read from a configuration",
@@ -636,11 +748,27 @@ def test_a_skip_of_another_loop_leaves_the_checks_read(skip):
         "the defaults",
         "a named configuration",
         "the last else of a chain",
+        "a configuration named from the defaults",
+        "a local of two reads",
+        "a local whose first read is the printer's",
+        "a local read after a comparison",
+        "a local of a local",
+        "a local set under a condition",
+        "a compound assignment",
+        "a member of a local",
+        "a switch on the option",
+        "a counted loop's header",
+        "a skip before it",
+        "a return of no refusal before it",
+        "an else after a message holding a semicolon",
+        "a message holding a semicolon",
     ],
 )
 def test_a_refusal_naming_an_option_by_any_way_is_printed(refusal):
-    """However a refusal reaches the option – a local, an `else`'s `if`, the default configuration, a name given to a
-    configuration – it is named."""
+    """However a refusal reaches the option, it is named: in its own words; in anything it runs under – an `if` or an
+    `else`'s `if` around it, the header of a loop or `switch` that holds it, the `if` of a skip before it; through any
+    configuration – an object's, the defaults, a name given to one; or through a local, by everything assigned to it
+    and what that assignment runs under. A message's semicolon ends nothing."""
     block = _changed(BS_BLOCK, "            std::string err_msg;\n", refusal + "            std::string err_msg;\n")
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert "wall_loops" in next(note for note in notes if note.startswith("Print::validate names"))
@@ -658,6 +786,33 @@ def test_a_local_of_the_same_name_in_another_block_names_nothing():
     )
     _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
     assert not any("wall_loops" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        '            if (object->model_object()->has_custom_layering()) return {L("Custom layering needs more walls")};\n',
+        '            if (object->model_object()->walls_count() > 9) return {L("Too many")};\n',
+    ],
+    ids=["a word of a message", "a longer name"],
+)
+def test_a_name_that_is_not_the_local_names_nothing(refusal):
+    """A local's name met inside a message, or inside a longer name, is not the local: the refusal names nothing."""
+    block = _changed(
+        BS_BLOCK,
+        "            std::string err_msg;\n",
+        "            const int walls = object->config().wall_loops;\n"
+        "            (void) walls;\n" + refusal + "            std::string err_msg;\n",
+    )
+    _, notes = object_checks(HEAD + block + TAIL, BS_HPP, CONFIG_HEADER, FLOW, KEYS | {"wall_loops"}, DEFINES, ENUMS)
+    assert not any("wall_loops" in note for note in notes)
+
+
+def test_a_character_literal_is_no_bracket_and_no_end():
+    """A bracket or a semicolon written as a character is neither: brackets close and statements end past it."""
+    text = "f(')', ';', '\\'', '\\x29') + g;"
+    assert balanced(text, 1) == text.index(" + g")
+    assert [s.text for s in statements("x = ';'; y = ')';")] == ["x = ';'", "y = ')'"]
 
 
 def test_a_missing_print_validate_is_printed():

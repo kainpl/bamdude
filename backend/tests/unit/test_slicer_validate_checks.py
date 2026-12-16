@@ -261,6 +261,111 @@ def test_a_process_option_checked_in_another_form_is_printed():
     assert notes == ["validate checks enable_support, wall_loops in a form not read"]
 
 
+GOVERNS_MORE = {
+    "a bound over another check": (
+        """
+    if (cfg.wall_loops < 0) {
+        error_message.emplace("wall_loops", L("invalid value"));
+        if (cfg.top_shell_layers < 2)
+            error_message.emplace("top_shell_layers", L("invalid value"));
+    }
+""",
+        "top_shell_layers, wall_loops",
+    ),
+    "a braceless bound over a loop": (
+        """
+    if (cfg.wall_loops < 0)
+        for (int i = 0; i < 1; ++i)
+            if (cfg.top_shell_layers < 2)
+                error_message.emplace("top_shell_layers", L("invalid value"));
+""",
+        "top_shell_layers, wall_loops",
+    ),
+    "a chain that ends in a plain else": (
+        """
+    if (cfg.wall_loops < 0)
+        error_message.emplace("wall_loops", L("invalid value"));
+    else if (cfg.top_shell_layers < 2)
+        error_message.emplace("top_shell_layers", L("invalid value"));
+    else
+        error_message.emplace("bridge_flow", L("invalid value"));
+""",
+        "top_shell_layers, wall_loops",
+    ),
+    "an enum check over another check": (
+        ENUM_SELF.replace(
+            '        error_message.emplace("sparse_infill_pattern", L("invalid value"));\n',
+            '        error_message.emplace("sparse_infill_pattern", L("invalid value"));\n'
+            '        if (cfg.wall_loops < 0) error_message.emplace("wall_loops", L("invalid value"));\n',
+        ),
+        "sparse_infill_pattern, wall_loops",
+    ),
+    "a requirement over another check": (
+        SPIRAL.replace(
+            '            error_message.emplace("wall_loops", L("invalid value"));\n',
+            '            error_message.emplace("wall_loops", L("invalid value"));\n'
+            "            if (cfg.top_shell_layers < 2)\n"
+            '                error_message.emplace("top_shell_layers", L("invalid value"));\n',
+        ),
+        "enable_support, sparse_infill_density, spiral_mode, top_shell_layers, wall_loops",
+    ),
+    "a full density over another check": (
+        FULL_DENSITY.replace(
+            '        error_message.emplace("sparse_infill_pattern", cfg.sparse_infill_pattern.serialize());\n',
+            '        error_message.emplace("sparse_infill_pattern", cfg.sparse_infill_pattern.serialize());\n'
+            '        if (cfg.wall_loops < 0) error_message.emplace("wall_loops", L("invalid value"));\n',
+        ),
+        "sparse_infill_density, sparse_infill_pattern, top_surface_pattern, wall_loops",
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", GOVERNS_MORE)
+def test_a_check_that_governs_more_or_runs_under_another_is_printed(shape):
+    """A check is read only when it runs under nothing else and its `if` governs nothing but its refusal: one inside
+    another check, in a loop, in a chain that ends in a plain `else`, or over another check, is printed – never read
+    as applying always."""
+    block, names = GOVERNS_MORE[shape]
+    assert block not in (ENUM_SELF, SPIRAL, FULL_DENSITY)
+    single, combined, notes = checks(block)
+    assert (single, combined) == ({}, [])
+    assert notes == [f"validate checks {names} in a form not read"]
+
+
+def test_an_else_if_chain_of_refusals_is_read_link_by_link():
+    """An `else if` refuses when the checks before it do not, and those refuse anyway: each link is read as its own."""
+    single, _, notes = checks(
+        """
+    if (cfg.wall_loops < 0)
+        error_message.emplace("wall_loops", L("invalid value"));
+    else if (cfg.top_shell_layers < 2)
+        error_message.emplace("top_shell_layers", L("invalid value"));
+"""
+    )
+    assert notes == []
+    assert single == {
+        "wall_loops": {"value": 0, "exclusive": False},
+        "top_shell_layers": {"value": 2, "exclusive": False},
+    }
+
+
+def test_a_range_loop_or_line_widths_that_name_another_option_are_printed():
+    """The range loop is read only while it names no process option, the line widths only while their block names
+    none but the widths."""
+    tail = TAIL.replace("if (opt->is_vector())", "if (opt->is_vector() || cfg.wall_loops > 9)")
+    assert tail != TAIL
+    _, _, notes = validate_checks(HEAD + tail, KEYS, BS_DEFINES, SCHEMA)
+    assert notes == ["validate checks wall_loops in a form not read"]
+    widths = WIDTHS_BS.replace(
+        "        const char *widths[]", "        if (cfg.wall_loops > 9) return;\n        const char *widths[]"
+    )
+    assert widths != WIDTHS_BS
+    _, combined, notes = checks(widths)
+    assert combined == []
+    assert "validate checks the line widths in a form not read" in notes
+    assert "validate checks line_width, outer_wall_line_width, wall_loops in a form not read" in notes
+
+
 def test_a_missing_validate_is_printed():
     assert validate_checks("void other() {}", KEYS, BS_DEFINES, SCHEMA) == (
         {},
