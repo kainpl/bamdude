@@ -18,6 +18,7 @@ import pytest
 from scripts.extract_slicer_process_schema import (
     Enumerators,
     balanced,
+    def_statements,
     enum_maps,
     function_body,
     object_checks,
@@ -933,15 +934,18 @@ def test_a_character_literal_is_no_bracket_and_no_end():
 
 
 def test_a_raw_string_and_a_digit_separator_are_read_as_written():
-    """A raw string may hold a quote, a bracket and a comment's mark, and a digit separator opens no literal: every
-    scan of the source reads them as the compiler does."""
+    """A string, a raw one among them, may hold a quote, a bracket, a comma, a semicolon and a comment's mark, and a
+    digit separator opens no literal: every scan of the source – comments, brackets, lists, statements – reads them
+    as the compiler does."""
     src = 'void f()\n{\n    auto s = R"x(a)"; // b)x";\n    int n = 1\'000; // it\'s\n    if (n) {}\n}\n'
     stripped = strip_comments(src)
     assert 'R"x(a)"; // b)x"' in stripped
     assert "it's" not in stripped
     assert function_body(stripped, "void f()").strip().endswith("if (n) {}")
     assert balanced('(R"x(a)"; b)x")', 0) == len('(R"x(a)"; b)x")')
-    assert split_top('R"(a, b)", c') == ['R"(a, b)"', "c"]
+    assert split_top('R"x(a)", b)x", c') == ['R"x(a)", b)x"', "c"]
+    assert split_top("\"a, b\", '(', c") == ['"a, b"', "'('", "c"]
+    assert def_statements('def->tooltip = L("a)"); def->min = 1;') == ['def->tooltip = L("a)")', "def->min = 1"]
 
 
 def test_a_missing_print_validate_is_printed():
