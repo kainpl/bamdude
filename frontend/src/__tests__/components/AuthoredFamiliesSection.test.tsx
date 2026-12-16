@@ -123,6 +123,34 @@ describe('AuthoredFamiliesSection', () => {
     );
   });
 
+  it('a Bambu push that lost a copy says the next push saves a new one', async () => {
+    server.use(
+      http.get('/api/v1/cloud/status', () => HttpResponse.json({ is_authenticated: true })),
+      http.post('/api/v1/filament-families/:id/push', () =>
+        HttpResponse.json({
+          results: [
+            {
+              name: 'Poly PETG B @P1S',
+              status: 'error',
+              setting_id: null,
+              detail: 'Failed to update setting: no. The previous version could not be restored.',
+              references_left_behind: ['database_lost'],
+            },
+          ],
+        }),
+      ),
+    );
+    render(<AuthoredFamiliesSection />);
+    const bambu = await screen.findByRole('button', { name: /Bambu/ });
+    await waitFor(() => expect(bambu).toBeEnabled());
+
+    fireEvent.click(bambu);
+
+    // No Create here: the push saves a new copy next time, and what named the lost one is pointed at it.
+    expect(await screen.findByText(/still name the cloud copy that was lost – push again/)).toBeInTheDocument();
+    expect(screen.queryByText(/Create saves it again/)).not.toBeInTheDocument();
+  });
+
   it('deleting a family with its cloud copies reads the cloud lists again', async () => {
     server.use(
       http.delete('/api/v1/filament-families/:id', ({ request }) => {

@@ -7363,6 +7363,11 @@ export default {
         updated: 'Preset updated',
         leftInDatabase: 'Some saved slice settings, spools or pushed presets still name this preset\'s previous version – choose it there again.',
         leftInSpoolman: 'Spoolman could not be updated: its spools still name this preset\'s previous version – choose it on them again.',
+        lostInDatabase: 'Some saved slice settings, spools or pushed presets still name the preset that was lost – Create saves it again and moves them to it.',
+        lostInSpoolman: 'Spoolman spools may still name the preset that was lost – Create saves it again and moves them to it.',
+        lostCopyInDatabase: 'Some saved slice settings or spools still name the cloud copy that was lost – push again, then choose the new copy there.',
+        lostCopyInSpoolman: 'Spoolman spools may still name the cloud copy that was lost – push again, then choose the new copy on them.',
+        notMoved: 'What named the lost preset (saved slice settings, spools, Spoolman) still names it – choose this preset there again.',
         fieldAdded: 'Field "{{key}}" added',
         exported: 'Preset exported'
       },

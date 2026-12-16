@@ -233,7 +233,11 @@ export class ApiError extends Error {
   /** `cloud_edit_refused`: the id the deleted Bambu Cloud preset was posted again under, or null
    *  when it was not (or whether the edit was saved could not be found out). */
   restoredSettingId?: string | null;
-  /** `cloud_edit_refused`: what still names the preset's old id (`database`, `spoolman`). */
+  /** `cloud_edit_refused` with no restored id: the token a create hands back (`replaces_token`) to
+   *  prove the loss, so what named the lost preset follows the new one; null when there is none. */
+  lostToken?: string | null;
+  /** `cloud_edit_refused`: what still names the preset's old id (`database`, `spoolman`, or for a
+   *  preset gone with no new id `database_lost`, `spoolman_lost`). */
   referencesLeftBehind?: string[];
   constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
     super(message);
@@ -876,6 +880,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   if (code === 'cloud_edit_refused') {
     refusal.restoredSettingId =
       typeof detail?.restored_setting_id === 'string' && detail.restored_setting_id ? detail.restored_setting_id : null;
+    refusal.lostToken = typeof detail?.lost_token === 'string' && detail.lost_token ? detail.lost_token : null;
     if (Array.isArray(detail?.references_left_behind)) {
       refusal.referencesLeftBehind = (detail.references_left_behind as unknown[]).filter(
         (place): place is string => typeof place === 'string',
@@ -6574,8 +6579,8 @@ export interface SlicerSettingCreate {
   name: string;
   base_id: string;
   setting: Record<string, unknown>;
-  // The id of a preset an edit lost: what BamDude stored under it follows the new one.
-  replaces?: string;
+  // The `lost_token` of an edit that lost its preset: what BamDude stored under the lost id follows the new one.
+  replaces_token?: string;
 }
 
 export interface SlicerSettingUpdate {

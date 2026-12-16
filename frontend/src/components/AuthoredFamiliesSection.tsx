@@ -65,7 +65,7 @@ export function AuthoredFamiliesSection() {
         // A push creates or renumbers Bambu Cloud copies (upstream #3930).
         refreshCloudPresetLists(queryClient);
         const leftBehind = [...new Set(results.flatMap((r) => r.references_left_behind ?? []))];
-        for (const warning of referencesLeftBehindWarnings(t, leftBehind)) showToast(warning, 'warning');
+        for (const warning of referencesLeftBehindWarnings(t, leftBehind, 'push')) showToast(warning, 'warning');
       }
       const conflictRows = results.filter((r) => r.status === 'conflict');
       const errors = results.filter((r) => r.status === 'error');

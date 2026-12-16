@@ -15,6 +15,7 @@ const base = '*/api/v1';
 const custom = { setting_id: 'PFUS-edit-1', name: 'My PETG @BBL X1C', type: 'filament', is_custom: true };
 const builtin = { setting_id: 'GFSA00', name: 'Bambu PLA Basic @BBL X1C', type: 'filament', is_custom: false };
 const RESTORED = 'PFUS-back-3';
+const LOST_TOKEN = 'proof-of-the-lost-preset';
 let queryClient: QueryClient;
 let listReads: number;
 
@@ -87,6 +88,7 @@ const refusedEdit = (restored: string | null, left: string[] = []) =>
         error: 'cloud_edit_refused',
         message: `Failed to update setting: The name is taken. The previous version ${restored ? 'was restored' : 'could not be restored'}.`,
         restored_setting_id: restored,
+        lost_token: restored ? null : LOST_TOKEN,
         references_left_behind: left,
       },
     },
@@ -136,7 +138,7 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
   it('after a refused edit that lost the preset, Create saves what the editor holds', async () => {
     const posted: unknown[] = [];
     server.use(
-      http.put(`${base}/cloud/settings/:id`, () => refusedEdit(null)),
+      http.put(`${base}/cloud/settings/:id`, () => refusedEdit(null, ['database_lost', 'spoolman_lost'])),
       http.post(`${base}/cloud/settings`, async ({ request }) => {
         posted.push(await request.json());
         return HttpResponse.json({ setting_id: 'PFUS-new-5', name: custom.name, references_left_behind: ['spoolman'] });
@@ -145,16 +147,47 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     const { user, invalidate } = await saveAnEdit({ typed: true });
 
     const create = await screen.findByRole('button', { name: 'Create' });
+    // What still names the lost preset is said for this door: Create moves it.
+    expect(await screen.findByText(/pushed presets still name the preset that was lost – Create saves it again/)).toBeInTheDocument();
+    expect(await screen.findByText(/Spoolman spools may still name the preset that was lost/)).toBeInTheDocument();
+    // It is created again as the type and base it was.
+    expect(screen.getByDisplayValue('Filament preset')).toBeDisabled();
+    expect(screen.getByDisplayValue(builtin.name)).toBeDisabled();
     invalidate.mockClear();
     await user.click(create);
 
     await waitFor(() => expect(posted).toHaveLength(1));
     // The preset itself and the edit, not a bare child of the base: the editor was the last
     // place that held it.
-    // It names the lost id, so what named that one follows the new preset; what could not is said.
-    expect(posted[0]).toMatchObject({ type: 'filament', name: custom.name, setting: EDITED, replaces: custom.setting_id });
+    // It hands back the refusal's token, so what named the lost id follows the new preset; what could not is said.
+    expect(posted[0]).toMatchObject({
+      type: 'filament', name: custom.name, base_id: builtin.setting_id, setting: EDITED, replaces_token: LOST_TOKEN,
+    });
     await waitFor(() => expect(dropped(invalidate.mock.calls)).toEqual(expect.arrayContaining(EVERY_LIST)));
     expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+  });
+
+  it('a lost root preset is created again with no base', async () => {
+    const posted: unknown[] = [];
+    server.use(
+      http.get(`${base}/cloud/settings/:id`, ({ params }) => HttpResponse.json({
+        setting_id: params.id, name: custom.name, base_id: '', setting: { filament_type: 'PETG' },
+      })),
+      http.put(`${base}/cloud/settings/:id`, () => refusedEdit(null)),
+      http.post(`${base}/cloud/settings`, async ({ request }) => {
+        posted.push(await request.json());
+        return HttpResponse.json({ setting_id: 'PFUS-new-7', name: custom.name, references_left_behind: [] });
+      }),
+    );
+    const { user } = await saveAnEdit();
+
+    const create = await screen.findByRole('button', { name: 'Create' });
+    await waitFor(() => expect(create).not.toBeDisabled());
+    await user.click(create);
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    // Never a child of a preset it was not: a root preset has no base.
+    expect(posted[0]).toMatchObject({ base_id: '', replaces_token: LOST_TOKEN });
   });
 
   it('a duplicate starts from the copied preset\'s values', async () => {
@@ -171,7 +204,7 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
 
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ setting: { filament_type: 'PETG' } });
-    expect(posted[0]).not.toHaveProperty('replaces');  // a copy replaces nothing
+    expect(posted[0]).not.toHaveProperty('replaces_token');  // a copy replaces nothing
   });
 
   it('reads every list again after a delete', async () => {
