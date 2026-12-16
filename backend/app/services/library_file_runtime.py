@@ -26,6 +26,11 @@ class UploadWritesClosed(RuntimeError):
     pass
 
 
+#: What a refused library write says: a data restore closes them from its start until the process restarts
+#: (only lifespan start reopens them).
+UPLOADS_CLOSED = "Library uploads are unavailable from the start of a data restore until BamDude restarts"
+
+
 class UploadWriteOwner:
     """Own raw upload writes until the actual syscall ends; restore closes admission before draining."""
 

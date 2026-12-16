@@ -107,6 +107,7 @@ from backend.app.services.design_settings import (
 )
 from backend.app.services.entity_codes import code_for
 from backend.app.services.filament_requirements import annotate_rack_groups
+from backend.app.services.library_file_runtime import UPLOADS_CLOSED
 from backend.app.services.library_folder_access import (
     FolderActor,
     FolderIndex,
@@ -974,7 +975,7 @@ async def save_3mf_bytes_to_library(
             await upload_writes.run(_write_upload, file_path, content)
             content_size = len(content)
     except UploadWritesClosed as exc:
-        raise HTTPException(503, "Library uploads are unavailable while storage is being restored") from exc
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 
@@ -3840,7 +3841,14 @@ async def slice_and_persist(
     # already has a PNG, so it only fills the blanks. Best-effort: returns the
     # bytes unchanged on any render error, so a slice never fails on a thumb.
     await db.commit()  # release destination lookup before file preparation
-    await preview_disk(out_path.write_bytes, sliced_bytes)
+    # A new library file's initial write, owned like every other (``upload_writes``): a
+    # restore drains it before replacing the storage, or refuses.
+    from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
+
+    try:
+        await upload_writes.run(_write_upload, out_path, sliced_bytes)
+    except UploadWritesClosed as exc:
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     prepared = await _prepare_library_source(out_path, out_filename)
     thumbnail_relative = await _publish_prepared_thumbnail(prepared)
@@ -4463,7 +4471,7 @@ async def store_library_upload(
     try:
         content_size = await upload_writes.run(_adopt_staged, file_path, staged)
     except UploadWritesClosed as exc:
-        raise HTTPException(503, "Library uploads are unavailable while storage is being restored") from exc
+        raise HTTPException(503, UPLOADS_CLOSED) from exc
 
     from backend.app.services.library_file_runtime import get_library_file_runtime
 

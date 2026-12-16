@@ -138,7 +138,7 @@ _STATE = "downtime_photos_after_commit"
 _tasks: set[asyncio.Task] = set()
 _SHUTDOWN_GRACE_SECONDS = 5.0
 
-RESTORE_CLOSED = "Downtime photos are unavailable while storage is being restored"
+RESTORE_CLOSED = "Downtime photos are unavailable from the start of a data restore until BamDude restarts"
 
 
 class _PhotoWriteOwner:

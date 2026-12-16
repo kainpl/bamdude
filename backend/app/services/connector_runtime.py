@@ -39,7 +39,7 @@ DRAIN_SECONDS = 30
 COMPACTION_INTERVAL_SECONDS = 6 * 3600
 FENCE_NAME = ".connector-restore-pending"
 
-RESTORING = "The slicer connector is unavailable while storage is being restored."
+RESTORING = "The slicer connector is unavailable from the start of a data restore until BamDude restarts."
 T = TypeVar("T")
 BUSY = "The slicer connector is busy; retry shortly."
 
