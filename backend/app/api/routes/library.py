@@ -5942,6 +5942,14 @@ async def get_library_file_filament_requirements(
             if full_slots and filaments:
                 filaments = expand_to_project_slots(zf, filaments)
 
+            # What the plate's objects set for themselves, sliced file or not: the
+            # slice lays it over its settings for every 3MF, and the dialog lays it
+            # over its own.
+            if plate_id is not None:
+                from backend.app.services.slicer_3mf_convert import plate_object_settings
+
+                object_slot_settings = await asyncio.to_thread(plate_object_settings, file_path, plate_id)
+
             # Unsliced project files: slice_info had no per-plate data.
             # Return the FULL project_settings.config AMS slot list so the
             # slicer CLI receives a profile for every project slot
@@ -5963,11 +5971,9 @@ async def get_library_file_filament_requirements(
                     # file's own settings can disagree, and then the slot the job
                     # printed with was the one the dialog greyed out (upstream
                     # #3797). The preview answers only files that do not say.
-                    from backend.app.services.slicer_3mf_convert import plate_object_settings, plate_used_slots
+                    from backend.app.services.slicer_3mf_convert import plate_used_slots
 
                     used_slot_ids = await asyncio.to_thread(plate_used_slots, file_path, plate_id) or set()
-                    # What the plate's objects set for themselves: the dialog lays it over its own settings.
-                    object_slot_settings = await asyncio.to_thread(plate_object_settings, file_path, plate_id)
                     if not used_slot_ids:
                         preview = await _try_preview_slice_filaments(
                             db,
