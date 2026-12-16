@@ -224,6 +224,26 @@ async def test_a_restore_whose_answer_was_lost_is_found_in_the_list(async_client
     assert pipeline.printer_preset_id == BACK
 
 
+async def test_a_lost_restore_with_no_list_from_before_adopts_nothing(async_client, db_session, bambu):
+    """The restore's answer is lost and nothing tells a new "Mine" from one that was there: none is taken."""
+    await _sign_in(db_session)
+    ids = await _references(db_session)
+    bambu(
+        _edit(
+            [(400, {"message": "The name is taken"}), httpx.ReadTimeout("slow")],
+            _listing((BACK, "Mine")),
+            before=(500, {}),
+        )
+    )
+
+    resp = await async_client.put(f"/api/v1/cloud/settings/{OLD}", json={"name": "Mine 2", "setting": {}})
+
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["detail"]["restored_setting_id"] is None
+    pipeline, _spool, _pushed = await _read(db_session, ids)
+    assert pipeline.printer_preset_id == OLD
+
+
 async def test_when_the_restore_is_refused_too_nothing_moves(async_client, db_session, bambu, monkeypatch):
     await _sign_in(db_session)
     ids = await _references(db_session)
