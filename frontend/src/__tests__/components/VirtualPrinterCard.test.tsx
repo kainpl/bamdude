@@ -48,6 +48,7 @@ const createMockPrinter = (overrides: Partial<VirtualPrinterConfig> = {}): Virtu
   enabled: false,
   mode: 'file_manager',
   save_ams_mapping: false,
+  send_to_library: false,
   model: 'BL-P001',
   model_name: 'X1C',
   nozzle_diameter: '0.4',
@@ -358,5 +359,30 @@ describe('VirtualPrinterCard - an H2C is told apart by its serial', () => {
     await user.selectOptions(option.closest('select')!, '21');
 
     expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { target_printer_id: 21, model: 'O1C' });
+  });
+});
+
+describe('VirtualPrinterCard «Send» goes to the library', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(multiVirtualPrinterApi.update).mockResolvedValue(createMockPrinter());
+  });
+
+  it.each(['print_queue', 'auto_queue'] as const)('offers it in the queue mode %s and saves the switch', async (mode) => {
+    const user = userEvent.setup();
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode, send_to_library: true })} models={models} />);
+
+    const toggle = await screen.findByRole('switch', { name: '“Send” saves to the library only' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+
+    expect(multiVirtualPrinterApi.update).toHaveBeenCalledWith(1, { send_to_library: false });
+  });
+
+  it.each(['file_manager', 'proxy'] as const)('is not offered in the mode %s', async (mode) => {
+    render(<VirtualPrinterCard defaultExpanded printer={createMockPrinter({ mode, send_to_library: true })} models={models} />);
+
+    await screen.findByText('Test VP');
+    expect(screen.queryByRole('switch', { name: '“Send” saves to the library only' })).not.toBeInTheDocument();
   });
 });

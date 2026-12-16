@@ -688,3 +688,35 @@ class TestSlicerCertInstallerApi:
         response = await async_client.get("/api/v1/virtual-printers/ca-certificate/installer/amiga")
 
         assert response.status_code == 422
+
+
+class TestVirtualPrinterSendToLibraryAPI:
+    """«Send» goes to the library (#153): on for a VP made now, a round trip through PUT and GET."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_new_virtual_printer_takes_it_on(self, async_client: AsyncClient):
+        response = await async_client.post(
+            "/api/v1/virtual-printers",
+            json={"name": "SendDefault", "mode": "auto_queue", "access_code": "12345678"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["send_to_library"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_put_switches_it_and_get_reads_it(self, async_client: AsyncClient):
+        vp_id = (
+            await async_client.post(
+                "/api/v1/virtual-printers",
+                json={"name": "SendRoundTrip", "mode": "auto_queue", "access_code": "12345678"},
+            )
+        ).json()["id"]
+
+        update = await async_client.put(f"/api/v1/virtual-printers/{vp_id}", json={"send_to_library": False})
+        assert update.status_code == 200, update.text
+        assert update.json()["send_to_library"] is False
+        # null is "not sent": the setting stays as it is.
+        update = await async_client.put(f"/api/v1/virtual-printers/{vp_id}", json={"send_to_library": None})
+        assert update.json()["send_to_library"] is False
+        assert (await async_client.get(f"/api/v1/virtual-printers/{vp_id}")).json()["send_to_library"] is False

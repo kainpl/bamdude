@@ -85,6 +85,7 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
   const [localQueueForceColorMatch, setLocalQueueForceColorMatch] = useState(printer.queue_force_color_match ?? false);
   const [localGcodeInjection, setLocalGcodeInjection] = useState(printer.gcode_injection ?? false);
   const [localSaveAmsMapping, setLocalSaveAmsMapping] = useState(printer.save_ams_mapping ?? false);
+  const [localSendToLibrary, setLocalSendToLibrary] = useState(printer.send_to_library ?? false);
   const [localTailscaleDisabled, setLocalTailscaleDisabled] = useState(printer.tailscale_disabled ?? true);
   const [showAccessCode, setShowAccessCode] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -108,6 +109,7 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
       setLocalQueueForceColorMatch(printer.queue_force_color_match ?? false);
       setLocalGcodeInjection(printer.gcode_injection ?? false);
       setLocalSaveAmsMapping(printer.save_ams_mapping ?? false);
+      setLocalSendToLibrary(printer.send_to_library ?? false);
       setLocalTailscaleDisabled(printer.tailscale_disabled ?? true);
     }
   }, [printer, pendingAction]);
@@ -536,6 +538,40 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                 </div>
               );
             })()}
+
+            {/* «Send» goes to the library (#153): Print in the slicer queues the file as this mode
+                says; Send only stores it in the library. */}
+            {(localMode === 'print_queue' || localMode === 'auto_queue') && (
+              <div className="pt-2 border-t border-bambu-dark-tertiary">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-white text-sm font-medium">{t('virtualPrinter.sendToLibrary.title')}</div>
+                    <div className="text-[10px] text-bambu-gray">{t('virtualPrinter.sendToLibrary.description')}</div>
+                  </div>
+                  <button
+                    role="switch"
+                    aria-checked={localSendToLibrary}
+                    aria-label={t('virtualPrinter.sendToLibrary.title')}
+                    onClick={() => {
+                      const newVal = !localSendToLibrary;
+                      setLocalSendToLibrary(newVal);
+                      setPendingAction('sendToLibrary');
+                      updateMutation.mutate({ send_to_library: newVal });
+                    }}
+                    disabled={pendingAction === 'sendToLibrary'}
+                    className={`relative w-10 h-5 rounded-full transition-colors flex-shrink-0 ${
+                      localSendToLibrary ? 'bg-bambu-green' : 'bg-bambu-dark-tertiary'
+                    } ${pendingAction === 'sendToLibrary' ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform ${
+                        localSendToLibrary ? 'translate-x-5' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Force colour match — auto_queue only (#1188). When on, the VP intake
                 lifts per-slot type+color from each 3MF and pins them as

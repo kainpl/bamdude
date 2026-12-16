@@ -60,6 +60,8 @@ class VirtualPrinterCreate(BaseModel):
     queue_force_color_match: bool = False
     gcode_injection: bool = False
     save_ams_mapping: bool = False
+    # Queue modes: Print queues, Send stays in the library (#153). On for a VP made now.
+    send_to_library: bool = True
     bind_ip: str | None = None
     remote_interface_ip: str | None = None
     tailscale_disabled: bool = True
@@ -86,6 +88,7 @@ class VirtualPrinterUpdate(BaseModel):
     queue_force_color_match: bool | None = None
     gcode_injection: bool | None = None
     save_ams_mapping: bool | None = None
+    send_to_library: bool | None = None
     bind_ip: str | None = None
     remote_interface_ip: str | None = None
     tailscale_disabled: bool | None = None
@@ -150,6 +153,7 @@ async def _vp_to_dict(vp, db: AsyncSession, status: dict | None = None) -> dict:
         "queue_force_color_match": vp.queue_force_color_match,
         "gcode_injection": vp.gcode_injection,
         "save_ams_mapping": vp.save_ams_mapping,
+        "send_to_library": vp.send_to_library,
         "bind_ip": vp.bind_ip,
         "remote_interface_ip": vp.remote_interface_ip,
         "tailscale_disabled": vp.tailscale_disabled,
@@ -338,6 +342,7 @@ async def create_virtual_printer(
         queue_force_color_match=body.queue_force_color_match,
         gcode_injection=body.gcode_injection,
         save_ams_mapping=body.save_ams_mapping,
+        send_to_library=body.send_to_library,
         bind_ip=body.bind_ip,
         remote_interface_ip=body.remote_interface_ip,
         tailscale_disabled=body.tailscale_disabled,
@@ -505,6 +510,7 @@ async def get_connect_info(
                 # What the virtual printer advertises and its certificate names.
                 "address": vp.remote_interface_ip or vp.bind_ip or "",
                 "target_printer_name": target_name,
+                "send_to_library": vp.send_to_library,
                 "running": bool(instance and instance.is_running),
             }
         )
@@ -641,6 +647,8 @@ async def update_virtual_printer(
         vp.gcode_injection = body.gcode_injection
     if body.save_ams_mapping is not None:
         vp.save_ams_mapping = body.save_ams_mapping
+    if body.send_to_library is not None:
+        vp.send_to_library = body.send_to_library
     if body.bind_ip is not None:
         vp.bind_ip = body.bind_ip
     if body.remote_interface_ip is not None:
