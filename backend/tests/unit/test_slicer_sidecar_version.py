@@ -56,7 +56,12 @@ class TestOlderThanNeeded:
         # Sidecar 1 hands a cloud / imported copy of a stock 0.6 printer preset
         # to the CLI as a user preset of its 0.4 sibling; 2 does not.
         assert sidecar_is_outdated(1) is True
-        assert sidecar_is_outdated(2) is False
+
+    def test_a_sidecar_that_drops_a_minus_one_is_older(self):
+        # Sidecars 1 to 3 drop every -1 a slice is sent, so an automatic value
+        # picked in the Slice dialog is sliced with the preset's; 4 keeps it.
+        assert sidecar_is_outdated(3) is True
+        assert sidecar_is_outdated(4) is False
 
 
 @pytest.fixture

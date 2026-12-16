@@ -130,7 +130,11 @@ _shared_http_client: httpx.AsyncClient | None = None
 #   2  a printer profile named as a stock preset is that stock preset (a
 #      cloud / imported copy of a 0.2 / 0.6 / 0.8 printer is no longer sliced
 #      as a user preset of its 0.4 sibling).
-REQUIRED_SIDECAR_VERSION = 2
+#   3  nothing this backend asks for.
+#   4  a -1 the slice is sent is kept (Bambu Studio's automatic support walls
+#      and raft expansion, the bottom interface layers "the same as the top");
+#      an older sidecar replaced it with the preset's value.
+REQUIRED_SIDECAR_VERSION = 4
 
 
 def sidecar_version_of(health_body: object) -> int | None:
