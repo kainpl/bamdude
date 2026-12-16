@@ -1,10 +1,14 @@
 /**
- * Evaluates OrcaSlicer's `toggle_print_fff_options` enable/disable rules so our
- * process-settings panel greys out the same fields the real slicer does.
+ * Evaluates a slicer's `toggle_print_fff_options` rules (Bambu Studio's or
+ * OrcaSlicer's) so the process-settings panel greys out and hides the same
+ * options the slicer does.
  *
- * The vendored `process-toggle-rules.json` carries the rules verbatim from the
- * C++ source: each rule is a list of option keys plus an `enable_if` expression
- * written in C++, referencing named locals that are themselves C++ expressions.
+ * A slicer's `process-toggle-rules.json` carries the rules as its C++ source
+ * runs them (`scripts/extract_slicer_process_schema.py`): each rule is a list
+ * of option keys plus an `enable_if` expression written in C++ – one per
+ * option and kind, the later toggle of it already folded in – referencing
+ * named locals that are themselves C++ expressions. A rule marked `hide` is a
+ * `toggle_line`, which hides the option; the rest grey it out.
  * Rather than hand-translate a subset (which is what upstream's own evaluator
  * does — 11 of 68 locals, the rest silently enabled), this interprets the
  * expressions directly and resolves locals recursively, so a local defined in
@@ -424,19 +428,29 @@ function enumCandidates(symbol: string): string[] {
 
 export interface ToggleRules {
   locals: Record<string, string>;
-  rules: Array<{ fields: string[]; enable_if: string }>;
+  /** `hide`: the slicer hides the option's line (`toggle_line`); otherwise it greys the field out. */
+  rules: Array<{ fields: string[]; enable_if: string; hide?: boolean }>;
+}
+
+export interface ToggleStates {
+  /** Every option the current settings switch off, hidden or greyed. */
+  off: Set<string>;
+  /** Those of them the slicer hides rather than greys out. */
+  hidden: Set<string>;
 }
 
 /**
- * Returns the set of option keys the current settings disable.
+ * The options the current settings switch off, and which of them the slicer
+ * hides.
  *
  * Only rules that evaluate to a definite `false` contribute; unknown and true
- * both leave the field enabled.
+ * both leave the option enabled and shown.
  */
-export function disabledKeys(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Set<string> {
+export function toggleStates(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): ToggleStates {
   const cfg = makeConfigReader(settings, schema);
   const memo = new Map<string, Value>();
-  const disabled = new Set<string>();
+  const off = new Set<string>();
+  const hidden = new Set<string>();
 
   for (const rule of toggles.rules) {
     // The C++ helper takes `(expr, variant_index)`; only the first part is the
@@ -445,10 +459,18 @@ export function disabledKeys(settings: Record<string, SettingValue>, schema: Pro
     if (!condition) continue;
     const evaluator = new Evaluator(cfg, toggles.locals, schema, new Set(), memo);
     if (asBoolean(evaluator.evaluate(condition)) === false) {
-      for (const field of rule.fields) disabled.add(field);
+      for (const field of rule.fields) {
+        off.add(field);
+        if (rule.hide) hidden.add(field);
+      }
     }
   }
-  return disabled;
+  return { off, hidden };
+}
+
+/** The option keys the current settings switch off, hidden or greyed. */
+export function disabledKeys(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Set<string> {
+  return toggleStates(settings, schema, toggles).off;
 }
 
 /**

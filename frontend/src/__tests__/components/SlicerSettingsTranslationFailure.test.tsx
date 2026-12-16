@@ -5,7 +5,7 @@ import i18n from '../../i18n';
 import SlicerSettingsPanel from '../../components/SlicerSettingsPanel';
 import type { SettingValue } from '../../types/slicerSettings';
 
-vi.mock('../../data/slicer/process-uk.json', () => { throw new Error('optional chunk unavailable'); });
+vi.mock('../../data/slicer/orcaslicer/process-uk.json', () => { throw new Error('optional chunk unavailable'); });
 afterEach(async () => { await act(() => i18n.changeLanguage('en')); });
 
 it.each(['en', 'uk'])('edits the form in %s when the optional dictionary rejects', async (language) => {
@@ -13,7 +13,7 @@ it.each(['en', 'uk'])('edits the form in %s when the optional dictionary rejects
   const changed = vi.fn();
   function Harness() {
     const [values, setValues] = useState<Record<string, SettingValue>>({});
-    return <SlicerSettingsPanel values={values} onChange={(next, serialized) => { setValues(next); changed(serialized); }} />;
+    return <SlicerSettingsPanel slicer="orcaslicer" values={values} onChange={(next) => { setValues(next); changed(next); }} />;
   }
   render(<Harness />);
   const layer = await screen.findByLabelText('Layer height');

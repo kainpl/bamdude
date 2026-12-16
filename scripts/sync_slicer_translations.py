@@ -1,8 +1,15 @@
-"""Extract the panel's Ukrainian strings from OrcaSlicer's pinned gettext catalog.
+"""Extract the panel's Ukrainian strings from each slicer's pinned gettext catalog.
 
 Development only: pip install polib==1.2.0
-Run from any directory; --catalog allows offline regeneration, --check verifies it.
+Run from any directory. ``--slicer`` picks one slicer (default: every one);
+``--catalog`` regenerates one slicer offline from a local copy of its catalog,
+``--check`` verifies the committed output instead of writing it.
+
+Each slicer's catalog is pinned to the release its panel data was extracted from
+(``scripts/extract_slicer_process_schema.py``), by commit and SHA-256.
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -10,29 +17,80 @@ import json
 import re
 import urllib.request
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import polib
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "frontend/src/data/slicer"
-COMMIT = "e2c2641acf18a1e466a833dba3c890496e24afd2"
-CATALOG_SHA256 = "b118af1b5d053d9deb4355bd5af7d65343785f0ff68ab0ab0ecc75a633b579a4"
-URL = f"https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/{COMMIT}/localization/i18n/uk/OrcaSlicer_uk.po"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--catalog", type=Path)
-    parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    if args.catalog:
-        raw = args.catalog.read_bytes()
+@dataclass(frozen=True)
+class Catalog:
+    name: str
+    repo: str
+    tag: str
+    commit: str
+    path: str
+    sha256: str
+
+    @property
+    def url(self) -> str:
+        return f"https://raw.githubusercontent.com/{self.repo}/{self.commit}/{self.path}"
+
+
+CATALOGS = {
+    "orcaslicer": Catalog(
+        name="OrcaSlicer",
+        repo="OrcaSlicer/OrcaSlicer",
+        tag="v2.5.4",
+        commit="74449c731fb5ebcbb13dd950aa2016feef83a76c",
+        path="localization/i18n/uk/OrcaSlicer_uk.po",
+        sha256="9b36e4d700fc0bc8559b3653a9373c0e028038b1a46c50dab0ceaf4b49116468",
+    ),
+    "bambu_studio": Catalog(
+        name="Bambu Studio",
+        repo="bambulab/BambuStudio",
+        tag="v02.09.02.65",
+        commit="7aff212e8ab491fb29065973e65de5e5fe0918b8",
+        path="bbl/i18n/uk/BambuStudio_uk.po",
+        sha256="867ba09d0df5148b134067e5146e7a032dbc0bb5551f514df2df825578a5949b",
+    ),
+}
+
+
+def panel_strings(folder: Path) -> set[str]:
+    """Every text the panel shows for one slicer: its pages, groups and options' labels, tooltips, side texts, choices.
+
+    Only the tree's options are shown; the schema's other options are there for the rules to read.
+    """
+    schema = json.loads((folder / "process-schema.json").read_text(encoding="utf-8"))
+    tree = json.loads((folder / "process-ui-tree.json").read_text(encoding="utf-8"))
+    strings = set()
+    for page in tree:
+        strings.add(page["page"])
+        for group in page["groups"]:
+            strings.add(group["group"])
+            for key in group["options"]:
+                option = schema[key]
+                for field in ("label", "tooltip", "sidetext"):
+                    text = option.get(field)
+                    if text and text.strip():
+                        strings.add(text)
+                strings.update(label for label in option.get("enum_labels", []) if label and label.strip())
+    return strings
+
+
+def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
+    pin = CATALOGS[slicer]
+    if catalog_file:
+        raw = catalog_file.read_bytes()
     else:
-        with urllib.request.urlopen(URL, timeout=60) as response:
+        with urllib.request.urlopen(pin.url, timeout=60) as response:
             raw = response.read()
-    if hashlib.sha256(raw).hexdigest() != CATALOG_SHA256:
-        raise SystemExit("OrcaSlicer catalog checksum differs; review the source pin first")
+    if hashlib.sha256(raw).hexdigest() != pin.sha256:
+        raise SystemExit(f"{pin.name} catalog checksum differs; review the source pin first")
     # Use gettext's established parser. Fuzzy, obsolete, plural and contextual
     # entries are not authority for the context-free labels in our schema.
     catalog = {
@@ -40,33 +98,22 @@ def main():
         for entry in polib.pofile(raw.decode("utf-8")).translated_entries()
         if not entry.msgctxt and not entry.msgid_plural
     }
-    schema = json.loads((DATA / "process-schema.json").read_text(encoding="utf-8"))
-    tree = json.loads((DATA / "process-ui-tree.json").read_text(encoding="utf-8"))
-    strings = set()
-    for option in schema.values():
-        for field in ("label", "tooltip", "sidetext"):
-            text = option.get(field)
-            if text and not re.fullmatch(r"[A-Za-z_][\w:]*->[A-Za-z_]\w*", text):
-                strings.add(text)
-        strings.update(option.get("enum_labels", []))
-    for page in tree:
-        strings.add(page["page"])
-        strings.update(group["group"] for group in page["groups"])
+    folder = DATA / slicer
+    strings = panel_strings(folder)
 
-    # The C++ metadata extractor retains escaped apostrophes/unicode, printf
-    # percent escapes and different line wrapping. Match only the same words,
-    # never a similar tooltip whose numerical advice may have changed.
-    def source_words(text):
-        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text)
-        return " ".join(text.replace("\\'", "'").replace("%%", "%").split())
+    # The catalog may wrap a text differently from the source the schema was read
+    # from. Match only the same words, never a similar tooltip whose numerical
+    # advice may have changed.
+    def source_words(text: str) -> str:
+        return " ".join(text.replace("%%", "%").split())
 
     by_words = defaultdict(set)
     for source, target in catalog.items():
         by_words[source_words(source)].add(target)
-    supplements = json.loads((DATA / "process-uk-overrides.json").read_text(encoding="utf-8"))
+    supplements = json.loads((folder / "process-uk-overrides.json").read_text(encoding="utf-8"))
     unused = set(supplements) - strings
     if unused:
-        raise SystemExit(f"Remove or review {len(unused)} obsolete supplemental translations")
+        raise SystemExit(f"{pin.name}: remove or review {len(unused)} obsolete supplemental translations")
     result, missing = {}, []
     for source in sorted(strings):
         target = supplements.get(source) or catalog.get(source)
@@ -74,7 +121,7 @@ def main():
             candidates = by_words.get(source_words(source), set())
             if len(candidates) == 1:
                 target = next(iter(candidates))
-        if not target and source.isdecimal():
+        if not target and re.fullmatch(r"[\d.,%\s-]+", source):
             target = source
         if not target and re.fullmatch(r"\d+ mm", source):
             target = source.removesuffix("mm") + catalog["mm"]
@@ -83,15 +130,30 @@ def main():
         else:
             result[source] = target
     if missing:
-        raise SystemExit("Missing translations:\n" + "\n".join(missing))
+        raise SystemExit(f"{pin.name}: missing translations:\n" + "\n---\n".join(missing))
     text = json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-    output = DATA / "process-uk.json"
-    if args.check:
+    output = folder / "process-uk.json"
+    if check:
         if not output.exists() or output.read_text(encoding="utf-8") != text:
-            raise SystemExit("process-uk.json needs regeneration")
+            raise SystemExit(f"{output.relative_to(ROOT)} needs regeneration")
     else:
         output.write_text(text, encoding="utf-8", newline="\n")
-    print(f"{len(result)} Ukrainian strings; {len(supplements)} reviewed supplements; catalog {COMMIT}")
+    print(
+        f"{pin.name}: {len(result)} Ukrainian strings; {len(supplements)} reviewed supplements; {pin.tag} {pin.commit}"
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--slicer", choices=sorted(CATALOGS), action="append")
+    parser.add_argument("--catalog", type=Path, help="a local copy of the one --slicer's catalog")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    slicers = args.slicer or sorted(CATALOGS)
+    if args.catalog and len(slicers) != 1:
+        parser.error("--catalog needs exactly one --slicer")
+    for slicer in slicers:
+        sync(slicer, args.catalog, args.check)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+import type { SettingValue } from './slicerSettings';
+
 export interface PlateFilament {
   slot_id: number;
   type: string;
@@ -131,6 +133,18 @@ export interface DesignOverride {
 export interface ObjectSlotSettings {
   own: Record<string, string>;
   parts: Record<string, string>[];
+}
+
+/** The project's own slot settings, as each kind of slice reads them (backend
+ *  `threemf_tools.project_slot_settings`). `designer`: what a slice with
+ *  profiles takes from the file when the picked preset's values are not known.
+ *  `support_carry`: what such a slice carries from the file over the preset
+ *  whatever it resolves to (#1881). `as_designed`: what a slice as designed
+ *  runs with, per slicer. */
+export interface ProjectSlotSettings {
+  designer: Record<string, SettingValue>;
+  support_carry: Record<string, SettingValue>;
+  as_designed: Record<'bambu_studio' | 'orcaslicer', Record<string, SettingValue>>;
 }
 
 /** Read-only plate object preview — GET /{library|archives}/…/plate-objects.

@@ -20,8 +20,9 @@ import { SlicePlateSelector } from './SlicePlateSelector';
 import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField } from '../lib/slicerSettings';
-import { effectiveProcessValues, plateProcessFilamentSlots } from '../utils/processFilamentSlots';
+import { defaultDesignKeys, designOverridesField, overridesToSend } from '../lib/slicerSettings';
+import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
+import { effectiveProcessValues, plateProcessFilamentSlots, withSupportCarry } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
 import { buildParentsBySource, buildPrinterParents } from '../utils/printerPresetParents';
 import {
@@ -235,12 +236,11 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const choices = useChoiceFields<string>();
   const printerPreset = choices.get('printer').ref;
   const processPreset = choices.get('process').ref;
-  // Process settings the user edited by hand in the settings panel. TWO shapes
-  // are kept: the panel's editing values, and the same set serialised into the
-  // string forms a process preset stores. The panel owns the option schema, so
-  // it hands back both rather than making this component re-derive the second.
+  // Process settings the user edited by hand in the settings panel, as the
+  // panel edits them. What a slice is sent of them is worked out from these
+  // when it is read (`overridesToSend`), through the schema of the slicer
+  // that slices and against the baseline it slices with.
   const [processOverrides, setProcessOverrides] = useState<Record<string, SettingValue>>({});
-  const [serializedProcessOverrides, setSerializedProcessOverrides] = useState<Record<string, string | string[]>>({});
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const isWideLayout = useIsWideLayout();
   // ⚠️ The panel is permanently open once it owns a column — there is nothing
@@ -276,15 +276,21 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const slicerPickStorageKey = `bamdude:slicer-pick:${source.kind}:${source.id}`;
   const slicer = useSlicerChoice(slicerPickStorageKey);
   const sliceSlicer = slicer.effective;
+  // The slicer whose process settings the panel shows: the one this slice runs
+  // on, else – while that is not decided – the one the presets are listed for.
+  const panelSlicer = sliceSlicer ?? slicer.forPresets;
+  const { data: panelData } = useSlicerProcessData(panelSlicer);
 
-  // The picked process preset's effective values, flattened by the sidecar.
-  // ⚠️ Without this the settings panel shows OrcaSlicer's compiled-in defaults —
+  // The picked process preset's effective values, flattened by the sidecar of
+  // the slicer this slice runs on – the one the slice route asks too, to count
+  // the slots the slice prints with.
+  // ⚠️ Without this the settings panel shows the schema's compiled-in defaults —
   // a preset with a 0.42 mm line width would read 0, which is the C++ default
-  // meaning "derive from the nozzle", not zero. Keyed on the preset so
-  // switching presets re-baselines the panel.
+  // meaning "derive from the nozzle", not zero. Keyed on the preset and the
+  // slicer so switching either re-baselines the panel.
   const presetValuesQuery = useQuery({
-    queryKey: ['slicer-preset-values', processPreset?.source, processPreset?.id],
-    queryFn: () => api.getSlicerPresetValues(processPreset as PresetRef),
+    queryKey: ['slicer-preset-values', processPreset?.source, processPreset?.id, sliceSlicer],
+    queryFn: () => api.getSlicerPresetValues(processPreset as PresetRef, sliceSlicer),
     enabled: processPreset != null,
     // Preset contents only change when the user edits them in the slicer, and
     // the dialog is short-lived; no need to re-fetch while it is open.
@@ -493,19 +499,58 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   }, [designOverrides, builtFrom?.process_overrides]);
 
   // Slots the slice's process settings print with beyond the geometry: a
-  // support, interface or region filament picked here, or in the preset or a
-  // ticked design key (upstream #3736), with what the plate's objects set for
-  // themselves laid over them, as the slice lays it. Their profile picker must
-  // be open even when the plate's geometry does not use the slot.
+  // support, interface, region or prime tower filament picked here, or in the
+  // preset or a ticked design key (upstream #3736), with what the plate's
+  // objects set for themselves laid over them, as the slice lays it. Their
+  // profile picker must be open even when the plate's geometry does not use
+  // the slot. While the preset's own values are not known, the file's own
+  // picks stand in for them, as they do in the slice route. A slice as
+  // designed runs with the file's own settings, read as its slicer reads them
+  // – by both readings while the slicer is not known yet.
   const objectSlotSettings = filamentReqsQuery.data?.object_slot_settings;
-  const processSlots = useMemo(
-    () =>
-      plateProcessFilamentSlots(
-        effectiveProcessValues(presetValues, designOverrides, designKeys, processOverrides),
-        objectSlotSettings ?? [],
-      ),
-    [presetValues, designOverrides, designKeys, processOverrides, objectSlotSettings],
+  const projectSlotSettings = filamentReqsQuery.data?.project_slot_settings;
+  const presetValuesKnown = presetValuesQuery.data?.resolved === true;
+  // The preset's values as the slice runs with them: a file with supports on
+  // carries its support settings over the preset (#1881) unless unticked among
+  // the designer's. The panel shows them as the preset's, so a value it changes
+  // is one the slice is sent.
+  const sliceBaseline = useMemo(
+    () => withSupportCarry(presetValues, projectSlotSettings?.support_carry, designOverrides, designKeys),
+    [presetValues, projectSlotSettings, designOverrides, designKeys],
   );
+  // How many of the panel's values the slice would be sent now – the header's count.
+  const processOverridesSent = useMemo(
+    () => (panelData ? Object.keys(overridesToSend(processOverrides, panelData.schema, sliceBaseline)).length : 0),
+    [panelData, processOverrides, sliceBaseline],
+  );
+  const processSlots = useMemo(() => {
+    const objects = objectSlotSettings ?? [];
+    if (useEmbedded) {
+      const readings = sliceSlicer ? [sliceSlicer] : (['bambu_studio', 'orcaslicer'] as const);
+      const slots = new Set<number>();
+      for (const reading of readings) {
+        for (const slot of plateProcessFilamentSlots(projectSlotSettings?.as_designed[reading] ?? {}, objects)) {
+          slots.add(slot);
+        }
+      }
+      return slots;
+    }
+    const base = presetValuesKnown ? sliceBaseline : projectSlotSettings?.designer;
+    return plateProcessFilamentSlots(
+      effectiveProcessValues(base, designOverrides, designKeys, processOverrides),
+      objects,
+    );
+  }, [
+    useEmbedded,
+    sliceSlicer,
+    presetValuesKnown,
+    sliceBaseline,
+    projectSlotSettings,
+    designOverrides,
+    designKeys,
+    processOverrides,
+    objectSlotSettings,
+  ]);
 
   // The toggle is offered only when the source carries embedded settings (a
   // real project 3MF, not an STL) AND the picked printer matches the design's
@@ -749,6 +794,16 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       if (!selectionSendable()) {
         throw new Error(t('slice.allPresetsRequired', 'All presets must be selected'));
       }
+      // The user's own edits from the settings panel, serialised now through
+      // the schema of the slicer that slices and against the baseline it
+      // slices with, so a preset or slicer changed since the last edit counts.
+      // Like design_overrides these patch the resolved process JSON, so the
+      // embedded-settings path — which sends no process JSON at all — cannot
+      // carry them.
+      const processOverridesBody =
+        !useEmbedded && panelSlicer !== null && Object.keys(processOverrides).length > 0
+          ? overridesToSend(processOverrides, (await loadSlicerProcessData(panelSlicer)).schema, sliceBaseline)
+          : {};
       const body: SliceRequest = {
         printer_preset: printerPreset as PresetRef,
         process_preset: processPreset as PresetRef,
@@ -783,12 +838,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
         // which the embedded-settings path never sends — so the two are
         // mutually exclusive by construction (#2622).
         ...designOverridesField(useEmbedded, designOverrides, designKeys),
-        // The user's own edits from the settings panel. Like design_overrides
-        // these patch the resolved process JSON, so the embedded-settings path
-        // — which sends no process JSON at all — cannot carry them.
-        ...(!useEmbedded && Object.keys(processOverrides).length > 0
-          ? { process_overrides: serializedProcessOverrides }
-          : {}),
+        ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
       };
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
@@ -1253,8 +1303,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                 // have to think about slots their plate doesn't
                 // paint with. used_in_plate defaults to true when
                 // missing (sliced 3MFs and the no-flag legacy path).
-                const isUsed =
-                  slot.used_in_plate !== false || (!useEmbedded && processSlots.has(slot.slot_id ?? idx + 1));
+                const isUsed = slot.used_in_plate !== false || processSlots.has(slot.slot_id ?? idx + 1);
                 const baseLabel =
                   filamentSlots.length > 1
                     ? t('slice.filamentSlot', {
@@ -1334,22 +1383,18 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                     <span className="block text-xs text-bambu-gray/70">{t('slice.processSettingsHint')}</span>
                   </span>
                   <span className="shrink-0 text-xs text-bambu-gray">
-                    {Object.keys(serializedProcessOverrides).length > 0
-                      ? t('slice.processSettingsChanged', {
-                          count: Object.keys(serializedProcessOverrides).length,
-                        })
+                    {processOverridesSent > 0
+                      ? t('slice.processSettingsChanged', { count: processOverridesSent })
                       : t('slice.processSettingsUnchanged')}
                   </span>
                 </button>
                 {panelOpen && !useEmbedded && (
                   <div className="mt-3 border-t border-bambu-dark-tertiary pt-3">
                     <SlicerSettingsPanel
+                      slicer={panelSlicer}
                       values={processOverrides}
-                      onChange={(values, serialized) => {
-                        setProcessOverrides(values);
-                        setSerializedProcessOverrides(serialized);
-                      }}
-                      presetValues={presetValues}
+                      onChange={setProcessOverrides}
+                      presetValues={sliceBaseline}
                       presetValuesResolved={presetValuesResolved}
                       presetValuesReason={presetValuesReason}
                       disabled={isEnqueuing}

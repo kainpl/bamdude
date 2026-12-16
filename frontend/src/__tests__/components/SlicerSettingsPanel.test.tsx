@@ -8,14 +8,20 @@ import SlicerSettingsPanel, { type FilamentChoice } from '../../components/Slice
 import type { SettingValue } from '../../types/slicerSettings';
 import type { DesignOverride } from '../../types/plates';
 import type { SlicerPresetValuesReason } from '../../api/client';
+import type { SlicerKind } from '../../hooks/useSlicerHealth';
+import { useSlicerProcessData } from '../../lib/slicerProcessData';
+import { overridesToSend } from '../../lib/slicerSettings';
 
 /**
  * The panel is a controlled component: it renders from the `values` prop and
  * reports edits upward. Driving it with a bare spy would leave every input
  * frozen at its initial value, so the harness holds state the way SliceModal
- * does and forwards each call to the spy for assertions.
+ * does and forwards each call to the spy for assertions – with what the
+ * dialog would send of it (`overridesToSend`, the slicer's own schema against
+ * the preset's values), the way SliceModal works it out.
  */
 function Harness({
+  slicer,
   initial,
   onChange,
   sourceOverrides,
@@ -25,6 +31,7 @@ function Harness({
   presetValuesResolved,
   presetValuesReason,
 }: {
+  slicer: SlicerKind;
   initial: Record<string, SettingValue>;
   onChange: (v: Record<string, SettingValue>, s: Record<string, string | string[]>) => void;
   sourceOverrides?: DesignOverride[];
@@ -36,12 +43,14 @@ function Harness({
 }) {
   const [values, setValues] = useState(initial);
   const [selected, setSelected] = useState(new Set(initialSelected ?? []));
+  const { data } = useSlicerProcessData(slicer);
   return (
     <SlicerSettingsPanel
+      slicer={slicer}
       values={values}
-      onChange={(v, s) => {
+      onChange={(v) => {
         setValues(v);
-        onChange(v, s);
+        onChange(v, data ? overridesToSend(v, data.schema, presetValues) : {});
       }}
       filamentChoices={filamentChoices}
       presetValues={presetValues}
@@ -71,10 +80,11 @@ async function renderPanel(
     presetValues?: Record<string, SettingValue>;
     presetValuesResolved?: boolean;
     presetValuesReason?: SlicerPresetValuesReason;
+    slicer?: SlicerKind;
   } = {},
 ) {
   const onChange = vi.fn();
-  render(<Harness initial={initial} onChange={onChange} {...extra} />);
+  render(<Harness initial={initial} onChange={onChange} slicer="orcaslicer" {...extra} />);
   await waitFor(() => expect(screen.getByPlaceholderText('Search settings')).toBeInTheDocument());
   return { onChange };
 }
@@ -123,7 +133,7 @@ describe('SlicerSettingsPanel', () => {
     await waitFor(() => expect(screen.getByLabelText(/^Enable support/)).toBeInTheDocument());
   });
 
-  it('reports an edit serialised the way a process preset stores it', async () => {
+  it('sends an edit serialised the way a process preset stores it', async () => {
     const user = userEvent.setup();
     const { onChange } = await renderPanel();
 
@@ -169,13 +179,23 @@ describe('SlicerSettingsPanel', () => {
     });
   });
 
-  it('greys out options the slicer disables at the current settings', async () => {
-    // sparse_infill_density at 0 turns off have_infill, which gates the infill
-    // pattern — the same rule the desktop slicer applies.
+  it('hides an option the slicer hides at the current settings', async () => {
+    // sparse_infill_density at 0 turns off have_infill, and
+    // toggle_line("sparse_infill_pattern", have_infill) hides the pattern's
+    // line — the same rule the desktop slicer applies.
     const user = userEvent.setup();
     await renderPanel({ sparse_infill_density: '0%' });
+    await user.click(screen.getByRole('button', { name: 'Expert' }));
+    await user.type(screen.getByPlaceholderText('Search settings'), 'sparse_infill_pattern');
+    await waitFor(() => expect(screen.queryByLabelText(/^Sparse infill pattern/)).not.toBeInTheDocument());
+  });
+
+  it('shows a hidden option, greyed, while it carries a value typed here', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ sparse_infill_density: '0%', sparse_infill_pattern: 'gyroid' });
     const pattern = await showOption(user, 'Sparse infill pattern', 'sparse infill pattern');
     expect(pattern).toBeDisabled();
+    expect(pattern).toHaveValue('gyroid');
   });
 
   it('keeps an option editable while infill is on', async () => {
@@ -546,5 +566,81 @@ describe("SlicerSettingsPanel – what the slicer's rules are read against (upst
     expect(tick).toBeChecked();
     await user.click(tick);
     expect(tick).not.toBeChecked();
+  });
+});
+
+describe('SlicerSettingsPanel – the slicer that slices', () => {
+  /** Studio's tab has no Expert tier: its widest is Advanced. */
+  async function showStudioOption(user: ReturnType<typeof userEvent.setup>, label: string, search: string) {
+    await user.click(screen.getByRole('button', { name: 'Advanced' }));
+    const box = screen.getByPlaceholderText('Search settings');
+    await user.clear(box);
+    await user.type(box, search);
+    return waitFor(() => screen.getByLabelText(new RegExp(`^${label}`)));
+  }
+
+  it("shows Bambu Studio's own process tab and tiers for a Studio slice", async () => {
+    const user = userEvent.setup();
+    await renderPanel({}, { slicer: 'bambu_studio' });
+    await user.click(screen.getByRole('button', { name: 'Advanced' }));
+    for (const page of ['Quality', 'Strength', 'Speed', 'Support', 'Others']) {
+      expect(screen.getByRole('button', { name: page })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('button', { name: 'Simple' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Expert' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the expert tier for an OrcaSlicer slice', async () => {
+    await renderPanel();
+    expect(screen.getByRole('button', { name: 'Expert' })).toBeInTheDocument();
+  });
+
+  it('hides what Studio hides for a Bambu Lab printer, as Studio does', async () => {
+    // ConfigManipulation: `if (is_BBL_Printer) toggle_line(<jerk>, false)` – a
+    // hidden line, not a greyed field.
+    const user = userEvent.setup();
+    await renderPanel({}, { slicer: 'bambu_studio' });
+    await user.click(screen.getByRole('button', { name: 'Advanced' }));
+    await user.type(screen.getByPlaceholderText('Search settings'), 'default_jerk');
+    await waitFor(() => expect(screen.getByText('No settings match this search.')).toBeInTheDocument());
+  });
+
+  it('still shows a hidden option that carries a value of this slice, greyed, so it can be undone', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ default_jerk: '9' }, { slicer: 'bambu_studio' });
+    const jerk = await showStudioOption(user, 'Default', 'default_jerk');
+    expect(jerk).toBeDisabled();
+    expect(jerk).toHaveValue(9);
+  });
+
+  it("greys out what Studio's rules switch off and frees it when they allow", async () => {
+    // toggle_field("support_type", have_support_material)
+    const user = userEvent.setup();
+    await renderPanel({}, { slicer: 'bambu_studio' });
+    expect(await showStudioOption(user, 'Type', 'support_type')).toBeDisabled();
+  });
+
+  it("serialises through Studio's own schema", async () => {
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel({}, { slicer: 'bambu_studio' });
+    const input = await showStudioOption(user, 'Sparse infill density', 'sparse infill density');
+    await user.clear(input);
+    await user.type(input, '35');
+    await waitFor(() => {
+      const [, serialized] = onChange.mock.calls.at(-1)!;
+      expect(serialized.sparse_infill_density).toBe('35%');
+    });
+  });
+
+  it("lists a file's setting that Studio's tab does not show among the file's other settings", async () => {
+    // staggered_inner_seams is OrcaSlicer's; Studio's tab has no row for it.
+    await renderPanel({}, {
+      slicer: 'bambu_studio',
+      sourceOverrides: [{ key: 'staggered_inner_seams', value: '1', printer_coupled: false }],
+      initialSelected: ['staggered_inner_seams'],
+    });
+    await waitFor(() => expect(screen.getByText('Other settings from this file')).toBeInTheDocument());
+    expect(screen.getByText('staggered_inner_seams')).toBeInTheDocument();
   });
 });

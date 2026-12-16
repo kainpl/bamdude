@@ -15,6 +15,7 @@ import type {
   LibraryFilePlatesResponse,
   ObjectSlotSettings,
   PlateMetadata,
+  ProjectSlotSettings,
   PlateObjectsResponse,
 } from '../types/plates';
 import type { MonitorSnapshot, MonitorView } from '../features/monitor/types';
@@ -14387,6 +14388,7 @@ export const api = {
       }>;
       track_switch_plan?: TrackSwitchPlan | null;
       object_slot_settings?: ObjectSlotSettings[];
+      project_slot_settings?: ProjectSlotSettings;
     }>(`/archives/${archiveId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
   retryArchiveDownload: (archiveId: number) =>
@@ -18173,6 +18175,7 @@ export const api = {
       }>;
       track_switch_plan?: TrackSwitchPlan | null;
       object_slot_settings?: ObjectSlotSettings[];
+      project_slot_settings?: ProjectSlotSettings;
     }>(`/library/files/${fileId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
 
@@ -18392,9 +18395,12 @@ export const api = {
   restoreFromGit: (body: GitRestoreRequest) =>
     request<GitRestoreResponse>('/git-backup/restore', { method: 'POST', body: JSON.stringify(body) }),
 
-  getSlicerPresetValues: (ref: PresetRef) =>
+  // Flattened by the sidecar of `slicer` – the one the slice runs on – else the preferred one.
+  getSlicerPresetValues: (ref: PresetRef, slicer?: 'orcaslicer' | 'bambu_studio' | null) =>
     request<SlicerPresetValues>(
-      `/slicer/preset-values?source=${encodeURIComponent(ref.source)}&id=${encodeURIComponent(ref.id)}`,
+      `/slicer/preset-values?source=${encodeURIComponent(ref.source)}&id=${encodeURIComponent(ref.id)}${
+        slicer ? `&slicer=${slicer}` : ''
+      }`,
     ),
 
   // Local Presets (OrcaSlicer imports)

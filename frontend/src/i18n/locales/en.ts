@@ -57,6 +57,7 @@ export default {
     advanced: 'More settings',
     footprint: 'Only a changed, fixed-width outer brim reserves space at the bed edge and excluded areas. The gap between models stays as set. Check the sliced preview for auto brims and supports.',
     loadFailed: 'Could not load common process settings',
+    notOffered: 'The slicer this batch slices with has no such choice. Pick another, or untick the setting to keep each profile’s own.',
   },
   credentialRollout: {
       "title": "Integration credentials need reissuing",
@@ -7793,6 +7794,7 @@ export default {
     useFromFile: "Use the source file's value for {{option}}",
     otherFromFile: 'Other settings from this file',
     loading: 'Loading slicer settings…',
+    loadFailed: "The slicer's settings could not be loaded. Reopen the dialog to try again.",
     mode: {
       simple: 'Simple',
       advanced: 'Advanced',

@@ -20,6 +20,42 @@ export const MAX_COPIES = 2000;
 export const MAX_TARGETS = 8;
 export const MAX_SPACING = 50;
 
+// The choices the batch fields may take, in the portable names the server takes
+// (AssemblyProcessOverrides' Literals; test_batch_choices_mirror_the_server.py
+// holds the two together). A slicer offers those of them it has: its own value
+// read as its portable name (`BATCH_PORTABLE`).
+export const BATCH_CHOICES: Partial<Record<keyof AssemblyProcessOverrides, readonly string[]>> = {
+  sparse_infill_pattern: [
+    'rectilinear', 'alignedrectilinear', 'zigzag', 'crosszag', 'lockedzag', 'line', 'grid', 'triangles',
+    'tri-hexagon', 'cubic', 'adaptivecubic', 'quartercubic', 'supportcubic', 'lightning', 'honeycomb',
+    '3dhoneycomb', 'lateral-honeycomb', 'lateral-lattice', 'crosshatch', 'tpmsd', 'tpmsfk', 'gyroid',
+    'concentric', 'hilbertcurve', 'archimedeanchords', 'octagramspiral',
+  ],
+  brim_type: ['auto_brim', 'brim_ears', 'outer_only', 'inner_only', 'outer_and_inner', 'no_brim'],
+  support_type: ['normal(auto)', 'tree(auto)'],
+  top_surface_pattern: [
+    'monotonic', 'monotonicline', 'rectilinear', 'alignedrectilinear', 'concentric', 'hilbertcurve',
+    'archimedeanchords', 'octagramspiral',
+  ],
+  bottom_surface_pattern: [
+    'monotonic', 'monotonicline', 'rectilinear', 'alignedrectilinear', 'concentric', 'hilbertcurve',
+    'archimedeanchords', 'octagramspiral',
+  ],
+  seam_position: ['nearest', 'aligned', 'aligned_back', 'back', 'random'],
+};
+
+// A slicer's own value under its portable name, where the two differ. Bambu
+// Studio writes Rectilinear as `zig-zag` – its Zig Zag is `zigzag` – and the
+// server writes it back so for a Studio slice (services/assembly/settings.py).
+export const BATCH_PORTABLE: Record<SlicerKind, Partial<Record<keyof AssemblyProcessOverrides, Record<string, string>>>> = {
+  orcaslicer: {},
+  bambu_studio: {
+    sparse_infill_pattern: { 'zig-zag': 'rectilinear' },
+    top_surface_pattern: { 'zig-zag': 'rectilinear' },
+    bottom_surface_pattern: { 'zig-zag': 'rectilinear' },
+  },
+};
+
 // Bounds of the numeric batch fields; keep the same bounds as AssemblyProcessOverrides on the server.
 export const BATCH_NUMERIC_BOUNDS: Partial<Record<keyof AssemblyProcessOverrides, [min: number, max: number, integer?: true]>> = {
   layer_height: [0.01, 1],

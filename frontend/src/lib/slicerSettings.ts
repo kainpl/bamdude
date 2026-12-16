@@ -84,7 +84,7 @@ export function baselineForDisplay(option: ProcessOption, presetValue?: SettingV
   if (d === undefined) return '';
   // Per-extruder vectors render as a comma-separated list. C++ literal
   // artefacts (`0.`, `0.3f`, `100.%`) are normalised by
-  // scripts/generate-slicer-schema.mjs, so nothing needs unpicking here.
+  // scripts/extract_slicer_process_schema.py, so nothing needs unpicking here.
   if (Array.isArray(d)) return d.map(String).join(', ');
   if (typeof d === 'boolean') return d ? '1' : '0';
   return String(d);
@@ -116,6 +116,26 @@ export function serializeSetting(option: ProcessOption, value: SettingValue): st
   }
 
   return raw;
+}
+
+/**
+ * What a slice is sent of the panel's values: the options the slicing
+ * slicer has, each only when it differs from the baseline the slice runs
+ * with, serialised through that slicer's schema. Worked out from the values
+ * when they are read, so a change of preset or of slicer leaves no older
+ * reading behind; a value of an option the slicer does not have is kept for a
+ * switch back and sent to no slicer that lacks it.
+ */
+export function overridesToSend(
+  values: Record<string, SettingValue>,
+  schema: ProcessSchema,
+  baseline?: Record<string, SettingValue>,
+): Record<string, string | string[]> {
+  const changed: Record<string, SettingValue> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (schema[key] && isModified(schema[key], value, baseline?.[key])) changed[key] = value;
+  }
+  return serializeOverrides(changed, schema);
 }
 
 /** Serialises the panel's sparse override map for the slice request. */

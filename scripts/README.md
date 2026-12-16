@@ -43,7 +43,8 @@ it writes and a test that pins its output shape.
 | `import_hms_catalogue.py` | Imports HMS error descriptions into `backend/app/data/hms/`. ⚠️ Fetches the half BambuStudio does not package directly from Bambu — "BS didn't ship it" is not "it doesn't exist". |
 | `translate_hms_catalogue.py` | `--export` collects the untranslated HMS strings, `--import` lays the Ukrainian back in. Reads the catalogue list off the directory, never a hardcoded prefix list. |
 | `update_hms_actions.py` | Refreshes `backend/app/data/hms_actions.json` (which buttons an HMS error offers) from Bambu's endpoint. |
-| `sync_slicer_translations.py` | Extracts the process-settings panel's Ukrainian strings from OrcaSlicer's pinned gettext catalog into `frontend/src/data/slicer/process-uk.json`; `--catalog` regenerates offline, `--check` verifies. Development only (`pip install polib==1.2.0`); see `frontend/src/data/slicer/README.md`. |
+| `extract_slicer_process_schema.py` | Reads a slicer's process tab – options, pages, modes and the rules it greys out or hides options by – from its own C++ sources at the sidecar's release into `frontend/src/data/slicer/<slicer>/`. Development only; see `frontend/src/data/slicer/README.md`. |
+| `sync_slicer_translations.py` | Extracts the Ukrainian text of a slicer's process tab from that slicer's pinned gettext catalogue (Bambu Studio's or OrcaSlicer's) into `frontend/src/data/slicer/<slicer>/process-uk.json`; `--catalog` regenerates offline, `--check` verifies. Development only (`pip install polib==1.2.0`); see `frontend/src/data/slicer/README.md`. |
 
 ## Pinned runtimes
 

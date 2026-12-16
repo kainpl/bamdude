@@ -1,51 +1,52 @@
 /**
- * Process-settings editor mirroring OrcaSlicer's own Print Settings tabs.
+ * Process-settings editor mirroring the process tab of the slicer that slices
+ * – Bambu Studio's or OrcaSlicer's.
  *
- * Structure, labels, tooltips, bounds, defaults and enable/disable rules all
- * come from metadata extracted from OrcaSlicer's C++ sources (see
- * `src/data/slicer/`), so the pages, groups and ordering match what users see
- * in the desktop slicer rather than a hand-picked subset.
+ * Structure, labels, tooltips, bounds, defaults and the rules that grey out or
+ * hide an option all come from data extracted from that slicer's own C++
+ * sources at the sidecar's release (see `src/data/slicer/`), so the pages,
+ * groups, ordering and modes match what users see in that desktop slicer
+ * rather than a hand-picked subset – or the other slicer's.
  *
- * Ukrainian option text comes from OrcaSlicer's pinned gettext catalog,
- * with reviewed supplements for this schema version (see data/slicer/README.md).
- * Text is translated only for display: schema keys, enum values and overrides
- * remain in the slicer's own form. The optional catalog never gates the form.
+ * Ukrainian option text comes from that slicer's pinned gettext catalogue,
+ * with reviewed supplements (see data/slicer/README.md). Text is translated
+ * only for display: schema keys, enum values and overrides remain in the
+ * slicer's own form. The optional catalogue never gates the form.
  *
- * Values are held sparsely: only options the user actually changed are tracked
- * and sent, so a slice with an untouched panel is byte-identical to one from
- * before this panel existed.
+ * Values are held sparsely: only options the user actually changed are
+ * tracked, and the slice dialog sends those that differ from the preset
+ * (`overridesToSend`), so a slice with an untouched panel is byte-identical to
+ * one from before this panel existed.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSlicerSettingLabels } from '../hooks/useSlicerSettingLabels';
 import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
-import { disabledKeys, type ToggleRules } from '../lib/slicerToggle';
-import { baselineForDisplay, displaySidetext, isModified, numericBound, serializeOverrides } from '../lib/slicerSettings';
-import type { OptionMode, ProcessOption, ProcessSchema, ProcessUiTree, SettingValue } from '../types/slicerSettings';
+import { toggleStates } from '../lib/slicerToggle';
+import { useSlicerProcessData } from '../lib/slicerProcessData';
+import { baselineForDisplay, displaySidetext, isModified, numericBound } from '../lib/slicerSettings';
+import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
 import { effectiveProcessValues, FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
 import type { SlicerPresetValuesReason } from '../api/client';
-
-interface SlicerData {
-  schema: ProcessSchema;
-  tree: ProcessUiTree;
-  toggles: ToggleRules;
-}
+import type { SlicerKind } from '../hooks/useSlicerHealth';
 
 interface Props {
+  /**
+   * The slicer this slice runs on: its options, pages, modes and rules are
+   * the panel's. `null` while the dialog does not know it yet.
+   */
+  slicer: SlicerKind | null;
   values: Record<string, SettingValue>;
   /**
-   * Reports both the panel's editing state and the same values serialised for
-   * the slice request. Serialising here rather than in the caller keeps the
-   * option schema — the only thing that knows a percent needs its `%` back —
-   * in the one component that has already loaded it.
-   *
-   * `serialized` carries only options that actually differ from their default,
-   * so an untouched panel sends nothing at all.
+   * Reports the panel's editing state. The slice dialog serialises what it
+   * sends from it through the same slicer's schema (`overridesToSend`), at the
+   * moment it reads it, so a change of preset or of slicer leaves no stale
+   * serialised copy behind.
    */
-  onChange: (values: Record<string, SettingValue>, serialized: Record<string, string | string[]>) => void;
+  onChange: (values: Record<string, SettingValue>) => void;
   disabled?: boolean;
   /**
    * Process settings the source 3MF's designer moved off the stock preset
@@ -103,6 +104,7 @@ const MODES: OptionMode[] = ['simple', 'advanced', 'expert'];
 const MODE_RANK: Record<string, number> = { simple: 0, advanced: 1, expert: 2, develop: 3 };
 
 export default function SlicerSettingsPanel({
+  slicer,
   values,
   onChange,
   disabled = false,
@@ -115,32 +117,28 @@ export default function SlicerSettingsPanel({
   presetValuesReason,
 }: Props) {
   const { t } = useTranslation();
-  const localize = useSlicerSettingLabels();
-  const [data, setData] = useState<SlicerData | null>(null);
-  const [mode, setMode] = useState<OptionMode>('simple');
+  const localize = useSlicerSettingLabels(true, slicer);
+  // The extracted data has no business in the main bundle – it is only
+  // needed once someone opens this panel, and only the slicing slicer's.
+  const { data, failed } = useSlicerProcessData(slicer);
+  const [chosenMode, setMode] = useState<OptionMode>('simple');
   const [page, setPage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
-  // 150 KB of extracted metadata has no business in the main bundle — it is
-  // only needed once someone opens this panel.
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
-      import('../data/slicer/process-schema.json'),
-      import('../data/slicer/process-ui-tree.json'),
-      import('../data/slicer/process-toggle-rules.json'),
-    ]).then(([schema, tree, toggles]) => {
-      if (cancelled) return;
-      setData({
-        schema: (schema.default ?? schema) as unknown as ProcessSchema,
-        tree: (tree.default ?? tree) as unknown as ProcessUiTree,
-        toggles: (toggles.default ?? toggles) as unknown as ToggleRules,
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // The tiers this slicer's tab has: Bambu Studio's process tab is simple and
+  // advanced only, OrcaSlicer's adds expert. A tier chosen under the other
+  // slicer reads as the nearest one this slicer has.
+  const treeKeys = useMemo(
+    () => new Set(data ? data.tree.flatMap((p) => p.groups.flatMap((g) => g.options)) : []),
+    [data],
+  );
+  const modes = useMemo(
+    () => (data ? MODES.filter((m) => [...treeKeys].some((key) => data.schema[key]?.mode === m)) : []),
+    [data, treeKeys],
+  );
+  const mode = modes.includes(chosenMode)
+    ? chosenMode
+    : (modes.filter((m) => MODE_RANK[m] <= MODE_RANK[chosenMode]).at(-1) ?? modes[0] ?? 'simple');
 
   // What this slice will actually run with, in the precedence the rows display:
   // the picked preset underneath, the designer's value for each key that is
@@ -155,8 +153,13 @@ export default function SlicerSettingsPanel({
   // typed here and the reader falls back to the SCHEMA default for the rest,
   // so a preset with supports on read as `enable_support: false` and greyed
   // out the whole Support page while the slice ran supports.
-  const off = useMemo(
-    () => (data ? disabledKeys(effectiveValues, data.schema, data.toggles) : new Set<string>()),
+  // A hidden option (`toggle_line`) is left out the way the slicer leaves it
+  // out; a greyed one (`toggle_field`) stays in view, unavailable.
+  const { off, hidden } = useMemo(
+    () =>
+      data
+        ? toggleStates(effectiveValues, data.schema, data.toggles)
+        : { off: new Set<string>(), hidden: new Set<string>() },
     [data, effectiveValues],
   );
 
@@ -165,31 +168,19 @@ export default function SlicerSettingsPanel({
     [sourceOverrides],
   );
 
-  // Source overrides for keys the vendored schema doesn't cover. They still
+  // Source overrides for keys this slicer's tab does not show. They still
   // apply — the backend reads their values from the file — so they get a group
   // of their own rather than being dropped from view.
   const unlistedSource = useMemo(() => {
     if (!data) return [];
-    return sourceOverrides.filter((o) => !data.schema[o.key]);
-  }, [data, sourceOverrides]);
-
-  const emit = (next: Record<string, SettingValue>) => {
-    if (!data) return;
-    // Only genuine deviations are worth sending: an override that equals the
-    // preset's own value is noise in the process JSON and makes the slice
-    // request harder to read when something goes wrong.
-    const changed: Record<string, SettingValue> = {};
-    for (const [k, v] of Object.entries(next)) {
-      if (data.schema[k] && isModified(data.schema[k], v, presetValues?.[k])) changed[k] = v;
-    }
-    onChange(next, serializeOverrides(changed, data.schema));
-  };
+    return sourceOverrides.filter((o) => !treeKeys.has(o.key));
+  }, [data, sourceOverrides, treeKeys]);
 
   const setValue = (key: string, value: SettingValue | undefined) => {
     const next = { ...values };
     if (value === undefined) delete next[key];
     else next[key] = value;
-    emit(next);
+    onChange(next);
   };
 
   // Search cuts across every page; without a query we show the selected page.
@@ -202,6 +193,9 @@ export default function SlicerSettingsPanel({
     const flatten = (s: string) => s.toLowerCase().replace(/[_\s]+/g, ' ').trim();
     const needle = flatten(query);
     const withinMode = (key: string) => MODE_RANK[data.schema[key]?.mode ?? 'expert'] <= MODE_RANK[mode];
+    // A hidden option still shows while it carries something of this slice –
+    // a value typed here or the designer's – so it can be seen and undone.
+    const shown = (key: string) => !hidden.has(key) || values[key] !== undefined || sourceByKey.has(key);
     const matches = (key: string, group: string, page: string) => {
       if (!needle) return true;
       const opt = data.schema[key];
@@ -219,12 +213,12 @@ export default function SlicerSettingsPanel({
         groups: p.groups
           .map((g) => ({
             ...g,
-            options: g.options.filter((k) => withinMode(k) && matches(k, g.group, p.page)),
+            options: g.options.filter((k) => withinMode(k) && shown(k) && matches(k, g.group, p.page)),
           }))
           .filter((g) => g.options.length > 0),
       }))
       .filter((p) => p.groups.length > 0);
-  }, [data, mode, query, localize]);
+  }, [data, mode, query, localize, hidden, values, sourceByKey]);
 
   const activePage = useMemo(() => {
     if (visiblePages.length === 0) return null;
@@ -236,6 +230,14 @@ export default function SlicerSettingsPanel({
     if (!data) return 0;
     return Object.keys(values).filter((k) => data.schema[k] && isModified(data.schema[k], values[k], presetValues?.[k])).length;
   }, [data, values, presetValues]);
+
+  if (!data && failed) {
+    return (
+      <p className="py-8 text-center text-sm text-bambu-gray">
+        {t('slicerSettings.loadFailed', "The slicer's settings could not be loaded. Reopen the dialog to try again.")}
+      </p>
+    );
+  }
 
   if (!data) {
     return (
@@ -252,7 +254,7 @@ export default function SlicerSettingsPanel({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex overflow-hidden rounded border border-bambu-dark-tertiary">
-          {MODES.map((m) => (
+          {modes.map((m) => (
             <button
               key={m}
               type="button"
@@ -282,7 +284,7 @@ export default function SlicerSettingsPanel({
         {modifiedCount > 0 && (
           <button
             type="button"
-            onClick={() => emit({})}
+            onClick={() => onChange({})}
             disabled={disabled}
             className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white"
           >

@@ -10,14 +10,14 @@ const catalog = vi.hoisted(() => {
   const promise = new Promise<{ default: Record<string, string> }>((done) => { resolve = done; });
   return { promise, resolve };
 });
-vi.mock('../../data/slicer/process-uk.json', () => catalog.promise);
+vi.mock('../../data/slicer/orcaslicer/process-uk.json', () => catalog.promise);
 
 it('keeps editing while the optional catalog loads and across language switches', async () => {
   await act(() => i18n.changeLanguage('en'));
   const changed = vi.fn();
   function Harness() {
     const [values, setValues] = useState<Record<string, SettingValue>>({});
-    return <SlicerSettingsPanel values={values} onChange={(next, serialized) => { setValues(next); changed(serialized); }} />;
+    return <SlicerSettingsPanel slicer="orcaslicer" values={values} onChange={(next) => { setValues(next); changed(next); }} />;
   }
   render(<Harness />);
   const layer = await screen.findByLabelText('Layer height');
