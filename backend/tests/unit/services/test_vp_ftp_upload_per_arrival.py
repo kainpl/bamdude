@@ -350,7 +350,33 @@ async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(t
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["..", ".", "", "/", "dir/.."])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "..",
+        ".",
+        "",
+        "/",
+        "dir/..",
+        "...",
+        # Windows devices, with or without an extension, in any case (review r1, F3): NUL swallows the
+        # bytes and hands on no file, COM1 writes to a serial port.
+        "NUL",
+        "nul.gcode.3mf",
+        "CON",
+        "PRN.3mf",
+        "AUX",
+        "COM1",
+        "com9.3mf",
+        "LPT1.gcode.3mf",
+        "COM\u00b9",
+        "CONIN$",
+        "NUL .3mf",
+        # Windows drops trailing dots and spaces: the file written would not bear the name handed on.
+        "Cube.gcode.3mf.",
+        "Cube.gcode.3mf ",
+    ],
+)
 async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name):
     """``Path(arg).name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file. It is refused
     with 553 before the data connection is used, and nothing is written or handed on."""
@@ -367,7 +393,7 @@ async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name):
 
 @pytest.mark.asyncio
 async def test_a_cache_folder_that_cannot_be_read_does_not_stop_the_server(tmp_path, caplog):
-    """Nothing reads or writes ``cache`` (``CWD`` accepts any folder): a stat it cannot take – a network data folder
+    """No upload uses ``cache`` (``CWD`` accepts any folder): a stat it cannot take – a network data folder
     answering EIO – is logged, and the server goes on starting (review r3, out of scope)."""
     upload_dir = tmp_path / "uploads"
     (upload_dir / "cache").mkdir(parents=True)
@@ -418,3 +444,22 @@ def test_an_instance_is_made_when_its_cache_folder_cannot_be(tmp_path):
             base_dir=tmp_path,
         )
     assert vp.upload_dir.is_dir()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["Cube.gcode.3mf", ".hidden.3mf", "Куб 2.gcode.3mf", "CONSOLE.3mf", "nullify.3mf", "COM10.3mf", "A.B.3mf"]
+)
+async def test_an_ordinary_file_name_is_taken(tmp_path, name):
+    session = _make_session(tmp_path, data_chunks=_chunks(_valid_3mf_bytes()))
+    session.send = AsyncMock()
+    seen = {}
+
+    async def handler(path, ip):
+        seen["name"] = path.name
+
+    session.on_file_received = handler
+    await session.cmd_STOR(name)
+
+    assert 226 in _codes(session)
+    assert seen["name"] == name

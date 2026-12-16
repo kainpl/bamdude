@@ -60,6 +60,24 @@ INCOMING_DIR = "incoming"
 _HELD_ARRIVALS: set[Path] = set()
 
 
+# Windows device names: opened as a path they are the device, whatever the extension (``NUL.3mf`` is NUL), so the
+# bytes go to the null device or a port and no file is handed on. Refused on every system alike.
+_WINDOWS_DEVICES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{port}{n}" for port in ("COM", "LPT") for n in "0123456789\u00b9\u00b2\u00b3"}
+)
+
+
+def _names_no_file(filename: str) -> bool:
+    """Whether a STOR's basename names no ordinary file: empty (``.``, ``/``), ``..``, a Windows device, or a
+    name Windows would write without its trailing dots or spaces (so not under the name handed on)."""
+    if filename in ("", ".", ".."):
+        return True
+    if filename != filename.rstrip(" ."):
+        return True
+    return filename.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICES
+
+
 def _clear_unheld_arrivals(upload_dir: Path) -> None:
     """Remove what no upload of this process holds: unheld upload folders, and the files an
     earlier version wrote straight into ``upload_dir`` (``cache`` and other folders stay).
@@ -533,14 +551,15 @@ class FTPSession:
         _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
-            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file.
-            if filename in ("", ".", ".."):
+            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; a Windows device or a trailing dot
+            # names no file either (``_names_no_file``).
+            if _names_no_file(filename):
                 await self.send(553, "File name not allowed")
                 await self._close_data_connection()
                 return
             file_path = (
                 arrival / filename
-            )  # SEC-PATH-OK: filename = Path(arg).name, a basename, and never "", "." or ".." (refused above)
+            )  # SEC-PATH-OK: filename = Path(arg).name, a basename; "", ".", ".." and devices are refused above
 
             logger.info("FTP receiving file: %s from %s", filename, self.remote_ip)
 
@@ -835,7 +854,7 @@ class VirtualPrinterFTPServer:
 
         # Ensure upload directory exists
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-        # ``cache`` comes from upstream; nothing reads or writes it (``CWD`` accepts any folder), so a folder
+        # ``cache`` comes from upstream; no upload uses it (``CWD`` accepts any folder), so a folder
         # that cannot be made or read – a network data folder answering EIO – never stops the server.
         cache_dir = self.upload_dir / "cache"
         try:

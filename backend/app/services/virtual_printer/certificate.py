@@ -140,6 +140,37 @@ class CertificateService:
             logger.debug("CA-match verification failed for %s: %s", self.cert_path, e)
             return False
 
+    def printer_certificate_is_current(self, additional_ips: list[str] | None = None) -> bool:
+        """Whether the printer certificate on disk serves what a new one would, so a start keeps it.
+
+        A new one is written only when it would differ in what it serves: the serial (CN and SAN), the addresses
+        (``_build_san_entries`` with today's host IP and ``additional_ips``), the CA (signature, and the CA the
+        chain carries), the key (its own), or a validity ending within ``CA_EXPIRY_THRESHOLD_DAYS`` – and never
+        while the CA itself is missing or about to be rotated. Anything unreadable counts as not current.
+        """
+        try:
+            if not (self.cert_path.exists() and self.key_path.exists()):
+                return False
+            ca = self._load_existing_ca()
+            if ca is None or not self._cert_matches_current_ca():
+                return False
+            chain = x509.load_pem_x509_certificates(self.cert_path.read_bytes())
+            if len(chain) != 2 or chain[1] != ca[1]:
+                return False
+            leaf = chain[0]
+            key = serialization.load_pem_private_key(self.key_path.read_bytes(), password=None)
+            if key.public_key().public_numbers() != leaf.public_key().public_numbers():
+                return False
+            if [a.value for a in leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)] != [self.serial]:
+                return False
+            if (leaf.not_valid_after_utc - datetime.now(timezone.utc)).days < CA_EXPIRY_THRESHOLD_DAYS:
+                return False
+            served = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            return set(served) == set(self._build_san_entries(_get_local_ip(), additional_ips))
+        except Exception as e:
+            logger.debug("Printer certificate check failed for %s: %s", self.cert_path, e)
+            return False
+
     def _load_existing_ca(self) -> tuple[rsa.RSAPrivateKey, x509.Certificate] | None:
         """Try to load existing CA certificate and key.
 
