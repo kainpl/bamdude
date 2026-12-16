@@ -150,30 +150,71 @@ def extract_design_process_overrides(zip_bytes: bytes) -> list[DesignOverride]:
 
 
 _MODEL = "3D/3dmodel.model"
-# The model's metadata come before its resources; a description longer than this is no slicer's mark.
-_MODEL_HEAD = 256 * 1024
+_SLICE_INFO = "Metadata/slice_info.config"
+# The model's metadata come before its resources, and slice_info's header before its plates; a head longer than
+# this holds no slicer's mark.
+_HEAD = 256 * 1024
+# A project_settings.config is a flat map of a few hundred options; one larger than this is not read for its version.
+_PROJECT_SETTINGS_MAX = 16 * 1024 * 1024
+# Bambu Studio's version, and the one OrcaSlicer writes beside its own for compatibility: four two-digit parts.
+_BAMBU_VERSION = re.compile(r"\d{2}\.\d{2}\.\d{2}\.\d{2}")
+
+
+def _head(zf: zipfile.ZipFile, name: str) -> str | None:
+    try:
+        with zf.open(name) as member:
+            return member.read(_HEAD).decode("utf-8", "replace")
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError):
+        return None
+
+
+def _project_version(zf: zipfile.ZipFile) -> str | None:
+    try:
+        info = zf.getinfo(_PROJECT_SETTINGS)
+        if info.file_size > _PROJECT_SETTINGS_MAX:
+            return None
+        config = json.loads(zf.read(info).decode("utf-8"))
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    version = config.get("version") if isinstance(config, dict) else None
+    return version.strip() if isinstance(version, str) and version.strip() else None
 
 
 def file_slicer(zf: zipfile.ZipFile) -> str | None:
-    """Which slicer wrote a 3MF's settings: ``"orcaslicer"``, ``"bambu_studio"`` or ``None`` when it does not say.
+    """Which slicer last wrote a 3MF's settings: ``"orcaslicer"``, ``"bambu_studio"`` or ``None`` when it does not say.
 
-    OrcaSlicer names itself in the model's metadata (``<metadata name="OrcaSlicer">``, since 2.3.2; before that its
-    ``Application`` was ``OrcaSlicer-…``) and also writes Bambu Studio's ``Application`` of ``BambuStudio-…`` for
-    compatibility, so only a file with the second and not the first is Bambu Studio's. A file published with
-    OrcaSlicer's minimal metadata names neither. The Slice dialog reads a file's own settings (#2622) as written
-    under this slicer: a value the two slicers read differently is sent only to the one that wrote it.
+    The Slice dialog reads a file's own settings (#2622) as written under this slicer: a value the two slicers read
+    differently is sent only to the one that wrote it. OrcaSlicer passes itself off as Bambu Studio for
+    compatibility, so its marks are read release by release:
+
+    * **OrcaSlicer 2.4 and later** add an ``OrcaSlicer-Version`` item to ``Metadata/slice_info.config``'s header,
+      which both slicers rewrite at every save, and ``<metadata name="OrcaSlicer">`` to the model. Their
+      ``Application`` is ``BambuStudio-<Bambu Studio's version>``, and a minimal published file has no model marks
+      at all, so the header decides. Bambu Studio keeps a model's metadata it loaded: a file it saved again still
+      carries OrcaSlicer's model mark, and its header then has no ``OrcaSlicer-Version`` – the model mark is
+      believed only where the file has no header to say otherwise.
+    * **OrcaSlicer 1.9 to 2.3** write their own version where Bambu Studio writes its: ``Application`` of
+      ``BambuStudio-2.3.1`` and the ``version`` of ``project_settings.config`` – not Bambu Studio's four two-digit
+      parts.
+    * **OrcaSlicer 1.6 to 1.8** write Bambu Studio's version form in every place and are read as Bambu Studio's; no
+      mark tells them apart.
     """
-    try:
-        with zf.open(_MODEL) as model:
-            head = model.read(_MODEL_HEAD).decode("utf-8", "replace")
-    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError):
-        return None
-    head = head.split("<resources", 1)[0]
-    if re.search(r'<metadata\s+name="OrcaSlicer"', head) or re.search(
-        r'<metadata\s+name="Application"\s*>\s*OrcaSlicer-', head
-    ):
+    header = _head(zf, _SLICE_INFO)
+    header = header.split("</header>", 1)[0] if header is not None and "<header" in header else None
+    if header is not None and re.search(r'<header_item\s+key="OrcaSlicer-Version"', header):
         return "orcaslicer"
-    if re.search(r'<metadata\s+name="Application"\s*>\s*BambuStudio-', head):
+    version = _project_version(zf)
+    if version is not None and not _BAMBU_VERSION.fullmatch(version):
+        return "orcaslicer"
+    model = _head(zf, _MODEL)
+    model = model.split("<resources", 1)[0] if model is not None else ""
+    if header is None and re.search(r'<metadata\s+name="OrcaSlicer"', model):
+        return "orcaslicer"
+    application = re.search(r'<metadata\s+name="Application"\s*>\s*BambuStudio-([^<\s]*)', model)
+    if application:
+        return "bambu_studio" if _BAMBU_VERSION.fullmatch(application.group(1)) else "orcaslicer"
+    if header is not None or version is not None:
+        # Bambu Studio's header or version, and no other mark: Bambu Studio, or OrcaSlicer before 1.9.
         return "bambu_studio"
     return None
 

@@ -18,7 +18,8 @@ from backend.app.models.library import LibraryFile
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
-ORCA = '<metadata name="Application">BambuStudio-02.03.00.70</metadata><metadata name="OrcaSlicer">2.3.2</metadata>'
+# As OrcaSlicer 2.4+ writes the model's head (Bambu Studio's Application for compatibility, its own mark beside it).
+ORCA = '<metadata name="Application">BambuStudio-02.08.01.55</metadata><metadata name="OrcaSlicer">2.5.4</metadata>'
 STUDIO = '<metadata name="Application">BambuStudio-02.04.00.70</metadata>'
 
 

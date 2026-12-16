@@ -176,32 +176,96 @@ class TestReadingFromAFile:
         assert extract_design_process_overrides(buf.getvalue()) == []
 
 
-def _model_zip(head: str | None) -> zipfile.ZipFile:
+def _model_zip(head: str | None, header: dict[str, str] | None = None, version: str | None = None) -> zipfile.ZipFile:
+    """A 3MF with the model's metadata ``head``, ``slice_info.config``'s ``header`` items and
+    ``project_settings.config``'s ``version``, each only when given – as the slicers write them."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         if head is not None:
             zf.writestr("3D/3dmodel.model", f'<?xml version="1.0"?><model unit="millimeter">{head}<resources/></model>')
+        if header is not None:
+            items = "".join(f'    <header_item key="{k}" value="{v}"/>\n' for k, v in header.items())
+            zf.writestr(
+                "Metadata/slice_info.config",
+                f'<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n{items}  </header>\n'
+                '  <plate><metadata key="index" value="1"/></plate>\n</config>\n',
+            )
+        if version is not None:
+            zf.writestr(
+                "Metadata/project_settings.config",
+                json.dumps({"from": "project", "name": "project_settings", "version": version}),
+            )
     buf.seek(0)
     return zipfile.ZipFile(buf)
 
 
+def _bambu_header(version: str = "02.09.02.65") -> dict[str, str]:
+    return {"X-BBL-Client-Type": "slicer", "X-BBL-Client-Version": version}
+
+
 class TestWhichSlicerWroteTheFile:
-    """The dialog sends a value the two slicers read differently only to the one that wrote it."""
+    """The dialog sends a value the two slicers read differently only to the one that wrote it.
 
-    def test_orcaslicer_names_itself_beside_bambu_studios_application(self) -> None:
+    The shapes are the ones each release writes (``bbs_3mf.cpp`` of Bambu Studio 02.09 and of OrcaSlicer by tag):
+    OrcaSlicer 2.4+ add ``OrcaSlicer-Version`` to slice_info's header and a model mark of their own, 1.9–2.3 write
+    their own version where Bambu Studio writes its, 1.6–1.8 Bambu Studio's form everywhere."""
+
+    def test_orcaslicer_2_4_and_later(self) -> None:
         head = (
-            '<metadata name="Application">BambuStudio-02.03.00.70</metadata>'
-            '<metadata name="OrcaSlicer">2.3.2</metadata>'
+            '<metadata name="Application">BambuStudio-02.08.01.55</metadata>'
+            '<metadata name="OrcaSlicer">2.5.4</metadata>'
         )
-        assert file_slicer(_model_zip(head)) == "orcaslicer"
+        header = {**_bambu_header("02.08.01.55"), "OrcaSlicer-Version": "2.5.4"}
+        assert file_slicer(_model_zip(head, header, "02.08.01.55")) == "orcaslicer"
 
-    def test_an_older_orcaslicer_names_its_application(self) -> None:
-        assert file_slicer(_model_zip('<metadata name="Application">OrcaSlicer-2.2.0</metadata>')) == "orcaslicer"
+    def test_orcaslicers_minimal_published_file_is_told_by_its_header(self) -> None:
+        """A minimal published 3MF erases every model mark; slice_info's header still names OrcaSlicer."""
+        header = {**_bambu_header("02.08.01.55"), "OrcaSlicer-Version": "2.5.4"}
+        assert file_slicer(_model_zip('<metadata name="Title">Cube</metadata>', header, "02.08.01.55")) == (
+            "orcaslicer"
+        )
+
+    def test_orcaslicer_1_9_to_2_3_write_their_own_version(self) -> None:
+        """No model mark of its own: Application ``BambuStudio-2.3.1`` and the project's version 2.3.1."""
+        head = '<metadata name="Application">BambuStudio-2.3.1</metadata>'
+        assert file_slicer(_model_zip(head, _bambu_header("02.03.01.00"), "2.3.1")) == "orcaslicer"
+
+    @pytest.mark.parametrize("application", ["BambuStudio-2.0.0-dev", "BambuStudio-1.9.1"])
+    def test_their_application_alone_says_so(self, application: str) -> None:
+        assert file_slicer(_model_zip(f'<metadata name="Application">{application}</metadata>')) == "orcaslicer"
+
+    def test_their_project_version_alone_says_so(self) -> None:
+        assert file_slicer(_model_zip(None, None, "2.2.0")) == "orcaslicer"
+
+    def test_bambu_studio(self) -> None:
+        head = '<metadata name="Application">BambuStudio-02.09.02.65</metadata>'
+        assert file_slicer(_model_zip(head, _bambu_header(), "02.09.02.65")) == "bambu_studio"
 
     def test_bambu_studio_names_only_its_application(self) -> None:
         assert file_slicer(_model_zip('<metadata name="Application">BambuStudio-02.04.00.70</metadata>')) == (
             "bambu_studio"
         )
+
+    def test_bambu_studio_saving_an_orcaslicer_file_again(self) -> None:
+        """Bambu Studio keeps the model's metadata it loaded, OrcaSlicer's mark among them, and writes its own
+        header, version and Application: the settings are Bambu Studio's."""
+        head = (
+            '<metadata name="Application">BambuStudio-02.09.02.65</metadata>'
+            '<metadata name="OrcaSlicer">2.5.4</metadata>'
+        )
+        assert file_slicer(_model_zip(head, _bambu_header(), "02.09.02.65")) == "bambu_studio"
+
+    def test_orcaslicers_model_mark_stands_without_a_header(self) -> None:
+        head = (
+            '<metadata name="Application">BambuStudio-02.08.01.55</metadata>'
+            '<metadata name="OrcaSlicer">2.5.4</metadata>'
+        )
+        assert file_slicer(_model_zip(head)) == "orcaslicer"
+
+    def test_orcaslicer_before_1_9_reads_as_bambu_studio(self) -> None:
+        """OrcaSlicer 1.6–1.8 wrote Bambu Studio's version form in every place: no mark tells them apart."""
+        head = '<metadata name="Application">BambuStudio-01.07.07.89</metadata>'
+        assert file_slicer(_model_zip(head, _bambu_header("01.07.07.89"), "01.07.07.89")) == "bambu_studio"
 
     def test_a_minimal_export_says_nothing(self) -> None:
         assert file_slicer(_model_zip('<metadata name="Title">Cube</metadata>')) is None
