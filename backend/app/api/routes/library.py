@@ -3005,8 +3005,8 @@ def _patch_process_support_settings(
     ``declined`` names keys the caller offered the user as the file's own
     (#2622) and that the user unticked, which this carry must then not
     reinstate behind their back (#2942). Empty for a source that offers nothing
-    — an OrcaSlicer export carries no ``different_settings_to_system``, so
-    there is nothing to tick and #1881's carry still applies — and for a client
+    — a file without ``different_settings_to_system`` (an export older than the
+    field) has nothing to tick, so #1881's carry still applies — and for a client
     that predates the per-key ticks. BamDude's dialog pre-ticks the designer's
     intent, so by default a file with supports on still switches them on; only
     an explicit untick stands this down.
