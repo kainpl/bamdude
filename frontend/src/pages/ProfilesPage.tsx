@@ -1,4 +1,4 @@
-import { useState, useEffect, useId, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -1231,9 +1231,10 @@ function CreatePresetModal({
   // The preset being edited. An edit BamDude could not save has still deleted it: the server
   // posted it again under another id (`cloud_edit_refused`), or could not, and the editor
   // follows, so the next Save names a preset that exists (upstream #3930). With none left,
-  // Save creates it again from what the editor holds.
+  // Save creates it again from what the editor holds, and what named the lost id follows it.
   const [editingId, setEditingId] = useState<string | null>(initialData?.setting_id ?? null);
-  const [presetGone, setPresetGone] = useState(false);
+  const [lostId, setLostId] = useState<string | null>(null);
+  const presetGone = lostId !== null;
   const isEditMode = !!editingId;
 
   const [activeTab, setActiveTab] = useState<EditorTab>('common');
@@ -1376,18 +1377,21 @@ function CreatePresetModal({
     return [...mine.sort(byName), ...builtin.sort(byName)];
   }, [allPresets, presetType, farmPrinters, baseModelsMap]);
 
-  // Set inherits field when base preset changes (don't pre-fill all values - they show as placeholders)
-  // In edit mode, don't reset settingsObj - keep the saved values
+  // A new preset starts from the base picked here: only `inherits`, the base's values show as
+  // placeholders. The settings start again only when a base is picked – never because the editor
+  // changed mode (a preset lost to a refused edit turns Save into Create, and the editor is the
+  // last place that holds it) or opened on a preset's own values (an edit, a duplicate). An edit
+  // keeps its saved values when its base changes.
+  const valuesFromBase = useRef(initialData?.base_id ?? '');
   const selectedBaseName = availableBasePresets.find(p => p.setting_id === baseId)?.name;
   useEffect(() => {
-    if (baseId && selectedBaseName) {
-      setBaseName(selectedBaseName);
-      // Don't reset settings in edit mode - keep saved values
-      if (!isEditMode) {
-        setSettingsObj({ inherits: selectedBaseName });
-        setJsonText(JSON.stringify({ inherits: selectedBaseName }, null, 2));
-      }
-    }
+    if (!baseId || !selectedBaseName) return;
+    setBaseName(selectedBaseName);
+    if (valuesFromBase.current === baseId) return;
+    valuesFromBase.current = baseId;
+    if (isEditMode) return;
+    setSettingsObj({ inherits: selectedBaseName });
+    setJsonText(JSON.stringify({ inherits: selectedBaseName }, null, 2));
   }, [baseId, selectedBaseName, isEditMode]);
 
   // Build dynamic fields list: merge API definitions with discovered fields from user presets
@@ -1547,10 +1551,12 @@ function CreatePresetModal({
       finalSettings[settingsIdKey] = `"${name}"`;
 
       const data: SlicerSettingCreate = { type: presetType, name, base_id: baseId, setting: finalSettings };
+      if (lostId) data.replaces = lostId;
       return api.createCloudSetting(data);
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       showToast(t('profiles.presets.toast.created'));
+      for (const warning of referencesLeftBehindWarnings(t, saved.references_left_behind)) showToast(warning, 'warning');
       refreshCloudPresetLists(queryClient);
       // Force immediate refetch of the settings list
       await queryClient.refetchQueries({ queryKey: ['cloudSettings'] });
@@ -1583,7 +1589,7 @@ function CreatePresetModal({
       for (const warning of referencesLeftBehindWarnings(t, error.referencesLeftBehind)) showToast(warning, 'warning');
       queryClient.removeQueries({ queryKey: ['cloudSettingDetail', editingId] });
       setEditingId(error.restoredSettingId ?? null);
-      setPresetGone(!error.restoredSettingId);
+      setLostId(error.restoredSettingId ? null : editingId);
     },
   });
 

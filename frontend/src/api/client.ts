@@ -6574,6 +6574,8 @@ export interface SlicerSettingCreate {
   name: string;
   base_id: string;
   setting: Record<string, unknown>;
+  // The id of a preset an edit lost: what BamDude stored under it follows the new one.
+  replaces?: string;
 }
 
 export interface SlicerSettingUpdate {
@@ -14758,7 +14760,7 @@ export const api = {
   getCloudSettingDetail: (settingId: string) =>
     request<SlicerSettingDetail>(`/cloud/settings/${settingId}`),
   createCloudSetting: (data: SlicerSettingCreate) =>
-    request<SlicerSettingDetail>('/cloud/settings', {
+    request<SlicerSettingDetail & { references_left_behind?: string[] }>('/cloud/settings', {
       method: 'POST',
       body: JSON.stringify(data),
     }),

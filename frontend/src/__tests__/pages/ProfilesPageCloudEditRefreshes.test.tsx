@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfilesPage } from '../../pages/ProfilesPage';
 import { server } from '../mocks/server';
-import { render, screen, waitFor } from '../utils';
+import { fireEvent, render, screen, waitFor, within } from '../utils';
 
 const base = '*/api/v1';
 const custom = { setting_id: 'PFUS-edit-1', name: 'My PETG @BBL X1C', type: 'filament', is_custom: true };
@@ -54,11 +54,21 @@ async function openPreset() {
   return user;
 }
 
-async function saveAnEdit() {
+// What the person typed into the editor before saving.
+const EDITED = { filament_type: 'PETG', nozzle_temperature: ['255'] };
+
+async function typeIntoTheEditor(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'JSON' }));
+  const json = await screen.findByDisplayValue(/"filament_type": "PETG"/);
+  fireEvent.change(json, { target: { value: JSON.stringify(EDITED) } });
+}
+
+async function saveAnEdit({ typed = false } = {}) {
   const user = await openPreset();
   const edit = await screen.findByRole('button', { name: 'Edit' });
   await waitFor(() => expect(edit).not.toBeDisabled());
   await user.click(edit);
+  if (typed) await typeIntoTheEditor(user);
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
   const before = listReads;
   await user.click(await screen.findByRole('button', { name: 'Save' }));
@@ -123,24 +133,45 @@ describe('a Bambu Cloud edit renumbers the preset', () => {
     await waitFor(() => expect(puts).toEqual([custom.setting_id, RESTORED]));
   });
 
-  it('after a refused edit that lost the preset, Create saves it again', async () => {
+  it('after a refused edit that lost the preset, Create saves what the editor holds', async () => {
     const posted: unknown[] = [];
     server.use(
       http.put(`${base}/cloud/settings/:id`, () => refusedEdit(null)),
       http.post(`${base}/cloud/settings`, async ({ request }) => {
         posted.push(await request.json());
-        return HttpResponse.json({ setting_id: 'PFUS-new-5', name: custom.name });
+        return HttpResponse.json({ setting_id: 'PFUS-new-5', name: custom.name, references_left_behind: ['spoolman'] });
       }),
     );
-    const { user, invalidate } = await saveAnEdit();
+    const { user, invalidate } = await saveAnEdit({ typed: true });
 
     const create = await screen.findByRole('button', { name: 'Create' });
     invalidate.mockClear();
     await user.click(create);
 
     await waitFor(() => expect(posted).toHaveLength(1));
-    expect(posted[0]).toMatchObject({ type: 'filament', name: custom.name });
+    // The preset itself and the edit, not a bare child of the base: the editor was the last
+    // place that held it.
+    // It names the lost id, so what named that one follows the new preset; what could not is said.
+    expect(posted[0]).toMatchObject({ type: 'filament', name: custom.name, setting: EDITED, replaces: custom.setting_id });
     await waitFor(() => expect(dropped(invalidate.mock.calls)).toEqual(expect.arrayContaining(EVERY_LIST)));
+    expect(await screen.findByText(/Spoolman could not be updated/)).toBeInTheDocument();
+  });
+
+  it('a duplicate starts from the copied preset\'s values', async () => {
+    const posted: unknown[] = [];
+    server.use(http.post(`${base}/cloud/settings`, async ({ request }) => {
+      posted.push(await request.json());
+      return HttpResponse.json({ setting_id: 'PFUS-copy-6', name: custom.name });
+    }));
+    const user = await openPreset();
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Duplicate' }));
+
+    const editor = await screen.findByRole('dialog', { name: 'Duplicate Preset' });
+    await user.click(within(editor).getByRole('button', { name: 'Duplicate' }));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ setting: { filament_type: 'PETG' } });
+    expect(posted[0]).not.toHaveProperty('replaces');  // a copy replaces nothing
   });
 
   it('reads every list again after a delete', async () => {
