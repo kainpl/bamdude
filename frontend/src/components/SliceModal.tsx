@@ -21,7 +21,7 @@ import { SlicePlateSelector } from './SlicePlateSelector';
 import type { DesignOverride, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField, overridesToSend, takenValues } from '../lib/slicerSettings';
+import { defaultDesignKeys, designOverridesField, overridesToSend, setUnderAfter, takenValues } from '../lib/slicerSettings';
 import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
 import { effectiveProcessValues, plateProcessFilamentSlots, withSupportCarry } from '../utils/processFilamentSlots';
 import { filamentColoursPayload, resizeColourOverrides } from '../utils/sliceFilamentColours';
@@ -281,17 +281,11 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // on, else – while that is not decided – the one the presets are listed for.
   const panelSlicer = sliceSlicer ?? slicer.forPresets;
   const { data: panelData } = useSlicerProcessData(panelSlicer);
-  // Which slicer each panel value was set under, so a choice the other slicer
-  // names alike for something else is not sent to it (`NAMED_ALIKE`).
+  // Which slicer each panel value was set under, so a value the other slicer
+  // writes alike for something else is not sent to it (`NAMED_ALIKE`).
   const [overridesSetUnder, setOverridesSetUnder] = useState<Record<string, SlicerKind>>({});
-  const changeProcessOverrides = (next: Record<string, SettingValue>) => {
-    const setUnder: Record<string, SlicerKind> = {};
-    for (const key of Object.keys(next)) {
-      const kept = overridesSetUnder[key];
-      const by = next[key] === processOverrides[key] && kept ? kept : (panelSlicer ?? kept);
-      if (by) setUnder[key] = by;
-    }
-    setOverridesSetUnder(setUnder);
+  const changeProcessOverrides = (next: Record<string, SettingValue>, changed?: string) => {
+    setOverridesSetUnder(setUnderAfter(overridesSetUnder, processOverrides, next, panelSlicer, changed));
     setProcessOverrides(next);
   };
   const valueOrigin = useMemo(() => ({ slicer: panelSlicer, setUnder: overridesSetUnder }), [panelSlicer, overridesSetUnder]);

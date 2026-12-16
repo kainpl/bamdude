@@ -41,7 +41,9 @@ object (``option = optgroup->get_option("x"); … append_single_option_line(opti
 both are read. A key the panel does not offer is left out by name
 (``LEFT_OUT``, with the reason) and printed. Where the tab narrows a field's
 choices by another setting (``TabPrint::toggle_options``: Support style by the
-support type), the narrowing is written beside the rules as ``choices``.
+support type; in OrcaSlicer also the wipe tower wall by the printer's vendor and
+Brim type's «Leading edge only» by a belt printer), the narrowing is written
+beside the rules as ``choices``; a field narrowed in a form not read is printed.
 
 Read the release the slicer-api sidecar runs (its ``BAMBU_VERSION`` /
 ``ORCA_VERSION``), byte for byte, then extract it. From the repository root::
@@ -900,36 +902,111 @@ def toggle_rules(
     return {"locals": locals_, "rules": rules}, notes
 
 
-def choice_sets(tab_src: str, config_header: str, enums: Enumerators) -> tuple[list[dict], list[str]]:
-    """``TabPrint::toggle_options``: a field whose choices the tab narrows by another setting.
+def _condition_read(cond: str, held: dict[str, str]) -> bool:
+    """Whether a choice condition names only settings (``config->opt…("key")``) and held facts."""
+    rest = re.sub(r'config->\w+(?:<[^>]*>)?\(\s*"\w+"\s*\)', " ", cond)
+    rest = re.sub(r'"[^"]*"', " ", rest)
+    for name in held:
+        rest = re.sub(rf"(?<![\w\"]){name}(?![\w\"])", " ", rest)
+    return not re.search(r"[A-Za-z_]", re.sub(r"\b(true|false)\b", " ", rest))
 
-    Both slicers offer Support style's grid and snug styles for normal supports and the tree styles for tree
-    supports (``enum_set_normal`` / ``enum_set_tree``, picked by ``is_tree(support_type)``). Written as the
-    condition and the values offered when it holds and when it does not.
-    """
-    body = function_body(tab_src, "void TabPrint::toggle_options()")
-    field = re.search(r'get_field\(\s*"(\w+)"\s*\)\s*;', body)
-    if not field:
-        return [], ["toggle_options narrows no field's choices"]
-    block = body[field.end() :]
-    local_reads = {
-        name: expr.replace("m_config->", "config->")
-        for name, expr in re.findall(r"auto\s+(\w+)\s*=\s*(m_config->[^;]+);", block)
-    }
+
+def _picked_set(
+    key: str, block: str, config_header: str, enums: Enumerators, held: dict[str, str]
+) -> dict | str | None:
+    """One of two lists of enumerators, picked by a condition (``auto& set = cond ? a : b``)."""
+    pick = re.search(r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;", block)
+    if not pick:
+        return None
     sets = {
         name: [enums.text(symbol.strip()) for symbol in members.split(",") if symbol.strip()]
         for name, members in re.findall(r"std::vector<int>\s+(\w+)\s*=\s*\{([^}]*)\}", block)
     }
-    pick = re.search(r"auto\s*&\s*set\s*=\s*(.+?)\?\s*(\w+)\s*:\s*(\w+)\s*;", block)
-    if not pick or pick.group(2) not in sets or pick.group(3) not in sets:
-        return [], [f"toggle_options narrows {field.group(1)} in a form not read"]
+    if pick.group(2) not in sets or pick.group(3) not in sets:
+        return f"toggle_options narrows {key} by lists it does not name in the block: not read"
     if any(value is None for name in (pick.group(2), pick.group(3)) for value in sets[name]):
-        return [], [f"toggle_options names a {field.group(1)} enumerator with no text"]
+        return f"toggle_options names a {key} enumerator with no text: not read"
+    local_reads = {
+        name: expr.replace("m_config->", "config->")
+        for name, expr in re.findall(r"auto\s+(\w+)\s*=\s*(m_config->[^;]+);", block)
+    }
     cond = " ".join(pick.group(1).split())
+    # A fact the tab asks its config manipulation for is the one the toggle rules hold.
+    cond = re.sub(r"m_config_manipulation\.get_(\w+)\(\)", r"\1", cond)
     for name, expr in local_reads.items():
         cond = re.sub(rf"(?<![\w\"]){name}(?![\w\"])", expr, cond)
     cond = enums.resolve(expand_helpers(cond, helpers(config_header)))
-    return [{"field": field.group(1), "if": cond, "then": sets[pick.group(2)], "else": sets[pick.group(3)]}], []
+    if not _condition_read(cond, held):
+        return f"toggle_options narrows {key} by `{cond}`, which names what the panel cannot know: not read"
+    return {"field": key, "if": cond, "then": sets[pick.group(2)], "else": sets[pick.group(3)]}
+
+
+def _left_out_choice(
+    key: str, block: str, enums: Enumerators, defs: dict[str, dict], held: dict[str, str]
+) -> dict | str | None:
+    """Every choice but one, which is offered only by a condition (``if (… == "x" && !offer) continue;``).
+
+    The condition's ``current == <that choice>`` keeps a value already set, as the panel always does; what is
+    left must be a held fact the block reads from the printer preset by the fact's own option.
+    """
+    skip = re.search(
+        r'if\s*\(\s*def->enum_values\[\s*\w+\s*\]\s*==\s*"(\w+)"\s*&&\s*!\s*(\w+)\s*\)\s*continue\s*;', block
+    )
+    if not skip:
+        return None
+    value, flag = skip.groups()
+    offer = re.search(rf"\bbool\s+{flag}\s*=\s*([^;]+);", block)
+    choices = defs.get(key, {}).get("enum_values")
+    if not offer or not choices or value not in choices:
+        return f"toggle_options leaves {key} {value!r} out by a condition not read"
+    current = re.search(rf'auto\s+(\w+)\s*=\s*m_config->opt_enum<\w+>\(\s*"{key}"\s*\)\s*;', block)
+    terms = []
+    for term in (t.strip() for t in offer.group(1).split("||")):
+        kept = re.fullmatch(r"(\w+)\s*==\s*(\w+)", term)
+        if current and kept and kept.group(1) == current.group(1) and enums.text(kept.group(2)) == value:
+            continue  # The value already set stays offered: the panel keeps it.
+        fact = MACHINE_FACTS.get(term)
+        if term in HELD or (term in held and fact and f'"{fact[0]}"' in block):
+            terms.append(term)
+        else:
+            return f"toggle_options offers {key} {value!r} by `{term}`, which the panel cannot know: not read"
+    return {
+        "field": key,
+        "if": " || ".join(terms) or "false",
+        "then": list(choices),
+        "else": [choice for choice in choices if choice != value],
+    }
+
+
+def choice_sets(
+    tab_src: str, config_header: str, enums: Enumerators, defs: dict[str, dict], held: dict[str, str]
+) -> tuple[list[dict], list[str]]:
+    """``TabPrint::toggle_options``: every field whose choices the tab narrows by another setting.
+
+    Two forms are read. One of two lists picked by a condition: both slicers offer Support style's grid and snug
+    styles for normal supports and the tree styles for tree supports (``is_tree(support_type)``), and OrcaSlicer
+    no Cone wipe tower wall on a Bambu Lab printer (``get_is_BBL_Printer()``, held). Every choice but one, offered
+    only by a condition: OrcaSlicer's Brim type «Leading edge only» on a belt printer (held false) or when it is
+    already set. Written as the condition and the values offered when it holds and when it does not; a field
+    narrowed in another form is printed, never passed over.
+    """
+    body = function_body(tab_src, "void TabPrint::toggle_options()")
+    fields = list(re.finditer(r'get_field\(\s*"(\w+)"\s*\)\s*;', body))
+    if not fields:
+        return [], ["toggle_options narrows no field's choices"]
+    choices: list[dict] = []
+    notes: list[str] = []
+    for i, found in enumerate(fields):
+        key = found.group(1)
+        block = body[found.end() : fields[i + 1].start() if i + 1 < len(fields) else len(body)]
+        read = _picked_set(key, block, config_header, enums, held) or _left_out_choice(key, block, enums, defs, held)
+        if read is None:
+            notes.append(f"toggle_options narrows {key} in a form not read")
+        elif isinstance(read, str):
+            notes.append(read)
+        else:
+            choices.append(read)
+    return choices, notes
 
 
 # --- Output -------------------------------------------------------------------------------------------------------
@@ -950,10 +1027,9 @@ def extract(source: Path) -> tuple[dict, list, dict, list[str]]:
     tab_src = read("src/slic3r/GUI/Tab.cpp")
     config_header = read("src/libslic3r/PrintConfig.hpp")
     pages = process_tab(tab_src)
-    rules, rule_notes = toggle_rules(
-        read("src/slic3r/GUI/ConfigManipulation.cpp"), config_header, enums, bbl_machine_facts(source, defs)
-    )
-    choices, choice_notes = choice_sets(tab_src, config_header, enums)
+    held_facts = bbl_machine_facts(source, defs)
+    rules, rule_notes = toggle_rules(read("src/slic3r/GUI/ConfigManipulation.cpp"), config_header, enums, held_facts)
+    choices, choice_notes = choice_sets(tab_src, config_header, enums, defs, {**HELD, **held_facts})
 
     tree = []
     for page in pages:

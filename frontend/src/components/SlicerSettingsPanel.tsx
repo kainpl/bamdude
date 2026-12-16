@@ -26,7 +26,8 @@ import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
 import { offeredChoices, toggleStates } from '../lib/slicerToggle';
 import { useSlicerProcessData } from '../lib/slicerProcessData';
-import { baselineForDisplay, displaySidetext, isModified, numericBound, takenValues, takes } from '../lib/slicerSettings';
+import { baselineForDisplay, displaySidetext, isModified, notTaken, numericBound, takenValues } from '../lib/slicerSettings';
+import type { NotTaken } from '../lib/slicerSettings';
 import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
 import { effectiveProcessValues, FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
@@ -44,13 +45,14 @@ interface Props {
    * Reports the panel's editing state. The slice dialog serialises what it
    * sends from it through the same slicer's schema (`overridesToSend`), at the
    * moment it reads it, so a change of preset or of slicer leaves no stale
-   * serialised copy behind.
+   * serialised copy behind. `changed` names the option a person set, even to
+   * the value it held: that value is set under this slicer from then on.
    */
-  onChange: (values: Record<string, SettingValue>) => void;
+  onChange: (values: Record<string, SettingValue>, changed?: string) => void;
   /**
-   * Which slicer each value was set under. A choice the other slicer names
+   * Which slicer each value was set under. A value the other slicer writes
    * alike for something else (`NAMED_ALIKE`) is then not this slicer's, and
-   * its row says so.
+   * its row says so and offers to use it here.
    */
   valuesSetUnder?: Record<string, SlicerKind>;
   disabled?: boolean;
@@ -197,7 +199,7 @@ export default function SlicerSettingsPanel({
     const next = { ...values };
     if (value === undefined) delete next[key];
     else next[key] = value;
-    onChange(next);
+    onChange(next, key);
   };
 
   // Search cuts across every page; without a query we show the selected page.
@@ -243,10 +245,19 @@ export default function SlicerSettingsPanel({
     return visiblePages.find((p) => p.page === page) ?? visiblePages[0];
   }, [visiblePages, page, query]);
 
-  const modifiedCount = useMemo(() => {
-    if (!data) return 0;
-    return Object.entries(takenValues(values, data.schema, origin)).filter(([k, v]) => isModified(data.schema[k], v, presetValues?.[k])).length;
+  // What «Reset» clears: this slicer's options a person changed, a value it does
+  // not take among them. The values of options only the other slicer has stay
+  // for a switch back.
+  const resettable = useMemo(() => {
+    if (!data) return [];
+    return Object.entries(values)
+      .filter(([k, v]) => data.schema[k] && v !== '' && (notTaken(data.schema, k, v, origin) !== null || isModified(data.schema[k], v, presetValues?.[k])))
+      .map(([k]) => k);
   }, [data, values, presetValues, origin]);
+  const resetAll = () => {
+    if (!data) return;
+    onChange(Object.fromEntries(Object.entries(values).filter(([k]) => !data.schema[k])));
+  };
 
   if (!data && failed) {
     return (
@@ -298,15 +309,15 @@ export default function SlicerSettingsPanel({
           />
         </div>
 
-        {modifiedCount > 0 && (
+        {resettable.length > 0 && (
           <button
             type="button"
-            onClick={() => onChange({})}
+            onClick={resetAll}
             disabled={disabled}
             className="flex items-center gap-1 text-xs text-bambu-gray hover:text-white"
           >
             <RotateCcw className="w-3 h-3" />
-            {t('slicerSettings.resetAll', 'Reset {{count}}', { count: modifiedCount })}
+            {t('slicerSettings.resetAll', 'Reset {{count}}', { count: resettable.length })}
           </button>
         )}
       </div>
@@ -374,8 +385,9 @@ export default function SlicerSettingsPanel({
                       optionKey={key}
                       option={data.schema[key]}
                       value={values[key]}
-                      taken={values[key] === undefined || values[key] === '' || takes(data.schema, key, values[key], origin)}
+                      refusal={values[key] === undefined || values[key] === '' ? null : notTaken(data.schema, key, values[key], origin)}
                       onChange={(v) => setValue(key, v)}
+                      onUseHere={() => onChange(values, key)}
                       disabled={disabled || off.has(key)}
                       disabledBySlicer={off.has(key)}
                       formDisabled={disabled}
@@ -457,8 +469,10 @@ interface RowProps {
   filamentChoices?: FilamentChoice[];
   /** The picked preset's value for this option, when known. */
   presetValue?: SettingValue;
-  /** Whether this slicer takes `value` (`takes`): one it does not is shown, said and never sent. */
-  taken: boolean;
+  /** Why this slicer does not take `value` (`notTaken`), or `null`: a value it does not take is shown, said and never sent. */
+  refusal: NotTaken | null;
+  /** Sets the value as it is under this slicer: for a value set under the other slicer, which reads it as something else. */
+  onUseHere: () => void;
   /** The choices the slicer offers now, where its tab narrows them; else every choice. */
   offered?: string[];
 }
@@ -468,7 +482,8 @@ function OptionRow({
   optionKey,
   option,
   value,
-  taken,
+  refusal,
+  onUseHere,
   onChange,
   disabled,
   disabledBySlicer,
@@ -481,9 +496,10 @@ function OptionRow({
   offered,
 }: RowProps) {
   const { t } = useTranslation();
-  // A value this slicer does not take – set under the other slicer, or typed
-  // but not yet a value – stays in the field and is said, never sent.
-  const notTaken = !taken;
+  // A value this slicer does not take – set under the other slicer, outside
+  // this slicer's range, or typed but not yet a value – stays in the field and
+  // is said, never sent.
+  const notTaken = refusal !== null;
   const modified = !notTaken && isModified(option, value, presetValue);
   const unit = displaySidetext(option);
   // What this slice will actually use, in precedence order: a value typed here
@@ -592,13 +608,31 @@ function OptionRow({
         </button>
       </div>
     </div>
-    {notTaken && (
+    {refusal && (
       <p className="mt-0.5 text-right text-[0.65rem] text-amber-500 dark:text-amber-400">
-        {t('slicerSettings.valueNotTaken', { value: formatSourceValue(value) })}
+        {notTakenText(t, refusal, formatSourceValue(value))}
+        {refusal.reason === 'meaning' && (
+          <button type="button" onClick={onUseHere} disabled={disabled} className="ml-1 underline hover:text-white disabled:opacity-40">
+            {t('slicerSettings.useValueHere')}
+          </button>
+        )}
       </p>
     )}
     </div>
   );
+}
+
+/** Why the row's value is not sent, in the reader's words. */
+function notTakenText(t: (key: string, options?: Record<string, unknown>) => string, refusal: NotTaken, value: string): string {
+  if (refusal.reason === 'meaning') return t('slicerSettings.valueMeansOther', { value });
+  if (refusal.reason === 'range') {
+    if (refusal.min !== undefined && refusal.max !== undefined) {
+      return t('slicerSettings.valueOutOfRange', { value, min: refusal.min, max: refusal.max });
+    }
+    if (refusal.min !== undefined) return t('slicerSettings.valueBelowMin', { value, min: refusal.min });
+    if (refusal.max !== undefined) return t('slicerSettings.valueAboveMax', { value, max: refusal.max });
+  }
+  return t('slicerSettings.valueNotTaken', { value });
 }
 
 /**

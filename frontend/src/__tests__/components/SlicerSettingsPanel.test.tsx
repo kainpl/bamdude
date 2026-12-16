@@ -10,7 +10,7 @@ import type { DesignOverride } from '../../types/plates';
 import type { SlicerPresetValuesReason } from '../../api/client';
 import type { SlicerKind } from '../../hooks/useSlicerHealth';
 import { useSlicerProcessData } from '../../lib/slicerProcessData';
-import { overridesToSend } from '../../lib/slicerSettings';
+import { overridesToSend, setUnderAfter } from '../../lib/slicerSettings';
 
 /**
  * The panel is a controlled component: it renders from the `values` prop and
@@ -23,6 +23,7 @@ import { overridesToSend } from '../../lib/slicerSettings';
 function Harness({
   slicer,
   initial,
+  initialSetUnder,
   onChange,
   sourceOverrides,
   initialSelected,
@@ -33,7 +34,8 @@ function Harness({
 }: {
   slicer: SlicerKind;
   initial: Record<string, SettingValue>;
-  onChange: (v: Record<string, SettingValue>, s: Record<string, string | string[]>) => void;
+  initialSetUnder?: Record<string, SlicerKind>;
+  onChange: (v: Record<string, SettingValue>, s: Record<string, string | string[]>, changed?: string) => void;
   sourceOverrides?: DesignOverride[];
   initialSelected?: string[];
   filamentChoices?: FilamentChoice[];
@@ -42,15 +44,19 @@ function Harness({
   presetValuesReason?: SlicerPresetValuesReason;
 }) {
   const [values, setValues] = useState(initial);
+  const [setUnder, setSetUnder] = useState<Record<string, SlicerKind>>(initialSetUnder ?? {});
   const [selected, setSelected] = useState(new Set(initialSelected ?? []));
   const { data } = useSlicerProcessData(slicer);
   return (
     <SlicerSettingsPanel
       slicer={slicer}
       values={values}
-      onChange={(v) => {
+      valuesSetUnder={setUnder}
+      onChange={(v, changed) => {
+        const nextSetUnder = setUnderAfter(setUnder, values, v, slicer, changed);
+        setSetUnder(nextSetUnder);
         setValues(v);
-        onChange(v, data ? overridesToSend(v, data.schema, presetValues) : {});
+        onChange(v, data ? overridesToSend(v, data.schema, presetValues, { slicer, setUnder: nextSetUnder }) : {}, changed);
       }}
       filamentChoices={filamentChoices}
       presetValues={presetValues}
@@ -81,6 +87,7 @@ async function renderPanel(
     presetValuesResolved?: boolean;
     presetValuesReason?: SlicerPresetValuesReason;
     slicer?: SlicerKind;
+    initialSetUnder?: Record<string, SlicerKind>;
   } = {},
 ) {
   const onChange = vi.fn();
@@ -646,6 +653,51 @@ describe('SlicerSettingsPanel – the slicer that slices', () => {
     await waitFor(() => {
       const [, serialized] = onChange.mock.calls.at(-1)!;
       expect(serialized).toEqual({ sparse_infill_density: '35%' });
+    });
+  });
+
+  it("says the range of a number outside Studio's own, and sends nothing for it", async () => {
+    // 0 is OrcaSlicer's "use the overlap threshold"; Studio's threshold starts at 1.
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel({ enable_support: true, support_threshold_angle: '0' }, { slicer: 'bambu_studio' });
+    const angle = await showStudioOption(user, 'Threshold angle', 'threshold angle');
+    expect(angle).toHaveValue(0);
+    expect(screen.getByText('This slicer takes 1 to 90 – 0 is not sent.')).toBeInTheDocument();
+    await user.clear(angle);
+    await user.type(angle, '45');
+    await waitFor(() => {
+      const [, serialized] = onChange.mock.calls.at(-1)!;
+      expect(serialized).toEqual({ enable_support: '1', support_threshold_angle: '45' });
+    });
+    expect(screen.queryByText(/This slicer takes 1 to 90/)).not.toBeInTheDocument();
+  });
+
+  it('says a number set under OrcaSlicer means something else here, and uses it here on request', async () => {
+    // Support walls 0: OrcaSlicer's automatic count, Studio's infill-only support.
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel(
+      { tree_support_wall_count: '0' },
+      { slicer: 'bambu_studio', initialSetUnder: { tree_support_wall_count: 'orcaslicer' } },
+    );
+    await showStudioOption(user, 'Support wall loops', 'support wall loops');
+    expect(screen.getByText('Set under the other slicer, where 0 means something else – it is not sent.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use it here' }));
+    await waitFor(() => {
+      const [values, serialized, changed] = onChange.mock.calls.at(-1)!;
+      expect(values).toEqual({ tree_support_wall_count: '0' });
+      expect(serialized).toEqual({ tree_support_wall_count: '0' });
+      expect(changed).toBe('tree_support_wall_count');
+    });
+    expect(screen.queryByText(/means something else/)).not.toBeInTheDocument();
+  });
+
+  it("resets a value Studio does not take, and keeps the values of options only OrcaSlicer has", async () => {
+    const user = userEvent.setup();
+    const { onChange } = await renderPanel({ sparse_infill_pattern: 'rectilinear', staggered_inner_seams: true }, { slicer: 'bambu_studio' });
+    await user.click(screen.getByRole('button', { name: 'Reset 1' }));
+    await waitFor(() => {
+      const [values] = onChange.mock.calls.at(-1)!;
+      expect(values).toEqual({ staggered_inner_seams: true });
     });
   });
 

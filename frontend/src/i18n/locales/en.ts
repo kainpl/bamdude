@@ -7804,6 +7804,11 @@ export default {
     resetAll: 'Reset {{count}}',
     resetOption: 'Reset to default',
     valueNotTaken: 'This slicer does not take the value {{value}} – it is not sent.',
+    valueOutOfRange: 'This slicer takes {{min}} to {{max}} – {{value}} is not sent.',
+    valueBelowMin: 'This slicer takes no less than {{min}} – {{value}} is not sent.',
+    valueAboveMax: 'This slicer takes no more than {{max}} – {{value}} is not sent.',
+    valueMeansOther: 'Set under the other slicer, where {{value}} means something else – it is not sent.',
+    useValueHere: 'Use it here',
     noMatches: 'No settings match this search.',
   },
 
@@ -7960,7 +7965,7 @@ export default {
     cardReady: 'Ready · v{{version}}',
     cardOffline: 'Offline',
     active: 'active',
-    sidecarOutdated: 'This slicer container is older than this BamDude needs: some presets may be missing from the lists, and a preset the slicer cannot resolve is sliced on its built-in defaults instead of being refused. Rebuild the slicer containers: in slicer-api/ run "docker compose --profile all build --no-cache", then "docker compose --profile all up -d".',
+    sidecarOutdated: 'This slicer container is older than this BamDude needs: some presets may be missing from the lists, a preset the slicer cannot resolve is sliced on its built-in defaults instead of being refused, and a setting of -1 (an automatic value) is sliced with the preset\'s value instead. Rebuild the slicer containers: in slicer-api/ run "docker compose --profile all build --no-cache", then "docker compose --profile all up -d".',
   },
 
   library: {

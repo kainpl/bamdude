@@ -41,7 +41,9 @@ describe('choices the slicers label differently', () => {
       if (values.length) differ[key] = values;
     }
     const judged: Record<string, string[]> = { ...SAME_CHOICE_OTHER_WORDS };
-    for (const [key, values] of Object.entries(NAMED_ALIKE)) judged[key] = [...(judged[key] ?? []), ...values].sort();
+    for (const [key, values] of Object.entries(NAMED_ALIKE)) {
+      if (studio[key]?.enum_values) judged[key] = [...(judged[key] ?? []), ...values].sort();
+    }
     expect(differ).toEqual(judged);
   });
 

@@ -25,6 +25,8 @@ describe('SliceModal – the process settings it sends', () => {
     const props = panel.slice(0, panel.indexOf('/>'));
     expect(props).toContain('onChange={changeProcessOverrides}');
     expect(props).toContain('valuesSetUnder={overridesSetUnder}');
+    expect(modalSource).toContain('const changeProcessOverrides = (next: Record<string, SettingValue>, changed?: string) => {');
+    expect(modalSource).toContain('setOverridesSetUnder(setUnderAfter(overridesSetUnder, processOverrides, next, panelSlicer, changed));');
     expect(modalSource).toContain('const valueOrigin = useMemo(() => ({ slicer: panelSlicer, setUnder: overridesSetUnder })');
   });
 

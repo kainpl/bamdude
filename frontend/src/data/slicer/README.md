@@ -33,7 +33,10 @@ Each holds:
   when the condition is, unless both agree. `choices` lists the fields whose
   choices the tab narrows by another setting (`TabPrint::toggle_options`:
   Support style offers the tree styles for tree supports, grid and snug for
-  normal ones); the panel offers only those, and keeps a value already set.
+  normal ones; OrcaSlicer offers no Cone wipe tower wall on a Bambu Lab
+  printer, and «Leading edge only» brims only on a belt printer); the panel
+  offers only those, and keeps a value already set. A field the tab narrows in
+  a form the extractor does not read is printed, never passed over.
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
@@ -50,8 +53,14 @@ multi-diameter project replaces).
 
 Keys, enum values, defaults and bounds stay in the slicer's own form; what a
 slice is sent is serialised through the same slicer's schema, and a value the
-slicing slicer does not take (an OrcaSlicer choice under Bambu Studio, a
-percentage where it takes an amount) is shown, said and never sent.
+slicing slicer does not take is shown, said and never sent: an OrcaSlicer
+choice under Bambu Studio, a percentage where it takes an amount, a number
+outside its own range (its command line refuses the whole slice for one), or a
+value set under the other slicer that this one reads as something else
+(`NAMED_ALIKE`: Bambu Studio's painted `brim_ears` and OrcaSlicer's mouse ears;
+support walls 0 and an ironing inset of 0). Every shared choice labelled
+differently and every shared number whose range or stated sentinel differs is
+judged in a test, so a new release's difference fails until it is read.
 
 ## Regenerate
 
@@ -114,7 +123,11 @@ behaviour:
   Studio's «Дозвіл нарізки» for Resolution, «нитка розжарення» for filament,
   «Порівняння з підтримкою» for flushing into support; OrcaSlicer's second
   lateral lattice angle labelled as the first; Bambu Studio's «основна башта»
-  for the prime tower). The catalogue's style is left as the slicer ships it,
+  for the prime tower);
+- an entry of the catalogue that names a control by other words than the panel
+  shows it (two of Bambu Studio's tooltips send the reader to a «вежа для
+  підготовки філаменту», which the panel calls «Підставка для очищення
+  форсунки»). The catalogue's style is left as the slicer ships it,
   but for the em dash: interface text takes the en dash, so the sync script
   writes a catalogue's em dash as an en dash.
 

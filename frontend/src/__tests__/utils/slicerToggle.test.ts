@@ -199,6 +199,20 @@ describe('offeredChoices', () => {
     expect(tree).not.toContain('snug');
     expect(offeredChoices({ support_type: 'normal(auto)' }, options, rules).get('support_style')).toEqual(['default', 'grid', 'snug']);
   });
+
+  it('OrcaSlicer offers no cone wipe tower wall on a Bambu Lab printer, as its tab does', () => {
+    expect(offeredChoices({}, schema, toggles).get('wipe_tower_wall_type')).toEqual(['rectangle', 'rib']);
+  });
+
+  it('OrcaSlicer offers «Leading edge only» brims only on a belt printer, which no Bambu Lab printer is', () => {
+    const brims = offeredChoices({}, schema, toggles).get('brim_type');
+    expect(brims).not.toContain('leading_edge_only');
+    expect(brims).toEqual(schema.brim_type.enum_values?.filter((v) => v !== 'leading_edge_only'));
+  });
+
+  it('Bambu Studio narrows no other field', () => {
+    expect([...offeredChoices({}, studioSchema, studioToggles).keys()]).toEqual(['support_style']);
+  });
 });
 
 describe.each([

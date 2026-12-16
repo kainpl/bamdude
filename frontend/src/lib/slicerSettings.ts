@@ -121,53 +121,114 @@ export function serializeSetting(option: ProcessOption, value: SettingValue): st
 
 /** A number as the slicer reads one: `12`, `-0.5`, `.4`, `1e-3`. */
 const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
-
-function fitsScalar(type: ProcessOption['type'], value: SettingValue, option: ProcessOption): boolean {
-  if (type === 'coBool') {
-    return typeof value === 'boolean' || value === 0 || value === 1 || ['0', '1', 'true', 'false'].includes(String(value));
-  }
-  if (typeof value === 'boolean') return false;
-  const text = String(value).trim();
-  switch (type) {
-    case 'coInt':
-      return NUMBER.test(text) && Number.isInteger(Number(text));
-    case 'coFloat':
-      return NUMBER.test(text);
-    case 'coPercent':
-    case 'coFloatOrPercent':
-      return NUMBER.test(text.replace(/%$/, ''));
-    case 'coEnum':
-      return option.enum_values === undefined || option.enum_values.includes(text);
-    default:
-      return true;
-  }
-}
+/** A whole number as the slicer reads one: its `iss >> int` reads `1e3` and `1.5` as 1. */
+const INTEGER = /^[+-]?\d+$/;
 
 /**
- * Whether this slicer's option takes a value as it is. The panel keeps one map
- * of values across a change of slicer; a value set under the other slicer that
- * this one reads differently – a choice it does not have, a percent where it
- * takes millimetres, a list where it takes one number – is kept for a switch
- * back but neither sent nor counted, and the row says so.
+ * Why this slicer does not take a panel value as it is. `form`: a choice it does
+ * not have, a percent where it takes millimetres, a list where it takes one
+ * number. `range`: outside the option's range in this slicer, which its own
+ * field refuses and its command line rejects the whole slice for. `meaning`: set
+ * under the other slicer, which reads the same value as something else
+ * (`NAMED_ALIKE`).
  */
-export function fitsOption(option: ProcessOption, value: SettingValue): boolean {
+export type NotTaken =
+  | { reason: 'form' }
+  | { reason: 'range'; min: number | undefined; max: number | undefined }
+  | { reason: 'meaning' };
+
+const FORM: NotTaken = { reason: 'form' };
+
+function inRange(option: ProcessOption, n: number): boolean {
+  const min = numericBound(option.min);
+  const max = numericBound(option.max);
+  return (min === undefined || n >= min) && (max === undefined || n <= max);
+}
+
+function scalarRefusal(type: ProcessOption['type'], value: SettingValue, option: ProcessOption): 'form' | 'range' | null {
+  if (type === 'coBool') {
+    return typeof value === 'boolean' || value === 0 || value === 1 || ['0', '1', 'true', 'false'].includes(String(value)) ? null : 'form';
+  }
+  if (typeof value === 'boolean') return 'form';
+  const text = String(value).trim();
+  let number: string;
+  switch (type) {
+    case 'coInt':
+      if (!INTEGER.test(text)) return 'form';
+      number = text;
+      break;
+    case 'coFloat':
+      if (!NUMBER.test(text)) return 'form';
+      number = text;
+      break;
+    case 'coPercent':
+    case 'coFloatOrPercent':
+      // The range holds the number either way, a percent's or an amount's.
+      number = text.replace(/%$/, '');
+      if (!NUMBER.test(number)) return 'form';
+      break;
+    case 'coEnum':
+      return option.enum_values === undefined || option.enum_values.includes(text) ? null : 'form';
+    default:
+      return null;
+  }
+  return inRange(option, Number(number)) ? null : 'range';
+}
+
+/** Why this slicer's option does not take a value as it is (`NotTaken`, without the slicer it was set under), or `null`. */
+export function optionRefusal(option: ProcessOption, value: SettingValue): NotTaken | null {
+  let refusals: ('form' | 'range' | null)[];
   if (isVectorOption(option)) {
     const element = option.type === 'coBools' ? 'coBool' : option.type === 'coFloats' ? 'coFloat' : 'coFloatOrPercent';
     const parts = (Array.isArray(value) ? value.map(String) : String(value).split(',')).map((p) => p.trim()).filter((p) => p !== '');
-    return parts.length > 0 && parts.every((p) => fitsScalar(element, p, option));
+    if (parts.length === 0) return FORM;
+    refusals = parts.map((p) => scalarRefusal(element, p, option));
+  } else if (Array.isArray(value)) {
+    if (value.length !== 1) return FORM;
+    refusals = [scalarRefusal(option.type, value[0], option)];
+  } else {
+    refusals = [scalarRefusal(option.type, value, option)];
   }
-  if (Array.isArray(value)) return value.length === 1 && fitsScalar(option.type, value[0], option);
-  return fitsScalar(option.type, value, option);
+  if (refusals.includes('form')) return FORM;
+  if (refusals.includes('range')) return { reason: 'range', min: numericBound(option.min), max: numericBound(option.max) };
+  return null;
 }
 
 /**
- * Choices the two slicers spell alike for different things: Bambu Studio's
- * `brim_ears` is its painted brim, OrcaSlicer's the automatic mouse ears. One
- * picked under the other slicer is not this one's choice, and is kept, never
- * sent to it. Every other shared choice whose labels differ names one thing in
- * other words (`slicerChoicesNamedAlike.test.ts` holds each one to one list).
+ * Whether this slicer's option takes a value as it is (`optionRefusal`). The
+ * panel keeps one map of values across a change of slicer; a value this one
+ * does not take is kept for a switch back but neither sent nor counted, and the
+ * row says why.
  */
-export const NAMED_ALIKE: Readonly<Record<string, readonly string[]>> = { brim_type: ['brim_ears'] };
+export function fitsOption(option: ProcessOption, value: SettingValue): boolean {
+  return optionRefusal(option, value) === null;
+}
+
+/**
+ * Values the two slicers write alike for different things. Bambu Studio's
+ * `brim_ears` is its painted brim, OrcaSlicer's the automatic mouse ears;
+ * support walls 0 is Bambu Studio's infill-only support where it is thick
+ * enough and OrcaSlicer's automatic count; an ironing inset of 0 keeps no inset
+ * in Bambu Studio and half the nozzle in OrcaSlicer. One set under the other
+ * slicer is not this one's value, and is kept, never sent to it. Every other
+ * shared choice whose labels differ names one thing in other words
+ * (`slicerChoicesNamedAlike.test.ts`), and every shared number whose range or
+ * stated sentinel differs is judged (`slicerNumbersReadAlike.test.ts`).
+ */
+export const NAMED_ALIKE: Readonly<Record<string, readonly string[]>> = {
+  brim_type: ['brim_ears'],
+  ironing_inset: ['0'],
+  tree_support_wall_count: ['0'],
+};
+
+function readsDifferently(option: ProcessOption, key: string, value: SettingValue): boolean {
+  const alike = NAMED_ALIKE[key];
+  if (!alike) return false;
+  const text = String(value).trim();
+  if (option.type === 'coEnum') return alike.includes(text);
+  const n = Number(text.replace(/%$/, ''));
+  return alike.some((a) => Number(a) === n);
+}
 
 /** Which slicer the values are read for, and which slicer each was set under. */
 export interface ValueOrigin {
@@ -175,12 +236,41 @@ export interface ValueOrigin {
   setUnder?: Readonly<Record<string, SlicerKind>>;
 }
 
-/** Whether this slicer takes a value of the panel: an option it has, a value it reads as it is, its own choice. */
-export function takes(schema: ProcessSchema, key: string, value: SettingValue, origin?: ValueOrigin): boolean {
+/**
+ * Which slicer each panel value is set under after a change: the option a
+ * person set (`changed`) – even to the value it held – and every value that
+ * changed are set under the panel's slicer; every other value keeps the slicer
+ * it was set under while it stands. A value no longer in the panel has none.
+ */
+export function setUnderAfter(
+  setUnder: Readonly<Record<string, SlicerKind>>,
+  before: Record<string, SettingValue>,
+  after: Record<string, SettingValue>,
+  slicer: SlicerKind | null,
+  changed?: string,
+): Record<string, SlicerKind> {
+  const out: Record<string, SlicerKind> = {};
+  for (const key of Object.keys(after)) {
+    const kept = setUnder[key];
+    const by = key !== changed && after[key] === before[key] && kept ? kept : (slicer ?? kept);
+    if (by) out[key] = by;
+  }
+  return out;
+}
+
+/** Why this slicer does not take a value of the panel (`NotTaken`), or `null` when it does. */
+export function notTaken(schema: ProcessSchema, key: string, value: SettingValue, origin?: ValueOrigin): NotTaken | null {
   const option = schema[key];
-  if (!option || !fitsOption(option, value)) return false;
+  if (!option) return FORM;
+  const refusal = optionRefusal(option, value);
+  if (refusal) return refusal;
   const setUnder = origin?.setUnder?.[key];
-  return !(setUnder && setUnder !== origin?.slicer && NAMED_ALIKE[key]?.includes(String(value)));
+  return setUnder && setUnder !== origin?.slicer && readsDifferently(option, key, value) ? { reason: 'meaning' } : null;
+}
+
+/** Whether this slicer takes a value of the panel: an option it has, a value it reads as it is and as it was meant. */
+export function takes(schema: ProcessSchema, key: string, value: SettingValue, origin?: ValueOrigin): boolean {
+  return notTaken(schema, key, value, origin) === null;
 }
 
 /** The panel's values this slicer takes (`takes`). */
