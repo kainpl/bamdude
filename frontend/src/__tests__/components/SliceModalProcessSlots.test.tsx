@@ -41,7 +41,11 @@ const PRESETS = {
   orca_cloud_status: 'ok',
 };
 
-function serve(values: Record<string, unknown>, design_overrides: DesignOverride[] = []) {
+// A third slot the plate does not use, opened by the values of the cases that expect slot 2 shut:
+// once it opens, the preset values are applied, so slot 2 staying shut is the rule, not the wait.
+const WITNESS = { slot_id: 3, type: 'PLA', color: '#000000', used_grams: 0, used_meters: 0, used_in_plate: false };
+
+function serve(values: Record<string, unknown>, design_overrides: DesignOverride[] = [], witness = false) {
   server.use(
     http.get('*/api/v1/library/files/:id/plates', () =>
       HttpResponse.json({ plates: [{ index: 1, name: 'Plate 1' }], design_overrides }),
@@ -53,6 +57,7 @@ function serve(values: Record<string, unknown>, design_overrides: DesignOverride
         filaments: [
           { slot_id: 1, type: 'PLA', color: '#FFFFFF', used_grams: 80, used_meters: 27, used_in_plate: true },
           { slot_id: 2, type: 'PETG', color: '#808080', used_grams: 0, used_meters: 0, used_in_plate: false },
+          ...(witness ? [WITNESS] : []),
         ],
       }),
     ),
@@ -88,6 +93,7 @@ function open() {
 }
 
 const slot2 = () => screen.getByLabelText(/^Filament 2 \(PETG\)/) as HTMLSelectElement;
+const slot3 = () => screen.getByLabelText(/^Filament 3 \(PLA\)/) as HTMLSelectElement;
 
 beforeEach(() => {
   localStorage.clear();
@@ -97,17 +103,33 @@ beforeEach(() => {
 afterEach(() => localStorage.clear());
 
 describe('SliceModal – the slots the process settings print with', () => {
-  it.each([
-    ['supports on in the preset', { enable_support: '1', support_interface_filament: '2' }, true],
-    ['supports off in the preset', { enable_support: '0', support_interface_filament: '2' }, false],
-    ['an infill slot in the preset', { sparse_infill_filament_id: '2' }, true],
-    ['no process slot', { enable_support: '1', support_filament: '0' }, false],
-  ])('%s', async (_name, values, open_to_pick) => {
+  it.each<[string, Record<string, unknown>]>([
+    ['supports on in the preset', { enable_support: '1', support_interface_filament: '2' }],
+    ['an infill slot in the preset', { sparse_infill_filament_id: '2' }],
+    ["Bambu Studio's own infill slot in the preset", { sparse_infill_filament: '2' }],
+    ['a raft in the preset, supports off', { enable_support: '0', raft_layers: '2', support_filament: '2' }],
+    [
+      'support enforced for the first layers, supports off',
+      { enable_support: '0', enforce_support_layers: '3', support_interface_filament: '2' },
+    ],
+  ])('%s opens the slot', async (_name, values) => {
     serve(values);
     open();
 
-    await waitFor(() => expect(slot2().disabled).toBe(!open_to_pick), { timeout: 5000 });
-    expect(screen.queryByText(/not used by this plate/i) !== null).toBe(!open_to_pick);
+    await waitFor(() => expect(slot2().disabled).toBe(false), { timeout: 5000 });
+    expect(screen.queryByText(/not used by this plate/i)).toBeNull();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['supports off in the preset', { enable_support: '0', support_interface_filament: '2' }],
+    ['no process slot', { enable_support: '1', support_filament: '0' }],
+  ])('%s keeps the slot shut', async (_name, values) => {
+    serve({ ...values, sparse_infill_filament_id: '3' }, [], true);
+    open();
+
+    await waitFor(() => expect(slot3().disabled).toBe(false), { timeout: 5000 });
+    expect(slot2().disabled).toBe(true);
+    expect(screen.queryByText(/not used by this plate/i)).not.toBeNull();
   });
 
   it('a ticked design key counts as the preset does', async () => {

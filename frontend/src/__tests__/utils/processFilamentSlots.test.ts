@@ -18,6 +18,31 @@ describe('processFilamentSlots', () => {
     );
   });
 
+  it.each(['wall_filament', 'sparse_infill_filament', 'solid_infill_filament'])(
+    "counts Bambu Studio's own region picker %s",
+    (key) => {
+      expect(processFilamentSlots({ enable_support: '0', [key]: '2' })).toEqual(new Set([2]));
+    },
+  );
+
+  it.each([[{ raft_layers: '3' }], [{ raft_layers: [2] }], [{ enforce_support_layers: '5' }]])(
+    'counts the support slots while a raft or enforced layers print them, supports off (%j)',
+    (support) => {
+      const values = { enable_support: '0', support_filament: '2', support_interface_filament: '3', ...support };
+      expect(processFilamentSlots(values)).toEqual(new Set([2, 3]));
+    },
+  );
+
+  it('no raft and no enforced layers keep the support slots out', () => {
+    expect(
+      processFilamentSlots({ enable_support: '0', raft_layers: '0', enforce_support_layers: 'x', support_filament: '2' }),
+    ).toEqual(new Set());
+  });
+
+  it('reads a null as supports off, as the backend does', () => {
+    expect(processFilamentSlots({ enable_support: null, support_filament: '2' } as never)).toEqual(new Set());
+  });
+
   it('reads one-element lists, and 0 or junk is no slot', () => {
     expect(processFilamentSlots({ enable_support: ['1'], support_interface_filament: ['3'] })).toEqual(new Set([3]));
     // A list that turns supports off is off: the array itself is no value of the off set.
