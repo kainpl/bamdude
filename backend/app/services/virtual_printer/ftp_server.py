@@ -60,6 +60,41 @@ INCOMING_DIR = "incoming"
 _HELD_ARRIVALS: set[Path] = set()
 
 
+_ON_WINDOWS = os.name == "nt"
+# Characters a Windows file name cannot hold; ``:`` would also name an NTFS stream or a device (``NUL:``).
+_WINDOWS_FORBIDDEN = frozenset('<>:"|?*') | frozenset(chr(code) for code in range(32))
+
+
+def _is_windows_device(path: Path) -> bool:
+    r"""Whether the running Windows opens ``path`` as a device, decided by Windows itself: it resolves a device to
+    ``\\.\<device>``. Asked of the path the upload is written to, never of a bare name: which names are devices
+    depends on the version and on where the name stands (Windows 11 opens only ``NUL`` as a device inside a local
+    folder, and none on a network share). False elsewhere."""
+    return os.path.abspath(path).startswith("\\\\.\\")
+
+
+def _names_no_file(arg: str, filename: str, windows: bool, folder: Path) -> str | None:
+    """Why a STOR names no ordinary file here, or None. ``filename`` is ``Path(arg).name``, the name the upload is
+    stored and handed on under; ``folder`` the upload's own. Everywhere: empty (``.``, ``/``) or ``..``. On Windows
+    also a name that is not what the slicer sent after its last separator (a drive, ``A:Frame.gcode.3mf``, or a
+    trailing separator, ``Cube:stream/``, would make ``Path`` hand on another name), a character Windows forbids,
+    trailing dots or spaces (Windows would store the file without them), or a path Windows opens as a device. On
+    Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project."""
+    if filename in ("", ".", ".."):
+        return "it names no file"
+    if not windows:
+        return None
+    if filename != arg.replace("\\", "/").rsplit("/", 1)[-1]:
+        return "Windows would take another name from it than the one sent"
+    if any(char in _WINDOWS_FORBIDDEN for char in filename):
+        return "it holds a character Windows does not allow in a file name"
+    if filename != filename.rstrip(" ."):
+        return "Windows drops its trailing dots and spaces"
+    if _is_windows_device(folder / filename):  # SEC-PATH-OK: filename is a basename, "" "." ".." refused above
+        return "Windows opens it as a device"
+    return None
+
+
 def _clear_unheld_arrivals(upload_dir: Path) -> None:
     """Remove what no upload of this process holds: unheld upload folders, and the files an
     earlier version wrote straight into ``upload_dir`` (``cache`` and other folders stay).
@@ -533,9 +568,17 @@ class FTPSession:
         _HELD_ARRIVALS.add(arrival)
         try:
             filename = Path(arg).name  # Sanitize filename
+            # ``.name`` is ``..`` for ``..`` and empty for ``.`` or ``/``; on Windows a name other than the one
+            # sent, a forbidden character, a trailing dot or a device names no file either (``_names_no_file``).
+            refusal = _names_no_file(arg, filename, _ON_WINDOWS, arrival)
+            if refusal is not None:
+                logger.warning("FTP upload %r from %s refused: %s", arg, self.remote_ip, refusal)
+                await self.send(553, "File name not allowed")
+                await self._close_data_connection()
+                return
             file_path = (
                 arrival / filename
-            )  # SEC-PATH-OK: filename = Path(arg).name — basename only; pathlib .name never yields '..'
+            )  # SEC-PATH-OK: filename = Path(arg).name, a basename; "", "." and ".." are refused above
 
             logger.info("FTP receiving file: %s from %s", filename, self.remote_ip)
 
@@ -830,8 +873,13 @@ class VirtualPrinterFTPServer:
 
         # Ensure upload directory exists
         self.upload_dir.mkdir(parents=True, exist_ok=True)
+        # ``cache`` comes from upstream; no upload uses it (``CWD`` accepts any folder), so a folder
+        # that cannot be made or read – a network data folder answering EIO – never stops the server.
         cache_dir = self.upload_dir / "cache"
-        cache_dir.mkdir(exist_ok=True)
+        try:
+            cache_dir.mkdir(exist_ok=True)
+        except OSError as e:
+            logger.warning("[%s] Could not make %s: %s", self.vp_name, cache_dir, e)
         await asyncio.to_thread(_clear_unheld_arrivals, self.upload_dir)
 
         # Create SSL context for implicit FTPS (TLS from byte 0)

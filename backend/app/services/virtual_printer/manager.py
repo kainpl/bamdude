@@ -481,7 +481,11 @@ class VirtualPrinterInstance:
 
         # Ensure directories exist
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-        (self.upload_dir / "cache").mkdir(exist_ok=True)
+        # No upload uses ``cache`` (``ftp_server.start``): a folder that cannot be made never stops a VP.
+        try:
+            (self.upload_dir / "cache").mkdir(exist_ok=True)
+        except OSError as e:
+            logger.warning("[VP %s] Could not make %s: %s", name, self.upload_dir / "cache", e)
         self.cert_dir.mkdir(parents=True, exist_ok=True)
 
         # Certificate service (shared CA, per-instance printer cert)
@@ -604,12 +608,19 @@ class VirtualPrinterInstance:
         return [self._service_name(task) for task in self._tasks if task.done()]
 
     def generate_certificates(self) -> tuple[Path, Path]:
-        """Generate certificates for this instance."""
+        """This instance's certificate: the one on disk while it serves the same serial, addresses and CA, with
+        its own key, the extensions of today's recipe and a validity that is not ending and has begun (or begins
+        with its CA, while the CA has not begun), else a new one
+        (``CertificateService.printer_certificate_is_current``). A start – the supervisor restarts a VP that is
+        down every 10–300 s – no longer rewrites ``virtual_printer/certs/<id>`` for nothing: a backup copying it
+        meanwhile would fail."""
         self._cert_service.serial = self.serial if not self.is_proxy else (self.target_printer_serial or self.serial)
         additional_ips = [self.remote_interface_ip] if self.remote_interface_ip else None
         if self.bind_ip:
             additional_ips = additional_ips or []
             additional_ips.append(self.bind_ip)
+        if self._cert_service.printer_certificate_is_current(additional_ips=additional_ips):
+            return self._cert_service.cert_path, self._cert_service.key_path
         self._cert_service.delete_printer_certificate()
         return self._cert_service.generate_certificates(additional_ips=additional_ips)
 

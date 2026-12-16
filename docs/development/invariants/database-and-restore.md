@@ -50,7 +50,7 @@ Vault: `40-invariants/inv-import-repair-is-durable.md`.
 
 ## Backup file copying is strict
 
-`backup_files.directories()` is the shared path map (including configured archive/calibration roots); empty directories are included. Source changes, unreadable files and an existing corrupt Zigbee DB fail the backup. New ZIPs carry a size/SHA-256/directory manifest; old ZIPs still get path/CRC/DB validation. Reject links/junctions, duplicate paths and traversal. Filesystem workers must be awaited even on cancellation; backup/restore share a process lock. Stop Zigbee cleanly before replacing its database/sidecars. Vault: `60-specs/backup-files-spec-plan.md`.
+`backup_files.directories()` is the shared path map (including configured archive/calibration roots); empty directories are included. Source changes, unreadable files and an existing corrupt Zigbee DB fail the backup. New ZIPs carry a size/SHA-256/directory manifest; old ZIPs still get path/CRC/DB validation. Reject links/junctions, duplicate paths and traversal. Two subtrees are left out by name, never silently: the archive's downloads in progress (`ARCHIVE_TEMP`, `copy_archive`) and the virtual printers' uploads in progress (`VP_UPLOADS`, `copy_virtual_printer`; their certificates stay, and a VP start rewrites them only when they would serve something else) – each made before the first inventory so its creation mid-copy cannot change the parent. Filesystem workers must be awaited even on cancellation; backup/restore share a process lock. Stop Zigbee cleanly before replacing its database/sidecars. Vault: `60-specs/backup-files-spec-plan.md`.
 
 ## Portable restore preserves the previous database on import failure
 

@@ -10,7 +10,8 @@ process holds – what a process that died left behind.
 """
 
 import asyncio
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -347,3 +348,178 @@ async def test_the_first_arrival_of_a_name_does_not_clear_the_second_ones_mark(t
         release[second].set()
         await asyncio.wait_for(two, timeout=5)
     assert vp.get_status()["pending_files"] == 0
+
+
+WINDOWS_ONLY = [
+    "...",
+    # A colon names a device (NUL:) or an NTFS stream (review r2, F1); the other characters Windows forbids.
+    "NUL:",
+    "nul:.3mf",
+    "Cube.gcode.3mf:ads",
+    "a<b.3mf",
+    'a"b.3mf',
+    "a|b.3mf",
+    "a?b.3mf",
+    "a*b.3mf",
+    "a\tb.3mf",
+    # Windows drops trailing dots and spaces: the file written would not bear the name handed on.
+    "Cube.gcode.3mf.",
+    "Cube.gcode.3mf ",
+    # A drive letter: Path("A:Frame.gcode.3mf").name is "Frame.gcode.3mf" on Windows, a name the slicer never sent
+    # (review r5, N1).
+    "A:Frame.gcode.3mf",
+    # A trailing separator: Path(arg).name is the part before it, which the slicer did not send as a name; with a
+    # colon it would write an NTFS stream (review r6, F1).
+    "Cube:stream/",
+    "x<y.3mf/",
+    "Cube.gcode.3mf\\",
+    "Cube.gcode.3mf/.",
+]
+# Names some Windows opens as a device. Which ones, the running Windows decides for the path the upload is written
+# to (reviews r4 and r5): it depends on the version and on where the name stands.
+DEVICE_LIKE = ["NUL", "CON", "PRN", "AUX", "COM1", "LPT1", "CONIN$", "Con.gcode.3mf", "COM1.gcode.3mf", "nul.3mf"]
+
+
+async def _refused(tmp_path, name):
+    session = _make_session(tmp_path, data_chunks=[_valid_3mf_bytes()])
+    session.send, session.on_file_received = AsyncMock(), AsyncMock()
+
+    await session.cmd_STOR(name)
+
+    assert _codes(session) == [553]
+    session.on_file_received.assert_not_called()
+    assert not (session.upload_dir / "incoming").exists() or list((session.upload_dir / "incoming").iterdir()) == []
+    assert not ftp_server._HELD_ARRIVALS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_windows", [True, False])
+@pytest.mark.parametrize("name", ["..", ".", "", "/", "dir/.."])
+async def test_a_name_that_is_no_file_name_is_refused(tmp_path, name, on_windows, caplog):
+    """``Path(arg).name`` is ``..`` for ``..`` and empty for ``.`` or ``/``: such a STOR names no file on any system.
+    It is refused with 553 before the data connection is used, nothing is written or handed on, and the log says
+    why."""
+    with patch.object(ftp_server, "_ON_WINDOWS", on_windows):
+        await _refused(tmp_path, name)
+    assert "refused" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", WINDOWS_ONLY)
+async def test_a_name_windows_cannot_hold_is_refused_on_windows(tmp_path, name, caplog):
+    with patch.object(ftp_server, "_ON_WINDOWS", True):
+        await _refused(tmp_path, name)
+    assert "refused" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_name_windows_opens_as_a_device_is_refused_on_windows(tmp_path, caplog):
+    """Wired to Windows' own answer: whatever ``_is_windows_device`` says is a device is refused."""
+    with (
+        patch.object(ftp_server, "_ON_WINDOWS", True),
+        patch.object(ftp_server, "_is_windows_device", lambda path: path.name == "Con.gcode.3mf"),
+    ):
+        await _refused(tmp_path, "Con.gcode.3mf")
+    assert "device" in caplog.text
+
+
+@pytest.mark.skipif(os.name != "nt", reason="asks the running Windows")
+@pytest.mark.parametrize("name", DEVICE_LIKE)
+def test_windows_itself_decides_which_names_are_devices(tmp_path, name):
+    """Asked of the path the upload is written to – inside a folder – never of a bare name: the rule follows what
+    this Windows resolves there, never a list of ours. NUL is the null device inside a folder on every Windows."""
+    path = tmp_path / "incoming" / "a" / name
+    is_device = os.path.abspath(path).startswith("\\\\.\\")
+    assert ftp_server._is_windows_device(path) is is_device
+    if name.upper() == "NUL":
+        assert is_device
+
+
+@pytest.mark.parametrize("name", WINDOWS_ONLY + DEVICE_LIKE)
+def test_a_name_windows_cannot_hold_is_an_ordinary_file_elsewhere(name):
+    """On Linux and macOS ``Con.gcode.3mf`` is an ordinary file – Bambu Studio names an upload after its project,
+    and a project called «Con» sent to a server in Docker worked before (review r2, F2). Judged by the rule alone:
+    this test machine may be Windows."""
+    assert ftp_server._names_no_file(name, PurePosixPath(name).name, windows=False, folder=Path("incoming")) is None
+
+
+@pytest.mark.asyncio
+async def test_a_cache_folder_that_cannot_be_read_does_not_stop_the_server(tmp_path, caplog):
+    """No upload uses ``cache`` (``CWD`` accepts any folder): a stat it cannot take – a network data folder
+    answering EIO – is logged, and the server goes on starting (review r3, out of scope)."""
+    upload_dir = tmp_path / "uploads"
+    (upload_dir / "cache").mkdir(parents=True)
+    mkdir = Path.mkdir
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "cache":
+            raise OSError(5, "Input/output error", str(self))
+        return mkdir(self, *args, **kwargs)
+
+    server = VirtualPrinterFTPServer(
+        upload_dir=upload_dir,
+        access_code="deadbeef",
+        cert_path=tmp_path / "cert.pem",
+        key_path=tmp_path / "key.pem",
+        bind_address="127.0.0.1",
+        vp_name="cache-test",
+    )
+    with (
+        patch.object(Path, "mkdir", refuse),
+        patch(
+            "backend.app.services.virtual_printer.ftp_server.ssl.SSLContext",
+            side_effect=RuntimeError("reached TLS"),
+        ),
+        pytest.raises(RuntimeError, match="reached TLS"),
+    ):
+        await server.start()
+
+    assert "cache" in caplog.text
+
+
+def test_an_instance_is_made_when_its_cache_folder_cannot_be(tmp_path):
+    mkdir = Path.mkdir
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "cache":
+            raise OSError(5, "Input/output error", str(self))
+        return mkdir(self, *args, **kwargs)
+
+    with patch.object(Path, "mkdir", refuse):
+        vp = VirtualPrinterInstance(
+            vp_id=1,
+            name="BamDude",
+            mode="file_manager",
+            model="C11",
+            access_code="12345678",
+            serial_suffix="391800001",
+            base_dir=tmp_path,
+        )
+    assert vp.upload_dir.is_dir()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["Cube.gcode.3mf", ".hidden.3mf", "Куб 2.gcode.3mf", "CONSOLE.3mf", "nullify.3mf", "COM10.3mf", "A.B.3mf"]
+)
+async def test_an_ordinary_file_name_is_taken(tmp_path, name):
+    session = _make_session(tmp_path, data_chunks=_chunks(_valid_3mf_bytes()))
+    session.send = AsyncMock()
+    seen = {}
+
+    async def handler(path, ip):
+        seen["name"] = path.name
+
+    session.on_file_received = handler
+    await session.cmd_STOR(name)
+
+    assert 226 in _codes(session)
+    assert seen["name"] == name
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_logs_what_the_slicer_sent(tmp_path, caplog):
+    """The log names the argument, not the name Path made of it (review r6, N1)."""
+    with patch.object(ftp_server, "_ON_WINDOWS", True):
+        await _refused(tmp_path, "A:Frame.gcode.3mf")
+    assert "'A:Frame.gcode.3mf'" in caplog.text
