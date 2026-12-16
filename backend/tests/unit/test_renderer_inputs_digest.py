@@ -37,7 +37,10 @@ RENDER_INPUTS = (
 # Re-pinned under 3 in G03 (2026-12-14): gcodeToolpath's ``layersByFilament`` (the 16th filament keeps its own type)
 # is read by the G-code viewer only, and threemf_parser_core's filament lists now take a filament the slicer weighs
 # at 0 g but marks used -- the renderer reads only ``discover_plate_objects``, which neither reaches. No pixel moves.
-PINNED = {3: "d4d0ebede7a13b1d96d752353b58e39e1a02feb516f8eb0c8be75a63cb69c442"}
+# Re-pinned under 3 in G01 Ф1 (2026-12-16): threemf_parser_core's ``parse_plates_from_3mf`` reads model_settings.config
+# through the repair of the slicer CLI's unescaped quotes (upstream #3898). The renderer reads only ``discover_plate_objects``,
+# whose sources are slice_info, the G-code header and the pick picture -- never model_settings. No pixel moves.
+PINNED = {3: "ee7a9864073a852660752e4b55b096a4cd4a76434c2efda00dcede0a29685fa0"}
 
 
 def digest() -> str:
