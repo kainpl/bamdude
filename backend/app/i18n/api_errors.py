@@ -101,6 +101,18 @@ def _compile(template: str) -> re.Pattern[str]:
     return re.compile(pattern, re.DOTALL)
 
 
+_OPENING_QUOTES = ('"', "'", "«", "“")
+_CLOSING_QUOTES = ('"', "'", "»", "”")
+
+
+def _quoted(template: str) -> tuple[bool, ...]:
+    """Per placeholder of ``template``: whether the template quotes it — a name a person chose, never a sentence."""
+    parts = template.split(PLACEHOLDER)
+    return tuple(
+        parts[i].endswith(_OPENING_QUOTES) and parts[i + 1].startswith(_CLOSING_QUOTES) for i in range(len(parts) - 1)
+    )
+
+
 def _fill(template: str, values: tuple[str, ...]) -> str:
     """Put the captured values into the translated template — ``{0}``/``{1}`` reorder, ``{}`` runs in order."""
     if _INDEXED.search(template):
@@ -116,7 +128,7 @@ def _fill(template: str, values: tuple[str, ...]) -> str:
 
 
 @lru_cache(maxsize=4)
-def _catalog(lang: str) -> tuple[dict[str, str], tuple[tuple[re.Pattern[str], str], ...]]:
+def _catalog(lang: str) -> tuple[dict[str, str], tuple[tuple[re.Pattern[str], str, tuple[bool, ...]], ...]]:
     path = DATA_DIR / f"api_errors_{lang}.json"
     try:
         raw: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
@@ -124,12 +136,12 @@ def _catalog(lang: str) -> tuple[dict[str, str], tuple[tuple[re.Pattern[str], st
         logger.warning("No API error catalog for %r at %s — refusals stay in English", lang, path)
         return {}, ()
     exact: dict[str, str] = {}
-    templates: list[tuple[re.Pattern[str], str]] = []
+    templates: list[tuple[re.Pattern[str], str, tuple[bool, ...]]] = []
     for key, value in raw.items():
         if not value:
             continue
         if PLACEHOLDER in key:
-            templates.append((_compile(key), value))
+            templates.append((_compile(key), value, _quoted(key)))
         else:
             exact[key] = value
     # A longer template is the more specific one; try it before a shorter
@@ -171,7 +183,8 @@ def translate_sentence(text: str, lang: str) -> str:
     """The sentence in ``lang``, or unchanged when English, machine-read or unknown.
 
     A value a template captured is said in ``lang`` too when it is itself one of our
-    sentences (a failure that names its cause: "Failed to update setting: {}"), one level deep.
+    sentences (a failure that names its cause: "Failed to update setting: {}"), one level deep;
+    never a value the template quotes, which is a name a person chose (``'A preset named "{}"'``).
     """
     return _translated(text, lang, nested=True)
 
@@ -183,12 +196,15 @@ def _translated(text: str, lang: str, *, nested: bool) -> str:
     hit = exact.get(text)
     if hit is not None:
         return hit
-    for pattern, translated in templates:
+    for pattern, translated, quoted in templates:
         match = pattern.fullmatch(text)
         if match:
             values = match.groups()
             if nested:
-                values = tuple(_translated(value, lang, nested=False) for value in values)
+                values = tuple(
+                    value if is_name else _translated(value, lang, nested=False)
+                    for value, is_name in zip(values, quoted, strict=True)
+                )
             return _fill(translated, values)
     return text
 

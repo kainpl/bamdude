@@ -89,6 +89,23 @@ def test_only_one_level_of_captured_sentences_is_translated():
     )
 
 
+@pytest.mark.parametrize(
+    ("template", "translated"),
+    [
+        ('A preset named "{}" exists already', "Пресет «{}» уже існує"),
+        ("A preset named '{}' exists already", "Пресет «{}» уже існує"),
+        ("A preset named «{}» exists already", "Пресет «{}» уже існує"),
+    ],
+)
+def test_a_quoted_name_is_never_translated(tmp_path, template, translated):
+    """A value the template quotes is a name a person chose, even when it reads like one of our sentences."""
+    catalog = {**CATALOG, template: translated}
+    (tmp_path / "api_errors_uk.json").write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+    api_errors.reload_catalog()
+    text = template.replace("{}", "Printer not found")
+    assert api_errors.translate_sentence(text, "uk") == translated.replace("{}", "Printer not found")
+
+
 def test_a_captured_value_may_span_lines_and_contain_braces():
     text = "Printer {weird}\nname not found"
     assert api_errors.translate_sentence(text, "uk") == "Принтер {weird}\nname не знайдено"
