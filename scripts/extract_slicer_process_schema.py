@@ -1242,8 +1242,8 @@ def validate_checks(
 
 _OBJECT_VALIDATE = "StringObjectException Print::validate("
 _SOURCE = r"(?:object->config\(\)|region\.config\(\)|m_config|config|this)\s*(?:\.|->)\s*"
-# Any configuration a refusal not read may name an option through: `_SOURCE`'s, or any object's or region's
-# (`print_object.config()`, `m_objects[i]->config()`).
+# Any configuration a refusal not read may name an option through: `_SOURCE`'s, any object's or region's
+# (`print_object.config()`, `m_objects[i]->config()`) or the defaults (`m_default_object_config`).
 _ANY_SOURCE = (
     r"(?:[\w\])]\s*(?:\.|->)\s*config\(\)|\bm_default_(?:object|region)_config|\bm_config|\bconfig|\bthis)"
     r"\s*(?:\.|->)\s*"
