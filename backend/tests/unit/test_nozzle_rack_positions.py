@@ -277,7 +277,9 @@ class TestAutoAssignment:
 
     def test_flow_type_is_matched_as_well_as_diameter(self, benchy):
         plan = extract_rack_plan_from_3mf(benchy, plate_id=1)
-        rack = _rack(present=(1, 2), types={1: "HS", 2: "HS"})
+        # The printer's real code ("HS00": Standard, stainless steel); a two-letter
+        # "HS" is no code at all, and its class is not compared.
+        rack = _rack(present=(1, 2), types={1: "HS00", 2: "HS00"})
         _, error = resolve_rack_plan_mapping(plan.slot_groups, plan.group_dicts(), {}, rack)
 
         assert "no free rack position" in error
