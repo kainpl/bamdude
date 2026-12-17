@@ -25,8 +25,12 @@ import re
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from defusedxml import DefusedXmlException
+
+if TYPE_CHECKING:
+    from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +363,10 @@ def _with_own_colour(anchor_json: str, own_json: str) -> str:
 
 
 def plate_used_slots(
-    source_3mf: bytes | Path, plate_id: int | None, support_slots: set[int] | None = None
+    source_3mf: bytes | Path,
+    plate_id: int | None,
+    support_slots: set[int] | None = None,
+    slot_map: SlotMap | None = None,
 ) -> set[int] | None:
     """The 1-indexed filament slots ``plate_id`` prints with, or ``None`` when unknown.
 
@@ -378,6 +385,16 @@ def plate_used_slots(
     same function (``services/dialog_filaments``) and adds the same process
     slots of its own settings, so a row it offers is a slot this keeps.
 
+    A mixed filament prints its components (G01·Н §6): on this FINAL set –
+    geometry, tool changes and process slots – each mix of the project adds
+    the components of its recipe (``project_settings.config``, never a
+    previous slice's ``<mixed_filament>``), so a mix only a support interface
+    or an object's walls print keeps its components too. The mix's own slot
+    stays in the set. ``slot_map`` (slots added before the mixes, §13) puts
+    what the file names – its geometry, its process slots, the recipes – in
+    the slice's numbering; ``support_slots`` a caller passes are the slice's
+    own numbers already.
+
     ``None`` means "treat every slot as used": ``plate_id`` is not a real plate
     (``None``, or ``0`` for slice-all), the source is not a readable 3MF, or it
     names neither the plate's objects' filaments nor its slice's. The last case
@@ -387,11 +404,17 @@ def plate_used_slots(
     """
     if plate_id is None or plate_id < 1:
         return None
+    from backend.app.utils.mixed_filaments import project_mixes, with_mix_components
     from backend.app.utils.threemf_tools import (
         ZIP_READ_ERRORS,
         extract_support_filament_slots_from_3mf,
         plate_model_slots,
     )
+
+    def renumber(slots: set[int] | None) -> set[int] | None:
+        if slots is None or slot_map is None:
+            return slots
+        return {slot_map.new(slot) for slot in slots}
 
     try:
         with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
@@ -399,9 +422,10 @@ def plate_used_slots(
             # ranges, tool changes) plus the process-derived ones. Supports aren't attached to
             # object geometry, so the geometry pass alone misses
             # PVA-in-support-slot setups (#1881).
-            used = plate_model_slots(zf, plate_id)
+            used = renumber(plate_model_slots(zf, plate_id))
             if support_slots is None:
-                support_slots = extract_support_filament_slots_from_3mf(zf, plate_id)
+                support_slots = renumber(extract_support_filament_slots_from_3mf(zf, plate_id))
+            mixes = project_mixes(zf)
     except (DefusedXmlException, *ZIP_READ_ERRORS) as exc:
         # DefusedXmlException: a model_settings the safe parser refuses (a DOCTYPE
         # with entities) tells nothing about the plate either.
@@ -412,7 +436,9 @@ def plate_used_slots(
     # model's own filament to the support material (upstream #3736).
     if not used:
         return None
-    return used | support_slots
+    if slot_map is not None:
+        mixes = tuple(slot_map.renumbered(mix) for mix in mixes)
+    return with_mix_components(used | support_slots, mixes)
 
 
 _PLATE_MAP_MODE_RE = re.compile(r'<metadata\s+key="filament_map_mode"\s+value="([^"]*)"\s*/>')
@@ -450,8 +476,39 @@ def plate_manual_maps(source_3mf: bytes | Path) -> dict[int, list[int]]:
     return maps
 
 
+def _profile_type(profile_json: str) -> str | None:
+    """The ``filament_type`` a filament profile JSON names, or ``None``."""
+    try:
+        profile = json.loads(profile_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    value = profile.get("filament_type") if isinstance(profile, dict) else None
+    if isinstance(value, list):
+        value = value[0] if value else None
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _mix_components(source_3mf: bytes | Path, slot_map: SlotMap | None) -> set[int]:
+    """Every slot a mix of the project is made of, in the slice's numbering."""
+    from backend.app.utils.mixed_filaments import project_mixes
+    from backend.app.utils.threemf_tools import ZIP_READ_ERRORS
+
+    try:
+        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
+            mixes = project_mixes(zf)
+    except ZIP_READ_ERRORS:
+        return set()
+    if slot_map is not None:
+        mixes = tuple(slot_map.renumbered(mix) for mix in mixes)
+    return {component for mix in mixes for component in mix.components}
+
+
 def substitute_unused_plate_filaments(
-    source_3mf_bytes: bytes, plate_id: int | None, items: list[str], support_slots: set[int] | None = None
+    source_3mf_bytes: bytes,
+    plate_id: int | None,
+    items: list[str],
+    support_slots: set[int] | None = None,
+    slot_map: SlotMap | None = None,
 ) -> list[str]:
     """Replace any filament-list entry whose 1-indexed slot isn't used by
     ``plate_id`` with the entry from the plate's lowest *used* slot — its
@@ -481,14 +538,20 @@ def substitute_unused_plate_filaments(
     the plate prints with (``Print::extruders()``), in OrcaSlicer and in every
     Bambu Studio that had it (2.9.1 removed it), so no unused slot trips it.
 
-    ``support_slots``: see :func:`plate_used_slots`.
+    ``support_slots``, ``slot_map``: see :func:`plate_used_slots`.
+
+    A slot the plate does not print that is a component of a mix of the
+    project (any mix: the CLI checks every one, G01·Н §9) takes the profile of
+    the lowest printed slot of its own requested ``filament_type`` instead, or
+    keeps its own when no printed slot has that type: the lowest printed slot
+    of another type would make the mix one of two materials for the CLI.
 
     No-op when :func:`plate_used_slots` does not know the plate's slots, or
     ``items`` has fewer than 2 entries.
     """
     if len(items) < 2:
         return items
-    used = plate_used_slots(source_3mf_bytes, plate_id, support_slots)
+    used = plate_used_slots(source_3mf_bytes, plate_id, support_slots, slot_map)
     if used is None:
         return items
     out = list(items)
@@ -501,12 +564,19 @@ def substitute_unused_plate_filaments(
     if not in_range_used:
         return items
     anchor_slot = in_range_used[0]
+    components = _mix_components(source_3mf_bytes, slot_map)
     substituted = []
     for idx in range(len(out)):
         slot = idx + 1
         if slot not in used:
+            anchor = anchor_slot
+            if slot in components:
+                own_type = _profile_type(items[idx])
+                anchor = next((s for s in in_range_used if own_type and _profile_type(items[s - 1]) == own_type), None)
+                if anchor is None:
+                    continue
             substituted.append(slot)
-            out[idx] = _with_own_colour(items[anchor_slot - 1], items[idx])
+            out[idx] = _with_own_colour(items[anchor - 1], items[idx])
     if substituted:
         logger.info(
             "Substituted slot-%s filament for unused slot(s) %s on plate %s "

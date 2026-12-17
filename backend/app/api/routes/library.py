@@ -180,7 +180,7 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.http import build_content_disposition
-from backend.app.utils.mixed_filaments import with_plate_mixes
+from backend.app.utils.mixed_filaments import SlotMap, renumbered_slot_settings, with_plate_mixes
 from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
@@ -2951,7 +2951,11 @@ def _declined_source_keys(offered: list[DesignOverride], requested: list[str] | 
 
 
 def _process_filament_slots(
-    process_json: str, source_3mf_bytes: bytes, plate_id: int = 1, preset_values: dict | None = None
+    process_json: str,
+    source_3mf_bytes: bytes,
+    plate_id: int = 1,
+    preset_values: dict | None = None,
+    slot_map: SlotMap | None = None,
 ) -> set[int] | None:
     """The support, region-picker and prime-tower slots of the settings the slice runs with (upstream #3736).
 
@@ -2970,6 +2974,11 @@ def _process_filament_slots(
     names count under their current ones. ``None`` when the process JSON can't
     be read, and the caller then reads the file alone.
 
+    ``slot_map`` (slots added before the mixes, G01·Н §13): the numbers read
+    from the file – its objects' settings, its own settings without a preset –
+    are put in the slice's numbering; the preset's and the dialog's are the
+    slice's already.
+
     Reads the 3MF: a caller on the event loop runs this in a thread.
     """
     from io import BytesIO
@@ -2984,9 +2993,12 @@ def _process_filament_slots(
     objects = []
     try:
         with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
-            objects = plate_object_slot_settings(zf, plate_id)
+            objects = [
+                (renumbered_slot_settings(own, slot_map), [renumbered_slot_settings(part, slot_map) for part in parts])
+                for own, parts in plate_object_slot_settings(zf, plate_id)
+            ]
             if preset_values is None:
-                src_cfg = file_slot_settings(read_project_settings(zf))
+                src_cfg = renumbered_slot_settings(file_slot_settings(read_project_settings(zf)), slot_map)
                 merged.update({k: src_cfg[k] for k in PROCESS_SLOT_KEYS if k in src_cfg})
     except ZIP_READ_ERRORS:
         pass

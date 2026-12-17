@@ -1593,7 +1593,12 @@ def extract_project_filaments_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
     The SliceModal needs this on **unsliced** project files: slice_info.config
     is empty until Bambu Studio has actually sliced the project, but the user
     can still pick filament profiles for a slice we're about to perform.
+
+    A mixed filament is no row: the rows are the physical slots, the mixes
+    after them (G01·Н §9, ``utils/mixed_filaments``).
     """
+    from backend.app.utils.mixed_filaments import mixed_slots
+
     if "Metadata/project_settings.config" not in zf.namelist():
         return []
     try:
@@ -1608,8 +1613,11 @@ def extract_project_filaments_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
         len(types_arr) if isinstance(types_arr, list) else 0,
         len(colors_arr) if isinstance(colors_arr, list) else 0,
     )
+    mixes = mixed_slots(zf)
     out: list[dict] = []
     for i in range(slot_count):
+        if i + 1 in mixes:
+            continue
         out.append(
             {
                 "slot_id": i + 1,
@@ -1643,13 +1651,16 @@ def expand_to_project_slots(zf: zipfile.ZipFile, used: list[dict]) -> list[dict]
 
     ``used`` comes back unchanged when the file carries no project settings to
     widen against: a narrower-than-ideal list still prints correctly, an
-    invented one might not.
+    invented one might not. A mixed filament is no row, here either (G01·Н §9).
     """
+    from backend.app.utils.mixed_filaments import mixed_slots
+
     project = extract_project_filaments_from_3mf(zf)
     if not project:
         return used
 
-    by_slot = {f["slot_id"]: f for f in used}
+    mixes = mixed_slots(zf)
+    by_slot = {f["slot_id"]: f for f in used if f.get("slot_id") not in mixes}
     out: list[dict] = []
     for slot in project:
         known = by_slot.pop(slot["slot_id"], None)
@@ -2149,6 +2160,15 @@ _ORCA_LEGACY_REGION_KEYS = {
     "top_solid_infill_filament": "top_surface_filament_id",
     "bottom_solid_infill_filament": "bottom_surface_filament_id",
 }
+# Every process key whose value names a slot, under its current name or an older one: what a
+# renumbering of the file's slots moves (``mixed_filaments.renumbered_slot_settings``, G01·Н §13).
+SLOT_VALUE_KEYS = frozenset(
+    (*SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS, *PRIME_TOWER_SLOT_KEYS)
+    + tuple(
+        old for old, new in _LEGACY_SLOT_KEYS.items() if new not in ("enable_prime_tower", "enforce_support_layers")
+    )
+    + tuple(_ORCA_LEGACY_REGION_KEYS)
+)
 
 
 def normalise_slot_keys(cfg: dict[str, object]) -> dict[str, object]:

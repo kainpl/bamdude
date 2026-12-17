@@ -403,6 +403,33 @@ class SlotMap:
         return replace(mix, slot=self.new(mix.slot), components=tuple(self.new(c) for c in mix.components))
 
 
+def _renumbered_value(value: object, slot_map: SlotMap) -> object:
+    if isinstance(value, list):
+        return [_renumbered_value(item, slot_map) for item in value]
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return slot_map.new(value) if value >= 1 else value
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return str(slot_map.new(number)) if number >= 1 else value
+    return value
+
+
+def renumbered_slot_settings(cfg: dict, slot_map: SlotMap | None) -> dict:
+    """``cfg`` (a file's process or object settings) with every slot it names in the slice's numbering.
+
+    The numbers a file names are the file's; with ``added`` slots before the
+    mixes, a mix the settings name moves up as the slicer renumbers it. A
+    value that names no slot (``0`` = the object's own, text) stays.
+    """
+    from backend.app.utils.threemf_tools import SLOT_VALUE_KEYS
+
+    if slot_map is None or not slot_map.added:
+        return cfg
+    return {key: _renumbered_value(value, slot_map) if key in SLOT_VALUE_KEYS else value for key, value in cfg.items()}
+
+
 def mix_dict(mix: Mix) -> dict:
     """A mix as the API returns it (slot = the file's number)."""
     return {
