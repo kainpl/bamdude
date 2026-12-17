@@ -533,24 +533,25 @@ def _closed_sides(profile: ProfileExtruders, printers: Sequence[PrinterNozzles])
 
 
 def _manual_base(
-    manual: dict[int, list[int]], plate: int, used: dict[int, set[int] | None], count: int
+    manual: dict[int, list[int]], plate: int, used: dict[int, set[int] | None], count: int, pinnable: int
 ) -> tuple[list[int | None], list[bool], bool]:
     """Per slot: the manual entry (None = none) and whether step 2 pins it; and whether a plate's
     own map is in play. Plate 0: the manual plates printing the slot, when they agree (§9); plates
-    that disagree leave None, which the map sends as 1, as it does a slot no manual plate prints."""
+    that disagree leave None, which the map sends as 1, as it does a slot no manual plate prints.
+    Only the first ``pinnable`` slots – the file's own – are read from a plate's map."""
     base: list[int | None] = [None] * count
     pinned = [False] * count
     if plate:
         own = manual.get(plate)
         if own is None:
             return base, pinned, False
-        for i in range(count):
+        for i in range(pinnable):
             if i < len(own) and own[i] in (1, 2):
                 base[i], pinned[i] = own[i], True
         return base, pinned, True
     if not manual:
         return base, pinned, False
-    for i in range(count):
+    for i in range(pinnable):
         entries = {
             own[i]
             for plate_id, own in manual.items()
@@ -587,10 +588,17 @@ def plan_filament_map(
     plate: int,
     used: dict[int, set[int] | None],
     printers: list[PrinterNozzles],
+    file_slots: int | None = None,
 ) -> MapDecision:
     """The filament map of one slice (§8; plate 0 as §9). ``used``: plate → its printed slots
-    (None = every slot); plate 0 reads every plate's, for the manual maps' agreement."""
+    (None = every slot); plate 0 reads every plate's, for the manual maps' agreement.
+
+    ``file_slots``: the file's own physical slots (G01·Н §13). A slot past them was added in the
+    Slice dialog: a plate map's entry for it is there only for the length the CLI reads, never a
+    pin, so it is placed as a filament of an automatic plate (person → size → spool → default).
+    None: every slot is the file's."""
     count = len(filaments)
+    pinnable = count if file_slots is None else max(0, min(count, file_slots))
     picks = list(requested or [])
     if picks and len(picks) != count:
         raise HTTPException(422, MAP_LENGTH_REFUSAL)
@@ -602,7 +610,7 @@ def plan_filament_map(
     log: list[str] = []
     printed_slots = used.get(plate) if plate else None
     printed = [printed_slots is None or (i + 1) in printed_slots for i in range(count)]
-    base, pinned, has_manual = _manual_base(manual, plate, used, count)
+    base, pinned, has_manual = _manual_base(manual, plate, used, count, pinnable)
     closed = _closed_sides(profile, printers)
     decided: list[int | None] = [None] * count
     reasons: list[str | None] = [None] * count
@@ -651,7 +659,7 @@ def plan_filament_map(
             for plate_id, own in manual.items()
             if any(
                 i < len(own) and own[i] != sent[i] and (used.get(plate_id) is None or (i + 1) in used[plate_id])
-                for i in range(count)
+                for i in range(pinnable)
             )
         )
         auto = sorted(plate_id for plate_id in used if plate_id not in manual)
@@ -905,12 +913,14 @@ async def build_plan(
     printer_manager,
     target_printer_id: int | None,
     plate_slots: dict[int, set[int] | None] | None = None,
+    file_slots: int | None = None,
 ) -> NozzlePlan:
     """Plan one slice's nozzles: the profile resolved once, the printers read once, a map per
     plate in ``plates`` (``[N]``, ``[0]`` or each plate of a per-plate loop) and one flow.
 
     ``plate_slots``: the slots each plate prints, when the caller knows them with the support
-    slots of the settings the slice runs with; else they are read from the file."""
+    slots of the settings the slice runs with; else they are read from the file. ``file_slots``:
+    the file's own physical slots; the slots past them were added (:func:`plan_filament_map`)."""
     from backend.app.services.slicer_3mf_convert import plate_manual_maps
     from backend.app.services.slicer_api import SlicerApiUnavailableError
 
@@ -964,7 +974,8 @@ async def build_plan(
 
     requested_map = request.filament_map
     maps = {
-        plate: plan_filament_map(profile, filaments, requested_map, manual, plate, used, printers) for plate in plates
+        plate: plan_filament_map(profile, filaments, requested_map, manual, plate, used, printers, file_slots)
+        for plate in plates
     }
     for decision in maps.values():
         log.extend(decision.log)

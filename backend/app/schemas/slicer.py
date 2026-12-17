@@ -10,6 +10,11 @@ from pydantic import BaseModel, Field, model_validator
 # reports colours with an alpha byte, so both have to pass.
 _HEX_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
+# The most filaments a slice takes, as the Slice dialog's «Add filament» allows (upstream #3826,
+# G01·Н §13). Every requested slot's preset is resolved before the unused ones are trimmed, so a
+# longer list would only cost lookups.
+MAX_FILAMENT_SLOTS = 16
+
 
 # The bed plates a slice may name -- the values of the slicers' own
 # ``curr_bed_type`` enum (``s_keys_map_BedType`` in ``libslic3r/PrintConfig.cpp``
@@ -118,7 +123,7 @@ class SliceRequest(BaseModel):
     # filament slots. Always preferred over the legacy singular field; the
     # validator promotes a singular field into ``[singular]`` when the list
     # is empty so older clients keep working.
-    filament_presets: list[PresetRef] = Field(default_factory=list)
+    filament_presets: list[PresetRef] = Field(default_factory=list, max_length=MAX_FILAMENT_SLOTS)
 
     # Per-slot filament colour, plate-slot-ordered like ``filament_presets``
     # (upstream 4f10d155, #2977). Neither Bambu Studio nor OrcaSlicer stores a
@@ -264,7 +269,7 @@ class SliceRequest(BaseModel):
     )
     filament_overrides: list[dict[str, Any] | None] | None = Field(
         default=None,
-        max_length=16,
+        max_length=MAX_FILAMENT_SLOTS,
         description=(
             "The person's own filament settings per slot (G01·Н §12, upstream #3878): one sparse "
             "``{option_key: value}`` map per entry of ``filament_presets`` (the slice's numbering), "
@@ -278,7 +283,7 @@ class SliceRequest(BaseModel):
     )
     filament_design_overrides: list[list[str] | None] | None = Field(
         default=None,
-        max_length=16,
+        max_length=MAX_FILAMENT_SLOTS,
         description=(
             "3MF only. Per entry of ``filament_presets``, the filament setting keys the file's "
             "designer changed for that slot to carry onto its profile (``design_overrides`` of the "

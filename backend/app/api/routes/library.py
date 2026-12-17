@@ -194,6 +194,12 @@ from backend.app.services.slice_output_check import (
     unresolved_filament_message,
     unresolved_filament_slots,
 )
+from backend.app.services.slicer_3mf_pad import (
+    AddedFilament,
+    pad_project_filaments,
+    project_filament_count,
+    slot_count_for_slice,
+)
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.services.threemf_card import CARD_PICTURE_CATEGORIES, ThreeMFCardParser, content_type_for
@@ -3254,20 +3260,22 @@ async def refuse_unsliceable_bed_type(db: AsyncSession, request) -> None:
     refuse_bed_type_for_slicer(request.bed_type, chosen)
 
 
-def _physical_and_added_slots(request, keep: int):
-    """``request`` with filament profiles for the file's physical slots and the added ones only (G01·Н §15).
+def _request_for_slots(request, keep: int):
+    """``request`` with its first ``keep`` filament slots only – the one place a slice drops slots.
 
-    An old request, or a saved pipeline, that sent a profile for every project slot – the mix rows
-    included – would otherwise read as added slots. Its colours and requested sides go with it.
+    Every per-slot list goes together: the profiles, colours, requested sides and per-slot settings,
+    so the nozzle plan reads one entry per filament the slice keeps. Two callers: a project with
+    mixes keeps its physical and added slots (G01·Н §15: an old request, or a saved pipeline, that
+    sent a profile for every project slot – the mix rows included – would otherwise read as added
+    slots); a project without mixes drops the added slots nothing prints with (§13, upstream #3826).
     """
     if keep < 1 or len(request.filament_presets) <= keep:
         return request
-    logger.info("Slice request names %d filament slots; slicing the first %d", len(request.filament_presets), keep)
     update: dict = {"filament_presets": request.filament_presets[:keep]}
-    if request.filament_colours:
-        update["filament_colours"] = request.filament_colours[:keep]
-    if request.filament_map is not None:
-        update["filament_map"] = request.filament_map[:keep]
+    for key in ("filament_colours", "filament_map", "filament_overrides", "filament_design_overrides"):
+        values = getattr(request, key)
+        if values:
+            update[key] = values[:keep]
     return request.model_copy(update=update)
 
 
@@ -3496,7 +3504,12 @@ async def _run_slicer_with_fallback(
     if file_mixes is not None:
         if not file_mixes.follow_physical and (not embedded_mode or request.added_slots):
             raise order_refusal()
-        request = _physical_and_added_slots(request, file_mixes.physical + request.added_slots)
+        keep = file_mixes.physical + request.added_slots
+        if len(request.filament_presets) > keep:
+            logger.info(
+                "Slice request names %d filament slots; slicing the first %d", len(request.filament_presets), keep
+            )
+        request = _request_for_slots(request, keep)
 
     presets: dict[str, str] = {}
     filament_jsons: list[str] = []
@@ -3709,11 +3722,66 @@ async def _run_slicer_with_fallback(
     # plate 1 (the sidecar slices ``--slice 1``); slice-all (0) uses every
     # slot; the slice as designed loads no filament profile at all.
     plan_slots: dict[int, set[int] | None] | None = None
-    # What the process preset resolves to: the plate's slots read it, and a project with mixes
-    # takes its sublayer value from it on every slice with profiles, of one plate or all.
+    # The file's own physical slots: the slots past them were added in the Slice dialog (G01·Н §13).
+    file_slots: int | None = None
+    if is_3mf and not embedded_mode:
+        file_slots = (
+            file_mixes.physical
+            if file_mixes is not None
+            else await asyncio.to_thread(project_filament_count, primary_bytes) or None
+        )
+    adds_slots = file_mixes is None and file_slots is not None and len(filament_jsons) > file_slots
+    # What the process preset resolves to: the plate's slots read it, a project with mixes takes
+    # its sublayer value from it on every slice with profiles, of one plate or all, and an added
+    # slot stays when the settings print with it.
     preset_values: dict | None = None
-    if is_3mf and not embedded_mode and (request.plate != 0 or file_mixes is not None):
+    if is_3mf and not embedded_mode and (request.plate != 0 or file_mixes is not None or adds_slots):
         preset_values = await _resolved_process_values(service, presets["process"])
+    # A slot added to a project without mixes (G01·Н §13, upstream #3826): one nothing prints with
+    # is dropped with its side and settings, before the plate and the nozzle plan read the lists;
+    # one that stays is padded into the project settings the CLI counts its filaments by. A project
+    # with mixes takes its added slots through the slicer's own renumbering instead (§14).
+    unpadded_bytes: bytes | None = None
+    if adds_slots:
+        process_slots = await asyncio.to_thread(
+            _process_filament_slots, presets["process"], primary_bytes, request.plate or 1, preset_values
+        )
+        keep = slot_count_for_slice(file_slots, process_slots, len(filament_jsons))
+        if keep < len(filament_jsons):
+            logger.info(
+                "Slice keeps %d of %d filaments: the project has %d and the process settings print with "
+                "none of the slots past that",
+                keep,
+                len(filament_jsons),
+                file_slots,
+            )
+            filament_jsons = filament_jsons[:keep]
+            chosen_filaments = chosen_filaments[:keep]
+            request = _request_for_slots(request, keep)
+        if keep > file_slots:
+            added: list[AddedFilament] = []
+            for i in range(file_slots, keep):
+                try:
+                    profile = json.loads(filament_jsons[i])
+                except json.JSONDecodeError:
+                    profile = None
+                if not isinstance(profile, dict):
+                    # Padded with slot 1's values, which is still a config the CLI reads.
+                    added.append(AddedFilament(profile={}, colour="#FFFFFF"))
+                    continue
+                # The slot's colour is the dialog's, else the preset's own, else white – never the
+                # file's, which has no such slot – and the profile and the project agree on it.
+                colours = request.filament_colours
+                colour = (
+                    (colours[i].strip() if i < len(colours) and colours[i] else "")
+                    or _preset_default_colour(profile)
+                    or "#FFFFFF"
+                )
+                profile["filament_colour"] = [colour]
+                filament_jsons[i] = json.dumps(profile)
+                added.append(AddedFilament(profile=profile, colour=colour))
+            unpadded_bytes = primary_bytes
+            primary_bytes = await asyncio.to_thread(pad_project_filaments, primary_bytes, added)
     if is_3mf and request.plate != 0 and not embedded_mode:
         from backend.app.services.slicer_3mf_convert import plate_used_slots, substitute_unused_plate_filaments
 
@@ -3884,6 +3952,7 @@ async def _run_slicer_with_fallback(
                 printer_manager=printer_manager,
                 target_printer_id=target_printer_id,
                 plate_slots=plan_slots,
+                file_slots=file_slots,
             )
             for line in plan.log:
                 logger.info("Slice nozzle plan for %s: %s", model_filename, line)
@@ -4038,9 +4107,10 @@ async def _run_slicer_with_fallback(
             # project_settings.config and the same range validator runs
             # there too, so without sanitisation the fallback would die
             # on the same sentinel error (#1201). The SliceModal flags the
-            # difference to the user via used_embedded_settings.
+            # difference to the user via used_embedded_settings. A file padded for added slots
+            # goes as it was: this path loads no filament profile for them to describe (#3826).
             result = await service.slice_without_profiles(
-                model_bytes=primary_bytes,
+                model_bytes=unpadded_bytes if unpadded_bytes is not None else primary_bytes,
                 model_filename=model_filename,
                 plate=request.plate,
                 export_3mf=request.export_3mf,
