@@ -243,6 +243,30 @@ describe('SliceModal – the nozzle plan preview', () => {
     expect(sent.previews.length > 0).toBe(asked);
   });
 
+  it('the last answer stands while the next one is asked', async () => {
+    const sent = serve();
+    open();
+    const user = userEvent.setup();
+
+    expect(await screen.findByText('High Flow – as on H2D Farm', {}, { timeout: 3000 })).toBeInTheDocument();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post('*/api/v1/library/files/:id/slice-plan', async ({ request }) => {
+        sent.previews.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
+        await held;
+        return HttpResponse.json(PLAN);
+      }),
+    );
+    const before = sent.previews.length;
+    await user.click(screen.getByRole('checkbox', { name: /Auto-arrange/ }));
+    await waitFor(() => expect(sent.previews.length).toBe(before + 1), { timeout: 3000 });
+    expect(screen.getByText('High Flow – as on H2D Farm')).toBeInTheDocument();
+    release();
+  });
+
   it('archive re-slice asks the archive route', async () => {
     const sent = serve();
     open({ kind: 'archive', id: 5, filename: 'Cube.3mf' });
@@ -320,6 +344,38 @@ describe('SliceModal – the flow and side pickers', () => {
     await userEvent.setup().selectOptions(side, 'Right');
     // Any printer read may close a side: the note names none.
     expect(await screen.findByText(/^A printer has another nozzle size on this side/, {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it('without the plan, an arranged slice of all plates keeps each plate its own map', async () => {
+    // No printers:read: the dialog's own word is all a person gets.
+    serve({
+      plates: [
+        { index: 1, name: 'Plate 1', manual_filament_map: true },
+        { index: 2, name: 'Plate 2' },
+      ],
+    });
+    server.use(
+      http.get('*/api/v1/auth/me', () =>
+        HttpResponse.json({
+          id: 2,
+          username: 'slicer',
+          role: 'user',
+          is_active: true,
+          is_admin: false,
+          groups: [],
+          permissions: ['library:upload', 'library:read_all'],
+          created_at: '2024-01-01T00:00:00Z',
+        }),
+      ),
+    );
+    open();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('checkbox', { name: /Slice all plates/ }, { timeout: 3000 }));
+    expect(await screen.findByText(/replace the plates’ own filament maps/, {}, { timeout: 3000 })).toBeInTheDocument();
+    // Arranged, all plates go one by one, each with its own map.
+    await user.click(screen.getByRole('checkbox', { name: /Auto-arrange/ }));
+    await waitFor(() => expect(screen.queryByText(/replace the plates’ own filament maps/)).toBeNull());
   });
 
   it('all plates with a manual plate says the map applies to every plate', async () => {

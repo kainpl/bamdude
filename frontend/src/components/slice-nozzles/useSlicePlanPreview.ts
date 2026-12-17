@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { api, type SliceRequest } from '../../api/client';
 
@@ -37,6 +37,8 @@ export function useSlicePlanPreview(source: SlicePlanSource, body: SliceRequest 
     },
     // Not while the body is moving, and never once it is gone.
     enabled: key !== null && settled === key,
+    // The last answer stands until the next one is in.
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });

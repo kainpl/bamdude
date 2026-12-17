@@ -984,12 +984,14 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const plan = previewBody ? planPreview.data : undefined;
   // On all plates one map goes to every plate: said when a person picked a
   // side or a plate keeps its own map – the plan's word once it has answered.
+  // Arranged, all plates are sliced one by one, each with its own map.
   const allPlatesNote =
     sliceAllPlates &&
     !useEmbedded &&
     (plan
       ? plan.all_plates_note
-      : sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map));
+      : !autoArrange &&
+        (sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map)));
 
   const enqueueMutation = useMutation({
     mutationFn: async () => {
