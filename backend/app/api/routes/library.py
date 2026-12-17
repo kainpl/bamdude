@@ -5397,6 +5397,11 @@ async def get_library_file_plates(
             design_slicer = file_slicer(zf)
     except Exception:
         pass
+    # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
+    # (G01·П1 §11). Unreadable is none.
+    from backend.app.services.slicer_3mf_convert import plate_manual_maps
+
+    manual_maps = await asyncio.to_thread(plate_manual_maps, file_path)
 
     # Fast path: read pre-computed plates from the library file's JSON
     # metadata (populated at upload time + by m023 backfill). No ZIP open.
@@ -5410,6 +5415,7 @@ async def get_library_file_plates(
                     if p.get("has_thumbnail")
                     else None
                 ),
+                "manual_filament_map": p.get("index") in manual_maps,
             }
             for p in cached_plates
         ]
@@ -5442,6 +5448,7 @@ async def get_library_file_plates(
                     "thumbnail_url": (
                         f"/api/v1/library/files/{file_id}/plate-thumbnail/{p['index']}" if p["has_thumbnail"] else None
                     ),
+                    "manual_filament_map": p.get("index") in manual_maps,
                 }
             )
     except Exception as e:

@@ -207,6 +207,39 @@ def profile_extruders(values: dict | None) -> ProfileExtruders | None:
 # --- the printers' nozzles (§3) -----------------------------------------------------
 
 
+def dialog_extruders(values: dict | None) -> dict | None:
+    """What the slice dialog offers for a resolved printer profile (§11), by :func:`profile_extruders`:
+    each slicer extruder's side (``left`` / ``right`` by its MQTT extruder, ``single``, or ``rack``), its
+    flow classes in :data:`FLOW_NAMES` order and its default, and whether one is a rack — a direct rack
+    too. None when the reader cannot read the profile."""
+    profile = profile_extruders(values)
+    if profile is None:
+        return None
+    sides = []
+    for index in range(profile.count):
+        extruder = index + 1
+        if profile.rack_extruder == extruder:
+            side = "rack"
+        elif profile.count == 1:
+            side = "single"
+        else:
+            side = "left" if profile.physical_map[index] == 1 else "right"
+        sides.append(
+            {
+                "extruder": extruder,
+                "side": side,
+                "classes": [name for name in FLOW_NAMES if name in profile.variants[index]],
+                "default": profile.defaults[index] if index < len(profile.defaults) else None,
+            }
+        )
+    return {
+        "count": profile.count,
+        "sides": sides,
+        "rack": profile.rack_extruder is not None,
+        "direct_rack": profile.direct_rack,
+    }
+
+
 @dataclass(frozen=True)
 class Hotend:
     diameter: float | None
