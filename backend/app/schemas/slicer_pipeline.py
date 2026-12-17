@@ -7,8 +7,9 @@ the frontend contract is unchanged.
 """
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.slicer import BedType, PresetRef
@@ -31,10 +32,27 @@ class SlicerPipelineBase(BaseModel):
     # plate no slice would take is refused here rather than stored and then
     # silently skipped when the set is applied.
     bed_type: BedType | None = None
+    # A side per filament, by position (G01·П1 §10): 0 BamDude decides, 1 left, 2 right -- the slice
+    # request's own values. None: BamDude decides every filament.
+    filament_map: list[Literal[0, 1, 2]] | None = None
+
+
+def _checked_map(filament_map: list[int] | None, filaments: list | None) -> list[int] | None:
+    """A map of zeros is no map (upstream); one of another length than ``filaments`` is refused."""
+    if filament_map is not None and filaments is not None and len(filament_map) != len(filaments):
+        from backend.app.services.slice_nozzle_plan import MAP_LENGTH_REFUSAL
+
+        raise ValueError(MAP_LENGTH_REFUSAL)
+    return filament_map if filament_map and any(filament_map) else None
 
 
 class SlicerPipelineCreate(SlicerPipelineBase):
     """Payload for POST /slicer-pipelines."""
+
+    @model_validator(mode="after")
+    def _filament_map_fits(self) -> "SlicerPipelineCreate":
+        self.filament_map = _checked_map(self.filament_map, self.filament_presets)
+        return self
 
 
 class SlicerPipelineUpdate(IgnoresNullForRequiredColumns):
@@ -50,6 +68,14 @@ class SlicerPipelineUpdate(IgnoresNullForRequiredColumns):
     process_preset: PresetRef | None = None
     filament_presets: list[PresetRef] | None = Field(default=None, min_length=1)
     bed_type: BedType | None = None
+    # Sent: written as sent (null or zeros clear it); not sent: left alone (``model_fields_set``).
+    filament_map: list[Literal[0, 1, 2]] | None = None
+
+    @model_validator(mode="after")
+    def _filament_map_fits(self) -> "SlicerPipelineUpdate":
+        if "filament_map" in self.model_fields_set:
+            self.filament_map = _checked_map(self.filament_map, self.filament_presets)
+        return self
 
 
 class SlicerPipelineResponse(SlicerPipelineBase):
