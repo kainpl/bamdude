@@ -1866,7 +1866,7 @@ export default {
       requirePlateClearHint: 'Queue waits for user to confirm plate is cleared before starting next print',
       plateCapacityLabel: 'Plate changer capacity',
       plateCapacityPlaceholder: 'Off',
-      plateCapacityHelp: 'How many plates the changer holds. Every plate change takes one – the change table macro, run by the queue or by hand, and a file’s own swap sequence alike. When none are left, the queue sends this printer nothing until someone presses “Refilled / Emptied” on the printer card. Leave empty or enter 0 to turn counting off.',
+      plateCapacityHelp: 'How many plates the printer works through – every one, the plate on the bed at the start included (a cassette of 5 with one of them put on the bed: enter 5). Every plate change takes one – the change table macro, run by the queue or by hand, and a file’s own swap sequence alike. The last change takes the last plate off the printer; after it the queue sends this printer nothing until someone presses “Refilled / Emptied” on the printer card. Leave empty or enter 0 to turn counting off.',
       plateChangerShowCount: 'Show the plate count on the printer card',
       plateChangerShowCountHelp: 'An empty plate changer shows on the card anyway.',
       fromPrinterSettings: 'From printer settings',
