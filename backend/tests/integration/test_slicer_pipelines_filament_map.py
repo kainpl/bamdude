@@ -115,6 +115,12 @@ class TestUpdate:
         resp = await async_client.put(f"{URL}{created['id']}", json={"filament_presets": [_ref("13")]})
         assert resp.json()["filament_map"] is None
 
+    async def test_a_dropped_map_does_not_come_back_with_two_filaments(self, async_client):
+        created = await _created(async_client, filament_map=[1, 2])
+        await async_client.put(f"{URL}{created['id']}", json={"filament_presets": [_ref("13")]})
+        resp = await async_client.put(f"{URL}{created['id']}", json={"filament_presets": [_ref("13"), _ref("14")]})
+        assert resp.json()["filament_map"] is None
+
     async def test_new_filaments_of_the_same_count_keep_it(self, async_client):
         created = await _created(async_client, filament_map=[1, 2])
         resp = await async_client.put(f"{URL}{created['id']}", json={"filament_presets": [_ref("13"), _ref("14")]})

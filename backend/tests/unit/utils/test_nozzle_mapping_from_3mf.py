@@ -63,6 +63,12 @@ def test_stats_of_another_extruder_count_are_not_read():
     assert extract_nozzle_mapping_from_3mf(zf, 1) == {1: 0}
 
 
+def test_stats_of_another_extruder_count_do_not_take_the_shortcut():
+    # No group: one entry of an H3C project would read as "only the left is active".
+    zf = _h2d_3mf(stats=["Standard#1"], filaments=[{"id": 1}], filament_map=["2"])
+    assert extract_nozzle_mapping_from_3mf(zf, 1) == {1: 0}
+
+
 def test_single_active_shortcut_stands_when_no_filament_is_grouped():
     zf = _h2d_3mf(stats=["Standard#0", "Standard#1"], filaments=[{"id": 1}, {"id": 2}])
     assert extract_nozzle_mapping_from_3mf(zf, 1) == {1: 0, 2: 0}

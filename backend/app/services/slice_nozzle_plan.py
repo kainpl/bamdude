@@ -521,7 +521,8 @@ def _manual_base(
     manual: dict[int, list[int]], plate: int, used: dict[int, set[int] | None], count: int
 ) -> tuple[list[int | None], list[bool], bool]:
     """Per slot: the manual entry (None = none) and whether step 2 pins it; and whether a plate's
-    own map is in play. Plate 0: the manual plates printing the slot, when they agree (§9)."""
+    own map is in play. Plate 0: the manual plates printing the slot, when they agree (§9); plates
+    that disagree leave None, which the map sends as 1, as it does a slot no manual plate prints."""
     base: list[int | None] = [None] * count
     pinned = [False] * count
     if plate:
@@ -542,8 +543,6 @@ def _manual_base(
         }
         if len(entries) == 1:
             base[i], pinned[i] = entries.pop(), True
-        elif entries:
-            base[i] = 1
     return base, pinned, True
 
 

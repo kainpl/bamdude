@@ -183,13 +183,16 @@ describe('SliceModal – the nozzle plan preview', () => {
   });
 
   it('no preview request in embedded mode', async () => {
-    const sent = serve({ embedded: true });
+    const sent = serve({ embedded: true, plates: [{ index: 1, name: 'Plate 1' }, { index: 2, name: 'Plate 2' }] });
     open();
+    const user = userEvent.setup();
 
     const toggle = await screen.findByRole('checkbox', { name: /Use the file's built-in settings/ }, { timeout: 3000 });
     await waitFor(() => expect(sent.previews.length).toBeGreaterThan(0), { timeout: 3000 });
-    await userEvent.setup().click(toggle);
+    await user.click(toggle);
     const before = sent.previews.length;
+    // A request of the same body would be answered from the cache: change the body.
+    await user.click(screen.getByRole('checkbox', { name: /Slice all plates/ }));
     await new Promise((resolve) => setTimeout(resolve, 700));
     expect(sent.previews.length).toBe(before);
     expect(screen.queryByRole('combobox', { name: /^Side/ })).toBeNull();
