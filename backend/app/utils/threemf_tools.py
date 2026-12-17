@@ -1171,9 +1171,25 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
     Priority:
         1. group_id on <filament> elements in slice_info.config (actual
            assignment), resolved through the file's own group-to-extruder table
-        2. filament_nozzle_map in project_settings.config (user preference fallback)
+        2. when NO filament carries a group_id: ``filament_map`` in
+           project_settings.config, the slicer extruder per filament (from 1)
 
     Both are mapped through physical_extruder_map to get MQTT extruder IDs (0=right, 1=left).
+
+    ``extruder_nozzle_stats`` (which extruders have nozzles) is read only when it has
+    an entry per extruder: an H3C project's one entry, sliced for an H2D, put the
+    whole plate on the left. Its "one active extruder" shortcut applies only when no
+    filament carries a group_id. This deviates from upstream (#3814), whose shortcut
+    beats a single group_id: the CLI keeps the source project's stats when the
+    machine did not change, so a project designed on one nozzle and sliced with the
+    map [2] says both "only the left is active" and group_id=1 — the group is the
+    slice's own answer.
+
+    ``filament_nozzle_map`` is never read: in Bambu Studio it is a ``comDevelop``
+    nozzle index for printers whose hotend is the extruder, typically ``{1}``, and
+    read as an extruder from 0 it put the filament on the right. Priority 2 serves
+    Bambu Studio files without group_id; OrcaSlicer always writes group_id, and its
+    project ``filament_map`` is not its grouping.
 
     ⚠️ **Returns None rather than a partial answer** whenever a filament the
     plate prints cannot be placed. The gap does not stay a gap downstream: the
@@ -1206,9 +1222,11 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
         # extruder_nozzle_stats format: ["Standard#1|High Flow#0", "Standard#0"]
         # Each entry = one extruder. #N = count of nozzles of that type (0 = none).
         active_extruders = []
-        for stats_str in data.get("extruder_nozzle_stats") or []:
-            nozzle_counts = [n.partition("#")[2] for n in stats_str.split("|")]
-            active_extruders.append(1 if any(c not in ("0", "") for c in nozzle_counts) else 0)
+        stats = data.get("extruder_nozzle_stats") or []
+        if isinstance(stats, list) and len(stats) == len(physical_extruder_map):
+            for stats_str in stats:
+                nozzle_counts = [n.partition("#")[2] for n in str(stats_str).split("|")]
+                active_extruders.append(1 if any(c not in ("0", "") for c in nozzle_counts) else 0)
 
         # Parse slice_info.config once — both the single-active shortcut and the
         # group_id path below read its filament elements. distinct_group_ids tells us
@@ -1234,11 +1252,10 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
                         pass
 
         # Single-active-extruder shortcut: a dual-nozzle 3MF sliced with only one nozzle
-        # installed maps every filament to that nozzle. Only valid when the slice uses a
-        # single group — a multi-group slice (more than one distinct group_id) carries
-        # authoritative per-filament nozzle assignment that must NOT be collapsed to one
-        # nozzle, even if extruder_nozzle_stats under-reports the second nozzle (#1825).
-        if active_extruders and sum(active_extruders) == 1 and len(distinct_group_ids) <= 1:
+        # installed maps every filament to that nozzle. Only when no filament carries a
+        # group_id — a group is the slice's own per-filament answer and is never
+        # collapsed to one nozzle, however the stats read (#1825, #3814).
+        if active_extruders and sum(active_extruders) == 1 and not distinct_group_ids:
             # Only one extruder has nozzles - map all filaments to it directly
             nozzle_mapping: dict[int, int] = {}
             active_idx = active_extruders.index(1)
@@ -1302,17 +1319,16 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
         if nozzle_mapping:
             return nozzle_mapping
 
-        # Priority 2: Fall back to filament_nozzle_map (user preference).
-        # This is correct when the user manually assigned nozzles, but may be
-        # wrong when the slicer overrides via "Auto For Flush".
-        filament_nozzle_map = data.get("filament_nozzle_map")
-        if not filament_nozzle_map:
+        # Priority 2: no filament is grouped — the slicer extruder per filament
+        # (``filament_map``, from 1). ``filament_nozzle_map`` is never read (see above).
+        filament_map = data.get("filament_map")
+        if not isinstance(filament_map, list) or not filament_map:
             return None
 
-        for i, slicer_ext_str in enumerate(filament_nozzle_map):
+        for i, slicer_ext_str in enumerate(filament_map):
             slot_id = i + 1
             try:
-                slicer_ext = int(slicer_ext_str)
+                slicer_ext = int(slicer_ext_str) - 1
                 if 0 <= slicer_ext < len(physical_extruder_map):
                     nozzle_mapping[slot_id] = int(physical_extruder_map[slicer_ext])
             except (ValueError, TypeError, IndexError):
