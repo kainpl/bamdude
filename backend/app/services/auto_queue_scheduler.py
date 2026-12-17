@@ -1242,6 +1242,8 @@ class AutoQueueScheduler:
                     status="pending",
                     batch_id=item.batch_id,
                     created_by_id=item.created_by_id,
+                    # The same job on its printer: its author's removal goes with it (N07).
+                    cleanup_library_identity=deepcopy(item.cleanup_library_identity),
                     source_auto_item_id=item.id,
                     # The lineage a reader follows by identity; the numeric id above may later name another row.
                     source_auto_identity=item.recovery_identity,

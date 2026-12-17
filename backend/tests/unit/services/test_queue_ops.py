@@ -757,6 +757,9 @@ class TestACloneCarriesEveryPrintOption:
         # A clone is a new incarnation of the work (swap-source-declaration spec r3 §3): a refresh listed against
         # the parent never reaches it.
         "swap_declaration_identity",
+        # «Remove from the library once it has started printing» (N07) is its author's delete, asked at the door:
+        # whoever clones or retries the job asked for none.
+        "cleanup_library_identity",
     }
 
     def _distinctive(self, column):
@@ -808,6 +811,8 @@ class TestACloneCarriesEveryPrintOption:
         assert clone.source_auto_item_id is None
         assert clone.placement_basis is None
         assert clone.is_calibration in (False, None)
+        # The removal the job's author asked for (N07): whoever clones or retries it asked for none.
+        assert clone.cleanup_library_identity is None
 
     def test_the_captured_bytes_travel_with_the_clone(self):
         """m173, named rather than left to the sweep above.

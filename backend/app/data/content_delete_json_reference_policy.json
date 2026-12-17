@@ -64,6 +64,11 @@
     "column": "auto_eject_settings",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   },
+  "print_queue.cleanup_library_identity": {
+    "table": "print_queue",
+    "column": "cleanup_library_identity",
+    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file."
+  },
   "print_queue.source_snapshot": {
     "table": "print_queue",
     "column": "source_snapshot",
@@ -298,6 +303,11 @@
     "table": "auto_queue_items",
     "column": "auto_eject_settings",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "auto_queue_items.cleanup_library_identity": {
+    "table": "auto_queue_items",
+    "column": "cleanup_library_identity",
+    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file."
   },
   "auto_queue_items.source_snapshot": {
     "table": "auto_queue_items",

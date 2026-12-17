@@ -46,6 +46,7 @@ NOT_CARRIED = {
     "archive_id": "the source link: the one rule writes it (queue_source_link.apply_link)",
     "library_file_id": "the source link: the one rule writes it",
     "source_snapshot": "written again with the declaration recorded (snapshot_for_copy)",
+    "cleanup_library_identity": "a removal is its author's delete, asked at the door (N07); the cloner asked none",
 }
 
 

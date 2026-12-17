@@ -18,6 +18,8 @@ def test_every_printer_queue_column_is_classified():
         "calibration_session_id",
         # «Print anyway» (m312): a person's answer to this printer's short spool, not the job's intent.
         "skip_filament_check",
+        # What the dispatch removes from the library once the print has started (m315), not where it prints.
+        "cleanup_library_identity",
         # Claim echoes and navigational links that the dispatcher can rewrite.
         "ams_mapping",
         "use_ams",

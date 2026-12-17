@@ -58,6 +58,7 @@ from backend.app.services.filament_intake import item_descriptor, routing_detail
 from backend.app.services.filament_preflight import final_guard, preflight_item, settle_plan
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.gcode_patcher import GcodeInjectionSpec
+from backend.app.services.library_cleanup_rights import author_may_remove, stored_removal
 from backend.app.services.printer_files.factory import transport_for
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.queue_source_descriptor import QueueSourceDescriptor
@@ -1164,6 +1165,10 @@ class PrintDispatchJob:
     # Captured by dispatch_print_library_file, before enqueueing or the runner.
     # This private proof must never be reconstructed from a late id lookup.
     library_identity: object | None = None
+    # A queued job's «remove from the library once it has started printing» (N07): the library file's
+    # incarnation its author agreed to remove, read off the claimed row (``cleanup_library_identity``), which
+    # captured it when the job was queued. Only what the cleanup removes, never what the print reads.
+    cleanup_identity: object | None = None
     claim_identity: str | None = None
     # Link back to a ``print_queue.id`` when the dispatch was requested by
     # the scheduler for a queue item.  The runner updates the queue item's
@@ -2637,6 +2642,7 @@ class BackgroundDispatchService:
         job.claim_started_at = item.started_at
         job.original_archive_id, job.original_library_file_id = item.archive_id, item.library_file_id
         job.original_archive_identity, job.original_library_identity = await _original_identities(db, item)
+        job.cleanup_identity = stored_removal(item.cleanup_library_identity)
         job.source = await item_descriptor(db, item)
         if job.source is not None:
             from backend.app.services import queue_sources
@@ -4023,9 +4029,12 @@ class BackgroundDispatchService:
             # ``_require_sliced_source`` below would otherwise reject as "not a
             # sliced file", blaming a 3MF that is perfectly good.
             library_filename = lib_file.filename if lib_file else source_display_filename(job.source)
-            # Plain values for the transient-source cleanup after the print started: that
-            # bookkeeping may run on a session a failed write before it rolled back.
-            library_identity = job.library_identity
+            # Plain values for the library cleanup after the print started: that bookkeeping
+            # may run on a session a failed write before it rolled back. The Direct-Print
+            # flow removes its own upload; a queued job the file its author agreed to remove
+            # (N07), whose right is asked again then -- a queued removal is a delayed write.
+            removal_by_queue = not job.cleanup_library_after_dispatch
+            library_identity = job.cleanup_identity if removal_by_queue else job.library_identity
             submission_id = _ensure_submission_id(job)
             remote_filename = await _calibration_task_file(db, job) or dispatch_upload_filename(library_filename)
 
@@ -4723,9 +4732,11 @@ class BackgroundDispatchService:
                         ),
                     )
 
-                # Direct-Print flow only: archive_print copies the 3MF, so
-                # deleting the transient library row + files here leaves the
-                # archive intact. ⚠️ Bookkeeping AFTER the printer accepted: a
+                # The Direct-Print flow's upload, or the file a queued job's author
+                # asked to remove once it prints (N07): archive_print copies the 3MF, so
+                # deleting the library row + files here leaves the archive intact, and
+                # the file's other queued jobs print from their own copy (queue_sources).
+                # ⚠️ Bookkeeping AFTER the printer accepted: a
                 # failure here leaves the print printing, the library row in
                 # place, and says so in the log — it never fails the print. Disk
                 # deletes run AFTER commit so a rollback leaves no orphan
@@ -4735,7 +4746,7 @@ class BackgroundDispatchService:
                 # ``lib_file is None`` means the row this dispatch was started
                 # from is already gone — there is nothing left to clean up, and
                 # the print ran from its own copy regardless.
-                if job.cleanup_library_after_dispatch and library_identity is not None:
+                if library_identity is not None:
 
                     async def remove_transient_source():
                         library_id = library_identity.id
@@ -4794,6 +4805,13 @@ class BackgroundDispatchService:
                                 )
                                 return
                             if current.is_external:
+                                return
+                            if removal_by_queue and not await author_may_remove(cleanup_db, job.attribution, current):
+                                logger.info(
+                                    "Dispatch %s: the job's author may not delete library file %s; cleanup skipped",
+                                    job.id,
+                                    library_id,
+                                )
                                 return
                             async with library_delete_scope(cleanup_db, [library_identity]):
                                 current = await cleanup_db.get(LibraryFile, library_id, populate_existing=True)

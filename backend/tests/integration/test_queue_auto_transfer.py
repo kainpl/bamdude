@@ -281,6 +281,22 @@ async def test_direct_preserves_blob_and_paused_error_queue(async_client, db_ses
     assert (await move(async_client, item_id, pre)).status_code == 404
 
 
+async def test_the_removal_its_author_asked_for_moves_with_the_job(async_client, db_session, job):
+    """«Remove from the library once it has started printing» (N07) belongs to the job: the transfer keeps it."""
+    item_id, _ = job
+    asked = {"id": 1, "path": "files/a.gcode.3mf", "sha256": "ab", "created": None, "recovery_identity": "r-1"}
+    item = await db_session.get(PrintQueueItem, item_id)
+    item.cleanup_library_identity = dict(asked)
+    await db_session.commit()
+
+    response = await move(async_client, item_id, await proposal(async_client, item_id))
+
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    auto = await db_session.get(AutoQueueItem, response.json()["resulting_auto_item_id"])
+    assert auto.cleanup_library_identity == asked
+
+
 @pytest.mark.parametrize("returned", [False, True])
 async def test_rearm_preserves_ancestor_plate_identity_and_history(async_client, db_session, job, returned):
     item_id, _ = job

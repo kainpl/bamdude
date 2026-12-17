@@ -44,6 +44,7 @@ from backend.app.services import archive_listing, queue_sources
 from backend.app.services.filament_intake import ensure_job_allowed, routing_detail
 from backend.app.services.filament_policy import choices_policy, feed_policy
 from backend.app.services.filament_requirements import PrintRequirementsCache
+from backend.app.services.library_cleanup_rights import removal_identity
 from backend.app.services.order_filing import line_filer, resolve_link
 from backend.app.services.queue_add_effects import announce_queue_add
 from backend.app.services.queue_publication import PublicationReceipt
@@ -138,6 +139,8 @@ async def add_items_to_auto_queue(
     # ORM relationship: the two source rows are read for their own columns only
     # (both session factories are ``expire_on_commit=False``), and every write
     # happens in the publication's session.
+    # N07: the file the author asked to remove once it prints, as the row read now (the right was the door's).
+    cleanup_identity = removal_identity(library_file) if data.cleanup_library_after_dispatch else None
     plan = plan_capture(archive=archive, library_file=library_file)
     await db.commit()
     staged = await capture_staged(plan)
@@ -178,6 +181,7 @@ async def add_items_to_auto_queue(
             publication_receipt=publication_receipt,
             authority=authority,
             slicer_options=slicer_options,
+            cleanup_identity=cleanup_identity,
         )
     except BaseException:
         await discard_staged(staged)
@@ -211,6 +215,7 @@ async def _publish_items(
     publication_receipt: PublicationReceipt | None = None,
     authority=None,
     slicer_options: dict | None = None,
+    cleanup_identity: dict | None = None,
 ) -> list[int]:
     """Publish the captured bytes and write every row in ONE transaction (§5 step 6).
 
@@ -255,6 +260,7 @@ async def _publish_items(
             batch_id=batch_id,
             ticket=ticket,
             slicer_options=slicer_options,
+            cleanup_identity=cleanup_identity,
         )
         created_ids.extend(item.id for item in items)
         if ticket is not None:
@@ -297,6 +303,7 @@ async def build_auto_queue_rows(
     batch_id: str | None,
     ticket=None,
     slicer_options: dict | None = None,
+    cleanup_identity: dict | None = None,
 ) -> list[AutoQueueItem]:
     """Build and flush the rows ``data`` asks for, over a source already captured and published.
 
@@ -421,6 +428,8 @@ async def build_auto_queue_rows(
                     print_time_seconds=print_time,
                     batch_id=batch_id,
                     created_by_id=current_user.id if current_user else None,
+                    # N07: only the public add asks for it; a rebalance's companions are new copies.
+                    cleanup_library_identity=deepcopy(cleanup_identity),
                 )
             )
 

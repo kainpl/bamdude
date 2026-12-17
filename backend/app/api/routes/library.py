@@ -5975,6 +5975,13 @@ async def print_library_file(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found on disk")
 
+    # Removing the file once it has started deletes it: the library's own delete right (N07). This door
+    # took the flag without asking it.
+    if body.cleanup_library_after_dispatch:
+        from backend.app.services.library_cleanup_rights import ensure_may_remove
+
+        await ensure_may_remove(creds, current_user, lib_file)
+
     # Get printer
     result = await db.execute(select(Printer).where(Printer.id == printer_id))
     printer = result.scalar_one_or_none()

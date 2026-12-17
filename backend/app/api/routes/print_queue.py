@@ -973,6 +973,7 @@ async def add_to_queue(
     if data.project_id is not None or data.project_line_id is not None:
         await ensure_may_file_future(creds)
     await _ensure_may_queue_archives(db, creds, current_user, [data.archive_id])
+    await _ensure_may_remove_after_start(db, creds, current_user, [data])
     # Queue creation alone may append work, but moving it in front of someone
     # else's pending jobs is a reorder operation. API keys map both permissions
     # to their existing ``can_queue`` scope; a signed-in user is checked here.
@@ -1024,6 +1025,15 @@ async def add_to_queue(
     return response
 
 
+async def _ensure_may_remove_after_start(db, creds, current_user, items) -> None:
+    """«Remove from the library once it has started printing» asks the library's delete right (N07)."""
+    from backend.app.models.library import LibraryFile
+    from backend.app.services.library_cleanup_rights import ensure_may_remove
+
+    for file_id in sorted({item.library_file_id for item in items if item.cleanup_library_after_dispatch} - {None}):
+        await ensure_may_remove(creds, current_user, await db.get(LibraryFile, file_id))
+
+
 @router.post("/next-block", response_model=list[PrintQueueItemResponse])
 async def add_next_block_to_queue(
     data: PrintQueueNextBatchCreate,
@@ -1037,6 +1047,7 @@ async def add_next_block_to_queue(
     if any(item.project_id is not None or item.project_line_id is not None for item in data.items):
         await ensure_may_file_future(creds)
     await _ensure_may_queue_archives(db, creds, current_user, [item.archive_id for item in data.items])
+    await _ensure_may_remove_after_start(db, creds, current_user, data.items)
     items, queue = await add_next_block_to_printer_queue(
         db, data.items, current_user, authority=await creds.capture(), after_item_ids=data.after_item_ids
     )
