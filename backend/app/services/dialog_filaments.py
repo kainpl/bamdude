@@ -30,10 +30,20 @@ import defusedxml.ElementTree as ET
 
 from backend.app.services.filament_requirements import annotate_rack_groups
 from backend.app.services.track_switch_plan import read_track_switch_plan
+from backend.app.utils.mixed_filaments import (
+    has_layer_height_profile,
+    mix_dict,
+    mixes_follow_physical,
+    physical_slot_count,
+    plate_mix_components,
+    plate_mixes,
+    project_mixes,
+)
 from backend.app.utils.threemf_tools import (
     expand_to_project_slots,
     extract_nozzle_mapping_from_3mf,
     extract_project_filaments_from_3mf,
+    extract_support_filament_slots_from_3mf,
     plate_model_slots,
     plate_object_slot_settings,
     project_slot_settings,
@@ -52,6 +62,15 @@ class PlateFilaments:
     project_slot_settings: dict[str, object] = field(default_factory=dict)
     # An unsliced project whose plate names no filament: a preview slice says which rows are used.
     needs_preview: bool = False
+    # The mixes the plate prints (``mixed_filaments.mix_dict``, the file's slot numbers): never rows.
+    mixed_filaments: list[dict] = field(default_factory=list)
+    # The Slice dialog only (``full_slots``): every mix of the project – its recipes expand the
+    # process slots of the dialog's own settings – how many slots are physical, whether the mixes
+    # stand after them, and whether the project has a variable layer height.
+    project_mixes: list[dict] = field(default_factory=list)
+    physical_slots: int | None = None
+    mixes_follow_physical: bool = True
+    variable_layer_height: bool = False
 
 
 def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
@@ -61,8 +80,10 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
     root = ET.fromstring(zf.read("Metadata/slice_info.config").decode())
     if plate_id is None:
         elements = root.findall(".//filament")
+        components = plate_mix_components(root)
     else:
         elements = []
+        components = frozenset()
         for plate_elem in root.findall(".//plate"):
             plate_index = None
             for meta in plate_elem.findall("metadata"):
@@ -74,6 +95,7 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
                     break
             if plate_index == plate_id:
                 elements = plate_elem.findall("filament")
+                components = plate_mix_components(plate_elem)
                 break
     rows = []
     for filament_elem in elements:
@@ -83,7 +105,7 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
             used_grams = float(filament_elem.get("used_g", "0"))
         except (ValueError, TypeError):
             used_grams = 0
-        if slice_filament_is_used(filament_elem, used_grams) and filament_id:
+        if slice_filament_is_used(filament_elem, used_grams, mix_components=components) and filament_id:
             rows.append(
                 {
                     "slot_id": int(filament_id),
@@ -119,10 +141,14 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
     out = PlateFilaments()
     with zipfile.ZipFile(file_path, "r") as zf:
         filaments = _slice_info_rows(zf, plate_id)
+        read: dict[str, set[int] | None] = {}
 
         def model_slots() -> set[int] | None:
-            # Read only when asked: the geometry of a large mesh takes time, and print-time matching needs none.
-            return plate_model_slots(zf, plate_id) if plate_id is not None and plate_id > 0 else None
+            # Read only when asked, and once: the geometry of a large mesh takes time, and
+            # print-time matching needs none.
+            if "model" not in read:
+                read["model"] = plate_model_slots(zf, plate_id) if plate_id is not None and plate_id > 0 else None
+            return read["model"]
 
         # Re-slicing a source that already carries slice_info (#2712). The rows
         # above answer "what does this plate consume", which is what print-time
@@ -160,7 +186,41 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
             used = model_slots() if filaments and plate_id is not None else None
             out.needs_preview = bool(filaments) and plate_id is not None and not used
             mark_used(filaments, used)
+
+        # The plate's mixes, listed apart from the rows (spec §8): a sliced plate's own
+        # ``<mixed_filament>``; an unsliced one's among the slots its objects and the file's
+        # process settings print with – every mix when its objects say nothing.
+        mixes = project_mixes(zf)
+        printed = None
+        if mixes and plate_id is not None and plate_id > 0 and (own := model_slots()):
+            printed = own | extract_support_filament_slots_from_3mf(zf, plate_id)
+        out.mixed_filaments = [mix_dict(mix) for mix in plate_mixes(zf, plate_id, printed)]
+        if full_slots:
+            out.project_mixes = [mix_dict(mix) for mix in mixes]
+            out.physical_slots = physical_slot_count(zf)
+            out.mixes_follow_physical = mixes_follow_physical(zf)
+            out.variable_layer_height = has_layer_height_profile(zf)
     out.filaments = filaments
+    return out
+
+
+def mix_fields(plate: PlateFilaments | None, full_slots: bool) -> dict[str, object]:
+    """The mix part of a requirements answer, the library's and the archive's alike.
+
+    ``mixed_filaments`` always; for the Slice dialog (``full_slots``) also the
+    project's mixes, the physical slot count, whether the mixes stand after the
+    physical slots and whether the project has a variable layer height. A read
+    that failed (``plate`` ``None``) answers no mixes.
+    """
+    plate = plate or PlateFilaments()
+    out: dict[str, object] = {"mixed_filaments": plate.mixed_filaments}
+    if full_slots:
+        out.update(
+            project_mixes=plate.project_mixes,
+            physical_slots=plate.physical_slots,
+            mixes_follow_physical=plate.mixes_follow_physical,
+            variable_layer_height=plate.variable_layer_height,
+        )
     return out
 
 

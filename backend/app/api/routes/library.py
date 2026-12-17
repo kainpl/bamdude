@@ -109,6 +109,7 @@ from backend.app.services.design_settings import (
     overrides_from_config,
     record_process_changes,
 )
+from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.entity_codes import code_for
 from backend.app.services.library_file_runtime import UPLOADS_CLOSED
 from backend.app.services.library_folder_access import (
@@ -179,6 +180,7 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
@@ -5422,6 +5424,7 @@ async def get_library_file_plates(
             }
             for p in cached_plates
         ]
+        plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
         return {
             "file_id": file_id,
             "filename": lib_file.filename,
@@ -5456,6 +5459,7 @@ async def get_library_file_plates(
             )
     except Exception as e:
         logger.warning("Failed to parse plates from library file %s: %s", file_id, e)
+    plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
 
     return {
         "file_id": file_id,
@@ -6087,9 +6091,16 @@ async def get_library_file_filament_requirements(
 
     # Only 3MF files have parseable filament info
     if not lib_file.filename.lower().endswith(".3mf"):
-        return {"file_id": file_id, "filename": lib_file.filename, "plate_id": plate_id, "filaments": []}
+        return {
+            "file_id": file_id,
+            "filename": lib_file.filename,
+            "plate_id": plate_id,
+            "filaments": [],
+            **mix_fields(None, full_slots),
+        }
 
     filaments: list[dict] = []
+    plate = None
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
     project_slot_settings: dict[str, object] = {}
@@ -6125,6 +6136,7 @@ async def get_library_file_filament_requirements(
         "filename": lib_file.filename,
         "plate_id": plate_id,
         "filaments": filaments,
+        **mix_fields(plate, full_slots),
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
         "project_slot_settings": project_slot_settings,

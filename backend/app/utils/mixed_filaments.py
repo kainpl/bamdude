@@ -33,6 +33,7 @@ its way to the printer.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import zipfile
@@ -243,21 +244,42 @@ def _is_sliced(zf: zipfile.ZipFile) -> bool:
 
 
 def plate_mix_components(plate_elem: XmlElement) -> frozenset[int]:
-    """The physical components of every ``<mixed_filament>`` of one ``slice_info`` plate."""
+    """The physical components of every ``<mixed_filament>`` under ``plate_elem``.
+
+    One ``slice_info`` plate, or the whole ``<config>`` for a reader that asks
+    of every plate at once. A ``<filament>`` among them is used whatever it
+    weighs: a 90/10 mix on a small label prints its 10 % component at 0 g, and
+    a mapping without it fails on the printer.
+    """
     out: set[int] = set()
-    for entry in plate_elem.findall("mixed_filament"):
+    for entry in plate_elem.iter("mixed_filament"):
         out.update(_ints(entry.get("components")))
     return frozenset(out)
 
 
-def plate_mixes(zf: zipfile.ZipFile, plate_id: int, printed_slots: set[int] | None) -> tuple[Mix, ...]:
+def slice_info_mix_colours(root: XmlElement) -> dict[int, str]:
+    """``slot → colour`` of every ``<mixed_filament>`` under ``root`` (first one wins)."""
+    out: dict[int, str] = {}
+    for entry in root.iter("mixed_filament"):
+        try:
+            slot = int(entry.get("id") or "")
+        except ValueError:
+            continue
+        colour = entry.get("color") or ""
+        if slot > 0 and colour and slot not in out:
+            out[slot] = colour
+    return out
+
+
+def plate_mixes(zf: zipfile.ZipFile, plate_id: int | None, printed_slots: set[int] | None) -> tuple[Mix, ...]:
     """The mixes ``plate_id`` prints.
 
     A sliced file: the ``<mixed_filament>`` entries of that plate – never
     another plate's (a mix listed for the wrong plate would claim a colour it
-    never prints) – with the recipe from ``project_settings.config`` and the
-    colour the slice wrote. An unsliced project: its mixes among
-    ``printed_slots``, every mix when that is ``None``.
+    never prints); ``plate_id`` ``None`` reads every plate's – with the recipe
+    from ``project_settings.config`` and the colour the slice wrote. An
+    unsliced project: its mixes among ``printed_slots``, every mix when that
+    is ``None``.
     """
     if _is_sliced(zf):
         root = _slice_info(zf)
@@ -266,7 +288,7 @@ def plate_mixes(zf: zipfile.ZipFile, plate_id: int, printed_slots: set[int] | No
         project = _project(zf)
         out: dict[int, Mix] = {}
         for plate in root.iter("plate"):
-            if _plate_index(plate) != plate_id:
+            if plate_id is not None and _plate_index(plate) != plate_id:
                 continue
             for entry in plate.findall("mixed_filament"):
                 try:
@@ -299,6 +321,45 @@ def with_mix_components(slots: set[int], mixes: Iterable[Mix]) -> set[int]:
         if mix.slot in slots:
             out.update(mix.components)
     return out
+
+
+def plates_mixes(source: bytes | Path, plate_ids: Iterable[int]) -> dict[int, list[dict]]:
+    """``mixed_filaments`` of each plate in ``plate_ids``, for the plate lists (§8).
+
+    A sliced file answers from its plates' ``<mixed_filament>``; an unsliced
+    project from the slots each plate prints with
+    (``slicer_3mf_convert.plate_used_slots``: its objects and the file's
+    process slots; unknown – every mix). ``{}`` for a file without mixes or
+    one that does not read.
+    """
+    try:
+        with zipfile.ZipFile(source if isinstance(source, Path) else io.BytesIO(source)) as zf:
+            if _is_sliced(zf):
+                return {plate: [mix_dict(mix) for mix in plate_mixes(zf, plate, None)] for plate in plate_ids}
+            mixes = project_mixes(zf)
+    except _READ_ERRORS:
+        return {}
+    if not mixes:
+        return {}
+    from backend.app.services.slicer_3mf_convert import plate_used_slots
+
+    out: dict[int, list[dict]] = {}
+    for plate in plate_ids:
+        used = plate_used_slots(source, plate)
+        out[plate] = [mix_dict(mix) for mix in mixes if used is None or mix.slot in used]
+    return out
+
+
+def with_plate_mixes(plates: list[dict], source: bytes | Path | None) -> list[dict]:
+    """``plates`` (a plate list's entries, keyed by ``index``) each with its ``mixed_filaments``.
+
+    The one place the plate lists – library, archive, a printer's file – take
+    their mixes from; ``source`` ``None`` (no file to read) gives every plate
+    none. Reads the file: a worker thread's job.
+    """
+    ids = [plate.get("index") for plate in plates if isinstance(plate.get("index"), int)]
+    found = plates_mixes(source, ids) if source is not None and ids else {}
+    return [{**plate, "mixed_filaments": found.get(plate.get("index"), [])} for plate in plates]
 
 
 def has_layer_height_profile(zf: zipfile.ZipFile) -> bool:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
+from backend.app.utils.mixed_filaments import plate_mix_components
 from backend.app.utils.threemf_tools import (
     extract_nozzle_mapping_from_3mf,
     read_model_settings,
@@ -170,6 +171,7 @@ class ThreeMFParser:
                 # multi-plate archive's notification shows other plates' filament rows.
                 # Falls back to document-wide when no plate matched.
                 filaments = plate.findall("filament") if plate is not None else root.findall(".//filament")
+                mix_components = plate_mix_components(plate if plate is not None else root)
                 if filaments:
                     # Collect unique filament types and colors for filaments that are actually used
                     types = []
@@ -210,7 +212,7 @@ class ThreeMFParser:
                             used_g = float(used_g_str)
                         except (ValueError, TypeError):
                             used_g = 0
-                        if slice_filament_is_used(f, used_g) and slot_id:
+                        if slice_filament_is_used(f, used_g, mix_components=mix_components) and slot_id:
                             filament_slots.append(
                                 {
                                     "slot_id": int(slot_id),
@@ -1271,6 +1273,7 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                         # Per-plate build plate type so the picker can show the
                         # right plate alongside each option (#1281).
                         plate_info["bed_type"] = value.strip()
+                plate_components = plate_mix_components(plate_elem)
                 for filament_elem in plate_elem.findall("filament"):
                     filament_id = filament_elem.get("id")
                     filament_type = filament_elem.get("type", "")
@@ -1283,7 +1286,10 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                         used_grams = 0
                     # The filaments the plate uses: a support filament weighed at 0.00 g that the
                     # slicer marks used is one of them (upstream #3939).
-                    if slice_filament_is_used(filament_elem, used_grams) and filament_id:
+                    if (
+                        slice_filament_is_used(filament_elem, used_grams, mix_components=plate_components)
+                        and filament_id
+                    ):
                         plate_info["filaments"].append(
                             {
                                 "slot_id": int(filament_id),

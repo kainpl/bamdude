@@ -56,10 +56,12 @@ from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
 from backend.app.services.design_settings import file_slicer, overrides_from_config
+from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.threemf_tools import (
     extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
@@ -3682,6 +3684,7 @@ async def get_archive_plates(
             }
             for p in cached_plates
         ]
+        plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
         # has_gcode tracks whether the on-disk container actually carries
         # sliced gcode (not just plate PNG/JSON metadata). Source-only 3MFs
         # — pure project files exported from Bambu Studio without a slice —
@@ -3727,6 +3730,7 @@ async def get_archive_plates(
             )
     except Exception as e:
         logger.warning("Failed to parse plates from archive %s: %s", archive_id, e)
+    plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
 
     return {
         "archive_id": archive_id,
@@ -3918,6 +3922,7 @@ async def get_filament_requirements(
         raise HTTPException(404, "Archive file not found")
 
     filaments: list[dict] = []
+    plate = None
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
     project_slot_settings: dict[str, object] = {}
@@ -3955,6 +3960,7 @@ async def get_filament_requirements(
         "filename": archive.filename,
         "plate_id": plate_id,
         "filaments": filaments,
+        **mix_fields(plate, full_slots),
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
         "project_slot_settings": project_slot_settings,

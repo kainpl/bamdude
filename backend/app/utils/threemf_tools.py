@@ -38,14 +38,20 @@ ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImpleme
 _SLICER_USED_FLAGS = ("directly_used", "used_for_object", "used_for_support")
 
 
-def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool:
+def slice_filament_is_used(
+    filament_elem: XmlElement, used_grams: float, mix_components: frozenset[int] = frozenset()
+) -> bool:
     """Does the printed plate feed this slice_info ``<filament>``? (upstream #3939)
 
     Weighed above 0 g, or marked used by the slicer: a support filament can
     print so little that ``used_g`` rounds to 0.00 while the G-code still
     switches to it, and an AMS mapping without it fails on the printer with
     "Failed to get AMS mapping table". A 0 g filament the slicer does not mark
-    is one the plate does not use.
+    is one the plate does not use – unless it is a component of a mix the
+    plate prints (``mix_components``, ``mixed_filaments.plate_mix_components``
+    of the plate): a 90/10 mix on a small label weighs its 10 % at 0 g, and
+    the mapping needs that spool all the same. Every caller names the plate's
+    components (``test_mixed_filament_readers``).
 
     The readers that ask what the plate needs and shows (requirements, mapping,
     routing, the preview colours, the plate lists) take this; the readers that
@@ -54,7 +60,12 @@ def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool
     """
     if used_grams > 0:
         return True
-    return any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS)
+    if any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS):
+        return True
+    try:
+        return int(filament_elem.get("id") or "") in mix_components
+    except ValueError:
+        return False
 
 
 # Keys in ``Metadata/project_settings.config`` that Bambu Studio writes an
@@ -998,7 +1009,10 @@ def _rack_plan(zf: zipfile.ZipFile, plate_id: int | None) -> RackPlan | None:
         return None
 
     filament_elems = [
-        elem for plate in plates for elem in plate.findall(".//filament") if not _known_unused_filament(elem)
+        elem
+        for plate in plates
+        for elem in plate.findall(".//filament")
+        if not _known_unused_filament(elem, _plate_mix_components(plate))
     ]
     if not filament_elems:
         return None
@@ -1149,15 +1163,22 @@ def _group_extruder_indices(plates: list[XmlElement]) -> dict[int, int] | None:
     return table or None
 
 
-def _known_unused_filament(filament: XmlElement) -> bool:
+def _known_unused_filament(filament: XmlElement, mix_components: frozenset[int]) -> bool:
     """Only explicit zero usage proves a channel irrelevant to nozzle routing -- and not even
     that when the slicer marks the filament used: a support filament weighed at 0.00 g is still
-    switched to by the G-code, so its nozzle is part of the plan (upstream #3939)."""
+    switched to by the G-code, so its nozzle is part of the plan (upstream #3939); nor for a
+    component of a mix its plate prints (``mix_components``)."""
     try:
         used = float(filament.get("used_g"))
     except (TypeError, ValueError):
         return False
-    return used == 0 and not slice_filament_is_used(filament, used)
+    return used == 0 and not slice_filament_is_used(filament, used, mix_components=mix_components)
+
+
+def _plate_mix_components(plate: XmlElement) -> frozenset[int]:
+    from backend.app.utils.mixed_filaments import plate_mix_components
+
+    return plate_mix_components(plate)
 
 
 def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = None) -> dict[int, int] | None:
@@ -1241,7 +1262,10 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
             plates = _plates_in_scope(si_root, plate_id)
             group_extruders = _group_extruder_indices(plates)
             filament_elems = [
-                elem for plate in plates for elem in plate.findall(".//filament") if not _known_unused_filament(elem)
+                elem
+                for plate in plates
+                for elem in plate.findall(".//filament")
+                if not _known_unused_filament(elem, _plate_mix_components(plate))
             ]
             for filament_elem in filament_elems:
                 group_id_str = filament_elem.get("group_id")
@@ -1457,6 +1481,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                             break
 
                     if plate_index == plate_id:
+                        components = _plate_mix_components(plate_elem)
                         for f in plate_elem.findall("filament"):
                             filament_id = f.get("id")
                             used_g = f.get("used_g", "0")
@@ -1470,7 +1495,9 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                             "type": f.get("type", ""),
                                             "color": f.get("color", ""),
                                             "tray_info_idx": f.get("tray_info_idx", ""),
-                                            "slicer_used": slice_filament_is_used(f, used_amount),
+                                            "slicer_used": slice_filament_is_used(
+                                                f, used_amount, mix_components=components
+                                            ),
                                         }
                                     )
                             except (ValueError, TypeError):
@@ -1478,6 +1505,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                         break
             else:
                 # No plate_id specified - extract all filaments
+                components = _plate_mix_components(root)
                 for f in root.findall(".//filament"):
                     filament_id = f.get("id")
                     used_g = f.get("used_g", "0")
@@ -1491,7 +1519,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
                                     "tray_info_idx": f.get("tray_info_idx", ""),
-                                    "slicer_used": slice_filament_is_used(f, used_amount),
+                                    "slicer_used": slice_filament_is_used(f, used_amount, mix_components=components),
                                 }
                             )
                     except (ValueError, TypeError):

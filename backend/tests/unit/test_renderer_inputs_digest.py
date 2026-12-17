@@ -40,7 +40,10 @@ RENDER_INPUTS = (
 # Re-pinned under 3 in G01 Ф1 (2026-12-16): threemf_parser_core's ``parse_plates_from_3mf`` reads model_settings.config
 # through the repair of the slicer CLI's unescaped quotes (upstream #3898). The renderer reads only ``discover_plate_objects``,
 # whose sources are slice_info, the G-code header and the pick picture -- never model_settings. No pixel moves.
-PINNED = {3: "ee7a9864073a852660752e4b55b096a4cd4a76434c2efda00dcede0a29685fa0"}
+# Re-pinned under 3 in G01·Н (2026-12-17): threemf_parser_core's filament lists keep a component of a mix the plate
+# prints even at 0 g (``plate_mix_components``). The renderer reads only ``discover_plate_objects``, which neither
+# reads the filament lists nor the mixes. No pixel moves.
+PINNED = {3: "48c202cbcef2eb7fd9378b3204bedb2d2e9bc3887bfa086cc5d4ce8294d7cd33"}
 
 
 def digest() -> str:

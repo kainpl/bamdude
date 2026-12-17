@@ -168,6 +168,7 @@ from backend.app.services.printer_tag_service import (
 )
 from backend.app.services.wled import WLEDResponseError, wled_manager
 from backend.app.utils.fila_switch import extruder_slots_payload, inlet_bindings, switch_ready
+from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.model_compatibility import compatibility_matrix, effective_model_for_state, model_compatibility
 from backend.app.utils.printer_configs import is_bed_slinger
 from backend.app.utils.printer_models import normalize_model_name
@@ -2993,6 +2994,7 @@ async def get_printer_file_plates(
         # random corruptions — so a guard without it fails one torn file in five.
         logger.warning("Failed to parse plates from printer file %s: %s", path, e)
         return empty
+    plates = await asyncio.to_thread(with_plate_mixes, plates, data)
     answer = {**empty, "plates": plates, "is_multi_plate": len(plates) > 1, "build_volume": build_volume}
     _plates_cache_put(key, answer)
     return answer
@@ -3065,6 +3067,8 @@ def _plates_from_archive(printer_id: int, path: str, filename: str, archive: Pri
             # draws the modal's placeholder instead of an <img> that 404s.
             url = None
         plates.append({**plate, "has_thumbnail": url is not None, "thumbnail_url": url})
+    # The plate's mixes come from the archive's own 3MF; cached plates with no file on disk show none.
+    plates = with_plate_mixes(plates, local_3mf if local_3mf_on_disk else None)
     return {
         "printer_id": printer_id,
         "path": path,
