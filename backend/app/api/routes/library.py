@@ -176,6 +176,7 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
@@ -3088,22 +3089,6 @@ def _read_3mf_entry(zip_path: Path, entry: str) -> bytes | None:
         return None
 
 
-def _canonical_printer_model(raw: str | None) -> str | None:
-    """Normalise a printer-preset name / ``printer_model`` field to a canonical
-    model code. Strips the BambuStudio ``"# "`` user-clone prefix and the
-    ``" 0.4 nozzle"`` variant suffix that preset names carry but bare model
-    names don't (so ``"Bambu Lab H2D 0.4 nozzle"`` → ``H2D``)."""
-    from backend.app.utils.printer_models import normalize_model_name
-
-    if not raw:
-        return None
-    cleaned = raw.strip()
-    if cleaned.startswith("# "):
-        cleaned = cleaned[2:].strip()
-    cleaned = re.sub(r"\s+0\.\d+\s+nozzle$", "", cleaned, flags=re.IGNORECASE)
-    return normalize_model_name(cleaned)
-
-
 def _preset_printer_model(printer_json: str, *, allow_preset_name: bool = True) -> str | None:
     """Read the model from the printer profile resolved for this request."""
     try:
@@ -3115,7 +3100,7 @@ def _preset_printer_model(printer_json: str, *, allow_preset_name: bool = True) 
     raw = data.get("printer_model")
     if not raw and allow_preset_name:
         raw = data.get("printer_settings_id") or data.get("name")
-    return _canonical_printer_model(raw) if isinstance(raw, str) else None
+    return canonical_printer_model(raw) if isinstance(raw, str) else None
 
 
 # The sidecar prefixes the slicer CLI's own ``error_string`` with this when the
@@ -3446,7 +3431,7 @@ async def _run_slicer_with_fallback(
         from backend.app.services.slicer_3mf_convert import extract_source_printer_model
         from backend.app.utils.printer_models import is_dual_nozzle_model
 
-        source_model = _canonical_printer_model(extract_source_printer_model(primary_bytes))
+        source_model = canonical_printer_model(extract_source_printer_model(primary_bytes))
         target_model = _preset_printer_model(presets["printer"])
         if source_model and target_model and is_dual_nozzle_model(source_model) != is_dual_nozzle_model(target_model):
             logger.info(

@@ -182,9 +182,9 @@ def _reason_of(error: HTTPException) -> str:
 
 async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
     """Step 1: every printer row's presets, zone and settings. A row that cannot be prepared fails alone."""
-    from backend.app.api.routes.library import _canonical_printer_model
     from backend.app.core.database import async_session
     from backend.app.services.domain_authority import fresh
+    from backend.app.utils.printer_models import canonical_printer_model
 
     snapshots: list = []
     rows: list[Row] = []
@@ -197,7 +197,7 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
             try:
                 printer = await flatten(db, user, request.printer_preset, "printer", credential_snapshots=snapshots)
                 row.label = printer.name
-                row.model = _canonical_printer_model(printer.flat.get("printer_model") or printer.name)
+                row.model = canonical_printer_model(printer.flat.get("printer_model") or printer.name)
                 process = await flatten(db, user, request.process_preset, "process", credential_snapshots=snapshots)
                 filament = await flatten(db, user, request.filament_preset, "filament", credential_snapshots=snapshots)
                 geometry = printer_geometry(printer.flat)
