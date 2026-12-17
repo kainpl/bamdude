@@ -537,6 +537,35 @@ async def users_outside(db: AsyncSession, user_ids: Iterable[int], printer_id: i
     return outside
 
 
+async def writer_scope(db: AsyncSession, authority: Any) -> Scope:
+    """The scope of a request run later than its door (a slice job, G01·П1 §4.4): the authority
+    the door captured, checked again now (``domain_authority.fresh``) and read now.
+
+    A key — its own list ∩ its owner's; a session or a long-lived token — its person's. An
+    authority no longer valid (a revoked key, a deactivated or deleted person) — no printer. The
+    authentication store failing (503, or a raw ``AUTH_DATABASE_FAILURES`` error) is raised: the
+    job's error, never "no printer". ``authority`` None is a trusted server writer — every
+    printer; any other authority that names no person (a chat with no linked account; no slice
+    door captures one) — none. Not background work: a row's background work is its author's
+    (:func:`author_scope`)."""
+    from fastapi import HTTPException  # noqa: PLC0415
+
+    from backend.app.services import domain_authority  # noqa: PLC0415 - no import cycle at load
+
+    try:
+        principal = await domain_authority.fresh(db, authority)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise
+        return frozenset()
+    if principal is None:
+        return None if authority is None else frozenset()
+    api_key = getattr(principal, "api_key", None)
+    if api_key is not None:
+        return await key_scope(db, api_key, principal.user)
+    return await user_scope(db, principal.user)
+
+
 async def author_scope(db: AsyncSession, user_id: int | None) -> Scope:
     """The scope background work holds a person's job to (spec §5.4): ``user_id`` None — no
     person, every printer; a missing or deactivated author — none."""
