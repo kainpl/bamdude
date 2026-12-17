@@ -16,6 +16,7 @@ import type {
   MixedFilament,
   ObjectSlotSettings,
   PlateMetadata,
+  ProjectMixFields,
   ProjectSlotSettings,
   PlateObjectsResponse,
 } from '../types/plates';
@@ -238,6 +239,10 @@ export class ApiError extends Error {
   skuWith?: { id: number; sku: string };
   /** `sku_set_taken`: the SKU that already holds this set of options. */
   skuHolder?: string;
+  /** A mixed filament's refusal (`mixed_filament_*`, G01·Н §10): the mix's slot IN THE FILE and the field
+   *  an edit was refused for. The dialog says it again with the number it shows. */
+  mixSlot?: number;
+  mixField?: string;
   /** `cloud_edit_refused`: the id the deleted Bambu Cloud preset was posted again under, or null
    *  when it was not (or whether the edit was saved could not be found out). */
   restoredSettingId?: string | null;
@@ -909,6 +914,10 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
     if (typeof id === 'number' && typeof sku === 'string') refusal.skuWith = { id, sku };
   }
   if (code === 'sku_set_taken' && typeof detail?.sku === 'string') refusal.skuHolder = detail.sku;
+  if (code?.startsWith('mixed_filament_')) {
+    if (Number.isSafeInteger(detail?.slot) && detail.slot > 0) refusal.mixSlot = detail.slot;
+    if (typeof detail?.field === 'string') refusal.mixField = detail.field;
+  }
   if (code === 'spool_in_use' && Array.isArray(detail?.reasons)) {
     refusal.spoolInUseReasons = detail.reasons.filter((r: unknown): r is string => typeof r === 'string');
   }
@@ -7106,6 +7115,48 @@ export interface SliceRequest {
   /** A side per filament, in `filament_presets` order: 0 the plan decides, 1 / 2 the slicer's
    * extruder. Sent only when one is not 0. */
   filament_map?: (0 | 1 | 2)[];
+  /** Mixes tuned for this slice only, each named by its slot IN THE FILE (G01·Н §10). */
+  mix_edits?: MixEdit[];
+}
+
+/** One mix tuned in the Slice dialog: a field left out stays as the file has it (G01·Н §10). */
+export interface MixEdit {
+  slot: number;
+  /** Whole percents, one per component, each at least 10, adding up to 100. */
+  ratios?: number[];
+  /** The first component's share at the bottom and at the top, each in [0.1, 0.9]. */
+  gradient?: [number, number];
+  /** Bambu Studio's gradient curve; `""` removes it. */
+  curve?: string;
+  per_part?: boolean;
+}
+
+/** The Slice dialog's mix preview (G01·Н §11): per sliced plate, the mixes it prints on this body's path. */
+export interface SliceMixPreview {
+  plates: {
+    plate: number;
+    mixes: {
+      /** The mix's slot IN THE FILE. */
+      slot: number;
+      components: number[];
+      /** The colour on this path. */
+      colour: string;
+      /** Fractions of 1 after the edits; empty when the file's do not match its components. */
+      ratios: number[];
+      gradient: [number, number] | null;
+      curve: string;
+      per_part: boolean;
+      /** Why Bambu Studio would not slice it; null for a sound mix. */
+      broken: 'component_missing' | 'component_not_physical' | 'types_differ' | 'diameters_differ' | null;
+    }[];
+    /** Mixed-colour sublayers on this slice; null when it cannot be known. */
+    sublayer: boolean | null;
+    variable_layer_height: boolean;
+  }[];
+  /** A refusal on the way, in the reader's language; one with a code also has its code and facts. */
+  refusal: string | null;
+  refusal_code?: string | null;
+  refusal_facts?: Record<string, unknown>;
 }
 
 export interface SlicerHealth {
@@ -14449,7 +14500,7 @@ export const api = {
       project_slot_settings?: ProjectSlotSettings;
       // The plate's mixes (G01·Н §8): never a row of ``filaments``, never mapped to a tray.
       mixed_filaments?: MixedFilament[];
-    }>(`/archives/${archiveId}/filament-requirements${qs ? `?${qs}` : ''}`);
+    } & ProjectMixFields>(`/archives/${archiveId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
   retryArchiveDownload: (archiveId: number) =>
     request<{
@@ -18238,7 +18289,7 @@ export const api = {
       project_slot_settings?: ProjectSlotSettings;
       // The plate's mixes (G01·Н §8): never a row of ``filaments``, never mapped to a tray.
       mixed_filaments?: MixedFilament[];
-    }>(`/library/files/${fileId}/filament-requirements${qs ? `?${qs}` : ''}`);
+    } & ProjectMixFields>(`/library/files/${fileId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
 
   // Git Backup
@@ -18360,6 +18411,10 @@ export const api = {
     request<SlicePlanPreview>(`/library/files/${fileId}/slice-plan`, { method: 'POST', body: JSON.stringify(body) }),
   previewArchiveSlicePlan: (archiveId: number, body: SliceRequest) =>
     request<SlicePlanPreview>(`/archives/${archiveId}/slice-plan`, { method: 'POST', body: JSON.stringify(body) }),
+  previewLibrarySliceMixes: (fileId: number, body: SliceRequest) =>
+    request<SliceMixPreview>(`/library/files/${fileId}/slice-mixes`, { method: 'POST', body: JSON.stringify(body) }),
+  previewArchiveSliceMixes: (archiveId: number, body: SliceRequest) =>
+    request<SliceMixPreview>(`/archives/${archiveId}/slice-mixes`, { method: 'POST', body: JSON.stringify(body) }),
   sliceArchive: (archiveId: number, body: SliceRequest) =>
     request<SliceJobEnqueueResponse>(`/archives/${archiveId}/slice`, {
       method: 'POST',

@@ -32,7 +32,7 @@ import { choiceLabel, conflictText, designRefusalText, notTakenText, optionLabel
 import { conflictFix, settleSlice } from '../lib/slicerValidate';
 import type { Conflict } from '../lib/slicerValidate';
 import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
-import { FILAMENT_SLOT_OPTIONS } from '../utils/processFilamentSlots';
+import { FILAMENT_SLOT_OPTIONS, offersMixes } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
 import type { SlicerPresetValuesReason } from '../api/client';
 import type { SlicerKind } from '../hooks/useSlicerHealth';
@@ -117,6 +117,8 @@ export interface FilamentChoice {
   label: string;
   /** Slot colour from the source plate, for the swatch. */
   color?: string;
+  /** A mixed filament of the project (G01·Н §9): offered only where the slicer's own GUI offers one. */
+  mix?: boolean;
 }
 
 /** Visibility tiers, in increasing order of how much they reveal. */
@@ -487,6 +489,7 @@ export default function SlicerSettingsPanel({
                       held={settled?.held.has(key) ?? false}
                       onToggleSource={onToggleSource}
                       filamentChoices={FILAMENT_SLOT_OPTIONS.has(key) ? filamentChoices : undefined}
+                      filamentMixes={offersMixes(slicer, key)}
                       presetValue={presetValues?.[key]}
                       baseValue={settled?.base[key]}
                       offered={offered.get(key)}
@@ -567,6 +570,8 @@ interface RowProps {
   onToggleSource?: (key: string, on: boolean) => void;
   /** Set only for options whose integer value names a filament slot. */
   filamentChoices?: FilamentChoice[];
+  /** Whether the slicer offers a mixed filament for this option. */
+  filamentMixes?: boolean;
   /** The picked preset's value for this option, when known. */
   presetValue?: SettingValue;
   /** Why this slicer does not take `value` (`notTaken`), or `null`: a value it does not take is shown, said and never sent. */
@@ -601,6 +606,7 @@ function OptionRow({
   sourceOn = false,
   onToggleSource,
   filamentChoices,
+  filamentMixes = false,
   presetValue,
   offered,
 }: RowProps) {
@@ -701,6 +707,7 @@ function OptionRow({
             onChange={onChange}
             disabled={disabled}
             filamentChoices={filamentChoices}
+            filamentMixes={filamentMixes}
             offered={offered}
           />
         </div>
@@ -766,10 +773,21 @@ interface ControlProps {
   onChange: (value: SettingValue | undefined) => void;
   disabled: boolean;
   filamentChoices?: FilamentChoice[];
+  filamentMixes?: boolean;
   offered?: string[];
 }
 
-function OptionControl({ id, option, current, onChange, disabled, filamentChoices, localize, offered }: ControlProps) {
+function OptionControl({
+  id,
+  option,
+  current,
+  onChange,
+  disabled,
+  filamentChoices,
+  filamentMixes = false,
+  localize,
+  offered,
+}: ControlProps) {
   const { t } = useTranslation();
   // Theme tokens rather than raw black/white: bambu-dark and
   // bambu-dark-tertiary are CSS variables that follow the active theme, and
@@ -781,7 +799,10 @@ function OptionControl({ id, option, current, onChange, disabled, filamentChoice
   // integer, but offering a spinner over "1, 2, 3" makes the user map slot
   // numbers to their own AMS by hand.
   if (filamentChoices && filamentChoices.length > 0) {
-    const selected = filamentChoices.find((c) => String(c.index) === current);
+    // A mix only where the slicer offers one; a mix the value already names stays, so the
+    // control never shows another value than the one it holds.
+    const choices = filamentChoices.filter((c) => !c.mix || filamentMixes || String(c.index) === current);
+    const selected = choices.find((c) => String(c.index) === current);
     return (
       <div className="relative w-full">
         <select
@@ -795,7 +816,7 @@ function OptionControl({ id, option, current, onChange, disabled, filamentChoice
         >
           {/* 0 is the slicer's "no specific filament — use the region's own". */}
           <option value="0">{t('slicerSettings.filamentDefault', 'Default')}</option>
-          {filamentChoices.map((choice) => (
+          {choices.map((choice) => (
             <option key={choice.index} value={String(choice.index)}>
               {choice.index}: {choice.label}
             </option>

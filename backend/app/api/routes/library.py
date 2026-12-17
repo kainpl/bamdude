@@ -5067,9 +5067,24 @@ async def slice_mix_preview(
             ingest_authority=ingest_authority,
         )
     except HTTPException as exc:
-        detail = translate_detail(exc.detail, refusal_language())
-        return SliceMixPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
+        return _mix_preview_refusal(exc, translate_detail(exc.detail, refusal_language()))
     return _mix_preview(facts)
+
+
+def _mix_preview_refusal(exc: HTTPException, detail: object) -> SliceMixPreview:
+    """A refusal met on the way: its sentence, and the code and facts of one that has them (a mix's
+    names its slot IN THE FILE; the dialog says it again with the number it shows, §10)."""
+    if isinstance(exc, MixRefusal):
+        return SliceMixPreview(refusal=str(detail), refusal_code=exc.code, refusal_facts=dict(exc.facts))
+    if isinstance(detail, dict) and isinstance(detail.get("error"), str):
+        facts = {key: value for key, value in detail.items() if key not in ("error", "message")}
+        message = detail.get("message")
+        return SliceMixPreview(
+            refusal=message if isinstance(message, str) else json.dumps(detail, ensure_ascii=False),
+            refusal_code=detail["error"],
+            refusal_facts=facts,
+        )
+    return SliceMixPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
 
 
 async def refuse_mix_problems(

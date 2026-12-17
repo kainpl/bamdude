@@ -1,4 +1,5 @@
-import type { DesignOverride, ObjectSlotSettings } from '../types/plates';
+import type { SlicerKind } from '../hooks/useSlicerHealth';
+import type { DesignOverride, MixedFilament, ObjectSlotSettings } from '../types/plates';
 import type { SettingValue } from '../types/slicerSettings';
 
 /**
@@ -28,6 +29,34 @@ export const FILAMENT_SLOT_OPTIONS: ReadonlySet<string> = new Set([
   ...REGION_SLOT_KEYS,
   ...PRIME_TOWER_SLOT_KEYS,
 ]);
+
+const STUDIO_MIX_KEYS = new Set([...SUPPORT_SLOT_KEYS, 'wall_filament', 'sparse_infill_filament', 'solid_infill_filament']);
+const ORCA_NO_MIX_KEYS = new Set([...SUPPORT_SLOT_KEYS, ...PRIME_TOWER_SLOT_KEYS]);
+
+/**
+ * Whether the slicer's own GUI offers a mixed filament for this slot key (G01·Н §9). Bambu Studio
+ * takes a mix in its six slot keys (`PrintConfig.cpp`, `FilamentRemapper.cpp` `FILAMENT_INT_KEYS`),
+ * five of them in the panel; OrcaSlicer's GUI lists only the physical slots for the support pair and
+ * the prime tower. While the slicer is not known, only where both offer one.
+ */
+export function offersMixes(slicer: SlicerKind | null, key: string): boolean {
+  if (slicer === 'bambu_studio') return STUDIO_MIX_KEYS.has(key);
+  if (slicer === 'orcaslicer') return !ORCA_NO_MIX_KEYS.has(key);
+  return STUDIO_MIX_KEYS.has(key) && !ORCA_NO_MIX_KEYS.has(key);
+}
+
+/**
+ * `slots` with the components of every mix among them, by the project's recipes (G01·Н §6, backend
+ * `mixed_filaments.with_mix_components`): a mix prints from its components, so a slot set that names
+ * one names them too. No recipes – the set as it is.
+ */
+export function withMixComponents(slots: ReadonlySet<number>, mixes: readonly MixedFilament[] | undefined): Set<number> {
+  const out = new Set(slots);
+  for (const mix of mixes ?? []) {
+    if (slots.has(mix.slot)) for (const component of mix.components) out.add(component);
+  }
+  return out;
+}
 
 /**
  * Older names of these keys, each with the name both slicers read it as (their
@@ -168,11 +197,13 @@ export function processFilamentSlots(settings: Record<string, SettingValue>): Se
  * over them – an object's over the slice's, a part's over its object's – as
  * the slicer does (backend `threemf_tools.plate_process_slots`). The slice's
  * own count as well. An object that switches its own supports on prints the
- * support slot set here.
+ * support slot set here. A mix among them adds its components, by the
+ * project's `mixes` (G01·Н §6): the slice lays its final slot set out the same.
  */
 export function plateProcessFilamentSlots(
   values: Record<string, SettingValue>,
   objects: readonly ObjectSlotSettings[],
+  mixes?: readonly MixedFilament[],
 ): Set<number> {
   const slots = processFilamentSlots(values);
   for (const { own, parts } of objects) {
@@ -182,5 +213,5 @@ export function plateProcessFilamentSlots(
       for (const slot of processFilamentSlots({ ...effective, ...part })) slots.add(slot);
     }
   }
-  return slots;
+  return withMixComponents(slots, mixes);
 }

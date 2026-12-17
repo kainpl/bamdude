@@ -185,3 +185,41 @@ async def test_archive_preview_answers(async_client, db_session, base_dir, archi
         response = await async_client.post(f"/api/v1/archives/{archive.id}/slice-mixes", json=BODY)
     assert response.status_code == 200, response.text
     assert json.dumps(response.json()["plates"][0]["mixes"][0]["slot"]) == "3"
+
+
+async def test_preview_refusal_of_a_mix_carries_its_code_and_facts(async_client, db_session, base_dir):
+    """The dialog says a mix's refusal again with the number it shows (§10), so the preview hands it the code
+    and the facts beside the sentence, which names the slot in the file."""
+    lib = await library_file(db_session, base_dir, mix_source())
+    body = {**BODY, "mix_edits": [{"slot": 3, "ratios": [5, 95]}]}
+    with slicer_patched(Sidecar()):
+        response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-mixes", json=body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["refusal_code"] == "mixed_filament_edit_invalid"
+    assert answer["refusal_facts"] == {"slot": 3, "field": "ratios"}
+    assert "3" in answer["refusal"]
+
+
+async def test_preview_refusal_of_the_order_carries_its_code(async_client, db_session, base_dir):
+    project = project_settings(
+        slots=3,
+        mixes=[MixSpec(slot=2, components="1,3", ratios="0.5000,0.5000")],
+        extra={"printer_model": "Bambu Lab H2D"},
+    )
+    lib = await library_file(db_session, base_dir, build(project=project, objects={1: 2}))
+    with slicer_patched(Sidecar()):
+        response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-mixes", json=BODY)
+    assert response.status_code == 200, response.text
+    assert (response.json()["refusal_code"], response.json()["refusal_facts"]) == ("mixed_filament_order", {})
+
+
+async def test_preview_refusal_of_anything_else_has_no_code(async_client, db_session, base_dir):
+    lib = await library_file(db_session, base_dir, mix_source())
+    # An added filament the request names no profile for: a plain sentence, no mix of the file in it.
+    body = {**BODY, "added_slots": 1}
+    with slicer_patched(Sidecar()):
+        response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-mixes", json=body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["refusal"] and answer["refusal_code"] is None and answer["refusal_facts"] == {}

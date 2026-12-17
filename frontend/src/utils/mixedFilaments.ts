@@ -26,7 +26,7 @@ function hex6(colour: string | null | undefined): string | null {
 }
 
 /** Whole percents of `fractions` that add up to what they round to together (largest remainder). */
-function wholePercents(fractions: number[]): number[] {
+export function wholePercents(fractions: number[]): number[] {
   const exact = fractions.map((fraction) => Math.max(0, fraction) * 100);
   const floors = exact.map(Math.floor);
   let left = Math.round(exact.reduce((sum, value) => sum + value, 0)) - floors.reduce((sum, value) => sum + value, 0);

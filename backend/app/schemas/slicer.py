@@ -418,7 +418,11 @@ class SliceMixPreview(BaseModel):
     """The Slice dialog's mix preview: the slice's preparation for its path, stopped before the nozzle plan."""
 
     plates: list[SliceMixPreviewPlate] = Field(default_factory=list)
+    #: The refusal on the way, in the reader's language. A refusal with a code (a mix's among them) also
+    #: carries the code and its facts, so the dialog says it again with the number it shows (§10).
     refusal: str | None = None
+    refusal_code: str | None = None
+    refusal_facts: dict[str, Any] = Field(default_factory=dict)
 
 
 class SlicePlanExtruder(BaseModel):

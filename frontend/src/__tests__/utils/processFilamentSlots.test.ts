@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   effectiveProcessValues,
   normaliseSlotKeys,
+  offersMixes,
   plateProcessFilamentSlots,
   processFilamentSlots,
+  withMixComponents,
   withSupportCarry,
 } from '../../utils/processFilamentSlots';
+import type { MixedFilament } from '../../types/plates';
 
 // Upstream #3736: the slots a slice's process settings print with beyond the geometry.
 describe('processFilamentSlots', () => {
@@ -169,5 +172,65 @@ describe('withSupportCarry', () => {
   it('is nothing to lay while the preset is not known', () => {
     expect(withSupportCarry(undefined, carry, [])).toBeUndefined();
     expect(withSupportCarry(preset, undefined, [])).toBe(preset);
+  });
+});
+
+// G01·Н §6, §9: a mix a process setting prints with is printed by its components, and the dialog
+// lays the slots of its own settings out by the project's recipes as the slice does.
+describe('the mixes the process settings print with', () => {
+  const mix = (slot: number, components: number[]): MixedFilament => ({
+    slot,
+    type: 'PLA',
+    colour: '#808080',
+    components,
+    ratios: components.map(() => 1 / components.length),
+    gradient: null,
+    curve: '',
+    per_part: false,
+  });
+  const mixes = [mix(4, [2, 3]), mix(5, [1, 3])];
+
+  it("adds a mix's components when a support key prints it", () => {
+    expect(plateProcessFilamentSlots({ enable_support: '1', support_interface_filament: '4' }, [], mixes)).toEqual(
+      new Set([4, 2, 3]),
+    );
+  });
+
+  it('adds no component of a mix nothing prints', () => {
+    expect(plateProcessFilamentSlots({ wall_filament: '1' }, [], mixes)).toEqual(new Set([1]));
+  });
+
+  it("adds the components of a mix an object's own value prints", () => {
+    const objects = [{ own: { sparse_infill_filament: '5' }, parts: [] }];
+    expect(plateProcessFilamentSlots({}, objects, mixes)).toEqual(new Set([5, 1, 3]));
+  });
+
+  it('lays out any slot set by the recipes, and none without them', () => {
+    expect(withMixComponents(new Set([1, 4]), mixes)).toEqual(new Set([1, 4, 2, 3]));
+    expect(withMixComponents(new Set([4]), undefined)).toEqual(new Set([4]));
+  });
+});
+
+// G01·Н §9: the slot choices offer a mix where the slicer's own GUI does.
+describe('offersMixes', () => {
+  it("offers a mix in Bambu Studio's slot keys, never for its prime tower", () => {
+    for (const key of ['support_filament', 'support_interface_filament', 'wall_filament', 'sparse_infill_filament', 'solid_infill_filament']) {
+      expect(offersMixes('bambu_studio', key)).toBe(true);
+    }
+    expect(offersMixes('bambu_studio', 'wipe_tower_filament')).toBe(false);
+  });
+
+  it('offers none in OrcaSlicer\'s support pair and prime tower, and one in its regions', () => {
+    for (const key of ['support_filament', 'support_interface_filament', 'wipe_tower_filament']) {
+      expect(offersMixes('orcaslicer', key)).toBe(false);
+    }
+    expect(offersMixes('orcaslicer', 'outer_wall_filament_id')).toBe(true);
+    expect(offersMixes('orcaslicer', 'sparse_infill_filament_id')).toBe(true);
+  });
+
+  it('offers one only where both slicers do while the slicer is not known', () => {
+    expect(offersMixes(null, 'wall_filament')).toBe(true);
+    expect(offersMixes(null, 'support_filament')).toBe(false);
+    expect(offersMixes(null, 'outer_wall_filament_id')).toBe(false);
   });
 });

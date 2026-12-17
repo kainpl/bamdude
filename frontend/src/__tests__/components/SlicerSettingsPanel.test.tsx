@@ -415,6 +415,33 @@ describe('SlicerSettingsPanel – filament-slot options', () => {
     });
   });
 
+  // G01·Н §9: a mix is offered where the slicer's own GUI offers one.
+  const withMix: FilamentChoice[] = [...filamentChoices, { index: 3, label: 'Mixed filament 3', color: '#808080', mix: true }];
+
+  it('offers no mix for supports on OrcaSlicer', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ enable_support: true }, { filamentChoices: withMix, slicer: 'orcaslicer' });
+    const control = (await showOption(user, 'Support/raft base', 'support_filament')) as HTMLSelectElement;
+    expect(Array.from(control.options).map((o) => o.value)).toEqual(['0', '1', '2']);
+  });
+
+  it('keeps a mix the support already names on OrcaSlicer, rather than show another value', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ enable_support: true, support_filament: '3' }, { filamentChoices: withMix, slicer: 'orcaslicer' });
+    const control = (await showOption(user, 'Support/raft base', 'support_filament')) as HTMLSelectElement;
+    expect(control).toHaveValue('3');
+  });
+
+  it('offers a mix for supports on Bambu Studio', async () => {
+    const user = userEvent.setup();
+    await renderPanel({ enable_support: true }, { filamentChoices: withMix, slicer: 'bambu_studio' });
+    // Bambu Studio's tiers stop at Advanced.
+    await user.click(screen.getByRole('button', { name: 'Advanced' }));
+    await user.type(screen.getByPlaceholderText('Search settings'), 'support_filament');
+    const control = (await waitFor(() => screen.getByLabelText(/^Support\/raft base/))) as HTMLSelectElement;
+    expect(Array.from(control.options).map((o) => o.value)).toEqual(['0', '1', '2', '3']);
+  });
+
   it('stays a plain number field when no filaments have been picked', async () => {
     // STL sources and the pre-plate-analysis window have no slot list yet;
     // an empty dropdown would be worse than the number input it replaced.
