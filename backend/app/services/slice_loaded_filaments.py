@@ -74,6 +74,44 @@ async def online_printers(db: AsyncSession, printer_manager, allowed: frozenset[
     ]
 
 
+def has_known_state(printer_manager, printer_id: int) -> bool:
+    """Whether a slice may plan from this printer's state (G01·П1 §4.3): connected, or not
+    connected while this process holds its client and that client's feed snapshot names a
+    source or a nozzle diameter — a printer asleep on its plug keeps what it last reported.
+    A replaced client not yet heard (an empty snapshot) is not known. Reads ``peek_status``
+    only: ``is_connected`` and ``get_status`` may reconnect a stale client."""
+    state, _received_at, _stale = printer_manager.peek_status(printer_id)
+    if state is None:
+        return False
+    if getattr(state, "connected", False):
+        return True
+    snapshot = printer_manager.get_feed_snapshot(printer_id)
+    return bool(snapshot.sources or snapshot.nozzle_diameters)
+
+
+async def known_printers(db: AsyncSession, printer_manager, allowed: frozenset[int] | None) -> list[Printer]:
+    """The printers a slice plans from: active, not archived, within ``allowed`` (the slice's
+    ``writer_scope``), with a known state (:func:`has_known_state`), by id. Unlike
+    :func:`online_printers`, a printer asleep on its plug stays (a deviation from upstream,
+    which reads the connected ones only)."""
+    if allowed is not None and not allowed:
+        return []
+    rows = (
+        (
+            await db.execute(
+                select(Printer).where(Printer.is_active.is_(True), Printer.archived.is_(False)).order_by(Printer.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        printer
+        for printer in rows
+        if (allowed is None or printer.id in allowed) and has_known_state(printer_manager, printer.id)
+    ]
+
+
 async def farm_printers(db: AsyncSession, printer_manager, allowed: frozenset[int] | None) -> list[FarmPrinter]:
     """Every printer of the farm — not archived, within ``allowed`` (an API key's
     printer list; ``None`` is every printer) — whatever its state: online,
