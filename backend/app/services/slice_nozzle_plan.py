@@ -13,15 +13,24 @@ stale client, and a reconnect empties the feed snapshot mid-plan).
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import re
+import zipfile
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from io import BytesIO
 
 from fastapi import HTTPException
 
+from backend.app.core import printer_scope
 from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
-from backend.app.utils.filament_types import filament_types_compatible
-from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model
+from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
+from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model, normalize_model_name
+
+logger = logging.getLogger(__name__)
 
 #: Bambu Studio's flow classes, in its order (``NozzleVolumeType``). Hybrid is no class to slice for.
 FLOW_NAMES = ("Standard", "High Flow", "TPU High Flow", "TPU285", "E3D High Flow")
@@ -38,6 +47,10 @@ FLOW_VARIANT_REFUSAL = "A nozzle flow named in the request has no variant in thi
 FLOW_UNKNOWN_REFUSAL = "A nozzle flow named in the request is unknown to the slicer"
 MAP_LENGTH_REFUSAL = "The filament map needs one entry per filament"
 MAP_PROFILE_REFUSAL = "A filament side can be picked only for a printer profile with two extruders and no nozzle rack"
+SIDECAR_OUTDATED_REFUSAL = "The slicer sidecar is too old for this slice's nozzle plan – rebuild the slicer containers."
+SIDECAR_UNAVAILABLE_REFUSAL = (
+    "The slicer sidecar did not answer its health check, so the nozzle plan could not be sent."
+)
 
 
 def flow_name(flow_class: str | None) -> str | None:
@@ -293,6 +306,13 @@ class FlowDecision:
     #: A person named at least one class (blocks the file-settings retry, §9).
     explicit: bool
     log: tuple[str, ...]
+    #: Per extruder: where its class came from — ``person``, ``printer`` (with the printer's
+    #: id), ``project``, ``profile`` or ``standard`` (an unusable class, an unread one); empty
+    #: when nothing is sent.
+    sources: tuple[tuple[str, int | None], ...] = ()
+
+
+Placed = tuple[str, tuple[str, int | None]]
 
 
 def _side(profile: ProfileExtruders | None, extruder: int) -> str:
@@ -308,33 +328,33 @@ def _usable(profile: ProfileExtruders, extruder: int, name: str | None) -> bool:
 
 def _from_printer(
     profile: ProfileExtruders, printer: PrinterNozzles, fit: dict[int, str], extruder: int, log: list[str]
-) -> str:
+) -> Placed:
     """The class one extruder takes from the chosen printer: a used one its fitting class, an
     unused one whatever its nozzle says (upstream ``d82d5dda7``); Standard without a variant."""
     name = fit.get(extruder) or _class_on(profile, printer, extruder, sized=False)
     if name is None:
-        return STANDARD
+        return STANDARD, ("standard", printer.printer_id)
     if not _usable(profile, extruder, name):
         log.append(
             f"printer {printer.printer_id} has {name} on the {_side(profile, extruder)}; the profile has no such "
             f"variant there, sliced as {STANDARD}"
         )
-        return STANDARD
-    return name
+        return STANDARD, ("standard", printer.printer_id)
+    return name, ("printer", printer.printer_id)
 
 
 def _without_printer(
     profile: ProfileExtruders, extruder: int, project_flow: tuple[str, ...] | None, log: list[str]
-) -> str:
+) -> Placed:
     """What the CLI takes with no list: the source project's entry when it has one per extruder,
     else the profile's default — Standard when unusable, never the next source."""
     if project_flow is not None and len(project_flow) >= profile.count:
         name = project_flow[extruder - 1]
         if _usable(profile, extruder, name):
-            return name
+            return name, ("project", None)
         log.append(f"the project's flow {name!r} on the {_side(profile, extruder)} is unusable, sliced as {STANDARD}")
-        return STANDARD
-    return profile.defaults[extruder - 1]
+        return STANDARD, ("standard", None)
+    return profile.defaults[extruder - 1], ("profile", None)
 
 
 def _first_fitting(
@@ -346,6 +366,10 @@ def _first_fitting(
         if fit is not None:
             return printer, fit
     return None
+
+
+def _decision(placed: list[Placed], explicit: bool, log: list[str]) -> FlowDecision:
+    return FlowDecision(tuple(n for n, _ in placed), explicit, tuple(log), tuple(s for _, s in placed))
 
 
 def plan_flow(
@@ -369,7 +393,8 @@ def plan_flow(
         if requested is None:
             log.append("the printer profile is not resolved: the flow is not planned")
             return FlowDecision(None, False, tuple(log))
-        return FlowDecision(tuple(entry or STANDARD for entry in requested), True, tuple(log))
+        placed = [(entry, ("person", None)) if entry else (STANDARD, ("standard", None)) for entry in requested]
+        return _decision(placed, True, log)
 
     extruders = range(1, profile.count + 1)
     if requested is not None:
@@ -381,17 +406,17 @@ def plan_flow(
             raise HTTPException(422, FLOW_VARIANT_REFUSAL)
         unnamed = [i for i, entry in zip(extruders, requested, strict=True) if entry is None]
         chosen = _first_fitting(profile, printers, [i for i in unnamed if i in used])
-        names = []
+        placed: list[Placed] = []
         for i, entry in zip(extruders, requested, strict=True):
             if entry is not None:
-                names.append(entry)
+                placed.append((entry, ("person", None)))
             elif chosen is not None:
-                names.append(_from_printer(profile, chosen[0], chosen[1], i, log))
+                placed.append(_from_printer(profile, chosen[0], chosen[1], i, log))
             else:
-                names.append(_without_printer(profile, i, project_flow, log))
+                placed.append(_without_printer(profile, i, project_flow, log))
         if chosen is not None and unnamed:
             log.append(f"unnamed extruders planned from printer {chosen[0].printer_id}")
-        return FlowDecision(tuple(names), True, tuple(log))
+        return _decision(placed, True, log)
 
     used_here = [i for i in extruders if i in used]
     if not used_here:
@@ -402,9 +427,9 @@ def plan_flow(
         log.append("no printer reads a flow at the profile's diameter on every used extruder: the flow is not sent")
         return FlowDecision(None, False, tuple(log))
     printer, fit = chosen
-    names = tuple(_from_printer(profile, printer, fit, i, log) for i in extruders)
-    log.append(f"flow planned from printer {printer.printer_id}: {', '.join(names)}")
-    return FlowDecision(names, False, tuple(log))
+    placed = [_from_printer(profile, printer, fit, i, log) for i in extruders]
+    log.append(f"flow planned from printer {printer.printer_id}: {', '.join(n for n, _ in placed)}")
+    return _decision(placed, False, log)
 
 
 # --- the filament map (§8, §9) -------------------------------------------------------------
@@ -437,6 +462,8 @@ class MapDecision:
     log: tuple[str, ...]
     #: Per filament: the step that placed it (``person`` / ``plate`` / ``size`` / ``spool``), None when none did.
     reasons: tuple[str | None, ...] = ()
+    #: A plate's own manual map is in play (§8 step 2; plate 0: any manual plate).
+    own_plate_map: bool = False
 
 
 def _plain_dual(profile: ProfileExtruders | None) -> bool:
@@ -594,6 +621,7 @@ def plan_filament_map(
         embedded_retry_allowed=not person_or_size,
         log=tuple(log),
         reasons=tuple(reasons),
+        own_plate_map=has_manual,
     )
 
 
@@ -603,3 +631,295 @@ def used_extruders(decision: MapDecision, profile: ProfileExtruders, printed: se
     if decision.sent is not None and _plain_dual(profile):
         return frozenset(decision.sent[s - 1] for s in printed if 1 <= s <= len(decision.sent))
     return frozenset(range(1, profile.count + 1))
+
+
+# --- the plan of one slice (§4, §5, §6 the older sidecar) ------------------------------------
+
+
+async def _target_refusal(db, printer_manager, printer_id: int, scope, model: str) -> str:
+    from backend.app.models.printer import Printer
+    from backend.app.services.slice_loaded_filaments import has_known_state
+
+    row = await db.get(Printer, printer_id)
+    if row is None:
+        return "no such printer"
+    if not row.is_active or row.archived:
+        return "not active"
+    if not printer_scope.allows(scope, row.id):
+        return "outside the printers the slice may read"
+    if normalize_model_name(row.model) != model:
+        return f"a {row.model}, not a {model}"
+    if not has_known_state(printer_manager, row.id):
+        return "its state is not known"
+    return "not available"
+
+
+async def printers_for_slice(
+    db,
+    printer_manager,
+    *,
+    model: str | None,
+    authority,
+    target_printer_id: int | None,
+    log: list[str] | None = None,
+) -> list[PrinterNozzles]:
+    """The printers one slice plans from (§4): the profile's model, within the scope of the
+    authority the slice door captured (read now), with a known state, by id — or the archive's
+    own printer when it is one of them. A printer whose client left meanwhile is skipped."""
+    from backend.app.services.slice_loaded_filaments import known_printers
+
+    log = log if log is not None else []
+    if model is None:
+        log.append("the printer profile names no known model: no printer is read")
+        return []
+    scope = await printer_scope.writer_scope(db, authority)
+    if scope is not None and not scope:
+        log.append("the slice's authority reaches no printer: no printer is read")
+        return []
+    known = [p for p in await known_printers(db, printer_manager, scope) if normalize_model_name(p.model) == model]
+    chosen = known
+    if target_printer_id is not None:
+        target = next((p for p in known if p.id == target_printer_id), None)
+        if target is not None:
+            chosen = [target]
+        else:
+            reason = await _target_refusal(db, printer_manager, target_printer_id, scope, model)
+            log.append(f"target printer {target_printer_id} not taken ({reason}): the {model} printers are read by id")
+    printers = []
+    for printer in chosen:
+        nozzles = read_printer_nozzles(printer_manager, printer.id)
+        if nozzles is None:
+            log.append(f"printer {printer.id} has no client any more: skipped")
+            continue
+        printers.append(nozzles)
+    if not printers:
+        log.append(f"no {model} printer with a known state is read")
+    return printers
+
+
+@dataclass(frozen=True)
+class NozzlePlan:
+    """What one slice sends: the flow (one for the slice) and the map per plate (0 – one for
+    every plate of a slice-all), and the facts the slice dialog's preview shows."""
+
+    flow: tuple[str, ...] | None
+    maps: dict[int, MapDecision]
+    log: tuple[str, ...]
+    flow_sources: tuple[tuple[str, int | None], ...] = ()
+    explicit_flow: bool = False
+    printer_names: dict[int, str] = field(default_factory=dict)
+
+    def map_for(self, plate: int) -> list[int] | None:
+        decision = self.maps.get(plate)
+        return list(decision.sent) if decision is not None and decision.sent is not None else None
+
+    def retry_map(self, plate: int) -> list[int] | None:
+        decision = self.maps.get(plate)
+        return list(decision.retry) if decision is not None and decision.retry is not None else None
+
+    def retry_allowed(self, plate: int) -> bool:
+        decision = self.maps.get(plate)
+        return decision is not None and decision.retry_allowed
+
+    @property
+    def embedded_retry_allowed(self) -> bool:
+        """A failed slice may be retried with the file's own settings: no side a person picked or
+        a nozzle size closed, and no flow a person named, would be lost (§9)."""
+        return not self.explicit_flow and all(d.embedded_retry_allowed for d in self.maps.values())
+
+
+_SUPPORT_WORD = re.compile(r"\bSUPPORT\b", re.IGNORECASE)
+
+
+def _first(value):
+    return value[0] if isinstance(value, list) and value else value
+
+
+def _project_flow(source_3mf: bytes | None) -> tuple[str, ...] | None:
+    """The source project's own ``nozzle_volume_type`` (what the CLI keeps without a list)."""
+    if not source_3mf:
+        return None
+    try:
+        with zipfile.ZipFile(BytesIO(source_3mf), "r") as zf:
+            data = json.loads(zf.read("Metadata/project_settings.config"))
+    except (KeyError, ValueError, zipfile.BadZipFile, OSError):
+        return None
+    value = data.get("nozzle_volume_type") if isinstance(data, dict) else None
+    if isinstance(value, list) and value and all(isinstance(v, str) for v in value):
+        return tuple(v.strip() for v in value)
+    return None
+
+
+def _plate_slots(source_3mf: bytes | None, plates: list[int]) -> dict[int, set[int] | None]:
+    from backend.app.services.slicer_3mf_convert import count_plates_in_3mf, plate_used_slots
+
+    if not source_3mf:
+        return {plate: None for plate in plates if plate}
+    wanted = set(plates) - {0}
+    if 0 in plates:
+        wanted |= set(range(1, count_plates_in_3mf(source_3mf) + 1))
+    return {plate: plate_used_slots(source_3mf, plate) for plate in sorted(wanted)}
+
+
+async def _spool_filament(service, filament_json: str, colour: str | None) -> SpoolFilament:
+    """A filament as spools are matched against it (§8 step 4): its routing material from the
+    resolved profile, else from the preset's name (never a support known by name only)."""
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    try:
+        data = json.loads(filament_json)
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    colour_key = color_match_key(_first(data.get("filament_colour")) or colour)
+    try:
+        values = (await service.resolve_profile(filament_json, "filament")).values
+    except SlicerApiUnavailableError:
+        values = None
+    material = None
+    if isinstance(values, dict) and _first(values.get("filament_type")):
+        material = routing_filament_type(_first(values.get("filament_type")), _first(values.get("filament_id")))
+    else:
+        from backend.app.services.orca_profiles import _parse_material_from_name
+
+        name = data.get("name") or data.get("inherits")
+        if isinstance(name, str) and not _SUPPORT_WORD.search(name):
+            material = _parse_material_from_name(name)
+    return SpoolFilament(material or None, colour_key)
+
+
+def _sidecar_gate(
+    version: int, answered: bool, flow: FlowDecision, maps: dict[int, MapDecision], profile, log: list[str]
+) -> tuple[FlowDecision, dict[int, MapDecision]]:
+    """§6 «Старіший сайдкар»: what an older sidecar, or one that did not answer, can take."""
+    from backend.app.services.slicer_api import SIDECAR_ALL_FLOWS_VERSION, SIDECAR_MAP_FLOW_VERSION
+
+    hard_map = any(d.sent is not None and {"person", "size"} & d.steps for d in maps.values())
+    own_map = any(d.sent is not None and d.own_plate_map for d in maps.values())
+
+    def dropped(reason: str):
+        line = f"{reason}: the planned flow and filament map are not sent"
+        logger.warning("Slice nozzle plan: %s", line)
+        log.append(line)
+        kept_maps = {p: replace(d, sent=None, retry=None, retry_allowed=False) for p, d in maps.items()}
+        return FlowDecision(None, False, flow.log), kept_maps
+
+    if not answered:
+        if hard_map or own_map or flow.explicit:
+            raise HTTPException(503, SIDECAR_UNAVAILABLE_REFUSAL)
+        return dropped("the slicer sidecar did not answer its health check")
+    if version < SIDECAR_MAP_FLOW_VERSION:
+        if hard_map or flow.explicit:
+            raise HTTPException(409, SIDECAR_OUTDATED_REFUSAL)
+        return dropped(f"the slicer sidecar (version {version or 'unknown'}) is too old for the nozzle fields")
+    if version < SIDECAR_ALL_FLOWS_VERSION and flow.names is not None:
+        names = list(flow.names)
+        for i, name in enumerate(names):
+            if name in ("Standard", "High Flow"):
+                continue
+            if flow.sources and flow.sources[i][0] == "person":
+                raise HTTPException(409, SIDECAR_OUTDATED_REFUSAL)
+            names[i] = STANDARD
+            log.append(
+                f"the slicer sidecar (version {version}) knows Standard and High Flow only: "
+                f"{name} on the {_side(profile, i + 1)} sliced as {STANDARD}"
+            )
+        flow = replace(flow, names=tuple(names))
+    return flow, maps
+
+
+async def build_plan(
+    db,
+    *,
+    service,
+    slicer: str,
+    printer_json: str,
+    filament_jsons: list[str],
+    filament_colours: list[str],
+    request,
+    source_3mf: bytes | None,
+    plates: list[int],
+    authority,
+    printer_manager,
+    target_printer_id: int | None,
+) -> NozzlePlan:
+    """Plan one slice's nozzles: the profile resolved once, the printers read once, a map per
+    plate in ``plates`` (``[N]``, ``[0]`` or each plate of a per-plate loop) and one flow."""
+    from backend.app.services.slicer_3mf_convert import plate_manual_maps
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    log: list[str] = []
+    profile = None
+    try:
+        resolved = await service.resolve_profile(printer_json, "machine")
+        reason = resolved.reason
+        if resolved.values is not None:
+            profile = profile_extruders(resolved.values)
+            reason = "it names no extruder layout" if profile is None else reason
+    except SlicerApiUnavailableError:
+        reason = "sidecar_unavailable"
+    manual = await asyncio.to_thread(plate_manual_maps, source_3mf) if source_3mf else {}
+    if profile is None:
+        log.append(f"the printer profile is not resolved ({reason}): no printer is read")
+        lost = sorted(p for p in manual if p in plates or 0 in plates)
+        if lost:
+            log.append(f"plates {lost}: the plate's own filament map is not sent (the profile is not resolved)")
+
+    printers = (
+        await printers_for_slice(
+            db,
+            printer_manager,
+            model=profile.model,
+            authority=authority,
+            target_printer_id=target_printer_id,
+            log=log,
+        )
+        if profile is not None
+        else []
+    )
+    used = await asyncio.to_thread(_plate_slots, source_3mf, plates)
+    count = len(filament_jsons)
+    every = set(range(1, count + 1))
+
+    def printed(plate: int) -> set[int]:
+        slots = used.get(plate) if plate else None
+        return every if slots is None else slots & every
+
+    filaments = [SpoolFilament(None, "")] * count
+    if _plain_dual(profile) and printers:
+        wanted = set().union(*(printed(p) for p in plates)) if plates else every
+        for slot in sorted(wanted):
+            colour = filament_colours[slot - 1] if slot - 1 < len(filament_colours) else None
+            filaments[slot - 1] = await _spool_filament(service, filament_jsons[slot - 1], colour)
+
+    requested_map = getattr(request, "filament_map", None)
+    maps = {
+        plate: plan_filament_map(profile, filaments, requested_map, manual, plate, used, printers) for plate in plates
+    }
+    for decision in maps.values():
+        log.extend(decision.log)
+    used_sides = (
+        frozenset().union(*(used_extruders(maps[p], profile, printed(p)) for p in plates))
+        if profile is not None
+        else frozenset()
+    )
+    project_flow = await asyncio.to_thread(_project_flow, source_3mf)
+    flow = plan_flow(
+        profile,
+        getattr(request, "nozzle_volume_type", None),
+        printers,
+        used_sides,
+        slicer=slicer,
+        project_flow=project_flow,
+    )
+    log.extend(flow.log)
+    if flow.names is not None or any(d.sent is not None for d in maps.values()):
+        answered, version = await service.health_version()
+        flow, maps = _sidecar_gate(version or 0, answered, flow, maps, profile, log)
+    return NozzlePlan(
+        flow=flow.names,
+        maps=maps,
+        log=tuple(log),
+        flow_sources=flow.sources if flow.names is not None else (),
+        explicit_flow=flow.explicit,
+    )

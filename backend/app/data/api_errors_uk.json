@@ -1449,6 +1449,8 @@
   "The slicer connector is busy; retry shortly.": "Конектор слайсера зайнятий; повторіть трохи згодом.",
   "The slicer connector is switched off on this server.": "Конектор слайсера вимкнено на цьому сервері.",
   "The slicer connector is unavailable from the start of a data restore until BamDude restarts.": "Конектор слайсера недоступний від початку відновлення даних до перезапуску BamDude.",
+  "The slicer sidecar did not answer its health check, so the nozzle plan could not be sent.": "Сайдкар слайсера не відповів на перевірку стану, тож план сопел не вдалося надіслати.",
+  "The slicer sidecar is too old for this slice's nozzle plan – rebuild the slicer containers.": "Сайдкар слайсера застарий для плану сопел цієї нарізки – перезберіть контейнери слайсера.",
   "The source changed since it was inspected. Inspect it again.": "Джерело змінилося після перевірки. Перевірте його ще раз.",
   "The source spool is in a printer slot: move its tag from that slot": "Котушка-джерело стоїть у слоті принтера: переносьте її тег із того слоту",
   "The source spool no longer holds this tag": "Котушка-джерело вже не має цього тегу",
