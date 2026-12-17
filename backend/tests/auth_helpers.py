@@ -85,6 +85,15 @@ async def mint_test_authority(db=None, *, username="test_admin"):
         return (await mint_test_session(session, username=username)).capture
 
 
+async def mint_admin_authority(db, *, username: str = "printing_admin"):
+    """A signed-in administrator's captured authority, for a database without ``test_admin`` -- whoever printed,
+    when a test's work after the print (the library removal: a delayed write, asked again then) must go ahead."""
+    user = User(username=username, email=f"{username}@example.com", password_hash="x", role="admin")
+    db.add(user)
+    await db.commit()
+    return (await mint_test_session(db, user=user)).capture
+
+
 async def key_identity_for_test(key_id: int) -> str:
     from backend.app.models.api_key import APIKey
 

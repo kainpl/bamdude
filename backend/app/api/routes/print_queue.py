@@ -1031,7 +1031,7 @@ async def _ensure_may_remove_after_start(db, creds, current_user, items) -> None
     from backend.app.services.library_cleanup_rights import ensure_may_remove
 
     for file_id in sorted({item.library_file_id for item in items if item.cleanup_library_after_dispatch} - {None}):
-        await ensure_may_remove(creds, current_user, await db.get(LibraryFile, file_id))
+        await ensure_may_remove(db, creds, current_user, await db.get(LibraryFile, file_id))
 
 
 @router.post("/next-block", response_model=list[PrintQueueItemResponse])

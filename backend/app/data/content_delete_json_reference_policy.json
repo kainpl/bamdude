@@ -67,7 +67,7 @@
   "print_queue.cleanup_library_identity": {
     "table": "print_queue",
     "column": "cleanup_library_identity",
-    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file."
+    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten by a deletion: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file. Cleared when the job moves onto other bytes (a rebalance onto another model's file, the version wizard)."
   },
   "print_queue.source_snapshot": {
     "table": "print_queue",
@@ -307,7 +307,7 @@
   "auto_queue_items.cleanup_library_identity": {
     "table": "auto_queue_items",
     "column": "cleanup_library_identity",
-    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file."
+    "policy": "The library file incarnation (LibraryIdentity, recovery identity included) its author agreed to remove once the job started printing (N07). Never rewritten by a deletion: a library deletion detaches the job through source_purged, and the dispatch removes a file only while LibraryIdentity.matches it, so a reused id is never another file. Cleared when the job moves onto other bytes (a rebalance onto another model's file, the version wizard)."
   },
   "auto_queue_items.source_snapshot": {
     "table": "auto_queue_items",

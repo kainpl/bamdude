@@ -5980,7 +5980,7 @@ async def print_library_file(
     if body.cleanup_library_after_dispatch:
         from backend.app.services.library_cleanup_rights import ensure_may_remove
 
-        await ensure_may_remove(creds, current_user, lib_file)
+        await ensure_may_remove(db, creds, current_user, lib_file)
 
     # Get printer
     result = await db.execute(select(Printer).where(Printer.id == printer_id))
@@ -6021,6 +6021,7 @@ async def print_library_file(
     qty = max(1, body.quantity or 1)
 
     if qty > 1:
+        from backend.app.services.library_cleanup_rights import removal_identity
         from backend.app.services.queue_batch import enqueue_batch_copies
 
         await creds.check(_QUEUE_CREATE)
@@ -6056,6 +6057,7 @@ async def print_library_file(
             # Validated at the top of this handler, so the order-line filing
             # inside does not read it again.
             library_file=lib_file,
+            cleanup_identity=removal_identity(lib_file) if body.cleanup_library_after_dispatch else None,
         )
         if not items:
             # The printer has no queue row at all — a broken install. "Queued, 0 copies" was a

@@ -363,7 +363,7 @@ async def add_to_auto_queue(
         # «Remove from the library once it has started printing» asks the library's delete right (N07).
         from backend.app.services.library_cleanup_rights import ensure_may_remove
 
-        await ensure_may_remove(creds, current_user, await db.get(LibraryFile, data.library_file_id))
+        await ensure_may_remove(db, creds, current_user, await db.get(LibraryFile, data.library_file_id))
     items = await add_items_to_auto_queue(db, data, current_user, authority=await creds.capture())
 
     # Re-load first item with eager relationships for the response

@@ -58,7 +58,7 @@ from backend.app.services.filament_intake import item_descriptor, routing_detail
 from backend.app.services.filament_preflight import final_guard, preflight_item, settle_plan
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.gcode_patcher import GcodeInjectionSpec
-from backend.app.services.library_cleanup_rights import author_may_remove, stored_removal
+from backend.app.services.library_cleanup_rights import stored_removal
 from backend.app.services.printer_files.factory import transport_for
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.queue_source_descriptor import QueueSourceDescriptor
@@ -4032,7 +4032,7 @@ class BackgroundDispatchService:
             # Plain values for the library cleanup after the print started: that bookkeeping
             # may run on a session a failed write before it rolled back. The Direct-Print
             # flow removes its own upload; a queued job the file its author agreed to remove
-            # (N07), whose right is asked again then -- a queued removal is a delayed write.
+            # (N07). Either is a delayed write, whose right is asked again then.
             removal_by_queue = not job.cleanup_library_after_dispatch
             library_identity = job.cleanup_identity if removal_by_queue else job.library_identity
             submission_id = _ensure_submission_id(job)
@@ -4750,6 +4750,11 @@ class BackgroundDispatchService:
 
                     async def remove_transient_source():
                         library_id = library_identity.id
+                        from backend.app.services.library_cleanup_rights import (
+                            RemovalSkipped,
+                            ensure_still_removable,
+                            recheck_author,
+                        )
                         from backend.app.services.library_delete_cleanup import finish
                         from backend.app.services.library_delete_scope import library_delete_scope
                         from backend.app.services.library_trash import library_trash_service
@@ -4771,30 +4776,35 @@ class BackgroundDispatchService:
                                     settings.base_dir / archive_path
                                 )  # SEC-PATH-OK: archive_print's own persisted path.
                             retained = await PrintRequirementsCache().read(archive_path, job.options["plate_id"])
-                        if job.queue_item_id:
-                            queued = await db.scalar(
+
+                        async def detach_own_row(session) -> None:
+                            """This job's row stops naming the file; its routing records the archive (Repeat's
+                            source). Only where the file goes, or the id names no file of ours any more."""
+                            if not job.queue_item_id:
+                                return
+                            queued = await session.scalar(
                                 select(PrintQueueItem)
                                 .where(PrintQueueItem.id == job.queue_item_id)
                                 .with_for_update(key_share=True)
                                 .execution_options(populate_existing=True)
                             )
-                            if _claim_change_detail(queued, job) is None:
-                                # Even a legacy raw deletion may have left this
-                                # accepted claim pointing at the reused integer.
-                                # Its UUID/start proof owns this detach, not B.
-                                if queued.library_file_id == library_id:
-                                    queued.library_file_id = None
-                                if retained is not None:
-                                    queued.filament_routing = serialize_policy(
-                                        job.routing_guard.policy,
-                                        archive_id=job.execution_archive_id,
-                                        requirements=retained,
-                                        plate_id=job.options["plate_id"],
-                                        printer_id=job.printer_id,
-                                        exact_model=job.routing_guard.exact_model,
-                                    )
-                        # This job-only bookkeeping transaction must finish before
-                        # a fresh owning session tries to take SQLite's writer.
+                            if _claim_change_detail(queued, job) is not None:
+                                return
+                            if queued.library_file_id == library_id:
+                                queued.library_file_id = None
+                            if retained is not None:
+                                queued.filament_routing = serialize_policy(
+                                    job.routing_guard.policy,
+                                    archive_id=job.execution_archive_id,
+                                    requirements=retained,
+                                    plate_id=job.options["plate_id"],
+                                    printer_id=job.printer_id,
+                                    exact_model=job.routing_guard.exact_model,
+                                )
+                            await session.flush()
+
+                        # The dispatch session writes nothing more: a fresh owning
+                        # session takes SQLite's writer.
                         await db.commit()
                         await db.close()
                         async with async_session() as cleanup_db:
@@ -4803,21 +4813,47 @@ class BackgroundDispatchService:
                                 logger.info(
                                     "Dispatch %s: transient source incarnation changed; cleanup skipped", job.id
                                 )
+                                if current is None or (
+                                    current.recovery_identity != library_identity.recovery_identity
+                                    or library_identity.recovery_identity is None
+                                ):
+                                    # Even a legacy raw deletion may have left this accepted claim
+                                    # pointing at the reused integer: its UUID/start proof owns this
+                                    # detach, not B. A new version of the same row keeps the link.
+                                    await detach_own_row(cleanup_db)
+                                    await cleanup_db.commit()
                                 return
                             if current.is_external:
                                 return
-                            if removal_by_queue and not await author_may_remove(cleanup_db, job.attribution, current):
+                            author: dict = {}
+
+                            async def recheck(session) -> None:
+                                # A delayed write: the author's account guard comes before the plan's
+                                # rows, so a deactivation or a right taken away cannot commit between
+                                # this answer and the delete (inv-auth-credential-belongs-to-immutable-account).
+                                author["id"] = await recheck_author(
+                                    session, job.attribution if job.attribution is not None else job.authority
+                                )
+
+                            try:
+                                async with library_delete_scope(cleanup_db, [library_identity], first=recheck):
+                                    current = await cleanup_db.get(LibraryFile, library_id, populate_existing=True)
+                                    await ensure_still_removable(cleanup_db, current, author["id"])
+                                    # Detached in the same transaction, so a removal that does not happen
+                                    # leaves the printing job named on its file.
+                                    await detach_own_row(cleanup_db)
+                                    await library_trash_service.purge_rows(cleanup_db, current)
+                                    await cleanup_db.commit()
+                            except RemovalSkipped as skipped:
+                                await cleanup_db.rollback()
                                 logger.info(
-                                    "Dispatch %s: the job's author may not delete library file %s; cleanup skipped",
+                                    "Dispatch %s: library file %s stays (%s); cleanup skipped",
                                     job.id,
                                     library_id,
+                                    skipped,
                                 )
                                 return
-                            async with library_delete_scope(cleanup_db, [library_identity]):
-                                current = await cleanup_db.get(LibraryFile, library_id, populate_existing=True)
-                                await library_trash_service.purge_rows(cleanup_db, current)
-                                await cleanup_db.commit()
-                            await finish(cleanup_db)
+                            await finish(cleanup_db)  # recounts the queues the release cancelled rows on
 
                     await self._secondary(db, job, "the transient library cleanup", remove_transient_source)
 

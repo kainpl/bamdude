@@ -21,6 +21,7 @@ from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.print_scheduler import PrintScheduler
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.queue_counters import get_queue_terminal_counts
+from backend.tests.auth_helpers import mint_admin_authority
 from backend.tests.integration.test_filament_routing_dispatch import setup_source
 
 pytestmark = pytest.mark.integration
@@ -263,6 +264,8 @@ async def test_late_refusal_restores_source_and_does_not_count_a_print(
             queue_item_id=item_id,
             cleanup_library_after_dispatch=True,
             library_identity=LibraryIdentity.capture(source) if library_id is not None else None,
+            # The removal is a delayed write: it is asked again of whoever printed.
+            authority=await mint_admin_authority(db_session) if library_id is not None else None,
         )
         await service._run_active_job(job)
         assert job.completion_event.is_set()

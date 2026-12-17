@@ -198,3 +198,96 @@ async def test_a_direct_print_asks_the_right_it_never_asked(
 
     assert (response.status_code, response.json()["detail"]) == (403, REFUSAL)
     assert await _rows(db_session, PrintQueueItem) == []
+
+
+async def test_a_file_a_workshop_product_prints_from_is_refused(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch
+):
+    """The removal is for good, and the product's plates would go with the file (review r1 #1)."""
+    from sqlalchemy import insert
+
+    from backend.app.models.product import Product, product_files
+
+    _source, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    headers, user_id = await _login(
+        committing_client, "oksana", ["queue:create", "library:read_own", "library:delete_own"]
+    )
+    own = await _file(db_session, tmp_path, user_id, "own.gcode.3mf")
+    product = Product(name="Bracket")
+    db_session.add(product)
+    await db_session.flush()
+    await db_session.execute(insert(product_files).values(product_id=product.id, library_file_id=own.id))
+    await db_session.commit()
+
+    refused = await committing_client.post(
+        "/api/v1/queue/", json=_queue_body(queue.id, own.id, cleanup_library_after_dispatch=True), headers=headers
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "A Workshop product prints from this file, so it cannot be removed from the library once it prints"
+    )
+    assert await _rows(db_session, PrintQueueItem) == []
+
+
+@pytest.mark.parametrize(
+    ("owner_rights", "may_manage_library", "status"),
+    [
+        # A key has no person of its own: delete_own never applies, even to its owner's own file.
+        (["library:delete_own"], True, 403),
+        # Its own scope narrows its owner's right.
+        (["library:delete_all"], False, 403),
+        (["library:delete_all"], True, 200),
+    ],
+)
+async def test_an_api_key_asks_it_with_delete_all_of_its_scope_and_its_owner(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch, owner_rights, may_manage_library, status
+):
+    from backend.tests.integration.test_workshop_library_rights import _key, _user
+
+    _source, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    owner = await _user(db_session, "key_owner", ["queue:create", "library:read_all", *owner_rights])
+    raw = await _key(db_session, owner, can_queue=True, can_read_status=True, can_manage_library=may_manage_library)
+    own = await _file(db_session, tmp_path, owner.id, "own.gcode.3mf")
+    committing_client.headers.pop("Authorization", None)
+
+    response = await committing_client.post(
+        "/api/v1/queue/",
+        json=_queue_body(queue.id, own.id, cleanup_library_after_dispatch=True),
+        headers={"X-API-Key": raw},
+    )
+
+    assert response.status_code == status, response.text
+    stored = [row.cleanup_library_identity for row in await _rows(db_session, PrintQueueItem)]
+    if status == 200:
+        await db_session.refresh(own)
+        assert stored == [asdict(LibraryIdentity.capture(own))]
+    else:
+        assert (stored, response.json()["detail"]) == ([], REFUSAL)
+
+
+async def test_a_direct_print_of_several_copies_carries_it_to_every_copy(
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch
+):
+    """Several copies of a direct print go through the queue; each carries the removal, as a queue add's do."""
+    _source, printer, _queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    headers, user_id = await _login(
+        committing_client,
+        "bohdan",
+        ["printers:control", "queue:create", "library:read_own", "library:delete_own"],
+    )
+    own = await _file(db_session, tmp_path, user_id, "own.gcode.3mf")
+
+    response = await committing_client.post(
+        f"/api/v1/library/files/{own.id}/print",
+        params={"printer_id": printer.id},
+        json={"cleanup_library_after_dispatch": True, "quantity": 2, "plate_id": PLATE},
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["queued_copies"] == 2
+    await db_session.refresh(own)
+    assert [row.cleanup_library_identity for row in await _rows(db_session, PrintQueueItem)] == [
+        asdict(LibraryIdentity.capture(own))
+    ] * 2

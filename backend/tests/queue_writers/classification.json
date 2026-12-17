@@ -995,7 +995,18 @@
   "lock": "L2b",
   "owner": "runner session",
   "r3": "missing",
-  "rule": "one row FOR UPDATE + claim-change proof, then commit · r5 L6(b): its explicit lock of a header / job / AutoQueue row is FOR NO KEY UPDATE"
+  "rule": "its nested detach_own_row is the write (one row FOR UPDATE + claim-change proof, inside the library delete plan that holds its lane, or alone for an id that names another file now), then commit · r5 L6(b): its explicit lock of a header / job / AutoQueue row is FOR NO KEY UPDATE"
+ },
+ "backend/app/services/background_dispatch.py::BackgroundDispatchService._run_print_library_file.remove_transient_source.detach_own_row": {
+  "class": "L2b dispatcher-owned",
+  "filament": "no person: cuts the link of a transient upload deleted after dispatch",
+  "fk": {
+   "print_queue.library_file_id": "null"
+  },
+  "lock": "L2b",
+  "owner": "runner session",
+  "r3": "missing",
+  "rule": "one row FOR UPDATE + claim-change proof, inside the library delete plan that holds its lane (N07 review r1: a removal that does not happen detaches nothing), or alone for an id that names another file now, then commit · r5 L6(b): its explicit lock of a header / job / AutoQueue row is FOR NO KEY UPDATE"
  },
  "backend/app/services/background_dispatch.py::BackgroundDispatchService._run_reprint_archive": {
   "candidates": {

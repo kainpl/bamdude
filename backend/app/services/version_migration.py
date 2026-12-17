@@ -1122,6 +1122,8 @@ def _move_printer_row(row: PrintQueueItem, job: JobMove, target, source, snapsho
     row.source_snapshot = deepcopy(snapshot)
     row.library_file_id = target.id
     row.plate_id = job.new_plate or None
+    # «Remove once it prints» was of the bytes the job leaves (N07): new bytes, or another file, remove nothing.
+    row.cleanup_library_identity = None
     row.filament_routing = record_queue_source(routing, source)
     if not job.fits:
         row.ams_mapping = None
@@ -1141,6 +1143,7 @@ def _move_auto_row(row: AutoQueueItem, job: JobMove, target, source, snapshot, r
     row.source_snapshot = deepcopy(snapshot)
     row.library_file_id = target.id
     row.plate_id = job.new_plate or None
+    row.cleanup_library_identity = None  # as a printer row's (N07)
     for key, value in _file_facts(reqs).items():
         setattr(row, key, value)
     target_model = job.recomputed.get("target_model") if job.table == "auto_queue" else None
