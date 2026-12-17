@@ -19,7 +19,7 @@ const listing = {
     ],
   },
 } as unknown as UnifiedPresetsResponse;
-const set = (filaments: string[], bed: string | null = null): SlicerPipeline =>
+const set = (filaments: string[], bed: string | null = null, sides: (0 | 1 | 2)[] | null = null): SlicerPipeline =>
   ({
     id: 1,
     name: 'set',
@@ -28,6 +28,7 @@ const set = (filaments: string[], bed: string | null = null): SlicerPipeline =>
     process_preset: { source: 'standard', id: 'Q' },
     filament_presets: filaments.map((id) => ({ source: 'standard', id })),
     bed_type: bed,
+    filament_map: sides,
     created_by: null,
     created_at: '',
     updated_at: '',
@@ -61,5 +62,29 @@ describe('applyPipeline (R11)', () => {
     expect(applyPipeline(set([], 'Textured Cool Plate'), listing, all, 'bambu_studio', 0).plate).toEqual({ refused: 'orcaOnly' });
     expect(applyPipeline(set([], 'Cool Plate'), listing, all, 'bambu_studio', 0).plate).toEqual({ value: 'Cool Plate' });
     expect(applyPipeline(set([], null), listing, all, null, 0).plate).toBeNull();
+  });
+});
+
+// G01·П1 §10: a set's sides go by position, trimmed with its filaments.
+describe('applyPipeline – the sides', () => {
+  const withSides = { ...all, sides: true };
+
+  it('a pipeline applies its sides by position, trimmed with the filaments; not in embedded mode', () => {
+    expect(applyPipeline(set(['F1', 'F2'], null, [2, 1]), listing, withSides, null, 3).sides).toEqual([2, 1, null]);
+    expect(applyPipeline(set(['F1', 'F2', 'F1'], null, [2, 1, 2]), listing, withSides, null, 2).sides).toEqual([2, 1]);
+    expect(applyPipeline(set(['F1', 'F2'], null, [2, 1]), listing, { ...withSides, filaments: 'first' }, null, 2).sides).toEqual([
+      2,
+      null,
+    ]);
+    // The dialog asks for no sides while it slices with the file's own settings.
+    expect(applyPipeline(set(['F1', 'F2'], null, [2, 1]), listing, all, null, 2).sides).toBeNull();
+  });
+
+  it('a set without sides makes its filaments Auto', () => {
+    expect(applyPipeline(set(['F1', 'F2'], null, null), listing, withSides, null, 3).sides).toEqual([0, 0, null]);
+  });
+
+  it('a saved map that does not fit the set is no map', () => {
+    expect(applyPipeline(set(['F1', 'F2'], null, [2]), listing, withSides, null, 2).sides).toEqual([0, 0]);
   });
 });

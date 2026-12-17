@@ -1,0 +1,302 @@
+/**
+ * The Slice dialog's nozzles (G01·П1 §11): a flow pick per extruder that has more than one class,
+ * a side per filament on a two-extruder profile without a rack, and the plan's own preview of
+ * what the slice will send – the dialog has none of the plan's rules, it shows what the server
+ * answers. Nothing about the nozzles is offered or asked with the file's own settings.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+
+import { render } from '../utils';
+import { server } from '../mocks/server';
+import { SliceModal, type SliceSource } from '../../components/SliceModal';
+import { SliceJobTrackerProvider } from '../../contexts/SliceJobTrackerContext';
+import { FlowPicker } from '../../components/slice-nozzles/FlowPicker';
+import type { SlicePlanPreview, SliceProfileExtruders } from '../../api/client';
+
+const H2D = 'Bambu Lab H2D 0.4 nozzle';
+const PROCESS = '0.20mm Mine';
+
+const DUAL: SliceProfileExtruders = {
+  count: 2,
+  sides: [
+    { extruder: 1, side: 'left', classes: ['Standard', 'High Flow'], default: 'Standard' },
+    { extruder: 2, side: 'right', classes: ['Standard', 'High Flow'], default: 'Standard' },
+  ],
+  rack: false,
+  direct_rack: false,
+};
+
+const PLAN: SlicePlanPreview = {
+  extruders: [
+    { extruder: 1, side: 'left', flow: 'High Flow', source: 'printer', printer_id: 7, printer_name: 'H2D Farm' },
+    { extruder: 2, side: 'right', flow: 'Standard', source: 'profile', printer_id: null, printer_name: null },
+  ],
+  filaments: [{ index: 1, side: 1, reason: 'spool' }],
+  closed_sides: [],
+  all_plates_note: false,
+  refusal: null,
+};
+
+type Sent = { url: string; body: Record<string, unknown> };
+
+function serve({
+  sidecarVersion = 5,
+  plan = PLAN,
+  plates = [{ index: 1, name: 'Plate 1' }],
+  embedded = false,
+  pipelines = [],
+}: {
+  sidecarVersion?: number;
+  plan?: SlicePlanPreview;
+  plates?: { index: number; name: string; manual_filament_map?: boolean }[];
+  embedded?: boolean;
+  pipelines?: { id: number; name: string; filament_map: (0 | 1 | 2)[] | null }[];
+} = {}) {
+  const previews: Sent[] = [];
+  const slices: Sent[] = [];
+  const saved: Record<string, unknown>[] = [];
+  let printerValues = 0;
+  const ref = (id: string) => ({ source: 'local', id });
+  const platesBody = {
+    plates: plates.map((p) => ({ objects: [], filaments: [], has_thumbnail: false, ...p })),
+    is_multi_plate: plates.length > 1,
+    ...(embedded ? { embedded_printer: H2D, embedded_process: PROCESS } : {}),
+  };
+  server.use(
+    http.get('*/api/v1/library/files/:id/plates', () => HttpResponse.json(platesBody)),
+    http.get('*/api/v1/archives/:id/plates', () => HttpResponse.json(platesBody)),
+    http.get('*/api/v1/library/files/:id/filament-requirements', () =>
+      HttpResponse.json({ file_id: 1, filename: 'Cube.3mf', filaments: [] }),
+    ),
+    http.get('*/api/v1/archives/:id/filament-requirements', () =>
+      HttpResponse.json({ archive_id: 5, filename: 'Cube.3mf', filaments: [] }),
+    ),
+    http.get('*/api/v1/slicer/presets', () =>
+      HttpResponse.json({
+        local: {
+          printer: [{ id: 'p', name: H2D, source: 'local' }],
+          process: [{ id: 'q', name: PROCESS, source: 'local' }],
+          filament: [{ id: 'f', name: 'My PLA', source: 'local', filament_type: 'PLA' }],
+        },
+        orca_cloud: { printer: [], process: [], filament: [] },
+        cloud: { printer: [], process: [], filament: [] },
+        standard: { printer: [], process: [], filament: [] },
+        cloud_status: 'ok',
+        orca_cloud_status: 'ok',
+      }),
+    ),
+    http.get('*/api/v1/slicer/printer-models', () => HttpResponse.json({ 'Bambu Lab H2D': 'H2D' })),
+    http.get('*/api/v1/slicer/health/:kind', ({ params }) =>
+      params.kind === 'bambu_studio'
+        ? HttpResponse.json({
+            healthy: true,
+            version: '2.5.0',
+            url: 'http://sidecar',
+            sidecar_version: sidecarVersion,
+            sidecar_required: 5,
+            sidecar_outdated: sidecarVersion < 5,
+          })
+        : HttpResponse.json({ healthy: false, error: 'offline', url: null }),
+    ),
+    http.get('*/api/v1/slicer/preset-values', ({ request }) => {
+      if (new URL(request.url).searchParams.get('slot') !== 'printer') {
+        return HttpResponse.json({ resolved: false, values: {}, reason: 'x' });
+      }
+      printerValues += 1;
+      return HttpResponse.json({ resolved: true, values: { nozzle_diameter: ['0.4', '0.4'] }, reason: null, extruders: DUAL });
+    }),
+    http.post('*/api/v1/library/files/:id/slice-plan', async ({ request }) => {
+      previews.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json(plan);
+    }),
+    http.post('*/api/v1/archives/:id/slice-plan', async ({ request }) => {
+      previews.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json(plan);
+    }),
+    http.post('*/api/v1/library/files/:id/slice', async ({ request }) => {
+      slices.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json({ job_id: 1, status: 'pending', status_url: '/x' });
+    }),
+    http.get('*/api/v1/slicer-pipelines/', () =>
+      HttpResponse.json({
+        pipelines: pipelines.map((p) => ({
+          ...p,
+          description: null,
+          printer_preset: ref('p'),
+          process_preset: ref('q'),
+          filament_presets: [ref('f')],
+          bed_type: null,
+          created_by: null,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        })),
+      }),
+    ),
+    http.post('*/api/v1/slicer-pipelines/', async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      saved.push(body);
+      return HttpResponse.json({ ...body, id: 9 }, { status: 201 });
+    }),
+  );
+  return { previews, slices, saved, printerValues: () => printerValues };
+}
+
+function open(source: SliceSource = { kind: 'libraryFile', id: 1, filename: 'Cube.3mf' }) {
+  return render(
+    <SliceJobTrackerProvider>
+      <SliceModal source={source} onClose={() => undefined} />
+    </SliceJobTrackerProvider>,
+  );
+}
+
+const sidePicker = () => screen.findByRole('combobox', { name: /^Side/ }, { timeout: 3000 });
+const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((o) => o.textContent);
+
+afterEach(() => localStorage.clear());
+
+describe('SliceModal – the nozzle plan preview', () => {
+  it('shows the plan preview: class and source per extruder, Auto with its side', async () => {
+    const sent = serve();
+    open();
+
+    expect(await screen.findByText('High Flow – as on H2D Farm', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText("Standard – the profile's default")).toBeInTheDocument();
+    const side = await sidePicker();
+    await waitFor(() => expect(optionTexts(side)[0]).toBe('Auto – Left (loaded spool)'));
+    expect((side as HTMLSelectElement).value).toBe('0');
+    expect(sent.previews[0].url).toMatch(/\/library\/files\/1\/slice-plan$/);
+    // Nothing changed by a person: neither nozzle field is asked about.
+    expect(sent.previews[0].body).not.toHaveProperty('nozzle_volume_type');
+    expect(sent.previews[0].body).not.toHaveProperty('filament_map');
+  });
+
+  it('a refusal in the preview is shown inline, not as an error toast', async () => {
+    serve({ plan: { ...PLAN, refusal: 'No printer of the farm can take this slice.' } });
+    open();
+
+    const note = await screen.findByText(/This slice would be refused: No printer of the farm can take this slice\./, {}, { timeout: 3000 });
+    expect(note.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('no preview request in embedded mode', async () => {
+    const sent = serve({ embedded: true });
+    open();
+
+    const toggle = await screen.findByRole('checkbox', { name: /Use the file's built-in settings/ }, { timeout: 3000 });
+    await waitFor(() => expect(sent.previews.length).toBeGreaterThan(0), { timeout: 3000 });
+    await userEvent.setup().click(toggle);
+    const before = sent.previews.length;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(sent.previews.length).toBe(before);
+    expect(screen.queryByRole('combobox', { name: /^Side/ })).toBeNull();
+    expect(screen.queryByText('High Flow – as on H2D Farm')).toBeNull();
+  });
+
+  it('archive re-slice asks the archive route', async () => {
+    const sent = serve();
+    open({ kind: 'archive', id: 5, filename: 'Cube.3mf' });
+
+    await waitFor(() => expect(sent.previews.length).toBeGreaterThan(0), { timeout: 3000 });
+    expect(sent.previews[0].url).toMatch(/\/archives\/5\/slice-plan$/);
+  });
+});
+
+describe('SliceModal – the flow and side pickers', () => {
+  it('sidecar 4 offers only Standard and High Flow', () => {
+    rtlRender(
+      <FlowPicker
+        extruders={[{ extruder: 1, side: 'single', classes: ['Standard', 'High Flow', 'TPU High Flow'], default: 'Standard' }]}
+        sidecarVersion={4}
+        value={[null]}
+        onChange={() => undefined}
+      />,
+    );
+    expect(optionTexts(screen.getByRole('combobox', { name: 'Nozzle flow' }))).toEqual(['Auto', 'Standard', 'High Flow']);
+  });
+
+  it('sidecar 2 hides side and flow pickers', async () => {
+    const sent = serve({ sidecarVersion: 2 });
+    open();
+
+    await waitFor(() => expect(sent.printerValues()).toBeGreaterThan(0), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText(/Ready/)).toBeInTheDocument());
+    expect(screen.queryByRole('combobox', { name: /^Side/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Left nozzle flow' })).toBeNull();
+  });
+
+  it('a changed flow and a picked side go with the slice, the flow as a name and the rest null', async () => {
+    const sent = serve();
+    open();
+    const user = userEvent.setup();
+
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Right nozzle flow' }, { timeout: 3000 }), 'High Flow');
+    await user.selectOptions(await sidePicker(), 'Right');
+    await waitFor(() =>
+      expect(sent.previews.at(-1)?.body).toMatchObject({ nozzle_volume_type: [null, 'High Flow'], filament_map: [2] }),
+    );
+    const slice = screen.getByRole('button', { name: 'Slice' });
+    await waitFor(() => expect(slice).toBeEnabled());
+    await user.click(slice);
+    await waitFor(() => expect(sent.slices).toHaveLength(1));
+    expect(sent.slices[0].body).toMatchObject({ nozzle_volume_type: [null, 'High Flow'], filament_map: [2] });
+  });
+
+  it('a closed side the person picked warns', async () => {
+    serve({ plan: { ...PLAN, closed_sides: [2] } });
+    open();
+
+    const side = await sidePicker();
+    expect(screen.queryByText(/another nozzle size on this side/)).toBeNull();
+    await userEvent.setup().selectOptions(side, 'Right');
+    expect(await screen.findByText(/another nozzle size on this side/, {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it('all plates with a manual plate says the map applies to every plate', async () => {
+    serve({
+      plates: [
+        { index: 1, name: 'Plate 1', manual_filament_map: true },
+        { index: 2, name: 'Plate 2' },
+      ],
+      plan: { ...PLAN, all_plates_note: true },
+    });
+    open();
+
+    const all = await screen.findByRole('checkbox', { name: /Slice all plates/ }, { timeout: 3000 });
+    expect(screen.queryByText(/replace the plates’ own filament maps/)).toBeNull();
+    await userEvent.setup().click(all);
+    expect(await screen.findByText(/replace the plates’ own filament maps/, {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+});
+
+describe('SliceModal – the sides of saved settings', () => {
+  it('a pipeline applies its sides to the dialog', async () => {
+    serve({ pipelines: [{ id: 1, name: 'Right side', filament_map: [2] }] });
+    open();
+    const user = userEvent.setup();
+
+    const side = (await sidePicker()) as HTMLSelectElement;
+    const pipelines = (await screen.findByLabelText('Saved settings')) as HTMLSelectElement;
+    await waitFor(() => expect(within(pipelines).getByRole('option', { name: 'Right side' })).toBeInTheDocument());
+    await user.selectOptions(pipelines, 'Right side');
+    await waitFor(() => expect(side.value).toBe('2'));
+  });
+
+  it('saving a pipeline from the dialog stores the sides', async () => {
+    const sent = serve();
+    open();
+    const user = userEvent.setup();
+
+    await user.selectOptions(await sidePicker(), 'Left');
+    const save = await screen.findByRole('button', { name: 'Save these settings' });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await user.type(screen.getByRole('textbox', { name: 'Name for these slice settings' }), 'Left PLA');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent.saved).toHaveLength(1));
+    expect(sent.saved[0]).toMatchObject({ name: 'Left PLA', filament_map: [1] });
+  });
+});

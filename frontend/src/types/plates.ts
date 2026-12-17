@@ -44,6 +44,8 @@ export interface PlateMetadata {
   gcode_label_objects?: boolean;
   exclude_object?: boolean | null;
   bed_type?: string | null; // Per-plate build plate type (#1281)
+  // The plate keeps its own (Manual) filament map; a map sent for every plate overrides it (G01·П1).
+  manual_filament_map?: boolean;
 }
 
 // The bed the 3MF was prepared for, in mm, from its printable_area and
