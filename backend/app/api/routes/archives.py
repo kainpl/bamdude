@@ -49,7 +49,7 @@ from backend.app.schemas.archive import (
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
 from backend.app.schemas.project import StockMovedOut
-from backend.app.schemas.slicer import SlicePlanPreview
+from backend.app.schemas.slicer import SliceMixPreview, SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import archive_listing, archive_outcome, meter_watch, part_stock, swap_compatibility
 from backend.app.services.archive import ArchiveService, resolve_display_stem
@@ -4758,7 +4758,7 @@ async def slice_archive(
     user originally sent to slice) → ``file_path`` (the sliced 3MF/gcode
     that actually printed).
     """
-    from backend.app.api.routes.library import slice_and_persist_as_archive
+    from backend.app.api.routes.library import refuse_mix_problems, slice_and_persist_as_archive
     from backend.app.core.database import async_session
     from backend.app.services.slice_dispatch import (
         http_exception_to_job_error,
@@ -4768,6 +4768,14 @@ async def slice_archive(
     source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
     request, archive, ingest_authority = source.request, source.archive, source.ingest_authority
     model_bytes, src_filename, user_id = source.model_bytes, source.model_filename, source.user_id
+    await refuse_mix_problems(
+        db,
+        model_bytes=model_bytes,
+        model_filename=src_filename,
+        request=request,
+        current_user_id=user_id,
+        ingest_authority=ingest_authority,
+    )
     archive_id_local = archive.id
     source_proof = (archive.id, archive.recovery_identity, archive.file_path, archive.source_3mf_path)
 
@@ -4809,6 +4817,30 @@ async def slice_archive(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/{archive_id}/slice-mixes", response_model=SliceMixPreview)
+async def slice_mixes_archive(
+    archive_id: int,
+    request_body: dict,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+):
+    """What a slice of this archive with this body would do with its mixed filaments – the Slice
+    dialog's mix preview (G01·Н §11): the slice door's rights, source and body; facts of the file
+    and the body, never of printers."""
+    from backend.app.api.routes.library import slice_mix_preview
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    return await slice_mix_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
 
 
 @router.post("/{archive_id}/slice-plan", response_model=SlicePlanPreview)

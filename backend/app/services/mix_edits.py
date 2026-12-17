@@ -280,39 +280,71 @@ def read_project_mixes(data: bytes) -> ProjectMixes | None:
     )
 
 
-def order_refusal() -> HTTPException:
-    """A physical slot after a mix (M7): the dialog's positional rows and the slot remap stand on Studio's order."""
-    return HTTPException(
-        422,
-        "A filament of this file stands after a mix, so it cannot be sliced with profiles or given another "
-        "filament; slice it as designed, or move its mixes after its filaments in Bambu Studio.",
-    )
-
-
-def broken_refusal(broken: BrokenMix) -> HTTPException:
-    """The slice job's refusal of a broken mix, named by its slot IN THE FILE: the job's channel carries a sentence."""
-    slot = broken.slot
-    if broken.reason == "component_missing":
-        return HTTPException(422, f"The mix in slot {slot} of the file is made of a filament the file does not have.")
-    if broken.reason == "component_not_physical":
-        return HTTPException(
-            422, f"The mix in slot {slot} of the file is made of another mix; only filaments can be mixed."
-        )
-    if broken.reason == "types_differ":
-        return HTTPException(
-            422,
-            f"The mix in slot {slot} of the file mixes filaments of different types; pick profiles of one type "
-            "for the filaments it is made of.",
-        )
-    return HTTPException(422, f"The mix in slot {slot} of the file mixes filaments on nozzles of different diameters.")
-
-
 @dataclass(frozen=True)
 class BrokenMix:
     """A mix Studio would not slice, by its slot in the file, and why."""
 
     slot: int
     reason: Literal["component_missing", "component_not_physical", "types_differ", "diameters_differ"]
+
+
+class MixRefusal(HTTPException):
+    """A slice refused for its mixes: a sentence for the slice job, a code and facts for the dialog.
+
+    The job's channel carries the sentence only, so it names a mix by its slot
+    IN THE FILE; the slice door answers :meth:`as_json`, from which the dialog
+    says it again with the number it shows (§9).
+    """
+
+    def __init__(self, code: str, sentence: str, **facts: object) -> None:
+        super().__init__(422, sentence)
+        self.code = code
+        self.facts = facts
+
+    def as_json(self) -> HTTPException:
+        return HTTPException(422, {"error": self.code, "message": self.detail, **self.facts})
+
+
+def order_refusal() -> MixRefusal:
+    """A physical slot after a mix (M7): the dialog's positional rows and the slot remap stand on Studio's order."""
+    return MixRefusal(
+        "mixed_filament_order",
+        "A filament of this file stands after a mix, so it cannot be sliced with profiles or given another "
+        "filament; slice it as designed, or move its mixes after its filaments in Bambu Studio.",
+    )
+
+
+def broken_refusal(broken: BrokenMix) -> MixRefusal:
+    """A broken mix the slice prints, named by its slot IN THE FILE."""
+    slot, reason = broken.slot, broken.reason
+    if reason == "component_missing":
+        return MixRefusal(
+            "mixed_filament_broken",
+            f"The mix in slot {slot} of the file is made of a filament the file does not have.",
+            slot=slot,
+            reason=reason,
+        )
+    if reason == "component_not_physical":
+        return MixRefusal(
+            "mixed_filament_broken",
+            f"The mix in slot {slot} of the file is made of another mix; only filaments can be mixed.",
+            slot=slot,
+            reason=reason,
+        )
+    if reason == "types_differ":
+        return MixRefusal(
+            "mixed_filament_broken",
+            f"The mix in slot {slot} of the file mixes filaments of different types; pick profiles of one type "
+            "for the filaments it is made of.",
+            slot=slot,
+            reason=reason,
+        )
+    return MixRefusal(
+        "mixed_filament_broken",
+        f"The mix in slot {slot} of the file mixes filaments on nozzles of different diameters.",
+        slot=slot,
+        reason=reason,
+    )
 
 
 def broken_mixes(
@@ -347,6 +379,45 @@ def broken_mixes(
         elif diameters and len({round(d, 3) for c in components if (d := diameters.get(c)) is not None}) > 1:
             out.append(BrokenMix(mix.slot, "diameters_differ"))
     return out
+
+
+@dataclass(frozen=True)
+class MixPlate:
+    """One sliced plate of the mix preview: the mixes it prints on this path, each with its check."""
+
+    plate: int
+    #: Each mix with the colour, shares and gradient of this path (after the dialog's edits), and why it is broken.
+    mixes: tuple[tuple[Mix, BrokenMix | None], ...]
+    #: ``enable_mixed_color_sublayer`` the slice runs with; ``None`` when nobody can know it.
+    sublayer: bool | None
+    variable_layer_height: bool
+
+
+@dataclass(frozen=True)
+class MixFacts:
+    """What the slice of this body would do with the file's mixes, per sliced plate (§11)."""
+
+    plates: tuple[MixPlate, ...]
+
+
+def mix_facts(
+    path_bytes: bytes,
+    plates_printed: Mapping[int, set[int] | None],
+    broken: Mapping[int, BrokenMix],
+    sublayer: bool | None,
+    variable_layer_height: bool,
+) -> MixFacts:
+    """The preview's answer from the bytes a path slices: per plate the mixes it prints (all of them when unknown)."""
+    try:
+        with zipfile.ZipFile(BytesIO(path_bytes)) as zf:
+            mixes = project_mixes(zf)
+    except (*ZIP_READ_ERRORS, KeyError, ValueError):
+        mixes = ()
+    plates = []
+    for plate, printed in sorted(plates_printed.items()):
+        printed_mixes = tuple((mix, broken.get(mix.slot)) for mix in mixes if printed is None or mix.slot in printed)
+        plates.append(MixPlate(plate, printed_mixes, sublayer if printed_mixes else None, variable_layer_height))
+    return MixFacts(tuple(plates))
 
 
 def recolour_mixes(

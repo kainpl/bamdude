@@ -57,6 +57,9 @@ FORWARDED_CALL_ARG_INDEX = {
     # ``KotushkinError(status, code, message)`` (services/kotushkin): built by helpers as well as
     # raised, so every call is scanned; the routes answer ``{"error": code, "message": message}``.
     "KotushkinError": 2,
+    # ``MixRefusal(code, sentence, **facts)`` (services/mix_edits, G01·Н): built by helpers and raised
+    # later; the slice job's sentence, and at the slice door ``{"error": code, "message": sentence, **facts}``.
+    "MixRefusal": 1,
 }
 
 # Domain exceptions that routes forward verbatim (``detail=str(exc)``). Their

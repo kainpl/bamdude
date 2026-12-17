@@ -96,7 +96,14 @@ from backend.app.schemas.order_from_files import (
     PreviewYieldOut,
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
-from backend.app.schemas.slicer import SlicePlanExtruder, SlicePlanFilament, SlicePlanPreview
+from backend.app.schemas.slicer import (
+    SliceMixPreview,
+    SliceMixPreviewMix,
+    SliceMixPreviewPlate,
+    SlicePlanExtruder,
+    SlicePlanFilament,
+    SlicePlanPreview,
+)
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import order_from_files, swap_compatibility
 from backend.app.services.archive import ThreeMFParser
@@ -155,11 +162,14 @@ from backend.app.services.mesh_preview_types import (
 )
 from backend.app.services.mix_edits import (
     SUBLAYER_KEY,
+    MixFacts,
+    MixRefusal,
     ProjectMixes,
     apply_mix_edits,
     broken_mixes,
     broken_refusal,
     effective_sublayer,
+    mix_facts,
     order_refusal,
     read_project_mixes,
     recolour_mixes,
@@ -3258,29 +3268,31 @@ def _physical_and_added_slots(request, keep: int):
     return request.model_copy(update=update)
 
 
-def _printed_slots(
+def _plates_printed(
     source: bytes, plate: int | None, process_json: str | None, preset_values: dict | None
-) -> set[int] | None:
-    """The slots the sliced plates print, mixes and their components included – every plate's for a slice of all.
+) -> dict[int, set[int] | None]:
+    """The slots each sliced plate prints, mixes and their components included – every plate of a slice of all.
 
     ``process_json`` ``None``: the file's own support and region slots (the slice as designed).
-    ``None`` when a plate's slots cannot be read.
+    A plate whose slots cannot be read is ``None``.
     """
     from backend.app.services.slicer_3mf_convert import count_plates_in_3mf, plate_used_slots
 
     plates = list(range(1, count_plates_in_3mf(source) + 1)) if plate == 0 else [plate or 1]
-    if not plates:
-        return None
-    printed: set[int] = set()
+    printed: dict[int, set[int] | None] = {}
     for number in plates:
         support = (
             _process_filament_slots(process_json, source, number, preset_values) if process_json is not None else None
         )
-        used = plate_used_slots(source, number, support)
-        if used is None:
-            return None
-        printed |= used
+        printed[number] = plate_used_slots(source, number, support)
     return printed
+
+
+def _union_of(plates_printed: dict[int, set[int] | None]) -> set[int] | None:
+    """Every slot the sliced plates print; ``None`` when a plate, or the plate count, is unknown."""
+    if not plates_printed or any(slots is None for slots in plates_printed.values()):
+        return None
+    return set().union(*(slots for slots in plates_printed.values() if slots is not None))
 
 
 async def _component_types(service, filament_jsons: list[str], file_mixes: ProjectMixes) -> dict[int, str]:
@@ -3344,7 +3356,7 @@ async def _run_slicer_with_fallback(
     ingest_authority=None,
     credential_snapshots=None,
     target_printer_id: int | None = None,
-    plan_only: bool = False,
+    stop: Literal["plan", "mixes"] | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3364,9 +3376,10 @@ async def _run_slicer_with_fallback(
     ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
     plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
 
-    ``plan_only``: stop once the nozzle plan is made and return it (None for the slice as
-    designed) instead of slicing – the Slice dialog's preview asks the same plan, after the
-    same preparation, as the slice it previews.
+    ``stop``: instead of slicing, ``"plan"`` returns the nozzle plan once it is made (None
+    for the slice as designed) – the Slice dialog's plan preview asks the same plan, after the
+    same preparation, as the slice it previews; ``"mixes"`` returns the file's
+    :class:`MixFacts` before the plan (G01·Н §11): no printer state, no CLI.
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3674,24 +3687,30 @@ async def _run_slicer_with_fallback(
     # on the colours each path cuts with, and the sublayer value the slice runs with.
     profile_bytes = primary_bytes
     sublayer_from_chain = False
+    if stop == "mixes" and file_mixes is None:
+        return MixFacts(())
     if file_mixes is not None:
-        printed = (
-            next(iter(plan_slots.values()))
+        plates_printed = (
+            dict(plan_slots)
             if plan_slots
             else await asyncio.to_thread(
-                _printed_slots,
+                _plates_printed,
                 primary_bytes,
                 request.plate,
                 None if embedded_mode else presets["process"],
                 preset_values,
             )
         )
+        printed = _union_of(plates_printed)
         types = file_mixes.types if embedded_mode else await _component_types(service, chosen_filaments, file_mixes)
-        broken = broken_mixes(file_mixes.mixes, file_mixes.physical, types, file_mixes.diameters)
-        for mix in broken:
-            if printed is None or mix.slot in printed:
-                raise broken_refusal(mix)
-        broken_slots = frozenset(mix.slot for mix in broken)
+        broken = {
+            mix.slot: mix for mix in broken_mixes(file_mixes.mixes, file_mixes.physical, types, file_mixes.diameters)
+        }
+        if stop != "mixes":
+            for mix in broken.values():
+                if printed is None or mix.slot in printed:
+                    raise broken_refusal(mix)
+        broken_slots = frozenset(broken)
         # The slice as designed and the crash fallback cut with the file's colours (§11).
         primary_bytes = await asyncio.to_thread(
             lambda data: recolour_mixes(data, {}, edited=mixes_edited, broken=broken_slots), primary_bytes
@@ -3708,25 +3727,33 @@ async def _run_slicer_with_fallback(
                 lambda data: recolour_mixes(data, final_colours, edited=mixes_edited, broken=broken_slots),
                 primary_bytes,
             )
-        if not embedded_mode and prints_a_mix:
-            typed = (request.process_overrides or {}).get(SUBLAYER_KEY)
-            designer = (
-                next((item.value for item in design_offered if item.key == SUBLAYER_KEY), None)
-                if SUBLAYER_KEY in (request.design_overrides or [])
-                else None
+        typed = None if embedded_mode else (request.process_overrides or {}).get(SUBLAYER_KEY)
+        designer = (
+            next((item.value for item in design_offered if item.key == SUBLAYER_KEY), None)
+            if not embedded_mode and SUBLAYER_KEY in (request.design_overrides or [])
+            else None
+        )
+        sublayer = effective_sublayer(
+            typed=typed,
+            designer=designer,
+            chain=(preset_values or {}).get(SUBLAYER_KEY),
+            chain_resolved=preset_values is not None,
+            project=file_mixes.sublayer,
+            as_designed=embedded_mode,
+        )
+        if stop == "mixes":
+            return await asyncio.to_thread(
+                mix_facts,
+                primary_bytes if embedded_mode else profile_bytes,
+                plates_printed,
+                broken,
+                sublayer,
+                file_mixes.variable_layer_height,
             )
-            sublayer = effective_sublayer(
-                typed=typed,
-                designer=designer,
-                chain=(preset_values or {}).get(SUBLAYER_KEY),
-                chain_resolved=preset_values is not None,
-                project=file_mixes.sublayer,
-                as_designed=False,
-            )
-            if sublayer is not None:
-                # Written, so the CLI never takes the project's unmarked value (M4b, M4d).
-                presets["process"] = _with_process_value(presets["process"], SUBLAYER_KEY, "1" if sublayer else "0")
-                sublayer_from_chain = typed is None and designer is None
+        if not embedded_mode and prints_a_mix and sublayer is not None:
+            # Written, so the CLI never takes the project's unmarked value (M4b, M4d).
+            presets["process"] = _with_process_value(presets["process"], SUBLAYER_KEY, "1" if sublayer else "0")
+            sublayer_from_chain = typed is None and designer is None
 
     def _nozzle_fields(filament_map: list[int] | None) -> dict:
         fields: dict = {}
@@ -3782,7 +3809,7 @@ async def _run_slicer_with_fallback(
             )
             for line in plan.log:
                 logger.info("Slice nozzle plan for %s: %s", model_filename, line)
-        if plan_only:
+        if stop == "plan":
             return plan
         try:
             if embedded_mode:
@@ -4571,7 +4598,7 @@ async def slice_plan_preview(
     target_printer_id: int | None = None,
 ) -> SlicePlanPreview:
     """What the slice with this body would send about the printers' nozzles: the same
-    preparation and the same plan as the slice (``_run_slicer_with_fallback(plan_only=True)``).
+    preparation and the same plan as the slice (``_run_slicer_with_fallback(stop="plan")``).
     A refusal on the way is said in the reader's language, as the preview's answer. Both slice
     doors export a 3MF, which is what sends an arranged slice of all plates plate by plate."""
     from backend.app.i18n.api_errors import refusal_language, translate_detail
@@ -4586,12 +4613,107 @@ async def slice_plan_preview(
             ingest_authority=ingest_authority,
             credential_snapshots=[],
             target_printer_id=target_printer_id,
-            plan_only=True,
+            stop="plan",
         )
     except HTTPException as exc:
         detail = translate_detail(exc.detail, refusal_language())
         return SlicePlanPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
     return _plan_preview(plan)
+
+
+async def _mix_facts(db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority):
+    """The slice's preparation for its path, stopped before the nozzle plan (G01·Н §11)."""
+    return await _run_slicer_with_fallback(
+        db,
+        model_bytes=model_bytes,
+        model_filename=model_filename,
+        request=request.model_copy(update={"export_3mf": True}),
+        current_user_id=current_user_id,
+        ingest_authority=ingest_authority,
+        credential_snapshots=[],
+        stop="mixes",
+    )
+
+
+def _mix_preview(facts: MixFacts) -> SliceMixPreview:
+    return SliceMixPreview(
+        plates=[
+            SliceMixPreviewPlate(
+                plate=plate.plate,
+                mixes=[
+                    SliceMixPreviewMix(
+                        slot=mix.slot,
+                        components=list(mix.components),
+                        colour=mix.colour,
+                        ratios=list(mix.ratios),
+                        gradient=mix.gradient,
+                        curve=mix.curve,
+                        per_part=mix.per_part,
+                        broken=broken.reason if broken is not None else None,
+                    )
+                    for mix, broken in plate.mixes
+                ],
+                sublayer=plate.sublayer,
+                variable_layer_height=plate.variable_layer_height,
+            )
+            for plate in facts.plates
+        ]
+    )
+
+
+async def slice_mix_preview(
+    db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority
+) -> SliceMixPreview:
+    """The Slice dialog's mix preview: per sliced plate the mixes it prints on the body's path – colour,
+    shares after the edits, Studio's check – the sublayer value and the variable layer height. Facts of the
+    file and the body, never of printers; a refusal on the way is the answer's, in the reader's language."""
+    from backend.app.i18n.api_errors import refusal_language, translate_detail
+
+    try:
+        facts = await _mix_facts(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+        )
+    except HTTPException as exc:
+        detail = translate_detail(exc.detail, refusal_language())
+        return SliceMixPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
+    return _mix_preview(facts)
+
+
+async def refuse_mix_problems(
+    db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority
+) -> None:
+    """A slice door's check of a file with mixes, before its job is queued (G01·Н §9).
+
+    A physical slot after a mix, or a broken mix a sliced plate prints, refuses 422 with
+    ``{"error", "message", …}`` so the open dialog says it with the number it shows. Any other
+    refusal on the way is the job's to meet and report.
+    """
+    if not model_filename.lower().endswith(".3mf"):
+        return
+    if await asyncio.to_thread(read_project_mixes, model_bytes) is None:
+        return
+    try:
+        facts = await _mix_facts(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+        )
+    except MixRefusal as refusal:
+        raise refusal.as_json() from refusal
+    except HTTPException:
+        return
+    for plate in facts.plates:
+        for _mix, broken in plate.mixes:
+            if broken is not None:
+                raise broken_refusal(broken).as_json()
 
 
 @dataclass(frozen=True)
@@ -4731,6 +4853,14 @@ async def slice_library_file(
     request, lib_file, ingest_authority = source.request, source.lib_file, source.ingest_authority
     model_bytes, model_filename, user_id = source.model_bytes, source.model_filename, source.user_id
     actor, scope = source.actor, source.scope
+    await refuse_mix_problems(
+        db,
+        model_bytes=model_bytes,
+        model_filename=model_filename,
+        request=request,
+        current_user_id=user_id,
+        ingest_authority=ingest_authority,
+    )
     folder_id = lib_file.folder_id
     source_lib_file_id = lib_file.id
     from backend.app.services.library_identity import LibraryIdentity
@@ -4794,6 +4924,31 @@ async def slice_plan_library_file(
         file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
     )
     return await slice_plan_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
+
+
+@router.post("/files/{file_id}/slice-mixes", response_model=SliceMixPreview)
+async def slice_mixes_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """What a slice of this file with this body would do with its mixed filaments – the Slice
+    dialog's mix preview (G01·Н §11): the slice door's rights, file and body. The answer is facts
+    of the file and the body, never of printers, so the slice right alone admits it."""
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    return await slice_mix_preview(
         db,
         model_bytes=source.model_bytes,
         model_filename=source.model_filename,

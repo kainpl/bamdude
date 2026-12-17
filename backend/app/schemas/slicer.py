@@ -352,6 +352,38 @@ class SliceRequest(BaseModel):
         return self
 
 
+class SliceMixPreviewMix(BaseModel):
+    """A mix a sliced plate prints, as this path slices it (G01·Н §11), named by its slot IN THE FILE."""
+
+    slot: int
+    components: list[int]
+    #: The colour on this path: recomputed when the mix was edited or a component's colour changed.
+    colour: str
+    #: Shares after the dialog's edits; empty when the file's do not match its components.
+    ratios: list[float]
+    gradient: tuple[float, float] | None
+    curve: str
+    per_part: bool
+    #: Why Bambu Studio would not slice it: ``component_missing`` / ``component_not_physical`` /
+    #: ``types_differ`` / ``diameters_differ``; ``None`` for a sound mix.
+    broken: str | None
+
+
+class SliceMixPreviewPlate(BaseModel):
+    plate: int
+    mixes: list[SliceMixPreviewMix]
+    #: ``enable_mixed_color_sublayer`` the slice runs with; ``None`` when it cannot be known (no indicator).
+    sublayer: bool | None
+    variable_layer_height: bool
+
+
+class SliceMixPreview(BaseModel):
+    """The Slice dialog's mix preview: the slice's preparation for its path, stopped before the nozzle plan."""
+
+    plates: list[SliceMixPreviewPlate] = Field(default_factory=list)
+    refusal: str | None = None
+
+
 class SlicePlanExtruder(BaseModel):
     """One slicer extruder of the plan: the flow class it will be sliced for and where that came from."""
 
