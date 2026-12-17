@@ -2355,7 +2355,9 @@ export function PrintModal({
                 quantity: copies,
                 project_id: submitProjectId,
                 project_line_id: submitProjectLineId,
-                cleanup_library_after_dispatch: cardRemoval || undefined,
+                // The card's removal rides on the last request only, as the queue's does: a print of an earlier
+                // request could start and remove the file before the later requests were sent.
+                cleanup_library_after_dispatch: carriesRemoval(`${printerId}:${plateId}`) || undefined,
               });
             } else {
               // project_id (and with it project_line_id) is intentionally omitted here:
@@ -2528,9 +2530,10 @@ export function PrintModal({
           }
         }
       }
-      // «Remove once it prints» rode on the last request only. Landed, it is stored on that job: a retry of
-      // the others must not ask it again, or the file could be gone before the retry is sent. Refused with
-      // others landed, those jobs carry none, and the outcome says the file stays.
+      // «Remove once it prints» rode on the last request only. Landed, it is stored on that job, so a retry of
+      // the others does not ask it a second time; the file still leaves once that job starts, and the outcome
+      // says to add the rest before then. Refused with others landed, those jobs carry none, and the outcome
+      // says the file stays.
       if (removalLanded) setRemoveAfterStart(false);
       showToast(
         queueAddOutcomeText(t, {
@@ -2540,6 +2543,7 @@ export function PrintModal({
           deselected,
           stillMissing,
           removalNotStored: removalRefused && results.success > 0,
+          removalLeavesSoon: removalLanded && results.failed > 0,
         }),
         'error',
       );
@@ -2554,7 +2558,13 @@ export function PrintModal({
     } else if (results.success === 0) {
       showToast(t('printModal.failedPrefix', { error: results.errors[0] }), 'error');
     } else {
-      showToast(t('printModal.partialSuccess', { success: results.success, failed: results.failed }), 'error');
+      // The card's removal rode on the last request: say what became of it, as the queue's outcome does.
+      const removal = [
+        ...(removalRefused ? [t('queueSpool.failure.removalNotStored')] : []),
+        ...(removalLanded ? [t('queueSpool.failure.removalLeavesSoon')] : []),
+      ];
+      const partial = t('printModal.partialSuccess', { success: results.success, failed: results.failed });
+      showToast(removal.length > 0 ? `${partial}. ${removal.join(' ')}` : partial, 'error');
       invalidateQueueViews(queryClient);
       invalidateOrderCandidates(queryClient);
     }
@@ -2637,7 +2647,8 @@ export function PrintModal({
     // arrived, or after it has refused, there is no safe substitute source.
     if (isSnapshotSource && (!queueSourceProfile || queueSourceProfileError)) return false;
     // The Direct-Print flow's removal follows the file's details (never a product's or an external file):
-    // until they have answered, a submit would drop the removal without a word.
+    // until they have answered, a submit would drop the removal without a word. A failed answer lets the
+    // submit through without the removal – the upload stays in the library, the safe side.
     if (cleanupLibraryAfterDispatch && isLibraryFile && libraryFileDetails === undefined && !libraryFileDetailsError)
       return false;
 

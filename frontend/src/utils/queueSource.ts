@@ -146,9 +146,19 @@ export function queueAddOutcomeText(
     stillMissing?: number | null;
     /** The request that asked to remove the library file once it prints was refused, and others landed. */
     removalNotStored?: boolean;
+    /** The request that asked to remove the library file once it prints landed, and others were refused. */
+    removalLeavesSoon?: boolean;
   },
 ): string {
-  const { added, total, failures, deselected = false, stillMissing = null, removalNotStored = false } = outcome;
+  const {
+    added,
+    total,
+    failures,
+    deselected = false,
+    stillMissing = null,
+    removalNotStored = false,
+    removalLeavesSoon = false,
+  } = outcome;
   const answered = failures.filter((f) => !isUnknownOutcome(f.error));
   const unanswered = failures.filter((f) => isUnknownOutcome(f.error));
 
@@ -179,6 +189,7 @@ export function queueAddOutcomeText(
     parts.push(bare ? reason : t('queueSpool.failure.reasonFor', { printers: labels.join(', '), reason }));
   }
   if (removalNotStored) parts.push(t('queueSpool.failure.removalNotStored'));
+  if (removalLeavesSoon) parts.push(t('queueSpool.failure.removalLeavesSoon'));
   if (deselected) parts.push(t('queueSpool.failure.deselected'));
   if (stillMissing != null) parts.push(t('queueSpool.failure.quantityLeft', { count: stillMissing }));
   return parts.join(' ');

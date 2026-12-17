@@ -4833,7 +4833,9 @@ class BackgroundDispatchService:
                                 # A delayed write: the author's account guard comes before the plan's
                                 # rows, so a deactivation or a change of the account's groups or role
                                 # cannot commit between this answer and the delete
-                                # (inv-auth-credential-belongs-to-immutable-account).
+                                # (inv-auth-credential-belongs-to-immutable-account); a group's own
+                                # permission edit and a group's deletion do not take it, as for the
+                                # File Manager's delete.
                                 author["id"] = await recheck_author(
                                     session, job.attribution if job.attribution is not None else job.authority
                                 )
@@ -4848,8 +4850,9 @@ class BackgroundDispatchService:
                                     await library_trash_service.purge_rows(cleanup_db, current)
                                     await cleanup_db.commit()
                             except (RemovalSkipped, HTTPException) as skipped:
-                                # The plan's own refusals (the file changed, a product being edited) leave
-                                # the file too: an outcome of the removal, not a failure of the dispatch.
+                                # The deleting plan's own refusals (the file changed, a product being edited,
+                                # an active print still needing the original) leave the file too: an outcome
+                                # of the removal, not a failure of the dispatch.
                                 await cleanup_db.rollback()
                                 logger.info(
                                     "Dispatch %s: library file %s stays (%s); cleanup skipped",

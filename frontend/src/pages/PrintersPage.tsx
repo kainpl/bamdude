@@ -7933,7 +7933,8 @@ const PrinterCard = memo(function PrinterCard({
           (upstream #730 / #1682b695). Every other api.printLibraryFile caller
           (File Manager Print, Project Detail Print) leaves the flag unset. Only
           a row this upload created is transient: one the library already held
-          (deduplicated, restored from the trash) stays. The print door refuses
+          (the same content already there, or a row whose stored copy had gone
+          missing and that the upload put back) stays. The print door refuses
           the removal without library:delete_own / delete_all (#3880); the
           upload is the user's own, so either right is enough, and without them
           the file stays. */}

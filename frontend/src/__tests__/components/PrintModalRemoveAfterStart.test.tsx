@@ -270,6 +270,90 @@ describe('PrintModal – remove from the library once it has started printing', 
       expect(sent[1].cleanup_library_after_dispatch).toBe(true);
       await waitFor(() => expect(box()).not.toBeChecked());
       expect(screen.queryByText(/The file stays in the library/)).toBeNull();
+      expect(await screen.findByText(/The file leaves the library once the job that asked for its removal starts/)).toBeInTheDocument();
+    });
+
+    function useTwoPrintersNext(refused: number) {
+      useFile();
+      const blocks: Record<string, unknown>[][] = [];
+      server.use(
+        http.get('/api/v1/printers/', () => HttpResponse.json([printer, { ...printer, id: 2, name: 'X1 Carbon 2' }])),
+        http.post('/api/v1/queue/next-block', async ({ request }) => {
+          const { items } = (await request.json()) as { items: Record<string, unknown>[] };
+          blocks.push(items);
+          if (items[0].queue_id === refused) return HttpResponse.json({ detail: 'The queue is paused' }, { status: 409 });
+          return HttpResponse.json(items.map((_item, i) => ({ id: blocks.length * 10 + i, status: 'pending' })));
+        }),
+      );
+      return blocks;
+    }
+
+    it.each([
+      [2, /The file stays in the library/, true],
+      [1, /The file leaves the library once the job that asked for its removal starts/, false],
+    ])('under Run next, with printer %s refused, says what became of the removal', async (refused, sentence, stillTicked) => {
+      const blocks = useTwoPrintersNext(refused);
+      const user = userEvent.setup();
+      openDialog({ initialSelectedPrinterIds: [1, 2] });
+
+      await user.click(await screen.findByTestId('remove-after-start'));
+      await user.click(await screen.findByLabelText('Run next'));
+      await waitFor(() => expect(submit()).toBeEnabled());
+      await user.click(submit());
+
+      await waitFor(() => expect(blocks).toHaveLength(2));
+      expect(blocks[1][0].cleanup_library_after_dispatch).toBe(true);
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+      if (stillTicked) expect(box()).toBeChecked();
+      else await waitFor(() => expect(box()).not.toBeChecked());
+    });
+  });
+
+  describe("the printer card's Print with two printers", () => {
+    function useTwoPrinterPrints(refused: number | null) {
+      useFile();
+      const sent: { printer: number; body: Record<string, unknown> }[] = [];
+      server.use(
+        http.get('/api/v1/printers/', () => HttpResponse.json([printer, { ...printer, id: 2, name: 'X1 Carbon 2' }])),
+        http.post('/api/v1/library/files/:id/print', async ({ request }) => {
+          const printerId = Number(new URL(request.url).searchParams.get('printer_id'));
+          const body = (await request.json()) as Record<string, unknown>;
+          sent.push({ printer: printerId, body });
+          if (printerId === refused) return HttpResponse.json({ detail: 'The printer is busy' }, { status: 409 });
+          return HttpResponse.json({ status: 'started', archive_id: sent.length });
+        }),
+      );
+      return sent;
+    }
+
+    it('asks for the removal on the last print only', async () => {
+      const sent = useTwoPrinterPrints(null);
+      const user = userEvent.setup();
+      openDialog({ mode: 'reprint', cleanupLibraryAfterDispatch: true, initialSelectedPrinterIds: [1, 2] });
+
+      await settled();
+      await waitFor(() => expect(submit()).toBeEnabled());
+      await user.click(submit());
+
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[0].body.cleanup_library_after_dispatch).toBeUndefined();
+      expect(sent[1].body.cleanup_library_after_dispatch).toBe(true);
+    });
+
+    it.each([
+      [2, /The file stays in the library/],
+      [1, /The file leaves the library once the job that asked for its removal starts/],
+    ])('with printer %s refused, says what became of the removal', async (refused, sentence) => {
+      const sent = useTwoPrinterPrints(refused);
+      const user = userEvent.setup();
+      openDialog({ mode: 'reprint', cleanupLibraryAfterDispatch: true, initialSelectedPrinterIds: [1, 2] });
+
+      await settled();
+      await waitFor(() => expect(submit()).toBeEnabled());
+      await user.click(submit());
+
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
     });
   });
 
@@ -295,6 +379,32 @@ describe('PrintModal – remove from the library once it has started printing', 
 
     await waitFor(() => expect(sent.body).not.toBeNull());
     expect(sent.body?.cleanup_library_after_dispatch).toBe(expected);
+  });
+
+  it("lets the printer card's Print through without the removal when the file's details fail", async () => {
+    useFile();
+    server.use(
+      http.get('/api/v1/library/files/:id', () => {
+        served.push('file');
+        return HttpResponse.json({ detail: 'Internal error' }, { status: 500 });
+      }),
+    );
+    const sent: { body: Record<string, unknown> | null } = { body: null };
+    server.use(
+      http.post('/api/v1/library/files/:id/print', async ({ request }) => {
+        sent.body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ status: 'started', archive_id: 1 });
+      }),
+    );
+    const user = userEvent.setup();
+    openDialog({ mode: 'reprint', cleanupLibraryAfterDispatch: true });
+
+    await settled();
+    await waitFor(() => expect(submit()).toBeEnabled());
+    await user.click(submit());
+
+    await waitFor(() => expect(sent.body).not.toBeNull());
+    expect(sent.body?.cleanup_library_after_dispatch).toBeUndefined();
   });
 
   it("holds the printer card's Print until the file's details have answered", async () => {
@@ -334,8 +444,12 @@ describe('PrintModal – remove from the library once it has started printing', 
     expect(sent.body?.cleanup_library_after_dispatch).toBe(true);
   });
 
-  it("carries the printer card's upload removal to the queue row its «queue instead» writes", async () => {
-    useFile();
+  it.each([
+    ['of its own upload', {}, true],
+    ['never for a file a Workshop product prints from', { products: [{ id: 3, name: 'Bracket' }] }, undefined],
+    ['never for a file on external storage', { is_external: true }, undefined],
+  ])("carries the printer card's upload removal to the queue row its «queue instead» writes %s", async (_case, file, expected) => {
+    useFile(file);
     server.use(
       http.get('/api/v1/library/files/:id/filament-requirements', () =>
         HttpResponse.json({ file_id: 5, filename: 'benchy.gcode.3mf', filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 10 }] }),
@@ -361,7 +475,7 @@ describe('PrintModal – remove from the library once it has started printing', 
     await user.click(within(confirmation).getByRole('button', { name: /wait for compatibility/i }));
 
     await waitFor(() => expect(sent.body).not.toBeNull());
-    expect(sent.body?.cleanup_library_after_dispatch).toBe(true);
+    expect(sent.body?.cleanup_library_after_dispatch).toBe(expected);
   });
 
   describe('for a user who may delete only their own files', () => {

@@ -102,9 +102,10 @@ async def recheck_author(db, attribution) -> int:
     ``attribution`` is who the job is for: a queued job's captured author (``auth_lifetime.AccountCapture``), or a
     direct print's request authority. The account's lifetime guard is taken before anything else, so a deactivation
     or a change of the account's groups or role cannot commit between this answer and the removal (a group's own
-    permissions are edited without it, as for the File Manager's delete). Answers :data:`ANY_FILE` for ``library:delete_all``, else the author's id (``delete_own``: their
-    own file only, asked of the locked row by :func:`ensure_still_removable`); no author, a replaced or disabled
-    account, or no delete right at all raises :class:`RemovalSkipped`.
+    permissions are edited, and a group is deleted, without it, as for the File Manager's delete). Answers
+    :data:`ANY_FILE` for ``library:delete_all``, else the author's id (``delete_own``: their own file only, asked of
+    the locked row by :func:`ensure_still_removable`); no author, a replaced or disabled account, or no delete right
+    at all raises :class:`RemovalSkipped`.
     """
     from backend.app.core.auth_lifetime import guard_accounts
     from backend.app.models.user import User
