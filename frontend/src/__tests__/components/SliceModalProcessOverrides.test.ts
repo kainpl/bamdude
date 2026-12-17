@@ -54,7 +54,10 @@ describe('SliceModal – the process settings it sends', () => {
     expect(modalSource).toMatch(/\{useEmbedded\s*\?\s*t\('slice\.processSettingsFromFile'\)/);
   });
 
-  it('counts the slots of what the slice is sent, never a value the slicer does not take', () => {
-    expect(modalSource).toContain('panelData ? takenValues(processOverrides, panelData.schema, valueOrigin) : {}');
+  it('counts the slots of what the slice is sent: never a value the slicer does not take, nor one held back', () => {
+    // The request leaves out what a refused combination holds back, so the slot count does too.
+    expect(modalSource).toMatch(
+      /panelData\s*\?\s*Object\.fromEntries\(\s*Object\.entries\(takenValues\(processOverrides, panelData\.schema, valueOrigin\)\)\.filter\(\s*\(\[key\]\) => !settled\?\.held\.has\(key\),?\s*\),?\s*\)\s*:\s*\{\}/,
+    );
   });
 });
