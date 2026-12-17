@@ -103,9 +103,10 @@ async def test_preview_answers_every_plate_of_slice_all(async_client, db_session
     assert plates == {1: [3], 2: []}
 
 
-async def test_an_empty_plate_prints_no_mix_for_the_preview_and_the_door(async_client, db_session, base_dir):
+async def test_an_empty_plate_prints_no_mix_in_the_preview(async_client, db_session, base_dir):
     """A plate with no object prints nothing: a broken mix no object prints is not judged there, on one plate
-    or on all, so neither the preview nor the door holds the slice for it (review r4, F1)."""
+    or on all, so the preview does not hold the slice for it – nor does the door, which refuses from the
+    same facts (``refuse_mix_problems``) (review r4, F1)."""
     lib = await library_file(db_session, base_dir, mix_source(components="1,9", objects={1: 1}, plates={1: [1], 2: []}))
     with slicer_patched(Sidecar()):
         for plate, expected in ((0, {1: [], 2: []}), (2, {2: []})):
