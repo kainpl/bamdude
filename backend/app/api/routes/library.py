@@ -15,9 +15,10 @@ import shutil
 import unicodedata
 import uuid
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -95,6 +96,7 @@ from backend.app.schemas.order_from_files import (
     PreviewYieldOut,
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
+from backend.app.schemas.slicer import SlicePlanExtruder, SlicePlanFilament, SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import order_from_files, swap_compatibility
 from backend.app.services.archive import ThreeMFParser
@@ -3225,6 +3227,7 @@ async def _run_slicer_with_fallback(
     ingest_authority=None,
     credential_snapshots=None,
     target_printer_id: int | None = None,
+    plan_only: bool = False,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3243,6 +3246,10 @@ async def _run_slicer_with_fallback(
 
     ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
     plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
+
+    ``plan_only``: stop once the nozzle plan is made and return it (None for the slice as
+    designed) instead of slicing – the Slice dialog's preview asks the same plan, after the
+    same preparation, as the slice it previews.
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3580,6 +3587,8 @@ async def _run_slicer_with_fallback(
             )
             for line in plan.log:
                 logger.info("Slice nozzle plan for %s: %s", model_filename, line)
+        if plan_only:
+            return plan
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
@@ -4299,33 +4308,117 @@ async def slice_and_persist_as_archive(
     )
 
 
-@router.post("/files/{file_id}/slice", status_code=202)
-async def slice_library_file(
+def _plan_preview(plan) -> SlicePlanPreview:
+    """The preview of a plan: its facts as the plan made them, nothing decided here."""
+    if plan is None:
+        return SlicePlanPreview()
+    profile = plan.profile
+    count = profile.count if profile is not None else len(plan.flow or ())
+    extruders = []
+    for extruder in range(1, count + 1):
+        side = None
+        if profile is not None and profile.count == 2:
+            mqtt = profile.physical_map[extruder - 1]
+            side = "left" if mqtt == 1 else "right" if mqtt == 0 else None
+        if plan.flow is not None:
+            source, printer_id = plan.flow_sources[extruder - 1] if plan.flow_sources else ("person", None)
+            flow = plan.flow[extruder - 1]
+        else:
+            source, printer_id, flow = "none", None, None
+        extruders.append(
+            SlicePlanExtruder(
+                extruder=extruder,
+                side=side,
+                flow=flow,
+                source=source,
+                printer_id=printer_id,
+                printer_name=plan.printer_names.get(printer_id) if printer_id is not None else None,
+            )
+        )
+    decisions = [plan.maps[plate] for plate in sorted(plan.maps)]
+    filaments = []
+    for index in range(max((len(d.reasons) for d in decisions), default=0)):
+        # A per-plate loop has a map per plate: a filament shows the side they all agree on.
+        sides = {d.sent[index] if d.sent is not None else None for d in decisions}
+        reasons = {d.reasons[index] for d in decisions}
+        filaments.append(
+            SlicePlanFilament(
+                index=index + 1,
+                side=sides.pop() if len(sides) == 1 else None,
+                reason=reasons.pop() if len(reasons) == 1 else None,
+            )
+        )
+    every_plate = plan.maps.get(0)
+    return SlicePlanPreview(
+        extruders=extruders,
+        filaments=filaments,
+        closed_sides=sorted(set().union(*(d.closed for d in decisions))),
+        all_plates_note=bool(
+            every_plate is not None
+            and every_plate.sent is not None
+            and ("person" in every_plate.steps or every_plate.own_plate_map)
+        ),
+    )
+
+
+async def slice_plan_preview(
+    db: AsyncSession,
+    *,
+    model_bytes: bytes,
+    model_filename: str,
+    request,
+    current_user_id: int | None,
+    ingest_authority,
+    target_printer_id: int | None = None,
+) -> SlicePlanPreview:
+    """What the slice with this body would send about the printers' nozzles: the same
+    preparation and the same plan as the slice (``_run_slicer_with_fallback(plan_only=True)``).
+    A refusal on the way is said in the reader's language, as the preview's answer."""
+    from backend.app.i18n.api_errors import refusal_language, translate_detail
+
+    try:
+        plan = await _run_slicer_with_fallback(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+            credential_snapshots=[],
+            target_printer_id=target_printer_id,
+            plan_only=True,
+        )
+    except HTTPException as exc:
+        detail = translate_detail(exc.detail, refusal_language())
+        return SlicePlanPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
+    return _plan_preview(plan)
+
+
+@dataclass(frozen=True)
+class _LibrarySliceSource:
+    request: Any
+    lib_file: LibraryFile
+    ingest_authority: Any
+    model_bytes: bytes
+    model_filename: str
+    user_id: int | None
+    actor: Any
+    scope: Any
+
+
+async def _library_slice_source(
     file_id: int,
     request_body: dict,
     http_request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
-    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
-):
-    """Enqueue a slice job for a library file. Returns 202 + job_id; the
-    slice runs in the background, the caller polls ``GET /slice-jobs/{id}``.
-
-    When the caller authenticates via API key, ``current_user`` is None.
-    ``api_key_cloud_owner`` resolves to the key's owner *only* when
-    ``can_access_cloud=True`` is set on that key — that lets cloud presets
-    referenced by the slice request (printer/process/filament IDs in the
-    ``cloud:...`` form) bind to the owner's per-user Bambu Cloud token.
-    Without an owner, the slicer falls through to local + bundled presets;
-    cloud-only presets fail upstream with the existing "preset not found"
-    error (#1182).
-    """
-    from backend.app.core.database import async_session
+    db: AsyncSession,
+    *,
+    current_user: User | None,
+    api_key_cloud_owner: User | None,
+) -> _LibrarySliceSource:
+    """The slice door's checks and its file, for the slice and for its plan's preview alike:
+    the body, the file the caller may read, its type, its bytes and the captured authority.
+    Ends the request's transaction before the bytes are read."""
     from backend.app.schemas.slicer import SliceRequest
-    from backend.app.services.slice_dispatch import (
-        http_exception_to_job_error,
-        slice_dispatch,
-    )
 
     # Validate the body via the schema explicitly so the route's loose
     # ``dict`` annotation doesn't bypass the validator's preset normalisation
@@ -4382,12 +4475,7 @@ async def slice_library_file(
     # before the background task runs.
     await db.commit()
     model_bytes = await preview_disk(src_path.read_bytes)
-    folder_id = lib_file.folder_id
-    source_lib_file_id = lib_file.id
-    from backend.app.services.library_identity import LibraryIdentity
 
-    # The row the caller chose (A32): checked again before the result is published.
-    source_proof = LibraryIdentity.capture(lib_file)
     # JWT user wins; fall back to the API key's owner so a cloud-scoped key
     # spends *that* user's token (#1182). The id is what the bg task needs —
     # it re-loads the User in its own session to look up cloud creds.
@@ -4407,6 +4495,48 @@ async def slice_library_file(
             src_print_name = candidate.strip()
     src_ext = Path(lib_file.filename).suffix.lower() or ".3mf"
     model_filename = f"{src_print_name}{src_ext}" if src_print_name else lib_file.filename
+    return _LibrarySliceSource(request, lib_file, ingest_authority, model_bytes, model_filename, user_id, actor, scope)
+
+
+@router.post("/files/{file_id}/slice", status_code=202)
+async def slice_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """Enqueue a slice job for a library file. Returns 202 + job_id; the
+    slice runs in the background, the caller polls ``GET /slice-jobs/{id}``.
+
+    When the caller authenticates via API key, ``current_user`` is None.
+    ``api_key_cloud_owner`` resolves to the key's owner *only* when
+    ``can_access_cloud=True`` is set on that key — that lets cloud presets
+    referenced by the slice request (printer/process/filament IDs in the
+    ``cloud:...`` form) bind to the owner's per-user Bambu Cloud token.
+    Without an owner, the slicer falls through to local + bundled presets;
+    cloud-only presets fail upstream with the existing "preset not found"
+    error (#1182).
+    """
+    from backend.app.core.database import async_session
+    from backend.app.services.slice_dispatch import (
+        http_exception_to_job_error,
+        slice_dispatch,
+    )
+
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    request, lib_file, ingest_authority = source.request, source.lib_file, source.ingest_authority
+    model_bytes, model_filename, user_id = source.model_bytes, source.model_filename, source.user_id
+    actor, scope = source.actor, source.scope
+    folder_id = lib_file.folder_id
+    source_lib_file_id = lib_file.id
+    from backend.app.services.library_identity import LibraryIdentity
+
+    # The row the caller chose (A32): checked again before the result is published.
+    source_proof = LibraryIdentity.capture(lib_file)
 
     async def _run(job_id: int):
         async with async_session() as task_db:
@@ -4444,6 +4574,31 @@ async def slice_library_file(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/files/{file_id}/slice-plan", response_model=SlicePlanPreview)
+async def slice_plan_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """What a slice of this file with this body would send about the printers' nozzles – the
+    Slice dialog's preview (G01·П1 §11): the slice door's rights, file and body, the same plan.
+    A refusal of the plan is the answer's ``refusal``; a refusal of the door is the door's."""
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    return await slice_plan_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
 
 
 def _queue_step_thumbnail(library_file: LibraryFile, authority) -> dict:

@@ -222,6 +222,7 @@ async def test_sidecar_2_step4_map_dropped_with_log(db_session, h2d):
     manager.add(h2d.id, sources=[FeedSource(id=0, kind="ams", material="PLA", color="FF0000", nozzles=(1,))])
     result = await plan(db_session, Service(health=(True, 2)), manager)
     assert result.maps[1].sent is None and result.flow is None
+    assert result.maps[1].reasons == (None,)
     assert any("too old" in line for line in result.log)
     manual = await plan(db_session, Service(health=(True, 2)), Manager(), source=source_3mf(plates={1: "2"}))
     assert manual.maps[1].sent is None
@@ -232,6 +233,7 @@ async def test_sidecar_4_planned_tpu_becomes_standard_explicit_is_outdated(db_se
     manager.add(h2d.id, right=(0.4, "tpu_high_flow"))
     result = await plan(db_session, Service(health=(True, 4)), manager)
     assert result.flow == ("Standard", "Standard")
+    assert result.flow_sources[1] == ("standard", h2d.id)
     assert any("TPU High Flow" in line for line in result.log)
     with pytest.raises(HTTPException) as raised:
         await plan(db_session, Service(health=(True, 4)), manager, req=request(flow=[None, "TPU High Flow"]))

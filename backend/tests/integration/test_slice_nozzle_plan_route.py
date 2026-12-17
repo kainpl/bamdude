@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -120,8 +121,9 @@ def slice_request(**fields):
     )
 
 
-async def run(db, request, sidecar, *, source=None, manager=None, target=None, slicer="bambu_studio"):
-    from backend.app.api.routes.library import _run_slicer_with_fallback
+@contextmanager
+def slicer_patched(sidecar, manager=None, slicer="bambu_studio"):
+    """The slice runs against ``sidecar`` and the printers ``manager`` holds."""
     from backend.app.services import preset_resolver, printer_manager, slicer_3mf_convert, slicer_api, slicer_routing
 
     with (
@@ -132,6 +134,13 @@ async def run(db, request, sidecar, *, source=None, manager=None, target=None, s
         patch.object(printer_manager, "printer_manager", manager or Manager()),
         patch.object(slicer_3mf_convert, "merge_plate_3mfs", side_effect=lambda parts, **_: parts[0][1]),
     ):
+        yield
+
+
+async def run(db, request, sidecar, *, source=None, manager=None, target=None, slicer="bambu_studio"):
+    from backend.app.api.routes.library import _run_slicer_with_fallback
+
+    with slicer_patched(sidecar, manager, slicer):
         return await _run_slicer_with_fallback(
             db,
             model_bytes=source if source is not None else source_3mf(),

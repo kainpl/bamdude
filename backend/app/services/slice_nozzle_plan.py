@@ -664,6 +664,7 @@ async def printers_for_slice(
     authority,
     target_printer_id: int | None,
     log: list[str] | None = None,
+    names: dict[int, str] | None = None,
 ) -> list[PrinterNozzles]:
     """The printers one slice plans from (§4): the profile's model, within the scope of the
     authority the slice door captured (read now), with a known state, by id — or the archive's
@@ -694,6 +695,8 @@ async def printers_for_slice(
             log.append(f"printer {printer.id} has no client any more: skipped")
             continue
         printers.append(nozzles)
+        if names is not None:
+            names[printer.id] = printer.name
     if not printers:
         log.append(f"no {model} printer with a known state is read")
     return printers
@@ -709,7 +712,9 @@ class NozzlePlan:
     log: tuple[str, ...]
     flow_sources: tuple[tuple[str, int | None], ...] = ()
     explicit_flow: bool = False
+    #: The names of the printers the plan read, for the preview.
     printer_names: dict[int, str] = field(default_factory=dict)
+    profile: ProfileExtruders | None = None
 
     def map_for(self, plate: int) -> list[int] | None:
         decision = self.maps.get(plate)
@@ -803,7 +808,10 @@ def _sidecar_gate(
         line = f"{reason}: the planned flow and filament map are not sent"
         logger.warning("Slice nozzle plan: %s", line)
         log.append(line)
-        kept_maps = {p: replace(d, sent=None, retry=None, retry_allowed=False) for p, d in maps.items()}
+        kept_maps = {
+            p: replace(d, sent=None, retry=None, retry_allowed=False, reasons=tuple(None for _ in d.reasons))
+            for p, d in maps.items()
+        }
         return FlowDecision(None, False, flow.log), kept_maps
 
     if not answered:
@@ -816,17 +824,20 @@ def _sidecar_gate(
         return dropped(f"the slicer sidecar (version {version or 'unknown'}) is too old for the nozzle fields")
     if version < SIDECAR_ALL_FLOWS_VERSION and flow.names is not None:
         names = list(flow.names)
+        sources = list(flow.sources)
         for i, name in enumerate(names):
             if name in ("Standard", "High Flow"):
                 continue
-            if flow.sources and flow.sources[i][0] == "person":
+            if sources and sources[i][0] == "person":
                 raise HTTPException(409, SIDECAR_OUTDATED_REFUSAL)
             names[i] = STANDARD
+            if sources:
+                sources[i] = ("standard", sources[i][1])
             log.append(
                 f"the slicer sidecar (version {version}) knows Standard and High Flow only: "
                 f"{name} on the {_side(profile, i + 1)} sliced as {STANDARD}"
             )
-        flow = replace(flow, names=tuple(names))
+        flow = replace(flow, names=tuple(names), sources=tuple(sources))
     return flow, maps
 
 
@@ -871,6 +882,7 @@ async def build_plan(
         if lost:
             log.append(f"plates {lost}: the plate's own filament map is not sent (the profile is not resolved)")
 
+    names: dict[int, str] = {}
     printers = (
         await printers_for_slice(
             db,
@@ -879,6 +891,7 @@ async def build_plan(
             authority=authority,
             target_printer_id=target_printer_id,
             log=log,
+            names=names,
         )
         if profile is not None
         else []
@@ -928,4 +941,6 @@ async def build_plan(
         log=tuple(log),
         flow_sources=flow.sources if flow.names is not None else (),
         explicit_flow=flow.explicit,
+        printer_names=names,
+        profile=profile,
     )

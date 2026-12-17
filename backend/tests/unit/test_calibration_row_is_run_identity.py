@@ -37,6 +37,7 @@ LISTING_NAMES = frozenset(
 DELEGATES: dict[str, str] = {
     "_ensure_archive_visible": "api/routes/archives.py",
     "ensure_may_print_from_archive": "api/routes/archives.py",
+    "_archive_slice_source": "api/routes/archives.py",
     "unchecked_clause": "services/archive_outcome.py",
     "live_archive_conditions": "services/order_queue.py",
     "counted": "services/statistics/outcomes.py",

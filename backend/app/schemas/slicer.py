@@ -317,6 +317,41 @@ class SliceRequest(BaseModel):
         return self
 
 
+class SlicePlanExtruder(BaseModel):
+    """One slicer extruder of the plan: the flow class it will be sliced for and where that came from."""
+
+    extruder: int
+    #: The printer's side the extruder is (an H2D's or X2D's); None for a single extruder.
+    side: Literal["left", "right"] | None
+    #: The flow name sent; None when no list is sent.
+    flow: str | None
+    source: Literal["person", "printer", "project", "profile", "standard", "none"]
+    printer_id: int | None = None
+    printer_name: str | None = None
+
+
+class SlicePlanFilament(BaseModel):
+    """One filament of the plan (``index`` from 1, in ``filament_presets`` order): the slicer
+    extruder it is sent to, and the step that placed it."""
+
+    index: int
+    side: int | None
+    reason: Literal["person", "plate", "size", "spool"] | None
+
+
+class SlicePlanPreview(BaseModel):
+    """What a slice with the same body will send about the printers' nozzles (G01·П1 §11)."""
+
+    extruders: list[SlicePlanExtruder] = Field(default_factory=list)
+    filaments: list[SlicePlanFilament] = Field(default_factory=list)
+    #: Slicer extruders a printer has at another nozzle size than the profile's.
+    closed_sides: list[int] = Field(default_factory=list)
+    #: A slice of all plates sends one map that overrides every plate's own.
+    all_plates_note: bool = False
+    #: Why the slice would be refused, in the reader's language; None when it would not.
+    refusal: str | None = None
+
+
 class SliceResponse(BaseModel):
     """Response from ``POST /library/files/{file_id}/slice``. The result lands
     in the user's library as a new ``LibraryFile`` (in the same folder as
