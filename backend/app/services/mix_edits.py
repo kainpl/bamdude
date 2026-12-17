@@ -32,7 +32,13 @@ from fastapi import HTTPException
 
 from backend.app.schemas.slicer import MixEdit
 from backend.app.services.mix_colour import colour_of, same_colour
-from backend.app.utils.mixed_filaments import Mix, project_mixes
+from backend.app.utils.mixed_filaments import (
+    Mix,
+    has_layer_height_profile,
+    mixes_follow_physical,
+    physical_slot_count,
+    project_mixes,
+)
 from backend.app.utils.threemf_tools import PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS
 
 #: Studio's ``MIN_COMPONENT_RATIO`` (``MixedFilamentDialog.cpp``): the least share a component keeps, in percent.
@@ -40,6 +46,8 @@ MIN_SHARE = 10
 #: Studio's ``kGradientMinRatio`` / ``kGradientMaxRatio``: a gradient's ends and a curve's y stay inside.
 GRADIENT_MIN, GRADIENT_MAX = 0.1, 0.9
 EDIT_INVALID = "mixed_filament_edit_invalid"
+#: Studio's process option that mixes within a layer; off, the shares round to simple fractions of whole layers.
+SUBLAYER_KEY = "enable_mixed_color_sublayer"
 
 CurvePoint = tuple[float, float, float | None, float | None]
 
@@ -200,6 +208,106 @@ def apply_mix_edits(data: bytes, edits: list[MixEdit]) -> tuple[bytes, frozenset
 
 
 @dataclass(frozen=True)
+class ProjectMixes:
+    """What a slice reads of a project's mixes, from the file in its own numbering."""
+
+    mixes: tuple[Mix, ...]
+    physical: int
+    follow_physical: bool
+    #: The file's ``filament_type`` / ``filament_colour`` per physical slot.
+    types: dict[int, str]
+    colours: dict[int, str]
+    #: The project's ``enable_mixed_color_sublayer``, as written (``None``: not set).
+    sublayer: str | None
+    #: Each slot's nozzle diameter where the project sets one (``multi_nozzle_diameter_mode``), else ``None``.
+    diameters: dict[int, float] | None
+    variable_layer_height: bool
+
+
+def _diameters(project: dict) -> dict[int, float] | None:
+    """Studio's ``filament_diameter_map``, read only in ``multi_nozzle_diameter_mode`` as its CLI reads it."""
+    if str(project.get("multi_nozzle_diameter_mode", "")).strip().lower() not in ("1", "true"):
+        return None
+    values = project.get("filament_diameter_map")
+    if not isinstance(values, list):
+        return None
+    out: dict[int, float] = {}
+    for index, value in enumerate(values):
+        try:
+            out[index + 1] = float(str(value).strip())
+        except ValueError:
+            continue
+    return out
+
+
+def read_project_mixes(data: bytes) -> ProjectMixes | None:
+    """The project's mixes and what a slice checks them against; ``None`` without mixes or a readable project."""
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as zf:
+            project = json.loads(zf.read(PROJECT_SETTINGS_PATH).decode("utf-8"))
+            mixes = project_mixes(zf)
+            if not mixes or not isinstance(project, dict):
+                return None
+            physical = physical_slot_count(zf)
+            follow = mixes_follow_physical(zf)
+            variable = has_layer_height_profile(zf)
+    except (*ZIP_READ_ERRORS, KeyError, UnicodeDecodeError, ValueError):
+        return None
+    if physical is None:
+        return None
+    mix_slots = {mix.slot for mix in mixes}
+
+    def _per_slot(key: str) -> dict[int, str]:
+        values = project.get(key)
+        if not isinstance(values, list):
+            return {}
+        return {
+            index + 1: value.strip()
+            for index, value in enumerate(values)
+            if index + 1 not in mix_slots and isinstance(value, str) and value.strip()
+        }
+
+    sublayer = project.get("enable_mixed_color_sublayer")
+    return ProjectMixes(
+        mixes=mixes,
+        physical=physical,
+        follow_physical=follow,
+        types=_per_slot("filament_type"),
+        colours=_per_slot("filament_colour"),
+        sublayer=sublayer if isinstance(sublayer, str) else None,
+        diameters=_diameters(project),
+        variable_layer_height=variable,
+    )
+
+
+def order_refusal() -> HTTPException:
+    """A physical slot after a mix (M7): the dialog's positional rows and the slot remap stand on Studio's order."""
+    return HTTPException(
+        422,
+        "A filament of this file stands after a mix, so it cannot be sliced with profiles or given another "
+        "filament; slice it as designed, or move its mixes after its filaments in Bambu Studio.",
+    )
+
+
+def broken_refusal(broken: BrokenMix) -> HTTPException:
+    """The slice job's refusal of a broken mix, named by its slot IN THE FILE: the job's channel carries a sentence."""
+    slot = broken.slot
+    if broken.reason == "component_missing":
+        return HTTPException(422, f"The mix in slot {slot} of the file is made of a filament the file does not have.")
+    if broken.reason == "component_not_physical":
+        return HTTPException(
+            422, f"The mix in slot {slot} of the file is made of another mix; only filaments can be mixed."
+        )
+    if broken.reason == "types_differ":
+        return HTTPException(
+            422,
+            f"The mix in slot {slot} of the file mixes filaments of different types; pick profiles of one type "
+            "for the filaments it is made of.",
+        )
+    return HTTPException(422, f"The mix in slot {slot} of the file mixes filaments on nozzles of different diameters.")
+
+
+@dataclass(frozen=True)
 class BrokenMix:
     """A mix Studio would not slice, by its slot in the file, and why."""
 
@@ -217,19 +325,22 @@ def broken_mixes(
 
     ``types`` are the ``filament_type`` of the profiles a slice path chose for
     the physical slots, ``diameters`` the nozzle diameter of each physical
-    slot where the slice sets one (``None``: it sets none). A slot a component
-    names that is a mix – the mix itself among them – is not physical; one
-    below 1 or past the physical slots that is no mix does not exist; a mix of
-    fewer than two components is missing one.
+    slot where the slice sets one (``None``: it sets none). The project's
+    slots are its ``physical`` ones and its mixes, in any order (a physical
+    slot after a mix slices as designed). A slot a component names that is a
+    mix – the mix itself among them – is not physical; one below 1 or past the
+    project's slots does not exist; a mix of fewer than two components is
+    missing one.
     """
     mixes = list(mixes)
     mix_slots = {mix.slot for mix in mixes}
+    total = physical + len(mix_slots)
     out: list[BrokenMix] = []
     for mix in mixes:
         components = mix.components
-        if len(components) < 2 or any(c < 1 or (c > physical and c not in mix_slots) for c in components):
+        if len(components) < 2 or any(c < 1 or c > total for c in components):
             out.append(BrokenMix(mix.slot, "component_missing"))
-        elif any(c in mix_slots or c > physical for c in components):
+        elif any(c in mix_slots for c in components):
             out.append(BrokenMix(mix.slot, "component_not_physical"))
         elif len({t for c in components if (t := types.get(c))}) > 1:
             out.append(BrokenMix(mix.slot, "types_differ"))

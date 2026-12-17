@@ -176,6 +176,8 @@ def test_broken_mixes_name_each_reason():
     assert broken_mixes([_mix(3, (1, 2))], 2, {1: "PLA", 2: "PETG"}, None) == [BrokenMix(3, "types_differ")]
     assert broken_mixes([_mix(3, (1, 2))], 2, types, {1: 0.4, 2: 0.6}) == [BrokenMix(3, "diameters_differ")]
     assert broken_mixes([_mix(3, (1, 2))], 2, types, {1: 0.4, 2: 0.40}) == []
+    # A physical slot after a mix (it slices as designed) is a physical component, not a missing one.
+    assert broken_mixes([_mix(2, (1, 3))], 2, {1: "PLA", 3: "PLA"}, None) == []
 
 
 # --- recolouring --------------------------------------------------------------------------

@@ -476,7 +476,7 @@ def plate_manual_maps(source_3mf: bytes | Path) -> dict[int, list[int]]:
     return maps
 
 
-def _profile_type(profile_json: str) -> str | None:
+def profile_filament_type(profile_json: str) -> str | None:
     """The ``filament_type`` a filament profile JSON names, or ``None``."""
     try:
         profile = json.loads(profile_json)
@@ -571,8 +571,10 @@ def substitute_unused_plate_filaments(
         if slot not in used:
             anchor = anchor_slot
             if slot in components:
-                own_type = _profile_type(items[idx])
-                anchor = next((s for s in in_range_used if own_type and _profile_type(items[s - 1]) == own_type), None)
+                own_type = profile_filament_type(items[idx])
+                anchor = next(
+                    (s for s in in_range_used if own_type and profile_filament_type(items[s - 1]) == own_type), None
+                )
                 if anchor is None:
                     continue
             substituted.append(slot)
