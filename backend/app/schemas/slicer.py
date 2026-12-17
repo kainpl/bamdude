@@ -262,6 +262,29 @@ class SliceRequest(BaseModel):
             "per source file. Falls back to the global preferred_slicer setting when null."
         ),
     )
+    filament_overrides: list[dict[str, Any] | None] | None = Field(
+        default=None,
+        max_length=16,
+        description=(
+            "The person's own filament settings per slot (G01·Н §12, upstream #3878): one sparse "
+            "``{option_key: value}`` map per entry of ``filament_presets`` (the slice's numbering), "
+            "``null`` for a slot left to its profile. Any option of the slicer's Filament tab: "
+            "written into that slot's profile after the profile and the designer's values, only into "
+            "the variant(s) the slot prints with by this slice's nozzle plan. ``null`` on a Setting "
+            "Overrides option is «not overridden». A key that names a program or plugin is refused; "
+            "an unknown, read-only or ill-typed one is dropped with a warning. Not used by a slice "
+            "as designed."
+        ),
+    )
+    filament_design_overrides: list[list[str] | None] | None = Field(
+        default=None,
+        max_length=16,
+        description=(
+            "3MF only. Per entry of ``filament_presets``, the filament setting keys the file's "
+            "designer changed for that slot to carry onto its profile (``design_overrides`` of the "
+            "filament side). Only the keys travel; the values are read from the original file."
+        ),
+    )
     mix_edits: list[MixEdit] | None = Field(
         default=None,
         description=(
@@ -278,6 +301,15 @@ class SliceRequest(BaseModel):
             "up by this many in the slice's numbering; the file's own numbers stay the mixes' identity."
         ),
     )
+
+    @model_validator(mode="after")
+    def refuse_program_filament_keys(self) -> "SliceRequest":
+        """A filament setting that names a program or plugin to run is no setting of the print (§12)."""
+        from backend.app.services.filament_overrides import REFUSED_FILAMENT_KEY, refused_keys
+
+        if refused_keys(self.filament_overrides):
+            raise ValueError(REFUSED_FILAMENT_KEY)
+        return self
 
     @model_validator(mode="after")
     def normalise_preset_refs(self) -> "SliceRequest":

@@ -40,6 +40,7 @@ import json
 import logging
 import re
 import zipfile
+from collections.abc import Mapping
 from copy import copy
 from io import BytesIO
 from shutil import copyfileobj
@@ -264,6 +265,79 @@ def overrides_from_config(config: Any) -> list[DesignOverride]:
     return overrides
 
 
+class FilamentDesignOverride(NamedTuple):
+    """One filament setting the designer changed for a slot of the file (G01·Н §12)."""
+
+    key: str
+    #: The slot's value (its first entry), as the dialog shows it.
+    value: Any
+    #: A dual-nozzle project's value per variant, by variant name; empty when it keeps one.
+    by_variant: dict[str, Any]
+    printer_coupled: bool
+
+
+def _config_slot_entries(config: dict, key: str, slot: int, count: int) -> list[tuple[str | None, Any]]:
+    """The project's entries of ``key`` for 0-based filament ``slot``: one per filament, or on a
+    dual-nozzle project one per (filament, variant) laid out by ``filament_self_index``, each with
+    its variant's name when ``filament_extruder_variant`` is laid out the same way."""
+    values = config.get(key)
+    if not isinstance(values, list):
+        return []
+    names = config.get("filament_extruder_variant")
+    names = names if isinstance(names, list) and len(names) == len(values) else [None] * len(values)
+    if len(values) == count:
+        return [(None, values[slot])]
+    owners = config.get("filament_self_index")
+    if isinstance(owners, list) and len(owners) == len(values):
+        return [
+            (name if isinstance(name, str) and name else None, value)
+            for owner, name, value in zip(owners, names, values, strict=True)
+            if str(owner).strip() == str(slot + 1)
+        ]
+    return []
+
+
+def filament_overrides_from_config(config: Any) -> dict[int, list[FilamentDesignOverride]]:
+    """Per file slot (from 1), the filament settings its designer changed away from the system
+    preset (``different_settings_to_system[slot]``) that the config holds a value for; neither a
+    key naming a program or plugin nor the filament's identity is offered."""
+    from backend.app.services.filament_overrides import is_read_only
+
+    if not isinstance(config, dict):
+        return {}
+    changed = config.get("different_settings_to_system")
+    filaments = config.get("filament_settings_id")
+    if not isinstance(changed, list) or not isinstance(filaments, list) or len(changed) != len(filaments) + 2:
+        return {}
+    count = len(filaments)
+    offered: dict[int, list[FilamentDesignOverride]] = {}
+    for slot in range(1, count + 1):
+        items = []
+        for key in _split_changed_keys(changed[slot]):
+            if key in REFUSED_KEYS or is_read_only(key):
+                continue
+            entries = _config_slot_entries(config, key, slot - 1, count)
+            if not entries:
+                continue
+            by_variant = {name: value for name, value in entries if name} if len(entries) > 1 else {}
+            items.append(FilamentDesignOverride(key, entries[0][1], by_variant, is_printer_coupled(key)))
+        if items:
+            offered[slot] = sorted(items, key=lambda item: item.key)
+    return offered
+
+
+def extract_design_filament_overrides(zip_bytes: bytes) -> dict[int, list[FilamentDesignOverride]]:
+    """:func:`filament_overrides_from_config` of a 3MF – read from the ORIGINAL file, by its slots."""
+    try:
+        with zipfile.ZipFile(BytesIO(zip_bytes), "r") as zf:
+            if _PROJECT_SETTINGS not in zf.namelist():
+                return {}
+            config = json.loads(zf.read(_PROJECT_SETTINGS).decode("utf-8"))
+    except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError):
+        return {}
+    return filament_overrides_from_config(config)
+
+
 def apply_design_overrides(process_json: str, overrides: list[DesignOverride], selected_keys: list[str]) -> str:
     """Write the selected designer values into the outgoing process JSON.
 
@@ -311,7 +385,20 @@ def changed_process_keys(before_json: str, after_json: str) -> set[str]:
 
 def record_process_changes(data: bytes, keys: set[str]) -> bytes:
     """Mark the emitted overrides so Bambu Studio reapplies them on reopen."""
-    if not keys:
+    return _record_changes(data, {0: keys})
+
+
+def record_filament_changes(data: bytes, changed: Mapping[int, set[str]]) -> bytes:
+    """Mark each slot's emitted filament settings (slot from 1) the way :func:`record_process_changes`
+    marks the process's, so Bambu Studio shows them as the project's own on reopen (G01·Н §12)."""
+    return _record_changes(data, {slot: keys for slot, keys in changed.items() if slot >= 1})
+
+
+def _record_changes(data: bytes, keys_at: Mapping[int, set[str]]) -> bytes:
+    """Add ``keys_at[i]`` to ``different_settings_to_system[i]`` (``[process, *filaments, printer]``):
+    only keys the config holds, only an index of a filament the file has; the bytes as they were
+    when nothing changes or the layout is not understood."""
+    if not any(keys_at.values()):
         return data
     try:
         with zipfile.ZipFile(BytesIO(data)) as source:
@@ -322,17 +409,18 @@ def record_process_changes(data: bytes, keys: set[str]) -> bytes:
                 return data
             changed = config.get("different_settings_to_system")
             filaments = config.get("filament_settings_id")
-            if not (
-                isinstance(filaments, list)
-                and isinstance(changed, list)
-                and len(changed) == len(filaments) + 2
-                and isinstance(changed[0], str)
-            ):
+            if not (isinstance(filaments, list) and isinstance(changed, list) and len(changed) == len(filaments) + 2):
                 return data
-            new_keys = keys.intersection(config).difference(_split_changed_keys(changed[0]))
-            if not new_keys:
+            touched = False
+            for index, keys in keys_at.items():
+                if not keys or not 0 <= index <= len(filaments) or not isinstance(changed[index], str):
+                    continue
+                new_keys = keys.intersection(config).difference(_split_changed_keys(changed[index]))
+                if new_keys:
+                    changed[index] = ";".join([*_split_changed_keys(changed[index]), *sorted(new_keys)])
+                    touched = True
+            if not touched:
                 return data
-            changed[0] = ";".join([*_split_changed_keys(changed[0]), *sorted(new_keys)])
             buffer = BytesIO()
             with zipfile.ZipFile(buffer, "w") as output:
                 output.comment = source.comment

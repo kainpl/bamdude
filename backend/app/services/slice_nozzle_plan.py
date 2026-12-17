@@ -762,6 +762,8 @@ class NozzlePlan:
     #: The names of the printers the plan read, for the preview.
     printer_names: dict[int, str] = field(default_factory=dict)
     profile: ProfileExtruders | None = None
+    #: The resolved printer profile's values, for the variant a slot's filament settings go to (G01·Н §12).
+    printer_values: dict | None = None
 
     def map_for(self, plate: int) -> list[int] | None:
         decision = self.maps.get(plate)
@@ -914,9 +916,11 @@ async def build_plan(
 
     log: list[str] = []
     profile = None
+    printer_values = None
     try:
         resolved = await service.resolve_profile(printer_json, "machine")
         reason = resolved.reason
+        printer_values = resolved.values
         if resolved.values is not None:
             profile = profile_extruders(resolved.values)
             reason = "it names no extruder layout" if profile is None else reason
@@ -990,4 +994,5 @@ async def build_plan(
         explicit_flow=flow.explicit,
         printer_names=names,
         profile=profile,
+        printer_values=printer_values,
     )

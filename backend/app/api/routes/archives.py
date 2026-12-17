@@ -55,7 +55,7 @@ from backend.app.services import archive_listing, archive_outcome, meter_watch, 
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
-from backend.app.services.design_settings import file_slicer, overrides_from_config
+from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
@@ -3642,6 +3642,7 @@ async def get_archive_plates(
     # the offer appear and disappear depending on which door the same 3MF was
     # opened from. One ZIP open, two answers.
     design_overrides: list[dict] = []
+    design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
     # The bed the file was prepared for, for the preview grid (upstream #3813).
@@ -3652,12 +3653,16 @@ async def get_archive_plates(
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
-                    design_overrides = [
-                        o._asdict()
-                        for o in overrides_from_config(json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8")))
-                    ]
+                    project_config = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
+                    design_overrides = [o._asdict() for o in overrides_from_config(project_config)]
+                    # The filament side, per file slot (G01·Н §12): the Filament tab offers them by key.
+                    design_filament_overrides = {
+                        str(slot): [o._asdict() for o in items]
+                        for slot, items in filament_overrides_from_config(project_config).items()
+                    }
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+                    design_filament_overrides = {}
             design_slicer = file_slicer(zf)
     except Exception:
         pass
@@ -3702,6 +3707,7 @@ async def get_archive_plates(
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "design_overrides": design_overrides,
+            "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
         }
 
@@ -3742,6 +3748,7 @@ async def get_archive_plates(
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
+        "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
     }
 

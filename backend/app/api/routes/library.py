@@ -111,9 +111,12 @@ from backend.app.services.design_settings import (
     DesignOverride,
     apply_design_overrides,
     changed_process_keys,
+    extract_design_filament_overrides,
     extract_design_process_overrides,
+    filament_overrides_from_config,
     file_slicer,
     overrides_from_config,
+    record_filament_changes,
     record_process_changes,
 )
 from backend.app.services.dialog_filaments import mix_fields
@@ -3295,6 +3298,80 @@ def _union_of(plates_printed: dict[int, set[int] | None]) -> set[int] | None:
     return set().union(*(slots for slots in plates_printed.values() if slots is not None))
 
 
+async def _apply_filament_settings(
+    service, request, plan, filament_jsons: list[str], original: bytes | None
+) -> tuple[list[str], dict[int, set[str]]]:
+    """Each slot's carried designer values and typed values, written into its filament profile
+    (G01·Н §12): profile → the file's value → the typed one, into the variant(s) the slot prints
+    with by ``plan``. The designer's values are read from the ORIGINAL file by its slot. Returns
+    the profiles and, per slot, the keys written (for Studio's record of the project's changes)."""
+    from backend.app.services.filament_overrides import (
+        NULLABLE_KEYS,
+        DesignValue,
+        apply_filament_overrides,
+        slot_flows,
+        slot_sides,
+        variant_indices,
+    )
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    count = len(filament_jsons)
+    typed_all = list(request.filament_overrides or [])
+    picked_all = list(request.filament_design_overrides or [])
+    for kind, given in (("typed", typed_all), ("designer", picked_all)):
+        if len(given) > count:
+            logger.warning(
+                "Ignoring %s filament settings for %d slot(s) past the %d filament(s) of the slice",
+                kind,
+                len(given) - count,
+                count,
+            )
+    offered = (
+        await asyncio.to_thread(extract_design_filament_overrides, original)
+        if original is not None and any(picked_all[:count])
+        else {}
+    )
+    flows = slot_flows(plan)
+    printer_values = plan.printer_values if plan is not None else None
+    profiles = list(filament_jsons)
+    written: dict[int, set[str]] = {}
+    for slot in range(1, count + 1):
+        typed = typed_all[slot - 1] if slot - 1 < len(typed_all) else None
+        picked = picked_all[slot - 1] if slot - 1 < len(picked_all) else None
+        from_file = {item.key: item for item in offered.get(slot, [])}
+        values: dict[str, object] = {}
+        for key in picked or []:
+            item = from_file.get(key)
+            if item is None:
+                logger.info("Filament %d: the file does not change %s; not carried", slot, key)
+                continue
+            values[key] = DesignValue(item.value, item.by_variant)
+        if isinstance(typed, dict):
+            values.update(typed)
+        if not values:
+            continue
+        base = None
+        try:
+            base = (await service.resolve_profile(profiles[slot - 1], "filament")).values
+        except SlicerApiUnavailableError:
+            base = None
+        variants = variant_indices(base, printer_values, slot_sides(plan, slot), flows) if base is not None else None
+        before = profiles[slot - 1]
+        profiles[slot - 1], warnings = apply_filament_overrides(
+            before, values, variants, frozenset(base) | NULLABLE_KEYS if base is not None else None, base
+        )
+        for warning in warnings:
+            logger.warning("Filament %d setting not applied – %s", slot, warning)
+        written[slot] = changed_process_keys(before, profiles[slot - 1])
+        logger.info(
+            "Filament %d: %s written into variant(s) %s",
+            slot,
+            sorted(written[slot]),
+            variants if variants is not None else "all",
+        )
+    return profiles, written
+
+
 async def _component_types(service, filament_jsons: list[str], file_mixes: ProjectMixes) -> dict[int, str]:
     """The ``filament_type`` of the profile picked for each slot a mix is made of (Studio's check of a mix).
 
@@ -3687,6 +3764,7 @@ async def _run_slicer_with_fallback(
     # on the colours each path cuts with, and the sublayer value the slice runs with.
     profile_bytes = primary_bytes
     sublayer_from_chain = False
+    filament_changes: dict[int, set[str]] = {}
     if stop == "mixes" and file_mixes is None:
         return MixFacts(())
     if file_mixes is not None:
@@ -3811,6 +3889,10 @@ async def _run_slicer_with_fallback(
                 logger.info("Slice nozzle plan for %s: %s", model_filename, line)
         if stop == "plan":
             return plan
+        if not embedded_mode and (request.filament_overrides or request.filament_design_overrides):
+            filament_jsons, filament_changes = await _apply_filament_settings(
+                service, request, plan, filament_jsons, model_bytes if is_3mf else None
+            )
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
@@ -4024,7 +4106,7 @@ async def _run_slicer_with_fallback(
             )
 
     if chosen == "bambu_studio" and request.export_3mf and not used_embedded_settings:
-        from backend.app.api.routes.slicer_presets import is_stock_bambu_process
+        from backend.app.api.routes.slicer_presets import is_stock_bambu_preset, is_stock_bambu_process
 
         changes = changed_process_keys(process_as_selected, presets["process"])
         if sublayer_from_chain:
@@ -4033,6 +4115,17 @@ async def _run_slicer_with_fallback(
             changes.discard(SUBLAYER_KEY)
         if changes and await is_stock_bambu_process(db, user, request.process_preset):
             result = result._replace(content=await asyncio.to_thread(record_process_changes, result.content, changes))
+        stock_filaments = {
+            slot: keys
+            for slot, keys in filament_changes.items()
+            if keys
+            and slot - 1 < len(request.filament_presets)
+            and await is_stock_bambu_preset(db, user, request.filament_presets[slot - 1], "filament")
+        }
+        if stock_filaments:
+            result = result._replace(
+                content=await asyncio.to_thread(record_filament_changes, result.content, stock_filaments)
+            )
 
     return result, used_embedded_settings
 
@@ -5736,6 +5829,7 @@ async def get_library_file_plates(
     # the ZIP already being opened for the embedded preset names — one open, two
     # answers, and both degrade to "nothing to offer" on any parse failure.
     design_overrides: list[dict] = []
+    design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
     try:
@@ -5745,12 +5839,16 @@ async def get_library_file_plates(
             embedded_filaments = extract_embedded_filament_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
-                    design_overrides = [
-                        o._asdict()
-                        for o in overrides_from_config(json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8")))
-                    ]
+                    project_config = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
+                    design_overrides = [o._asdict() for o in overrides_from_config(project_config)]
+                    # The filament side, per file slot (G01·Н §12): the Filament tab offers them by key.
+                    design_filament_overrides = {
+                        str(slot): [o._asdict() for o in items]
+                        for slot, items in filament_overrides_from_config(project_config).items()
+                    }
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+                    design_filament_overrides = {}
             design_slicer = file_slicer(zf)
     except Exception:
         pass
@@ -5787,6 +5885,7 @@ async def get_library_file_plates(
             "embedded_process": embedded_presets["process"],
             "embedded_filaments": embedded_filaments,
             "design_overrides": design_overrides,
+            "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
         }
 
@@ -5823,6 +5922,7 @@ async def get_library_file_plates(
         "embedded_process": embedded_presets["process"],
         "embedded_filaments": embedded_filaments,
         "design_overrides": design_overrides,
+        "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
     }
 

@@ -104,8 +104,8 @@ async def test_a_printer_preset_is_flattened_as_a_machine(async_client: AsyncCli
 
 async def test_another_slot_is_refused(async_client: AsyncClient, db_session):
     r = await async_client.get(
-        "/api/v1/slicer/preset-values", params={"source": "standard", "id": "Generic PLA", "slot": "filament"}
+        "/api/v1/slicer/preset-values", params={"source": "standard", "id": "Generic PLA", "slot": "plate"}
     )
 
     assert r.status_code == 400
-    assert r.json()["detail"] == "Only the 'process' and 'printer' slots are supported"
+    assert r.json()["detail"] == "Only the 'process', 'printer' and 'filament' slots are supported"
