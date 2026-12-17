@@ -111,6 +111,9 @@ class PrintQueueItemCreate(FilamentRoutingChoices, AutoEjectSelection):
     project_id: int | None = None
     # The order line this print is for; travels queue → dispatcher → archive.
     project_line_id: int | None = None
+    # Remove the library file once the print has started (N07, upstream #3880). Asks the library's delete right
+    # (``library_cleanup_rights``); means nothing for an archive, a queue job's copy or an external file.
+    cleanup_library_after_dispatch: bool = False
 
 
 class PrintQueueNextBatchCreate(BaseModel):

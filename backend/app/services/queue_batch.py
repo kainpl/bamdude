@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal
@@ -387,6 +388,7 @@ async def enqueue_batch_copies(
     requirements_cache=None,
     consumption: PlanConsumption | LegacyPlanPublication | None = None,
     authority=None,
+    cleanup_identity: dict | None = None,
 ) -> tuple[list[PrintQueueItem], str | None]:
     """Append ``count`` identical pending items to the given printer's queue.
 
@@ -593,6 +595,10 @@ async def enqueue_batch_copies(
                             created_by_id=creator_id,
                             project_id=project_id,
                             project_line_id=line_id,
+                            # «Remove from the library once it has started printing» (N07): every copy
+                            # carries it, as a queue add's do -- whichever starts first removes the file,
+                            # the rest print from their own bytes.
+                            cleanup_library_identity=deepcopy(cleanup_identity),
                         )
                     )
                 session.add_all(items)

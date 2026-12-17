@@ -2281,7 +2281,7 @@ const PrinterCard = memo(function PrinterCard({
   const [showDiagnostic, setShowDiagnostic] = useState(false);
   const [showMacrosMenu, setShowMacrosMenu] = useState(false);
   const closePrinterInfo = useCallback(() => setShowPrinterInfo(false), []);
-  const [printAfterUpload, setPrintAfterUpload] = useState<{ id: number; filename: string } | null>(null);
+  const [printAfterUpload, setPrintAfterUpload] = useState<{ id: number; filename: string; created: boolean } | null>(null);
   // ⚠️ Separate from ``printAfterUpload`` on purpose. That one is the
   // upload-and-print BUTTON, which is still Direct-Print: transient upload,
   // print now, delete after dispatch. A DROP now queues instead — several files
@@ -7923,7 +7923,7 @@ const PrinterCard = memo(function PrinterCard({
               if (uploadedFile.outcome === 'created') api.deleteLibraryFile(uploadedFile.id).catch(() => {});
               return t('printers.incompatibleFile', 'This file was sliced for {{slicedFor}}, but this printer is a {{printerModel}}', { slicedFor, printerModel });
             }
-            setPrintAfterUpload({ id: uploadedFile.id, filename: uploadedFile.filename });
+            setPrintAfterUpload({ id: uploadedFile.id, filename: uploadedFile.filename, created: uploadedFile.outcome === 'created' });
           }}
         />
       )}
@@ -7931,7 +7931,13 @@ const PrinterCard = memo(function PrinterCard({
       {/* Print Modal (after upload) — Direct-Print flow: the upload is transient,
           so the library row + disk file get deleted after the print dispatches
           (upstream #730 / #1682b695). Every other api.printLibraryFile caller
-          (File Manager Print, Project Detail Print) leaves the flag unset. */}
+          (File Manager Print, Project Detail Print) leaves the flag unset. Only
+          a row this upload created is transient: one the library already held
+          (the same content already there, or a row whose stored copy had gone
+          missing and that the upload put back) stays. The print door refuses
+          the removal without library:delete_own / delete_all (#3880); the
+          upload is the user's own, so either right is enough, and without them
+          the file stays. */}
       {printAfterUpload && (
         <PrintModal
           mode="reprint"
@@ -7940,7 +7946,9 @@ const PrinterCard = memo(function PrinterCard({
           initialSelectedPrinterIds={[printer.id]}
           onClose={() => setPrintAfterUpload(null)}
           onSuccess={() => setPrintAfterUpload(null)}
-          cleanupLibraryAfterDispatch
+          cleanupLibraryAfterDispatch={
+            printAfterUpload.created && (hasPermission('library:delete_own') || hasPermission('library:delete_all'))
+          }
         />
       )}
 

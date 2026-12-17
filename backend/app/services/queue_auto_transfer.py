@@ -69,6 +69,7 @@ _CARRY = (
     "auto_eject",
     "auto_eject_settings",
     "nozzle_mapping",
+    "cleanup_library_identity",
 )
 
 

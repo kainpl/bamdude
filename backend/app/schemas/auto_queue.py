@@ -80,6 +80,8 @@ class AutoQueueItemCreate(AutoEjectSelection):
 
     # Batch: create N copies sharing a batch_id (1..999), like print_queue
     quantity: int = Field(default=1, ge=1, le=999)
+    # Remove the library file once the print has started (N07), as the printer queue's field says.
+    cleanup_library_after_dispatch: bool = False
 
     @model_validator(mode="before")
     @classmethod

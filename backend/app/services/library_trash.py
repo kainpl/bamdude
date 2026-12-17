@@ -614,8 +614,8 @@ class LibraryTrashService:
     async def purge_rows(self, db: AsyncSession, file: LibraryFile, *, reason=queue_source_release.REASON_FILE_DELETED):
         """Flush-only shared hard-delete phase under the caller's whole plan.
 
-        After its commit the caller runs ``library_delete_cleanup.finish`` and
-        ``queue_source_release.recount_released_queues``, both outside the plan.
+        After its commit the caller runs ``library_delete_cleanup.finish`` outside the
+        plan, which first runs ``queue_source_release.recount_released_queues``.
         """
         from backend.app.services.content_delete_rows import library_rows
         from backend.app.services.library_delete_scope import require_library_plan

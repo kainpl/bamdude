@@ -8552,6 +8552,8 @@ export interface OrderNeeds { project_id: number; rows: NeedRow[]; unknown_print
 export interface FarmNeeds { rows: FarmRow[]; orders_count: number; unknown_prints: number; stock_unavailable: boolean; assumptions: string[] }
 
 export interface PrintQueueItemCreate {
+  /** Remove the library file once this job has started printing (#3880); needs the library's delete right. */
+  cleanup_library_after_dispatch?: boolean;
   feed_policy?: FeedPolicy;
   force_color_match?: boolean;
   allow_base_material_match?: boolean;
@@ -9034,6 +9036,8 @@ export interface AutoQueuePendingSummary {
 }
 
 export interface AutoQueueItemCreate {
+  /** Remove the library file once this job has started printing (#3880); needs the library's delete right. */
+  cleanup_library_after_dispatch?: boolean;
   feed_policy?: FeedPolicy;
   archive_id?: number | null;
   library_file_id?: number | null;

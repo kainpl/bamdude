@@ -191,6 +191,10 @@ class AutoQueueItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
+    # «Remove from the library once it has started printing» (m315, N07): the printer row's own column, carried
+    # to the row this one is promoted to (``PrintQueueItem.cleanup_library_identity``).
+    cleanup_library_identity: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Relationships
     archive: Mapped["PrintArchive | None"] = relationship()
     library_file: Mapped["LibraryFile | None"] = relationship()

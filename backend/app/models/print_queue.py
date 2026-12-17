@@ -264,6 +264,13 @@ class PrintQueueItem(Base):
     # User tracking
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
+    # «Remove from the library once it has started printing» (m315, N07): the library file's incarnation its
+    # author agreed to remove (``LibraryIdentity`` fields, captured when the row was queued), never a flag or a
+    # path. The dispatch removes that file once the printer accepted the print, if it is still that file and the
+    # author still may delete it; the print itself reads its own copy (``queue_sources``). Moves with the job
+    # (promotion, transfer to AutoQueue); a copy (Clone, Retry) starts without it.
+    cleanup_library_identity: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # The recovery_identity of the AutoQueue row this row was promoted from (m217), written only by the promotion:
     # the lineage a slicer connector follows, where the numeric id below may name a different row after a reuse.
     source_auto_identity: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)

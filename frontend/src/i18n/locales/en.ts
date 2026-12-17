@@ -3267,6 +3267,9 @@ export default {
       nothingQueued: 'Nothing was added to the queue.',
       partial: 'Added to the queue: {{success}} of {{total}}. The other {{failed}} were not added.',
       reasonFor: '{{printers}}: {{reason}}',
+      removalNotStored: 'The file stays in the library: its removal was asked with a request that was not added.',
+      removalLeavesSoon:
+        "The file leaves the library once the job that asked for its removal starts: add the rest before then, or later from the print's archive.",
       deselected: 'The printers that already took it are unticked, so pressing Add again cannot give them a second job.',
       quantityLeft: 'The quantity now asks for the {{count}} copies still missing, not the whole batch again.',
       uncertain: 'It is not clear whether the job was added – no answer came back. The queue has been refreshed; check it before adding the job again.',
@@ -7943,6 +7946,7 @@ export default {
     runningWithProgress: '{{name}} - {{stage}} ({{percent}}%) - {{elapsed}}',
     queuedToast: 'Queued: {{name}} - {{elapsed}}',
     completedToast: 'Sliced {{name}}',
+    addToQueue: 'Add to queue',
     externalFallbackToast: 'Sliced {{name}}, but it could not be written to the external folder ({{reason}}) – saved to the library instead.',
     failedToast: 'Slicing {{name}} failed: {{detail}}',
     failed: 'Slice failed',
@@ -13240,6 +13244,7 @@ export default {
 
   // Print modal
   printModal: {
+    removeAfterStart: 'Remove from the library for good once it has started printing (the archive keeps a copy)',
     plateNumber: 'Plate {{number}}',
     eventMacros: 'Macros',
     eventMacrosCount: '{{selected}} of {{total}}',

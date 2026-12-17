@@ -42,7 +42,8 @@ vi.mock('../../components/PrintModal', async () => {
     archiveName: string;
     preselectedPlateId?: number | null;
     preselectedPlateIds?: number[];
-    groupBadge?: { current: number; total: number; units: number };
+    groupBadge?: { current: number; total: number; units: number; members: number };
+    fileAskedAgainLater?: boolean;
     sequence?: { current: number; total: number };
     autoSubmitWhenUnambiguous?: boolean;
     onAutoSubmitRefused?: () => void;
@@ -84,6 +85,8 @@ vi.mock('../../components/PrintModal', async () => {
         'data-badge-current': String(props.groupBadge?.current ?? ''),
         'data-badge-total': String(props.groupBadge?.total ?? ''),
         'data-badge-units': String(props.groupBadge?.units ?? ''),
+        'data-badge-members': String(props.groupBadge?.members ?? ''),
+        'data-asked-again': String(props.fileAskedAgainLater === true),
         'data-sequence': props.sequence ? `${props.sequence.current}/${props.sequence.total}` : '',
         'data-auto': String(props.autoSubmitWhenUnambiguous === true),
       },
@@ -209,6 +212,28 @@ describe('QueueSequencer over groups', () => {
     await waitFor(() => expect(dialog()).toBeInTheDocument());
     expect(dialog().getAttribute('data-plates')).toBe('[1,2]');
     expect(dialog().getAttribute('data-badge-units')).toBe('2');
+    // Two plates, one file: the dialog stands for one member, so its answer goes to no other file.
+    expect(dialog().getAttribute('data-badge-members')).toBe('1');
+  });
+
+  it('tells a dialog when a later one of the run asks about the same file', async () => {
+    // File 1's plates need different filaments, so they fall into two groups: it is asked about twice.
+    const split = meta(1, 'PETG', 2);
+    split.plates[1] = { ...split.plates[1], filament_types: ['ABS'] };
+    serveGrouping([split, meta(2, 'PETG')]);
+    const onDone = vi.fn();
+    render(<Run files={[file(1), file(2)]} onDone={onDone} />);
+
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+    expect(dialog().getAttribute('data-file')).toBe('1');
+    expect(dialog().getAttribute('data-badge-members')).toBe('2');
+    expect(dialog().getAttribute('data-asked-again')).toBe('true');
+
+    await queueIt();
+
+    await waitFor(() => expect(dialog().getAttribute('data-plates')).toBe('[2]'));
+    expect(dialog().getAttribute('data-file')).toBe('1');
+    expect(dialog().getAttribute('data-asked-again')).toBe('false');
   });
 
   it('abandoning a group returns its unqueued files and stops', async () => {

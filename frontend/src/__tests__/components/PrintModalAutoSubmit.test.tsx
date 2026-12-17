@@ -177,14 +177,14 @@ describe('the group toggle', () => {
     );
   });
 
-  const mountWithBadge = (units: number, applyToRest?: boolean) =>
+  const mountWithBadge = (units: number, applyToRest?: boolean, members = units) =>
     render(
       <PrintModal
         mode="add-to-queue"
         archiveId={1}
         archiveName="Bracket"
         initialSelectedPrinterIds={[1]}
-        groupBadge={{ current: 1, total: 2, units }}
+        groupBadge={{ current: 1, total: 2, units, members }}
         applyToRest={applyToRest}
         onApplyToRestChange={onApplyToRestChange}
         onClose={vi.fn()}
@@ -223,5 +223,19 @@ describe('the group toggle', () => {
 
     const label = await findByHint(/other 3 files/i);
     expect(label).toBeInTheDocument();
+  });
+
+  it('counts files in its hint, not plates', async () => {
+    // Two files, five plates: the answer goes to one other file.
+    mountWithBadge(5, undefined, 2);
+
+    expect(await findByHint(/^The other file goes in/i)).toBeInTheDocument();
+  });
+
+  it('⚠️ does not offer it for one file of several plates – its plates are one dialog', async () => {
+    mountWithBadge(3, undefined, 1);
+
+    await screen.findByText('Bracket');
+    expect(screen.queryByRole('checkbox', { name: /apply to the rest/i })).not.toBeInTheDocument();
   });
 });

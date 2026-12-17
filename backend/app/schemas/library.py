@@ -484,7 +484,8 @@ class FilePrintRequest(FilamentRoutingChoices):
     # been created and the print has been dispatched. Used by the Printers-page
     # Direct-Print flow (click / drag-drop a file onto a printer card) so the
     # transient upload doesn't linger in File Manager. Cleanup is skipped on
-    # external library files. Upstream #730 / #1682b695.
+    # external library files. Upstream #730 / #1682b695. Asks the library's
+    # delete right (``library_cleanup_rights``, N07).
     cleanup_library_after_dispatch: bool = False
 
 

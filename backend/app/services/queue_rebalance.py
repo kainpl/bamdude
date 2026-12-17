@@ -2838,6 +2838,8 @@ async def _write_group(
         project_id, _ = await resolve_link(db, None, companions.project_line_id)
     item.archive_id = None
     item.library_file_id = file.id
+    # The job prints another file now: the removal its author asked for was of the file it leaves (N07).
+    item.cleanup_library_identity = None
     item.plate_id = req.resolved_plate_id
     item.target_model = to_model
     item.required_filament_types = json.dumps(list(dict.fromkeys(f["type"] for f in req.used_filaments)))

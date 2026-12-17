@@ -47,6 +47,7 @@ from backend.app.services.filament_intake import (
 )
 from backend.app.services.filament_policy import choices_policy, record_queue_source, serialize_policy
 from backend.app.services.filament_requirements import PrintRequirementsCache
+from backend.app.services.library_cleanup_rights import removal_identity
 from backend.app.services.library_helpers import NOT_SLICED_DETAIL, UNSLICED_PROJECT_DETAIL, sliced_source_refusal
 from backend.app.services.order_filing import resolve_line_id, resolve_link
 from backend.app.services.printer_manager import printer_manager
@@ -217,6 +218,8 @@ async def add_items_to_printer_queue(
     # ``expire_on_commit=True``.
     printer_swap_on = bool(queue.printer and queue.printer.swap_mode_enabled)
     printer_id = queue.printer_id
+    # N07: the file the author asked to remove once it prints, as the row read now (the right was the door's).
+    cleanup_identity = removal_identity(library_file) if data.cleanup_library_after_dispatch else None
     plan = plan_capture(archive=archive, library_file=library_file)
     await db.commit()
     staged = await capture_staged(plan)
@@ -248,6 +251,7 @@ async def add_items_to_printer_queue(
             publication_receipt=publication_receipt,
             authority=authority,
             queue_identity=queue.recovery_identity,
+            cleanup_identity=cleanup_identity,
         )
     except BaseException:
         await discard_staged(staged)
@@ -499,6 +503,7 @@ async def _publish_items(
     publication_receipt: PublicationReceipt | None = None,
     authority=None,
     queue_identity: str | None = None,
+    cleanup_identity: dict | None = None,
 ) -> list[int]:
     """Publish the captured bytes and write the rows in ONE transaction (§5 step 6).
 
@@ -621,6 +626,7 @@ async def _publish_items(
                         status="pending",
                         batch_id=batch_id,
                         created_by_id=creator.id if creator else None,
+                        cleanup_library_identity=deepcopy(cleanup_identity),
                     )
                 )
             await place_pending_block(
@@ -670,6 +676,7 @@ def _new_rows_for_data(
     archive_id: int | None,
     library_file_id: int | None,
     eject: tuple[bool, dict],
+    cleanup_identity: dict | None = None,
 ) -> list[PrintQueueItem]:
     """Build one requested plate's rows without assigning their queue position.
 
@@ -736,6 +743,7 @@ def _new_rows_for_data(
             status="pending",
             batch_id=batch_id,
             created_by_id=current_user.id if current_user else None,
+            cleanup_library_identity=deepcopy(cleanup_identity),
         )
         for _ in range(data.quantity)
     ]
@@ -866,6 +874,8 @@ async def add_next_block_to_printer_queue(
     effective_project_ids = await _effective_project_ids(db, data_items)
     printer_id = queue.printer_id
     printer_swap_on = bool(queue.printer and queue.printer.swap_mode_enabled)
+    # N07, as the add above: read now, stored on the rows whose plate asked for it.
+    removable = removal_identity(library_file)
     await db.commit()
     staged = await capture_staged(plan_capture(archive=archive, library_file=library_file))
     try:
@@ -925,6 +935,7 @@ async def add_next_block_to_printer_queue(
                             archive_id=data.archive_id,
                             library_file_id=data.library_file_id,
                             eject=eject,
+                            cleanup_identity=removable if data.cleanup_library_after_dispatch else None,
                         )
                     )
                 await place_pending_block(

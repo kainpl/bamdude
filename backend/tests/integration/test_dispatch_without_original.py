@@ -44,6 +44,7 @@ from backend.app.services import queue_sources
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.print_run_binding import discard_print_run
 from backend.app.services.printer_manager import printer_manager
+from backend.tests.auth_helpers import mint_admin_authority
 from backend.tests.fixtures.filament_routing_cases import write_routing_3mf
 from backend.tests.integration.queue_test_database import test_engine  # noqa: F401
 from backend.tests.integration.test_filament_routing_dispatch import setup_source
@@ -607,6 +608,8 @@ async def test_transient_cleanup_starts_a_fresh_plan_only_after_the_routing_sess
         requested_by_user_id=None,
         requested_by_username=None,
         cleanup_library_after_dispatch=True,
+        # The removal is a delayed write: it is asked again of whoever printed.
+        authority=await mint_admin_authority(db_session),
     )
     job = service._queued_jobs[0]
     await service._run_active_job(job)

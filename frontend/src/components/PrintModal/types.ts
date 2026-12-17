@@ -132,9 +132,14 @@ export interface PrintModalProps {
    *
    *  Takes precedence over ``preselectedPlateId`` when both are given. */
   preselectedPlateIds?: number[];
-  /** Position of this dialog in a run over GROUPS, with the group's size.
-   *  Rendered as a badge; display only, exactly like ``sequence``. */
-  groupBadge?: { current: number; total: number; units: number };
+  /** Position of this dialog in a run over GROUPS, with the group's size:
+   *  ``units`` its plates (the badge), ``members`` the dialogs it stands for
+   *  (one per file, or per copy), which is what «apply to the rest» answers. */
+  groupBadge?: { current: number; total: number; units: number; members: number };
+  /** A later dialog of the same run asks about this file again (its plates fell
+   *  into another group): «remove once it prints» is not offered here, as it
+   *  could take the file before that dialog is answered. */
+  fileAskedAgainLater?: boolean;
   /** Open on this many copies IN TOTAL — the count the caller already knows,
    *  such as an order plan row's. The quantity opens in «total» mode, so ticking
    *  four printers deals 40 as 10 each instead of sending 40 to every one; the
@@ -236,8 +241,10 @@ export interface PrintModalProps {
    *  row already carries the answer, and re-asking handed the dialog's own
    *  proposal to every member that submits silently. */
   orderAnswered?: boolean;
-  /** Delete the LibraryFile after dispatch — used by the Printers-page Direct-Print flow
-   *  so transient uploads don't linger in File Manager. Only applies to library-file prints. */
+  /** Delete the LibraryFile once its print has started — used by the Printers-page Direct-Print flow
+   *  so transient uploads don't linger in File Manager. Only applies to library-file prints: the
+   *  immediate Print sends it with the print, and «queue it instead» (the printer is busy) with the
+   *  queue row, whose job removes the upload once it prints (N07). */
   cleanupLibraryAfterDispatch?: boolean;
   /** Initial value for the dispatch-mode toggle ('specific' picks printers,
    *  'auto' routes via auto-queue). Defaults to 'specific'. Only meaningful

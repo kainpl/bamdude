@@ -23,7 +23,9 @@ import {
   type SliceJobStatus,
 } from '../api/client';
 import { useToast } from './ToastContext';
+import { useAuth } from './AuthContext';
 import { AlertModal } from '../components/AlertModal';
+import { PrintModal } from '../components/PrintModal';
 
 /** `assembly`: an "Assemble project" job, handed over when its dialog is closed while it still runs. */
 export type TrackedJobKind = 'libraryFile' | 'archive' | 'assembly';
@@ -45,6 +47,16 @@ const POLL_INTERVAL_MS = 1500;
 const TICK_INTERVAL_MS = 1000;
 
 const toastIdFor = (jobId: number) => `slice-job-${jobId}`;
+
+// The "Sliced X" toast carries an "Add to queue" action (#3880), so it stays up long enough to be clicked.
+const COMPLETED_TOAST_MS = 10_000;
+
+/** What the "Add to queue" action opens: the file the slice produced, in the queue's print dialog. */
+interface PrintTarget {
+  libraryFileId?: number;
+  archiveId?: number;
+  name: string;
+}
 
 /** Decode percent-encoded characters in a filename so the toast doesn't
  * show `stormtrooper-helmet%20h2d.3mf` for files that came from a source
@@ -72,7 +84,19 @@ function formatElapsed(seconds: number): string {
 export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const { showToast, showPersistentToast, dismissToast } = useToast();
+  const { hasPermission } = useAuth();
+  // Read through a ref so completeJob (a dependency of the poll loop) keeps its identity, and the poller is not
+  // restarted, whenever the auth context hands out a new hasPermission.
+  const hasPermissionRef = useRef(hasPermission);
+  hasPermissionRef.current = hasPermission;
   const queryClient = useQueryClient();
+  // The sliced files the user chose to queue from the toasts, in the order chosen: the print dialog opens on the
+  // first, and the next one opens when it closes -- a later toast's action never replaces a dialog being answered.
+  // Each choice gets its own number, the dialog's key: the same file chosen twice is two dialogs, never one
+  // instance carrying the first one's state into the second.
+  const [printTargets, setPrintTargets] = useState<(PrintTarget & { choice: number })[]>([]);
+  const choices = useRef(0);
+  const printTarget = printTargets[0] ?? null;
   const [activeJobs, setActiveJobs] = useState<TrackedJob[]>([]);
   // A failed slice surfaces as an acknowledge-only modal (see the failed
   // branch below) rather than an auto-dismissing toast.
@@ -232,6 +256,34 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
           state.result && 'external_write_fallback' in state.result
             ? state.result.external_write_fallback
             : null;
+        // "Add to queue" (#3880) opens the queue's print dialog for the file the slice produced: a library file,
+        // or an archive when an archive was re-sliced. Only for someone who may queue prints; queueing an archive
+        // also takes a reprint right (the Archives page's Schedule), and a re-sliced archive is its slicer's, so
+        // either reprint right covers it.
+        const result = state.result;
+        const can = hasPermissionRef.current;
+        const target: PrintTarget | null =
+          !result || !can('queue:create')
+            ? null
+            : job.kind === 'archive'
+              ? 'archive_id' in result && result.archive_id && (can('archives:reprint_own') || can('archives:reprint_all'))
+                ? { archiveId: result.archive_id, name: result.name }
+                : null
+              : 'library_file_id' in result && result.library_file_id
+                ? { libraryFileId: result.library_file_id, name: result.name }
+                : null;
+        const options = target
+          ? {
+              action: {
+                label: t('slice.addToQueue'),
+                onClick: () => {
+                  const choice = ++choices.current;
+                  setPrintTargets((queued) => [...queued, { ...target, choice }]);
+                },
+              },
+              durationMs: COMPLETED_TOAST_MS,
+            }
+          : undefined;
         if (fallback) {
           showToast(
             t('slice.externalFallbackToast', {
@@ -239,11 +291,13 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
               reason: fallback,
             }),
             'warning',
+            options,
           );
         } else {
           showToast(
             t('slice.completedToast', 'Sliced {{name}}', { name: prettifyFilename(job.sourceName) }),
             'success',
+            options,
           );
         }
       } else if (state.status === 'failed') {
@@ -326,6 +380,18 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
   return (
     <SliceJobTrackerContext.Provider value={{ trackJob, activeJobs }}>
       {children}
+      {printTarget && (
+        <PrintModal
+          key={printTarget.choice}
+          mode="add-to-queue"
+          libraryFileId={printTarget.libraryFileId}
+          archiveId={printTarget.archiveId}
+          archiveName={prettifyFilename(printTarget.name)}
+          // Both fire on a submit: dropping this very target is what makes the second a no-op.
+          onClose={() => setPrintTargets((queued) => queued.filter((each) => each !== printTarget))}
+          onSuccess={() => setPrintTargets((queued) => queued.filter((each) => each !== printTarget))}
+        />
+      )}
       {sliceError && (
         <AlertModal
           title={sliceError.title ?? t('slice.failedTitle', 'Slice failed')}

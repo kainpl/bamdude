@@ -3312,6 +3312,9 @@ export default {
       nothingQueued: 'До черги нічого не додано.',
       partial: 'Додано до черги: {{success}} з {{total}}. Ще {{failed}} не додано.',
       reasonFor: '{{printers}}: {{reason}}',
+      removalNotStored: 'Файл залишається в бібліотеці: його видалення просив запит, який не додано.',
+      removalLeavesSoon:
+        'Файл зникне з бібліотеки, щойно почнеться завдання, яке просило його видалити: додайте решту до того або згодом з архіву друку.',
       deselected: 'Принтери, які вже взяли роботу, зняті з позначки, тож повторне «Додати» не дасть їм другого завдання.',
       quantityLeft: 'Кількість тепер просить {{count}} копій, яких ще бракує, а не всю партію знову.',
       uncertain: 'Невідомо, чи додано завдання – відповідь не надійшла. Список черги оновлено; перегляньте його, перш ніж додавати завдання знову.',
@@ -8075,6 +8078,7 @@ export default {
     runningWithProgress: '{{name}} - {{stage}} ({{percent}}%) - {{elapsed}}',
     queuedToast: 'У черзі: {{name}} - {{elapsed}}',
     completedToast: 'Нарізано {{name}}',
+    addToQueue: 'Додати до черги',
     externalFallbackToast: 'Нарізано {{name}}, але записати в зовнішню теку не вдалося ({{reason}}) – збережено в бібліотеку.',
     failedToast: 'Нарізання {{name}} не вдалося: {{detail}}',
     failed: 'Помилка нарізання',
@@ -13575,6 +13579,7 @@ export default {
 
   // Print modal
   printModal: {
+    removeAfterStart: 'Видалити з бібліотеки назавжди, коли почнеться друк (в архіві залишиться копія)',
     plateNumber: 'Плита {{number}}',
     eventMacros: 'Макроси',
     eventMacrosCount: '{{selected}} з {{total}}',

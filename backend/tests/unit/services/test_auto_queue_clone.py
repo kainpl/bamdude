@@ -55,6 +55,8 @@ def test_none_of_its_history_does():
         "unsent_return_proof",
         "rebalanced_at",
         "rebalanced_from_model",
+        # The removal the job's author asked for (N07): the cloner asked for none.
+        "cleanup_library_identity",
     ):
         assert getattr(copy, name) is None, name
     assert copy.failed_return_count in (0, None) and copy.unsent_return_count in (0, None)
