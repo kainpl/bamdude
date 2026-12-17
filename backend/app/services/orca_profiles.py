@@ -228,6 +228,16 @@ async def fetch_and_cache_base_profile(name: str, profile_type: str, db: AsyncSe
     return data
 
 
+# What a template contributes is its settings, never its own bookkeeping.
+_TEMPLATE_IDENTITY_KEYS = frozenset({"name", "inherits", "instantiation", "type", "from", "include"})
+
+# One-entry template keys OrcaSlicer — the tree this walker follows — has no option for:
+# its loader keeps only the keys of its default preset, so the value never applies
+# (Bambu Studio's ``min_temperature_when_ec``, carried by ``fdm_filament_template_h3c`` /
+# ``_p3c``). A list of two or more always differs from a one-entry default and applies.
+_ONE_ENTRY_KEYS_ORCA_LACKS = frozenset({"min_temperature_when_ec"})
+
+
 class MissingBaseProfile(Exception):
     """A parent profile could not be fetched, or the chain is deeper than the limit (``strict`` only)."""
 
@@ -254,8 +264,11 @@ async def resolve_preset(
         return preset_data
 
     inherits = preset_data.get("inherits")
+    templates = await _include_settings(preset_data, profile_type, db, depth, strict=strict)
     if not inherits:
-        return preset_data
+        if templates is None:
+            return preset_data
+        return _without_include({**templates, **preset_data})
 
     # Fetch the base profile
     base = await fetch_and_cache_base_profile(inherits, profile_type, db)
@@ -268,9 +281,49 @@ async def resolve_preset(
     # Recursively resolve the base first
     resolved_base = await resolve_preset(base, profile_type, db, depth + 1, strict=strict)
 
-    # Shallow merge: start with base, override with child
-    merged = {**resolved_base, **preset_data}
-    return merged
+    # Shallow merge: start with base, then this level's include templates, override with child
+    merged = {**resolved_base, **(templates or {}), **preset_data}
+    return _without_include(merged) if templates is not None else merged
+
+
+async def _include_settings(
+    level: dict, profile_type: str, db: AsyncSession, depth: int, *, strict: bool
+) -> dict | None:
+    """The settings ``level``'s ``include`` templates lay over its parent, or None when it names none.
+
+    As the slicer's loader (OrcaSlicer ``PresetBundle.cpp`` 7849-7860; Bambu Studio
+    6918-6985): each template completed through its own ``inherits``, in the listed order,
+    a later one over an earlier, below the level's own keys. A one-entry value the slicer
+    has no option for is left out. A template that cannot be fetched is reported and
+    skipped — ``strict`` refuses with :class:`MissingBaseProfile`, as for a missing parent.
+    """
+    raw = level.get("include")
+    names = [n for n in (raw if isinstance(raw, list) else [raw]) if isinstance(n, str) and n]
+    if not names:
+        return None
+    settings: dict = {}
+    for name in names:
+        template = await fetch_and_cache_base_profile(name, profile_type, db)
+        if template is None:
+            logger.warning("Cannot resolve include='%s' - template profile not found", name)
+            if strict:
+                raise MissingBaseProfile(name)
+            continue
+        template = await resolve_preset(template, profile_type, db, depth + 1, strict=strict)
+        for key, value in template.items():
+            if key in _TEMPLATE_IDENTITY_KEYS:
+                continue
+            one_entry = not isinstance(value, list) or len(value) == 1
+            if one_entry and key in _ONE_ENTRY_KEYS_ORCA_LACKS:
+                continue
+            settings[key] = value
+    return settings
+
+
+def _without_include(preset: dict) -> dict:
+    """The resolved preset with ``include`` gone: its templates are already in it."""
+    preset.pop("include", None)
+    return preset
 
 
 def extract_core_fields(data: dict) -> dict:
