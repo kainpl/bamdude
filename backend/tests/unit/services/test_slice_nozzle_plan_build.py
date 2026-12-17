@@ -233,7 +233,8 @@ async def test_sidecar_4_planned_tpu_becomes_standard_explicit_is_outdated(db_se
     manager.add(h2d.id, right=(0.4, "tpu_high_flow"))
     result = await plan(db_session, Service(health=(True, 4)), manager)
     assert result.flow == ("Standard", "Standard")
-    assert result.flow_sources[1] == ("standard", h2d.id)
+    # The container is too old, not the profile: the preview says so.
+    assert result.flow_sources[1] == ("outdated", None)
     assert any("TPU High Flow" in line for line in result.log)
     with pytest.raises(HTTPException) as raised:
         await plan(db_session, Service(health=(True, 4)), manager, req=request(flow=[None, "TPU High Flow"]))

@@ -18,8 +18,10 @@ ROUTES = {
         "slice_library_file",
         "slice_plan_library_file",
         "slice_plan_preview",
+        "_plan_preview",
+        "_library_slice_source",
     ),
-    "backend/app/api/routes/archives.py": ("slice_archive", "slice_plan_archive"),
+    "backend/app/api/routes/archives.py": ("slice_archive", "slice_plan_archive", "_archive_slice_source"),
 }
 LIVE_READS = {"get_status", "get_feed_snapshot", "peek_status"}
 

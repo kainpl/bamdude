@@ -110,6 +110,9 @@ class ProfileExtruders:
     rack_extruder: int | None
     direct_rack: bool
     model: str | None
+    #: Per extruder: the profile named a default it has no variant for, so ``defaults`` holds
+    #: Standard in its place.
+    default_unusable: tuple[bool, ...] = ()
 
 
 def _list(values: dict, key: str) -> list | None:
@@ -141,12 +144,16 @@ def _slot_counts(values: dict, count: int) -> list[int]:
     return counts
 
 
-def _defaults(values: dict, count: int, slots: list[int], variants: tuple[frozenset[str], ...]) -> tuple[str, ...]:
+def _defaults(
+    values: dict, count: int, slots: list[int], variants: tuple[frozenset[str], ...]
+) -> tuple[tuple[str, ...], tuple[bool, ...]]:
     """Bambu Studio's ``get_extruder_default_nozzle_volume_type`` (``PrintConfig.cpp`` 1490-1536)
-    per extruder; a result that is no flow name, or has no variant there, is Standard."""
+    per extruder; a result that is no flow name, or has no variant there, is Standard – and
+    marked as such."""
     given = [str(v).strip() for v in _list(values, "default_nozzle_volume_type") or []]
     total = sum(slots)
     result = []
+    unusable = []
     for i in range(count):
         if not given:
             chosen = [STANDARD]
@@ -158,8 +165,10 @@ def _defaults(values: dict, count: int, slots: list[int], variants: tuple[frozen
         else:
             chosen = [STANDARD]
         name = chosen[0] if all(c == chosen[0] for c in chosen) else "Hybrid"
-        result.append(name if name in FLOW_NAMES and name in variants[i] else STANDARD)
-    return tuple(result)
+        usable = name in FLOW_NAMES and name in variants[i]
+        result.append(name if usable else STANDARD)
+        unusable.append(not usable and name != STANDARD)
+    return tuple(result), tuple(unusable)
 
 
 def _model(values: dict) -> str | None:
@@ -192,15 +201,17 @@ def profile_extruders(values: dict | None) -> ProfileExtruders | None:
     racks = [i + 1 for i, n in enumerate(slots) if n > 1]
     direct_rack = count == 1 and bool(racks)
     rack_extruder = racks[0] if len(racks) == 1 and (direct_rack or count == 2) else None
+    defaults, default_unusable = _defaults(values, count, slots, variants)
     return ProfileExtruders(
         count=count,
         physical_map=tuple(physical),
         diameters=tuple(_float(d) for d in diameters),
         variants=variants,
-        defaults=_defaults(values, count, slots, variants),
+        defaults=defaults,
         rack_extruder=rack_extruder,
         direct_rack=direct_rack,
         model=_model(values),
+        default_unusable=default_unusable,
     )
 
 
@@ -342,8 +353,9 @@ class FlowDecision:
     explicit: bool
     log: tuple[str, ...]
     #: Per extruder: where its class came from — ``person``, ``printer`` (with the printer's
-    #: id), ``project``, ``profile`` or ``standard`` (an unusable class, an unread one); empty
-    #: when nothing is sent.
+    #: id), ``project``, ``profile``, ``standard`` (no usable variant; with the printer's id when
+    #: its class has none), ``unread`` (the printer's id: it did not say) or ``outdated`` (the
+    #: sidecar knows only Standard and High Flow); empty when nothing is sent.
     sources: tuple[tuple[str, int | None], ...] = ()
 
 
@@ -365,10 +377,11 @@ def _from_printer(
     profile: ProfileExtruders, printer: PrinterNozzles, fit: dict[int, str], extruder: int, log: list[str]
 ) -> Placed:
     """The class one extruder takes from the chosen printer: a used one its fitting class, an
-    unused one whatever its nozzle says (upstream ``d82d5dda7``); Standard without a variant."""
+    unused one whatever its nozzle says (upstream ``d82d5dda7``); Standard without a variant,
+    or when the printer did not say."""
     name = fit.get(extruder) or _class_on(profile, printer, extruder, sized=False)
     if name is None:
-        return STANDARD, ("standard", printer.printer_id)
+        return STANDARD, ("unread", printer.printer_id)
     if not _usable(profile, extruder, name):
         log.append(
             f"printer {printer.printer_id} has {name} on the {_side(profile, extruder)}; the profile has no such "
@@ -388,6 +401,8 @@ def _without_printer(
         if _usable(profile, extruder, name):
             return name, ("project", None)
         log.append(f"the project's flow {name!r} on the {_side(profile, extruder)} is unusable, sliced as {STANDARD}")
+        return STANDARD, ("standard", None)
+    if profile.default_unusable and profile.default_unusable[extruder - 1]:
         return STANDARD, ("standard", None)
     return profile.defaults[extruder - 1], ("profile", None)
 
@@ -864,7 +879,7 @@ def _sidecar_gate(
                 raise HTTPException(409, SIDECAR_OUTDATED_REFUSAL)
             names[i] = STANDARD
             if sources:
-                sources[i] = ("standard", sources[i][1])
+                sources[i] = ("outdated", None)
             log.append(
                 f"the slicer sidecar (version {version}) knows Standard and High Flow only: "
                 f"{name} on the {_side(profile, i + 1)} sliced as {STANDARD}"
@@ -943,7 +958,7 @@ async def build_plan(
             colour = filament_colours[slot - 1] if slot - 1 < len(filament_colours) else None
             filaments[slot - 1] = await _spool_filament(service, filament_jsons[slot - 1], colour)
 
-    requested_map = getattr(request, "filament_map", None)
+    requested_map = request.filament_map
     maps = {
         plate: plan_filament_map(profile, filaments, requested_map, manual, plate, used, printers) for plate in plates
     }
@@ -957,7 +972,7 @@ async def build_plan(
     project_flow = await asyncio.to_thread(_project_flow, source_3mf)
     flow = plan_flow(
         profile,
-        getattr(request, "nozzle_volume_type", None),
+        request.nozzle_volume_type,
         printers,
         used_sides,
         slicer=slicer,

@@ -199,6 +199,50 @@ describe('SliceModal – the nozzle plan preview', () => {
     expect(screen.queryByText('High Flow – as on H2D Farm')).toBeNull();
   });
 
+  it('the preview is asked with the body the slice sends', async () => {
+    // The plan reads the colours (a spool is matched by them) and the arrange (all plates go one
+    // by one): a preview of another body would answer for another slice.
+    const sent = serve();
+    open();
+    const user = userEvent.setup();
+
+    await waitFor(() => expect(sent.previews.length).toBeGreaterThan(0), { timeout: 3000 });
+    await user.click(screen.getByRole('checkbox', { name: /Auto-arrange/ }));
+    await waitFor(() => expect(sent.previews.at(-1)?.body).toMatchObject({ auto_arrange: true }), { timeout: 3000 });
+    const slice = screen.getByRole('button', { name: 'Slice' });
+    await waitFor(() => expect(slice).toBeEnabled());
+    await user.click(slice);
+    await waitFor(() => expect(sent.slices).toHaveLength(1));
+    expect(sent.slices[0].body).toHaveProperty('filament_colours');
+    expect(sent.previews.at(-1)?.body).toEqual(sent.slices[0].body);
+  });
+
+  it.each([
+    [['library:upload', 'library:read_all'], false],
+    [['library:upload', 'library:read_all', 'printers:read'], true],
+  ])('the preview is printer facts: asked only with the right to read printers (%j)', async (permissions, asked) => {
+    const sent = serve();
+    server.use(
+      http.get('*/api/v1/auth/me', () =>
+        HttpResponse.json({
+          id: 2,
+          username: 'slicer',
+          role: 'user',
+          is_active: true,
+          is_admin: false,
+          groups: [],
+          permissions,
+          created_at: '2024-01-01T00:00:00Z',
+        }),
+      ),
+    );
+    open();
+
+    await sidePicker();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(sent.previews.length > 0).toBe(asked);
+  });
+
   it('archive re-slice asks the archive route', async () => {
     const sent = serve();
     open({ kind: 'archive', id: 5, filename: 'Cube.3mf' });
@@ -219,6 +263,25 @@ describe('SliceModal – the flow and side pickers', () => {
       />,
     );
     expect(optionTexts(screen.getByRole('combobox', { name: 'Nozzle flow' }))).toEqual(['Auto', 'Standard', 'High Flow']);
+  });
+
+  it('a Standard says why: a printer that did not say, an old slicer container, a profile without the variant', () => {
+    rtlRender(
+      <FlowPicker
+        extruders={[...DUAL.sides, { extruder: 3, side: 'single', classes: ['Standard', 'High Flow'], default: 'Standard' }]}
+        sidecarVersion={5}
+        value={[null, null, null]}
+        onChange={() => undefined}
+        planned={[
+          { extruder: 1, side: 'left', flow: 'Standard', source: 'unread', printer_id: 7, printer_name: 'H2D Farm' },
+          { extruder: 2, side: 'right', flow: 'Standard', source: 'outdated', printer_id: null, printer_name: null },
+          { extruder: 3, side: null, flow: 'Standard', source: 'standard', printer_id: 7, printer_name: 'H2D Farm' },
+        ]}
+      />,
+    );
+    expect(screen.getByText("Standard – H2D Farm did not report this nozzle's flow")).toBeInTheDocument();
+    expect(screen.getByText('Standard – the slicer container knows only Standard and High Flow')).toBeInTheDocument();
+    expect(screen.getByText('Standard – the profile has no variant for the nozzle on H2D Farm')).toBeInTheDocument();
   });
 
   it('sidecar 2 hides side and flow pickers', async () => {
@@ -255,7 +318,8 @@ describe('SliceModal – the flow and side pickers', () => {
     const side = await sidePicker();
     expect(screen.queryByText(/another nozzle size on this side/)).toBeNull();
     await userEvent.setup().selectOptions(side, 'Right');
-    expect(await screen.findByText(/another nozzle size on this side/, {}, { timeout: 3000 })).toBeInTheDocument();
+    // Any printer read may close a side: the note names none.
+    expect(await screen.findByText(/^A printer has another nozzle size on this side/, {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it('all plates with a manual plate says the map applies to every plate', async () => {

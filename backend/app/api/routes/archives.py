@@ -4811,11 +4811,12 @@ async def slice_plan_archive(
     request_body: dict,
     db: AsyncSession = Depends(get_db),
     creds: RequestCredentials = Depends(request_credentials),
-    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD, Permission.PRINTERS_READ),
 ):
     """What a slice of this archive with this body would send about the printers' nozzles –
     the Slice dialog's preview (G01·П1 §11): the slice door's rights, source and body, the same
-    plan, the archive's printer read first. A refusal of the plan is the answer's ``refusal``."""
+    plan, the archive's printer read first; the answer is printer facts, so it also needs the
+    right to read printers. A refusal of the plan is the answer's ``refusal``."""
     from backend.app.api.routes.library import slice_plan_preview
 
     source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)

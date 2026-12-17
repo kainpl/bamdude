@@ -40,11 +40,11 @@ def base_dir(monkeypatch, tmp_path):
     return tmp_path
 
 
-async def library_file(db, base_dir, *, owner_id=None):
+async def library_file(db, base_dir, *, owner_id=None, source=None):
     from backend.app.models.library import LibraryFile
 
     path = base_dir / "library" / "m.3mf"
-    path.write_bytes(source_3mf())
+    path.write_bytes(source if source is not None else source_3mf())
     row = LibraryFile(
         filename="m.3mf",
         file_path="library/m.3mf",
@@ -105,12 +105,31 @@ async def test_preview_names_what_the_slice_sends(async_client, db_session, base
     assert call["nozzle_volume_type"] == [e["flow"] for e in preview["extruders"]]
 
 
+async def test_an_arranged_all_plates_preview_plans_each_plate_as_the_slice(
+    async_client, db_session, base_dir, two_printers
+):
+    # An X1C project on an H2D is arranged, so all plates slice one by one, each by its own map.
+    _first, _second, manager = two_printers
+    source = source_3mf(model="Bambu Lab X1 Carbon", plates={1: "2", 2: "1"})
+    lib = await library_file(db_session, base_dir, source=source)
+    with slicer_patched(Sidecar(), manager):
+        response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-plan", json={**BODY, "plate": 0})
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["filaments"] == [{"index": 1, "side": None, "reason": "plate"}]
+    assert preview["all_plates_note"] is False
+
+    sidecar = Sidecar()
+    await run(db_session, slice_request(plate=0), sidecar, source=source, manager=manager)
+    assert [(c["plate"], c["filament_map"]) for c in sidecar.calls] == [(1, [2]), (2, [1])]
+
+
 async def test_a_key_reads_only_its_printers(async_client, db_session, base_dir, two_printers):
     from backend.tests.integration.test_workshop_library_rights import _key, _user
 
     _first, second, manager = two_printers
-    owner = await _user(db_session, "key_owner", ["library:upload", "library:read_all"])
-    raw = await _key(db_session, owner, can_manage_library=True, printer_ids=[second.id])
+    owner = await _user(db_session, "key_owner", ["library:upload", "library:read_all", "printers:read"])
+    raw = await _key(db_session, owner, can_manage_library=True, can_read_status=True, printer_ids=[second.id])
     lib = await library_file(db_session, base_dir)
     async_client.headers.pop("Authorization", None)
     with slicer_patched(Sidecar(), manager):
@@ -119,6 +138,28 @@ async def test_a_key_reads_only_its_printers(async_client, db_session, base_dir,
         )
     assert response.status_code == 200, response.text
     assert {e["printer_id"] for e in response.json()["extruders"]} == {second.id}
+
+
+async def test_the_preview_needs_the_right_to_read_printers(
+    async_client, db_session, base_dir, two_printers, archive_factory
+):
+    # The answer is printer facts (names, nozzles, where a spool sits), as /slicer/loaded-filaments'.
+    from backend.tests.integration.test_workshop_library_rights import _jwt, _key, _user
+
+    _first, second, manager = two_printers
+    lib = await library_file(db_session, base_dir)
+    (base_dir / "a.3mf").write_bytes(source_3mf())
+    archive = await archive_factory(second.id, filename="a.3mf", file_path="a.3mf")
+    await _user(db_session, "slicer_only", ["library:upload", "library:read_all", "archives:read"])
+    owner = await _user(db_session, "key_owner", ["library:upload", "library:read_all", "printers:read"])
+    raw = await _key(db_session, owner, can_manage_library=True, can_read_status=False)
+    person = await _jwt("slicer_only")
+    async_client.headers.pop("Authorization", None)
+    with slicer_patched(Sidecar(), manager):
+        for headers in (person, {"X-API-Key": raw}):
+            for url in (f"/api/v1/library/files/{lib.id}/slice-plan", f"/api/v1/archives/{archive.id}/slice-plan"):
+                response = await async_client.post(url, json=BODY, headers=headers)
+                assert response.status_code == 403, (url, response.text)
 
 
 async def test_old_sidecar_with_a_persons_side_is_a_refusal(async_client, db_session, base_dir, two_printers):
@@ -138,7 +179,7 @@ async def test_a_file_the_caller_may_not_read_is_404(async_client, db_session, b
     from backend.tests.integration.test_workshop_library_rights import _jwt, _user
 
     other = await _user(db_session, "owner", ["library:upload", "library:read_own"])
-    await _user(db_session, "reader", ["library:upload", "library:read_own"])
+    await _user(db_session, "reader", ["library:upload", "library:read_own", "printers:read"])
     lib = await library_file(db_session, base_dir, owner_id=other.id)
     response = await async_client.post(
         f"/api/v1/library/files/{lib.id}/slice-plan", json=BODY, headers=await _jwt("reader")
@@ -181,3 +222,10 @@ async def test_archive_preview_plans_from_its_printer(
         response = await async_client.post(f"/api/v1/archives/{archive.id}/slice-plan", json=BODY)
     assert response.status_code == 200, response.text
     assert {e["printer_id"] for e in response.json()["extruders"]} == {second.id}
+
+
+async def test_the_answer_takes_every_source_the_plan_names():
+    from backend.app.schemas.slicer import SlicePlanExtruder
+
+    for source in ("person", "printer", "project", "profile", "standard", "unread", "outdated", "none"):
+        SlicePlanExtruder(extruder=1, side=None, flow="Standard", source=source)

@@ -6963,7 +6963,7 @@ export interface SlicePlanPreview {
     extruder: number;
     side: 'left' | 'right' | null;
     flow: string | null;
-    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'none';
+    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
     printer_id: number | null;
     printer_name: string | null;
   }[];

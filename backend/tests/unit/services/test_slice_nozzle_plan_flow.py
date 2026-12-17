@@ -411,6 +411,21 @@ def test_class_without_variant_becomes_standard_with_log():
     assert any("TPU High Flow" in line for line in d.log)
 
 
+def test_a_standard_says_why_it_is_standard():
+    # An unread class on the unused left: the printer did not say, the profile is not to blame.
+    unread = plan_flow(H2D, None, [heads(7, left=(None, None), right=(0.4, "high_flow"))], frozenset({2}), **BS)
+    assert unread.sources[0] == ("unread", 7)
+    # A class the profile has no variant for: the profile's lack, named with the printer.
+    lacks = plan_flow(H2D, None, [heads(7, left=(0.4, "tpu_high_flow"))], frozenset({2}), **BS)
+    assert lacks.sources[0] == ("standard", 7)
+    # A profile default it has no variant for was already Standard: no usable variant, not the default.
+    unusable = profile_extruders({**H2D_VALUES, "default_nozzle_volume_type": ["Extra High Flow"]})
+    replaced = plan_flow(unusable, ["Standard", None], [], frozenset({1, 2}), **BS)
+    assert replaced.names == ("Standard", "Standard") and replaced.sources[1] == ("standard", None)
+    kept = plan_flow(H2D_DEFAULT_HF_RIGHT, ["Standard", None], [], frozenset({1, 2}), **BS)
+    assert kept.sources[1] == ("profile", None)
+
+
 def test_x1_without_class_sends_nothing():
     x1c = profile_extruders(X1C_VALUES)
     printer = PrinterNozzles(1, {0: Hotend(0.4, None)}, (), ())

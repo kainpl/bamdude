@@ -16,6 +16,7 @@ import {
   type SlicerPipeline,
   type UnifiedPresetsResponse,
 } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useSliceJobTracker } from '../contexts/SliceJobTrackerContext';
 import { useToast } from '../contexts/ToastContext';
 import { SlicePlateSelector } from './SlicePlateSelector';
@@ -241,6 +242,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const { trackJob } = useSliceJobTracker();
+  const { hasPermission } = useAuth();
 
   // Every preset field's choice state (spec slicing-setup R6): its value, who
   // chose it, and whether it left the listing — keyed 'printer', 'process' and
@@ -916,24 +918,64 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     );
   };
 
+  // The slice's body: one builder for the slice and the plan's preview, so the preview answers
+  // for the slice it will send (G01·П1 §11) – the plan reads the colours, the arrange and the
+  // support slots of the process overrides. `data` is the slicing slicer's process data and
+  // `sending` its judgement of the panel; both null when nothing of the panel is sent.
+  const sliceBody = (data: SlicerProcessData | null, sending: ReturnType<typeof settle> | null): SliceRequest => {
+    const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
+    return {
+      printer_preset: printerPreset as PresetRef,
+      process_preset: processPreset as PresetRef,
+      // The first slot also goes into the legacy singular field so the
+      // backend's older callers / clients keep behaving the same — the
+      // backend validator prefers `filament_presets` when both are set.
+      filament_preset: filamentPresets[0] as PresetRef,
+      filament_presets: filamentPresets as PresetRef[],
+      // The colour each slot is printed in, so the sliced file stops recording
+      // the CLI's #00AE42 whatever was picked (#2977). An untouched slot sends
+      // the source plate's colour, or "" when it has none.
+      filament_colours: filamentColoursPayload(filamentSlots, filamentColours),
+      // Always send a concrete plate number when the source is multi-plate;
+      // omit otherwise so the backend default applies for STL / single-plate
+      // 3MF sources where the concept doesn't apply.
+      ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
+      // The slicer this dialog decided on; while it is unknown the global
+      // preferred_slicer setting decides on the server.
+      ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
+      // Bed plate override → sidecar's ``bedType`` form field →
+      // ``--curr-bed-type`` CLI flag.
+      bed_type: bedType,
+      // The flows and sides a person changed; none with the file's own settings.
+      ...nozzleFields,
+      // The preset refs above are still sent (the backend validator requires
+      // them) but go unused when this flag is set — the slicer falls back on
+      // the file's embedded project_settings.config instead.
+      // Sent only when on: the backend omits the sidecar form field entirely
+      // for an off flag, because a literal "false" is truthy over multipart.
+      ...(autoArrange ? { auto_arrange: true } : {}),
+      ...(autoOrient ? { auto_orient: true } : {}),
+      ...(useEmbedded && canUseEmbedded ? { use_embedded_settings: true } : {}),
+      // Carried design settings are patched onto the resolved process JSON,
+      // which the embedded-settings path never sends — so the two are
+      // mutually exclusive by construction (#2622).
+      ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
+      ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
+    };
+  };
+
   // The plan's preview: asked for a profile with something to say about its
-  // nozzles, with the fields the plan reads, as the slice would send them.
+  // nozzles, with the body the slice would send – once the panel's data is in,
+  // as the slice waits for it. Its answer is printer facts (names, nozzles,
+  // where a spool sits): asked only with the right to read printers.
   const previewWanted =
     !useEmbedded &&
+    hasPermission('printers:read') &&
     profileExtruders != null &&
     (profileExtruders.count > 1 || profileExtruders.sides.some((s) => flowsOffered(s.classes, sidecarVersion).length > 1));
   const previewBody: SliceRequest | null =
-    previewWanted && filamentReqsQuery.isSuccess && selectionSendable()
-      ? {
-          printer_preset: printerPreset as PresetRef,
-          process_preset: processPreset as PresetRef,
-          filament_preset: filamentPresets[0] as PresetRef,
-          filament_presets: filamentPresets as PresetRef[],
-          ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
-          ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
-          bed_type: bedType,
-          ...nozzleFields,
-        }
+    previewWanted && filamentReqsQuery.isSuccess && selectionSendable() && (panelSlicer === null || panelData !== null)
+      ? sliceBody(panelData, settled)
       : null;
   const planPreview = useSlicePlanPreview(
     source.kind === 'libraryFile' ? { libraryFileId: source.id } : { archiveId: source.id },
@@ -964,45 +1006,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // not take, or that a refused combination holds back, is not sent.
       const data = !useEmbedded && panelSlicer !== null ? await loadSlicerProcessData(panelSlicer) : null;
       const sending = data ? settle(data) : null;
-      const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
-      const body: SliceRequest = {
-        printer_preset: printerPreset as PresetRef,
-        process_preset: processPreset as PresetRef,
-        // The first slot also goes into the legacy singular field so the
-        // backend's older callers / clients keep behaving the same — the
-        // backend validator prefers `filament_presets` when both are set.
-        filament_preset: filamentPresets[0] as PresetRef,
-        filament_presets: filamentPresets as PresetRef[],
-        // The colour each slot is printed in, so the sliced file stops recording
-        // the CLI's #00AE42 whatever was picked (#2977). An untouched slot sends
-        // the source plate's colour, or "" when it has none.
-        filament_colours: filamentColoursPayload(filamentSlots, filamentColours),
-        // Always send a concrete plate number when the source is multi-plate;
-        // omit otherwise so the backend default applies for STL / single-plate
-        // 3MF sources where the concept doesn't apply.
-        ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
-        // The slicer this dialog decided on; while it is unknown the global
-        // preferred_slicer setting decides on the server.
-        ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
-        // Bed plate override → sidecar's ``bedType`` form field →
-        // ``--curr-bed-type`` CLI flag.
-        bed_type: bedType,
-        // The flows and sides a person changed; none with the file's own settings.
-        ...nozzleFields,
-        // The preset refs above are still sent (the backend validator requires
-        // them) but go unused when this flag is set — the slicer falls back on
-        // the file's embedded project_settings.config instead.
-        // Sent only when on: the backend omits the sidecar form field entirely
-        // for an off flag, because a literal "false" is truthy over multipart.
-        ...(autoArrange ? { auto_arrange: true } : {}),
-        ...(autoOrient ? { auto_orient: true } : {}),
-        ...(useEmbedded && canUseEmbedded ? { use_embedded_settings: true } : {}),
-        // Carried design settings are patched onto the resolved process JSON,
-        // which the embedded-settings path never sends — so the two are
-        // mutually exclusive by construction (#2622).
-        ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
-        ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
-      };
+      const body = sliceBody(data, sending);
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }

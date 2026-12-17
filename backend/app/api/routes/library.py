@@ -4373,7 +4373,8 @@ async def slice_plan_preview(
 ) -> SlicePlanPreview:
     """What the slice with this body would send about the printers' nozzles: the same
     preparation and the same plan as the slice (``_run_slicer_with_fallback(plan_only=True)``).
-    A refusal on the way is said in the reader's language, as the preview's answer."""
+    A refusal on the way is said in the reader's language, as the preview's answer. Both slice
+    doors export a 3MF, which is what sends an arranged slice of all plates plate by plate."""
     from backend.app.i18n.api_errors import refusal_language, translate_detail
 
     try:
@@ -4381,7 +4382,7 @@ async def slice_plan_preview(
             db,
             model_bytes=model_bytes,
             model_filename=model_filename,
-            request=request,
+            request=request.model_copy(update={"export_3mf": True}),
             current_user_id=current_user_id,
             ingest_authority=ingest_authority,
             credential_snapshots=[],
@@ -4582,12 +4583,14 @@ async def slice_plan_library_file(
     request_body: dict,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD, Permission.PRINTERS_READ)),
     api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
 ):
     """What a slice of this file with this body would send about the printers' nozzles – the
     Slice dialog's preview (G01·П1 §11): the slice door's rights, file and body, the same plan.
-    A refusal of the plan is the answer's ``refusal``; a refusal of the door is the door's."""
+    The answer is printer facts, so it also needs the right to read printers, as
+    ``/slicer/loaded-filaments`` does. A refusal of the plan is the answer's ``refusal``; a
+    refusal of the door is the door's."""
     source = await _library_slice_source(
         file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
     )
