@@ -983,8 +983,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   );
   const plan = previewBody ? planPreview.data : undefined;
   // On all plates one map goes to every plate: said when a person picked a
-  // side or a plate keeps its own map – the plan's word once it has answered
-  // this body (the last body's answer, still shown, was asked about another).
+  // side or a plate keeps its own map – the plan's word once it has answered;
+  // while the next body is asked, the last answer still shown was about
+  // another body and does not decide it (while a body settles, it still does).
   // Arranged, all plates are sliced one by one, each with its own map; a
   // profile without sides is sent none.
   const allPlatesNote =
