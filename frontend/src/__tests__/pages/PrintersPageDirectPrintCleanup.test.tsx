@@ -12,6 +12,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 
 const permissions = { granted: [] as string[] };
+const upload = { outcome: 'created' };
 
 const mockUseAuth = {
   user: { id: 1, username: 'operator', permissions: [] as string[] },
@@ -51,7 +52,7 @@ vi.mock('../../components/FileUploadModal', () => ({
     <button
       type="button"
       onClick={() =>
-        props.onFileUploaded({ id: 7, filename: 'part.gcode.3mf', file_tags: ['gcode', '3mf'], metadata: {}, outcome: 'created' })
+        props.onFileUploaded({ id: 7, filename: 'part.gcode.3mf', file_tags: ['gcode', '3mf'], metadata: {}, outcome: upload.outcome })
       }
     >
       uploaded
@@ -105,6 +106,7 @@ async function printAnUpload() {
 describe('PrintersPage – Direct Print removes its upload only for someone who may delete it', () => {
   beforeEach(() => {
     permissions.granted = [];
+    upload.outcome = 'created';
   });
 
   it.each([['library:delete_own'], ['library:delete_all']])('asks for the removal with %s', async (right) => {
@@ -112,6 +114,16 @@ describe('PrintersPage – Direct Print removes its upload only for someone who 
 
     expect(await printAnUpload()).toBe('reprint|file=7|cleanup=true');
   });
+
+  it.each([['deduped'], ['restored']])(
+    'prints without it when the upload became a row the library already held (%s)',
+    async (outcome) => {
+      permissions.granted = ['printers:control', 'library:delete_all'];
+      upload.outcome = outcome;
+
+      expect(await printAnUpload()).toBe('reprint|file=7|cleanup=false');
+    },
+  );
 
   it('prints without it when the user may not delete library files', async () => {
     permissions.granted = ['printers:control'];

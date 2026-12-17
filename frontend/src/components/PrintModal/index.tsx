@@ -140,6 +140,7 @@ export function PrintModal({
   projectLineId,
   orderAnswered,
   cleanupLibraryAfterDispatch,
+  fileAskedAgainLater,
   initialDispatchMode,
   lockDispatchMode,
   lockPrinterSelection,
@@ -765,21 +766,25 @@ export function PrintModal({
   // do nothing or is not the user's call: a user who may not delete this file (the File Manager's Delete rule), an
   // external file (never removed), a file a Workshop product prints from (its plates would go with it), the
   // immediate Print (several printers would race the removal), the Direct-Print flow (the printer card's Print),
-  // which sets the removal itself, and a group whose answer goes to its other files too (as upstream offers it
-  // only for one file: those files are not asked).
+  // which sets the removal itself, a group whose answer goes to its other files too (as upstream offers it
+  // only for one file: those files are not asked), and a dialog the same run asks about this file again (the
+  // removal could take the file before that dialog is answered).
   const [removeAfterStart, setRemoveAfterStart] = useState(false);
-  const answersOtherFiles = !!groupBadge && groupBadge.units > 1 && !!onApplyToRestChange && applyToRest !== false;
+  const answersOtherFiles = !!groupBadge && groupBadge.members > 1 && !!onApplyToRestChange && applyToRest !== false;
+  // The file itself may be removed: neither external nor a Workshop product's (the same rule for the box and
+  // for the Direct-Print flow's removal, which is not the person's box to untick).
+  const removableFile = !!libraryFileDetails && !libraryFileDetails.is_external && !libraryFileDetails.products?.length;
   const offerLibraryCleanup =
     mode === 'add-to-queue' &&
     isLibraryFile &&
     !cleanupLibraryAfterDispatch &&
     !answersOtherFiles &&
-    !!libraryFileDetails &&
-    !libraryFileDetails.is_external &&
-    !libraryFileDetails.products?.length &&
-    canModify('library', 'delete', libraryFileDetails.created_by_id);
-  // Unchanged when the box is not ticked: the prop's own value (usually undefined, so the field is omitted).
-  const cleanupAfterDispatch = offerLibraryCleanup && removeAfterStart ? true : cleanupLibraryAfterDispatch;
+    !fileAskedAgainLater &&
+    removableFile &&
+    canModify('library', 'delete', libraryFileDetails!.created_by_id);
+  const cardRemoval = !!cleanupLibraryAfterDispatch && removableFile;
+  // Not ticked: the Direct-Print flow's own removal, else nothing (the field is omitted).
+  const cleanupAfterDispatch = offerLibraryCleanup && removeAfterStart ? true : cardRemoval;
 
   // A copied queued job is self-contained.  Fetch one profile from its managed
   // bytes instead of touching its archive/library records, which may no longer
@@ -2217,6 +2222,10 @@ export function PrintModal({
             .map((printerId) => `${printerId}:${plateId}`);
         });
     const removingRequest = requestKeys[requestKeys.length - 1];
+    const carriesRemoval = (requestKey: string) => cleanupAfterDispatch && requestKey === removingRequest;
+    // What became of the request that carried the removal, for the outcome below.
+    let removalLanded = false;
+    let removalRefused = false;
 
     const getQueueData = (printerId: number, plateOverride?: number | null): PrintQueueItemCreate => {
       const plateId = plateOverride !== undefined ? plateOverride : selectedPlate;
@@ -2256,7 +2265,7 @@ export function PrintModal({
       quantity: dealtCopies(plateId, printerId),
       project_id: submitProjectId,
       project_line_id: submitProjectLineId,
-      cleanup_library_after_dispatch: (cleanupAfterDispatch && requestKey === removingRequest) || undefined,
+      cleanup_library_after_dispatch: carriesRemoval(requestKey) || undefined,
       };
     };
 
@@ -2282,6 +2291,7 @@ export function PrintModal({
           createdItemIds.push(...added.map(item => item.id));
           onNextBlockQueued?.(printerId, added.map(item => item.id));
           landedOn.add(printerId);
+          if (carriesRemoval(`${printerId}`)) removalLanded = true;
           for (const { plateId } of entries) {
             const copies = dealtCopies(plateId, printerId);
             results.success++;
@@ -2290,6 +2300,7 @@ export function PrintModal({
           }
         } catch (error) {
           if (isUnknownOutcome(error)) unknownOutcomes += entries.length;
+          else if (carriesRemoval(`${printerId}`)) removalRefused = true;
           for (const { plate } of entries) {
             results.failed++;
             const plateName = plate ? (plate.name || t('printModal.plateNFallback', { index: plate.index })) : '';
@@ -2344,7 +2355,7 @@ export function PrintModal({
                 quantity: copies,
                 project_id: submitProjectId,
                 project_line_id: submitProjectLineId,
-                cleanup_library_after_dispatch: cleanupLibraryAfterDispatch,
+                cleanup_library_after_dispatch: cardRemoval || undefined,
               });
             } else {
               // project_id (and with it project_line_id) is intentionally omitted here:
@@ -2411,12 +2422,14 @@ export function PrintModal({
           }
           results.success++;
           landedOn.add(printerId);
+          if (carriesRemoval(`${printerId}:${plateId}`)) removalLanded = true;
           // Edit mode replaces one row; everything else writes one per copy.
           results.queued += copies;
           queuedByPlate.set(plateId ?? 0, (queuedByPlate.get(plateId ?? 0) ?? 0) + copies);
         } catch (error) {
           results.failed++;
           if (isUnknownOutcome(error)) unknownOutcomes++;
+          else if (carriesRemoval(`${printerId}:${plateId}`)) removalRefused = true;
           // The job changed or started while it was being edited and nothing was saved
           // (`queue_item_changed`): the queue is read again so the operator sees what it is now.
           if (error instanceof ApiError && error.code === 'queue_item_changed') invalidateQueueViews(queryClient);
@@ -2515,6 +2528,10 @@ export function PrintModal({
           }
         }
       }
+      // «Remove once it prints» rode on the last request only. Landed, it is stored on that job: a retry of
+      // the others must not ask it again, or the file could be gone before the retry is sent. Refused with
+      // others landed, those jobs carry none, and the outcome says the file stays.
+      if (removalLanded) setRemoveAfterStart(false);
       showToast(
         queueAddOutcomeText(t, {
           added: results.success,
@@ -2522,6 +2539,7 @@ export function PrintModal({
           failures,
           deselected,
           stillMissing,
+          removalNotStored: removalRefused && results.success > 0,
         }),
         'error',
       );
@@ -2618,6 +2636,10 @@ export function PrintModal({
     // The payload names only this queue row. Until its source profile has
     // arrived, or after it has refused, there is no safe substitute source.
     if (isSnapshotSource && (!queueSourceProfile || queueSourceProfileError)) return false;
+    // The Direct-Print flow's removal follows the file's details (never a product's or an external file):
+    // until they have answered, a submit would drop the removal without a word.
+    if (cleanupLibraryAfterDispatch && isLibraryFile && libraryFileDetails === undefined && !libraryFileDetailsError)
+      return false;
 
     // Auto mode: no specific printer required (router picks one). Plate gate still applies.
     if (isAutoMode) {
@@ -2655,6 +2677,10 @@ export function PrintModal({
     incompatibleModelSelection,
     swapRequestBlocked,
     initialColorMatchReady,
+    cleanupLibraryAfterDispatch,
+    isLibraryFile,
+    libraryFileDetails,
+    libraryFileDetailsError,
   ]);
 
   // --- Self-submit for a grouped run ------------------------------------
@@ -2961,11 +2987,13 @@ export function PrintModal({
             {/* The group's own answer to "must I see the rest of these?"
                 ⚠️ Only where there IS a rest: a one-member group has nothing
                 to apply to, and offering the choice there is noise.
-                ⚠️ The hint counts the OTHERS (units - 1), not the group. */}
-            {groupBadge && groupBadge.units > 1 && onApplyToRestChange && (
+                ⚠️ Members, not plates: one file's plates are one dialog, so a
+                group of one multi-plate file has no rest. The hint counts the
+                OTHERS (members - 1), not the group. */}
+            {groupBadge && groupBadge.members > 1 && onApplyToRestChange && (
               <label
                 className="flex items-center gap-1.5 text-xs text-bambu-gray cursor-pointer select-none"
-                data-hint={t('queue.applyToRestHint', { count: groupBadge.units - 1 })}
+                data-hint={t('queue.applyToRestHint', { count: groupBadge.members - 1 })}
               >
                 <input
                   type="checkbox"

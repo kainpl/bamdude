@@ -144,9 +144,11 @@ export function queueAddOutcomeText(
      * who typed 10, saw 4 land and then reads 6 in the field is owed the reason.
      */
     stillMissing?: number | null;
+    /** The request that asked to remove the library file once it prints was refused, and others landed. */
+    removalNotStored?: boolean;
   },
 ): string {
-  const { added, total, failures, deselected = false, stillMissing = null } = outcome;
+  const { added, total, failures, deselected = false, stillMissing = null, removalNotStored = false } = outcome;
   const answered = failures.filter((f) => !isUnknownOutcome(f.error));
   const unanswered = failures.filter((f) => isUnknownOutcome(f.error));
 
@@ -176,6 +178,7 @@ export function queueAddOutcomeText(
   for (const [reason, labels] of groups) {
     parts.push(bare ? reason : t('queueSpool.failure.reasonFor', { printers: labels.join(', '), reason }));
   }
+  if (removalNotStored) parts.push(t('queueSpool.failure.removalNotStored'));
   if (deselected) parts.push(t('queueSpool.failure.deselected'));
   if (stillMissing != null) parts.push(t('queueSpool.failure.quantityLeft', { count: stillMissing }));
   return parts.join(' ');

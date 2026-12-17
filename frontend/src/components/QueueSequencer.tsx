@@ -429,6 +429,15 @@ export function QueueSequencer({
   };
 
   const showBadge = grouped && (groups.length > 1 || group.units > 1);
+  // The same file in a later dialog of this run (a file whose plates fell into two groups, or a second copy).
+  const sameFile = (other: SequencedFile) =>
+    other.id === member.file.id && (other.source ?? 'library') === (member.file.source ?? 'library');
+  const fileAskedAgainLater = groups.some((each, eachIndex) =>
+    each.members.some(
+      (other, otherIndex) =>
+        (eachIndex > groupIndex || (eachIndex === groupIndex && otherIndex > memberIndex)) && sameFile(other.file),
+    ),
+  );
 
   return (
     <PrintModal
@@ -454,9 +463,10 @@ export function QueueSequencer({
       lockAutoTarget={lockAutoTarget}
       groupBadge={
         showBadge
-          ? { current: groupIndex + 1, total: groups.length, units: group.units }
+          ? { current: groupIndex + 1, total: groups.length, units: group.units, members: group.members.length }
           : undefined
       }
+      fileAskedAgainLater={fileAskedAgainLater}
       // The ungrouped run keeps its own "2/5" counter — the group badge would
       // be answering a question that run never asked.
       sequence={!grouped && files.length > 1 ? { current: groupIndex + 1, total: files.length } : undefined}

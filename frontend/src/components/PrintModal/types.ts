@@ -132,9 +132,14 @@ export interface PrintModalProps {
    *
    *  Takes precedence over ``preselectedPlateId`` when both are given. */
   preselectedPlateIds?: number[];
-  /** Position of this dialog in a run over GROUPS, with the group's size.
-   *  Rendered as a badge; display only, exactly like ``sequence``. */
-  groupBadge?: { current: number; total: number; units: number };
+  /** Position of this dialog in a run over GROUPS, with the group's size:
+   *  ``units`` its plates (the badge), ``members`` the dialogs it stands for
+   *  (one per file, or per copy), which is what «apply to the rest» answers. */
+  groupBadge?: { current: number; total: number; units: number; members: number };
+  /** A later dialog of the same run asks about this file again (its plates fell
+   *  into another group): «remove once it prints» is not offered here, as it
+   *  could take the file before that dialog is answered. */
+  fileAskedAgainLater?: boolean;
   /** Open on this many copies IN TOTAL — the count the caller already knows,
    *  such as an order plan row's. The quantity opens in «total» mode, so ticking
    *  four printers deals 40 as 10 each instead of sending 40 to every one; the

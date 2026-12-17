@@ -19,25 +19,33 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
   useAuth: () => ({ hasPermission: (permission: string) => granted.has(permission) }),
 }));
 
-// The real dialog has its own tests; here only what it was opened for matters.
-vi.mock('../../components/PrintModal', () => ({
-  PrintModal: (props: {
-    libraryFileId?: number;
-    archiveId?: number;
-    archiveName: string;
-    mode: string;
-    onClose: () => void;
-  }) => (
-    <>
-      <div data-testid="print-modal">
-        {props.mode}|file={props.libraryFileId ?? ''}|archive={props.archiveId ?? ''}|{props.archiveName}
-      </div>
-      <button type="button" onClick={props.onClose}>
-        close dialog
-      </button>
-    </>
-  ),
-}));
+// The real dialog has its own tests; here only what it was opened for matters, and whether it is a fresh
+// mount (the dialog keeps its answers in state: a second pick of one file must not inherit the first's).
+const mounts = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../../components/PrintModal', async () => {
+  const { useState } = await import('react');
+  return {
+    PrintModal: (props: {
+      libraryFileId?: number;
+      archiveId?: number;
+      archiveName: string;
+      mode: string;
+      onClose: () => void;
+    }) => {
+      const [mount] = useState(() => ++mounts.count);
+      return (
+        <>
+          <div data-testid="print-modal" data-mount={mount}>
+            {props.mode}|file={props.libraryFileId ?? ''}|archive={props.archiveId ?? ''}|{props.archiveName}
+          </div>
+          <button type="button" onClick={props.onClose}>
+            close dialog
+          </button>
+        </>
+      );
+    },
+  };
+});
 
 function Harness({
   kind,
@@ -170,6 +178,35 @@ describe('SliceJobTracker – "Add to queue" on the finished toast', () => {
     expect(screen.getByTestId('print-modal').textContent).toBe('add-to-queue|file=56|archive=|File8.gcode.3mf');
     act(() => screen.getByRole('button', { name: 'close dialog' }).click());
     expect(screen.queryByTestId('print-modal')).toBeNull();
+  });
+
+  it('opens a fresh dialog when the same file is picked twice', async () => {
+    vi.spyOn(api, 'getSliceJob').mockImplementation(
+      async (job: number) => ({ ...sliced({ library_file_id: 55, name: 'Part.gcode.3mf' }), job_id: job }) as never,
+    );
+    let track: (() => void) | null = null;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <SliceJobTrackerProvider>
+            <Harness kind="libraryFile" jobs={[7, 8]} onReady={(fn) => (track = fn)} />
+          </SliceJobTrackerProvider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    act(() => track!());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+
+    const [first, second] = screen.getAllByRole('button', { name: 'Add to queue' });
+    act(() => first.click());
+    act(() => second.click());
+    const firstMount = screen.getByTestId('print-modal').getAttribute('data-mount');
+
+    act(() => screen.getByRole('button', { name: 'close dialog' }).click());
+    expect(screen.getByTestId('print-modal').textContent).toBe('add-to-queue|file=55|archive=|Part.gcode.3mf');
+    expect(screen.getByTestId('print-modal').getAttribute('data-mount')).not.toBe(firstMount);
   });
 
   it('is not offered when the job has no result to print', async () => {
