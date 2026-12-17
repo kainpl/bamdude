@@ -7931,6 +7931,11 @@ export default {
     filamentColour: 'Filament colour',
     notUsedByPlate: '– not used by this plate',
     filamentSlotUnset: 'not set',
+    addFilament: 'Add filament',
+    removeFilament: 'Remove filament',
+    addedFilamentUnused: "Not used yet: pick it for supports or a region, or it won't be included",
+    removeFilamentInUse: 'Used by a process setting. Change that setting first.',
+    filamentLimitReached: 'At most {{max}} filaments',
     // G01·Н: the mixed filaments a slice prints, tuned for this slice, with the mix preview's notes.
     // The Filament tab of a filament row (G01·Н §12).
     filamentSettings: {

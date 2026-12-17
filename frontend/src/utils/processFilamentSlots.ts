@@ -82,6 +82,18 @@ const ORCA_LEGACY_REGION_KEYS: Record<string, string> = {
   bottom_solid_infill_filament: 'bottom_surface_filament_id',
 };
 
+/**
+ * Every key whose value names a filament slot, under its current or an older name (backend
+ * `threemf_tools.SLOT_VALUE_KEYS`): what a renumbering of the slots moves (G01·Н §13).
+ */
+export const SLOT_VALUE_KEYS: ReadonlySet<string> = new Set([
+  ...FILAMENT_SLOT_OPTIONS,
+  ...Object.entries(LEGACY_SLOT_KEYS)
+    .filter(([, current]) => FILAMENT_SLOT_OPTIONS.has(current))
+    .map(([old]) => old),
+  ...Object.keys(ORCA_LEGACY_REGION_KEYS),
+]);
+
 /** `values` with the older slot key names under their current ones; a current name wins. */
 export function normaliseSlotKeys(values: Record<string, SettingValue>): Record<string, SettingValue> {
   const out: Record<string, SettingValue> = { ...values };

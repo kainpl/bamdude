@@ -18,11 +18,12 @@ import uk from '../../i18n/locales/uk';
 
 describe('SliceModal – filament colour per slot', () => {
   it('sends one colour per slot through the helper', () => {
-    expect(modalSource).toContain('filament_colours: filamentColoursPayload(filamentSlots, filamentColours)');
+    expect(modalSource).toContain('filament_colours: filamentColoursPayload(filamentSlots, colourPicks)');
   });
 
   it('drops the picks when the plate layout changes', () => {
-    expect(modalSource).toContain('resizeColourOverrides(current, filamentSlots.length)');
+    // The file's slot list: an added slot keeps its colour on itself (G01·Н §13).
+    expect(modalSource).toContain('resizeColourOverrides(current, fileSlots.length)');
   });
 
   it('gives every filament row its colour control, single-slot sources included', () => {

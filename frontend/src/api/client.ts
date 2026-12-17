@@ -7125,6 +7125,9 @@ export interface SliceRequest {
   filament_map?: (0 | 1 | 2)[];
   /** Mixes tuned for this slice only, each named by its slot IN THE FILE (G01·Н §10). */
   mix_edits?: MixEdit[];
+  /** Physical slots added after the file's own, before its mixes (G01·Н §13): the mixes move up by
+   * this many in the slice's numbering. */
+  added_slots?: number;
   /** The Filament tab's values per entry of `filament_presets` (G01·Н §12): `null` for a slot left
    * to its profile. Written into the variant(s) the slot prints with. */
   filament_overrides?: (Record<string, string | string[]> | null)[];

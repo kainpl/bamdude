@@ -39,7 +39,8 @@ describe('SliceModal – the file\'s own settings', () => {
   });
 
   it('keeps BamDude\'s default: the designer\'s intent starts ticked', () => {
-    // Additional assembly context must not disconnect the file's defaults.
-    expect(modalSource).toContain('setDesignKeys(defaultDesignKeys(designOverrides');
+    // Additional assembly context must not disconnect the file's defaults. The ticks are read from
+    // the file's own list: an added filament renumbers its values, never its keys (G01·Н §13).
+    expect(modalSource).toContain('setDesignKeys(defaultDesignKeys(fileDesignOverrides');
   });
 });
