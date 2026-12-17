@@ -37,6 +37,7 @@ import {
 } from '../api/client';
 import { parseUTCDate } from '../utils/date';
 import { Button } from './Button';
+import { MixedFilamentList } from './MixedFilamentList';
 import { ConfirmModal } from './ConfirmModal';
 import { Modal } from './Modal';
 import { ModelViewer } from './ModelViewer';
@@ -250,6 +251,14 @@ function PrinterFileViewerModal({ printerId, filePath, filename, onClose }: Prin
                       <span>{t('modelViewer.filamentCount', { count: selectedPlate.filaments.length })}</span>
                     )}
                   </div>
+                )}
+                {/* The plate's mixes, apart from its filaments (G01·Н §8). */}
+                {selectedPlate && (
+                  <MixedFilamentList
+                    mixes={selectedPlate.mixed_filaments}
+                    filaments={selectedPlate.filaments}
+                    className="mt-2"
+                  />
                 )}
               </div>
             )}

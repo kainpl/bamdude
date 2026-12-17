@@ -16717,6 +16717,14 @@ export default {
     inCategories_other: 'у {{count}} категорії',
     endpointSummary: '{{endpoints}} {{inCategories}}',
   },
+  mixedFilaments: {
+    label: 'Суміш {{slot}}',
+    filament: 'Філамент {{slot}}',
+    component: '{{name}} {{share}} %',
+    componentGradient: '{{name}} {{bottom}} % → {{top}} %',
+    bottomToTop: 'знизу → зверху',
+    noTray: 'Суміш не має власного лотка: вона друкується з лотків своїх складників.',
+  },
   timelapseViewer: {
     skipBack: 'Назад на 5 с',
     skipForward: 'Вперед на 5 с',

@@ -13,6 +13,7 @@
 import type {
   ArchivePlatesResponse,
   LibraryFilePlatesResponse,
+  MixedFilament,
   ObjectSlotSettings,
   PlateMetadata,
   ProjectSlotSettings,
@@ -13706,6 +13707,7 @@ export const api = {
           used_grams: number;
           used_meters: number;
         }>;
+        mixed_filaments?: MixedFilament[];
       }>;
       is_multi_plate: boolean;
       // The bed the file was prepared for (upstream #3813); null when it does not say.
@@ -14445,6 +14447,8 @@ export const api = {
       track_switch_plan?: TrackSwitchPlan | null;
       object_slot_settings?: ObjectSlotSettings[];
       project_slot_settings?: ProjectSlotSettings;
+      // The plate's mixes (G01·Н §8): never a row of ``filaments``, never mapped to a tray.
+      mixed_filaments?: MixedFilament[];
     }>(`/archives/${archiveId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
   retryArchiveDownload: (archiveId: number) =>
@@ -18232,6 +18236,8 @@ export const api = {
       track_switch_plan?: TrackSwitchPlan | null;
       object_slot_settings?: ObjectSlotSettings[];
       project_slot_settings?: ProjectSlotSettings;
+      // The plate's mixes (G01·Н §8): never a row of ``filaments``, never mapped to a tray.
+      mixed_filaments?: MixedFilament[];
     }>(`/library/files/${fileId}/filament-requirements${qs ? `?${qs}` : ''}`);
   },
 

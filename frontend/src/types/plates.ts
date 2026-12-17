@@ -18,6 +18,22 @@ export interface PlateFilament {
   used_in_plate?: boolean;
 }
 
+// One mixed filament of a Bambu Studio project, as the plate lists and filament requirements
+// give it (G01·Н §6, §8): ``slot`` is its number in the file, ``components`` the physical slots it
+// mixes, ``ratios`` one share (0–1) per component or null, ``gradient`` the first component's
+// share at the bottom and at the top of a two-component gradient, else null. A mix is never a row
+// of the plate's filaments and takes no tray: it prints from its components'.
+export interface MixedFilament {
+  slot: number;
+  type: string;
+  colour: string;
+  components: number[];
+  ratios: number[] | null;
+  gradient: [number, number] | null;
+  curve: string;
+  per_part: boolean;
+}
+
 export interface PlateMetadata {
   index: number;
   name: string | null;
@@ -46,6 +62,9 @@ export interface PlateMetadata {
   bed_type?: string | null; // Per-plate build plate type (#1281)
   // The plate keeps its own (Manual) filament map; a map sent for every plate overrides it (G01·П1).
   manual_filament_map?: boolean;
+  // The mixes the plate prints, listed apart from its filaments (G01·Н §8). Absent on a cached
+  // answer from before mixes were read.
+  mixed_filaments?: MixedFilament[];
 }
 
 // The bed the 3MF was prepared for, in mm, from its printable_area and

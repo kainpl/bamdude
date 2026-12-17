@@ -7,6 +7,7 @@ import { ModelViewer } from './ModelViewer';
 import { StepViewMeshPane } from './StepViewMeshPane';
 import { GcodePreview } from './GcodePreview';
 import { Button } from './Button';
+import { MixedFilamentList } from './MixedFilamentList';
 import { FullscreenButton } from './FullscreenButton';
 import { useElementFullscreen } from '../hooks/useElementFullscreen';
 import { api, withMediaToken, type ViewMeshState } from '../api/client';
@@ -837,6 +838,14 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
                         </div>
                       )}
                     </div>
+                  )}
+                  {/* The plate's mixes, apart from its filaments (G01·Н §8). */}
+                  {selectedPlate && (
+                    <MixedFilamentList
+                      mixes={selectedPlate.mixed_filaments}
+                      filaments={selectedPlate.filaments}
+                      className="shrink-0 pt-2"
+                    />
                   )}
                 </div>
               </div>

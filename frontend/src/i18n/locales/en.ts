@@ -16355,6 +16355,14 @@ export default {
     inCategories_other: 'in {{count}} categories',
     endpointSummary: '{{endpoints}} {{inCategories}}',
   },
+  mixedFilaments: {
+    label: 'Mixed filament {{slot}}',
+    filament: 'Filament {{slot}}',
+    component: '{{name}} {{share}}%',
+    componentGradient: '{{name}} {{bottom}}% → {{top}}%',
+    bottomToTop: 'bottom → top',
+    noTray: 'A mixed filament takes no tray of its own: it prints from the trays of its components.',
+  },
   timelapseViewer: {
     skipBack: 'Back 5 s',
     skipForward: 'Forward 5 s',

@@ -909,7 +909,7 @@ export function PrintModal({
     if (!queueSourceProfile) return undefined;
     const plate = queueSourceProfile.plates.find((entry) => entry.index === selectedPlate)
       ?? (queueSourceProfile.is_multi_plate ? undefined : queueSourceProfile.plates[0]);
-    return plate ? { filaments: plate.filaments } : { filaments: [] };
+    return plate ? { filaments: plate.filaments, mixed_filaments: plate.mixed_filaments } : { filaments: [] };
   }, [queueSourceProfile, selectedPlate]);
 
   // Track a settled source failure; mapped UI is shared because neither a
@@ -1531,6 +1531,11 @@ export function PrintModal({
   // as a dependency, and a fresh `[]` every render would recompute them every
   // render (and the `??` would earn an exhaustive-deps warning of its own).
   const plates = useMemo(() => platesData?.plates ?? [], [platesData]);
+  // The mixes a plate prints, for the filament replacement panel (G01·Н §8); a file of one plate
+  // answers for it whatever number the preview gives it.
+  const mixesForPlate = useCallback((plateIndex: number) => (
+    plates.find((plate) => plate.index === plateIndex) ?? (plates.length === 1 ? plates[0] : undefined)
+  )?.mixed_filaments, [plates]);
 
   // What will actually be printed, in the operator's words — one line, or one
   // per plate in total mode so the plate's number is visibly a total. It sits
@@ -3240,6 +3245,7 @@ export function PrintModal({
                 overrides={autoOverrides}
                 onOverridesChange={setAutoOverrides}
                 copiesForPlate={quantityForPlate}
+                mixesForPlate={mixesForPlate}
                 onChange={next => {
                   if (next.force_color_match !== autoModeOptions.force_color_match) answerColorMatch();
                   setAutoModeOptions(next);
