@@ -18,7 +18,9 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
+from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
+from backend.app.utils.filament_types import filament_types_compatible
 from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model
 
 #: Bambu Studio's flow classes, in its order (``NozzleVolumeType``). Hybrid is no class to slice for.
@@ -34,6 +36,8 @@ _MODEL_FIELDS = ("printer_model", "printer_settings_id", "name", "inherits")
 FLOW_LENGTH_REFUSAL = "The nozzle flow list needs one entry per extruder of the printer profile"
 FLOW_VARIANT_REFUSAL = "A nozzle flow named in the request has no variant in this printer profile"
 FLOW_UNKNOWN_REFUSAL = "A nozzle flow named in the request is unknown to the slicer"
+MAP_LENGTH_REFUSAL = "The filament map needs one entry per filament"
+MAP_PROFILE_REFUSAL = "A filament side can be picked only for a printer profile with two extruders and no nozzle rack"
 
 
 def flow_name(flow_class: str | None) -> str | None:
@@ -401,3 +405,201 @@ def plan_flow(
     names = tuple(_from_printer(profile, printer, fit, i, log) for i in extruders)
     log.append(f"flow planned from printer {printer.printer_id}: {', '.join(names)}")
     return FlowDecision(names, False, tuple(log))
+
+
+# --- the filament map (§8, §9) -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SpoolFilament:
+    """One filament of the slice as a spool is matched against it."""
+
+    #: The material as routing types a slot (``routing_filament_type``), None when unread.
+    material: str | None
+    #: ``color_match_key`` of the slot's colour after the request's and the 3MF's colours.
+    colour_key: str
+
+
+@dataclass(frozen=True)
+class MapDecision:
+    #: The map sent (slicer extruder per filament), None = nothing sent.
+    sent: tuple[int, ...] | None
+    #: Which steps decided a side: person, plate, size, spool.
+    steps: frozenset[str]
+    #: The sides (slicer extruders) a printer has at another nozzle size.
+    closed: frozenset[int]
+    #: What step 5 would send had step 4 decided nothing (§9.1); None = nothing.
+    retry: tuple[int, ...] | None
+    #: A refused slice may be retried with ``retry``.
+    retry_allowed: bool
+    #: A failed slice may be retried with the file's own settings (no side of a person or size lost).
+    embedded_retry_allowed: bool
+    log: tuple[str, ...]
+    #: Per filament: the step that placed it (``person`` / ``plate`` / ``size`` / ``spool``), None when none did.
+    reasons: tuple[str | None, ...] = ()
+
+
+def _plain_dual(profile: ProfileExtruders | None) -> bool:
+    return profile is not None and profile.count == 2 and profile.rack_extruder is None
+
+
+def _closed_sides(profile: ProfileExtruders, printers: Sequence[PrinterNozzles]) -> frozenset[int]:
+    """A side any printer has a nozzle on of a read diameter other than the profile's."""
+    closed = set()
+    for extruder in (1, 2):
+        want = profile.diameters[extruder - 1]
+        for printer in printers:
+            head = printer.heads.get(profile.physical_map[extruder - 1])
+            if head is not None and head.diameter is not None and not same_size(head.diameter, want):
+                closed.add(extruder)
+    return frozenset(closed)
+
+
+def _manual_base(
+    manual: dict[int, list[int]], plate: int, used: dict[int, set[int] | None], count: int
+) -> tuple[list[int | None], list[bool], bool]:
+    """Per slot: the manual entry (None = none) and whether step 2 pins it; and whether a plate's
+    own map is in play. Plate 0: the manual plates printing the slot, when they agree (§9)."""
+    base: list[int | None] = [None] * count
+    pinned = [False] * count
+    if plate:
+        own = manual.get(plate)
+        if own is None:
+            return base, pinned, False
+        for i in range(count):
+            if i < len(own) and own[i] in (1, 2):
+                base[i], pinned[i] = own[i], True
+        return base, pinned, True
+    if not manual:
+        return base, pinned, False
+    for i in range(count):
+        entries = {
+            own[i]
+            for plate_id, own in manual.items()
+            if i < len(own) and own[i] in (1, 2) and (used.get(plate_id) is None or (i + 1) in used[plate_id])
+        }
+        if len(entries) == 1:
+            base[i], pinned[i] = entries.pop(), True
+        elif entries:
+            base[i] = 1
+    return base, pinned, True
+
+
+def _spool_sides(
+    profile: ProfileExtruders, filament: SpoolFilament, printers: Sequence[PrinterNozzles]
+) -> set[int] | None:
+    """The sides the matching spools sit on, on every printer; None when a matching spool names no nozzle."""
+    side_of = {mqtt: extruder for extruder, mqtt in enumerate(profile.physical_map, start=1)}
+    sides: set[int] = set()
+    for printer in printers:
+        for source in printer.sources:
+            if not filament_types_compatible(source.material, filament.material):
+                continue
+            if color_match_key(source.rule_color) != filament.colour_key:
+                continue
+            if not source.nozzles:
+                return None
+            sides.update(side_of.get(n, -1) for n in source.nozzles)
+    return sides
+
+
+def plan_filament_map(
+    profile: ProfileExtruders | None,
+    filaments: list[SpoolFilament],
+    requested: list[int] | None,
+    manual: dict[int, list[int]],
+    plate: int,
+    used: dict[int, set[int] | None],
+    printers: list[PrinterNozzles],
+) -> MapDecision:
+    """The filament map of one slice (§8; plate 0 as §9). ``used``: plate → its printed slots
+    (None = every slot); plate 0 reads every plate's, for the manual maps' agreement."""
+    count = len(filaments)
+    picks = list(requested or [])
+    if picks and len(picks) != count:
+        raise HTTPException(422, MAP_LENGTH_REFUSAL)
+    if not _plain_dual(profile):
+        if any(pick for pick in picks):
+            raise HTTPException(422, MAP_PROFILE_REFUSAL)
+        return MapDecision(None, frozenset(), frozenset(), None, False, True, (), (None,) * count)
+
+    log: list[str] = []
+    printed_slots = used.get(plate) if plate else None
+    printed = [printed_slots is None or (i + 1) in printed_slots for i in range(count)]
+    base, pinned, has_manual = _manual_base(manual, plate, used, count)
+    closed = _closed_sides(profile, printers)
+    decided: list[int | None] = [None] * count
+    reasons: list[str | None] = [None] * count
+
+    def place(i: int, side: int, reason: str, why: str) -> None:
+        decided[i], reasons[i] = side, reason
+        log.append(f"filament {i + 1}: {_side(profile, side)} ({why})")
+
+    for i in range(count):
+        if printed[i] and i < len(picks) and picks[i] in (1, 2):
+            place(i, picks[i], "person", "picked by the person")
+    open_sides = [side for side in (1, 2) if side not in closed]
+    for i in range(count):
+        if not printed[i] or decided[i] is not None:
+            continue
+        if len(open_sides) == 1:
+            place(i, open_sides[0], "size", "the other side's nozzle is not the profile's size")
+        elif pinned[i]:
+            place(i, base[i], "plate", "the plate's own map")
+    if not closed:
+        for i in range(count):
+            if not printed[i] or decided[i] is not None or filaments[i].material is None:
+                continue
+            if not filaments[i].colour_key:
+                continue
+            sides = _spool_sides(profile, filaments[i], printers)
+            if sides is not None and len(sides) == 1:
+                side = next(iter(sides))
+                if side in (1, 2):
+                    place(i, side, "spool", "its spool sits on that side on every printer")
+
+    steps = frozenset(r for r, p in zip(reasons, printed, strict=True) if r is not None and p) | (
+        frozenset({"size"}) if closed else frozenset()
+    )
+    retry = tuple(b or 1 for b in base) if has_manual else None
+    decided_any = any(r in ("person", "size", "spool") for r in reasons)
+    if has_manual or closed or decided_any:
+        sent = tuple(d if d is not None else (b or 1) for d, b in zip(decided, base, strict=True))
+    else:
+        sent = None
+    if closed:
+        log.append(f"closed by the nozzle size: {', '.join(_side(profile, s) for s in sorted(closed))}")
+    if plate == 0 and sent is not None:
+        lost = sorted(
+            plate_id
+            for plate_id, own in manual.items()
+            if any(
+                i < len(own) and own[i] != sent[i] and (used.get(plate_id) is None or (i + 1) in used[plate_id])
+                for i in range(count)
+            )
+        )
+        auto = sorted(plate_id for plate_id in used if plate_id not in manual)
+        if lost or auto:
+            log.append(
+                f"all plates take the sent map: plates {lost or '-'} lost their own filament map; "
+                f"Auto plates {auto or '-'} follow it"
+            )
+    person_or_size = bool(closed) or "person" in steps
+    return MapDecision(
+        sent=sent,
+        steps=steps,
+        closed=closed,
+        retry=retry,
+        retry_allowed=not person_or_size and retry != sent,
+        embedded_retry_allowed=not person_or_size,
+        log=tuple(log),
+        reasons=tuple(reasons),
+    )
+
+
+def used_extruders(decision: MapDecision, profile: ProfileExtruders, printed: set[int]) -> frozenset[int]:
+    """The extruders a slice prints with (§6): a sent map's sides of the printed filaments;
+    without one, every extruder of the profile."""
+    if decision.sent is not None and _plain_dual(profile):
+        return frozenset(decision.sent[s - 1] for s in printed if 1 <= s <= len(decision.sent))
+    return frozenset(range(1, profile.count + 1))

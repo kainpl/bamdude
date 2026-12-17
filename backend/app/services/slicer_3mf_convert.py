@@ -415,6 +415,41 @@ def plate_used_slots(
     return used | support_slots
 
 
+_PLATE_MAP_MODE_RE = re.compile(r'<metadata\s+key="filament_map_mode"\s+value="([^"]*)"\s*/>')
+_PLATE_MAPS_RE = re.compile(r'<metadata\s+key="filament_maps"\s+value="([^"]*)"\s*/>')
+
+
+def plate_manual_maps(source_3mf: bytes | Path) -> dict[int, list[int]]:
+    """Each plate's own filament map (slicer extruder per filament, from 1), for the plates
+    whose own ``filament_map_mode`` is Manual in ``model_settings.config`` (Bambu Studio 2.x;
+    upstream ``has_manual_plate_filament_map``). Anything unreadable — no file, a plate
+    without its id, an entry that is no extruder — is no map at all: ``{}``."""
+    from backend.app.utils.threemf_tools import ZIP_READ_ERRORS
+
+    try:
+        with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
+            if _MODEL_SETTINGS_PATH not in zf.namelist():
+                return {}
+            xml = zf.read(_MODEL_SETTINGS_PATH).decode("utf-8")
+    except (UnicodeDecodeError, *ZIP_READ_ERRORS) as exc:
+        logger.warning("Plate filament maps unreadable (%s); no plate keeps its own map", exc)
+        return {}
+    maps: dict[int, list[int]] = {}
+    for block in _MODEL_SETTINGS_PLATE_RE.finditer(xml):
+        text = block.group(0)
+        mode = _PLATE_MAP_MODE_RE.search(text)
+        if mode is None or mode.group(1).strip().lower() != "manual":
+            continue
+        plater_id = _PLATER_ID_RE.search(text)
+        entries = _PLATE_MAPS_RE.search(text)
+        values = entries.group(1).split() if entries else []
+        if plater_id is None or not values or not all(v.isdigit() and int(v) >= 1 for v in values):
+            logger.warning("A Manual plate's filament map is unreadable; no plate keeps its own map")
+            return {}
+        maps[int(plater_id.group(1))] = [int(v) for v in values]
+    return maps
+
+
 def substitute_unused_plate_filaments(
     source_3mf_bytes: bytes, plate_id: int | None, items: list[str], support_slots: set[int] | None = None
 ) -> list[str]:
