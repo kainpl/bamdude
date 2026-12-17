@@ -4949,17 +4949,22 @@ def _plan_preview(plan) -> SlicePlanPreview:
                 printer_name=plan.printer_names.get(printer_id) if printer_id is not None else None,
             )
         )
+    from backend.app.services.filament_overrides import slot_sides
+
     decisions = [plan.maps[plate] for plate in sorted(plan.maps)]
     filaments = []
     for index in range(max((len(d.reasons) for d in decisions), default=0)):
         # A per-plate loop has a map per plate: a filament shows the side they all agree on.
         sides = {d.sent[index] if d.sent is not None else None for d in decisions}
         reasons = {d.reasons[index] for d in decisions}
+        # Where its typed filament settings go: the slice's own rule, so the tab shows that variant.
+        written = slot_sides(plan, index + 1)
         filaments.append(
             SlicePlanFilament(
                 index=index + 1,
                 side=sides.pop() if len(sides) == 1 else None,
                 reason=reasons.pop() if len(reasons) == 1 else None,
+                sides=sorted(written) if written is not None else None,
             )
         )
     every_plate = plan.maps.get(0)

@@ -6977,8 +6977,16 @@ export interface SlicePlanPreview {
     printer_id: number | null;
     printer_name: string | null;
   }[];
-  /** One per filament (`index` from 1): the slicer extruder it goes to, and why. */
-  filaments: { index: number; side: number | null; reason: 'person' | 'plate' | 'size' | 'spool' | null }[];
+  /**
+   * One per filament (`index` from 1): the slicer extruder it goes to, and why; `sides` – the
+   * extruders a filament setting typed for it is written for (G01·Н §12), `null` – any.
+   */
+  filaments: {
+    index: number;
+    side: number | null;
+    reason: 'person' | 'plate' | 'size' | 'spool' | null;
+    sides?: number[] | null;
+  }[];
   /** Slicer extruders a printer has at another nozzle size than the profile's. */
   closed_sides: number[];
   /** A slice of all plates sends one map that overrides every plate's own. */
@@ -7117,6 +7125,11 @@ export interface SliceRequest {
   filament_map?: (0 | 1 | 2)[];
   /** Mixes tuned for this slice only, each named by its slot IN THE FILE (G01·Н §10). */
   mix_edits?: MixEdit[];
+  /** The Filament tab's values per entry of `filament_presets` (G01·Н §12): `null` for a slot left
+   * to its profile. Written into the variant(s) the slot prints with. */
+  filament_overrides?: (Record<string, string | string[]> | null)[];
+  /** The designer's filament settings switched on per entry of `filament_presets`; values from the file. */
+  filament_design_overrides?: (string[] | null)[];
 }
 
 /** One mix tuned in the Slice dialog: a field left out stays as the file has it (G01·Н §10). */
@@ -18517,11 +18530,15 @@ export const api = {
     request<GitRestoreResponse>('/git-backup/restore', { method: 'POST', body: JSON.stringify(body) }),
 
   // Flattened by the sidecar of `slicer` – the one the slice runs on – else the preferred one.
-  getSlicerPresetValues: (ref: PresetRef, slicer?: 'orcaslicer' | 'bambu_studio' | null, slot: 'process' | 'printer' = 'process') =>
+  getSlicerPresetValues: (
+    ref: PresetRef,
+    slicer?: 'orcaslicer' | 'bambu_studio' | null,
+    slot: 'process' | 'printer' | 'filament' = 'process',
+  ) =>
     request<SlicerPresetValues>(
       `/slicer/preset-values?source=${encodeURIComponent(ref.source)}&id=${encodeURIComponent(ref.id)}${
         slicer ? `&slicer=${slicer}` : ''
-      }${slot === 'printer' ? '&slot=printer' : ''}`,
+      }${slot !== 'process' ? `&slot=${slot}` : ''}`,
     ),
 
   // Local Presets (OrcaSlicer imports)

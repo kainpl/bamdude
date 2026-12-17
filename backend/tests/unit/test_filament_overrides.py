@@ -224,3 +224,29 @@ def test_typed_values_are_recorded_for_studio():
     assert record_filament_changes(data, {}) is data
     # A slot the file does not have, or a key its config lacks: nothing to mark.
     assert record_filament_changes(data, {3: {"nozzle_temperature"}, 2: {"no_such_key"}}) == data
+
+
+def test_plan_preview_names_the_sides_a_typed_value_goes_to():
+    """The Filament tab shows a variant's value by the sides the slice writes into (§12):
+    the preview says them from the same function the slice asks, ``slot_sides``."""
+    from dataclasses import replace
+
+    from backend.app.api.routes.library import _plan_preview
+
+    def preview(*decisions: MapDecision, flow=("Standard", "High Flow")):
+        maps = {plate: replace(d, reasons=("spool", "person")) for plate, d in enumerate(decisions, start=1)}
+        return _plan_preview(NozzlePlan(flow=flow, maps=maps, log=())).filaments
+
+    # A side a person picked: no retry with another map, that side only.
+    pinned = preview(decision((2, 1)))
+    assert [f.sides for f in pinned] == [[2], [1]]
+    # The spool decided and a retry without a map is allowed: any side (the slicer may pick).
+    usual = preview(decision((2, 1), retry=None, retry_allowed=True))
+    assert [f.sides for f in usual] == [None, None]
+    # A retry on the plate's own map adds its sides.
+    retry = preview(decision((1, 2), retry=(2, 2), retry_allowed=True))
+    assert [f.sides for f in retry] == [[1, 2], [2]]
+    # All plates, each its own map: every side the slot takes on any of them.
+    assert [f.sides for f in preview(decision((1, 1)), decision((2, 1)))] == [[1, 2], [1]]
+    # No map sent: the slicer's map mode picks.
+    assert [f.sides for f in preview(decision(None))] == [None, None]

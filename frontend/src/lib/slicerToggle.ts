@@ -462,6 +462,11 @@ export interface ToggleRules {
   /** `hide`: the slicer hides the option's line (`toggle_line`); otherwise it greys the field out. */
   rules: Array<{ fields: string[]; enable_if: string; hide?: boolean }>;
   choices?: ChoiceSet[];
+  /**
+   * A group's title by the settings (the Filament tab's auxiliary fan, left or right): the
+   * first entry whose condition holds.
+   */
+  titles?: Record<string, Array<{ if: string; title: string }>>;
   /** The checks of the slicer's `validate` that read more than one option. */
   validate?: ValidateCheck[];
 }
@@ -514,6 +519,28 @@ export function offeredChoices(settings: Record<string, SettingValue>, schema: P
   for (const choice of toggles.choices ?? []) {
     const holds = asBoolean(new Evaluator(cfg, toggles.locals, schema, new Set(), memo).evaluate(choice.if));
     if (holds !== undefined) out.set(choice.field, holds ? choice.then : choice.else);
+  }
+  return out;
+}
+
+/**
+ * Each group's title the slicer's tab gives it under the current settings: the first entry
+ * whose condition holds. A condition that cannot be decided keeps the group's own name – fail
+ * open, as every rule here.
+ */
+export function groupTitles(settings: Record<string, SettingValue>, schema: ProcessSchema, toggles: ToggleRules): Map<string, string> {
+  const cfg = makeConfigReader(settings, schema);
+  const memo = new Map<string, Value>();
+  const out = new Map<string, string>();
+  for (const [group, entries] of Object.entries(toggles.titles ?? {})) {
+    for (const entry of entries) {
+      const holds = asBoolean(new Evaluator(cfg, toggles.locals, schema, new Set(), memo).evaluate(entry.if));
+      if (holds === undefined) break;
+      if (holds) {
+        out.set(group, entry.title);
+        break;
+      }
+    }
   }
   return out;
 }

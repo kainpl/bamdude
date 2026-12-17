@@ -445,6 +445,9 @@ class SlicePlanFilament(BaseModel):
     index: int
     side: int | None
     reason: Literal["person", "plate", "size", "spool"] | None
+    #: The slicer extruders a filament setting typed for it is written for (G01·Н §12): the
+    #: sent maps' and an allowed retry's sides, on every plate; ``None`` – any (the slicer picks).
+    sides: list[int] | None = None
 
 
 class SlicePlanPreview(BaseModel):

@@ -117,6 +117,8 @@ export interface ArchivePlatesResponse {
   // the designer's settings from one door and not the other would look like a
   // property of the file rather than of the route.
   design_overrides?: DesignOverride[];
+  // See LibraryFilePlatesResponse.design_filament_overrides.
+  design_filament_overrides?: Record<string, FilamentDesignOverride[]>;
   // See LibraryFilePlatesResponse.design_slicer.
   design_slicer?: SlicerKind | null;
   build_volume?: BuildVolume | null;
@@ -143,6 +145,9 @@ export interface LibraryFilePlatesResponse {
   // losing them to the picked process profile. Empty for STL and for older
   // exports that predate the field.
   design_overrides?: DesignOverride[];
+  // The filament settings the designer changed, per slot of the file (its number as a string;
+  // G01·Н §12): the Filament tab of the slot's row offers them by key.
+  design_filament_overrides?: Record<string, FilamentDesignOverride[]>;
   // The slicer that wrote those settings (`design_settings.file_slicer`), null
   // when the file does not say: a value Bambu Studio and OrcaSlicer read
   // differently is sent only to the one that wrote it.
@@ -164,6 +169,15 @@ export interface DesignOverride {
   /** Layer height and first layer height ARE the picked process preset: also
    *  offered, never pre-selected (upstream 7e77bf58). Absent on older responses. */
   preset_defining?: boolean;
+}
+
+/** One filament setting the designer changed for a slot of the file (G01·Н §12): the slot's
+ *  value, and a dual-nozzle project's value per variant by name (empty when it keeps one). */
+export interface FilamentDesignOverride {
+  key: string;
+  value: unknown;
+  by_variant: Record<string, unknown>;
+  printer_coupled: boolean;
 }
 
 /** What one object on the plate sets for itself in the project file, and each of

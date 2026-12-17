@@ -1,7 +1,7 @@
 import { AlertTriangle, Cog, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 
 import { Modal } from './Modal';
 import SlicerSettingsPanel, { type FilamentChoice } from './SlicerSettingsPanel';
@@ -24,7 +24,8 @@ import { SlicePlateSelector } from './SlicePlateSelector';
 import type { DesignOverride, MixedFilament, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField, serializeOverrides, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { defaultDesignKeys, designOverridesField, notTaken, serializeOverrides, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { loadSlicerFilamentData, useSlicerFilamentData, type SlicerFilamentData } from '../lib/slicerFilamentData';
 import { designRefusalText } from '../lib/slicerSettingsText';
 import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
 import type { SlicerProcessData } from '../lib/slicerProcessData';
@@ -48,6 +49,8 @@ import {
   statesDifferentMaterial,
 } from '../utils/slicePresetPicker';
 import { BedPlateSelect } from './slicing-setup/BedPlateSelect';
+import SliceFilamentSettings, { FilamentSettingsButton } from './slice-filament/SliceFilamentSettings';
+import { filamentVariantView, printerVariants, type FilamentVariantView } from './slice-filament/variants';
 import { MixBlock } from './slice-mixes/MixBlock';
 import type { MixEditValue } from './slice-mixes/MixEditor';
 import { mixRefusalText } from './slice-mixes/mixRefusal';
@@ -1057,6 +1060,132 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
         !autoArrange &&
         (sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map)));
 
+  // The Filament tab of each row (G01·Н §12): what a person set there, the slicer each value was
+  // set under and the designer's values switched on – per row of the slot list they were set on;
+  // another list starts them afresh, as a new count renumbers the slots.
+  const [filamentTab, setFilamentTab] = useState<{
+    slots: PlateFilament[] | null;
+    typed: Record<string, SettingValue>[];
+    setUnder: Record<string, SlicerKind>[];
+    design: (Set<string> | undefined)[];
+  }>({ slots: null, typed: [], setUnder: [], design: [] });
+  const [openFilamentRow, setOpenFilamentRow] = useState<number | null>(null);
+  const filamentTabCurrent = filamentTab.slots === filamentSlots;
+  const typedFilament = (i: number) => (filamentTabCurrent ? (filamentTab.typed[i] ?? {}) : {});
+  const filamentSetUnder = (i: number) => (filamentTabCurrent ? (filamentTab.setUnder[i] ?? {}) : {});
+  // A row the slice prints: the plate's geometry or a process setting uses its slot.
+  const rowPrinted = (slot: PlateFilament, i: number) =>
+    slot.used_in_plate !== false || processSlots.has(slot.slot_id ?? i + 1);
+  // The designer's filament settings of each row's slot in the file.
+  const designFilament = platesQuery.data?.design_filament_overrides;
+  const filamentOffers = useMemo(
+    () => filamentSlots.map((slot, i) => designFilament?.[String(slot.slot_id ?? i + 1)] ?? []),
+    [filamentSlots, designFilament],
+  );
+  // A machine-coupled value waits for a person, as the process side's does.
+  const filamentDesignKeys = (i: number) =>
+    (filamentTabCurrent ? filamentTab.design[i] : undefined) ?? defaultDesignKeys(filamentOffers[i]);
+  const setFilamentValues = (i: number, next: Record<string, SettingValue>, changed?: string) =>
+    setFilamentTab((current) => {
+      const live = current.slots === filamentSlots;
+      const typed = live ? [...current.typed] : [];
+      const setUnder = live ? [...current.setUnder] : [];
+      setUnder[i] = setUnderAfter(setUnder[i] ?? {}, typed[i] ?? {}, next, panelSlicer, changed);
+      typed[i] = next;
+      return { slots: filamentSlots, typed, setUnder, design: live ? current.design : [] };
+    });
+  const toggleFilamentDesign = (i: number, key: string, on: boolean) =>
+    setFilamentTab((current) => {
+      const live = current.slots === filamentSlots;
+      const design = live ? [...current.design] : [];
+      const keys = new Set(design[i] ?? defaultDesignKeys(filamentOffers[i]));
+      if (on) keys.add(key);
+      else keys.delete(key);
+      design[i] = keys;
+      return live ? { ...current, design } : { slots: filamentSlots, typed: [], setUnder: [], design };
+    });
+  const filamentTyped = filamentTabCurrent && filamentTab.typed.some((v) => v !== undefined && Object.keys(v).length > 0);
+  // The tab's data, read once something of it is in play: a row opened, a value set, a designer's value.
+  const filamentWork =
+    !useEmbedded && (openFilamentRow !== null || filamentTyped || filamentOffers.some((offer) => offer.length > 0));
+  const { data: filamentData } = useSlicerFilamentData(filamentWork ? panelSlicer : null);
+  // Each row's profile flattened by the slicing slicer's sidecar: the values the tab shows and a
+  // value set there is compared with. Asked for a row opened or holding values.
+  const filamentProfiles = useQueries({
+    queries: filamentSlots.map((_, i) => {
+      const ref = filamentPresets[i];
+      return {
+        queryKey: ['slicer-preset-values', 'filament', ref?.source, ref?.id, sliceSlicer],
+        queryFn: () => api.getSlicerPresetValues(ref as PresetRef, sliceSlicer, 'filament'),
+        enabled: ref != null && !useEmbedded && (openFilamentRow === i || Object.keys(typedFilament(i)).length > 0),
+        staleTime: 5 * 60_000,
+      };
+    }),
+  });
+  // Where a value set for a row goes: the variants of the sides the plan may put it on, at each
+  // side's flow – the preview names the sides by the slice's own rule; without a preview, any.
+  const filamentPrinter = useMemo(
+    () => printerVariants(printerValuesQuery.data?.resolved ? printerValuesQuery.data.values : undefined, profileExtruders),
+    [printerValuesQuery.data, profileExtruders],
+  );
+  const planFlows = useMemo(
+    () => Object.fromEntries((plan?.extruders ?? []).map((e) => [e.extruder, e.flow])) as Record<number, string | null>,
+    [plan],
+  );
+  const filamentViews: (FilamentVariantView | null)[] = filamentSlots.map((_, i) => {
+    const answer = filamentProfiles[i]?.data;
+    if (!answer) return null;
+    const sides = plan?.filaments.find((f) => f.index === i + 1)?.sides ?? null;
+    return filamentVariantView(answer.resolved ? answer.values : {}, filamentPrinter, sides, planFlows);
+  });
+  // The designer's values of a row, each as the variant shown holds it.
+  const filamentDesign = (i: number): DesignOverride[] => {
+    const variant = filamentViews[i]?.variants[0];
+    return filamentOffers[i].map(({ key, value, by_variant, printer_coupled }) => ({
+      key,
+      value: variant !== undefined && by_variant[variant] !== undefined ? by_variant[variant] : value,
+      printer_coupled,
+    }));
+  };
+  // A row's values judged as its tab shows them: what the slice is sent of them.
+  const settleFilament = (data: SlicerFilamentData, i: number) => {
+    const values = typedFilament(i);
+    const offered = filamentDesign(i);
+    if (Object.keys(values).length === 0 && offered.length === 0) return null;
+    return settleSlice({
+      schema: data.schema,
+      checks: [],
+      values,
+      baseline: filamentViews[i]?.baseline,
+      baselineKnown: filamentProfiles[i]?.data?.resolved === true,
+      origin: { slicer: panelSlicer, setUnder: filamentSetUnder(i) },
+      design: { offered, selected: filamentDesignKeys(i), slicer: designSlicer },
+    });
+  };
+  // Each row's button: how many of its values the slice is sent, and whether one is not taken.
+  const filamentRows = filamentSlots.map((slot, i) => {
+    const settled = filamentData && rowPrinted(slot, i) ? settleFilament(filamentData, i) : null;
+    const origin = { slicer: panelSlicer, setUnder: filamentSetUnder(i) };
+    return {
+      changed: settled ? new Set([...Object.keys(settled.sent), ...settled.designSent]).size : 0,
+      invalid:
+        filamentData != null &&
+        Object.entries(typedFilament(i)).some(([key, value]) => value !== '' && notTaken(filamentData.schema, key, value, origin) !== null),
+    };
+  });
+  // What the slice carries of the rows' tabs, per entry of `filament_presets`; nothing with the
+  // file's own settings, nothing of a row the slice does not print.
+  const filamentFields = (data: SlicerFilamentData | null): Pick<SliceRequest, 'filament_overrides' | 'filament_design_overrides'> => {
+    if (useEmbedded || !data) return {};
+    const rows = filamentSlots.map((slot, i) => (rowPrinted(slot, i) ? settleFilament(data, i) : null));
+    const overrides = rows.map((row) => (row && Object.keys(row.sent).length > 0 ? serializeOverrides(row.sent, data.schema) : null));
+    const design = rows.map((row) => (row && row.designSent.length > 0 ? row.designSent : null));
+    return {
+      ...(overrides.some((o) => o !== null) ? { filament_overrides: overrides } : {}),
+      ...(design.some((d) => d !== null) ? { filament_design_overrides: design } : {}),
+    };
+  };
+
   const enqueueMutation = useMutation({
     mutationFn: async () => {
       if (!selectionSendable()) {
@@ -1072,7 +1201,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // not take, or that a refused combination holds back, is not sent.
       const data = !useEmbedded && panelSlicer !== null ? await loadSlicerProcessData(panelSlicer) : null;
       const sending = data ? settle(data) : null;
-      const body = sliceBody(data, sending);
+      // The rows' Filament tabs, judged by the same slicer's tab (G01·Н §12).
+      const filament = filamentWork && panelSlicer !== null ? await loadSlicerFilamentData(panelSlicer) : null;
+      const body = { ...sliceBody(data, sending), ...filamentFields(filament) };
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }
@@ -1655,6 +1786,39 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                         }
                         planned={plan?.filaments.find((f) => f.index === idx + 1)}
                         closed={side !== 0 && (plan?.closed_sides ?? []).includes(side)}
+                        disabled={isEnqueuing}
+                      />
+                    )}
+                    {/* The row's Filament tab (G01·Н §12): none for a slot the slice does not print, none
+                        with the file's own settings. */}
+                    {isUsed && !useEmbedded && (
+                      <FilamentSettingsButton
+                        filament={baseLabel}
+                        open={openFilamentRow === idx}
+                        changed={filamentRows[idx].changed}
+                        invalid={filamentRows[idx].invalid}
+                        onToggle={() => setOpenFilamentRow((open) => (open === idx ? null : idx))}
+                        disabled={isEnqueuing}
+                      />
+                    )}
+                    {isUsed && !useEmbedded && openFilamentRow === idx && (
+                      <SliceFilamentSettings
+                        slicer={panelSlicer}
+                        idPrefix={`slice-filament-${idx}`}
+                        view={filamentViews[idx]}
+                        profileResolved={filamentProfiles[idx]?.data?.resolved ?? filamentProfiles[idx]?.isLoading ?? true}
+                        profileReason={
+                          filamentProfiles[idx]?.data?.reason ?? (filamentProfiles[idx]?.isError ? 'sidecar_unavailable' : undefined)
+                        }
+                        printerValues={printerValuesQuery.data?.resolved ? printerValuesQuery.data.values : undefined}
+                        values={typedFilament(idx)}
+                        onChange={(next, changed) => setFilamentValues(idx, next, changed)}
+                        valuesSetUnder={filamentSetUnder(idx)}
+                        design={filamentDesign(idx)}
+                        designSelected={filamentDesignKeys(idx)}
+                        onToggleDesign={(key, on) => toggleFilamentDesign(idx, key, on)}
+                        designSlicer={designSlicer}
+                        sideAdvice={showSidePickers}
                         disabled={isEnqueuing}
                       />
                     )}

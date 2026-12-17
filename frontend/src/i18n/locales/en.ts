@@ -7795,6 +7795,9 @@ export default {
     fromFileOverridesPreset: 'overrides preset',
     fromFileOverridesPresetHint: 'The file sets this to {{value}} where the preset you picked uses {{preset}}. Tick it only if the file should win.',
     useFromFile: "Use the source file's value for {{option}}",
+    // A Filament tab's Setting Overrides option (G01·Н §12): unticked, the printer's own value holds.
+    overrideOption: 'Override {{option}}',
+    notOverridden: 'Printer’s value',
     otherFromFile: 'Other settings from this file',
     loading: 'Loading slicer settings…',
     loadFailed: "The slicer's settings could not be loaded. Reopen the dialog to try again.",
@@ -7929,6 +7932,17 @@ export default {
     notUsedByPlate: '– not used by this plate',
     filamentSlotUnset: 'not set',
     // G01·Н: the mixed filaments a slice prints, tuned for this slice, with the mix preview's notes.
+    // The Filament tab of a filament row (G01·Н §12).
+    filamentSettings: {
+      open: 'Filament settings – {{filament}}',
+      title: 'Filament settings',
+      changed: '{{count}} changed',
+      invalid: 'A value here is not one this slicer takes – it is not sent',
+      variantOne: 'Values set here go into {{variant}}.',
+      variantMany: 'Values set here go into each of {{variants}}.',
+      pickSide: 'Pick a side for this filament to set one.',
+      variantValue: '{{name}}: {{value}}',
+    },
     mixes: {
       title: 'Mixed filaments',
       tune: 'Tune',

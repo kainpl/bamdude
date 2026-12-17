@@ -56,6 +56,13 @@ export interface ProcessOption {
   enum_values?: string[];
   enum_labels?: string[];
   default?: SettingValue;
+  /**
+   * A Filament tab's Setting Overrides option (G01·Н §12): `nil` is «not overridden», the
+   * printer's own value holds.
+   */
+  nullable?: boolean;
+  /** Shown by the tab and never changed there: the filament's identity (`filament_type`). */
+  read_only?: boolean;
 }
 
 export type ProcessSchema = Record<string, ProcessOption>;
@@ -135,6 +142,17 @@ export type ValidateCheck =
 
 export interface ProcessGroup {
   group: string;
+  options: string[];
+  /**
+   * The group's lines of several options or with a label of their own (the Filament tab's
+   * «Nozzle: Initial layer, Other layers»): each named once, above its options.
+   */
+  lines?: ProcessLine[];
+}
+
+export interface ProcessLine {
+  label: string;
+  tooltip?: string;
   options: string[];
 }
 

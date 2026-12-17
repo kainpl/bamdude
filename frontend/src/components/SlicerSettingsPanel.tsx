@@ -17,21 +17,28 @@
  * tracked, and the slice dialog sends those that differ from the preset
  * (`overridesToSend`), so a slice with an untouched panel is byte-identical to
  * one from before this panel existed.
+ *
+ * The same panel is the slicer's Filament tab for one filament row (G01·Н §12,
+ * `tab="filament"`): its data, its catalogue, the printer profile's facts its
+ * rules read, the lines that name several options at once, a group's title by
+ * the settings, the Setting Overrides options' «not overridden» and the
+ * options it only shows.
  */
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSlicerSettingLabels } from '../hooks/useSlicerSettingLabels';
 import { Search, RotateCcw, Loader2, ChevronDown } from 'lucide-react';
 
-import { offeredChoices, toggleStates } from '../lib/slicerToggle';
+import { groupTitles, offeredChoices, toggleStates } from '../lib/slicerToggle';
 import { useSlicerProcessData } from '../lib/slicerProcessData';
-import { baselineForDisplay, displaySidetext, isModified, notTaken, numericBound } from '../lib/slicerSettings';
+import { factValues, useSlicerFilamentData } from '../lib/slicerFilamentData';
+import { NIL, baselineForDisplay, displaySidetext, isModified, notTaken, numericBound } from '../lib/slicerSettings';
 import type { DesignRefusal, NotTaken } from '../lib/slicerSettings';
 import { choiceLabel, conflictText, designRefusalText, notTakenText, optionLabel } from '../lib/slicerSettingsText';
 import { conflictFix, settleSlice } from '../lib/slicerValidate';
 import type { Conflict } from '../lib/slicerValidate';
-import type { OptionMode, ProcessOption, SettingValue } from '../types/slicerSettings';
+import type { OptionMode, ProcessLine, ProcessOption, SettingValue } from '../types/slicerSettings';
 import { FILAMENT_SLOT_OPTIONS, offersMixes } from '../utils/processFilamentSlots';
 import type { DesignOverride } from '../types/plates';
 import type { SlicerPresetValuesReason } from '../api/client';
@@ -43,6 +50,14 @@ interface Props {
    * the panel's. `null` while the dialog does not know it yet.
    */
   slicer: SlicerKind | null;
+  /** The slicer tab shown: its process tab, or its Filament tab for one filament row (G01·Н §12). */
+  tab?: 'process' | 'filament';
+  /** The printer profile flattened by the sidecar: the facts the Filament tab's rules read. */
+  printerValues?: Record<string, string | string[]>;
+  /** A line said under an option's row (the Filament tab: each possible variant's value). */
+  rowNotes?: Record<string, string>;
+  /** The controls' id prefix, distinct for each panel the dialog shows at once. */
+  idPrefix?: string;
   values: Record<string, SettingValue>;
   /**
    * Reports the panel's editing state. The slice dialog serialises what it
@@ -127,6 +142,10 @@ const MODE_RANK: Record<string, number> = { simple: 0, advanced: 1, expert: 2, d
 
 export default function SlicerSettingsPanel({
   slicer,
+  tab = 'process',
+  printerValues,
+  rowNotes,
+  idPrefix = 'slicer-opt',
   values,
   onChange,
   valuesSetUnder,
@@ -143,10 +162,17 @@ export default function SlicerSettingsPanel({
   presetValuesReason,
 }: Props) {
   const { t } = useTranslation();
-  const localize = useSlicerSettingLabels(true, slicer);
+  const localize = useSlicerSettingLabels(true, slicer, tab);
   // The extracted data has no business in the main bundle – it is only
   // needed once someone opens this panel, and only the slicing slicer's.
-  const { data, failed } = useSlicerProcessData(slicer);
+  const processData = useSlicerProcessData(tab === 'process' ? slicer : null);
+  const filamentData = useSlicerFilamentData(tab === 'filament' ? slicer : null);
+  const { data, failed } = tab === 'filament' ? filamentData : processData;
+  // What the Filament tab's rules read that is no option of it: the printer profile's facts.
+  const facts = useMemo(
+    () => (tab === 'filament' && filamentData.data ? factValues(filamentData.data.facts, printerValues) : {}),
+    [tab, filamentData.data, printerValues],
+  );
   const origin = useMemo(() => ({ slicer, setUnder: valuesSetUnder }), [slicer, valuesSetUnder]);
   const [chosenMode, setMode] = useState<OptionMode>('simple');
   const [page, setPage] = useState<string | null>(null);
@@ -206,6 +232,8 @@ export default function SlicerSettingsPanel({
   // is not sent, and neither is one a refused combination holds back, so
   // neither is part of what the slice runs with.
   const effectiveValues = useMemo(() => settled?.effective ?? {}, [settled]);
+  // The rules read the printer's facts beside what the slice runs with.
+  const ruleValues = useMemo(() => ({ ...facts, ...effectiveValues }), [facts, effectiveValues]);
 
   // The slicer's own `enable_if` rules, read against that rather than against
   // `values` alone (upstream b1f5ec96, #2942). `values` holds only what was
@@ -217,16 +245,21 @@ export default function SlicerSettingsPanel({
   const { off, hidden } = useMemo(
     () =>
       data
-        ? toggleStates(effectiveValues, data.schema, data.toggles)
+        ? toggleStates(ruleValues, data.schema, data.toggles)
         : { off: new Set<string>(), hidden: new Set<string>() },
-    [data, effectiveValues],
+    [data, ruleValues],
+  );
+  // A group's title as the slicer's tab gives it under these settings.
+  const titles = useMemo(
+    () => (data ? groupTitles(ruleValues, data.schema, data.toggles) : new Map<string, string>()),
+    [data, ruleValues],
   );
 
   // The choices the slicer's tab narrows by another setting (Support style by
   // the support type), read against what the slice runs with.
   const offered = useMemo(
-    () => (data ? offeredChoices(effectiveValues, data.schema, data.toggles) : new Map<string, string[]>()),
-    [data, effectiveValues],
+    () => (data ? offeredChoices(ruleValues, data.schema, data.toggles) : new Map<string, string[]>()),
+    [data, ruleValues],
   );
 
   const sourceByKey = useMemo(
@@ -262,13 +295,15 @@ export default function SlicerSettingsPanel({
     // A hidden option still shows while it carries something of this slice –
     // a value typed here or the designer's – so it can be seen and undone.
     const shown = (key: string) => !hidden.has(key) || values[key] !== undefined || sourceByKey.has(key);
-    const matches = (key: string, group: string, page: string) => {
+    const matches = (key: string, group: string, page: string, line?: ProcessLine) => {
       if (!needle) return true;
       const opt = data.schema[key];
       // Group and page are matched too, so "speed" lists the Speed page's
-      // options rather than only the handful with "speed" in their label.
+      // options rather than only the handful with "speed" in their label –
+      // and the line an option stands in («Nozzle»: Other layers).
       const haystack = [key, opt?.label ?? '', opt?.tooltip ?? '', group, page,
         localize(opt?.label ?? ''), localize(opt?.tooltip ?? ''), localize(group), localize(page),
+        line?.label ?? '', localize(line?.label ?? ''),
         ...(opt?.enum_labels ?? []), ...(opt?.enum_labels ?? []).map(localize)];
       return haystack.some((h) => flatten(h).includes(needle));
     };
@@ -279,7 +314,9 @@ export default function SlicerSettingsPanel({
         groups: p.groups
           .map((g) => ({
             ...g,
-            options: g.options.filter((k) => withinMode(k) && shown(k) && matches(k, g.group, p.page)),
+            options: g.options.filter(
+              (k) => withinMode(k) && shown(k) && matches(k, g.group, p.page, g.lines?.find((l) => l.options.includes(k))),
+            ),
           }))
           .filter((g) => g.options.length > 0),
       }))
@@ -469,10 +506,21 @@ export default function SlicerSettingsPanel({
               {query.trim() && <p className="text-[0.7rem] uppercase tracking-wide text-bambu-gray/70">{localize(p.page)}</p>}
               {p.groups.map((g) => (
                 <fieldset key={`${p.page}:${g.group}`} className="flex flex-col gap-1.5">
-                  <legend className="mb-1 text-xs font-medium text-white">{localize(g.group)}</legend>
-                  {g.options.map((key) => (
+                  <legend className="mb-1 text-xs font-medium text-white">{localize(titles.get(g.group) ?? g.group)}</legend>
+                  {g.options.map((key) => {
+                    // A line names its options once, above the first of them shown.
+                    const line = g.lines?.find((l) => l.options.includes(key));
+                    const lineHead = line !== undefined && g.options.find((k) => line.options.includes(k)) === key;
+                    return (
+                    <Fragment key={key}>
+                    {lineHead && (
+                      <p className="text-xs text-bambu-gray" data-hint={line.tooltip ? localize(line.tooltip) : undefined}>
+                        {localize(line.label)}
+                      </p>
+                    )}
+                    <div className={line ? 'pl-3' : undefined}>
                     <OptionRow
-                      key={key}
+                      idPrefix={idPrefix}
                       localize={localize}
                       optionKey={key}
                       option={data.schema[key]}
@@ -480,7 +528,7 @@ export default function SlicerSettingsPanel({
                       refusal={values[key] === undefined || values[key] === '' ? null : notTaken(data.schema, key, values[key], origin)}
                       onChange={(v) => setValue(key, v)}
                       onUseHere={() => onChange(values, key)}
-                      disabled={disabled || off.has(key)}
+                      disabled={disabled || off.has(key) || data.schema[key].read_only === true}
                       disabledBySlicer={off.has(key)}
                       formDisabled={disabled}
                       source={sourceByKey.get(key)}
@@ -493,8 +541,12 @@ export default function SlicerSettingsPanel({
                       presetValue={presetValues?.[key]}
                       baseValue={settled?.base[key]}
                       offered={offered.get(key)}
+                      note={rowNotes?.[key]}
                     />
-                  ))}
+                    </div>
+                    </Fragment>
+                    );
+                  })}
                 </fieldset>
               ))}
             </div>
@@ -547,6 +599,7 @@ export default function SlicerSettingsPanel({
 }
 
 interface RowProps {
+  idPrefix: string;
   localize: (source: string) => string;
   optionKey: string;
   option: ProcessOption;
@@ -586,9 +639,12 @@ interface RowProps {
   onUseHere: () => void;
   /** The choices the slicer offers now, where its tab narrows them; else every choice. */
   offered?: string[];
+  /** A line said under the row. */
+  note?: string;
 }
 
 function OptionRow({
+  idPrefix,
   localize,
   optionKey,
   option,
@@ -609,6 +665,7 @@ function OptionRow({
   filamentMixes = false,
   presetValue,
   offered,
+  note,
 }: RowProps) {
   const { t } = useTranslation();
   // A value this slicer does not take – set under the other slicer, outside
@@ -629,6 +686,22 @@ function OptionRow({
       : fileValueUsed
         ? formatSourceValue(source.value)
         : baselineForDisplay(option, presetValue);
+  // A Setting Overrides option left to the printer (G01·Н §12): its third state.
+  const notOverridden = option.nullable === true && current === NIL;
+  const optionName = localize(option.label || optionKey);
+  const control = (
+    <OptionControl
+      id={`${idPrefix}-${optionKey}`}
+      option={option}
+      localize={localize}
+      current={current}
+      onChange={onChange}
+      disabled={disabled}
+      filamentChoices={filamentChoices}
+      filamentMixes={filamentMixes}
+      offered={offered}
+    />
+  );
 
   return (
     <div>
@@ -638,7 +711,7 @@ function OptionRow({
           keep that column straight — sizing either to content makes each row's
           input land at a different x. */}
       <label
-        htmlFor={`slicer-opt-${optionKey}`}
+        htmlFor={`${idPrefix}-${optionKey}`}
         className={`flex min-w-0 flex-1 items-center gap-1 text-xs ${disabledBySlicer ? 'text-bambu-gray/40' : 'text-bambu-gray'}`}
       >
         {/* Own title: a fixed column truncates more than the old flex-1 label
@@ -699,17 +772,29 @@ function OptionRow({
           )}
         </span>
         <div className="w-40">
-          <OptionControl
-            id={`slicer-opt-${optionKey}`}
-            option={option}
-            localize={localize}
-            current={current}
-            onChange={onChange}
-            disabled={disabled}
-            filamentChoices={filamentChoices}
-            filamentMixes={filamentMixes}
-            offered={offered}
-          />
+          {option.nullable ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={!notOverridden}
+                disabled={disabled}
+                // Ticked, the option takes a value of its own; unticked, the printer's holds.
+                onChange={(e) => onChange(e.target.checked ? (option.default ?? '') : NIL)}
+                aria-label={t('slicerSettings.overrideOption', { option: optionName })}
+                data-hint={t('slicerSettings.overrideOption', { option: optionName })}
+                className="accent-bambu-green w-3 h-3 shrink-0 cursor-pointer disabled:opacity-40"
+              />
+              {notOverridden ? (
+                <span id={`${idPrefix}-${optionKey}`} className="truncate text-xs text-bambu-gray">
+                  {t('slicerSettings.notOverridden')}
+                </span>
+              ) : (
+                control
+              )}
+            </div>
+          ) : (
+            control
+          )}
         </div>
         {/* Fixed width so the control column stays straight, but wide enough
             for the longest unit in the schema ("mm/s² or %") — a narrower cap
@@ -727,6 +812,7 @@ function OptionRow({
         </button>
       </div>
     </div>
+    {note && <p className="mt-0.5 text-right text-[0.65rem] text-bambu-gray">{note}</p>}
     {refusal && (
       <p className="mt-0.5 text-right text-[0.65rem] text-amber-500 dark:text-amber-400">
         {notTakenText(t, refusal, formatSourceValue(value))}

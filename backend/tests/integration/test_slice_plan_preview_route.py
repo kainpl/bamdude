@@ -77,7 +77,8 @@ async def test_preview_names_what_the_slice_sends(async_client, db_session, base
     assert response.status_code == 200, response.text
     preview = response.json()
     assert preview["refusal"] is None
-    assert preview["filaments"] == [{"index": 1, "side": 2, "reason": "spool"}]
+    # The spool decided and a retry without a map is allowed: a typed setting goes to any side.
+    assert preview["filaments"] == [{"index": 1, "side": 2, "reason": "spool", "sides": None}]
     assert preview["extruders"] == [
         {
             "extruder": 1,
@@ -116,7 +117,8 @@ async def test_an_arranged_all_plates_preview_plans_each_plate_as_the_slice(
         response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-plan", json={**BODY, "plate": 0})
     assert response.status_code == 200, response.text
     preview = response.json()
-    assert preview["filaments"] == [{"index": 1, "side": None, "reason": "plate"}]
+    # Each plate its own map: a typed setting goes to the sides of all of them.
+    assert preview["filaments"] == [{"index": 1, "side": None, "reason": "plate", "sides": [1, 2]}]
     assert preview["all_plates_note"] is False
 
     sidecar = Sidecar()
