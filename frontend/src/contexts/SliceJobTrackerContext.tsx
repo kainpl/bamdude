@@ -90,8 +90,13 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
   const hasPermissionRef = useRef(hasPermission);
   hasPermissionRef.current = hasPermission;
   const queryClient = useQueryClient();
-  // The sliced file the user chose to queue from the toast; opens the print dialog.
-  const [printTarget, setPrintTarget] = useState<PrintTarget | null>(null);
+  // The sliced files the user chose to queue from the toasts, in the order chosen: the print dialog opens on the
+  // first, and the next one opens when it closes -- a later toast's action never replaces a dialog being answered.
+  // Each choice gets its own number, the dialog's key: the same file chosen twice is two dialogs, never one
+  // instance carrying the first one's state into the second.
+  const [printTargets, setPrintTargets] = useState<(PrintTarget & { choice: number })[]>([]);
+  const choices = useRef(0);
+  const printTarget = printTargets[0] ?? null;
   const [activeJobs, setActiveJobs] = useState<TrackedJob[]>([]);
   // A failed slice surfaces as an acknowledge-only modal (see the failed
   // branch below) rather than an auto-dismissing toast.
@@ -269,7 +274,13 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
                 : null;
         const options = target
           ? {
-              action: { label: t('slice.addToQueue'), onClick: () => setPrintTarget(target) },
+              action: {
+                label: t('slice.addToQueue'),
+                onClick: () => {
+                  const choice = ++choices.current;
+                  setPrintTargets((queued) => [...queued, { ...target, choice }]);
+                },
+              },
               durationMs: COMPLETED_TOAST_MS,
             }
           : undefined;
@@ -371,13 +382,14 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
       {children}
       {printTarget && (
         <PrintModal
-          key={printTarget.libraryFileId ?? `a${printTarget.archiveId}`}
+          key={printTarget.choice}
           mode="add-to-queue"
           libraryFileId={printTarget.libraryFileId}
           archiveId={printTarget.archiveId}
           archiveName={prettifyFilename(printTarget.name)}
-          onClose={() => setPrintTarget(null)}
-          onSuccess={() => setPrintTarget(null)}
+          // Both fire on a submit: dropping this very target is what makes the second a no-op.
+          onClose={() => setPrintTargets((queued) => queued.filter((each) => each !== printTarget))}
+          onSuccess={() => setPrintTargets((queued) => queued.filter((each) => each !== printTarget))}
         />
       )}
       {sliceError && (

@@ -13576,7 +13576,7 @@ export default {
 
   // Print modal
   printModal: {
-    removeAfterStart: 'Видалити з бібліотеки, коли почнеться друк (в архіві залишиться копія)',
+    removeAfterStart: 'Видалити з бібліотеки назавжди, коли почнеться друк (в архіві залишиться копія)',
     plateNumber: 'Плита {{number}}',
     eventMacros: 'Макроси',
     eventMacrosCount: '{{selected}} з {{total}}',

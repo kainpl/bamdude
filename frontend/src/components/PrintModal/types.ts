@@ -236,8 +236,10 @@ export interface PrintModalProps {
    *  row already carries the answer, and re-asking handed the dialog's own
    *  proposal to every member that submits silently. */
   orderAnswered?: boolean;
-  /** Delete the LibraryFile after dispatch — used by the Printers-page Direct-Print flow
-   *  so transient uploads don't linger in File Manager. Only applies to library-file prints. */
+  /** Delete the LibraryFile once its print has started — used by the Printers-page Direct-Print flow
+   *  so transient uploads don't linger in File Manager. Only applies to library-file prints: the
+   *  immediate Print sends it with the print, and «queue it instead» (the printer is busy) with the
+   *  queue row, whose job removes the upload once it prints (N07). */
   cleanupLibraryAfterDispatch?: boolean;
   /** Initial value for the dispatch-mode toggle ('specific' picks printers,
    *  'auto' routes via auto-queue). Defaults to 'specific'. Only meaningful

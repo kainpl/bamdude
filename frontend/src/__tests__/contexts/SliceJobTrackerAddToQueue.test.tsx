@@ -21,16 +21,35 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
 
 // The real dialog has its own tests; here only what it was opened for matters.
 vi.mock('../../components/PrintModal', () => ({
-  PrintModal: (props: { libraryFileId?: number; archiveId?: number; archiveName: string; mode: string }) => (
-    <div data-testid="print-modal">
-      {props.mode}|file={props.libraryFileId ?? ''}|archive={props.archiveId ?? ''}|{props.archiveName}
-    </div>
+  PrintModal: (props: {
+    libraryFileId?: number;
+    archiveId?: number;
+    archiveName: string;
+    mode: string;
+    onClose: () => void;
+  }) => (
+    <>
+      <div data-testid="print-modal">
+        {props.mode}|file={props.libraryFileId ?? ''}|archive={props.archiveId ?? ''}|{props.archiveName}
+      </div>
+      <button type="button" onClick={props.onClose}>
+        close dialog
+      </button>
+    </>
   ),
 }));
 
-function Harness({ kind, onReady }: { kind: TrackedJobKind; onReady: (track: () => void) => void }) {
+function Harness({
+  kind,
+  onReady,
+  jobs = [7],
+}: {
+  kind: TrackedJobKind;
+  onReady: (track: () => void) => void;
+  jobs?: number[];
+}) {
   const { trackJob } = useSliceJobTracker();
-  onReady(() => trackJob(7, kind, 'Part.3mf'));
+  onReady(() => jobs.forEach((job) => trackJob(job, kind, 'Part.3mf')));
   return null;
 }
 
@@ -121,6 +140,36 @@ describe('SliceJobTracker – "Add to queue" on the finished toast', () => {
 
     expect(screen.getByText(/Sliced Part\.3mf/)).toBeDefined();
     expect(action()).toBeNull();
+  });
+
+  it("opens a later toast's dialog after the one being answered, never in its place", async () => {
+    vi.spyOn(api, 'getSliceJob').mockImplementation(
+      async (job: number) => ({ ...sliced({ library_file_id: job === 7 ? 55 : 56, name: `File${job}.gcode.3mf` }), job_id: job }) as never,
+    );
+    let track: (() => void) | null = null;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ToastProvider>
+          <SliceJobTrackerProvider>
+            <Harness kind="libraryFile" jobs={[7, 8]} onReady={(fn) => (track = fn)} />
+          </SliceJobTrackerProvider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    act(() => track!());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+
+    const [first, second] = screen.getAllByRole('button', { name: 'Add to queue' });
+    act(() => first.click());
+    act(() => second.click());
+    expect(screen.getByTestId('print-modal').textContent).toBe('add-to-queue|file=55|archive=|File7.gcode.3mf');
+
+    act(() => screen.getByRole('button', { name: 'close dialog' }).click());
+    expect(screen.getByTestId('print-modal').textContent).toBe('add-to-queue|file=56|archive=|File8.gcode.3mf');
+    act(() => screen.getByRole('button', { name: 'close dialog' }).click());
+    expect(screen.queryByTestId('print-modal')).toBeNull();
   });
 
   it('is not offered when the job has no result to print', async () => {

@@ -760,18 +760,23 @@ export function PrintModal({
   });
 
   // "Remove from the library once it has started printing" (#3880): opt-in, off by default, for a library file
-  // queued here. The job keeps the file's incarnation and the dispatch removes it after the printer accepted (the
-  // archive keeps a copy; the file's other jobs print from their own). Hidden where it would do nothing or is not
-  // the user's call: a user who may not delete this file (the File Manager's Delete rule), an external file (never
-  // removed), the immediate Print (several printers would race the removal) and the Direct-Print flow (the
-  // printer card's Print), which sets the removal itself.
+  // queued here. The job keeps the file's incarnation and the dispatch removes it for good (no trash) after the
+  // printer accepted (the archive keeps a copy; the file's other jobs print from their own). Hidden where it would
+  // do nothing or is not the user's call: a user who may not delete this file (the File Manager's Delete rule), an
+  // external file (never removed), a file a Workshop product prints from (its plates would go with it), the
+  // immediate Print (several printers would race the removal), the Direct-Print flow (the printer card's Print),
+  // which sets the removal itself, and a group whose answer goes to its other files too (as upstream offers it
+  // only for one file: those files are not asked).
   const [removeAfterStart, setRemoveAfterStart] = useState(false);
+  const answersOtherFiles = !!groupBadge && groupBadge.units > 1 && !!onApplyToRestChange && applyToRest !== false;
   const offerLibraryCleanup =
     mode === 'add-to-queue' &&
     isLibraryFile &&
     !cleanupLibraryAfterDispatch &&
+    !answersOtherFiles &&
     !!libraryFileDetails &&
     !libraryFileDetails.is_external &&
+    !libraryFileDetails.products?.length &&
     canModify('library', 'delete', libraryFileDetails.created_by_id);
   // Unchanged when the box is not ticked: the prop's own value (usually undefined, so the field is omitted).
   const cleanupAfterDispatch = offerLibraryCleanup && removeAfterStart ? true : cleanupLibraryAfterDispatch;
@@ -2197,8 +2202,25 @@ export function PrintModal({
     };
 
     // Common queue data for add-to-queue and edit modes
+    const isNextBlock = mode === 'add-to-queue' && scheduleOptions.enqueuePosition === 'next';
+    // «Remove once it prints» rides on this submit's LAST request only: every job keeps its own copy, so one is
+    // enough, and a job of an earlier request could start and remove the file before the later requests of the
+    // same click were sent, which would then find no file.
+    const requestKeys = isNextBlock
+      ? selectedPrinters
+          .filter((printerId) => platesToQueue.some((plate) => dealtCopies(plate ? plate.index : selectedPlate, printerId) > 0))
+          .map((printerId) => `${printerId}`)
+      : platesToQueue.flatMap((plate) => {
+          const plateId = plate ? plate.index : selectedPlate;
+          return selectedPrinters
+            .filter((printerId) => dealtCopies(plateId, printerId) > 0)
+            .map((printerId) => `${printerId}:${plateId}`);
+        });
+    const removingRequest = requestKeys[requestKeys.length - 1];
+
     const getQueueData = (printerId: number, plateOverride?: number | null): PrintQueueItemCreate => {
       const plateId = plateOverride !== undefined ? plateOverride : selectedPlate;
+      const requestKey = isNextBlock ? `${printerId}` : `${printerId}:${plateId}`;
       return {
       queue_id: printerId,  // queue_id == printer_id (always per-printer queue)
       enqueue_position: scheduleOptions.enqueuePosition,
@@ -2234,11 +2256,9 @@ export function PrintModal({
       quantity: dealtCopies(plateId, printerId),
       project_id: submitProjectId,
       project_line_id: submitProjectLineId,
-      cleanup_library_after_dispatch: cleanupAfterDispatch || undefined,
+      cleanup_library_after_dispatch: (cleanupAfterDispatch && requestKey === removingRequest) || undefined,
       };
     };
-
-    const isNextBlock = mode === 'add-to-queue' && scheduleOptions.enqueuePosition === 'next';
 
     // Loop through plates × printers
     let progressCounter = 0;
