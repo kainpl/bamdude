@@ -14,10 +14,12 @@ filament (:func:`read_plate_filaments` says when it is needed):
 2. :func:`finish_plate_filaments` – the rows sorted and given their nozzle,
    rack group and the plate's track-switch plan.
 
-Which rows the Slice dialog marks used is :func:`plate_model_slots`, the same
-function the slice job's filament substitution starts from
+Which rows the Slice dialog marks used is :func:`plate_model_slots` with the
+components of every mix among them (``with_mix_components``, G01·Н §6), the same
+set the slice job's filament substitution starts from
 (``slicer_3mf_convert.plate_used_slots``); the dialog adds the process slots of
-its own settings as the job adds those of the settings it runs with.
+its own settings, and the components of a mix they name, as the job adds those
+of the settings it runs with.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from backend.app.utils.mixed_filaments import (
     plate_mix_components,
     plate_mixes,
     project_mixes,
+    with_mix_components,
 )
 from backend.app.utils.threemf_tools import (
     expand_to_project_slots,
@@ -141,6 +144,8 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
     out = PlateFilaments()
     with zipfile.ZipFile(file_path, "r") as zf:
         filaments = _slice_info_rows(zf, plate_id)
+        # The project's mixes: a mix the plate's objects print opens the rows of its components (§6).
+        mixes = project_mixes(zf)
         read: dict[str, set[int] | None] = {}
 
         def model_slots() -> set[int] | None:
@@ -160,6 +165,7 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
         if full_slots and filaments:
             filaments = expand_to_project_slots(zf, filaments)
             if (own := model_slots()) is not None:
+                own = with_mix_components(own, mixes)
                 for filament in filaments:
                     filament["used_in_plate"] = filament["slot_id"] in own
 
@@ -185,12 +191,11 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
             filaments = extract_project_filaments_from_3mf(zf)
             used = model_slots() if filaments and plate_id is not None else None
             out.needs_preview = bool(filaments) and plate_id is not None and not used
-            mark_used(filaments, used)
+            mark_used(filaments, with_mix_components(used, mixes) if used else used)
 
         # The plate's mixes, listed apart from the rows (spec §8): a sliced plate's own
         # ``<mixed_filament>``; an unsliced one's among the slots its objects and the file's
         # process settings print with – every mix when its objects say nothing.
-        mixes = project_mixes(zf)
         printed = None
         if mixes and plate_id is not None and plate_id > 0 and (own := model_slots()):
             printed = own | extract_support_filament_slots_from_3mf(zf, plate_id)

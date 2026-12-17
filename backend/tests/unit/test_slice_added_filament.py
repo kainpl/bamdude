@@ -49,7 +49,7 @@ def test_slot_count_without_readable_process_slots():
     assert slot_count_for_slice(1, None, 3) == 1
 
 
-# --- at most 16 filaments, as the dialog adds them (upstream) ---------------------------------
+# --- a request names at most every slot a Studio project holds; 16 is the dialog's Add limit -
 
 _PRESETS = {
     "printer_preset": {"source": "standard", "id": "Bambu Lab H2D 0.4 nozzle"},
@@ -61,25 +61,31 @@ def _refs(count: int) -> list[dict]:
     return [{"source": "standard", "id": "Bambu PLA Basic @BBL H2D"}] * count
 
 
-def test_a_slice_takes_16_filaments_and_refuses_17():
-    assert len(SliceRequest(**_PRESETS, filament_presets=_refs(16)).filament_presets) == 16
+def test_a_slice_takes_96_filaments_and_refuses_97():
+    assert len(SliceRequest(**_PRESETS, filament_presets=_refs(96)).filament_presets) == 96
     with pytest.raises(ValidationError, match="filament_presets"):
-        SliceRequest(**_PRESETS, filament_presets=_refs(17))
+        SliceRequest(**_PRESETS, filament_presets=_refs(97))
 
 
-def test_a_pipeline_create_and_update_refuse_17():
+def test_a_file_with_more_than_16_filaments_of_its_own_still_slices():
+    """16 is the dialog's limit for adding filaments, never a cap on a file's own (Studio holds 32)."""
+    assert len(SliceRequest(**_PRESETS, filament_presets=_refs(20)).filament_presets) == 20
+    assert len(SlicerPipelineCreate(name="p", **_PRESETS, filament_presets=_refs(20)).filament_presets) == 20
+
+
+def test_a_pipeline_create_and_update_refuse_97():
     with pytest.raises(ValidationError, match="filament_presets"):
-        SlicerPipelineCreate(name="p", **_PRESETS, filament_presets=_refs(17))
+        SlicerPipelineCreate(name="p", **_PRESETS, filament_presets=_refs(97))
     with pytest.raises(ValidationError, match="filament_presets"):
-        SlicerPipelineUpdate(filament_presets=_refs(17))
+        SlicerPipelineUpdate(filament_presets=_refs(97))
 
 
 def test_a_stored_pipeline_over_the_cap_still_reads_back():
     now = datetime.now(timezone.utc)
     response = SlicerPipelineResponse(
-        id=1, created_by=None, created_at=now, updated_at=now, name="p", **_PRESETS, filament_presets=_refs(17)
+        id=1, created_by=None, created_at=now, updated_at=now, name="p", **_PRESETS, filament_presets=_refs(97)
     )
-    assert len(response.filament_presets) == 17
+    assert len(response.filament_presets) == 97
 
 
 # --- the nozzle plan: a padded plate entry is no pin (§13) ------------------------------------

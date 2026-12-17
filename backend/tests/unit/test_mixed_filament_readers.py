@@ -120,6 +120,31 @@ def test_requirements_rows_are_physical_and_list_mixes(tmp_path):
     assert answer.variable_layer_height is False
 
 
+def _object_on_mix(sliced: bool) -> bytes:
+    """Slot 1 unused, mix 4 of slots 2 and 3; the plate's object prints with the mix."""
+    return build(
+        project=project_settings(slots=4, mixes=[MixSpec(slot=4, components="2,3")]),
+        objects={1: 4},
+        sliced=[SlicedPlate(index=1, filaments=[(2, 3.0), (3, 0.0)], mixes=[(4, "PLA", "#7F57BD", "2,3")])]
+        if sliced
+        else None,
+    )
+
+
+def test_slice_dialog_rows_of_a_geometry_mix_are_used(tmp_path):
+    """The rows of the filaments a plate's mix is made of are the plate's – sliced file or not (§6, §9)."""
+    for sliced in (False, True):
+        path = tmp_path / f"object_on_mix_{sliced}.3mf"
+        path.write_bytes(_object_on_mix(sliced))
+        answer = read_plate_filaments(path, 1, True)
+        assert [(row["slot_id"], row["used_in_plate"]) for row in answer.filaments] == [
+            (1, False),
+            (2, True),
+            (3, True),
+        ], sliced
+        assert answer.needs_preview is False
+
+
 def test_requirements_say_when_the_project_has_a_variable_layer_height(tmp_path):
     path = tmp_path / "vlh.3mf"
     path.write_bytes(

@@ -10,10 +10,13 @@ from pydantic import BaseModel, Field, model_validator
 # reports colours with an alpha byte, so both have to pass.
 _HEX_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
-# The most filaments a slice takes, as the Slice dialog's «Add filament» allows (upstream #3826,
-# G01·Н §13). Every requested slot's preset is resolved before the unused ones are trimmed, so a
-# longer list would only cost lookups.
-MAX_FILAMENT_SLOTS = 16
+# The most filament entries a slice request or a saved set may name: every slot a Bambu Studio
+# project can hold – 32 physical filaments and 64 mixes (``MAX_PHYSICAL_FILAMENT_COUNT``, its mix
+# cap) – since an older request names a profile for each mix row too, trimmed before anything is
+# resolved. Upstream caps the list at 16, the Slice dialog's «Add filament» limit (#3826); here 16
+# stays that limit only (the dialog, ``added_slots``), so a file with more filaments of its own than
+# that slices as it did before (G01·Н review r1, M1).
+MAX_FILAMENT_SLOTS = 96
 
 
 # The bed plates a slice may name -- the values of the slicers' own

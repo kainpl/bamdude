@@ -88,6 +88,21 @@ async def test_library_requirements_answer_the_mixes(async_client, db_session, t
     assert body["variable_layer_height"] is False
 
 
+async def test_slice_dialog_requirements_open_a_geometry_mixs_filaments(
+    async_client, db_session, tmp_path, monkeypatch
+):
+    """An object on mix 4 of slots 2 and 3: the Slice dialog's rows 2 and 3 are the plate's, row 1 is not."""
+    content = build(project=project_settings(slots=4, mixes=[MixSpec(slot=4, components="2,3")]), objects={1: 4})
+    row = await _library_file(db_session, tmp_path, monkeypatch, content)
+    response = await async_client.get(
+        f"/api/v1/library/files/{row.id}/filament-requirements?plate_id=1&full_slots=true"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [(f["slot_id"], f["used_in_plate"]) for f in body["filaments"]] == [(1, False), (2, True), (3, True)]
+    assert [mix["slot"] for mix in body["mixed_filaments"]] == [4]
+
+
 async def test_archive_plates_and_requirements_list_mixes(
     async_client, archive_factory, printer_factory, monkeypatch, tmp_path
 ):
