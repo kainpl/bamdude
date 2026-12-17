@@ -45,7 +45,7 @@ from xml.etree.ElementTree import Element as XmlElement
 import defusedxml.ElementTree as ET
 from defusedxml import DefusedXmlException
 
-from backend.app.utils.threemf_tools import PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS
+from backend.app.utils.threemf_tools import PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS, empty_plates
 
 logger = logging.getLogger(__name__)
 
@@ -329,14 +329,15 @@ def plates_mixes(source: bytes | Path, plate_ids: Iterable[int]) -> dict[int, li
     A sliced file answers from its plates' ``<mixed_filament>``; an unsliced
     project from the slots each plate prints with
     (``slicer_3mf_convert.plate_used_slots``: its objects and the file's
-    process slots; unknown – every mix). ``{}`` for a file without mixes or
-    one that does not read.
+    process slots; unknown – every mix; a plate with no object on it – none).
+    ``{}`` for a file without mixes or one that does not read.
     """
     try:
         with zipfile.ZipFile(source if isinstance(source, Path) else io.BytesIO(source)) as zf:
             if _is_sliced(zf):
                 return {plate: [mix_dict(mix) for mix in plate_mixes(zf, plate, None)] for plate in plate_ids}
             mixes = project_mixes(zf)
+            empty = empty_plates(zf) if mixes else set()
     except _READ_ERRORS:
         return {}
     if not mixes:
@@ -345,6 +346,9 @@ def plates_mixes(source: bytes | Path, plate_ids: Iterable[int]) -> dict[int, li
 
     out: dict[int, list[dict]] = {}
     for plate in plate_ids:
+        if plate in empty:
+            out[plate] = []
+            continue
         used = plate_used_slots(source, plate)
         out[plate] = [mix_dict(mix) for mix in mixes if used is None or mix.slot in used]
     return out

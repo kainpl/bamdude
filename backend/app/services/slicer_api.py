@@ -140,7 +140,8 @@ _shared_http_client: httpx.AsyncClient | None = None
 #      as the slicer's loader does.
 #   6  a project's filament slots renumbered by Bambu Studio's own remap,
 #      exported without slicing (a filament added to a project with mixed
-#      filaments, G01·Н).
+#      filaments, G01·Н); a filament profile per physical slot, up to 32 (an
+#      older sidecar takes 16).
 REQUIRED_SIDECAR_VERSION = 6
 
 # ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's

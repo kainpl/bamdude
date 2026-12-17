@@ -70,15 +70,26 @@ interface Serve {
   geometryMix?: boolean;
   /** Mix 4 is the file's support filament: the plate's as designed, not its geometry's. */
   supportMix?: boolean;
+  /** A second plate whose object prints mix 4 by its own support setting (its plate list says so). */
+  otherPlateMix?: boolean;
   preview?: (body: Record<string, unknown>) => SliceMixPreview;
 }
 
-function serve({ values = {}, geometryMix = false, supportMix = false, preview }: Serve) {
+function serve({ values = {}, geometryMix = false, supportMix = false, otherPlateMix = false, preview }: Serve) {
   const previews: Array<Record<string, unknown>> = [];
   const slices: Array<Record<string, unknown>> = [];
   server.use(
     http.get('*/api/v1/library/files/:id/plates', () =>
-      HttpResponse.json({ plates: [{ index: 1, name: 'Plate 1' }], design_overrides: [] }),
+      HttpResponse.json({
+        plates: otherPlateMix
+          ? [
+              { index: 1, name: 'Plate 1', objects: [], filaments: [], mixed_filaments: [] },
+              { index: 2, name: 'Plate 2', objects: [], filaments: [], mixed_filaments: [MIX4] },
+            ]
+          : [{ index: 1, name: 'Plate 1' }],
+        is_multi_plate: otherPlateMix,
+        design_overrides: [],
+      }),
     ),
     http.get('*/api/v1/library/files/:id/filament-requirements', () =>
       HttpResponse.json({
@@ -92,7 +103,7 @@ function serve({ values = {}, geometryMix = false, supportMix = false, preview }
         object_slot_settings: [],
         mixed_filaments: geometryMix || supportMix ? [MIX4] : [],
         project_mixes: [MIX4],
-        model_mixes: { '1': geometryMix ? [4] : [] },
+        model_mixes: geometryMix ? [4] : [],
         physical_slots: 3,
         mixes_follow_physical: true,
         variable_layer_height: false,
@@ -198,6 +209,15 @@ describe('SliceModal – the mixes the slice prints', () => {
     expect(row(3).disabled).toBe(true);
     expect(screen.queryByTestId('slice-mix-block')).toBeNull();
   });
+
+  it("on all plates lists a mix another plate's object prints by its own settings", async () => {
+    serve({ otherPlateMix: true });
+    open();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Slice all plates' }, { timeout: 5000 }));
+    expect(within(await block()).getByText('Mixed filament 4')).toBeInTheDocument();
+  }, 30000);
 
   it('holds Slice back while the plate prints a broken mix, and says why', async () => {
     serve({ geometryMix: true, preview: () => plain([previewMix({ broken: 'types_differ' })]) });

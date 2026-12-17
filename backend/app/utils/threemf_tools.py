@@ -2043,6 +2043,33 @@ def _slot_number(raw: object) -> int | None:
     return slot if slot > 0 else None
 
 
+def empty_plates(zf: zipfile.ZipFile) -> set[int]:
+    """The plates ``model_settings.config`` declares with no object on them; none when it does not read.
+
+    Such a plate prints nothing, which is not "the file does not say": the plate
+    lists and the Slice dialog give it no mix (G01·Н). The first ``<plate>`` of a
+    ``plater_id`` decides, as in :func:`_plate_object_ids`.
+    """
+    try:
+        root = read_model_settings(zf)
+    except (KeyError, ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
+        return set()
+    seen: set[int] = set()
+    empty: set[int] = set()
+    for plate_elem in root.findall(".//plate"):
+        value = next((m.get("value") or "" for m in plate_elem.findall("metadata") if m.get("key") == "plater_id"), "")
+        try:
+            plate_id = int(value)
+        except ValueError:
+            continue
+        if plate_id in seen:
+            continue
+        seen.add(plate_id)
+        if not plate_elem.findall("model_instance"):
+            empty.add(plate_id)
+    return empty
+
+
 def _plate_object_ids(root: XmlElement, plate_id: int) -> list[str]:
     """The ids of the objects ``model_settings.config`` places on ``plate_id``, each once.
 

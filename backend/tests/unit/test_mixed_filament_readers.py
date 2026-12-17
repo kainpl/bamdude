@@ -158,18 +158,18 @@ def _support_mix_and_object_mix() -> bytes:
     )
 
 
-def test_slice_dialog_is_told_the_mixes_each_plates_geometry_prints(tmp_path):
+def test_slice_dialog_is_told_the_mixes_the_plates_geometry_prints(tmp_path):
     """The Slice dialog lays its own process slots over the geometry (§6, §9): the file's support mix is the
-    plate's as designed (``mixed_filaments``), never its geometry's (``model_mixes``), for every plate."""
+    plate's as designed (``mixed_filaments``), never its geometry's (``model_mixes``)."""
     path = tmp_path / "support_mix.3mf"
     path.write_bytes(_support_mix_and_object_mix())
 
     answer = read_plate_filaments(path, 1, True)
     assert [mix["slot"] for mix in answer.mixed_filaments] == [4]
-    assert answer.model_mixes == {1: [], 2: [5]}
-    assert read_plate_filaments(path, 2, True).model_mixes == {1: [], 2: [5]}
+    assert answer.model_mixes == []
+    assert read_plate_filaments(path, 2, True).model_mixes == [5]
     # The Print dialog is not asked.
-    assert read_plate_filaments(path, 1, False).model_mixes == {}
+    assert read_plate_filaments(path, 1, False).model_mixes is None
 
 
 def test_a_plate_of_unknown_geometry_is_left_to_its_mixes_as_designed(tmp_path):
@@ -177,12 +177,32 @@ def test_a_plate_of_unknown_geometry_is_left_to_its_mixes_as_designed(tmp_path):
     path = tmp_path / "unknown.3mf"
     path.write_bytes(_sliced_mix_plate())
     answer = read_plate_filaments(path, 1, True)
-    assert answer.model_mixes == {}
+    assert answer.model_mixes is None
     assert [mix["slot"] for mix in answer.mixed_filaments] == [3]
     # A project without mixes answers nothing.
     plain = tmp_path / "plain.3mf"
     plain.write_bytes(build(project=project_settings(slots=2), objects={1: 1}))
-    assert read_plate_filaments(plain, 1, True).model_mixes == {}
+    assert read_plate_filaments(plain, 1, True).model_mixes is None
+
+
+def test_an_empty_plate_prints_no_mix(tmp_path):
+    """A plate the file places no object on prints nothing – not every mix of the project (review r3, N2)."""
+    data = build(
+        project=project_settings(
+            slots=4, mixes=[MixSpec(slot=4, components="2,3")], extra={"enable_support": "1", "support_filament": "4"}
+        ),
+        objects={1: 4},
+        plates={1: [1], 2: []},
+    )
+    assert {plate: [mix["slot"] for mix in mixes] for plate, mixes in plates_mixes(data, [1, 2]).items()} == {
+        1: [4],
+        2: [],
+    }
+    path = tmp_path / "empty_plate.3mf"
+    path.write_bytes(data)
+    answer = read_plate_filaments(path, 2, True)
+    assert answer.model_mixes == []
+    assert answer.mixed_filaments == []
 
 
 def test_requirements_say_when_the_project_has_a_variable_layer_height(tmp_path):
