@@ -16,7 +16,7 @@ from sqlalchemy import String, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
-from backend.app.api.routes.library import _canonical_printer_model, file_name_visible, to_absolute_path
+from backend.app.api.routes.library import file_name_visible, to_absolute_path
 from backend.app.api.routes.library_thumbnail_jobs import request_authority
 from backend.app.core.auth import (
     RequestCredentials,
@@ -45,6 +45,7 @@ from backend.app.services.assembly.zone import GeometryUnknown, OriginUnsupporte
 from backend.app.services.preview_artifacts import disk as preview_disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
 from backend.app.services.slicer_routing import refuse_bed_type_for_slicer
+from backend.app.utils.printer_models import canonical_printer_model
 
 router = APIRouter(prefix="/library", tags=["library"])
 
@@ -205,7 +206,7 @@ async def assembly_printer_info(
             {"error": "geometry_unknown", "message": "The printer preset does not describe its print area"},
         ) from None
     return PrinterInfo(
-        model=_canonical_printer_model(printer.flat.get("printer_model") or printer.name),
+        model=canonical_printer_model(printer.flat.get("printer_model") or printer.name),
         bed_size=geometry.bed_size,
         nozzles=[{"index": n.index, "area": n.area, "max_height": n.max_height} for n in geometry.nozzles],
     )

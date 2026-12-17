@@ -209,7 +209,8 @@ class TestTheTableIsReadOnceTheFittedNozzlesAreKnown:
 
         client._update_state({"left_nozzle_diameter": "0.4", "right_nozzle_diameter": "0.6"})
 
-        due.assert_called_once_with(["0.4", "0.6"])
+        # In nozzle order: the right nozzle is MQTT extruder 0, the left 1.
+        due.assert_called_once_with(["0.6", "0.4"])
 
     def test_two_identical_nozzles_are_asked_for_once(self):
         client, due = self._connected()

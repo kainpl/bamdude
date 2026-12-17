@@ -40,6 +40,9 @@ class SlicerPipeline(Base):
     process_preset_id: Mapped[str] = mapped_column(String(200), nullable=False)
     filament_presets_json: Mapped[str] = mapped_column(Text, nullable=False)  # JSON list[{"source","id"}]
     bed_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The side of each filament, by position (m316): 0 BamDude decides, 1 left, 2 right; NULL = all
+    # BamDude's. Read through ``api/routes/slicer_pipelines.stored_filament_map``.
+    filament_map_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")

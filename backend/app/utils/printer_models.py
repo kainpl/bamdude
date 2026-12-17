@@ -4,6 +4,8 @@ Converts 3MF printer model names (e.g., "Bambu Lab X1 Carbon") to
 normalized short names (e.g., "X1C") that match database storage.
 """
 
+import re
+
 # Map from 3MF printer_model strings to normalized short names
 PRINTER_MODEL_MAP = {
     "Bambu Lab X1 Carbon": "X1C",
@@ -577,3 +579,27 @@ def model_key(printer_model: str | None) -> str:
         return ""
     short = normalize_model_name(printer_model.strip()) or printer_model
     return short.strip().upper().replace(" ", "").replace("-", "")
+
+
+def canonical_printer_model(raw: str | None) -> str | None:
+    """Normalise a printer-preset name / ``printer_model`` field to a canonical
+    model code. Strips the BambuStudio ``"# "`` user-clone prefix and the
+    ``" 0.4 nozzle"`` variant suffix that preset names carry but bare model
+    names don't (so ``"Bambu Lab H2D 0.4 nozzle"`` → ``H2D``)."""
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if cleaned.startswith("# "):
+        cleaned = cleaned[2:].strip()
+    cleaned = re.sub(r"\s+0\.\d+\s+nozzle$", "", cleaned, flags=re.IGNORECASE)
+    return normalize_model_name(cleaned)
+
+
+#: Every canonical model either map names.
+KNOWN_MODELS = frozenset(PRINTER_MODEL_MAP.values()) | frozenset(PRINTER_MODEL_ID_MAP.values())
+
+
+def known_printer_model(raw: str | None) -> str | None:
+    """:func:`canonical_printer_model` when it names a model we know, else None."""
+    canonical = canonical_printer_model(raw)
+    return canonical if canonical in KNOWN_MODELS else None

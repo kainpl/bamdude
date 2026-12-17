@@ -1809,6 +1809,68 @@ async def test_the_pass_reads_the_pick_order_once(db_session, scheduler, printer
 
 
 @pytest.mark.parametrize(
+    ("group", "stats", "chosen"),
+    [
+        # The filament on the left (group 0 = slicer extruder 1 = MQTT 1): A's left is 0.2.
+        (0, None, "b"),
+        # On the right (group 1 = MQTT 0): A's right is 0.4, and A comes first.
+        (1, None, "a"),
+        # #3814: the CLI kept the source project's stats ("only the left is active")
+        # while the slice grouped the filament right; the group decides.
+        (1, ["Standard#1", "Standard#0"], "a"),
+        # An H3C project's single stats entry, sliced for an H2D, is not read.
+        (1, ["Standard#1"], "a"),
+    ],
+)
+async def test_dual_nozzle_side_decides_the_printer_3814(db_session, printer_factory, tmp_path, group, stats, chosen):
+    """G01·П1 §7: an H2D with 0.2 on the left and 0.4 on the right takes a 0.4 file
+    only on its right; the AutoQueue then picks the H2D whose side fits."""
+    a, _ = await _make_printer_with_queue(db_session, printer_factory, model="H2D")
+    b, _ = await _make_printer_with_queue(db_session, printer_factory, model="H2D")
+    settings = {"physical_extruder_map": ["1", "0"], "nozzle_diameter": ["0.4", "0.4"]}
+    if stats is not None:
+        settings["extruder_nozzle_stats"] = stats
+    filaments = [{"id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": "1", "group_id": group}]
+    path = write_routing_3mf(tmp_path / "side.3mf", {1: filaments}, model="H2D", settings=settings)
+    item = AutoQueueItem(
+        library_file=LibraryFile(
+            filename=path.name, file_path=str(path), file_type="gcode", file_size=path.stat().st_size
+        ),
+        target_model=None,
+        status="pending",
+        position=1,
+    )
+    db_session.add(item)
+    await db_session.commit()
+
+    def status(left, right):
+        tray = {"id": 0, "tray_type": "PLA", "tray_color": "#FFFFFF"}
+        return SimpleNamespace(
+            state="IDLE",
+            raw_data={
+                "left_nozzle_diameter": left,
+                "right_nozzle_diameter": right,
+                "ams": [{"id": 0, "info": "0100", "tray": [tray]}, {"id": 1, "info": "0000", "tray": [tray]}],
+            },
+        )
+
+    statuses = {a.id: status("0.2", "0.4"), b.id: status("0.4", "0.4")}
+    eligibility, dispatch = _patch_printer_manager(set(statuses), statuses)
+    with eligibility, dispatch:
+        found = await find_eligible_printer(db_session, item, set())
+    assert found.printer is not None
+    assert found.printer.id == (a.id if chosen == "a" else b.id)
+
+    if chosen == "b":
+        # A alone: the file's left side is 0.4, A's left nozzle 0.2.
+        only_a, only_a_dispatch = _patch_printer_manager({a.id}, statuses)
+        with only_a, only_a_dispatch:
+            refused = await find_eligible_printer(db_session, item, {b.id})
+        assert refused.printer is None
+        assert (a.id, "nozzle_mismatch") in {(f.printer_id, f.code) for f in refused.facts}
+
+
+@pytest.mark.parametrize(
     ("model", "feed", "expected_mapping"),
     [
         ("A1MINI", "ams", [0]),

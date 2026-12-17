@@ -91,7 +91,7 @@ from backend.app.services.inventory_stock import (
     StockLookup,
     reason_shows,
 )
-from backend.app.services.offline_feed import OfflineFeedCache, offline_shortfall
+from backend.app.services.offline_feed import OfflineFeedCache, offline_nozzle_mismatch, offline_shortfall
 from backend.app.services.order_print_options import override_options
 from backend.app.services.print_option_defaults import preference_options
 from backend.app.services.printer_location_service import load_tree, path_of
@@ -890,18 +890,25 @@ class AutoQueueScheduler:
                 continue
 
             if requirements is not None and offline_feeds is not None:
-                missing = offline_shortfall(
-                    requirements,
-                    auto_policy(item),
-                    await offline_feeds.get(db, printer.id),
-                    filament_scope=filament_scope,
-                )
+                feed = await offline_feeds.get(db, printer.id)
+                missing = offline_shortfall(requirements, auto_policy(item), feed, filament_scope=filament_scope)
                 if missing:
                     logger.info(
                         "Auto item %s: not powering on %s — what it holds cannot run the job (needs %s)",
                         item.id,
                         printer.name,
                         ", ".join(m["wanted"] for m in missing),
+                    )
+                    continue
+                mismatch = offline_nozzle_mismatch(requirements, feed)
+                if mismatch is not None:
+                    logger.info(
+                        "Auto item %s: not powering on %s — its extruder %s nozzle is %s mm, the file needs %s mm",
+                        item.id,
+                        printer.name,
+                        mismatch["nozzle"],
+                        "/".join(str(d) for d in feed.nozzle_diameters.get(mismatch["nozzle"], ())),
+                        mismatch["wanted"],
                     )
                     continue
 

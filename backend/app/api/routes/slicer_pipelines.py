@@ -25,10 +25,34 @@ from backend.app.schemas.slicer_pipeline import (
     SlicerPipelineResponse,
     SlicerPipelineUpdate,
 )
+from backend.app.services.slice_nozzle_plan import MAP_LENGTH_REFUSAL
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/slicer-pipelines", tags=["Slicer Pipelines"])
+
+
+def _stored_presets(row) -> list[dict] | None:
+    try:
+        raw = json.loads(row.filament_presets_json) if row.filament_presets_json else []
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return [f for f in raw if isinstance(f, dict)] if isinstance(raw, list) else None
+
+
+def stored_filament_map(row) -> list[int] | None:
+    """The set's side per filament (G01·П1 §10), or None -- also for a stored value that is not one entry of
+    0, 1 or 2 per filament of the set, or only zeros."""
+    presets = _stored_presets(row)
+    try:
+        value = json.loads(row.filament_map_json) if row.filament_map_json else None
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(value, list) or presets is None or len(value) != len(presets):
+        return None
+    if not all(type(side) is int and side in (0, 1, 2) for side in value) or not any(value):
+        return None
+    return value
 
 
 def _to_response(row: SlicerPipeline) -> SlicerPipelineResponse:
@@ -51,6 +75,7 @@ def _to_response(row: SlicerPipeline) -> SlicerPipelineResponse:
         process_preset=PresetRef(source=row.process_preset_source, id=row.process_preset_id),
         filament_presets=filament_presets,
         bed_type=row.bed_type,
+        filament_map=stored_filament_map(row),
         created_by=row.created_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -86,6 +111,7 @@ async def create_pipeline(
         process_preset_id=data.process_preset.id,
         filament_presets_json=json.dumps([f.model_dump() for f in data.filament_presets]),
         bed_type=data.bed_type,
+        filament_map_json=json.dumps(data.filament_map) if data.filament_map else None,
         created_by=current_user.id if current_user else None,
     )
     db.add(row)
@@ -130,6 +156,16 @@ async def update_pipeline(
     row = result.scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Pipeline not found")
+
+    stored_map = stored_filament_map(row)
+    if "filament_map" in data.model_fields_set:
+        filaments = data.filament_presets if data.filament_presets is not None else _stored_presets(row)
+        if data.filament_map is not None and len(data.filament_map) != len(filaments or ()):
+            raise HTTPException(422, MAP_LENGTH_REFUSAL)
+        row.filament_map_json = json.dumps(data.filament_map) if data.filament_map else None
+    elif data.filament_presets is not None and stored_map is not None and len(stored_map) != len(data.filament_presets):
+        # New filaments the saved sides no longer fit (upstream fe23f3eac).
+        row.filament_map_json = None
 
     if data.name is not None:
         row.name = data.name.strip()

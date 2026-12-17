@@ -1002,4 +1002,10 @@ async def get_preset_values(
 
     if resolved.values is None:
         return unresolved(resolved.reason)
-    return {"resolved": True, "values": resolved.values, "reason": "ok"}
+    body = {"resolved": True, "values": resolved.values, "reason": "ok"}
+    if slot == "printer":
+        from backend.app.services.slice_nozzle_plan import dialog_extruders
+
+        # The slice dialog's flow and side pickers (G01·П1 §11): the nozzle plan's own profile reader.
+        body["extruders"] = dialog_extruders(resolved.values)
+    return body

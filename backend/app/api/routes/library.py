@@ -5,6 +5,7 @@ import base64
 import binascii
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import logging
@@ -14,9 +15,10 @@ import shutil
 import unicodedata
 import uuid
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -94,6 +96,7 @@ from backend.app.schemas.order_from_files import (
     PreviewYieldOut,
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
+from backend.app.schemas.slicer import SlicePlanExtruder, SlicePlanFilament, SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import order_from_files, swap_compatibility
 from backend.app.services.archive import ThreeMFParser
@@ -176,6 +179,7 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
@@ -3088,22 +3092,6 @@ def _read_3mf_entry(zip_path: Path, entry: str) -> bytes | None:
         return None
 
 
-def _canonical_printer_model(raw: str | None) -> str | None:
-    """Normalise a printer-preset name / ``printer_model`` field to a canonical
-    model code. Strips the BambuStudio ``"# "`` user-clone prefix and the
-    ``" 0.4 nozzle"`` variant suffix that preset names carry but bare model
-    names don't (so ``"Bambu Lab H2D 0.4 nozzle"`` → ``H2D``)."""
-    from backend.app.utils.printer_models import normalize_model_name
-
-    if not raw:
-        return None
-    cleaned = raw.strip()
-    if cleaned.startswith("# "):
-        cleaned = cleaned[2:].strip()
-    cleaned = re.sub(r"\s+0\.\d+\s+nozzle$", "", cleaned, flags=re.IGNORECASE)
-    return normalize_model_name(cleaned)
-
-
 def _preset_printer_model(printer_json: str, *, allow_preset_name: bool = True) -> str | None:
     """Read the model from the printer profile resolved for this request."""
     try:
@@ -3115,7 +3103,7 @@ def _preset_printer_model(printer_json: str, *, allow_preset_name: bool = True) 
     raw = data.get("printer_model")
     if not raw and allow_preset_name:
         raw = data.get("printer_settings_id") or data.get("name")
-    return _canonical_printer_model(raw) if isinstance(raw, str) else None
+    return canonical_printer_model(raw) if isinstance(raw, str) else None
 
 
 # The sidecar prefixes the slicer CLI's own ``error_string`` with this when the
@@ -3238,6 +3226,8 @@ async def _run_slicer_with_fallback(
     job_id: int | None = None,
     ingest_authority=None,
     credential_snapshots=None,
+    target_printer_id: int | None = None,
+    plan_only: bool = False,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3253,6 +3243,13 @@ async def _run_slicer_with_fallback(
     :meth:`SliceDispatchService.set_progress` so the UI's persistent toast
     can show "Generating G-code (75%)" instead of just elapsed time. Pass
     ``None`` for synchronous routes that aren't tracked by the dispatcher.
+
+    ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
+    plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
+
+    ``plan_only``: stop once the nozzle plan is made and return it (None for the slice as
+    designed) instead of slicing – the Slice dialog's preview asks the same plan, after the
+    same preparation, as the slice it previews.
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3446,7 +3443,7 @@ async def _run_slicer_with_fallback(
         from backend.app.services.slicer_3mf_convert import extract_source_printer_model
         from backend.app.utils.printer_models import is_dual_nozzle_model
 
-        source_model = _canonical_printer_model(extract_source_printer_model(primary_bytes))
+        source_model = canonical_printer_model(extract_source_printer_model(primary_bytes))
         target_model = _preset_printer_model(presets["printer"])
         if source_model and target_model and is_dual_nozzle_model(source_model) != is_dual_nozzle_model(target_model):
             logger.info(
@@ -3488,22 +3485,27 @@ async def _run_slicer_with_fallback(
     # unused-slot entries with the lowest used slot's pick first. No plate is
     # plate 1 (the sidecar slices ``--slice 1``); slice-all (0) uses every
     # slot; the slice as designed loads no filament profile at all.
+    plan_slots: dict[int, set[int] | None] | None = None
     if is_3mf and request.plate != 0 and not embedded_mode:
-        from backend.app.services.slicer_3mf_convert import substitute_unused_plate_filaments
+        from backend.app.services.slicer_3mf_convert import plate_used_slots, substitute_unused_plate_filaments
 
         plate = request.plate or 1
         preset_values = await _resolved_process_values(service, presets["process"])
 
-        def _plate_filaments(process_json: str, items: list[str]) -> list[str]:
+        def _plate_filaments(process_json: str, items: list[str]) -> tuple[list[str], set[int] | None]:
             # The support and region slots of the settings the slice runs with, not
             # of the file: a support slot picked in the slice dialog is in no file,
             # and one the dialog or an unticked design key switched off is still in
-            # it (upstream #3736).
+            # it (upstream #3736). The nozzle plan places the plate's filaments by the same slots.
             support_slots = _process_filament_slots(process_json, primary_bytes, plate, preset_values)
-            return substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots)
+            return (
+                substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots),
+                plate_used_slots(primary_bytes, plate, support_slots),
+            )
 
         # Both read the whole 3MF: in a thread.
-        filament_jsons = await asyncio.to_thread(_plate_filaments, presets["process"], filament_jsons)
+        filament_jsons, used_slots = await asyncio.to_thread(_plate_filaments, presets["process"], filament_jsons)
+        plan_slots = {plate: used_slots}
 
     # Cross-class slice-all (#1493): plate=0 (all plates) + a class crossing →
     # ``--slice 0 --arrange`` would consolidate every plate onto one bed
@@ -3525,7 +3527,68 @@ async def _run_slicer_with_fallback(
             "Slice-all with arrange: not forwarding --arrange on a single-call path (it would merge the plates)"
         )
 
+    # The nozzles the file is cut for (G01·П1) are decided by ONE function, once per slice:
+    # the flow per extruder and a filament map per sliced plate. The slice as designed plans
+    # nothing – the file keeps its own.
+    single_plate = request.plate if request.plate is not None else 1
+    plan = None
+
+    def _nozzle_fields(filament_map: list[int] | None) -> dict:
+        fields: dict = {}
+        if filament_map is not None:
+            fields["filament_map"] = filament_map
+        if plan is not None and plan.flow is not None:
+            fields["nozzle_volume_type"] = list(plan.flow)
+        return fields
+
+    async def _with_map_retry(plan_plate: int, **kwargs):
+        """Slice with the plan's map; a map only the spools placed is retried as the plate's
+        own (upstream ``map_was_planned``), never one a person or a nozzle size decided."""
+        sent = plan.map_for(plan_plate) if plan is not None else None
+        try:
+            return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent))
+        except SlicerApiServerError as exc:
+            if plan is None or not plan.retry_allowed(plan_plate):
+                raise
+            retry = plan.retry_map(plan_plate)
+            logger.warning(
+                "The slicer failed %s with filament map %s (%s); retrying with %s",
+                model_filename,
+                sent,
+                exc,
+                retry if retry is not None else "no filament map",
+            )
+            return await service.slice_with_profiles(**kwargs, **_nozzle_fields(retry))
+
     try:
+        if not embedded_mode:
+            from backend.app.services.printer_manager import printer_manager
+            from backend.app.services.slice_nozzle_plan import build_plan
+            from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
+
+            if use_cross_class_slice_all:
+                plan_plates = list(range(1, await asyncio.to_thread(count_plates_in_3mf, primary_bytes) + 1))
+            else:
+                plan_plates = [single_plate]
+            plan = await build_plan(
+                db,
+                service=service,
+                slicer=chosen,
+                printer_json=presets["printer"],
+                filament_jsons=filament_jsons,
+                filament_colours=request.filament_colours,
+                request=request,
+                source_3mf=primary_bytes if is_3mf else None,
+                plates=plan_plates,
+                authority=ingest_authority,
+                printer_manager=printer_manager,
+                target_printer_id=target_printer_id,
+                plate_slots=plan_slots,
+            )
+            for line in plan.log:
+                logger.info("Slice nozzle plan for %s: %s", model_filename, line)
+        if plan_only:
+            return plan
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
@@ -3578,7 +3641,7 @@ async def _run_slicer_with_fallback(
                 for plate_num in range(1, plate_count + 1):
                     plate_cb = _wrap_progress_for_plate(plate_num, plate_count)
                     per_plate = await _keep_layout_if_arrange_fails(
-                        service.slice_with_profiles,
+                        functools.partial(_with_map_retry, plate_num),
                         model_bytes=primary_bytes,
                         model_filename=model_filename,
                         printer_profile_json=presets["printer"],
@@ -3608,7 +3671,7 @@ async def _run_slicer_with_fallback(
                 )
             else:
                 result = await _keep_layout_if_arrange_fails(
-                    service.slice_with_profiles,
+                    functools.partial(_with_map_retry, single_plate),
                     model_bytes=primary_bytes,
                     model_filename=model_filename,
                     printer_profile_json=presets["printer"],
@@ -3638,6 +3701,15 @@ async def _run_slicer_with_fallback(
                 # there is nothing to fall back TO, so surface the server error
                 # (the outer handler turns it into a 502) instead of re-running
                 # the identical embedded slice.
+                raise
+            if plan is not None and not plan.embedded_retry_allowed:
+                # The file's own settings would drop a side a person picked or a nozzle size
+                # closed, or a flow a person named (G01·П1 §9): the failure is reported.
+                logger.warning(
+                    "Slicer CLI failed %s (%s); not retrying with embedded settings: they would drop the nozzle plan",
+                    model_filename,
+                    exc,
+                )
                 raise
             from backend.app.utils.printer_models import PRINTER_MODEL_MAP
 
@@ -4031,6 +4103,7 @@ async def slice_and_persist_as_archive(
         current_user_id=current_user_id,
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
+        target_printer_id=source_archive.printer_id,
     )
 
     await db.commit()
@@ -4235,33 +4308,118 @@ async def slice_and_persist_as_archive(
     )
 
 
-@router.post("/files/{file_id}/slice", status_code=202)
-async def slice_library_file(
+def _plan_preview(plan) -> SlicePlanPreview:
+    """The preview of a plan: its facts as the plan made them, nothing decided here."""
+    if plan is None:
+        return SlicePlanPreview()
+    profile = plan.profile
+    count = profile.count if profile is not None else len(plan.flow or ())
+    extruders = []
+    for extruder in range(1, count + 1):
+        side = None
+        if profile is not None and profile.count == 2:
+            mqtt = profile.physical_map[extruder - 1]
+            side = "left" if mqtt == 1 else "right" if mqtt == 0 else None
+        if plan.flow is not None:
+            source, printer_id = plan.flow_sources[extruder - 1] if plan.flow_sources else ("person", None)
+            flow = plan.flow[extruder - 1]
+        else:
+            source, printer_id, flow = "none", None, None
+        extruders.append(
+            SlicePlanExtruder(
+                extruder=extruder,
+                side=side,
+                flow=flow,
+                source=source,
+                printer_id=printer_id,
+                printer_name=plan.printer_names.get(printer_id) if printer_id is not None else None,
+            )
+        )
+    decisions = [plan.maps[plate] for plate in sorted(plan.maps)]
+    filaments = []
+    for index in range(max((len(d.reasons) for d in decisions), default=0)):
+        # A per-plate loop has a map per plate: a filament shows the side they all agree on.
+        sides = {d.sent[index] if d.sent is not None else None for d in decisions}
+        reasons = {d.reasons[index] for d in decisions}
+        filaments.append(
+            SlicePlanFilament(
+                index=index + 1,
+                side=sides.pop() if len(sides) == 1 else None,
+                reason=reasons.pop() if len(reasons) == 1 else None,
+            )
+        )
+    every_plate = plan.maps.get(0)
+    return SlicePlanPreview(
+        extruders=extruders,
+        filaments=filaments,
+        closed_sides=sorted(set().union(*(d.closed for d in decisions))),
+        all_plates_note=bool(
+            every_plate is not None
+            and every_plate.sent is not None
+            and ("person" in every_plate.steps or every_plate.own_plate_map)
+        ),
+    )
+
+
+async def slice_plan_preview(
+    db: AsyncSession,
+    *,
+    model_bytes: bytes,
+    model_filename: str,
+    request,
+    current_user_id: int | None,
+    ingest_authority,
+    target_printer_id: int | None = None,
+) -> SlicePlanPreview:
+    """What the slice with this body would send about the printers' nozzles: the same
+    preparation and the same plan as the slice (``_run_slicer_with_fallback(plan_only=True)``).
+    A refusal on the way is said in the reader's language, as the preview's answer. Both slice
+    doors export a 3MF, which is what sends an arranged slice of all plates plate by plate."""
+    from backend.app.i18n.api_errors import refusal_language, translate_detail
+
+    try:
+        plan = await _run_slicer_with_fallback(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request.model_copy(update={"export_3mf": True}),
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+            credential_snapshots=[],
+            target_printer_id=target_printer_id,
+            plan_only=True,
+        )
+    except HTTPException as exc:
+        detail = translate_detail(exc.detail, refusal_language())
+        return SlicePlanPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
+    return _plan_preview(plan)
+
+
+@dataclass(frozen=True)
+class _LibrarySliceSource:
+    request: Any
+    lib_file: LibraryFile
+    ingest_authority: Any
+    model_bytes: bytes
+    model_filename: str
+    user_id: int | None
+    actor: Any
+    scope: Any
+
+
+async def _library_slice_source(
     file_id: int,
     request_body: dict,
     http_request: Request,
-    db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
-    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
-):
-    """Enqueue a slice job for a library file. Returns 202 + job_id; the
-    slice runs in the background, the caller polls ``GET /slice-jobs/{id}``.
-
-    When the caller authenticates via API key, ``current_user`` is None.
-    ``api_key_cloud_owner`` resolves to the key's owner *only* when
-    ``can_access_cloud=True`` is set on that key — that lets cloud presets
-    referenced by the slice request (printer/process/filament IDs in the
-    ``cloud:...`` form) bind to the owner's per-user Bambu Cloud token.
-    Without an owner, the slicer falls through to local + bundled presets;
-    cloud-only presets fail upstream with the existing "preset not found"
-    error (#1182).
-    """
-    from backend.app.core.database import async_session
+    db: AsyncSession,
+    *,
+    current_user: User | None,
+    api_key_cloud_owner: User | None,
+) -> _LibrarySliceSource:
+    """The slice door's checks and its file, for the slice and for its plan's preview alike:
+    the body, the file the caller may read, its type, its bytes and the captured authority.
+    Ends the request's transaction before the bytes are read."""
     from backend.app.schemas.slicer import SliceRequest
-    from backend.app.services.slice_dispatch import (
-        http_exception_to_job_error,
-        slice_dispatch,
-    )
 
     # Validate the body via the schema explicitly so the route's loose
     # ``dict`` annotation doesn't bypass the validator's preset normalisation
@@ -4318,12 +4476,7 @@ async def slice_library_file(
     # before the background task runs.
     await db.commit()
     model_bytes = await preview_disk(src_path.read_bytes)
-    folder_id = lib_file.folder_id
-    source_lib_file_id = lib_file.id
-    from backend.app.services.library_identity import LibraryIdentity
 
-    # The row the caller chose (A32): checked again before the result is published.
-    source_proof = LibraryIdentity.capture(lib_file)
     # JWT user wins; fall back to the API key's owner so a cloud-scoped key
     # spends *that* user's token (#1182). The id is what the bg task needs —
     # it re-loads the User in its own session to look up cloud creds.
@@ -4343,6 +4496,48 @@ async def slice_library_file(
             src_print_name = candidate.strip()
     src_ext = Path(lib_file.filename).suffix.lower() or ".3mf"
     model_filename = f"{src_print_name}{src_ext}" if src_print_name else lib_file.filename
+    return _LibrarySliceSource(request, lib_file, ingest_authority, model_bytes, model_filename, user_id, actor, scope)
+
+
+@router.post("/files/{file_id}/slice", status_code=202)
+async def slice_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """Enqueue a slice job for a library file. Returns 202 + job_id; the
+    slice runs in the background, the caller polls ``GET /slice-jobs/{id}``.
+
+    When the caller authenticates via API key, ``current_user`` is None.
+    ``api_key_cloud_owner`` resolves to the key's owner *only* when
+    ``can_access_cloud=True`` is set on that key — that lets cloud presets
+    referenced by the slice request (printer/process/filament IDs in the
+    ``cloud:...`` form) bind to the owner's per-user Bambu Cloud token.
+    Without an owner, the slicer falls through to local + bundled presets;
+    cloud-only presets fail upstream with the existing "preset not found"
+    error (#1182).
+    """
+    from backend.app.core.database import async_session
+    from backend.app.services.slice_dispatch import (
+        http_exception_to_job_error,
+        slice_dispatch,
+    )
+
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    request, lib_file, ingest_authority = source.request, source.lib_file, source.ingest_authority
+    model_bytes, model_filename, user_id = source.model_bytes, source.model_filename, source.user_id
+    actor, scope = source.actor, source.scope
+    folder_id = lib_file.folder_id
+    source_lib_file_id = lib_file.id
+    from backend.app.services.library_identity import LibraryIdentity
+
+    # The row the caller chose (A32): checked again before the result is published.
+    source_proof = LibraryIdentity.capture(lib_file)
 
     async def _run(job_id: int):
         async with async_session() as task_db:
@@ -4380,6 +4575,33 @@ async def slice_library_file(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/files/{file_id}/slice-plan", response_model=SlicePlanPreview)
+async def slice_plan_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD, Permission.PRINTERS_READ)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """What a slice of this file with this body would send about the printers' nozzles – the
+    Slice dialog's preview (G01·П1 §11): the slice door's rights, file and body, the same plan.
+    The answer is printer facts, so it also needs the right to read printers, as
+    ``/slicer/loaded-filaments`` does. A refusal of the plan is the answer's ``refusal``; a
+    refusal of the door is the door's."""
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    return await slice_plan_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
 
 
 def _queue_step_thumbnail(library_file: LibraryFile, authority) -> dict:
@@ -5178,6 +5400,11 @@ async def get_library_file_plates(
             design_slicer = file_slicer(zf)
     except Exception:
         pass
+    # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
+    # (G01·П1 §11). Unreadable is none.
+    from backend.app.services.slicer_3mf_convert import plate_manual_maps
+
+    manual_maps = await asyncio.to_thread(plate_manual_maps, file_path)
 
     # Fast path: read pre-computed plates from the library file's JSON
     # metadata (populated at upload time + by m023 backfill). No ZIP open.
@@ -5191,6 +5418,7 @@ async def get_library_file_plates(
                     if p.get("has_thumbnail")
                     else None
                 ),
+                "manual_filament_map": p.get("index") in manual_maps,
             }
             for p in cached_plates
         ]
@@ -5223,6 +5451,7 @@ async def get_library_file_plates(
                     "thumbnail_url": (
                         f"/api/v1/library/files/{file_id}/plate-thumbnail/{p['index']}" if p["has_thumbnail"] else None
                     ),
+                    "manual_filament_map": p.get("index") in manual_maps,
                 }
             )
     except Exception as e:

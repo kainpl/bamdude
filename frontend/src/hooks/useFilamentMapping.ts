@@ -41,8 +41,9 @@ export function buildLoadedFilaments(
   // Dual-nozzle detection (#1257 — upstream `080176c6`). The backend always
   // emits a 2-entry `nozzles` array (default-stub second entry on single-nozzle
   // printers), so `length` alone is not a reliable signal. Real second-nozzle
-  // hardware populates `nozzles[1].nozzle_diameter` from the MQTT
-  // `right_nozzle_diameter` field; without that, the entry stays at its empty
+  // hardware populates `nozzles[1].nozzle_diameter` (MQTT extruder 1, the left
+  // nozzle) from `device.nozzle.info` or the older `left_nozzle_diameter`
+  // field; without that, the entry stays at its empty
   // default. Belt-and-braces: a populated `ams_extruder_map` (dual-nozzle with
   // AMS) and `vt_tray.length > 1` (only dual-nozzle hardware exposes multiple
   // external feeds) each independently imply dual-nozzle — keep them as

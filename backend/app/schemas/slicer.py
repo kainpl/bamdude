@@ -32,6 +32,12 @@ BedType = Literal[
 BED_TYPES: frozenset[str] = frozenset(BedType.__args__)
 ORCA_ONLY_BED_TYPES: frozenset[str] = frozenset({"Textured Cool Plate"})
 
+# Bambu Studio's nozzle flow names (``NozzleVolumeType``, ``s_keys_map_NozzleVolumeType``
+# minus Hybrid, which is no class). ONE list: ``services/slice_nozzle_plan`` reads it.
+NozzleFlowName = Literal["Standard", "High Flow", "TPU High Flow", "TPU285", "E3D High Flow"]
+
+EMBEDDED_NOZZLE_REFUSAL = "A slice with the file's own settings takes no filament side and no flow class"
+
 
 class PresetRef(BaseModel):
     """A source-aware reference to a printer / process / filament preset.
@@ -214,6 +220,21 @@ class SliceRequest(BaseModel):
             "Null leaves the slicer's own resolution (3MF embedded → config default)."
         ),
     )
+    nozzle_volume_type: list[NozzleFlowName | None] | None = Field(
+        default=None,
+        description=(
+            "Dual-nozzle and High Flow printers: the flow class per slicer extruder, as Bambu Studio "
+            "names it. A null entry is planned from the printers (G01·П1); a list of nulls is the "
+            "same as no list."
+        ),
+    )
+    filament_map: list[Literal[0, 1, 2]] | None = Field(
+        default=None,
+        description=(
+            "H2D / X2D: the slicer extruder a person picked per filament (1 left, 2 right, 0 not "
+            "picked), in ``filament_presets`` order."
+        ),
+    )
     slicer: Literal["orcaslicer", "bambu_studio"] | None = Field(
         default=None,
         description=(
@@ -282,7 +303,53 @@ class SliceRequest(BaseModel):
                 raise ValueError(f"filament_colours[{i}] must be '#RRGGBB' or '#RRGGBBAA'")
             normalised.append("#" + value[1:].upper())
         self.filament_colours = normalised
+
+        # The nozzle plan's two person-set fields (G01·П1 §6 «Де відмова»). A flow list of
+        # nulls names nothing: it is no list, before anything else asks it.
+        if self.nozzle_volume_type is not None and all(entry is None for entry in self.nozzle_volume_type):
+            self.nozzle_volume_type = None
+        if self.filament_map is not None and len(self.filament_map) != len(self.filament_presets):
+            from backend.app.services.slice_nozzle_plan import MAP_LENGTH_REFUSAL
+
+            raise ValueError(MAP_LENGTH_REFUSAL)
+        if self.use_embedded_settings and (self.nozzle_volume_type is not None or any(self.filament_map or ())):
+            raise ValueError(EMBEDDED_NOZZLE_REFUSAL)
         return self
+
+
+class SlicePlanExtruder(BaseModel):
+    """One slicer extruder of the plan: the flow class it will be sliced for and where that came from."""
+
+    extruder: int
+    #: The printer's side the extruder is (an H2D's or X2D's); None for a single extruder.
+    side: Literal["left", "right"] | None
+    #: The flow name sent; None when no list is sent.
+    flow: str | None
+    source: Literal["person", "printer", "project", "profile", "standard", "unread", "outdated", "none"]
+    printer_id: int | None = None
+    printer_name: str | None = None
+
+
+class SlicePlanFilament(BaseModel):
+    """One filament of the plan (``index`` from 1, in ``filament_presets`` order): the slicer
+    extruder it is sent to, and the step that placed it."""
+
+    index: int
+    side: int | None
+    reason: Literal["person", "plate", "size", "spool"] | None
+
+
+class SlicePlanPreview(BaseModel):
+    """What a slice with the same body will send about the printers' nozzles (G01·П1 §11)."""
+
+    extruders: list[SlicePlanExtruder] = Field(default_factory=list)
+    filaments: list[SlicePlanFilament] = Field(default_factory=list)
+    #: Slicer extruders a printer has at another nozzle size than the profile's.
+    closed_sides: list[int] = Field(default_factory=list)
+    #: A slice of all plates sends one map that overrides every plate's own.
+    all_plates_note: bool = False
+    #: Why the slice would be refused, in the reader's language; None when it would not.
+    refusal: str | None = None
 
 
 class SliceResponse(BaseModel):

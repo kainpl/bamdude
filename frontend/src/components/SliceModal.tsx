@@ -6,15 +6,17 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Modal } from './Modal';
 import SlicerSettingsPanel from './SlicerSettingsPanel';
 import type { SettingValue } from '../types/slicerSettings';
-import type { SlicerKind } from '../hooks/useSlicerHealth';
+import { useSlicerHealth, type SlicerKind } from '../hooks/useSlicerHealth';
 import {
   api,
+  type NozzleFlowName,
   type PresetRef,
   type SliceJobProgress,
   type SliceRequest,
   type SlicerPipeline,
   type UnifiedPresetsResponse,
 } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useSliceJobTracker } from '../contexts/SliceJobTrackerContext';
 import { useToast } from '../contexts/ToastContext';
 import { SlicePlateSelector } from './SlicePlateSelector';
@@ -58,6 +60,16 @@ import { usePresetCatalogue } from './slicing-setup/usePresetCatalogue';
 import { usePresetFilters } from './slicing-setup/usePresetFilters';
 import { useSavePipeline } from './slicing-setup/useSavePipeline';
 import { useSlicerChoice } from './slicing-setup/useSlicerChoice';
+import { FlowPicker } from './slice-nozzles/FlowPicker';
+import { SidePicker } from './slice-nozzles/SidePicker';
+import {
+  SIDECAR_MAP_FLOW_VERSION,
+  flowsOffered,
+  nozzleRequestFields,
+  savedSides,
+  type FilamentSide,
+} from './slice-nozzles/nozzleRequest';
+import { useSlicePlanPreview } from './slice-nozzles/useSlicePlanPreview';
 
 export type SliceSource =
   // `assembled`: the file was written by "Assemble project" (the list row's
@@ -230,6 +242,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const { trackJob } = useSliceJobTracker();
+  const { hasPermission } = useAuth();
 
   // Every preset field's choice state (spec slicing-setup R6): its value, who
   // chose it, and whether it left the listing — keyed 'printer', 'process' and
@@ -654,6 +667,38 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     if (!canUseEmbedded) setUseEmbedded(false);
   }, [canUseEmbedded]);
 
+  // The nozzles (G01·П1 §11). The printer profile's extruders come with its
+  // flattened values; the sidecar's version limits what may be picked. Only
+  // what a person changed is sent – the plan fills the rest by rules the
+  // frontend does not have, and its preview below says what it will send.
+  // Neither is offered with the file's own settings.
+  const profileExtruders = printerValuesQuery.data?.resolved ? (printerValuesQuery.data.extruders ?? null) : null;
+  const orcaHealth = useSlicerHealth('orcaslicer');
+  const bambuHealth = useSlicerHealth('bambu_studio');
+  const sidecarVersion =
+    (sliceSlicer === 'orcaslicer' ? orcaHealth.data : sliceSlicer === 'bambu_studio' ? bambuHealth.data : undefined)
+      ?.sidecar_version ?? null;
+  // A flow pick belongs to the profile it was made on: another printer
+  // profile (or slicer) starts from Auto again.
+  const flowProfileKey = printerPreset ? JSON.stringify([printerPreset.source, printerPreset.id, sliceSlicer]) : null;
+  const [flowPick, setFlowPick] = useState<{ profile: string | null; flows: (NozzleFlowName | null)[] }>({
+    profile: null,
+    flows: [],
+  });
+  const changedFlow =
+    profileExtruders && flowPick.profile === flowProfileKey
+      ? profileExtruders.sides.map((_, i) => flowPick.flows[i] ?? null)
+      : [];
+  // One side per filament row, by index like the rows themselves (0 – Auto).
+  const [sides, setSides] = useState<FilamentSide[]>([]);
+  const sidesOffered = profileExtruders != null && profileExtruders.count === 2 && !profileExtruders.rack;
+  // A profile known to have no two sides takes none; one not read yet keeps
+  // what a set put there, and the plan judges it.
+  const sidesToSend = filamentSlots.map((_, i) => (profileExtruders && !sidesOffered ? 0 : (sides[i] ?? 0)));
+  const showSidePickers =
+    !useEmbedded && sidesOffered && sidecarVersion != null && sidecarVersion >= SIDECAR_MAP_FLOW_VERSION;
+  const nozzleFields = nozzleRequestFields({ changedFlow, sides: sidesToSend, useEmbedded, sidecarVersion });
+
   // The fields (R2): what each list shows and what an automatic pick may take.
   const fit = useMemo(
     () => ({ printerName: selectedPrinterName, compatIndex, mode: 'group' as const }),
@@ -873,6 +918,85 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     );
   };
 
+  // The slice's body: one builder for the slice and the plan's preview, so the preview answers
+  // for the slice it will send (G01·П1 §11) – the plan reads the colours, the arrange and the
+  // support slots of the process overrides. `data` is the slicing slicer's process data and
+  // `sending` its judgement of the panel; both null when nothing of the panel is sent.
+  const sliceBody = (data: SlicerProcessData | null, sending: ReturnType<typeof settle> | null): SliceRequest => {
+    const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
+    return {
+      printer_preset: printerPreset as PresetRef,
+      process_preset: processPreset as PresetRef,
+      // The first slot also goes into the legacy singular field so the
+      // backend's older callers / clients keep behaving the same — the
+      // backend validator prefers `filament_presets` when both are set.
+      filament_preset: filamentPresets[0] as PresetRef,
+      filament_presets: filamentPresets as PresetRef[],
+      // The colour each slot is printed in, so the sliced file stops recording
+      // the CLI's #00AE42 whatever was picked (#2977). An untouched slot sends
+      // the source plate's colour, or "" when it has none.
+      filament_colours: filamentColoursPayload(filamentSlots, filamentColours),
+      // Always send a concrete plate number when the source is multi-plate;
+      // omit otherwise so the backend default applies for STL / single-plate
+      // 3MF sources where the concept doesn't apply.
+      ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
+      // The slicer this dialog decided on; while it is unknown the global
+      // preferred_slicer setting decides on the server.
+      ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
+      // Bed plate override → sidecar's ``bedType`` form field →
+      // ``--curr-bed-type`` CLI flag.
+      bed_type: bedType,
+      // The flows and sides a person changed; none with the file's own settings.
+      ...nozzleFields,
+      // The preset refs above are still sent (the backend validator requires
+      // them) but go unused when this flag is set — the slicer falls back on
+      // the file's embedded project_settings.config instead.
+      // Sent only when on: the backend omits the sidecar form field entirely
+      // for an off flag, because a literal "false" is truthy over multipart.
+      ...(autoArrange ? { auto_arrange: true } : {}),
+      ...(autoOrient ? { auto_orient: true } : {}),
+      ...(useEmbedded && canUseEmbedded ? { use_embedded_settings: true } : {}),
+      // Carried design settings are patched onto the resolved process JSON,
+      // which the embedded-settings path never sends — so the two are
+      // mutually exclusive by construction (#2622).
+      ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
+      ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
+    };
+  };
+
+  // The plan's preview: asked for a profile with something to say about its
+  // nozzles, with the body the slice would send – once the panel's data is in,
+  // as the slice waits for it. Its answer is printer facts (names, nozzles,
+  // where a spool sits): asked only with the right to read printers.
+  const previewWanted =
+    !useEmbedded &&
+    hasPermission('printers:read') &&
+    profileExtruders != null &&
+    (profileExtruders.count > 1 || profileExtruders.sides.some((s) => flowsOffered(s.classes, sidecarVersion).length > 1));
+  const previewBody: SliceRequest | null =
+    previewWanted && filamentReqsQuery.isSuccess && selectionSendable() && (panelSlicer === null || panelData !== null)
+      ? sliceBody(panelData, settled)
+      : null;
+  const planPreview = useSlicePlanPreview(
+    source.kind === 'libraryFile' ? { libraryFileId: source.id } : { archiveId: source.id },
+    previewBody,
+  );
+  const plan = previewBody ? planPreview.data : undefined;
+  // On all plates one map goes to every plate: said when a person picked a
+  // side or a plate keeps its own map – the plan's word once it has answered;
+  // while the next body is asked, the last answer still shown was about
+  // another body and does not decide it (while a body settles, it still does).
+  // Arranged, all plates are sliced one by one, each with its own map; a
+  // profile without sides is sent none.
+  const allPlatesNote =
+    sliceAllPlates &&
+    !useEmbedded &&
+    (plan && !planPreview.isPlaceholderData
+      ? plan.all_plates_note
+      : showSidePickers &&
+        !autoArrange &&
+        (sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map)));
+
   const enqueueMutation = useMutation({
     mutationFn: async () => {
       if (!selectionSendable()) {
@@ -888,43 +1012,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // not take, or that a refused combination holds back, is not sent.
       const data = !useEmbedded && panelSlicer !== null ? await loadSlicerProcessData(panelSlicer) : null;
       const sending = data ? settle(data) : null;
-      const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
-      const body: SliceRequest = {
-        printer_preset: printerPreset as PresetRef,
-        process_preset: processPreset as PresetRef,
-        // The first slot also goes into the legacy singular field so the
-        // backend's older callers / clients keep behaving the same — the
-        // backend validator prefers `filament_presets` when both are set.
-        filament_preset: filamentPresets[0] as PresetRef,
-        filament_presets: filamentPresets as PresetRef[],
-        // The colour each slot is printed in, so the sliced file stops recording
-        // the CLI's #00AE42 whatever was picked (#2977). An untouched slot sends
-        // the source plate's colour, or "" when it has none.
-        filament_colours: filamentColoursPayload(filamentSlots, filamentColours),
-        // Always send a concrete plate number when the source is multi-plate;
-        // omit otherwise so the backend default applies for STL / single-plate
-        // 3MF sources where the concept doesn't apply.
-        ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
-        // The slicer this dialog decided on; while it is unknown the global
-        // preferred_slicer setting decides on the server.
-        ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
-        // Bed plate override → sidecar's ``bedType`` form field →
-        // ``--curr-bed-type`` CLI flag.
-        bed_type: bedType,
-        // The preset refs above are still sent (the backend validator requires
-        // them) but go unused when this flag is set — the slicer falls back on
-        // the file's embedded project_settings.config instead.
-        // Sent only when on: the backend omits the sidecar form field entirely
-        // for an off flag, because a literal "false" is truthy over multipart.
-        ...(autoArrange ? { auto_arrange: true } : {}),
-        ...(autoOrient ? { auto_orient: true } : {}),
-        ...(useEmbedded && canUseEmbedded ? { use_embedded_settings: true } : {}),
-        // Carried design settings are patched onto the resolved process JSON,
-        // which the embedded-settings path never sends — so the two are
-        // mutually exclusive by construction (#2622).
-        ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
-        ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
-      };
+      const body = sliceBody(data, sending);
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }
@@ -994,7 +1082,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     const out = applySet(
       picked,
       data,
-      { printer: true, process: true, plate: false, filaments: 'all' },
+      { printer: true, process: true, plate: false, filaments: 'all', sides: !useEmbedded },
       sliceSlicer,
       filamentSlots.length,
     );
@@ -1025,6 +1113,13 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     // anything, and an OrcaSlicer-only plate means nothing to Bambu Studio.
     if (bed.applyFromSet(picked.bed_type).result === 'applied') changed.push(t('slice.bedType.label', 'Bed plate'));
     out.filaments.forEach((entry, i) => apply(filamentKey(i), slotLabel(i), entry, POLICIES.sliceFilament));
+    // The set's sides by position; a row it does not fill keeps its own.
+    if (out.sides) {
+      const setSidesOut = out.sides;
+      const next = filamentSlots.map((_, i) => setSidesOut[i] ?? sides[i] ?? 0);
+      if (next.some((side, i) => side !== (sides[i] ?? 0))) changed.push(t('slice.nozzles.sidesChanged'));
+      setSides(next);
+    }
     // What the set filled is no longer "replaced because it was gone".
     setGoneChoices([]);
     setAppliedSet({ name: picked.name, changed });
@@ -1158,6 +1253,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                         process_preset: processPreset as PresetRef,
                         filament_presets: filamentPresets.filter((f): f is PresetRef => f !== null),
                         bed_type: bedType,
+                        filament_map: savedSides(sidesToSend),
                       }),
                 pending: createPipelineMutation.isPending,
                 canSave: selectionSendable() && !useEmbedded && !isEnqueuing,
@@ -1366,6 +1462,16 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                 disabled={isEnqueuing || useEmbedded}
               />
             )}
+            {!useEmbedded && profileExtruders && (
+              <FlowPicker
+                extruders={profileExtruders.sides}
+                sidecarVersion={sidecarVersion}
+                value={changedFlow}
+                onChange={(flows) => setFlowPick({ profile: flowProfileKey, flows })}
+                planned={plan?.extruders}
+                disabled={isEnqueuing}
+              />
+            )}
             {processField && (
               <PresetSelect
                 label={t('slice.process', 'Process profile')}
@@ -1418,35 +1524,70 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                   filters: filamentFilters,
                   pinned: filamentPresets[idx] ?? null,
                 });
+                const side = sides[idx] ?? 0;
                 return (
-                  <PresetSelect
-                    key={`filament-${idx}`}
-                    label={label}
-                    field={filamentField}
-                    value={filamentPresets[idx] ?? null}
-                    slicer={slicer.forPresets}
-                    onShowAll={showAll}
-                    onChange={(ref) => {
-                      setGoneChoices((gone) => gone.filter((g) => g !== idx));
-                      pickByHand(filamentKey(idx), ref, POLICIES.sliceFilament);
-                    }}
-                    disabled={isEnqueuing || !isUsed || useEmbedded}
-                    // Every filament row, single-slot ones included: an STL
-                    // is exactly the source with no colour anywhere else to
-                    // inherit.
-                    colour={{
-                      value: filamentColours[idx] ?? slot.color,
-                      label: t('slice.filamentColour'),
-                      onChange: (colour) =>
-                        setFilamentColours((current) => {
-                          const next = resizeColourOverrides([...current], filamentSlots.length);
-                          next[idx] = colour;
-                          return next;
-                        }),
-                    }}
-                  />
+                  <div key={`filament-${idx}`} className="space-y-2">
+                    <PresetSelect
+                      label={label}
+                      field={filamentField}
+                      value={filamentPresets[idx] ?? null}
+                      slicer={slicer.forPresets}
+                      onShowAll={showAll}
+                      onChange={(ref) => {
+                        setGoneChoices((gone) => gone.filter((g) => g !== idx));
+                        pickByHand(filamentKey(idx), ref, POLICIES.sliceFilament);
+                      }}
+                      disabled={isEnqueuing || !isUsed || useEmbedded}
+                      // Every filament row, single-slot ones included: an STL
+                      // is exactly the source with no colour anywhere else to
+                      // inherit.
+                      colour={{
+                        value: filamentColours[idx] ?? slot.color,
+                        label: t('slice.filamentColour'),
+                        onChange: (colour) =>
+                          setFilamentColours((current) => {
+                            const next = resizeColourOverrides([...current], filamentSlots.length);
+                            next[idx] = colour;
+                            return next;
+                          }),
+                      }}
+                    />
+                    {showSidePickers && isUsed && profileExtruders && (
+                      <SidePicker
+                        filament={baseLabel}
+                        options={profileExtruders.sides
+                          .filter((s) => s.side === 'left' || s.side === 'right')
+                          .map((s) => ({ extruder: s.extruder as 1 | 2, side: s.side as 'left' | 'right' }))}
+                        value={side}
+                        onChange={(next) =>
+                          setSides((current) => {
+                            const out = filamentSlots.map((_, i) => current[i] ?? 0);
+                            out[idx] = next;
+                            return out;
+                          })
+                        }
+                        planned={plan?.filaments.find((f) => f.index === idx + 1)}
+                        closed={side !== 0 && (plan?.closed_sides ?? []).includes(side)}
+                        disabled={isEnqueuing}
+                      />
+                    )}
+                  </div>
                 );
               })
+            )}
+            {allPlatesNote && (
+              <p role="status" className="text-xs text-bambu-gray">
+                {t('slice.nozzles.allPlates')}
+              </p>
+            )}
+            {plan?.refusal && (
+              <div
+                role="status"
+                className="flex items-start gap-2 text-xs rounded-md border p-2 border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200"
+              >
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="min-w-0 break-words">{t('slice.nozzles.refused', { reason: plan.refusal })}</span>
+              </div>
             )}
               </div>
 

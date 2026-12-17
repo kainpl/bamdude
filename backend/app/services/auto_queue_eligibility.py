@@ -80,7 +80,7 @@ from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
 from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
-from backend.app.services.offline_feed import offline_shortfall
+from backend.app.services.offline_feed import offline_nozzle_mismatch, offline_shortfall
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
 from backend.app.services.printer_manager import printer_manager
@@ -651,6 +651,16 @@ async def find_eligible_printer(
         if not snapshot.connected and offline_feeds is not None:
             feed = await offline_feeds.get(db, printer.id)
             missing = offline_shortfall(req, policy, feed, filament_scope=scope)
+            # Routing's order: the author's scope, then the channel's nozzle, then what is loaded.
+            mismatch = None if missing and missing[0].get("not_allowed") else offline_nozzle_mismatch(req, feed)
+            if mismatch is not None:
+                refuse(
+                    printer,
+                    "nozzle_mismatch",
+                    routing_detail("nozzle_mismatch")["message"],
+                    routing_params("nozzle_mismatch", req, policy, snapshot, (mismatch["slot"],)),
+                )
+                continue
             if missing:
                 loaded = ", ".join(dict.fromkeys(s.material for s in feed.sources))
                 channel = {k: v for k, v in missing[0].items() if k != "not_allowed"}

@@ -23,9 +23,16 @@ What an off printer holds is readable while it is off (the owner's ruling,
 
 :func:`offline_shortfall` passes a printer over only when every holder the job
 may draw from is known and no known source gives a channel its material (the
-routing equivalences) or its forced colour. Nozzles, profile ids, FTS and
-distinct sources are left to routing once the printer is up: a wrong "no" here
-would strand the job with nothing ever switched on for it.
+routing equivalences) or its forced colour.
+
+The step refuses only what routing would surely refuse. :func:`offline_nozzle_mismatch`
+(G01·П1 §12, upstream fe23f3eac) passes a printer over when a channel's side has a
+KNOWN nozzle diameter — what this process last heard while it holds the printer's
+client — other than the one the file was cut for. A side or diameter not heard, a
+printer heard by no client (a restart), a file whose mapping cannot be read and a
+rack (H2C, a direct rack) wake it as before. Profile ids, FTS and distinct sources
+are left to routing once the printer is up: a wrong "no" here would strand the job
+with nothing ever switched on for it.
 
 A bound AMS spool on a printer told a canonical colour (backup-compatibility)
 satisfies a forced colour by that colour too — the owner's rule for routing
@@ -35,18 +42,21 @@ satisfies a forced colour by that colour too — the owner's rule for routing
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from backend.app.services.ams_advertised_overlay import slot_key
 from backend.app.services.filament_routing import (
     RoutingPolicy,
+    _required_diameter,
     channel_colour,
     effective_slots,
     filament_refusal,
     normalized_color,
+    slot_nozzle,
 )
 from backend.app.utils.color_utils import forced_colors_match
 from backend.app.utils.filament_types import SUPPORT_SLOT_TYPES, filament_types_compatible, routing_filament_type
+from backend.app.utils.printer_models import is_nozzle_rack_model
 from backend.app.utils.tray_ids import external_slot_index, is_external_id
 
 logger = logging.getLogger(__name__)
@@ -80,6 +90,11 @@ class OfflineFeed:
     ams_known: bool = False
     #: The same for the external holder(s).
     external_known: bool = False
+    #: The diameters each extruder (MQTT number) last reported, from the feed snapshot of
+    #: the client this process holds; empty with no client or one not heard yet.
+    nozzle_diameters: dict[int, tuple[float, ...]] = field(default_factory=dict)
+    #: A nozzle rack (H2C) or a direct rack: its nozzles are not judged here.
+    rack: bool = False
 
     def known(self, kind: str) -> bool:
         return self.ams_known if kind == "ams" else self.external_known
@@ -210,6 +225,26 @@ def offline_shortfall(requirements, policy: RoutingPolicy, feed: OfflineFeed, *,
             continue
         missing.append({"slot": slot["slot_id"], "wanted": slot["type"], **channel_colour(slot)})
     return missing
+
+
+def offline_nozzle_mismatch(requirements, feed: OfflineFeed) -> dict | None:
+    """The first channel whose side's KNOWN nozzle diameter is not the one the file was cut for.
+
+    ``{"slot": channel, "nozzle": MQTT extruder, "wanted": diameter}``, else ``None`` — also for
+    whatever this cannot know (see the module): routing's own reader (``_required_diameter``,
+    ``slot_nozzle``) on routing's own comparison, only where both sides are known.
+    """
+    if feed.rack or not feed.nozzle_diameters or requirements.status != "ok":
+        return None
+    for slot in requirements.used_filaments:
+        nozzle = slot_nozzle(slot)
+        wanted = _required_diameter(requirements, nozzle)
+        if wanted is None or wanted < 0:
+            continue  # no diameter, or a side the file's map does not name
+        installed = feed.nozzle_diameters.get(nozzle)
+        if installed and wanted not in installed:
+            return {"slot": slot["slot_id"], "nozzle": nozzle, "wanted": wanted}
+    return None
 
 
 async def _is_spoolman_mode(db) -> bool:
@@ -344,6 +379,14 @@ async def read_offline_feed(db, printer_id: int) -> OfflineFeed:
     """The assigned inventory of either backend, over the printer's last reading."""
     from backend.app.services.printer_manager import printer_manager
 
+    nozzles: dict = {}
+    rack = False
+    try:
+        snapshot = printer_manager.get_feed_snapshot(printer_id)
+        nozzles = dict(snapshot.nozzle_diameters)
+        rack = bool(snapshot.direct_rack) or is_nozzle_rack_model(snapshot.model)
+    except Exception:  # noqa: BLE001 — nozzles not read are not known
+        logger.debug("offline feed: nozzles of printer %s unreadable", printer_id, exc_info=True)
     try:
         if await _is_spoolman_mode(db):
             bound = await _bound_spoolman(db, printer_id)
@@ -351,7 +394,7 @@ async def read_offline_feed(db, printer_id: int) -> OfflineFeed:
             bound = await _bound_internal(db, printer_id)
     except Exception:  # noqa: BLE001 — never let this decide "cannot print"
         logger.warning("offline feed: assignments of printer %s unreadable", printer_id, exc_info=True)
-        return OfflineFeed()
+        return OfflineFeed(nozzle_diameters=nozzles, rack=rack)
     declared = None
     try:
         from backend.app.models.printer import Printer
@@ -364,7 +407,8 @@ async def read_offline_feed(db, printer_id: int) -> OfflineFeed:
     except Exception:  # noqa: BLE001 — a declaration we cannot read declares nothing
         logger.debug("offline feed: backup policy of printer %s unreadable", printer_id, exc_info=True)
     reading = printer_manager.last_tray_reading(printer_id)
-    return feed_from(reading, bound, declared_color=declared, rfid_keys=rfid_slots(reading))
+    feed = feed_from(reading, bound, declared_color=declared, rfid_keys=rfid_slots(reading))
+    return replace(feed, nozzle_diameters=nozzles, rack=rack)
 
 
 class OfflineFeedCache:

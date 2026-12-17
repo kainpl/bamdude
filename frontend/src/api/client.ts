@@ -6932,6 +6932,49 @@ export interface SlicerPresetValues {
   /** Flattened key -> value map, in the string forms a process preset stores. */
   values: Record<string, string | string[]>;
   reason: SlicerPresetValuesReason;
+  /** A resolved printer preset's extruders, as the nozzle plan reads them (G01·П1 §11); null when it
+   * cannot read them. Absent for a process preset. */
+  extruders?: SliceProfileExtruders | null;
+}
+
+/** Bambu Studio's nozzle flow classes, the names a slice's `nozzle_volume_type` takes. */
+export type NozzleFlowName = 'Standard' | 'High Flow' | 'TPU High Flow' | 'TPU285' | 'E3D High Flow';
+
+export interface SliceProfileExtruder {
+  /** The slicer's extruder, from 1. */
+  extruder: number;
+  side: 'left' | 'right' | 'single' | 'rack';
+  /** The flow classes the profile has a variant for on this extruder. */
+  classes: NozzleFlowName[];
+  default: string | null;
+}
+
+export interface SliceProfileExtruders {
+  count: number;
+  sides: SliceProfileExtruder[];
+  /** An H2C's stand or a direct rack: no side is picked for a filament. */
+  rack: boolean;
+  direct_rack: boolean;
+}
+
+/** What a slice with the same body sends about the printers' nozzles (POST …/slice-plan). */
+export interface SlicePlanPreview {
+  extruders: {
+    extruder: number;
+    side: 'left' | 'right' | null;
+    flow: string | null;
+    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
+    printer_id: number | null;
+    printer_name: string | null;
+  }[];
+  /** One per filament (`index` from 1): the slicer extruder it goes to, and why. */
+  filaments: { index: number; side: number | null; reason: 'person' | 'plate' | 'size' | 'spool' | null }[];
+  /** Slicer extruders a printer has at another nozzle size than the profile's. */
+  closed_sides: number[];
+  /** A slice of all plates sends one map that overrides every plate's own. */
+  all_plates_note: boolean;
+  /** Why the slice would be refused, in the reader's language. */
+  refusal: string | null;
 }
 
 // --- Git backup restore ------------------------------------------------------
@@ -7056,6 +7099,12 @@ export interface SliceRequest {
   // "Cool Plate" (the upstream default — wrong for X1/A1 users who actually
   // use Textured PEI / SuperTack).
   bed_type?: BedType;
+  /** A flow class per slicer extruder: a person's pick by name, `null` for the plan to fill
+   * (G01·П1). Sent only when a person changed one. */
+  nozzle_volume_type?: (NozzleFlowName | null)[];
+  /** A side per filament, in `filament_presets` order: 0 the plan decides, 1 / 2 the slicer's
+   * extruder. Sent only when one is not 0. */
+  filament_map?: (0 | 1 | 2)[];
 }
 
 export interface SlicerHealth {
@@ -7391,6 +7440,8 @@ export interface SlicerPipeline {
   process_preset: PresetRef;
   filament_presets: PresetRef[];
   bed_type: string | null;
+  /** A side per filament (0 the plan decides, 1 / 2 the slicer's extruder); null – none saved. */
+  filament_map?: (0 | 1 | 2)[] | null;
   created_by: number | null;
   created_at: string;
   updated_at: string;
@@ -7402,6 +7453,7 @@ export interface SlicerPipelineCreateRequest {
   process_preset: PresetRef;
   filament_presets: PresetRef[];
   bed_type?: string | null;
+  filament_map?: (0 | 1 | 2)[] | null;
 }
 export type SlicerPipelineUpdateRequest = Partial<SlicerPipelineCreateRequest>;
 export interface SlicerPipelinesListResponse {
@@ -18298,6 +18350,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  previewLibrarySlicePlan: (fileId: number, body: SliceRequest) =>
+    request<SlicePlanPreview>(`/library/files/${fileId}/slice-plan`, { method: 'POST', body: JSON.stringify(body) }),
+  previewArchiveSlicePlan: (archiveId: number, body: SliceRequest) =>
+    request<SlicePlanPreview>(`/archives/${archiveId}/slice-plan`, { method: 'POST', body: JSON.stringify(body) }),
   sliceArchive: (archiveId: number, body: SliceRequest) =>
     request<SliceJobEnqueueResponse>(`/archives/${archiveId}/slice`, {
       method: 'POST',

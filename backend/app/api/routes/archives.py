@@ -5,8 +5,10 @@ import json
 import logging
 import zipfile
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -47,6 +49,7 @@ from backend.app.schemas.archive import (
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
 from backend.app.schemas.project import StockMovedOut
+from backend.app.schemas.slicer import SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import archive_listing, archive_outcome, meter_watch, part_stock, swap_compatibility
 from backend.app.services.archive import ArchiveService, resolve_display_stem
@@ -3656,6 +3659,11 @@ async def get_archive_plates(
             design_slicer = file_slicer(zf)
     except Exception:
         pass
+    # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
+    # (G01·П1 §11). Unreadable is none.
+    from backend.app.services.slicer_3mf_convert import plate_manual_maps
+
+    manual_maps = await asyncio.to_thread(plate_manual_maps, file_path)
 
     # Fast path: read pre-computed plates from the archive's JSON metadata
     # (populated at archive_print() / attach_3mf_to_archive() + by m023
@@ -3670,6 +3678,7 @@ async def get_archive_plates(
                     if p.get("has_thumbnail")
                     else None
                 ),
+                "manual_filament_map": p.get("index") in manual_maps,
             }
             for p in cached_plates
         ]
@@ -3713,6 +3722,7 @@ async def get_archive_plates(
                     "thumbnail_url": (
                         f"/api/v1/archives/{archive_id}/plate-thumbnail/{p['index']}" if p["has_thumbnail"] else None
                     ),
+                    "manual_filament_map": p.get("index") in manual_maps,
                 }
             )
     except Exception as e:
@@ -4656,31 +4666,23 @@ async def delete_f3d(
 # =====================================================================
 
 
-@router.post("/{archive_id}/slice", status_code=202)
-async def slice_archive(
-    archive_id: int,
-    request_body: dict,
-    db: AsyncSession = Depends(get_db),
-    creds: RequestCredentials = Depends(request_credentials),
-    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
-):
-    """Enqueue a slice job for an archive's source. Returns 202 + job_id;
-    the slice runs in the background, the caller polls
-    ``GET /slice-jobs/{id}``.
+@dataclass(frozen=True)
+class _ArchiveSliceSource:
+    request: Any
+    archive: Any
+    ingest_authority: Any
+    model_bytes: bytes
+    model_filename: str
+    user_id: int | None
 
-    Source preference: ``source_3mf_path`` (the un-sliced project file the
-    user originally sent to slice) → ``file_path`` (the sliced 3MF/gcode
-    that actually printed).
-    """
-    from pathlib import Path
 
-    from backend.app.api.routes.library import refuse_unsliceable_bed_type, slice_and_persist_as_archive
-    from backend.app.core.database import async_session
+async def _archive_slice_source(
+    archive_id: int, request_body: dict, db: AsyncSession, creds: RequestCredentials, current_user: User | None
+) -> _ArchiveSliceSource:
+    """The archive slice door's checks and its source, for the slice and for its plan's
+    preview alike: the body, an archive the caller may reprint, its source file and bytes."""
+    from backend.app.api.routes.library import refuse_unsliceable_bed_type
     from backend.app.schemas.slicer import SliceRequest
-    from backend.app.services.slice_dispatch import (
-        http_exception_to_job_error,
-        slice_dispatch,
-    )
 
     try:
         request = SliceRequest.model_validate(request_body)
@@ -4730,9 +4732,38 @@ async def slice_archive(
     )
 
     model_bytes = src_path.read_bytes()
+    user_id = current_user.id if current_user else None
+    return _ArchiveSliceSource(request, archive, ingest_authority, model_bytes, src_filename, user_id)
+
+
+@router.post("/{archive_id}/slice", status_code=202)
+async def slice_archive(
+    archive_id: int,
+    request_body: dict,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+):
+    """Enqueue a slice job for an archive's source. Returns 202 + job_id;
+    the slice runs in the background, the caller polls
+    ``GET /slice-jobs/{id}``.
+
+    Source preference: ``source_3mf_path`` (the un-sliced project file the
+    user originally sent to slice) → ``file_path`` (the sliced 3MF/gcode
+    that actually printed).
+    """
+    from backend.app.api.routes.library import slice_and_persist_as_archive
+    from backend.app.core.database import async_session
+    from backend.app.services.slice_dispatch import (
+        http_exception_to_job_error,
+        slice_dispatch,
+    )
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    request, archive, ingest_authority = source.request, source.archive, source.ingest_authority
+    model_bytes, src_filename, user_id = source.model_bytes, source.model_filename, source.user_id
     archive_id_local = archive.id
     source_proof = (archive.id, archive.recovery_identity, archive.file_path, archive.source_3mf_path)
-    user_id = current_user.id if current_user else None
 
     async def _run(job_id: int):
         async with async_session() as task_db:
@@ -4772,3 +4803,29 @@ async def slice_archive(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/{archive_id}/slice-plan", response_model=SlicePlanPreview)
+async def slice_plan_archive(
+    archive_id: int,
+    request_body: dict,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD, Permission.PRINTERS_READ),
+):
+    """What a slice of this archive with this body would send about the printers' nozzles –
+    the Slice dialog's preview (G01·П1 §11): the slice door's rights, source and body, the same
+    plan, the archive's printer read first; the answer is printer facts, so it also needs the
+    right to read printers. A refusal of the plan is the answer's ``refusal``."""
+    from backend.app.api.routes.library import slice_plan_preview
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    return await slice_plan_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+        target_printer_id=source.archive.printer_id,
+    )

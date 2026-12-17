@@ -32,6 +32,8 @@ from backend.app.services.slot_filament_weight import FilamentWeight, model_take
 from backend.app.utils.ams_drying import ACTIVE_DRY_STATUSES, DRY_COUNTDOWN_STALL_SECONDS
 from backend.app.utils.ams_slot_colors import CTYPE_SINGLE
 from backend.app.utils.direct_rack import (
+    _ANY_FLOW_VOLUME_TYPES,
+    _FLOW_BY_VOLUME_TYPE,
     NO_RACK,
     RackState,
     build_rack_state,
@@ -913,13 +915,15 @@ def _rack_slot_is_eligible(slot: dict, diameter: str, volume_type: str) -> bool:
     except (TypeError, ValueError):
         return False
 
-    # Flow type: the printer reports a code ("HS", "HH01"), the slice reports a
-    # name ("Standard", "High Flow"). Compared only when both are stated, so a
-    # printer that omits the code is not thereby ruled ineligible.
-    wanted = volume_type.strip().lower()
-    if wanted and slot_type:
-        is_high_flow = slot_type.upper().startswith("HH")
-        if wanted.startswith("high flow") != is_high_flow:
+    # Flow class: the printer reports a code ("HS00", "HB01"), the slice a volume
+    # type ("Standard", "E3D High Flow"). The code's class is read as BambuStudio
+    # reads it (``_parse_nozzle_type``); compared only when the slice asks one
+    # class and the code gives one, so a printer that omits or garbles the code
+    # (``N/A``, ``HS``, an unknown letter, a cutter) is not thereby ruled out.
+    wanted = volume_type.strip()
+    if wanted not in _ANY_FLOW_VOLUME_TYPES and slot_type:
+        slot_flow = _parse_nozzle_type(slot_type)[1]
+        if slot_flow and slot_flow != _FLOW_BY_VOLUME_TYPE.get(wanted, f"unknown:{wanted}"):
             return False
     return True
 
@@ -1767,10 +1771,39 @@ def _parse_nozzle_type(raw: str | None) -> tuple[str, str]:
     if s == "N/A":
         return "undefine", ""
     if len(s) >= 4:
-        flow = _NOZZLE_FLOW_LETTER_MAP.get(s[1:2], "")
-        material = _NOZZLE_MATERIAL_CODE_MAP.get(s[2:4], "")
-        return material, flow
+        # As BS: only a hotend code (``H…``) carries a flow letter and a
+        # material; ``C…`` is a cutter (no nozzle, no class); any other first
+        # letter gives nothing.
+        if s[0] == "H":
+            flow = _NOZZLE_FLOW_LETTER_MAP.get(s[1:2], "")
+            material = _NOZZLE_MATERIAL_CODE_MAP.get(s[2:4], "")
+            return material, flow
+        if s[0] == "C":
+            return "undefine", ""
     return "", ""
+
+
+def _is_nozzle_code(raw: str) -> bool:
+    """Whether a reported ``type`` is a code (``N/A`` or four characters or more), not a full material name."""
+    s = str(raw).strip()
+    return s == "N/A" or (len(s) >= 4 and s not in _NOZZLE_FULL_NAME_MAP)
+
+
+def _apply_nozzle_type(nozzle: "NozzleInfo", raw: object) -> None:
+    """Write a reported nozzle ``type`` into ``nozzle``.
+
+    BambuStudio builds the nozzle afresh from every report, so a code that gives
+    no class (``N/A``, a cutter, an unknown letter) leaves the class unread —
+    never the last one read. A full material name (``hardened_steel``) carries
+    no class and leaves it alone.
+    """
+    material, flow = _parse_nozzle_type(str(raw))
+    if material:
+        nozzle.nozzle_type = material
+    if flow:
+        nozzle.nozzle_flow = flow
+    elif _is_nozzle_code(str(raw)):
+        nozzle.nozzle_flow = ""
 
 
 @dataclass
@@ -8849,41 +8882,28 @@ class BambuMQTTClient:
         # firmware was not captured.
         nozzle_is_status = is_printer_status_frame(data)
         if "nozzle_type" in data and nozzle_is_status:
-            material, flow = _parse_nozzle_type(str(data["nozzle_type"]))
-            if material:
-                self.state.nozzles[0].nozzle_type = material
-            if flow:
-                self.state.nozzles[0].nozzle_flow = flow
+            _apply_nozzle_type(self.state.nozzles[0], data["nozzle_type"])
         if "nozzle_diameter" in data and nozzle_is_status:
             self.state.nozzles[0].nozzle_diameter = str(data["nozzle_diameter"])
 
-        # Parse nozzle hardware info (dual nozzle printers - H2D series)
-        # Left nozzle
+        # Parse nozzle hardware info (dual nozzle printers - H2D series), filed by
+        # MQTT extruder as ``device.nozzle.info`` files them: 0 is the RIGHT
+        # nozzle, 1 the LEFT (BS ``DevNozzleSystem``). These flat keys were filed
+        # left -> 0, so one H2D read two ways depending on its firmware's report.
+        # Left nozzle: MQTT extruder 1
         if "left_nozzle_type" in data:
-            material, flow = _parse_nozzle_type(str(data["left_nozzle_type"]))
-            if material:
-                self.state.nozzles[0].nozzle_type = material
-            if flow:
-                self.state.nozzles[0].nozzle_flow = flow
+            _apply_nozzle_type(self.state.nozzles[1], data["left_nozzle_type"])
         if "left_nozzle_diameter" in data:
-            self.state.nozzles[0].nozzle_diameter = str(data["left_nozzle_diameter"])
-        # Right nozzle
+            self.state.nozzles[1].nozzle_diameter = str(data["left_nozzle_diameter"])
+        # Right nozzle: MQTT extruder 0
         if "right_nozzle_type" in data:
-            material, flow = _parse_nozzle_type(str(data["right_nozzle_type"]))
-            if material:
-                self.state.nozzles[1].nozzle_type = material
-            if flow:
-                self.state.nozzles[1].nozzle_flow = flow
+            _apply_nozzle_type(self.state.nozzles[0], data["right_nozzle_type"])
         if "right_nozzle_diameter" in data:
-            self.state.nozzles[1].nozzle_diameter = str(data["right_nozzle_diameter"])
+            self.state.nozzles[0].nozzle_diameter = str(data["right_nozzle_diameter"])
 
         # Alternative format for dual nozzle (nozzle_type_2, etc.)
         if "nozzle_type_2" in data:
-            material, flow = _parse_nozzle_type(str(data["nozzle_type_2"]))
-            if material:
-                self.state.nozzles[1].nozzle_type = material
-            if flow:
-                self.state.nozzles[1].nozzle_flow = flow
+            _apply_nozzle_type(self.state.nozzles[1], data["nozzle_type_2"])
         if "nozzle_diameter_2" in data:
             self.state.nozzles[1].nozzle_diameter = str(data["nozzle_diameter_2"])
 
@@ -8959,11 +8979,7 @@ class BambuMQTTClient:
                     idx = nozzle.get("id", 0)
                     if idx < len(self.state.nozzles):
                         if "type" in nozzle and nozzle["type"]:
-                            material, flow = _parse_nozzle_type(str(nozzle["type"]))
-                            if material:
-                                self.state.nozzles[idx].nozzle_type = material
-                            if flow:
-                                self.state.nozzles[idx].nozzle_flow = flow
+                            _apply_nozzle_type(self.state.nozzles[idx], nozzle["type"])
                         if "diameter" in nozzle:
                             self.state.nozzles[idx].nozzle_diameter = str(nozzle["diameter"])
 

@@ -1081,6 +1081,13 @@ class PrintScheduler:
                         mark_busy(printer_id, "offline")
                         continue
                     phase = self._power_on_phase(printer_id)
+                    if phase is None and await self._offline_nozzle_mismatch(
+                        db, item, printer_id, offline_feeds, requirements_cache
+                    ):
+                        # Its known nozzle cannot print the file's side (G01·П1 §12): it is left off, as a
+                        # printer with no auto-on plug is.
+                        mark_busy(printer_id, "offline")
+                        continue
                     if phase is None:
                         phase = await self._begin_power_on(db, printer_id, auto_on_plugs[0])
                         if phase == "booting":
@@ -3575,6 +3582,40 @@ class PrintScheduler:
             )
         except Exception as exc:  # noqa: BLE001 - a notice must never cost the queue its pass
             logger.debug("Filament wait notification failed for item %s: %s", item.id, exc)
+
+    async def _offline_nozzle_mismatch(
+        self,
+        db: AsyncSession,
+        item: PrintQueueItem,
+        printer_id: int,
+        offline_feeds: OfflineFeedCache,
+        requirements_cache: PrintRequirementsCache,
+    ) -> dict | None:
+        """A channel whose side's known nozzle is not the file's (``offline_feed.offline_nozzle_mismatch``),
+        for a switched-off printer the pass would switch on (G01·П1 §12). A calibration row is exempt from
+        routing, so from this too; whatever cannot be read wakes the printer as before."""
+        from backend.app.services.filament_intake import read_item_requirements
+        from backend.app.services.offline_feed import offline_nozzle_mismatch
+
+        if item.is_calibration and item.calibration_session_id is not None:
+            return None
+        try:
+            requirements = await read_item_requirements(db, item, requirements_cache)
+            feed = await offline_feeds.get(db, printer_id)
+            mismatch = offline_nozzle_mismatch(requirements, feed)
+        except Exception as exc:  # noqa: BLE001 - unknown is never a refusal: the printer is woken as before
+            logger.debug("Offline nozzle check failed for item %s on printer %s: %s", item.id, printer_id, exc)
+            return None
+        if mismatch is not None:
+            logger.info(
+                "Queue item %s: not powering on printer %s — its extruder %s nozzle is %s mm, the file needs %s mm",
+                item.id,
+                printer_id,
+                mismatch["nozzle"],
+                "/".join(str(d) for d in feed.nozzle_diameters.get(mismatch["nozzle"], ())),
+                mismatch["wanted"],
+            )
+        return mismatch
 
     async def _offline_filament_wait(
         self,

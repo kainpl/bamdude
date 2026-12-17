@@ -253,8 +253,9 @@ class TestExtractNozzleMappingFrom3mf:
         assert result == {6: 1, 12: 0}
         zf.close()
 
-    def test_fallback_to_filament_nozzle_map_without_group_id(self):
-        """Should fall back to filament_nozzle_map when slice_info has no group_id."""
+    def test_fallback_to_filament_map_without_group_id(self):
+        """With no group_id the slicer extruder per filament is ``filament_map`` (from 1);
+        ``filament_nozzle_map`` (a Bambu Studio nozzle index) is not read (G01·П1 §7)."""
         slice_info = """<?xml version="1.0" encoding="UTF-8"?>
         <config>
           <plate>
@@ -263,7 +264,8 @@ class TestExtractNozzleMappingFrom3mf:
         </config>"""
         zf = _make_3mf_zip(
             {
-                "filament_nozzle_map": ["0", "1", "0"],
+                "filament_map": ["1", "2", "1"],
+                "filament_nozzle_map": ["1", "1", "1"],
                 "physical_extruder_map": ["0", "1"],
             },
             slice_info_xml=slice_info,
@@ -272,11 +274,11 @@ class TestExtractNozzleMappingFrom3mf:
         assert result == {1: 0, 2: 1, 3: 0}
         zf.close()
 
-    def test_fallback_to_filament_nozzle_map_without_slice_info(self):
-        """Should fall back to filament_nozzle_map when no slice_info.config exists."""
+    def test_fallback_to_filament_map_without_slice_info(self):
+        """Should fall back to filament_map when no slice_info.config exists."""
         zf = _make_3mf_zip(
             {
-                "filament_nozzle_map": ["0", "1", "0"],
+                "filament_map": ["1", "2", "1"],
                 "physical_extruder_map": ["0", "1"],
             }
         )
@@ -312,10 +314,10 @@ class TestExtractNozzleMappingFrom3mf:
 
     def test_physical_extruder_map_remapping(self):
         """Should apply physical_extruder_map to remap slicer extruder to MQTT extruder."""
-        # Slicer ext 0 -> MQTT ext 1, slicer ext 1 -> MQTT ext 0
+        # Slicer ext 1 -> MQTT ext 1, slicer ext 2 -> MQTT ext 0
         zf = _make_3mf_zip(
             {
-                "filament_nozzle_map": ["0", "1"],
+                "filament_map": ["1", "2"],
                 "physical_extruder_map": ["1", "0"],
             }
         )

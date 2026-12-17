@@ -134,7 +134,18 @@ _shared_http_client: httpx.AsyncClient | None = None
 #   4  a -1 the slice is sent is kept (Bambu Studio's automatic support walls
 #      and raft expansion, the bottom interface layers "the same as the top");
 #      an older sidecar replaced it with the preset's value.
-REQUIRED_SIDECAR_VERSION = 4
+#   5  every Bambu Studio flow class in ``nozzleVolumeType`` (TPU High Flow,
+#      TPU285, E3D High Flow), and a filament's ``include`` templates resolved
+#      as the slicer's loader does.
+REQUIRED_SIDECAR_VERSION = 5
+
+# ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's
+# version with THESE, never with REQUIRED_SIDECAR_VERSION — that one moves on
+# with later packages, and what each field needs does not.
+#: The sidecar sends ``filamentMap`` and ``nozzleVolumeType`` to the CLI (older ones drop both silently).
+SIDECAR_MAP_FLOW_VERSION = 3
+#: The sidecar knows every flow name (older ones only Standard and High Flow).
+SIDECAR_ALL_FLOWS_VERSION = 5
 
 
 def sidecar_version_of(health_body: object) -> int | None:
@@ -633,6 +644,27 @@ class SlicerApiService:
             raise SlicerApiUnavailableError(f"Slicer sidecar /health returned {response.status_code}")
         return response.json()
 
+    async def health_version(self, timeout: float = 10.0) -> tuple[bool, int | None]:
+        """Whether ``/health`` answered, and the sidecar's code version it names.
+
+        A JSON body is an answer whatever its status: the sidecar answers 503 with its
+        ``sidecarVersion`` when the slicer's own ``--help`` did not finish in its 5 s, and
+        the farm waits 10 s for that answer. A body without a version is an answer from a
+        sidecar older than any version we name. A transport error, a timeout, or a body that
+        is not JSON is no answer: ``(False, None)``.
+        """
+        try:
+            response = await self._client.get(f"{self.base_url}/health", timeout=timeout)
+        except httpx.RequestError as exc:
+            logger.warning("Slicer sidecar /health did not answer: %s", _transport_error_reason(exc))
+            return False, None
+        try:
+            body = response.json()
+        except ValueError:
+            logger.warning("Slicer sidecar /health answered %s with a body that is not JSON", response.status_code)
+            return False, None
+        return True, sidecar_version_of(body)
+
     async def list_bundled_profiles(self) -> dict:
         """``GET /profiles/bundled`` — return the slicer's stock profiles by slot.
 
@@ -860,8 +892,14 @@ class SlicerApiService:
         bed_type: str | None = None,
         request_id: str | None = None,
         on_progress: Callable[[dict], None] | None = None,
+        filament_map: list[int] | None = None,
+        nozzle_volume_type: list[str] | None = None,
     ) -> SliceResult:
         """``POST /slice`` with model + printer/process/filament profiles.
+
+        ``filament_map`` (slicer extruder per filament, from 1) and ``nozzle_volume_type``
+        (a flow name per extruder) come from the nozzle plan
+        (``services/slice_nozzle_plan``); None sends no field.
 
         ``filament_profile_jsons`` is plate-slot-ordered: index 0 is the
         profile for slot 1, etc. Single-color callers pass a one-element
@@ -916,6 +954,10 @@ class SlicerApiService:
             data["bedType"] = bed_type
         if request_id is not None:
             data["requestId"] = request_id
+        if filament_map is not None:
+            data["filamentMap"] = ",".join(str(entry) for entry in filament_map)
+        if nozzle_volume_type is not None:
+            data["nozzleVolumeType"] = ",".join(nozzle_volume_type)
 
         # When the caller supplied a request_id, kick off a parallel poller
         # that reads the sidecar's --pipe-fed progress endpoint and surfaces
