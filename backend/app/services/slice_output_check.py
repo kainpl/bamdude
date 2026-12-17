@@ -153,8 +153,13 @@ def unresolved_filament_slots(content: bytes, *, export_3mf: bool) -> list[int]:
         logger.debug("Filament resolution check skipped: no per-slot vendor/id arrays")
         return []
 
+    # A Bambu Studio mix (G01·Н) loads no profile of its own: its components print, so it is no unresolved slot.
+    mixed = settings.get("filament_is_mixed")
+    mixed = mixed if isinstance(mixed, list) else []
     unresolved: list[int] = []
     for slot in range(min(len(vendors), len(ids))):
+        if slot < len(mixed) and _as_text(mixed[slot]).strip() == "1":
+            continue
         if _as_text(vendors[slot]).strip() == _UNDEFINED_VENDOR and not _as_text(ids[slot]).strip():
             unresolved.append(slot + 1)
     return unresolved

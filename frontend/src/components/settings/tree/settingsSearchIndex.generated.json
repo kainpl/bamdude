@@ -2775,6 +2775,8 @@
     "virtualPrinter.remoteInterface.title",
     "virtualPrinter.saveAmsMapping.description",
     "virtualPrinter.saveAmsMapping.title",
+    "virtualPrinter.sendToLibrary.description",
+    "virtualPrinter.sendToLibrary.title",
     "virtualPrinter.setupRequired.description",
     "virtualPrinter.setupRequired.readGuide",
     "virtualPrinter.setupRequired.title",

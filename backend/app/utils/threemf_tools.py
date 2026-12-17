@@ -38,14 +38,20 @@ ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImpleme
 _SLICER_USED_FLAGS = ("directly_used", "used_for_object", "used_for_support")
 
 
-def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool:
+def slice_filament_is_used(
+    filament_elem: XmlElement, used_grams: float, mix_components: frozenset[int] = frozenset()
+) -> bool:
     """Does the printed plate feed this slice_info ``<filament>``? (upstream #3939)
 
     Weighed above 0 g, or marked used by the slicer: a support filament can
     print so little that ``used_g`` rounds to 0.00 while the G-code still
     switches to it, and an AMS mapping without it fails on the printer with
     "Failed to get AMS mapping table". A 0 g filament the slicer does not mark
-    is one the plate does not use.
+    is one the plate does not use – unless it is a component of a mix the
+    plate prints (``mix_components``, ``mixed_filaments.plate_mix_components``
+    of the plate): a 90/10 mix on a small label weighs its 10 % at 0 g, and
+    the mapping needs that spool all the same. Every caller names the plate's
+    components (``test_mixed_filament_readers``).
 
     The readers that ask what the plate needs and shows (requirements, mapping,
     routing, the preview colours, the plate lists) take this; the readers that
@@ -54,7 +60,12 @@ def slice_filament_is_used(filament_elem: XmlElement, used_grams: float) -> bool
     """
     if used_grams > 0:
         return True
-    return any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS)
+    if any((filament_elem.get(flag) or "").strip().lower() == "true" for flag in _SLICER_USED_FLAGS):
+        return True
+    try:
+        return int(filament_elem.get("id") or "") in mix_components
+    except ValueError:
+        return False
 
 
 # Keys in ``Metadata/project_settings.config`` that Bambu Studio writes an
@@ -998,7 +1009,10 @@ def _rack_plan(zf: zipfile.ZipFile, plate_id: int | None) -> RackPlan | None:
         return None
 
     filament_elems = [
-        elem for plate in plates for elem in plate.findall(".//filament") if not _known_unused_filament(elem)
+        elem
+        for plate in plates
+        for elem in plate.findall(".//filament")
+        if not _known_unused_filament(elem, _plate_mix_components(plate))
     ]
     if not filament_elems:
         return None
@@ -1149,15 +1163,22 @@ def _group_extruder_indices(plates: list[XmlElement]) -> dict[int, int] | None:
     return table or None
 
 
-def _known_unused_filament(filament: XmlElement) -> bool:
+def _known_unused_filament(filament: XmlElement, mix_components: frozenset[int]) -> bool:
     """Only explicit zero usage proves a channel irrelevant to nozzle routing -- and not even
     that when the slicer marks the filament used: a support filament weighed at 0.00 g is still
-    switched to by the G-code, so its nozzle is part of the plan (upstream #3939)."""
+    switched to by the G-code, so its nozzle is part of the plan (upstream #3939); nor for a
+    component of a mix its plate prints (``mix_components``)."""
     try:
         used = float(filament.get("used_g"))
     except (TypeError, ValueError):
         return False
-    return used == 0 and not slice_filament_is_used(filament, used)
+    return used == 0 and not slice_filament_is_used(filament, used, mix_components=mix_components)
+
+
+def _plate_mix_components(plate: XmlElement) -> frozenset[int]:
+    from backend.app.utils.mixed_filaments import plate_mix_components
+
+    return plate_mix_components(plate)
 
 
 def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = None) -> dict[int, int] | None:
@@ -1241,7 +1262,10 @@ def extract_nozzle_mapping_from_3mf(zf: zipfile.ZipFile, plate_id: int | None = 
             plates = _plates_in_scope(si_root, plate_id)
             group_extruders = _group_extruder_indices(plates)
             filament_elems = [
-                elem for plate in plates for elem in plate.findall(".//filament") if not _known_unused_filament(elem)
+                elem
+                for plate in plates
+                for elem in plate.findall(".//filament")
+                if not _known_unused_filament(elem, _plate_mix_components(plate))
             ]
             for filament_elem in filament_elems:
                 group_id_str = filament_elem.get("group_id")
@@ -1457,6 +1481,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                             break
 
                     if plate_index == plate_id:
+                        components = _plate_mix_components(plate_elem)
                         for f in plate_elem.findall("filament"):
                             filament_id = f.get("id")
                             used_g = f.get("used_g", "0")
@@ -1470,7 +1495,9 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                             "type": f.get("type", ""),
                                             "color": f.get("color", ""),
                                             "tray_info_idx": f.get("tray_info_idx", ""),
-                                            "slicer_used": slice_filament_is_used(f, used_amount),
+                                            "slicer_used": slice_filament_is_used(
+                                                f, used_amount, mix_components=components
+                                            ),
                                         }
                                     )
                             except (ValueError, TypeError):
@@ -1478,6 +1505,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                         break
             else:
                 # No plate_id specified - extract all filaments
+                components = _plate_mix_components(root)
                 for f in root.findall(".//filament"):
                     filament_id = f.get("id")
                     used_g = f.get("used_g", "0")
@@ -1491,7 +1519,7 @@ def extract_filament_usage_from_3mf(file_path: Path | zipfile.ZipFile, plate_id:
                                     "type": f.get("type", ""),
                                     "color": f.get("color", ""),
                                     "tray_info_idx": f.get("tray_info_idx", ""),
-                                    "slicer_used": slice_filament_is_used(f, used_amount),
+                                    "slicer_used": slice_filament_is_used(f, used_amount, mix_components=components),
                                 }
                             )
                     except (ValueError, TypeError):
@@ -1565,7 +1593,12 @@ def extract_project_filaments_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
     The SliceModal needs this on **unsliced** project files: slice_info.config
     is empty until Bambu Studio has actually sliced the project, but the user
     can still pick filament profiles for a slice we're about to perform.
+
+    A mixed filament is no row: the rows are the physical slots, the mixes
+    after them (G01·Н §9, ``utils/mixed_filaments``).
     """
+    from backend.app.utils.mixed_filaments import mixed_slots
+
     if "Metadata/project_settings.config" not in zf.namelist():
         return []
     try:
@@ -1580,8 +1613,11 @@ def extract_project_filaments_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
         len(types_arr) if isinstance(types_arr, list) else 0,
         len(colors_arr) if isinstance(colors_arr, list) else 0,
     )
+    mixes = mixed_slots(zf)
     out: list[dict] = []
     for i in range(slot_count):
+        if i + 1 in mixes:
+            continue
         out.append(
             {
                 "slot_id": i + 1,
@@ -1615,13 +1651,16 @@ def expand_to_project_slots(zf: zipfile.ZipFile, used: list[dict]) -> list[dict]
 
     ``used`` comes back unchanged when the file carries no project settings to
     widen against: a narrower-than-ideal list still prints correctly, an
-    invented one might not.
+    invented one might not. A mixed filament is no row, here either (G01·Н §9).
     """
+    from backend.app.utils.mixed_filaments import mixed_slots
+
     project = extract_project_filaments_from_3mf(zf)
     if not project:
         return used
 
-    by_slot = {f["slot_id"]: f for f in used}
+    mixes = mixed_slots(zf)
+    by_slot = {f["slot_id"]: f for f in used if f.get("slot_id") not in mixes}
     out: list[dict] = []
     for slot in project:
         known = by_slot.pop(slot["slot_id"], None)
@@ -2004,6 +2043,38 @@ def _slot_number(raw: object) -> int | None:
     return slot if slot > 0 else None
 
 
+def empty_plates(zf: zipfile.ZipFile) -> set[int]:
+    """The plates ``model_settings.config`` declares with no object on them; none when it does not read.
+
+    Such a plate prints nothing, which is not "the file does not say": the plate
+    lists, the Slice dialog, its mix preview and the slice door give it no mix
+    (G01·Н). A file that declares no object at all names none – Bambu Studio's
+    print-job 3MF carries every plate without its model (``SaveStrategy::SkipModel``),
+    so no plate of it can be judged (review r4, F2). The first ``<plate>`` of a
+    ``plater_id`` decides, as in :func:`_plate_object_ids`.
+    """
+    try:
+        root = read_model_settings(zf)
+    except (KeyError, ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
+        return set()
+    if root.find(".//object") is None:
+        return set()
+    seen: set[int] = set()
+    empty: set[int] = set()
+    for plate_elem in root.findall(".//plate"):
+        value = next((m.get("value") or "" for m in plate_elem.findall("metadata") if m.get("key") == "plater_id"), "")
+        try:
+            plate_id = int(value)
+        except ValueError:
+            continue
+        if plate_id in seen:
+            continue
+        seen.add(plate_id)
+        if not plate_elem.findall("model_instance"):
+            empty.add(plate_id)
+    return empty
+
+
 def _plate_object_ids(root: XmlElement, plate_id: int) -> list[str]:
     """The ids of the objects ``model_settings.config`` places on ``plate_id``, each once.
 
@@ -2121,6 +2192,15 @@ _ORCA_LEGACY_REGION_KEYS = {
     "top_solid_infill_filament": "top_surface_filament_id",
     "bottom_solid_infill_filament": "bottom_surface_filament_id",
 }
+# Every process key whose value names a slot, under its current name or an older one: what a
+# renumbering of the file's slots moves (``mixed_filaments.renumbered_slot_settings``, G01·Н §13).
+SLOT_VALUE_KEYS = frozenset(
+    (*SUPPORT_SLOT_KEYS, *REGION_SLOT_KEYS, *PRIME_TOWER_SLOT_KEYS)
+    + tuple(
+        old for old, new in _LEGACY_SLOT_KEYS.items() if new not in ("enable_prime_tower", "enforce_support_layers")
+    )
+    + tuple(_ORCA_LEGACY_REGION_KEYS)
+)
 
 
 def normalise_slot_keys(cfg: dict[str, object]) -> dict[str, object]:

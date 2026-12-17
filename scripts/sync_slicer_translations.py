@@ -1,12 +1,15 @@
 """Extract the panel's Ukrainian strings from each slicer's pinned gettext catalog.
 
 Development only: pip install polib==1.2.0
-Run from any directory. ``--slicer`` picks one slicer (default: every one);
-``--catalog`` regenerates one slicer offline from a local copy of its catalog,
-``--check`` verifies the committed output instead of writing it.
+Run from any directory. ``--slicer`` picks one slicer (default: every one), ``--kind``
+one tab (``process`` or ``filament``; default: both); ``--catalog`` regenerates one
+slicer offline from a local copy of its catalog, ``--check`` verifies the committed
+output instead of writing it.
 
 Each slicer's catalog is pinned to the release its panel data was extracted from
-(``scripts/extract_slicer_process_schema.py``), by commit and SHA-256.
+(``scripts/extract_slicer_process_schema.py``, ``scripts/extract_slicer_filament_schema.py``),
+by commit and SHA-256. A tab's strings go to ``<kind>-uk.json``, its reviewed supplements
+for what the catalog lacks are ``<kind>-uk-overrides.json``.
 
 Interface text takes the en dash, never the em dash, so a catalogue's em dash
 is written as an en dash.
@@ -43,6 +46,8 @@ class Catalog:
         return f"https://raw.githubusercontent.com/{self.repo}/{self.commit}/{self.path}"
 
 
+KINDS = ("process", "filament")
+
 CATALOGS = {
     "orcaslicer": Catalog(
         name="OrcaSlicer",
@@ -63,29 +68,35 @@ CATALOGS = {
 }
 
 
-def panel_strings(folder: Path) -> set[str]:
-    """Every text the panel shows for one slicer: its pages, groups and options' labels, tooltips, side texts, choices.
+def panel_strings(folder: Path, kind: str = "process") -> set[str]:
+    """Every text the panel shows for one slicer's tab: its pages, groups and options' labels, tooltips, side texts,
+    choices; for the Filament tab also its lines (label, tooltip, the label or unit a line gives an option) and the
+    titles a group takes by the printer.
 
     Only the tree's options are shown; the schema's other options are there for the rules to read.
     """
-    schema = json.loads((folder / "process-schema.json").read_text(encoding="utf-8"))
-    tree = json.loads((folder / "process-ui-tree.json").read_text(encoding="utf-8"))
-    strings = set()
+    schema = json.loads((folder / f"{kind}-schema.json").read_text(encoding="utf-8"))
+    tree = json.loads((folder / f"{kind}-ui-tree.json").read_text(encoding="utf-8"))
+    texts: list[str | None] = []
     for page in tree:
-        strings.add(page["page"])
+        texts.append(page["page"])
         for group in page["groups"]:
-            strings.add(group["group"])
+            texts.append(group["group"])
             for key in group["options"]:
                 option = schema[key]
-                for field in ("label", "tooltip", "sidetext"):
-                    text = option.get(field)
-                    if text and text.strip():
-                        strings.add(text)
-                strings.update(label for label in option.get("enum_labels", []) if label and label.strip())
-    return strings
+                texts.extend(option.get(field) for field in ("label", "tooltip", "sidetext"))
+                texts.extend(option.get("enum_labels", []))
+            for line in group.get("lines", []):
+                texts.extend([line["label"], line.get("tooltip")])
+                texts.extend(line.get("labels", {}).values())
+                texts.extend(line.get("sidetexts", {}).values())
+    if kind == "filament":
+        rules = json.loads((folder / "filament-toggle-rules.json").read_text(encoding="utf-8"))
+        texts.extend(entry["title"] for entries in rules["titles"].values() for entry in entries)
+    return {text for text in texts if text and text.strip()}
 
 
-def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
+def sync(slicer: str, catalog_file: Path | None, check: bool, kinds: tuple[str, ...] = KINDS) -> None:
     pin = CATALOGS[slicer]
     if catalog_file:
         raw = catalog_file.read_bytes()
@@ -102,7 +113,12 @@ def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
         if not entry.msgctxt and not entry.msgid_plural
     }
     folder = DATA / slicer
-    strings = panel_strings(folder)
+    for kind in kinds:
+        _write(pin, catalog, folder, kind, check)
+
+
+def _write(pin: Catalog, catalog: dict[str, str], folder: Path, kind: str, check: bool) -> None:
+    strings = panel_strings(folder, kind)
 
     # The catalog may wrap a text differently from the source the schema was read
     # from. Match only the same words, never a similar tooltip whose numerical
@@ -113,10 +129,10 @@ def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
     by_words = defaultdict(set)
     for source, target in catalog.items():
         by_words[source_words(source)].add(target)
-    supplements = json.loads((folder / "process-uk-overrides.json").read_text(encoding="utf-8"))
+    supplements = json.loads((folder / f"{kind}-uk-overrides.json").read_text(encoding="utf-8"))
     unused = set(supplements) - strings
     if unused:
-        raise SystemExit(f"{pin.name}: remove or review {len(unused)} obsolete supplemental translations")
+        raise SystemExit(f"{pin.name} {kind}: remove or review {len(unused)} obsolete supplemental translations")
     result, missing = {}, []
     for source in sorted(strings):
         target = supplements.get(source) or catalog.get(source)
@@ -133,16 +149,17 @@ def sync(slicer: str, catalog_file: Path | None, check: bool) -> None:
         else:
             result[source] = target.replace("\u2014", "\u2013")
     if missing:
-        raise SystemExit(f"{pin.name}: missing translations:\n" + "\n---\n".join(missing))
+        raise SystemExit(f"{pin.name} {kind}: missing translations:\n" + "\n---\n".join(missing))
     text = json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-    output = folder / "process-uk.json"
+    output = folder / f"{kind}-uk.json"
     if check:
         if not output.exists() or output.read_text(encoding="utf-8") != text:
             raise SystemExit(f"{output.relative_to(ROOT)} needs regeneration")
     else:
         output.write_text(text, encoding="utf-8", newline="\n")
     print(
-        f"{pin.name}: {len(result)} Ukrainian strings; {len(supplements)} reviewed supplements; {pin.tag} {pin.commit}"
+        f"{pin.name} {kind}: {len(result)} Ukrainian strings; {len(supplements)} reviewed supplements; "
+        f"{pin.tag} {pin.commit}"
     )
 
 
@@ -150,13 +167,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--slicer", choices=sorted(CATALOGS), action="append")
     parser.add_argument("--catalog", type=Path, help="a local copy of the one --slicer's catalog")
+    parser.add_argument("--kind", choices=KINDS, action="append")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     slicers = args.slicer or sorted(CATALOGS)
     if args.catalog and len(slicers) != 1:
         parser.error("--catalog needs exactly one --slicer")
     for slicer in slicers:
-        sync(slicer, args.catalog, args.check)
+        sync(slicer, args.catalog, args.check, tuple(args.kind or KINDS))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+[
+  { "physical": 2, "added": 1, "old": 1, "new": 1 },
+  { "physical": 2, "added": 1, "old": 2, "new": 2 },
+  { "physical": 2, "added": 1, "old": 3, "new": 4 },
+  { "physical": 2, "added": 2, "old": 4, "new": 6 },
+  { "physical": 5, "added": 0, "old": 7, "new": 7 },
+  { "physical": 5, "added": 3, "old": 6, "new": 9 },
+  { "physical": 1, "added": 15, "old": 2, "new": 17 }
+]

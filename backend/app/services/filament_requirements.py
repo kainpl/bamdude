@@ -47,6 +47,7 @@ from defusedxml.common import DefusedXmlException
 
 from backend.app.services.archive import ThreeMFParser
 from backend.app.services.source_io import SOURCE_FAILURES, SOURCE_WAITS, SourceUnavailable, source_probe
+from backend.app.utils.mixed_filaments import plate_mix_components
 from backend.app.utils.printer_models import is_dual_nozzle_model, normalize_model_name
 from backend.app.utils.threemf_tools import (
     extract_nozzle_mapping_from_3mf,
@@ -350,6 +351,7 @@ def _used_filaments(
     slots: list[UsedFilament] = []
     seen: set[int] = set()
     plate_nozzles = _plate_nozzles(plate) if hotend_spec else {}
+    components = plate_mix_components(plate)
     for filament in plate.findall("filament"):
         try:
             slot_id = int(filament.get("id"))
@@ -359,7 +361,7 @@ def _used_filaments(
         if slot_id <= 0 or slot_id in seen or not math.isfinite(usage) or usage < 0:
             raise _Unavailable("filament_usage_unavailable")
         seen.add(slot_id)
-        if not slice_filament_is_used(filament, usage):
+        if not slice_filament_is_used(filament, usage, mix_components=components):
             # Weighed at 0 g and not marked used by the slicer: not a channel of this plate. A
             # support filament weighed at 0.00 g that the slicer marks used is (upstream #3939):
             # the G-code switches to it, and routing must give it a tray as Bambu Studio does.

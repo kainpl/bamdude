@@ -96,7 +96,14 @@ from backend.app.schemas.order_from_files import (
     PreviewYieldOut,
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
-from backend.app.schemas.slicer import SlicePlanExtruder, SlicePlanFilament, SlicePlanPreview
+from backend.app.schemas.slicer import (
+    SliceMixPreview,
+    SliceMixPreviewMix,
+    SliceMixPreviewPlate,
+    SlicePlanExtruder,
+    SlicePlanFilament,
+    SlicePlanPreview,
+)
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import order_from_files, swap_compatibility
 from backend.app.services.archive import ThreeMFParser
@@ -104,11 +111,16 @@ from backend.app.services.design_settings import (
     DesignOverride,
     apply_design_overrides,
     changed_process_keys,
+    extract_design_filament_overrides,
     extract_design_process_overrides,
+    filament_overrides_from_config,
     file_slicer,
     overrides_from_config,
+    record_filament_changes,
     record_process_changes,
+    shift_design_overrides,
 )
+from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.entity_codes import code_for
 from backend.app.services.library_file_runtime import UPLOADS_CLOSED
 from backend.app.services.library_folder_access import (
@@ -152,6 +164,24 @@ from backend.app.services.mesh_preview_types import (
     is_cad as is_cad_preview,
     is_pdf as is_pdf_preview,
 )
+from backend.app.services.mix_edits import (
+    SUBLAYER_KEY,
+    MixFacts,
+    MixRefusal,
+    ProjectMixes,
+    apply_mix_edits,
+    broken_mixes,
+    broken_refusal,
+    effective_sublayer,
+    mix_facts,
+    order_refusal,
+    read_project_mixes,
+    recolour_mixes,
+    remap_for_slice,
+    remap_refusal,
+    remapped_slot_count,
+    restore_after_remap,
+)
 from backend.app.services.order_filing import order_candidates, resolve_link
 from backend.app.services.plate_summaries import cached_plates, plate_summary, split_types
 from backend.app.services.preview_artifacts import disk as preview_disk
@@ -169,6 +199,12 @@ from backend.app.services.slice_output_check import (
     unresolved_filament_message,
     unresolved_filament_slots,
 )
+from backend.app.services.slicer_3mf_pad import (
+    AddedFilament,
+    pad_project_filaments,
+    project_filament_count,
+    slot_count_for_slice,
+)
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.services.threemf_card import CARD_PICTURE_CATEGORIES, ThreeMFCardParser, content_type_for
@@ -179,12 +215,14 @@ from backend.app.utils.filename import (
     validate_print_filename,
 )
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.mixed_filaments import SlotMap, renumbered_slot_settings, with_plate_mixes
 from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
     PROCESS_SLOT_KEYS,
     ZIP_READ_ERRORS,
+    empty_plates,
     extract_build_volume_from_3mf,
     extract_embedded_filament_presets_from_3mf,
     extract_embedded_presets_from_3mf,
@@ -2949,7 +2987,11 @@ def _declined_source_keys(offered: list[DesignOverride], requested: list[str] | 
 
 
 def _process_filament_slots(
-    process_json: str, source_3mf_bytes: bytes, plate_id: int = 1, preset_values: dict | None = None
+    process_json: str,
+    source_3mf_bytes: bytes,
+    plate_id: int = 1,
+    preset_values: dict | None = None,
+    slot_map: SlotMap | None = None,
 ) -> set[int] | None:
     """The support, region-picker and prime-tower slots of the settings the slice runs with (upstream #3736).
 
@@ -2968,6 +3010,11 @@ def _process_filament_slots(
     names count under their current ones. ``None`` when the process JSON can't
     be read, and the caller then reads the file alone.
 
+    ``slot_map`` (slots added before the mixes, G01·Н §13): the numbers read
+    from the file – its objects' settings, its own settings without a preset –
+    are put in the slice's numbering; the preset's and the dialog's are the
+    slice's already.
+
     Reads the 3MF: a caller on the event loop runs this in a thread.
     """
     from io import BytesIO
@@ -2978,20 +3025,93 @@ def _process_filament_slots(
         return None
     if not isinstance(process_cfg, dict):
         return None
-    merged: dict[str, object] = {}
     objects = []
+    file_cfg: dict | None = None
     try:
         with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
-            objects = plate_object_slot_settings(zf, plate_id)
+            objects = [
+                (renumbered_slot_settings(own, slot_map), [renumbered_slot_settings(part, slot_map) for part in parts])
+                for own, parts in plate_object_slot_settings(zf, plate_id)
+            ]
             if preset_values is None:
-                src_cfg = file_slot_settings(read_project_settings(zf))
-                merged.update({k: src_cfg[k] for k in PROCESS_SLOT_KEYS if k in src_cfg})
+                file_cfg = read_project_settings(zf)
     except ZIP_READ_ERRORS:
         pass
+    return plate_process_slots(_process_slot_values(process_cfg, file_cfg, preset_values, slot_map), objects)
+
+
+def _process_slot_values(
+    process_cfg: dict, file_cfg: dict | None, preset_values: dict | None, slot_map: SlotMap | None
+) -> dict[str, object]:
+    """The process slot keys a slice runs with: the process JSON over what its preset resolves to, or –
+    a preset the sidecar cannot resolve – over the file's own settings (:func:`file_slot_settings`) put
+    in the slice's numbering. The JSON's and the preset's numbers are the slice's already."""
+    merged: dict[str, object] = {}
+    if preset_values is None and file_cfg is not None:
+        src_cfg = renumbered_slot_settings(file_slot_settings(file_cfg), slot_map)
+        merged.update({k: src_cfg[k] for k in PROCESS_SLOT_KEYS if k in src_cfg})
     for layer in (preset_values or {}, process_cfg):
         layer = normalise_slot_keys(layer)
         merged.update({k: layer[k] for k in PROCESS_SLOT_KEYS if k in layer})
-    return plate_process_slots(merged, objects)
+    return merged
+
+
+#: The process keys naming a slot that a project with mixes renumbered by the slicer gets written into
+#: its process JSON (G01·Н §13): the copy's own are the process preset's, laid in before the renumbering.
+GLOBAL_SLOT_KEYS = (
+    "support_filament",
+    "support_interface_filament",
+    "wall_filament",
+    "sparse_infill_filament",
+    "solid_infill_filament",
+)
+
+
+def _with_global_slot_keys(
+    process_json: str, source_3mf_bytes: bytes, preset_values: dict | None, slot_map: SlotMap
+) -> tuple[str, set[str]]:
+    """``process_json`` naming every global slot key (§13), with the keys it did not name before.
+
+    The values are the ones the farm read the slots by (:func:`_process_slot_values`): the slicer cuts
+    a renumbered copy whose own global keys are dead, so none is left for it to take from there. A key
+    nothing names is the slicers' default, ``0`` (the object's own filament). Reads the 3MF only for a
+    preset the sidecar cannot resolve; a caller on the event loop runs this in a thread.
+    """
+    from io import BytesIO
+
+    try:
+        process_cfg = json.loads(process_json)
+    except json.JSONDecodeError:
+        return process_json, set()
+    if not isinstance(process_cfg, dict):
+        return process_json, set()
+    file_cfg = None
+    if preset_values is None:
+        try:
+            with zipfile.ZipFile(BytesIO(source_3mf_bytes), "r") as zf:
+                file_cfg = read_project_settings(zf)
+        except ZIP_READ_ERRORS:
+            file_cfg = None
+    values = _process_slot_values(process_cfg, file_cfg, preset_values, slot_map)
+    own = normalise_slot_keys(process_cfg)
+    written = {key for key in GLOBAL_SLOT_KEYS if key not in own}
+    for key in GLOBAL_SLOT_KEYS:
+        process_cfg[key] = _slot_number_text(values.get(key))
+    logger.info("Slot keys written for the renumbered slice: %s", {key: process_cfg[key] for key in GLOBAL_SLOT_KEYS})
+    return json.dumps(process_cfg), written
+
+
+def _slot_number_text(value: object) -> str:
+    """A slot key's value as the process JSON writes it; anything that is no slot number is ``"0"``."""
+    if isinstance(value, list):
+        value = value[0] if value else None
+    if isinstance(value, bool):
+        return "0"
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return "0"
+    return str(number) if number >= 0 else "0"
 
 
 async def _resolved_process_values(service, process_json: str) -> dict | None:
@@ -3016,6 +3136,7 @@ def _patch_process_support_settings(
     process_json: str,
     source_3mf_bytes: bytes,
     declined: set[str] | frozenset[str] = frozenset(),
+    slot_map: SlotMap | None = None,
 ) -> str:
     """Overlay the source 3MF's support configuration onto the process JSON.
 
@@ -3033,6 +3154,9 @@ def _patch_process_support_settings(
     a malformed one, or when the process JSON isn't parseable — the slice
     then runs with the process preset's own defaults, which is the safe
     fall-back for both this bug and the pre-fix behaviour.
+
+    ``slot_map`` (slots added before the file's mixes, G01·Н §13): the slots the file names are put in
+    the slice's numbering, once – the slicer then cuts a copy it renumbered itself.
     """
     from io import BytesIO
 
@@ -3063,7 +3187,11 @@ def _patch_process_support_settings(
     # ships has supports off, so a preset that has them ON is a deliberate
     # choice by whoever wrote it, and a file that wants supports still gets
     # them along with its slot assignments.
-    carried = {key: value for key, value in support_carry(src_cfg).items() if key not in declined}
+    carried = {
+        key: value
+        for key, value in renumbered_slot_settings(support_carry(src_cfg), slot_map).items()
+        if key not in declined
+    }
     if not carried:
         return process_json
     process_cfg.update(carried)
@@ -3216,6 +3344,290 @@ async def refuse_unsliceable_bed_type(db: AsyncSession, request) -> None:
     refuse_bed_type_for_slicer(request.bed_type, chosen)
 
 
+def _request_for_slots(request, keep: int):
+    """``request`` with its first ``keep`` filament slots only – the one place a slice drops slots.
+
+    Every per-slot list goes together: the profiles, colours, requested sides and per-slot settings,
+    so the nozzle plan reads one entry per filament the slice keeps. Two callers: a project with
+    mixes keeps its physical and added slots (G01·Н §15: an old request, or a saved pipeline, that
+    sent a profile for every project slot – the mix rows included – would otherwise read as added
+    slots); a project without mixes drops the added slots nothing prints with (§13, upstream #3826).
+    """
+    if keep < 1 or len(request.filament_presets) <= keep:
+        return request
+    update: dict = {"filament_presets": request.filament_presets[:keep]}
+    for key in ("filament_colours", "filament_map", "filament_overrides", "filament_design_overrides"):
+        values = getattr(request, key)
+        if values:
+            update[key] = values[:keep]
+    return request.model_copy(update=update)
+
+
+def _plates_printed(
+    source: bytes,
+    plate: int | None,
+    process_json: str | None,
+    preset_values: dict | None,
+    slot_map: SlotMap | None = None,
+) -> dict[int, set[int] | None]:
+    """The slots each sliced plate prints, mixes and their components included – every plate of a slice of all.
+
+    ``process_json`` ``None``: the file's own support and region slots (the slice as designed).
+    A plate whose slots cannot be read is ``None``. ``slot_map``: in the slice's numbering (§13).
+    """
+    from backend.app.services.slicer_3mf_convert import count_plates_in_3mf, plate_used_slots
+
+    plates = list(range(1, count_plates_in_3mf(source) + 1)) if plate == 0 else [plate or 1]
+    printed: dict[int, set[int] | None] = {}
+    for number in plates:
+        support = (
+            _process_filament_slots(process_json, source, number, preset_values, slot_map)
+            if process_json is not None
+            else None
+        )
+        printed[number] = plate_used_slots(source, number, support, slot_map)
+    return printed
+
+
+def _empty_plates_print_nothing(
+    source: bytes, plates_printed: dict[int, set[int] | None]
+) -> dict[int, set[int] | None]:
+    """A plate the file places no object on prints no mix (``empty_plates``) – not every slot.
+
+    The plate lists and the Slice dialog give such a plate no mix, so the preview and the door judge
+    none there either (review r4, F1). Only the mix check reads it so; the slice keeps reading an
+    unknown plate as every slot (``plate_used_slots``).
+    """
+    if all(slots is not None for slots in plates_printed.values()):
+        return plates_printed
+    from io import BytesIO
+
+    try:
+        with zipfile.ZipFile(BytesIO(source)) as zf:
+            empty = empty_plates(zf)
+    except ZIP_READ_ERRORS:
+        return plates_printed
+    return {plate: set() if slots is None and plate in empty else slots for plate, slots in plates_printed.items()}
+
+
+def _in_file_numbers(
+    plates_printed: dict[int, set[int] | None], slot_map: SlotMap | None
+) -> dict[int, set[int] | None]:
+    """The printed slots of each plate by their number IN THE FILE (a mix's identity, §10); added slots left out."""
+    if slot_map is None:
+        return plates_printed
+    return {
+        plate: None if slots is None else {old for slot in slots if (old := slot_map.old(slot)) is not None}
+        for plate, slots in plates_printed.items()
+    }
+
+
+def _union_of(plates_printed: dict[int, set[int] | None]) -> set[int] | None:
+    """Every slot the sliced plates print; ``None`` when a plate, or the plate count, is unknown."""
+    if not plates_printed or any(slots is None for slots in plates_printed.values()):
+        return None
+    return set().union(*(slots for slots in plates_printed.values() if slots is not None))
+
+
+async def _apply_filament_settings(
+    service, request, plan, filament_jsons: list[str], original: bytes | None
+) -> tuple[list[str], dict[int, set[str]]]:
+    """Each slot's carried designer values and typed values, written into its filament profile
+    (G01·Н §12): profile → the file's value → the typed one, into the variant(s) the slot prints
+    with by ``plan``. The designer's values are read from the ORIGINAL file by its slot. Returns
+    the profiles and, per slot, the keys written (for Studio's record of the project's changes)."""
+    from backend.app.services.filament_overrides import (
+        NULLABLE_KEYS,
+        DesignValue,
+        apply_filament_overrides,
+        slot_flows,
+        slot_sides,
+        variant_indices,
+    )
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    count = len(filament_jsons)
+    typed_all = list(request.filament_overrides or [])
+    picked_all = list(request.filament_design_overrides or [])
+    for kind, given in (("typed", typed_all), ("designer", picked_all)):
+        if len(given) > count:
+            logger.warning(
+                "Ignoring %s filament settings for %d slot(s) past the %d filament(s) of the slice",
+                kind,
+                len(given) - count,
+                count,
+            )
+    offered = (
+        await asyncio.to_thread(extract_design_filament_overrides, original)
+        if original is not None and any(picked_all[:count])
+        else {}
+    )
+    flows = slot_flows(plan)
+    printer_values = plan.printer_values if plan is not None else None
+    profiles = list(filament_jsons)
+    written: dict[int, set[str]] = {}
+    for slot in range(1, count + 1):
+        typed = typed_all[slot - 1] if slot - 1 < len(typed_all) else None
+        picked = picked_all[slot - 1] if slot - 1 < len(picked_all) else None
+        from_file = {item.key: item for item in offered.get(slot, [])}
+        values: dict[str, object] = {}
+        for key in picked or []:
+            item = from_file.get(key)
+            if item is None:
+                logger.info("Filament %d: the file does not change %s; not carried", slot, key)
+                continue
+            values[key] = DesignValue(item.value, item.by_variant)
+        if isinstance(typed, dict):
+            values.update(typed)
+        if not values:
+            continue
+        base = None
+        try:
+            base = (await service.resolve_profile(profiles[slot - 1], "filament")).values
+        except SlicerApiUnavailableError:
+            base = None
+        variants = variant_indices(base, printer_values, slot_sides(plan, slot), flows) if base is not None else None
+        before = profiles[slot - 1]
+        profiles[slot - 1], warnings = apply_filament_overrides(
+            before, values, variants, frozenset(base) | NULLABLE_KEYS if base is not None else None, base
+        )
+        for warning in warnings:
+            logger.warning("Filament %d setting not applied – %s", slot, warning)
+        written[slot] = changed_process_keys(before, profiles[slot - 1])
+        logger.info(
+            "Filament %d: %s written into variant(s) %s",
+            slot,
+            sorted(written[slot]),
+            variants if variants is not None else "all",
+        )
+    return profiles, written
+
+
+async def _component_types(service, filament_jsons: list[str], file_mixes: ProjectMixes) -> dict[int, str]:
+    """The ``filament_type`` of the profile picked for each slot a mix is made of (Studio's check of a mix).
+
+    A profile that does not name it (a bundled preset sent by name) is resolved on the slice's
+    sidecar; one it cannot resolve stays unknown and is not checked.
+    """
+    from backend.app.services.slicer_3mf_convert import profile_filament_type
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    last = min(file_mixes.physical, len(filament_jsons))
+    components = sorted({c for mix in file_mixes.mixes for c in mix.components if 1 <= c <= last})
+    types: dict[int, str] = {}
+    for slot in components:
+        kind = profile_filament_type(filament_jsons[slot - 1])
+        if kind is None:
+            try:
+                resolved = await service.resolve_profile(filament_jsons[slot - 1], "filament")
+            except SlicerApiUnavailableError:
+                resolved = None
+            values = resolved.values if resolved is not None and isinstance(resolved.values, dict) else {}
+            kind = profile_filament_type(json.dumps({"filament_type": values.get("filament_type")}))
+        if kind:
+            types[slot] = kind
+    return types
+
+
+async def _renumbered_copy(
+    service,
+    path_bytes: bytes,
+    model_filename: str,
+    *,
+    slot_map: SlotMap,
+    project_slots: int,
+    printer_json: str,
+    process_json: str,
+    filament_jsons: list[str],
+) -> bytes:
+    """The copy the slicer cuts when slots were added to a project with mixes (G01·Н §13, §14).
+
+    Bambu Studio's own renumbering of ``path_bytes`` (the copy after the dialog's edits and the mixes'
+    colours) on the slice's sidecar, without slicing; then what it resets is put back by the same map.
+    A result without the project's slots and the added ones is a sidecar that did not renumber: refused.
+    """
+    colours = {
+        slot: colour for slot, profile in enumerate(filament_jsons, start=1) if (colour := _profile_colour(profile))
+    }
+    remap = await asyncio.to_thread(remap_for_slice, path_bytes, slot_map, colours)
+    logger.info(
+        "Renumbering %s for %d added filament(s): old → new %s", model_filename, slot_map.added, list(remap.old_to_new)
+    )
+    copy_bytes = await service.remap_filaments(
+        path_bytes,
+        model_filename,
+        printer_json=printer_json,
+        process_json=process_json,
+        filament_jsons=filament_jsons,
+        remap=remap,
+    )
+    got = await asyncio.to_thread(remapped_slot_count, copy_bytes)
+    if got != project_slots + slot_map.added:
+        logger.warning(
+            "The sidecar's renumbering of %s has %s filament(s), not %d: refused",
+            model_filename,
+            got,
+            project_slots + slot_map.added,
+        )
+        raise remap_refusal("remap_result")
+    return await asyncio.to_thread(restore_after_remap, copy_bytes, path_bytes, slot_map)
+
+
+def _added_slot_profiles(
+    filament_jsons: list[str], colours: list[str], first_added: int
+) -> tuple[list[str], list[AddedFilament]]:
+    """The profiles with each added slot's colour on it – the slots from index ``first_added`` (G01·Н §13).
+
+    The slot's colour is the dialog's, else the preset's own, else white – never the file's, which has
+    no such slot (in a project with mixes the file's slot there is a mix) – and the profile and the
+    project agree on it. A profile that is no JSON object pads with slot 1's values, still a config
+    the CLI reads.
+    """
+    profiles = list(filament_jsons)
+    added: list[AddedFilament] = []
+    for i in range(first_added, len(profiles)):
+        try:
+            profile = json.loads(profiles[i])
+        except json.JSONDecodeError:
+            profile = None
+        if not isinstance(profile, dict):
+            added.append(AddedFilament(profile={}, colour="#FFFFFF"))
+            continue
+        colour = (
+            (colours[i].strip() if i < len(colours) and colours[i] else "")
+            or _preset_default_colour(profile)
+            or "#FFFFFF"
+        )
+        profile["filament_colour"] = [colour]
+        profiles[i] = json.dumps(profile)
+        added.append(AddedFilament(profile=profile, colour=colour))
+    return profiles, added
+
+
+def _profile_colour(profile_json: str) -> str | None:
+    """The colour ``_patch_filament_colours`` wrote on a filament profile, or ``None``."""
+    try:
+        profile = json.loads(profile_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    value = profile.get("filament_colour") if isinstance(profile, dict) else None
+    if isinstance(value, list):
+        value = value[0] if value else None
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _with_process_value(process_json: str, key: str, value: str) -> str:
+    """``process_json`` with ``key`` set; an unparseable JSON is passed through, as every process patch does."""
+    try:
+        process = json.loads(process_json)
+    except json.JSONDecodeError:
+        return process_json
+    if not isinstance(process, dict):
+        return process_json
+    process[key] = value
+    return json.dumps(process)
+
+
 async def _run_slicer_with_fallback(
     db: AsyncSession,
     *,
@@ -3227,7 +3639,7 @@ async def _run_slicer_with_fallback(
     ingest_authority=None,
     credential_snapshots=None,
     target_printer_id: int | None = None,
-    plan_only: bool = False,
+    stop: Literal["plan", "mixes"] | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3247,9 +3659,10 @@ async def _run_slicer_with_fallback(
     ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
     plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
 
-    ``plan_only``: stop once the nozzle plan is made and return it (None for the slice as
-    designed) instead of slicing – the Slice dialog's preview asks the same plan, after the
-    same preparation, as the slice it previews.
+    ``stop``: instead of slicing, ``"plan"`` returns the nozzle plan once it is made (None
+    for the slice as designed) – the Slice dialog's plan preview asks the same plan, after the
+    same preparation, as the slice it previews; ``"mixes"`` returns the file's
+    :class:`MixFacts` before the plan (G01·Н §11): no printer state, no CLI.
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3266,6 +3679,14 @@ async def _run_slicer_with_fallback(
         slicer_label,
     )
 
+    is_3mf = model_filename.lower().endswith(".3mf")
+    # "Slice as designed" (upstream #2611): honour the file's embedded
+    # project_settings.config instead of the picked profile triplet. Only
+    # meaningful for a 3MF that actually carries embedded settings; the UI gates
+    # the toggle on the picked printer matching the design's target, so this path
+    # never re-targets across printer models.
+    embedded_mode = bool(request.use_embedded_settings and is_3mf)
+
     user: User | None = None
     if ingest_authority is not None:
         from backend.app.services.domain_authority import fresh
@@ -3275,6 +3696,34 @@ async def _run_slicer_with_fallback(
             user = principal.user
     elif current_user_id is not None:
         raise HTTPException(401, "Immutable slice authority is required")
+
+    # Bambu Studio's mixed filaments (G01·Н), read once from the file in its own numbering.
+    file_mixes: ProjectMixes | None = await asyncio.to_thread(read_project_mixes, model_bytes) if is_3mf else None
+    if file_mixes is not None:
+        if not file_mixes.follow_physical and (not embedded_mode or request.added_slots):
+            raise order_refusal()
+        keep = file_mixes.physical + request.added_slots
+        if len(request.filament_presets) > keep:
+            logger.info(
+                "Slice request names %d filament slots; slicing the first %d", len(request.filament_presets), keep
+            )
+        request = _request_for_slots(request, keep)
+    # Slots added to a project with mixes go in before the mixes, by the slicer's own renumbering (G01·Н §13):
+    # every slot number the farm reads of the file goes through this map, and the slicer cuts the copy it
+    # renumbered. The slice as designed adds nothing.
+    slot_map: SlotMap | None = None
+    if file_mixes is not None and request.added_slots and not embedded_mode:
+        if len(request.filament_presets) < file_mixes.physical + request.added_slots:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The slice adds {request.added_slots} filament(s) after the file's {file_mixes.physical} "
+                    f"but names only {len(request.filament_presets)} filament(s)."
+                ),
+            )
+        if file_mixes.colour_slots != file_mixes.slots:
+            raise remap_refusal("colour_count")
+        slot_map = SlotMap(file_mixes.physical, request.added_slots)
 
     presets: dict[str, str] = {}
     filament_jsons: list[str] = []
@@ -3298,6 +3747,12 @@ async def _run_slicer_with_fallback(
     # unused-slot substitution below propagates a complete profile rather than
     # one that still has to be patched afterwards (upstream 4f10d155, #2977).
     filament_jsons = _patch_filament_colours(filament_jsons, request.filament_colours, model_bytes)
+    if slot_map is not None:
+        # The file's slot there is a mix: an added slot never takes its colour.
+        filament_jsons, _added = _added_slot_profiles(filament_jsons, request.filament_colours, slot_map.physical)
+    # The profiles as chosen, before the unused-slot substitution below: a mix's colour and its
+    # check read the filaments a person picked for its components.
+    chosen_filaments = list(filament_jsons)
 
     process_as_selected = presets["process"]
 
@@ -3320,6 +3775,9 @@ async def _run_slicer_with_fallback(
     # core/config.py.
     chosen, api_url = await resolve_sidecar_url(db, slicer_override=request.slicer)
     refuse_bed_type_for_slicer(request.bed_type, chosen)
+    if slot_map is not None and chosen != "bambu_studio":
+        # OrcaSlicer's CLI has no renumbering (§13): a slot added there would take a mix's number.
+        raise remap_refusal("orca")
     if chosen is None:
         raise HTTPException(
             status_code=400,
@@ -3350,8 +3808,8 @@ async def _run_slicer_with_fallback(
     # original bytes lets --load-settings override the specific fields the
     # user changed (printer/process/filament) while the embedded plate /
     # model definitions remain intact.
-    is_3mf = model_filename.lower().endswith(".3mf")
     primary_bytes = model_bytes
+    mixes_edited: frozenset[int] = frozenset()
     if is_3mf:
         # Strip "-1" inherit-from-parent sentinels from
         # Metadata/project_settings.config so the CLI's StaticPrintConfig
@@ -3365,7 +3823,11 @@ async def _run_slicer_with_fallback(
         primary_bytes = await asyncio.to_thread(
             lambda raw: repair_3mf_model_settings(sanitize_project_settings_sentinels(raw)), primary_bytes
         )
-
+    if request.mix_edits:
+        # A mix tuned in the dialog (G01·Н §10), for this slice only: into the copy every path
+        # slices – profiles, as designed and the crash fallback alike – never the file.
+        primary_bytes, mixes_edited = await asyncio.to_thread(apply_mix_edits, primary_bytes, list(request.mix_edits))
+    if is_3mf:
         # #1881: preserve the source 3MF's support configuration on top of
         # the picked process preset. Bambu's shipped process presets set
         # `enable_support: 0` by default (supports are a per-print, not
@@ -3378,10 +3840,11 @@ async def _run_slicer_with_fallback(
         # once, the keys the user was offered and left unticked are declined,
         # and the carry stands down for those. A source that offers no per-key
         # choice, or a caller that sends no list, keeps the carry whole.
-        design_offered = extract_design_process_overrides(primary_bytes)
+        # Read from the file in its own numbering, and put in the slice's by the map once (§13).
+        design_offered = shift_design_overrides(extract_design_process_overrides(primary_bytes), slot_map)
         declined_from_file = _declined_source_keys(design_offered, request.design_overrides)
         presets["process"] = _patch_process_support_settings(
-            presets["process"], primary_bytes, declined=declined_from_file
+            presets["process"], primary_bytes, declined=declined_from_file, slot_map=slot_map
         )
 
         # Carry the designer's own process tweaks onto the picked preset (#2622).
@@ -3408,15 +3871,18 @@ async def _run_slicer_with_fallback(
         presets["process"] = apply_process_overrides(presets["process"], request.process_overrides)
 
     used_embedded_settings = False
-    # "Slice as designed" (upstream #2611): honour the file's embedded
-    # project_settings.config instead of the picked profile triplet. Only
-    # meaningful for a 3MF that actually carries embedded settings; the UI gates
-    # the toggle on the picked printer matching the design's target, so this path
-    # never re-targets across printer models.
-    embedded_mode = bool(request.use_embedded_settings and is_3mf)
     # Bounds silence rather than total slicing time (#2730), so a heavy model
     # that keeps reporting progress runs to completion however long it takes.
     service = SlicerApiService(api_url, timeout_seconds=await get_stall_timeout_seconds(db))
+    if slot_map is not None:
+        # A sidecar that says it is older than the renumbering would slice instead of renumbering; one
+        # that does not answer is checked by what its renumbering gives back.
+        from backend.app.services.slicer_api import SIDECAR_REMAP_VERSION
+
+        answered, version = await service.health_version()
+        if answered and (version is None or version < SIDECAR_REMAP_VERSION):
+            await service.close()
+            raise remap_refusal("sidecar_outdated")
     progress_request_id: str | None = None
     progress_callback = None
     if job_id is not None:
@@ -3486,21 +3952,60 @@ async def _run_slicer_with_fallback(
     # plate 1 (the sidecar slices ``--slice 1``); slice-all (0) uses every
     # slot; the slice as designed loads no filament profile at all.
     plan_slots: dict[int, set[int] | None] | None = None
+    # The file's own physical slots: the slots past them were added in the Slice dialog (G01·Н §13).
+    file_slots: int | None = None
+    if is_3mf and not embedded_mode:
+        file_slots = (
+            file_mixes.physical
+            if file_mixes is not None
+            else await asyncio.to_thread(project_filament_count, primary_bytes) or None
+        )
+    adds_slots = file_mixes is None and file_slots is not None and len(filament_jsons) > file_slots
+    # What the process preset resolves to: the plate's slots read it, a project with mixes takes
+    # its sublayer value from it on every slice with profiles, of one plate or all, and an added
+    # slot stays when the settings print with it.
+    preset_values: dict | None = None
+    if is_3mf and not embedded_mode and (request.plate != 0 or file_mixes is not None or adds_slots):
+        preset_values = await _resolved_process_values(service, presets["process"])
+    # A slot added to a project without mixes (G01·Н §13, upstream #3826): one nothing prints with
+    # is dropped with its side and settings, before the plate and the nozzle plan read the lists;
+    # one that stays is padded into the project settings the CLI counts its filaments by. A project
+    # with mixes takes its added slots through the slicer's own renumbering instead (§14).
+    unpadded_bytes: bytes | None = None
+    if adds_slots:
+        process_slots = await asyncio.to_thread(
+            _process_filament_slots, presets["process"], primary_bytes, request.plate or 1, preset_values
+        )
+        keep = slot_count_for_slice(file_slots, process_slots, len(filament_jsons))
+        if keep < len(filament_jsons):
+            logger.info(
+                "Slice keeps %d of %d filaments: the project has %d and the process settings print with "
+                "none of the slots past that",
+                keep,
+                len(filament_jsons),
+                file_slots,
+            )
+            filament_jsons = filament_jsons[:keep]
+            chosen_filaments = chosen_filaments[:keep]
+            request = _request_for_slots(request, keep)
+        if keep > file_slots:
+            filament_jsons, added = _added_slot_profiles(filament_jsons, request.filament_colours, file_slots)
+            unpadded_bytes = primary_bytes
+            primary_bytes = await asyncio.to_thread(pad_project_filaments, primary_bytes, added)
     if is_3mf and request.plate != 0 and not embedded_mode:
         from backend.app.services.slicer_3mf_convert import plate_used_slots, substitute_unused_plate_filaments
 
         plate = request.plate or 1
-        preset_values = await _resolved_process_values(service, presets["process"])
 
         def _plate_filaments(process_json: str, items: list[str]) -> tuple[list[str], set[int] | None]:
             # The support and region slots of the settings the slice runs with, not
             # of the file: a support slot picked in the slice dialog is in no file,
             # and one the dialog or an unticked design key switched off is still in
             # it (upstream #3736). The nozzle plan places the plate's filaments by the same slots.
-            support_slots = _process_filament_slots(process_json, primary_bytes, plate, preset_values)
+            support_slots = _process_filament_slots(process_json, primary_bytes, plate, preset_values, slot_map)
             return (
-                substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots),
-                plate_used_slots(primary_bytes, plate, support_slots),
+                substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots, slot_map=slot_map),
+                plate_used_slots(primary_bytes, plate, support_slots, slot_map=slot_map),
             )
 
         # Both read the whole 3MF: in a thread.
@@ -3532,6 +4037,94 @@ async def _run_slicer_with_fallback(
     # nothing – the file keeps its own.
     single_plate = request.plate if request.plate is not None else 1
     plan = None
+
+    # Mixed filaments (G01·Н §9–§11): Studio's check of every mix the slice prints, the mix's colour
+    # on the colours each path cuts with, and the sublayer value the slice runs with.
+    profile_bytes = primary_bytes
+    sublayer_from_chain = False
+    filament_changes: dict[int, set[str]] = {}
+    if stop == "mixes" and file_mixes is None:
+        return MixFacts(())
+    if file_mixes is not None:
+        plates_printed = (
+            dict(plan_slots)
+            if plan_slots
+            else await asyncio.to_thread(
+                _plates_printed,
+                primary_bytes,
+                request.plate,
+                None if embedded_mode else presets["process"],
+                preset_values,
+                slot_map,
+            )
+        )
+        plates_printed = await asyncio.to_thread(_empty_plates_print_nothing, primary_bytes, plates_printed)
+        printed = _union_of(plates_printed)
+
+        def _in_slice(slot: int) -> int:
+            return slot_map.new(slot) if slot_map is not None else slot
+
+        types = file_mixes.types if embedded_mode else await _component_types(service, chosen_filaments, file_mixes)
+        broken = {
+            mix.slot: mix for mix in broken_mixes(file_mixes.mixes, file_mixes.physical, types, file_mixes.diameters)
+        }
+        for mix in broken.values():
+            printed_here = printed is None or _in_slice(mix.slot) in printed
+            # The renumbering checks every mix of the project, printed or not (§13); the preview shows a
+            # printed one with its check, and the slice door refuses it from there.
+            if (printed_here or slot_map is not None) and not (stop == "mixes" and printed_here):
+                raise broken_refusal(mix)
+        broken_slots = frozenset(broken)
+        # The slice as designed and the crash fallback cut with the file's colours (§11).
+        primary_bytes = await asyncio.to_thread(
+            lambda data: recolour_mixes(data, {}, edited=mixes_edited, broken=broken_slots), primary_bytes
+        )
+        profile_bytes = primary_bytes
+        prints_a_mix = printed is None or any(_in_slice(mix.slot) in printed for mix in file_mixes.mixes)
+        if not embedded_mode:
+            final_colours = {
+                slot: colour
+                for slot, profile in enumerate(chosen_filaments[: file_mixes.physical], start=1)
+                if (colour := _profile_colour(profile))
+            }
+            profile_bytes = await asyncio.to_thread(
+                lambda data: recolour_mixes(data, final_colours, edited=mixes_edited, broken=broken_slots),
+                primary_bytes,
+            )
+        typed = None if embedded_mode else (request.process_overrides or {}).get(SUBLAYER_KEY)
+        designer = (
+            next((item.value for item in design_offered if item.key == SUBLAYER_KEY), None)
+            if not embedded_mode and SUBLAYER_KEY in (request.design_overrides or [])
+            else None
+        )
+        sublayer = effective_sublayer(
+            typed=typed,
+            designer=designer,
+            chain=(preset_values or {}).get(SUBLAYER_KEY),
+            chain_resolved=preset_values is not None,
+            project=file_mixes.sublayer,
+            as_designed=embedded_mode,
+        )
+        if stop == "mixes":
+            return await asyncio.to_thread(
+                mix_facts,
+                primary_bytes if embedded_mode else profile_bytes,
+                _in_file_numbers(plates_printed, slot_map),
+                broken,
+                sublayer,
+                file_mixes.variable_layer_height,
+            )
+        if not embedded_mode and prints_a_mix and sublayer is not None:
+            # Written, so the CLI never takes the project's unmarked value (M4b, M4d).
+            presets["process"] = _with_process_value(presets["process"], SUBLAYER_KEY, "1" if sublayer else "0")
+            sublayer_from_chain = typed is None and designer is None
+
+    # The copy the slicer renumbers keeps dead global slot keys (§13): every one is written, as read.
+    slot_keys_written: set[str] = set()
+    if slot_map is not None:
+        presets["process"], slot_keys_written = await asyncio.to_thread(
+            _with_global_slot_keys, presets["process"], primary_bytes, preset_values, slot_map
+        )
 
     def _nozzle_fields(filament_map: list[int] | None) -> dict:
         fields: dict = {}
@@ -3584,11 +4177,28 @@ async def _run_slicer_with_fallback(
                 printer_manager=printer_manager,
                 target_printer_id=target_printer_id,
                 plate_slots=plan_slots,
+                file_slots=file_slots,
+                slot_map=slot_map,
             )
             for line in plan.log:
                 logger.info("Slice nozzle plan for %s: %s", model_filename, line)
-        if plan_only:
+        if stop == "plan":
             return plan
+        if not embedded_mode and (request.filament_overrides or request.filament_design_overrides):
+            filament_jsons, filament_changes = await _apply_filament_settings(
+                service, request, plan, filament_jsons, model_bytes if is_3mf else None
+            )
+        if slot_map is not None and file_mixes is not None:
+            profile_bytes = await _renumbered_copy(
+                service,
+                profile_bytes,
+                model_filename,
+                slot_map=slot_map,
+                project_slots=file_mixes.slots,
+                printer_json=presets["printer"],
+                process_json=presets["process"],
+                filament_jsons=filament_jsons,
+            )
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
@@ -3642,7 +4252,7 @@ async def _run_slicer_with_fallback(
                     plate_cb = _wrap_progress_for_plate(plate_num, plate_count)
                     per_plate = await _keep_layout_if_arrange_fails(
                         functools.partial(_with_map_retry, plate_num),
-                        model_bytes=primary_bytes,
+                        model_bytes=profile_bytes,
                         model_filename=model_filename,
                         printer_profile_json=presets["printer"],
                         process_profile_json=presets["process"],
@@ -3661,7 +4271,7 @@ async def _run_slicer_with_fallback(
                 merged_bytes = await asyncio.to_thread(
                     merge_plate_3mfs,
                     [(n, r.content) for n, r in per_plate_results],
-                    source_3mf_bytes=primary_bytes,
+                    source_3mf_bytes=profile_bytes,
                 )
                 result = SliceResult(
                     content=merged_bytes,
@@ -3672,7 +4282,7 @@ async def _run_slicer_with_fallback(
             else:
                 result = await _keep_layout_if_arrange_fails(
                     functools.partial(_with_map_retry, single_plate),
-                    model_bytes=primary_bytes,
+                    model_bytes=profile_bytes,
                     model_filename=model_filename,
                     printer_profile_json=presets["printer"],
                     process_profile_json=presets["process"],
@@ -3701,6 +4311,15 @@ async def _run_slicer_with_fallback(
                 # there is nothing to fall back TO, so surface the server error
                 # (the outer handler turns it into a 502) instead of re-running
                 # the identical embedded slice.
+                raise
+            if slot_map is not None:
+                # The file's own settings after a renumbering (§13): the CLI renumbered only the support
+                # pair globally, so the file's wall and infill slots would name the added slot.
+                logger.warning(
+                    "Slicer CLI failed %s (%s); not retrying with embedded settings: its filaments were renumbered",
+                    model_filename,
+                    exc,
+                )
                 raise
             if plan is not None and not plan.embedded_retry_allowed:
                 # The file's own settings would drop a side a person picked or a nozzle size
@@ -3734,9 +4353,10 @@ async def _run_slicer_with_fallback(
             # project_settings.config and the same range validator runs
             # there too, so without sanitisation the fallback would die
             # on the same sentinel error (#1201). The SliceModal flags the
-            # difference to the user via used_embedded_settings.
+            # difference to the user via used_embedded_settings. A file padded for added slots
+            # goes as it was: this path loads no filament profile for them to describe (#3826).
             result = await service.slice_without_profiles(
-                model_bytes=primary_bytes,
+                model_bytes=unpadded_bytes if unpadded_bytes is not None else primary_bytes,
                 model_filename=model_filename,
                 plate=request.plate,
                 export_3mf=request.export_3mf,
@@ -3802,11 +4422,28 @@ async def _run_slicer_with_fallback(
             )
 
     if chosen == "bambu_studio" and request.export_3mf and not used_embedded_settings:
-        from backend.app.api.routes.slicer_presets import is_stock_bambu_process
+        from backend.app.api.routes.slicer_presets import is_stock_bambu_preset, is_stock_bambu_process
 
         changes = changed_process_keys(process_as_selected, presets["process"])
+        if sublayer_from_chain:
+            # Written from the profile chain or the slicer's default: no change of the person's or the
+            # designer's, so a re-slice for another printer never takes it as the designer's (§10).
+            changes.discard(SUBLAYER_KEY)
+        # The global slot keys written for a renumbered slice that nobody set (§13): the same.
+        changes -= slot_keys_written
         if changes and await is_stock_bambu_process(db, user, request.process_preset):
             result = result._replace(content=await asyncio.to_thread(record_process_changes, result.content, changes))
+        stock_filaments = {
+            slot: keys
+            for slot, keys in filament_changes.items()
+            if keys
+            and slot - 1 < len(request.filament_presets)
+            and await is_stock_bambu_preset(db, user, request.filament_presets[slot - 1], "filament")
+        }
+        if stock_filaments:
+            result = result._replace(
+                content=await asyncio.to_thread(record_filament_changes, result.content, stock_filaments)
+            )
 
     return result, used_embedded_settings
 
@@ -4335,17 +4972,22 @@ def _plan_preview(plan) -> SlicePlanPreview:
                 printer_name=plan.printer_names.get(printer_id) if printer_id is not None else None,
             )
         )
+    from backend.app.services.filament_overrides import slot_sides
+
     decisions = [plan.maps[plate] for plate in sorted(plan.maps)]
     filaments = []
     for index in range(max((len(d.reasons) for d in decisions), default=0)):
         # A per-plate loop has a map per plate: a filament shows the side they all agree on.
         sides = {d.sent[index] if d.sent is not None else None for d in decisions}
         reasons = {d.reasons[index] for d in decisions}
+        # Where its typed filament settings go: the slice's own rule, so the tab shows that variant.
+        written = slot_sides(plan, index + 1)
         filaments.append(
             SlicePlanFilament(
                 index=index + 1,
                 side=sides.pop() if len(sides) == 1 else None,
                 reason=reasons.pop() if len(reasons) == 1 else None,
+                sides=sorted(written) if written is not None else None,
             )
         )
     every_plate = plan.maps.get(0)
@@ -4372,7 +5014,7 @@ async def slice_plan_preview(
     target_printer_id: int | None = None,
 ) -> SlicePlanPreview:
     """What the slice with this body would send about the printers' nozzles: the same
-    preparation and the same plan as the slice (``_run_slicer_with_fallback(plan_only=True)``).
+    preparation and the same plan as the slice (``_run_slicer_with_fallback(stop="plan")``).
     A refusal on the way is said in the reader's language, as the preview's answer. Both slice
     doors export a 3MF, which is what sends an arranged slice of all plates plate by plate."""
     from backend.app.i18n.api_errors import refusal_language, translate_detail
@@ -4387,12 +5029,122 @@ async def slice_plan_preview(
             ingest_authority=ingest_authority,
             credential_snapshots=[],
             target_printer_id=target_printer_id,
-            plan_only=True,
+            stop="plan",
         )
     except HTTPException as exc:
         detail = translate_detail(exc.detail, refusal_language())
         return SlicePlanPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
     return _plan_preview(plan)
+
+
+async def _mix_facts(db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority):
+    """The slice's preparation for its path, stopped before the nozzle plan (G01·Н §11)."""
+    return await _run_slicer_with_fallback(
+        db,
+        model_bytes=model_bytes,
+        model_filename=model_filename,
+        request=request.model_copy(update={"export_3mf": True}),
+        current_user_id=current_user_id,
+        ingest_authority=ingest_authority,
+        credential_snapshots=[],
+        stop="mixes",
+    )
+
+
+def _mix_preview(facts: MixFacts) -> SliceMixPreview:
+    return SliceMixPreview(
+        plates=[
+            SliceMixPreviewPlate(
+                plate=plate.plate,
+                mixes=[
+                    SliceMixPreviewMix(
+                        slot=mix.slot,
+                        components=list(mix.components),
+                        colour=mix.colour,
+                        ratios=list(mix.ratios),
+                        gradient=mix.gradient,
+                        curve=mix.curve,
+                        per_part=mix.per_part,
+                        broken=broken.reason if broken is not None else None,
+                    )
+                    for mix, broken in plate.mixes
+                ],
+                sublayer=plate.sublayer,
+                variable_layer_height=plate.variable_layer_height,
+            )
+            for plate in facts.plates
+        ]
+    )
+
+
+async def slice_mix_preview(
+    db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority
+) -> SliceMixPreview:
+    """The Slice dialog's mix preview: per sliced plate the mixes it prints on the body's path – colour,
+    shares after the edits, Studio's check – the sublayer value and the variable layer height. Facts of the
+    file and the body, never of printers; a refusal on the way is the answer's, in the reader's language."""
+    from backend.app.i18n.api_errors import refusal_language, translate_detail
+
+    try:
+        facts = await _mix_facts(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+        )
+    except HTTPException as exc:
+        return _mix_preview_refusal(exc, translate_detail(exc.detail, refusal_language()))
+    return _mix_preview(facts)
+
+
+def _mix_preview_refusal(exc: HTTPException, detail: object) -> SliceMixPreview:
+    """A refusal met on the way: its sentence, and the code and facts of one that has them (a mix's
+    names its slot IN THE FILE; the dialog says it again with the number it shows, §10)."""
+    if isinstance(exc, MixRefusal):
+        return SliceMixPreview(refusal=str(detail), refusal_code=exc.code, refusal_facts=dict(exc.facts))
+    if isinstance(detail, dict) and isinstance(detail.get("error"), str):
+        facts = {key: value for key, value in detail.items() if key not in ("error", "message")}
+        message = detail.get("message")
+        return SliceMixPreview(
+            refusal=message if isinstance(message, str) else json.dumps(detail, ensure_ascii=False),
+            refusal_code=detail["error"],
+            refusal_facts=facts,
+        )
+    return SliceMixPreview(refusal=detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False))
+
+
+async def refuse_mix_problems(
+    db: AsyncSession, *, model_bytes, model_filename, request, current_user_id, ingest_authority
+) -> None:
+    """A slice door's check of a file with mixes, before its job is queued (G01·Н §9).
+
+    A physical slot after a mix, or a broken mix a sliced plate prints, refuses 422 with
+    ``{"error", "message", …}`` so the open dialog says it with the number it shows. Any other
+    refusal on the way is the job's to meet and report.
+    """
+    if not model_filename.lower().endswith(".3mf"):
+        return
+    if await asyncio.to_thread(read_project_mixes, model_bytes) is None:
+        return
+    try:
+        facts = await _mix_facts(
+            db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+        )
+    except MixRefusal as refusal:
+        raise refusal.as_json() from refusal
+    except HTTPException:
+        return
+    for plate in facts.plates:
+        for _mix, broken in plate.mixes:
+            if broken is not None:
+                raise broken_refusal(broken).as_json()
 
 
 @dataclass(frozen=True)
@@ -4532,6 +5284,14 @@ async def slice_library_file(
     request, lib_file, ingest_authority = source.request, source.lib_file, source.ingest_authority
     model_bytes, model_filename, user_id = source.model_bytes, source.model_filename, source.user_id
     actor, scope = source.actor, source.scope
+    await refuse_mix_problems(
+        db,
+        model_bytes=model_bytes,
+        model_filename=model_filename,
+        request=request,
+        current_user_id=user_id,
+        ingest_authority=ingest_authority,
+    )
     folder_id = lib_file.folder_id
     source_lib_file_id = lib_file.id
     from backend.app.services.library_identity import LibraryIdentity
@@ -4595,6 +5355,31 @@ async def slice_plan_library_file(
         file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
     )
     return await slice_plan_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
+
+
+@router.post("/files/{file_id}/slice-mixes", response_model=SliceMixPreview)
+async def slice_mixes_library_file(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """What a slice of this file with this body would do with its mixed filaments – the Slice
+    dialog's mix preview (G01·Н §11): the slice door's rights, file and body. The answer is facts
+    of the file and the body, never of printers, so the slice right alone admits it."""
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    return await slice_mix_preview(
         db,
         model_bytes=source.model_bytes,
         model_filename=source.model_filename,
@@ -5382,6 +6167,7 @@ async def get_library_file_plates(
     # the ZIP already being opened for the embedded preset names — one open, two
     # answers, and both degrade to "nothing to offer" on any parse failure.
     design_overrides: list[dict] = []
+    design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
     try:
@@ -5391,12 +6177,16 @@ async def get_library_file_plates(
             embedded_filaments = extract_embedded_filament_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
-                    design_overrides = [
-                        o._asdict()
-                        for o in overrides_from_config(json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8")))
-                    ]
+                    project_config = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
+                    design_overrides = [o._asdict() for o in overrides_from_config(project_config)]
+                    # The filament side, per file slot (G01·Н §12): the Filament tab offers them by key.
+                    design_filament_overrides = {
+                        str(slot): [o._asdict() for o in items]
+                        for slot, items in filament_overrides_from_config(project_config).items()
+                    }
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+                    design_filament_overrides = {}
             design_slicer = file_slicer(zf)
     except Exception:
         pass
@@ -5422,6 +6212,7 @@ async def get_library_file_plates(
             }
             for p in cached_plates
         ]
+        plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
         return {
             "file_id": file_id,
             "filename": lib_file.filename,
@@ -5432,6 +6223,7 @@ async def get_library_file_plates(
             "embedded_process": embedded_presets["process"],
             "embedded_filaments": embedded_filaments,
             "design_overrides": design_overrides,
+            "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
         }
 
@@ -5456,6 +6248,7 @@ async def get_library_file_plates(
             )
     except Exception as e:
         logger.warning("Failed to parse plates from library file %s: %s", file_id, e)
+    plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
 
     return {
         "file_id": file_id,
@@ -5467,6 +6260,7 @@ async def get_library_file_plates(
         "embedded_process": embedded_presets["process"],
         "embedded_filaments": embedded_filaments,
         "design_overrides": design_overrides,
+        "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
     }
 
@@ -6087,9 +6881,16 @@ async def get_library_file_filament_requirements(
 
     # Only 3MF files have parseable filament info
     if not lib_file.filename.lower().endswith(".3mf"):
-        return {"file_id": file_id, "filename": lib_file.filename, "plate_id": plate_id, "filaments": []}
+        return {
+            "file_id": file_id,
+            "filename": lib_file.filename,
+            "plate_id": plate_id,
+            "filaments": [],
+            **mix_fields(None, full_slots),
+        }
 
     filaments: list[dict] = []
+    plate = None
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
     project_slot_settings: dict[str, object] = {}
@@ -6125,6 +6926,7 @@ async def get_library_file_filament_requirements(
         "filename": lib_file.filename,
         "plate_id": plate_id,
         "filaments": filaments,
+        **mix_fields(plate, full_slots),
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
         "project_slot_settings": project_slot_settings,

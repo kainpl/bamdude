@@ -47,6 +47,10 @@ export function designOverridesField(
 
 export const isVectorOption = (option: ProcessOption): boolean => VECTOR_TYPES.has(option.type);
 
+/** A Setting Overrides option's «not overridden» (G01·Н §12): the printer's own value holds. */
+export const NIL = 'nil';
+const isNil = (option: ProcessOption, value: SettingValue): boolean => option.nullable === true && value === NIL;
+
 /**
  * Numeric bound from the schema, or `undefined` when it isn't a number at all.
  * Float literals are normalised by the generator, but a handful of bounds are
@@ -99,6 +103,7 @@ export function baselineForDisplay(option: ProcessOption, presetValue?: SettingV
  * uses even for numeric options.
  */
 export function serializeSetting(option: ProcessOption, value: SettingValue): string | string[] {
+  if (isNil(option, value)) return NIL;
   if (isVectorOption(option)) {
     const parts = Array.isArray(value) ? value.map(String) : String(value).split(',');
     return parts.map((p) => p.trim()).filter((p) => p !== '');
@@ -190,6 +195,7 @@ function scalarRefusal(type: ProcessOption['type'], value: SettingValue, option:
 
 /** Why this slicer's option does not take a value as it is (`NotTaken`, without the slicer it was set under), or `null`. */
 export function optionRefusal(option: ProcessOption, value: SettingValue): NotTaken | null {
+  if (isNil(option, value)) return null;
   let refusals: ('form' | 'range' | null)[];
   if (isVectorOption(option)) {
     const element = option.type === 'coBools' ? 'coBool' : option.type === 'coFloats' ? 'coFloat' : 'coFloatOrPercent';

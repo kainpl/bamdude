@@ -39,8 +39,9 @@ describe('SliceModal – keeping a filament pick', () => {
   });
 
   it('forgets which slots were chosen when the plate layout changes', () => {
-    // A new slot count picks every slot again with an automatic origin.
-    expect(modalSource).toContain("forEachFilament((slot) => ({ kind: 'reset', pick: pickFilament(data, slot) }))");
+    // A new slot count of the file picks every slot of the file again with an automatic origin; an
+    // added slot keeps its own (G01·Н §13).
+    expect(modalSource).toContain("forEachFilament((slot) => ({ kind: 'reset', pick: pickFilament(data, slot) }), fileSlots)");
     const person: ChoiceField = { ref: { source: 'standard', id: 'x' }, origin: 'person', gone: false };
     expect(applyChoice(person, { kind: 'reset', pick: null }, POLICIES.sliceFilament).field.origin).toBe('auto');
   });

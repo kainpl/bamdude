@@ -13,6 +13,7 @@ import { autoAssignRackPositions, rackOptionsForGroup } from '../../utils/nozzle
 import { Select } from '../Select';
 import { SlotPicker, type SlotOption } from './SlotPicker';
 import { useFilamentLabels } from './useFilamentLabels';
+import { MixedFilamentList } from '../MixedFilamentList';
 import { RoutingChannelDetails } from './RoutingChannelDetails';
 import { checkedSlotStatus } from './feasibility';
 import type { FilamentMappingProps, RackGroupInfo } from './types';
@@ -541,6 +542,8 @@ export function FilamentMapping({
             </div>
             );
           })}
+          {/* The plate's mixes: under its filaments, apart from them, with no tray to pick (G01·Н §8). */}
+          <MixedFilamentList mixes={filamentReqs?.mixed_filaments} filaments={filamentReqs?.filaments} />
           <div className="text-xs text-bambu-gray">
             {t('printModal.totalCost')}{' '}
             <span className="text-white">

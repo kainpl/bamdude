@@ -14,10 +14,12 @@ filament (:func:`read_plate_filaments` says when it is needed):
 2. :func:`finish_plate_filaments` – the rows sorted and given their nozzle,
    rack group and the plate's track-switch plan.
 
-Which rows the Slice dialog marks used is :func:`plate_model_slots`, the same
-function the slice job's filament substitution starts from
+Which rows the Slice dialog marks used is :func:`plate_model_slots` with the
+components of every mix among them (``with_mix_components``, G01·Н §6), the same
+set the slice job's filament substitution starts from
 (``slicer_3mf_convert.plate_used_slots``); the dialog adds the process slots of
-its own settings as the job adds those of the settings it runs with.
+its own settings, and the components of a mix they name, as the job adds those
+of the settings it runs with.
 """
 
 from __future__ import annotations
@@ -30,12 +32,26 @@ import defusedxml.ElementTree as ET
 
 from backend.app.services.filament_requirements import annotate_rack_groups
 from backend.app.services.track_switch_plan import read_track_switch_plan
+from backend.app.utils.mixed_filaments import (
+    has_layer_height_profile,
+    mix_dict,
+    mixes_follow_physical,
+    physical_slot_count,
+    plate_mix_components,
+    plate_mixes,
+    project_mixes,
+    with_mix_components,
+)
 from backend.app.utils.threemf_tools import (
+    empty_plates,
     expand_to_project_slots,
     extract_nozzle_mapping_from_3mf,
+    extract_plate_extruder_set_from_3mf,
     extract_project_filaments_from_3mf,
+    extract_support_filament_slots_from_3mf,
     plate_model_slots,
     plate_object_slot_settings,
+    plate_tool_change_slots,
     project_slot_settings,
     slice_filament_is_used,
 )
@@ -52,6 +68,17 @@ class PlateFilaments:
     project_slot_settings: dict[str, object] = field(default_factory=dict)
     # An unsliced project whose plate names no filament: a preview slice says which rows are used.
     needs_preview: bool = False
+    # The mixes the plate prints (``mixed_filaments.mix_dict``, the file's slot numbers): never rows.
+    mixed_filaments: list[dict] = field(default_factory=list)
+    # The Slice dialog only (``full_slots``): every mix of the project – its recipes expand the
+    # process slots of the dialog's own settings – how many slots are physical, whether the mixes
+    # stand after them, and whether the project has a variable layer height.
+    project_mixes: list[dict] = field(default_factory=list)
+    # The Slice dialog only: the slots of the mixes the plate's geometry prints (:func:`plate_model_mixes`).
+    model_mixes: list[int] | None = None
+    physical_slots: int | None = None
+    mixes_follow_physical: bool = True
+    variable_layer_height: bool = False
 
 
 def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
@@ -61,8 +88,10 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
     root = ET.fromstring(zf.read("Metadata/slice_info.config").decode())
     if plate_id is None:
         elements = root.findall(".//filament")
+        components = plate_mix_components(root)
     else:
         elements = []
+        components = frozenset()
         for plate_elem in root.findall(".//plate"):
             plate_index = None
             for meta in plate_elem.findall("metadata"):
@@ -74,6 +103,7 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
                     break
             if plate_index == plate_id:
                 elements = plate_elem.findall("filament")
+                components = plate_mix_components(plate_elem)
                 break
     rows = []
     for filament_elem in elements:
@@ -83,7 +113,7 @@ def _slice_info_rows(zf: zipfile.ZipFile, plate_id: int | None) -> list[dict]:
             used_grams = float(filament_elem.get("used_g", "0"))
         except (ValueError, TypeError):
             used_grams = 0
-        if slice_filament_is_used(filament_elem, used_grams) and filament_id:
+        if slice_filament_is_used(filament_elem, used_grams, mix_components=components) and filament_id:
             rows.append(
                 {
                     "slot_id": int(filament_id),
@@ -107,8 +137,9 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
 
     ``full_slots`` (the Slice dialog only) widens the rows to every project
     slot (#2712) and marks a row used when :func:`plate_model_slots` names its
-    slot – the plate's geometry, else what its slice used – rather than when an
-    earlier slice did: a slot that slice printed only for supports since
+    slot – the plate's geometry, else what its slice used – or a mix among
+    those slots is made of it (``with_mix_components``, G01·Н §6), rather than
+    when an earlier slice did: a slot that slice printed only for supports since
     switched off is not the plate's, and a row the dialog offers must be one
     the slice job keeps. Print-time AMS matching leaves it off and gets the
     used-only list it depends on.
@@ -119,10 +150,16 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
     out = PlateFilaments()
     with zipfile.ZipFile(file_path, "r") as zf:
         filaments = _slice_info_rows(zf, plate_id)
+        # The project's mixes: a mix the plate's objects print opens the rows of its components (§6).
+        mixes = project_mixes(zf)
+        read: dict[str, set[int] | None] = {}
 
         def model_slots() -> set[int] | None:
-            # Read only when asked: the geometry of a large mesh takes time, and print-time matching needs none.
-            return plate_model_slots(zf, plate_id) if plate_id is not None and plate_id > 0 else None
+            # Read only when asked, and once: the geometry of a large mesh takes time, and
+            # print-time matching needs none.
+            if "model" not in read:
+                read["model"] = plate_model_slots(zf, plate_id) if plate_id is not None and plate_id > 0 else None
+            return read["model"]
 
         # Re-slicing a source that already carries slice_info (#2712). The rows
         # above answer "what does this plate consume", which is what print-time
@@ -134,6 +171,7 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
         if full_slots and filaments:
             filaments = expand_to_project_slots(zf, filaments)
             if (own := model_slots()) is not None:
+                own = with_mix_components(own, mixes)
                 for filament in filaments:
                     filament["used_in_plate"] = filament["slot_id"] in own
 
@@ -159,9 +197,71 @@ def read_plate_filaments(file_path: Path, plate_id: int | None, full_slots: bool
             filaments = extract_project_filaments_from_3mf(zf)
             used = model_slots() if filaments and plate_id is not None else None
             out.needs_preview = bool(filaments) and plate_id is not None and not used
-            mark_used(filaments, used)
+            mark_used(filaments, with_mix_components(used, mixes) if used else used)
+
+        # The plate's mixes, listed apart from the rows (spec §8): a sliced plate's own
+        # ``<mixed_filament>``; an unsliced one's among the slots its objects and the file's
+        # process settings print with – every mix when its objects say nothing.
+        printed = None
+        if mixes and plate_id is not None and plate_id > 0:
+            if own := model_slots():
+                printed = own | extract_support_filament_slots_from_3mf(zf, plate_id)
+            elif plate_id in empty_plates(zf):
+                printed = set()
+        out.mixed_filaments = [mix_dict(mix) for mix in plate_mixes(zf, plate_id, printed)]
+        if full_slots:
+            out.project_mixes = [mix_dict(mix) for mix in mixes]
+            out.model_mixes = plate_model_mixes(zf, plate_id, mixes)
+            out.physical_slots = physical_slot_count(zf)
+            out.mixes_follow_physical = mixes_follow_physical(zf)
+            out.variable_layer_height = has_layer_height_profile(zf)
     out.filaments = filaments
     return out
+
+
+def mix_fields(plate: PlateFilaments | None, full_slots: bool) -> dict[str, object]:
+    """The mix part of a requirements answer, the library's and the archive's alike.
+
+    ``mixed_filaments`` always; for the Slice dialog (``full_slots``) also the
+    project's mixes, the physical slot count, whether the mixes stand after the
+    physical slots and whether the project has a variable layer height. A read
+    that failed (``plate`` ``None``) answers no mixes.
+    """
+    plate = plate or PlateFilaments()
+    out: dict[str, object] = {"mixed_filaments": plate.mixed_filaments}
+    if full_slots:
+        out.update(
+            project_mixes=plate.project_mixes,
+            model_mixes=plate.model_mixes,
+            physical_slots=plate.physical_slots,
+            mixes_follow_physical=plate.mixes_follow_physical,
+            variable_layer_height=plate.variable_layer_height,
+        )
+    return out
+
+
+def plate_model_mixes(zf: zipfile.ZipFile, plate_id: int | None, mixes) -> list[int] | None:
+    """The slots of ``mixes`` the plate's geometry prints – the Slice dialog's ``model_mixes``.
+
+    The dialog's mix block for one plate is the project's mixes among its OWN
+    final slot set (spec §6, §9): this geometry, the process slots of the
+    dialog's settings on top. ``mixed_filaments`` is the plate's as designed –
+    the file's process slots in it too – so a support mix the dialog's settings
+    leave out would stay listed. The geometry is the plate's objects, parts and
+    paint and its tool changes, never ``plate_model_slots``' fallback to what a
+    slice used (physical slots only, which would hide the plate's mixes).
+    ``[]`` for a plate with no object on it (it prints nothing); ``None`` for no
+    mixes, no plate, or a plate whose geometry names no slot (a print job's 3MF
+    without its model among them) – the dialog then reads the plate's mixes as
+    designed.
+    """
+    if not mixes or plate_id is None or plate_id <= 0:
+        return None
+    geometry = extract_plate_extruder_set_from_3mf(zf, plate_id)
+    if not geometry:
+        return [] if plate_id in empty_plates(zf) else None
+    geometry |= plate_tool_change_slots(zf, plate_id)
+    return [mix.slot for mix in mixes if mix.slot in geometry]
 
 
 def mark_used(filaments: list[dict], used: set[int] | None) -> None:

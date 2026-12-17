@@ -1,14 +1,15 @@
-import { AlertTriangle, Cog, Loader2 } from 'lucide-react';
+import { AlertTriangle, Cog, Loader2, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 
 import { Modal } from './Modal';
-import SlicerSettingsPanel from './SlicerSettingsPanel';
+import SlicerSettingsPanel, { type FilamentChoice } from './SlicerSettingsPanel';
 import type { SettingValue } from '../types/slicerSettings';
 import { useSlicerHealth, type SlicerKind } from '../hooks/useSlicerHealth';
 import {
   api,
+  ApiError,
   type NozzleFlowName,
   type PresetRef,
   type SliceJobProgress,
@@ -20,10 +21,11 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSliceJobTracker } from '../contexts/SliceJobTrackerContext';
 import { useToast } from '../contexts/ToastContext';
 import { SlicePlateSelector } from './SlicePlateSelector';
-import type { DesignOverride, PlateFilament } from '../types/plates';
+import type { DesignOverride, MixedFilament, PlateFilament } from '../types/plates';
 import type { Slot } from '../utils/presetPickerUtils';
 import { useIsWideLayout } from '../hooks/useIsWideLayout';
-import { defaultDesignKeys, designOverridesField, serializeOverrides, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { defaultDesignKeys, designOverridesField, notTaken, serializeOverrides, setUnderAfter, takenValues } from '../lib/slicerSettings';
+import { loadSlicerFilamentData, useSlicerFilamentData, type SlicerFilamentData } from '../lib/slicerFilamentData';
 import { designRefusalText } from '../lib/slicerSettingsText';
 import { loadSlicerProcessData, useSlicerProcessData } from '../lib/slicerProcessData';
 import type { SlicerProcessData } from '../lib/slicerProcessData';
@@ -47,6 +49,13 @@ import {
   statesDifferentMaterial,
 } from '../utils/slicePresetPicker';
 import { BedPlateSelect } from './slicing-setup/BedPlateSelect';
+import SliceFilamentSettings, { FilamentSettingsButton } from './slice-filament/SliceFilamentSettings';
+import { filamentVariantView, printerVariants, type FilamentVariantView } from './slice-filament/variants';
+import { MixBlock } from './slice-mixes/MixBlock';
+import type { MixEditValue } from './slice-mixes/MixEditor';
+import { mixRefusalText } from './slice-mixes/mixRefusal';
+import { newSlot, renumberSlotSettings, typedAfterResize } from '../utils/slotMap';
+import { useMixPreview } from './slice-mixes/useMixPreview';
 import { PipelineSelect } from './slicing-setup/PipelineSelect';
 import { PresetFilters } from './slicing-setup/PresetFilters';
 import { PresetListStatus } from './slicing-setup/PresetListStatus';
@@ -85,6 +94,23 @@ interface SliceModalProps {
 
 // A filament field's choice key: one field per plate slot, by index.
 const filamentKey = (i: number) => `filament:${i}`;
+// An added slot's own key (G01·Н §13), apart from the file's: a new slot count of the file re-picks
+// the file's slots and leaves the added ones.
+const addedKey = (j: number) => `filament:added:${j}`;
+
+// «Add filament» (G01·Н §13, upstream #3826): the most filaments a slice carries, the file's own
+// included (the request's limit), and the formats the slice takes added slots for – a 3MF and an STL
+// (our slice door takes no STEP).
+const MAX_FILAMENTS = 16;
+const canAddFilaments = (filename: string) => /\.(3mf|stl)$/i.test(filename);
+
+// A slot added past the file's own; the colour picked on it rides on the slot.
+interface AddedSlot {
+  colour: string | null;
+}
+const NO_ADDED: AddedSlot[] = [];
+// A row of the dialog: a slot of the file, or one added.
+type FilamentRow = PlateFilament & { added?: boolean };
 
 // Per-slot preset selection helpers (pickDefault / findPreset / findPresetByName
 // / pickProcessDefault / pickFilamentForSlot) live in
@@ -270,10 +296,21 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // backend's own fallbacks. Storing a colour for every slot up front would
   // defeat that chain — a sent colour outranks the preset's own default.
   const [filamentColours, setFilamentColours] = useState<(string | null)[]>([]);
+  // Mixes tuned for this slice, by their slot IN THE FILE (G01·Н §10).
+  const [mixEdits, setMixEdits] = useState<ReadonlyMap<number, MixEditValue>>(new Map());
   // Fields whose hand-made choice left the listing and was replaced by an
   // automatic pick: 'process', or a filament slot's index.
   const [goneChoices, setGoneChoices] = useState<('process' | number)[]>([]);
   const filamentSlotCount = useRef(0);
+  // Slots added past the file's own (G01·Н §13). Kept apart from the file's slot list so a refetch, a
+  // plate change or «Slice all plates» does not drop them.
+  const [addedSlots, setAddedSlots] = useState<AddedSlot[]>([]);
+  // "Slice as designed" (upstream #2611). When on, the backend honours the
+  // source 3MF's embedded project_settings.config (the designer's own wall
+  // count, infill, …) instead of the picked process/filament profiles. Only
+  // offered when the picked printer matches the design's target model — see
+  // canUseEmbedded below.
+  const [useEmbedded, setUseEmbedded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // null = plate not yet picked (or single-plate / non-3MF — picker is skipped
@@ -427,7 +464,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // Filament slot list for the active plate. Falls back to one synthetic slot
   // for STL/STEP and any "no metadata available" case so the modal still
   // works (single dropdown, mono-color slice).
-  const filamentSlots = useMemo<PlateFilament[]>(() => {
+  const fileSlots = useMemo<PlateFilament[]>(() => {
     const reqs = filamentReqsQuery.data?.filaments ?? [];
     const base: PlateFilament[] =
       reqs.length > 0 ? (reqs as PlateFilament[]) : [{ slot_id: 1, type: '', color: '', used_grams: 0, used_meters: 0 }];
@@ -438,15 +475,43 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     }
     return base;
   }, [sliceAllPlates, filamentReqsQuery.data]);
-  const filamentPresets = filamentSlots.map((_, i) => choices.get(filamentKey(i)).ref);
-  const slotLabel = (i: number) =>
-    filamentSlots.length > 1
-      ? t('slice.filamentSlot', {
-          index: i + 1,
-          type: filamentSlots[i]?.type ?? '',
-          defaultValue: `Filament ${i + 1} (${filamentSlots[i]?.type ?? ''})`,
-        })
-      : t('slice.filament', 'Filament profile');
+  // The file's slots, then the ones added (G01·Н §13): every positional list of the dialog (profiles,
+  // colours, sides, Filament tabs) indexes this one. With the file's own settings the slice adds
+  // nothing: the added rows are neither shown nor sent, and come back when the switch is off.
+  const addedShown = useEmbedded ? NO_ADDED : addedSlots;
+  const filamentSlots = useMemo<FilamentRow[]>(
+    () => [
+      ...fileSlots,
+      ...addedShown.map((slot, j) => ({
+        slot_id: fileSlots.length + j + 1,
+        type: '',
+        color: slot.colour ?? '',
+        used_grams: 0,
+        used_meters: 0,
+        used_in_plate: true,
+        added: true,
+      })),
+    ],
+    [fileSlots, addedShown],
+  );
+  // The slot map (G01·Н §13): with slots added to a project with mixes, the mixes move up by the added
+  // count, as the slicer renumbers them. Every slot number the file names (objects, the designer's
+  // values, the support carry, the mixes) goes through it before any use; the dialog's own numbers are
+  // already the slice's. One map for the dialog and the slice (`utils/slotMap`, `SlotMap`).
+  const physicalSlots = filamentReqsQuery.data?.physical_slots ?? fileSlots.length;
+  const addedCount = addedShown.length;
+  const slotsMapped = (filamentReqsQuery.data?.project_mixes?.length ?? 0) > 0 && addedCount > 0;
+  const toSlice = useCallback(
+    (fileSlot: number) => (slotsMapped ? newSlot(fileSlot, physicalSlots, addedCount) : fileSlot),
+    [slotsMapped, physicalSlots, addedCount],
+  );
+  const sliceNumbered = useCallback(
+    <T extends Record<string, SettingValue>>(values: T): T =>
+      slotsMapped ? renumberSlotSettings(values, physicalSlots, addedCount) : values,
+    [slotsMapped, physicalSlots, addedCount],
+  );
+  const rowKey = (i: number) => (i < fileSlots.length ? filamentKey(i) : addedKey(i - fileSlots.length));
+  const filamentPresets = filamentSlots.map((_, i) => choices.get(rowKey(i)).ref);
 
   // The presets an assembled project was built from, by source and id. The
   // file itself names them by name only, and a name can exist in two sources
@@ -472,6 +537,17 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const contextReady = !platesQuery.isLoading && !needsPlatePicker && !(isAssembled && assemblyQuery.isLoading);
   const catalogue = usePresetCatalogue({ enabled: contextReady, slicer: slicer.forPresets });
   const data = catalogue.data;
+  // A row's material: the file's for a slot of its own, the picked profile's for an added one.
+  const rowType = (i: number) => {
+    const row = filamentSlots[i];
+    if (!row?.added) return row?.type ?? '';
+    const ref = filamentPresets[i];
+    return (data && ref ? findPreset(data, ref, 'filament')?.filament_type : null) ?? '';
+  };
+  const slotLabel = (i: number) =>
+    filamentSlots.length > 1
+      ? t('slice.filamentSlot', { index: i + 1, type: rowType(i), defaultValue: `Filament ${i + 1} (${rowType(i)})` })
+      : t('slice.filament', 'Filament profile');
   // The source segment and the farm switches (R2, D4): what the lists OFFER.
   // A filter replaces no choice; the automatic picks read their pick offer.
   const filters = usePresetFilters({ source: true, farmModels: true, loaded: true });
@@ -514,12 +590,6 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const embeddedProcess = platesQuery.data?.embedded_process ?? null;
   const embeddedFilaments = platesQuery.data?.embedded_filaments;
 
-  // "Slice as designed" (upstream #2611). When on, the backend honours the
-  // source 3MF's embedded project_settings.config (the designer's own wall
-  // count, infill, …) instead of the picked process/filament profiles. Only
-  // offered when the picked printer matches the design's target model — see
-  // canUseEmbedded below.
-  const [useEmbedded, setUseEmbedded] = useState(false);
   // Per-slice layout passes, both off by default. They act on the loaded
   // geometry rather than on the print config, so they apply on every slice
   // path — picked presets, embedded settings and the crash fallback alike.
@@ -536,9 +606,19 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const [designKeys, setDesignKeys] = useState<Set<string>>(new Set());
   const [designExpanded, setDesignExpanded] = useState(false);
 
-  const designOverrides = useMemo<DesignOverride[]>(
+  const fileDesignOverrides = useMemo<DesignOverride[]>(
     () => platesQuery.data?.design_overrides ?? [],
     [platesQuery.data],
+  );
+  // The designer's values in the slice's numbering (§13): the slice reads them from the file through
+  // the same map; only their keys are sent.
+  const designOverrides = useMemo<DesignOverride[]>(
+    () =>
+      fileDesignOverrides.map((o) => {
+        const values = sliceNumbered({ [o.key]: o.value as SettingValue });
+        return values[o.key] === o.value ? o : { ...o, value: values[o.key] };
+      }),
+    [fileDesignOverrides, sliceNumbered],
   );
   // The slicer that wrote the file's settings: a value the two read differently
   // is sent only to that one.
@@ -549,8 +629,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     // Unlike an arbitrary designer's layer height, a batch override is an explicit
     // choice for this prepared project. Keep it selected while allowing the user
     // to untick it or replace it through the usual per-slice controls.
-    setDesignKeys(defaultDesignKeys(designOverrides, builtFrom?.process_overrides));
-  }, [designOverrides, builtFrom?.process_overrides]);
+    setDesignKeys(defaultDesignKeys(fileDesignOverrides, builtFrom?.process_overrides));
+  }, [fileDesignOverrides, builtFrom?.process_overrides]);
 
   // Slots the slice's process settings print with beyond the geometry: a
   // support, interface, region or prime tower filament picked here, or in the
@@ -561,8 +641,40 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // picks stand in for them, as they do in the slice route. A slice as
   // designed runs with the file's own settings, read as its slicer reads them
   // – by both readings while the slicer is not known yet.
-  const objectSlotSettings = filamentReqsQuery.data?.object_slot_settings;
-  const projectSlotSettings = filamentReqsQuery.data?.project_slot_settings;
+  // Both read from the file, in the slice's numbering (§13).
+  const objectSlotSettings = useMemo(
+    () =>
+      filamentReqsQuery.data?.object_slot_settings?.map(({ own, parts }) => ({
+        own: sliceNumbered(own),
+        parts: parts.map((part) => sliceNumbered(part)),
+      })),
+    [filamentReqsQuery.data, sliceNumbered],
+  );
+  const projectSlotSettings = useMemo(() => {
+    const read = filamentReqsQuery.data?.project_slot_settings;
+    return read
+      ? {
+          designer: sliceNumbered(read.designer),
+          support_carry: sliceNumbered(read.support_carry),
+          as_designed: {
+            bambu_studio: sliceNumbered(read.as_designed.bambu_studio),
+            orcaslicer: sliceNumbered(read.as_designed.orcaslicer),
+          },
+        }
+      : undefined;
+  }, [filamentReqsQuery.data, sliceNumbered]);
+  // Every mix of the project, by its slot IN THE FILE (its identity: an edit, the block, a refusal
+  // name it so, G01·Н §10).
+  const projectMixes = useMemo<MixedFilament[]>(
+    () => filamentReqsQuery.data?.project_mixes ?? [],
+    [filamentReqsQuery.data],
+  );
+  // The same recipes in the slice's numbering, by which the slots of this dialog's settings are laid
+  // out as the slice lays them (G01·Н §6, §13).
+  const sliceRecipes = useMemo<MixedFilament[]>(
+    () => projectMixes.map((mix) => ({ ...mix, slot: toSlice(mix.slot), components: mix.components.map(toSlice) })),
+    [projectMixes, toSlice],
+  );
   const presetValuesKnown = presetValuesQuery.data?.resolved === true;
   // The preset's values as the slice runs with them: a file with supports on
   // carries its support settings over the preset (#1881) – those the file does
@@ -611,7 +723,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       const readings = sliceSlicer ? [sliceSlicer] : (['bambu_studio', 'orcaslicer'] as const);
       const slots = new Set<number>();
       for (const reading of readings) {
-        for (const slot of plateProcessFilamentSlots(projectSlotSettings?.as_designed[reading] ?? {}, objects)) {
+        for (const slot of plateProcessFilamentSlots(projectSlotSettings?.as_designed[reading] ?? {}, objects, sliceRecipes)) {
           slots.add(slot);
         }
       }
@@ -619,7 +731,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     }
     // What the slice runs with: the panel's and the file's values the slicing
     // slicer takes and no refused combination holds back.
-    if (presetValuesKnown && settled) return plateProcessFilamentSlots(settled.effective, objects);
+    if (presetValuesKnown && settled) return plateProcessFilamentSlots(settled.effective, objects, sliceRecipes);
     const base = presetValuesKnown ? sliceBaseline : projectSlotSettings?.designer;
     // The panel's values the slicer takes, less those a refused combination
     // holds back – the request leaves them out.
@@ -633,6 +745,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     return plateProcessFilamentSlots(
       effectiveProcessValues(base, designOverrides, settled ? new Set(settled.designSent) : designKeys, panelRun),
       objects,
+      sliceRecipes,
     );
   }, [
     settled,
@@ -647,7 +760,36 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     panelData,
     valueOrigin,
     objectSlotSettings,
+    sliceRecipes,
   ]);
+
+  // The project's mixes this slice prints (G01·Н §6, §9). One plate: the ones its geometry prints and
+  // the ones a process setting of the dialog prints, the same final set the rows are opened by – never
+  // the file's own process slots, which the dialog's settings replace (a plate of unknown geometry by
+  // its mixes as designed). All plates: every plate's mixes as designed – its objects' own settings
+  // among them, which the dialog reads for the asked plate only – and the dialog's, as the rows there
+  // are all open. Only these are tuned and sent.
+  const sliceMixes = useMemo<MixedFilament[]>(() => {
+    const reqs = filamentReqsQuery.data;
+    const geometry = sliceAllPlates
+      ? (platesQuery.data?.plates ?? []).flatMap((plate) => (plate.mixed_filaments ?? []).map((mix) => mix.slot))
+      : (reqs?.model_mixes ?? (reqs?.mixed_filaments ?? []).map((mix) => mix.slot));
+    // The file names a mix by its own number; the process slots are the slice's.
+    const printed = new Set([...geometry.map((slot) => toSlice(slot)), ...processSlots]);
+    return projectMixes.filter((mix) => printed.has(toSlice(mix.slot)));
+  }, [sliceAllPlates, platesQuery.data, filamentReqsQuery.data, processSlots, projectMixes, toSlice]);
+  // The number the dialog shows for a slot in the file: its number in the slice (§13).
+  const shownSlot = toSlice;
+  const editMix = useCallback(
+    (slot: number, edit: MixEditValue | null) =>
+      setMixEdits((current) => {
+        const next = new Map(current);
+        if (edit) next.set(slot, edit);
+        else next.delete(slot);
+        return next;
+      }),
+    [],
+  );
 
   // The toggle is offered only when the source carries embedded settings (a
   // real project 3MF, not an STL) AND the picked printer matches the design's
@@ -778,8 +920,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       && presetCompatibility(p, 'filament', selectedPrinterName, compatIndex) !== 'mismatch'
     );
   };
-  const forEachFilament = (event: (slot: PlateFilament, i: number) => ChoiceEvent) =>
-    filamentSlots.map((slot, i) => choices.dispatch(filamentKey(i), event(slot, i), POLICIES.sliceFilament));
+  // Every row's field – or only the file's (a new slot list re-picks those, never an added one).
+  const forEachFilament = (event: (slot: PlateFilament, i: number) => ChoiceEvent, rows: readonly PlateFilament[] = filamentSlots) =>
+    rows.map((slot, i) => choices.dispatch(rowKey(i), event(slot, i), POLICIES.sliceFilament));
 
   // The first pick: once the listing AND the dialog's own context are in. The
   // printer is picked here; the process and the filaments follow from the
@@ -817,24 +960,46 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // plate is not slot 2 of the old one): every slot is picked again and its
   // origin is automatic. The same count on another plate re-checks the
   // automatic picks against the slots' materials.
+  // The FILE's slot list only: an added slot keeps its pick (G01·Н §13).
   useEffect(() => {
     if (!seeded || !data) return;
-    const count = filamentSlots.length;
+    const count = fileSlots.length;
     if (filamentSlotCount.current !== count) {
       for (let i = count; i < filamentSlotCount.current; i++) choices.forget(filamentKey(i));
       filamentSlotCount.current = count;
-      forEachFilament((slot) => ({ kind: 'reset', pick: pickFilament(data, slot) }));
+      forEachFilament((slot) => ({ kind: 'reset', pick: pickFilament(data, slot) }), fileSlots);
       setGoneChoices((gone) => (gone.some((g) => g !== 'process') ? gone.filter((g) => g === 'process') : gone));
       return;
     }
-    forEachFilament((slot) => ({ kind: 'printerChanged', usable: filamentUsable(data, slot), repick: () => pickFilament(data, slot) }));
+    forEachFilament(
+      (slot) => ({ kind: 'printerChanged', usable: filamentUsable(data, slot), repick: () => pickFilament(data, slot) }),
+      fileSlots,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seeded, filamentSlots]);
+  }, [seeded, fileSlots]);
 
-  // A colour belongs to its slot: a renumbered slot list drops the picks.
+  // A colour belongs to its slot: a renumbered slot list of the file drops the picks of its slots; an
+  // added slot keeps its own on itself.
   useEffect(() => {
-    setFilamentColours((current) => resizeColourOverrides(current, filamentSlots.length));
-  }, [filamentSlots]);
+    setFilamentColours((current) => resizeColourOverrides(current, fileSlots.length));
+  }, [fileSlots]);
+  // Each row's colour pick, the file's slots then the added ones.
+  const colourPicks = useMemo(
+    () => [...fileSlots.map((_, i) => filamentColours[i] ?? null), ...addedShown.map((slot) => slot.colour)],
+    [fileSlots, filamentColours, addedShown],
+  );
+  const pickColour = (i: number, colour: string) => {
+    if (i < fileSlots.length) {
+      setFilamentColours((current) => {
+        const next = resizeColourOverrides([...current], fileSlots.length);
+        next[i] = colour;
+        return next;
+      });
+      return;
+    }
+    const j = i - fileSlots.length;
+    setAddedSlots((current) => current.map((slot, k) => (k === j ? { ...slot, colour } : slot)));
+  };
 
   // A new listing (a refresh, a cloud change). An automatic pick that left it
   // or stopped being usable is picked again; a process or filament chosen by
@@ -902,7 +1067,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
 
   const fieldBlocks = (key: string) => blocksSubmit(choices.get(key), true);
   const choiceBlocked =
-    fieldBlocks('printer') || fieldBlocks('process') || filamentSlots.some((_, i) => fieldBlocks(filamentKey(i)));
+    fieldBlocks('printer') || fieldBlocks('process') || filamentSlots.some((_, i) => fieldBlocks(rowKey(i)));
 
   // What a request may carry: nothing blocked, every ref listed in the
   // current catalogue. Slicing and saving a set both ask it right before
@@ -922,6 +1087,10 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // for the slice it will send (G01·П1 §11) – the plan reads the colours, the arrange and the
   // support slots of the process overrides. `data` is the slicing slicer's process data and
   // `sending` its judgement of the panel; both null when nothing of the panel is sent.
+  const mixEditsBody = sliceMixes.flatMap((mix) => {
+    const edit = mixEdits.get(mix.slot);
+    return edit ? [{ slot: mix.slot, ...edit }] : [];
+  });
   const sliceBody = (data: SlicerProcessData | null, sending: ReturnType<typeof settle> | null): SliceRequest => {
     const processOverridesBody = data && sending ? serializeOverrides(sending.sent, data.schema) : {};
     return {
@@ -935,7 +1104,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // The colour each slot is printed in, so the sliced file stops recording
       // the CLI's #00AE42 whatever was picked (#2977). An untouched slot sends
       // the source plate's colour, or "" when it has none.
-      filament_colours: filamentColoursPayload(filamentSlots, filamentColours),
+      filament_colours: filamentColoursPayload(filamentSlots, colourPicks),
       // Always send a concrete plate number when the source is multi-plate;
       // omit otherwise so the backend default applies for STL / single-plate
       // 3MF sources where the concept doesn't apply.
@@ -961,6 +1130,10 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // mutually exclusive by construction (#2622).
       ...designOverridesField(useEmbedded, designOverrides, sending ? new Set(sending.designSent) : designKeys),
       ...(Object.keys(processOverridesBody).length > 0 ? { process_overrides: processOverridesBody } : {}),
+      // The mixes tuned here, each by its slot in the file; on either path (G01·Н §10).
+      ...(mixEditsBody.length > 0 ? { mix_edits: mixEditsBody } : {}),
+      // The slots added after the file's own, before its mixes (§13); none with the file's own settings.
+      ...(addedCount > 0 ? { added_slots: addedCount } : {}),
     };
   };
 
@@ -982,6 +1155,22 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     previewBody,
   );
   const plan = previewBody ? planPreview.data : undefined;
+  // The mix preview (G01·Н §11): for a project with mixes, on any profile and with the file's own
+  // settings – the swatch, the broken-mix check and the sublayer notes come from it alone.
+  const mixPreviewBody: SliceRequest | null =
+    projectMixes.length > 0 &&
+    filamentReqsQuery.isSuccess &&
+    selectionSendable() &&
+    (panelSlicer === null || panelData !== null)
+      ? sliceBody(panelData, settled)
+      : null;
+  const mixPreview = useMixPreview(
+    source.kind === 'libraryFile' ? { libraryFileId: source.id } : { archiveId: source.id },
+    mixPreviewBody,
+  );
+  const mixAnswer = mixPreviewBody ? mixPreview.data : undefined;
+  // Bambu Studio does not slice a broken mix: Slice waits while a sliced plate prints one.
+  const mixBroken = (mixAnswer?.plates ?? []).some((plate) => plate.mixes.some((mix) => mix.broken));
   // On all plates one map goes to every plate: said when a person picked a
   // side or a plate keeps its own map – the plan's word once it has answered;
   // while the next body is asked, the last answer still shown was about
@@ -996,6 +1185,185 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       : showSidePickers &&
         !autoArrange &&
         (sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map)));
+
+  // The Filament tab of each row (G01·Н §12): what a person set there, the slicer each value was
+  // set under and the designer's values switched on – per row of the file's slot list they were set
+  // on (an added row's after them); another list starts them afresh, as a new count renumbers the
+  // slots.
+  const [filamentTab, setFilamentTab] = useState<{
+    slots: PlateFilament[] | null;
+    typed: Record<string, SettingValue>[];
+    setUnder: Record<string, SlicerKind>[];
+    design: (Set<string> | undefined)[];
+  }>({ slots: null, typed: [], setUnder: [], design: [] });
+  const [openFilamentRow, setOpenFilamentRow] = useState<number | null>(null);
+  const filamentTabCurrent = filamentTab.slots === fileSlots;
+  const typedFilament = (i: number) => (filamentTabCurrent ? (filamentTab.typed[i] ?? {}) : {});
+  const filamentSetUnder = (i: number) => (filamentTabCurrent ? (filamentTab.setUnder[i] ?? {}) : {});
+  // A row the slice prints: the plate's geometry or a process setting uses its slot.
+  const rowPrinted = (slot: PlateFilament, i: number) =>
+    slot.used_in_plate !== false || processSlots.has(slot.slot_id ?? i + 1);
+  // The designer's filament settings of each row's slot in the file; an added slot has none (its
+  // number may be a mix's in the file, §13).
+  const designFilament = platesQuery.data?.design_filament_overrides;
+  const filamentOffers = useMemo(
+    () => filamentSlots.map((slot, i) => (slot.added ? [] : (designFilament?.[String(slot.slot_id ?? i + 1)] ?? []))),
+    [filamentSlots, designFilament],
+  );
+  // A machine-coupled value waits for a person, as the process side's does.
+  const filamentDesignKeys = (i: number) =>
+    (filamentTabCurrent ? filamentTab.design[i] : undefined) ?? defaultDesignKeys(filamentOffers[i]);
+  const setFilamentValues = (i: number, next: Record<string, SettingValue>, changed?: string) =>
+    setFilamentTab((current) => {
+      const live = current.slots === fileSlots;
+      const typed = live ? [...current.typed] : [];
+      const setUnder = live ? [...current.setUnder] : [];
+      setUnder[i] = setUnderAfter(setUnder[i] ?? {}, typed[i] ?? {}, next, panelSlicer, changed);
+      typed[i] = next;
+      return { slots: fileSlots, typed, setUnder, design: live ? current.design : [] };
+    });
+  const toggleFilamentDesign = (i: number, key: string, on: boolean) =>
+    setFilamentTab((current) => {
+      const live = current.slots === fileSlots;
+      const design = live ? [...current.design] : [];
+      const keys = new Set(design[i] ?? defaultDesignKeys(filamentOffers[i]));
+      if (on) keys.add(key);
+      else keys.delete(key);
+      design[i] = keys;
+      return live ? { ...current, design } : { slots: fileSlots, typed: [], setUnder: [], design };
+    });
+  const filamentTyped = filamentTabCurrent && filamentTab.typed.some((v) => v !== undefined && Object.keys(v).length > 0);
+  // The tab's data, read once something of it is in play: a row opened, a value set, a designer's value.
+  const filamentWork =
+    !useEmbedded && (openFilamentRow !== null || filamentTyped || filamentOffers.some((offer) => offer.length > 0));
+  const { data: filamentData } = useSlicerFilamentData(filamentWork ? panelSlicer : null);
+  // Each row's profile flattened by the slicing slicer's sidecar: the values the tab shows and a
+  // value set there is compared with. Asked for a row opened or holding values.
+  const filamentProfiles = useQueries({
+    queries: filamentSlots.map((_, i) => {
+      const ref = filamentPresets[i];
+      return {
+        queryKey: ['slicer-preset-values', 'filament', ref?.source, ref?.id, sliceSlicer],
+        queryFn: () => api.getSlicerPresetValues(ref as PresetRef, sliceSlicer, 'filament'),
+        enabled: ref != null && !useEmbedded && (openFilamentRow === i || Object.keys(typedFilament(i)).length > 0),
+        staleTime: 5 * 60_000,
+      };
+    }),
+  });
+  // Where a value set for a row goes: the variants of the sides the plan may put it on, at each
+  // side's flow – the preview names the sides by the slice's own rule; without a preview, any.
+  const filamentPrinter = useMemo(
+    () => printerVariants(printerValuesQuery.data?.resolved ? printerValuesQuery.data.values : undefined, profileExtruders),
+    [printerValuesQuery.data, profileExtruders],
+  );
+  const planFlows = useMemo(
+    () => Object.fromEntries((plan?.extruders ?? []).map((e) => [e.extruder, e.flow])) as Record<number, string | null>,
+    [plan],
+  );
+  const filamentViews: (FilamentVariantView | null)[] = filamentSlots.map((_, i) => {
+    const answer = filamentProfiles[i]?.data;
+    if (!answer) return null;
+    const sides = plan?.filaments.find((f) => f.index === i + 1)?.sides ?? null;
+    return filamentVariantView(answer.resolved ? answer.values : {}, filamentPrinter, sides, planFlows);
+  });
+  // The designer's values of a row, each as the variant shown holds it.
+  const filamentDesign = (i: number): DesignOverride[] => {
+    const variant = filamentViews[i]?.variants[0];
+    return filamentOffers[i].map(({ key, value, by_variant, printer_coupled }) => ({
+      key,
+      value: variant !== undefined && by_variant[variant] !== undefined ? by_variant[variant] : value,
+      printer_coupled,
+    }));
+  };
+  // A row's values judged as its tab shows them: what the slice is sent of them.
+  const settleFilament = (data: SlicerFilamentData, i: number) => {
+    const values = typedFilament(i);
+    const offered = filamentDesign(i);
+    if (Object.keys(values).length === 0 && offered.length === 0) return null;
+    return settleSlice({
+      schema: data.schema,
+      checks: [],
+      values,
+      baseline: filamentViews[i]?.baseline,
+      baselineKnown: filamentProfiles[i]?.data?.resolved === true,
+      origin: { slicer: panelSlicer, setUnder: filamentSetUnder(i) },
+      design: { offered, selected: filamentDesignKeys(i), slicer: designSlicer },
+    });
+  };
+  // Each row's button: how many of its values the slice is sent, and whether one is not taken.
+  const filamentRows = filamentSlots.map((slot, i) => {
+    const settled = filamentData && rowPrinted(slot, i) ? settleFilament(filamentData, i) : null;
+    const origin = { slicer: panelSlicer, setUnder: filamentSetUnder(i) };
+    return {
+      changed: settled ? new Set([...Object.keys(settled.sent), ...settled.designSent]).size : 0,
+      invalid:
+        filamentData != null &&
+        Object.entries(typedFilament(i)).some(([key, value]) => value !== '' && notTaken(filamentData.schema, key, value, origin) !== null),
+    };
+  });
+  // What the slice carries of the rows' tabs, per entry of `filament_presets`; nothing with the
+  // file's own settings, nothing of a row the slice does not print.
+  const filamentFields = (data: SlicerFilamentData | null): Pick<SliceRequest, 'filament_overrides' | 'filament_design_overrides'> => {
+    if (useEmbedded || !data) return {};
+    const rows = filamentSlots.map((slot, i) => (rowPrinted(slot, i) ? settleFilament(data, i) : null));
+    const overrides = rows.map((row) => (row && Object.keys(row.sent).length > 0 ? serializeOverrides(row.sent, data.schema) : null));
+    const design = rows.map((row) => (row && row.designSent.length > 0 ? row.designSent : null));
+    return {
+      ...(overrides.some((o) => o !== null) ? { filament_overrides: overrides } : {}),
+      ...(design.some((d) => d !== null) ? { filament_design_overrides: design } : {}),
+    };
+  };
+
+  // «Add filament» (G01·Н §13): a row after the file's own (and the earlier added ones), starting
+  // from row 1's profile and that profile's colour, else row 1's colour; picked as by hand, so no
+  // automatic pick replaces it. Only the last added row is removed, and not while a process setting
+  // prints with it: the panel's typed values follow (a mix they name moves, a value naming the gone
+  // slot goes), as do the row's side and Filament tab.
+  const showAddFilament = canAddFilaments(source.filename) && !useEmbedded;
+  const atFilamentLimit = filamentSlots.length >= MAX_FILAMENTS;
+  const highestProcessSlot = Math.max(0, ...processSlots);
+  // A project without mixes leaves out the added slots past the last one a setting prints with (a
+  // gap before it stays; `slot_count_for_slice`); with mixes, or an STL, every slot is kept.
+  const trimsAddedSlots = /\.3mf$/i.test(source.filename) && projectMixes.length === 0;
+  const resizeAdded = (before: number, after: number) => {
+    const next = typedAfterResize(processOverrides, physicalSlots, before, after, projectMixes.length > 0);
+    const moved = Object.keys(next).length !== Object.keys(processOverrides).length
+      || Object.entries(next).some(([key, value]) => value !== processOverrides[key]);
+    if (moved) {
+      setOverridesSetUnder((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key in next)));
+      setProcessOverrides(next);
+    }
+  };
+  const addFilament = () => {
+    if (atFilamentLimit) return;
+    const preset = filamentPresets[0] ?? null;
+    const own = data && preset ? findPreset(data, preset, 'filament')?.filament_colour : null;
+    const j = addedSlots.length;
+    choices.dispatch(addedKey(j), { kind: 'personPicked', ref: preset }, POLICIES.sliceFilament);
+    setAddedSlots((current) => [...current, { colour: own || colourPicks[0] || fileSlots[0]?.color || null }]);
+    resizeAdded(j, j + 1);
+  };
+  const removeLastFilament = () => {
+    const j = addedSlots.length - 1;
+    if (j < 0) return;
+    const idx = fileSlots.length + j;
+    choices.forget(addedKey(j));
+    setAddedSlots((current) => current.slice(0, -1));
+    setSides((current) => current.slice(0, idx));
+    setFilamentTab((current) =>
+      current.slots === fileSlots
+        ? {
+            ...current,
+            typed: current.typed.slice(0, idx),
+            setUnder: current.setUnder.slice(0, idx),
+            design: current.design.slice(0, idx),
+          }
+        : current,
+    );
+    setOpenFilamentRow((open) => (open === idx ? null : open));
+    setGoneChoices((gone) => gone.filter((g) => g !== idx));
+    resizeAdded(j + 1, j);
+  };
 
   const enqueueMutation = useMutation({
     mutationFn: async () => {
@@ -1012,7 +1380,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // not take, or that a refused combination holds back, is not sent.
       const data = !useEmbedded && panelSlicer !== null ? await loadSlicerProcessData(panelSlicer) : null;
       const sending = data ? settle(data) : null;
-      const body = sliceBody(data, sending);
+      // The rows' Filament tabs, judged by the same slicer's tab (G01·Н §12).
+      const filament = filamentWork && panelSlicer !== null ? await loadSlicerFilamentData(panelSlicer) : null;
+      const body = { ...sliceBody(data, sending), ...filamentFields(filament) };
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }
@@ -1023,8 +1393,13 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       onClose();
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      setErrorMessage(msg);
+      // A refusal about the project's mixes names the slot in the file: said again here from its
+      // code and facts, with the number this dialog shows (G01·Н §9, §10).
+      const mixText =
+        err instanceof ApiError
+          ? mixRefusalText(t, err.code, { slot: err.mixSlot, reason: err.reason, field: err.mixField }, shownSlot)
+          : null;
+      setErrorMessage(mixText ?? (err instanceof Error ? err.message : String(err)));
     },
   });
 
@@ -1044,8 +1419,30 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const isReady =
     selectionSendable() &&
     filamentReqsQuery.isSuccess &&
-    (!isMultiPlate || sliceAllPlates || selectedPlate != null);
+    (!isMultiPlate || sliceAllPlates || selectedPlate != null) &&
+    !mixBroken;
   const isEnqueuing = enqueueMutation.isPending;
+
+  // The settings panel's slot pickers (supports, regions, the prime tower): the rows by the profile
+  // picked for them, then the project's mixes, which the panel offers where the slicer's own GUI
+  // does (G01·Н §9). A bare number field would make a person count slots by hand.
+  const filamentChoices: FilamentChoice[] = [
+    ...filamentSlots.map((row, idx) => {
+      const ref = filamentPresets[idx] ?? null;
+      const preset = data && ref ? findPreset(data, ref, 'filament') : null;
+      return {
+        index: idx + 1,
+        label: preset?.name || row.type || t('slice.filamentSlotUnset'),
+        color: colourPicks[idx] || row.color || undefined,
+      };
+    }),
+    ...projectMixes.map((mix) => ({
+      index: shownSlot(mix.slot),
+      label: t('mixedFilaments.label', { slot: shownSlot(mix.slot) }),
+      color: mix.colour || undefined,
+      mix: true,
+    })),
+  ];
 
   // Saved preset bundles (#1425) — load a saved printer / process / filament /
   // bed selection into this dialog with one pick, or save the current one for
@@ -1112,7 +1509,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     // silence: a set saved before the server checked the name can carry
     // anything, and an OrcaSlicer-only plate means nothing to Bambu Studio.
     if (bed.applyFromSet(picked.bed_type).result === 'applied') changed.push(t('slice.bedType.label', 'Bed plate'));
-    out.filaments.forEach((entry, i) => apply(filamentKey(i), slotLabel(i), entry, POLICIES.sliceFilament));
+    out.filaments.forEach((entry, i) => apply(rowKey(i), slotLabel(i), entry, POLICIES.sliceFilament));
     // The set's sides by position; a row it does not fill keeps its own.
     if (out.sides) {
       const setSidesOut = out.sides;
@@ -1428,13 +1825,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                       .map((field) =>
                         field === 'process'
                           ? t('slice.process', 'Process profile')
-                          : filamentSlots.length > 1
-                            ? t('slice.filamentSlot', {
-                                index: field + 1,
-                                type: filamentSlots[field]?.type ?? '',
-                                defaultValue: `Filament ${field + 1} (${filamentSlots[field]?.type ?? ''})`,
-                              })
-                            : t('slice.filament', 'Filament profile'),
+                          : slotLabel(field),
                       )
                       .join(', '),
                     defaultValue:
@@ -1504,15 +1895,14 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                 // have to think about slots their plate doesn't
                 // paint with. used_in_plate defaults to true when
                 // missing (sliced 3MFs and the no-flag legacy path).
-                const isUsed = slot.used_in_plate !== false || processSlots.has(slot.slot_id ?? idx + 1);
-                const baseLabel =
-                  filamentSlots.length > 1
-                    ? t('slice.filamentSlot', {
-                        index: idx + 1,
-                        type: slot.type,
-                        defaultValue: `Filament ${idx + 1} (${slot.type || ''})`,
-                      })
-                    : t('slice.filament', 'Filament profile');
+                const slotNumber = slot.slot_id ?? idx + 1;
+                const isUsed = slot.used_in_plate !== false || processSlots.has(slotNumber);
+                const baseLabel = slotLabel(idx);
+                // An added slot nothing prints with yet is left out of a project without mixes: said
+                // until a setting uses it or a later one. Only the last added row is removed.
+                const addedUnused = slot.added && trimsAddedSlots && slotNumber > highestProcessSlot;
+                const isLastAdded = slot.added === true && idx === filamentSlots.length - 1;
+                const removeBlocked = processSlots.has(slotNumber);
                 const label = isUsed
                   ? baseLabel
                   : `${baseLabel} ${t('slice.notUsedByPlate', '– not used by this plate')}`;
@@ -1535,23 +1925,35 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                       onShowAll={showAll}
                       onChange={(ref) => {
                         setGoneChoices((gone) => gone.filter((g) => g !== idx));
-                        pickByHand(filamentKey(idx), ref, POLICIES.sliceFilament);
+                        pickByHand(rowKey(idx), ref, POLICIES.sliceFilament);
                       }}
                       disabled={isEnqueuing || !isUsed || useEmbedded}
                       // Every filament row, single-slot ones included: an STL
                       // is exactly the source with no colour anywhere else to
                       // inherit.
                       colour={{
-                        value: filamentColours[idx] ?? slot.color,
+                        value: colourPicks[idx] ?? slot.color,
                         label: t('slice.filamentColour'),
-                        onChange: (colour) =>
-                          setFilamentColours((current) => {
-                            const next = resizeColourOverrides([...current], filamentSlots.length);
-                            next[idx] = colour;
-                            return next;
-                          }),
+                        onChange: (colour) => pickColour(idx, colour),
                       }}
                     />
+                    {(addedUnused || isLastAdded) && (
+                      <div className="flex items-start justify-between gap-2 pl-1">
+                        <p className="text-xs text-bambu-gray/70">{addedUnused ? t('slice.addedFilamentUnused') : null}</p>
+                        {isLastAdded && (
+                          <button
+                            type="button"
+                            onClick={removeLastFilament}
+                            disabled={isEnqueuing || removeBlocked}
+                            data-hint={removeBlocked ? t('slice.removeFilamentInUse') : undefined}
+                            className="flex-shrink-0 inline-flex items-center gap-1 text-xs px-2 py-1 text-bambu-gray hover:text-white border border-bambu-dark-tertiary rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                            {t('slice.removeFilament')}
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {showSidePickers && isUsed && profileExtruders && (
                       <SidePicker
                         filament={baseLabel}
@@ -1571,9 +1973,75 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                         disabled={isEnqueuing}
                       />
                     )}
+                    {/* The row's Filament tab (G01·Н §12): none for a slot the slice does not print, none
+                        with the file's own settings. */}
+                    {isUsed && !useEmbedded && (
+                      <FilamentSettingsButton
+                        filament={baseLabel}
+                        open={openFilamentRow === idx}
+                        changed={filamentRows[idx].changed}
+                        invalid={filamentRows[idx].invalid}
+                        onToggle={() => setOpenFilamentRow((open) => (open === idx ? null : idx))}
+                        disabled={isEnqueuing}
+                      />
+                    )}
+                    {isUsed && !useEmbedded && openFilamentRow === idx && (
+                      <SliceFilamentSettings
+                        slicer={panelSlicer}
+                        idPrefix={`slice-filament-${idx}`}
+                        view={filamentViews[idx]}
+                        profileResolved={filamentProfiles[idx]?.data?.resolved ?? filamentProfiles[idx]?.isLoading ?? true}
+                        profileReason={
+                          filamentProfiles[idx]?.data?.reason ?? (filamentProfiles[idx]?.isError ? 'sidecar_unavailable' : undefined)
+                        }
+                        printerValues={printerValuesQuery.data?.resolved ? printerValuesQuery.data.values : undefined}
+                        values={typedFilament(idx)}
+                        onChange={(next, changed) => setFilamentValues(idx, next, changed)}
+                        valuesSetUnder={filamentSetUnder(idx)}
+                        design={filamentDesign(idx)}
+                        designSelected={filamentDesignKeys(idx)}
+                        onToggleDesign={(key, on) => toggleFilamentDesign(idx, key, on)}
+                        designSlicer={designSlicer}
+                        sideAdvice={showSidePickers}
+                        disabled={isEnqueuing}
+                      />
+                    )}
                   </div>
                 );
               })
+            )}
+            {showAddFilament && data && !filamentReqsQuery.isLoading && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={addFilament}
+                  disabled={isEnqueuing || atFilamentLimit || filamentPresets[0] == null}
+                  className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-bambu-green/20 hover:bg-bambu-green/30 text-bambu-green border border-bambu-green/40 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  {t('slice.addFilament')}
+                </button>
+                {atFilamentLimit && (
+                  <span className="text-xs text-bambu-gray/70">{t('slice.filamentLimitReached', { max: MAX_FILAMENTS })}</span>
+                )}
+              </div>
+            )}
+            {!filamentReqsQuery.isLoading && (
+              <MixBlock
+                mixes={sliceMixes}
+                preview={mixAnswer}
+                // The file's slots: a mix's components are slots of the file.
+                filaments={fileSlots.map((row, idx) => ({
+                  slot_id: row.slot_id ?? idx + 1,
+                  // A slice with the file's own settings prints the mixes from the file's colours.
+                  color: (useEmbedded ? null : colourPicks[idx]) || row.color,
+                  type: row.type,
+                }))}
+                edits={mixEdits}
+                onEdit={editMix}
+                shown={shownSlot}
+                disabled={isEnqueuing}
+              />
             )}
             {allPlatesNote && (
               <p role="status" className="text-xs text-bambu-gray">
@@ -1631,6 +2099,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                   <div className="mt-3 border-t border-bambu-dark-tertiary pt-3">
                     <SlicerSettingsPanel
                       slicer={panelSlicer}
+                      filamentChoices={filamentChoices}
                       values={processOverrides}
                       onChange={changeProcessOverrides}
                       valuesSetUnder={overridesSetUnder}

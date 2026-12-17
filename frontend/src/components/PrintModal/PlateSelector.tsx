@@ -6,6 +6,7 @@ import type { PlateSelectorProps } from './types';
 import { withMediaToken } from '../../api/client';
 import { formatDuration } from '../../utils/date';
 import { resolveSpoolColorName } from '../../utils/colors';
+import { MixedFilamentList } from '../MixedFilamentList';
 import { getBedTypeInfo } from '../../utils/bedType';
 
 /**
@@ -228,6 +229,12 @@ export function PlateSelector({
                 ))}
               </div>
             )}
+            {/* The plate's mixes, apart from its filaments (G01·Н §8). */}
+            <MixedFilamentList
+              mixes={active.mixed_filaments}
+              filaments={active.filaments}
+              className="border-t border-bambu-dark-tertiary pt-2"
+            />
           </button>
         )}
       </div>

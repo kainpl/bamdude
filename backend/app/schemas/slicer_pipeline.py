@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
-from backend.app.schemas.slicer import BedType, PresetRef
+from backend.app.schemas.slicer import MAX_FILAMENT_SLOTS, BedType, PresetRef
 
 
 class SlicerPipelineBase(BaseModel):
@@ -49,6 +49,15 @@ def _checked_map(filament_map: list[int] | None, filaments: list | None) -> list
 class SlicerPipelineCreate(SlicerPipelineBase):
     """Payload for POST /slicer-pipelines."""
 
+    # Capped here and on update, not on the base (upstream #3826): a run slices through
+    # SliceRequest, which takes at most this many, while a stored row must still read back.
+    filament_presets: list[PresetRef] = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_FILAMENT_SLOTS,
+        description="One PresetRef per AMS slot. Order matches the source plate's filament-slot order.",
+    )
+
     @model_validator(mode="after")
     def _filament_map_fits(self) -> "SlicerPipelineCreate":
         self.filament_map = _checked_map(self.filament_map, self.filament_presets)
@@ -66,7 +75,7 @@ class SlicerPipelineUpdate(IgnoresNullForRequiredColumns):
     description: str | None = Field(default=None, max_length=1000)
     printer_preset: PresetRef | None = None
     process_preset: PresetRef | None = None
-    filament_presets: list[PresetRef] | None = Field(default=None, min_length=1)
+    filament_presets: list[PresetRef] | None = Field(default=None, min_length=1, max_length=MAX_FILAMENT_SLOTS)
     bed_type: BedType | None = None
     # Sent: written as sent (null or zeros clear it); not sent: left alone (``model_fields_set``).
     filament_map: list[Literal[0, 1, 2]] | None = None

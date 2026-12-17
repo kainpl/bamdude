@@ -14,6 +14,8 @@ import { ChannelSuggestions } from './ChannelSuggestions';
 import type { AutoModeOptionsState } from './types';
 import { modelCompatibility, type ModelCompatibilityMatrix } from '../../utils/modelCompatibility';
 import { Select } from '../Select';
+import { MixedFilamentList } from '../MixedFilamentList';
+import type { MixedFilament } from '../../types/plates';
 
 interface AutoModeOptionsProps {
   options: AutoModeOptionsState;
@@ -32,6 +34,8 @@ interface AutoModeOptionsProps {
   onOverridesChange?: (overrides: AutoQueueFilamentOverride[]) => void;
   /** Copies the job makes of a plate: what a pinned channel needs from the inventory. */
   copiesForPlate?: (plateIndex: number) => number;
+  /** The mixes a plate prints (G01·Н §8): shown under its channels, never a channel of their own. */
+  mixesForPlate?: (plateIndex: number) => MixedFilament[] | undefined;
 }
 
 /**
@@ -41,7 +45,7 @@ interface AutoModeOptionsProps {
  * required filaments from the 3MF when target_model is left empty.
  */
 export function AutoModeOptions({ options, onChange, printers, slicedForModel, modelMatrix, locked = false,
-  preview, loading, failed, onRetry, overrides = [], onOverridesChange, copiesForPlate }: AutoModeOptionsProps) {
+  preview, loading, failed, onRetry, overrides = [], onOverridesChange, copiesForPlate, mixesForPlate }: AutoModeOptionsProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -274,6 +278,10 @@ export function AutoModeOptions({ options, onChange, printers, slicedForModel, m
               </p>}
             </div>;
           })}
+          <MixedFilamentList
+            mixes={mixesForPlate?.(plate.plate_id ?? plate.requested_plate_id)}
+            filaments={plate.filaments.map(filament => ({ ...filament, color: filament.color ?? '' }))}
+          />
           {plate.status === 'ok' && <>
             <p className="text-bambu-gray">{t('filamentRouting.compatibilityHint')}</p>
             {plate.groups.length === 0 && !preview.advisory_unavailable && <p className="text-amber-300">{t('filamentRouting.noPrinters', { model: plate.target_model ?? plate.model ?? '–' })}</p>}

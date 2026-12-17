@@ -10,6 +10,15 @@ from pydantic import BaseModel, Field, model_validator
 # reports colours with an alpha byte, so both have to pass.
 _HEX_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
+# The most filament entries a slice request or a saved set may name: every slot a Bambu Studio
+# project can hold – 32 physical filaments and 64 mixes (``MAX_PHYSICAL_FILAMENT_COUNT``, its mix
+# cap) – since an older request names a profile for each mix row too, trimmed before anything is
+# resolved. Upstream caps the list at 16, the Slice dialog's «Add filament» limit (#3826); here 16
+# stays that limit only (the dialog, ``added_slots``), so a file with more filaments of its own than
+# that is not refused here (G01·Н review r1, M1): it slices as designed, and with profiles on a
+# sidecar of version 6, which takes one per physical slot up to 32 (an older one takes 16).
+MAX_FILAMENT_SLOTS = 96
+
 
 # The bed plates a slice may name -- the values of the slicers' own
 # ``curr_bed_type`` enum (``s_keys_map_BedType`` in ``libslic3r/PrintConfig.cpp``
@@ -58,6 +67,25 @@ class PresetRef(BaseModel):
     )
 
 
+class MixEdit(BaseModel):
+    """One mixed filament tuned in the Slice dialog, for this slice only (G01·Н §10).
+
+    ``slot`` is the mix's slot IN THE FILE – its identity, which an added slot
+    does not change. Every field left ``None`` stays as the file has it:
+    ``ratios`` whole percentages, one per component; ``gradient`` the first
+    component's share at the bottom and at the top (setting it makes the mix a
+    gradient); ``curve`` Bambu Studio's ``filament_mixed_gradient_curve``
+    (``""`` removes it, the range then applies); ``per_part`` one gradient per
+    part. Bounds are checked against the file (``services/mix_edits``).
+    """
+
+    slot: int = Field(ge=1)
+    ratios: list[int] | None = None
+    gradient: tuple[float, float] | None = None
+    curve: str | None = None
+    per_part: bool | None = None
+
+
 class SliceRequest(BaseModel):
     """Body for ``POST /library/files/{file_id}/slice``.
 
@@ -99,7 +127,7 @@ class SliceRequest(BaseModel):
     # filament slots. Always preferred over the legacy singular field; the
     # validator promotes a singular field into ``[singular]`` when the list
     # is empty so older clients keep working.
-    filament_presets: list[PresetRef] = Field(default_factory=list)
+    filament_presets: list[PresetRef] = Field(default_factory=list, max_length=MAX_FILAMENT_SLOTS)
 
     # Per-slot filament colour, plate-slot-ordered like ``filament_presets``
     # (upstream 4f10d155, #2977). Neither Bambu Studio nor OrcaSlicer stores a
@@ -243,6 +271,54 @@ class SliceRequest(BaseModel):
             "per source file. Falls back to the global preferred_slicer setting when null."
         ),
     )
+    filament_overrides: list[dict[str, Any] | None] | None = Field(
+        default=None,
+        max_length=MAX_FILAMENT_SLOTS,
+        description=(
+            "The person's own filament settings per slot (G01·Н §12, upstream #3878): one sparse "
+            "``{option_key: value}`` map per entry of ``filament_presets`` (the slice's numbering), "
+            "``null`` for a slot left to its profile. Any option of the slicer's Filament tab: "
+            "written into that slot's profile after the profile and the designer's values, only into "
+            "the variant(s) the slot prints with by this slice's nozzle plan. ``null`` on a Setting "
+            "Overrides option is «not overridden». A key that names a program or plugin is refused; "
+            "an unknown, read-only or ill-typed one is dropped with a warning. Not used by a slice "
+            "as designed."
+        ),
+    )
+    filament_design_overrides: list[list[str] | None] | None = Field(
+        default=None,
+        max_length=MAX_FILAMENT_SLOTS,
+        description=(
+            "3MF only. Per entry of ``filament_presets``, the filament setting keys the file's "
+            "designer changed for that slot to carry onto its profile (``design_overrides`` of the "
+            "filament side). Only the keys travel; the values are read from the original file."
+        ),
+    )
+    mix_edits: list[MixEdit] | None = Field(
+        default=None,
+        description=(
+            "Mixed filaments tuned for this slice (G01·Н §10), each named by its slot in the file. Written into "
+            "the copy sent to the slicer, never into the library file or the archive."
+        ),
+    )
+    added_slots: int = Field(
+        default=0,
+        ge=0,
+        le=15,
+        description=(
+            "Physical filament slots added after the file's own, before its mixes (G01·Н §13). The mixes move "
+            "up by this many in the slice's numbering; the file's own numbers stay the mixes' identity."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def refuse_program_filament_keys(self) -> "SliceRequest":
+        """A filament setting that names a program or plugin to run is no setting of the print (§12)."""
+        from backend.app.services.filament_overrides import REFUSED_FILAMENT_KEY, refused_keys
+
+        if refused_keys(self.filament_overrides):
+            raise ValueError(REFUSED_FILAMENT_KEY)
+        return self
 
     @model_validator(mode="after")
     def normalise_preset_refs(self) -> "SliceRequest":
@@ -317,6 +393,42 @@ class SliceRequest(BaseModel):
         return self
 
 
+class SliceMixPreviewMix(BaseModel):
+    """A mix a sliced plate prints, as this path slices it (G01·Н §11), named by its slot IN THE FILE."""
+
+    slot: int
+    components: list[int]
+    #: The colour on this path: recomputed when the mix was edited or a component's colour changed.
+    colour: str
+    #: Shares after the dialog's edits; empty when the file's do not match its components.
+    ratios: list[float]
+    gradient: tuple[float, float] | None
+    curve: str
+    per_part: bool
+    #: Why Bambu Studio would not slice it: ``component_missing`` / ``component_not_physical`` /
+    #: ``types_differ`` / ``diameters_differ``; ``None`` for a sound mix.
+    broken: str | None
+
+
+class SliceMixPreviewPlate(BaseModel):
+    plate: int
+    mixes: list[SliceMixPreviewMix]
+    #: ``enable_mixed_color_sublayer`` the slice runs with; ``None`` when it cannot be known (no indicator).
+    sublayer: bool | None
+    variable_layer_height: bool
+
+
+class SliceMixPreview(BaseModel):
+    """The Slice dialog's mix preview: the slice's preparation for its path, stopped before the nozzle plan."""
+
+    plates: list[SliceMixPreviewPlate] = Field(default_factory=list)
+    #: The refusal on the way, in the reader's language. A refusal with a code (a mix's among them) also
+    #: carries the code and its facts, so the dialog says it again with the number it shows (§10).
+    refusal: str | None = None
+    refusal_code: str | None = None
+    refusal_facts: dict[str, Any] = Field(default_factory=dict)
+
+
 class SlicePlanExtruder(BaseModel):
     """One slicer extruder of the plan: the flow class it will be sliced for and where that came from."""
 
@@ -337,6 +449,9 @@ class SlicePlanFilament(BaseModel):
     index: int
     side: int | None
     reason: Literal["person", "plate", "size", "spool"] | None
+    #: The slicer extruders a filament setting typed for it is written for (G01·Н §12): the
+    #: sent maps' and an allowed retry's sides, on every plate; ``None`` – any (the slicer picks).
+    sides: list[int] | None = None
 
 
 class SlicePlanPreview(BaseModel):

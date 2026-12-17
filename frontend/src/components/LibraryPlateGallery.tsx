@@ -5,6 +5,7 @@ import { Layers, Clock, Weight, Box, Loader2, FolderKanban } from 'lucide-react'
 import { api, withMediaToken } from '../api/client';
 import type { PlateMetadata } from '../types/plates';
 import { resolveSpoolColorName } from '../utils/colors';
+import { MixedFilamentList } from './MixedFilamentList';
 import { formatDuration } from '../utils/date';
 import { Button } from './Button';
 import { Modal } from './Modal';
@@ -164,6 +165,12 @@ function LibraryPlateGallery({ fileId, initialPlateIndex, onAddToOrder }: Props)
               ))}
             </div>
           )}
+          {/* The plate's mixes, apart from its filaments (G01·Н §8). */}
+          <MixedFilamentList
+            mixes={active.mixed_filaments}
+            filaments={active.filaments}
+            className="border-t border-bambu-dark-tertiary pt-2"
+          />
 
           {onAddToOrder && (
             <div className="flex justify-end">

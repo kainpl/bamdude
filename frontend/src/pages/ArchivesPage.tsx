@@ -94,6 +94,7 @@ import { SwapHoldBadge } from '../components/SwapHoldBadge';
 import { isAnyModalOpen } from '../components/modalStack';
 import { PaginationBar } from '../components/PaginationBar';
 import { ModelViewerModal } from '../components/ModelViewerModal';
+import { MixedFilamentList } from '../components/MixedFilamentList';
 import { PrintModal } from '../components/PrintModal';
 import { QueueSpoolDeleteNote } from '../components/QueueSpoolDeleteNote';
 import { SliceModal } from '../components/SliceModal';
@@ -286,6 +287,10 @@ function ArchiveCard({
   const plates = platesData?.plates ?? [];
   const isMultiPlate = platesData?.is_multi_plate ?? false;
   const displayPlateIndex = currentPlateIndex ?? 0;
+  // The plate the card's picture shows: the printed one until the person browses (G01·Н §8).
+  const shownPlate = currentPlateIndex !== null
+    ? plates[displayPlateIndex]
+    : plates.find((plate) => plate.index === archive.plate_index) ?? (plates.length === 1 ? plates[0] : undefined);
 
   const retryDownloadMutation = useMutation({
     mutationFn: () => api.retryArchiveDownload(archive.id),
@@ -1210,6 +1215,13 @@ function ArchiveCard({
                 </div>
               )}
             </div>
+          )}
+          {shownPlate && (
+            <MixedFilamentList
+              mixes={shownPlate.mixed_filaments}
+              filaments={shownPlate.filaments}
+              className="col-span-2"
+            />
           )}
         </div>
 

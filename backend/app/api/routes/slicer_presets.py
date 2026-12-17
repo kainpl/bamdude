@@ -125,12 +125,17 @@ def _empty_slots() -> dict[str, list[UnifiedPreset]]:
 
 
 async def is_stock_bambu_process(db: AsyncSession, user: User | None, ref: PresetRef) -> bool:
+    return await is_stock_bambu_preset(db, user, ref, "process")
+
+
+async def is_stock_bambu_preset(db: AsyncSession, user: User | None, ref: PresetRef, slot: str) -> bool:
+    """A bundled preset, or one of Bambu's public cloud presets of ``slot``."""
     if ref.source == "standard":
         return True
     if ref.source != "cloud":
         return False
     listing, _ = await _load_bambu_cloud_listing(db, user, renew=False)
-    return listing is not None and ref.id in listing.public_ids["process"]
+    return listing is not None and ref.id in listing.public_ids.get(slot, set())
 
 
 async def _fetch_cloud_presets(
@@ -933,7 +938,10 @@ async def get_preset_values(
     id: str = Query(..., description="Preset id within that tier."),
     slot: str = Query(
         "process",
-        description="Preset slot: 'process', or 'printer' for the nozzle the line widths are judged against.",
+        description=(
+            "Preset slot: 'process', 'printer' for the nozzle the line widths are judged against, or "
+            "'filament' for the slice dialog's Filament tab."
+        ),
     ),
     slicer: str | None = Query(
         None,
@@ -969,9 +977,9 @@ async def get_preset_values(
     "could not read the values".
     """
     # The sidecar's resolver names a printer preset by its profile directory, `machine`.
-    category = {"process": "process", "printer": "machine"}.get(slot)
+    category = {"process": "process", "printer": "machine", "filament": "filament"}.get(slot)
     if category is None:
-        raise HTTPException(status_code=400, detail="Only the 'process' and 'printer' slots are supported")
+        raise HTTPException(status_code=400, detail="Only the 'process', 'printer' and 'filament' slots are supported")
 
     ref = PresetRef(source=source, id=id)
 

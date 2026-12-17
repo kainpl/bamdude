@@ -1,5 +1,6 @@
 import type { AutoQueueItem, FilamentRoutingSnapshot, FeedPolicy, CalibrationMode, PrintQueueItem, Printer, PrinterRoutingChannel, RoutingNotice, TrackSwitchPlan } from '../../api/client';
 import type { AutoCalibrationCaps } from '../../utils/printerCapabilities';
+import type { MixedFilament } from '../../types/plates';
 
 /**
  * Mode of operation for the PrintModal.
@@ -436,6 +437,8 @@ export interface PlateInfo {
   print_time_seconds: number | null;
   filament_used_grams: number | null;
   bed_type?: string | null; // Per-plate build plate type (#1281)
+  /** The plate's mixes (G01·Н §8), shown under its filaments. */
+  mixed_filaments?: MixedFilament[];
 }
 
 /**
@@ -526,6 +529,8 @@ export interface FilamentReqsData {
   /** The slicer's Filament Track Switch inputs for the plate — the inlet
    *  recommendation only; nothing that routes or dispatches reads it. */
   track_switch_plan?: TrackSwitchPlan | null;
+  /** The plate's mixes (G01·Н §8): shown under its filaments, never mapped to a tray. */
+  mixed_filaments?: MixedFilament[];
 }
 
 /** A filament group's hotend requirements, from the 3MF (upstream #1784). */

@@ -49,17 +49,19 @@ from backend.app.schemas.archive import (
 )
 from backend.app.schemas.plate_objects import PlateObjectsResponse
 from backend.app.schemas.project import StockMovedOut
-from backend.app.schemas.slicer import SlicePlanPreview
+from backend.app.schemas.slicer import SliceMixPreview, SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
 from backend.app.services import archive_listing, archive_outcome, meter_watch, part_stock, swap_compatibility
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
-from backend.app.services.design_settings import file_slicer, overrides_from_config
+from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
+from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.http import build_content_disposition
+from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.threemf_tools import (
     extract_build_volume_from_3mf,
     extract_embedded_presets_from_3mf,
@@ -3640,6 +3642,7 @@ async def get_archive_plates(
     # the offer appear and disappear depending on which door the same 3MF was
     # opened from. One ZIP open, two answers.
     design_overrides: list[dict] = []
+    design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
     # The bed the file was prepared for, for the preview grid (upstream #3813).
@@ -3650,12 +3653,16 @@ async def get_archive_plates(
             embedded_presets = extract_embedded_presets_from_3mf(zf)
             if _PROJECT_SETTINGS_PATH in zf.namelist():
                 try:
-                    design_overrides = [
-                        o._asdict()
-                        for o in overrides_from_config(json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8")))
-                    ]
+                    project_config = json.loads(zf.read(_PROJECT_SETTINGS_PATH).decode("utf-8"))
+                    design_overrides = [o._asdict() for o in overrides_from_config(project_config)]
+                    # The filament side, per file slot (G01·Н §12): the Filament tab offers them by key.
+                    design_filament_overrides = {
+                        str(slot): [o._asdict() for o in items]
+                        for slot, items in filament_overrides_from_config(project_config).items()
+                    }
                 except (ValueError, OSError, KeyError):
                     design_overrides = []
+                    design_filament_overrides = {}
             design_slicer = file_slicer(zf)
     except Exception:
         pass
@@ -3682,6 +3689,7 @@ async def get_archive_plates(
             }
             for p in cached_plates
         ]
+        plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
         # has_gcode tracks whether the on-disk container actually carries
         # sliced gcode (not just plate PNG/JSON metadata). Source-only 3MFs
         # — pure project files exported from Bambu Studio without a slice —
@@ -3699,6 +3707,7 @@ async def get_archive_plates(
             "embedded_printer": embedded_presets["printer"],
             "embedded_process": embedded_presets["process"],
             "design_overrides": design_overrides,
+            "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
         }
 
@@ -3727,6 +3736,7 @@ async def get_archive_plates(
             )
     except Exception as e:
         logger.warning("Failed to parse plates from archive %s: %s", archive_id, e)
+    plates = await asyncio.to_thread(with_plate_mixes, plates, file_path)
 
     return {
         "archive_id": archive_id,
@@ -3738,6 +3748,7 @@ async def get_archive_plates(
         "embedded_printer": embedded_presets["printer"],
         "embedded_process": embedded_presets["process"],
         "design_overrides": design_overrides,
+        "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
     }
 
@@ -3918,6 +3929,7 @@ async def get_filament_requirements(
         raise HTTPException(404, "Archive file not found")
 
     filaments: list[dict] = []
+    plate = None
     track_switch_plan = None
     object_slot_settings: list[dict[str, object]] = []
     project_slot_settings: dict[str, object] = {}
@@ -3955,6 +3967,7 @@ async def get_filament_requirements(
         "filename": archive.filename,
         "plate_id": plate_id,
         "filaments": filaments,
+        **mix_fields(plate, full_slots),
         "track_switch_plan": track_switch_plan,
         "object_slot_settings": object_slot_settings,
         "project_slot_settings": project_slot_settings,
@@ -4752,7 +4765,7 @@ async def slice_archive(
     user originally sent to slice) → ``file_path`` (the sliced 3MF/gcode
     that actually printed).
     """
-    from backend.app.api.routes.library import slice_and_persist_as_archive
+    from backend.app.api.routes.library import refuse_mix_problems, slice_and_persist_as_archive
     from backend.app.core.database import async_session
     from backend.app.services.slice_dispatch import (
         http_exception_to_job_error,
@@ -4762,6 +4775,14 @@ async def slice_archive(
     source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
     request, archive, ingest_authority = source.request, source.archive, source.ingest_authority
     model_bytes, src_filename, user_id = source.model_bytes, source.model_filename, source.user_id
+    await refuse_mix_problems(
+        db,
+        model_bytes=model_bytes,
+        model_filename=src_filename,
+        request=request,
+        current_user_id=user_id,
+        ingest_authority=ingest_authority,
+    )
     archive_id_local = archive.id
     source_proof = (archive.id, archive.recovery_identity, archive.file_path, archive.source_3mf_path)
 
@@ -4803,6 +4824,30 @@ async def slice_archive(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/{archive_id}/slice-mixes", response_model=SliceMixPreview)
+async def slice_mixes_archive(
+    archive_id: int,
+    request_body: dict,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+):
+    """What a slice of this archive with this body would do with its mixed filaments – the Slice
+    dialog's mix preview (G01·Н §11): the slice door's rights, source and body; facts of the file
+    and the body, never of printers."""
+    from backend.app.api.routes.library import slice_mix_preview
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    return await slice_mix_preview(
+        db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
 
 
 @router.post("/{archive_id}/slice-plan", response_model=SlicePlanPreview)

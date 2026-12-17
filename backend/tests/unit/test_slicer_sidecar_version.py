@@ -61,7 +61,17 @@ class TestOlderThanNeeded:
         # Sidecars 1 to 3 drop every -1 a slice is sent, so an automatic value
         # picked in the Slice dialog is sliced with the preset's; 4 keeps it.
         assert sidecar_is_outdated(3) is True
-        assert sidecar_is_outdated(4) is False
+
+    def test_a_sidecar_without_every_flow_class_is_older(self):
+        # Sidecar 4 knows only Standard and High Flow and resolves no filament
+        # `include` template, which the nozzle plan needs (G01·П1); 5 does both.
+        assert sidecar_is_outdated(4) is True
+
+    def test_a_sidecar_without_the_renumbering_is_older(self):
+        # Sidecar 5 slices where a filament added to a project with mixed filaments
+        # needs Bambu Studio's own renumbering first (G01·Н); 6 renumbers.
+        assert sidecar_is_outdated(5) is True
+        assert sidecar_is_outdated(6) is False
 
 
 @pytest.fixture

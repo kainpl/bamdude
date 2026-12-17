@@ -65,6 +65,7 @@ from backend.app.services.queue_source_descriptor import QueueSourceDescriptor
 from backend.app.services.source_io import SourceUnavailable, require_source_file, source_probe
 from backend.app.utils.failure_reasons import USER_CANCELLED, dispatch_reason_text
 from backend.app.utils.filename import dispatch_upload_filename
+from backend.app.utils.mixed_filaments import command_slot_count
 
 logger = logging.getLogger(__name__)
 
@@ -3354,6 +3355,11 @@ class BackgroundDispatchService:
                 # field supplies it, and matching costs one hash of bytes
                 # already on disk.
                 file_md5 = await source_probe(("digest", str(upload_file_path)), _file_digest, upload_file_path)
+                # A file with mixed filaments: the command maps every project slot (G01·Н spec §7),
+                # read from the file that went to the printer – the plan and the queue row keep theirs.
+                project_slots = await source_probe(
+                    ("mixes", str(upload_file_path)), command_slot_count, Path(upload_file_path)
+                )
 
                 plate_id = dispatch_plate_id
                 # H2C nozzle rack (upstream #1784): resolved here, before preheat,
@@ -3522,6 +3528,7 @@ class BackgroundDispatchService:
                     nozzle_offset_cali=job.options.get("nozzle_offset_cali", False),
                     # A direct rack sends a calibration print's tray raw (Studio).
                     calibration=bool(job.options.get("is_calibration")),
+                    project_slots=project_slots,
                     # A BambuStudio capture, forwarded verbatim -- or, on an H2C,
                     # the rack mapping resolved from the plan and the pick.
                     nozzle_mapping=(
@@ -4447,6 +4454,11 @@ class BackgroundDispatchService:
                 # field supplies it, and matching costs one hash of bytes
                 # already on disk.
                 file_md5 = await source_probe(("digest", str(upload_file_path)), _file_digest, upload_file_path)
+                # A file with mixed filaments: the command maps every project slot (G01·Н spec §7),
+                # read from the file that went to the printer – the plan and the queue row keep theirs.
+                project_slots = await source_probe(
+                    ("mixes", str(upload_file_path)), command_slot_count, Path(upload_file_path)
+                )
 
                 plate_id = dispatch_plate_id
                 # H2C nozzle rack (upstream #1784): resolved here, before preheat,
@@ -4611,6 +4623,7 @@ class BackgroundDispatchService:
                     nozzle_offset_cali=job.options.get("nozzle_offset_cali", False),
                     # A direct rack sends a calibration print's tray raw (Studio).
                     calibration=bool(job.options.get("is_calibration")),
+                    project_slots=project_slots,
                     # A BambuStudio capture, forwarded verbatim -- or, on an H2C,
                     # the rack mapping resolved from the plan and the pick.
                     nozzle_mapping=(

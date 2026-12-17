@@ -8,7 +8,8 @@ export type SlicePlanSource = { libraryFileId: number } | { archiveId: number };
 /** How long the body must stay still before the plan is asked about it. */
 const SETTLE_MS = 400;
 
-function useSettled(value: string | null): string | null {
+/** `value` once it has stayed the same for a moment; until then the one before (the mix preview's too). */
+export function useSettled(value: string | null): string | null {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), SETTLE_MS);

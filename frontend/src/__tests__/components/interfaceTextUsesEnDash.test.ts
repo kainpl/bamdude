@@ -74,7 +74,7 @@ function catalogueOffenders(): string[] {
   const root = join(SRC, 'data', 'slicer');
   for (const slicer of readdirSync(root, { withFileTypes: true })) {
     if (!slicer.isDirectory()) continue;
-    for (const name of ['process-uk.json', 'process-uk-overrides.json']) {
+    for (const name of ['process-uk.json', 'process-uk-overrides.json', 'filament-uk.json', 'filament-uk-overrides.json']) {
       const strings = JSON.parse(readFileSync(join(root, slicer.name, name), 'utf8')) as Record<string, string>;
       for (const [source, text] of Object.entries(strings)) {
         if (text.includes('\u2014')) found.push(`${slicer.name}/${name}: ${source.slice(0, 60)}`);

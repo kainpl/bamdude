@@ -26,6 +26,7 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 
 from backend.app.services.library_helpers import names_carry_sliced_gcode
+from backend.app.utils.mixed_filaments import plate_mix_components, slice_info_mix_colours
 from backend.app.utils.threemf_tools import extract_build_volume_from_3mf, slice_filament_is_used
 
 # X1/P1/A1 family default. Matches the slicer's curr_bed_type fallback —
@@ -121,6 +122,7 @@ def _parse_slice_info_colors(zf: zipfile.ZipFile, names: list[str]) -> list[str]
         return []
 
     filament_map: dict[int, str] = {}
+    components = plate_mix_components(root)
     for f in root.findall(".//filament"):
         fid = f.get("id")
         fcolor = f.get("color")
@@ -130,7 +132,7 @@ def _parse_slice_info_colors(zf: zipfile.ZipFile, names: list[str]) -> list[str]
             used_amount = 0
         # The preview colours of what the G-code switches to: a support filament the slicer
         # weighs at 0.00 g and marks used keeps its colour (upstream #3939).
-        if fid is None or not fcolor or not slice_filament_is_used(f, used_amount):
+        if fid is None or not fcolor or not slice_filament_is_used(f, used_amount, mix_components=components):
             continue
         try:
             tool_id = int(fid) - 1
@@ -138,6 +140,9 @@ def _parse_slice_info_colors(zf: zipfile.ZipFile, names: list[str]) -> list[str]
             continue
         if tool_id >= 0:
             filament_map[tool_id] = fcolor
+    # An object on a mix is drawn in the mix's colour, never the default green (G01·Н §8).
+    for slot, colour in slice_info_mix_colours(root).items():
+        filament_map.setdefault(slot - 1, colour)
 
     if not filament_map:
         return []
