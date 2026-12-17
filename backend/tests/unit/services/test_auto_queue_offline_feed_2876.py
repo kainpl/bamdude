@@ -19,9 +19,10 @@ places (the owner's ruling, 2026-09-26):
 
 A printer is passed over only when every slot the job may draw from is known
 and none gives a channel its material (base-type equivalence, as routing
-reads it) or its forced colour. Nozzles, profile ids and distinct sources are
-not judged here: those are routing's questions once the printer is up, and a
-wrong "no" would strand the job with no printer ever woken for it.
+reads it) or its forced colour. Profile ids and distinct sources are not judged
+here: those are routing's questions once the printer is up, and a wrong "no"
+would strand the job with no printer ever woken for it. A known nozzle of
+another diameter is (``test_offline_feed_nozzles.py``).
 """
 
 from __future__ import annotations
