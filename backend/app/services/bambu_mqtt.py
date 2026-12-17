@@ -43,6 +43,7 @@ from backend.app.utils.direct_rack import (
     project_file_entry,
 )
 from backend.app.utils.filename import subtask_name_from_remote_filename
+from backend.app.utils.mixed_filaments import pad_command_mapping
 from backend.app.utils.paho_teardown import retire_paho_client
 from backend.app.utils.printer_models import is_dual_nozzle_model, progress_includes_start_sequence
 from backend.app.utils.timelapse import task_cfg
@@ -10738,6 +10739,7 @@ class BambuMQTTClient:
         submission_id: str | None = None,
         routing_guard=None,
         calibration: bool = False,
+        project_slots: int | None = None,
     ):
         """Start a print job on the printer.
 
@@ -10745,6 +10747,10 @@ class BambuMQTTClient:
         over FTP, or into its internal storage over the file tunnel.
 
         Args (this stage):
+            project_slots: the project's slot count of a file with mixed
+                filaments (``mixed_filaments.command_slot_count``), ``None``
+                for any other file: the command's mapping gets one entry per
+                project slot (G01·Н spec §7).
             storage: ``"external"`` (the card, via FTP) or ``"internal"`` (eMMC,
                 via the tunnel). Decides the URL scheme, which is **not** one
                 form with the medium substituted — see the command below.
@@ -10959,6 +10965,21 @@ class BambuMQTTClient:
                     self.serial_number,
                     flat_ams_mapping,
                 )
+            # A file with mixed filaments: Bambu Studio maps every project slot, -1 ({255, 255})
+            # for each mix after the physical ones (upstream #3901). Only the command's own lists,
+            # after the guard, the use_ams reconciliation and the swap above have read the plan's
+            # mapping; never on a printer without an AMS, whose firmware refuses a -1 and which no
+            # mix can reach (G01·Н spec §7).
+            if ams_mapping is not None and project_slots is not None and not no_ams_printer:
+                padded_flat, padded_wire = pad_command_mapping(flat_ams_mapping, ams_mapping2, project_slots)
+                if len(padded_flat) != len(flat_ams_mapping):
+                    logger.info(
+                        "[%s] Mapping padded from %d to %d entries for the file's mixed filaments",
+                        self.serial_number,
+                        len(flat_ams_mapping),
+                        len(padded_flat),
+                    )
+                flat_ams_mapping, ams_mapping2 = padded_flat, padded_wire
 
             # Unique submission ID per invocation. Third-party MQTT observers
             # (OctoEverywhere, etc.) were treating every reprint as a continuation

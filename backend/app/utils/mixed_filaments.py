@@ -417,6 +417,31 @@ def mix_dict(mix: Mix) -> dict:
     }
 
 
+#: The most entries a print command's mapping carries (Bambu Studio's filament limit).
+COMMAND_SLOT_LIMIT = 32
+_UNMAPPED_WIRE = {"ams_id": 255, "slot_id": 255}
+
+
+def pad_command_mapping(
+    flat: list[int], mapping2: list[dict] | None, project_slots: int | None
+) -> tuple[list[int], list[dict] | None]:
+    """The print command's mapping with one entry per project slot (spec §7, upstream #3901).
+
+    Bambu Studio sends -1 (``{255, 255}`` in ``ams_mapping2``) for every mix
+    after the physical slots. Padded to ``min(project_slots, 32)``, never
+    shortened; ``project_slots`` ``None`` (a file without mixes) and a
+    ``mapping2`` of ``None`` (a command that sends none) stay as they are.
+    New lists – the caller's are never changed.
+    """
+    if project_slots is None:
+        return flat, mapping2
+    missing = min(project_slots, COMMAND_SLOT_LIMIT) - len(flat)
+    if missing <= 0:
+        return flat, mapping2
+    padded_wire = None if mapping2 is None else [*mapping2, *(dict(_UNMAPPED_WIRE) for _ in range(missing))]
+    return [*flat, *([-1] * missing)], padded_wire
+
+
 def command_slot_count(path: Path) -> int | None:
     """The project's slot count of a file with mixes, for the print command; ``None`` without mixes."""
     try:

@@ -2014,6 +2014,7 @@ class PrinterManager:
         routing_guard=None,
         printer_life: int | None = None,
         calibration: bool = False,
+        project_slots: int | None = None,
     ) -> bool:
         """Start a print on a connected printer.
 
@@ -2063,6 +2064,7 @@ class PrinterManager:
                 **({"submission_id": submission_id} if submission_id is not None else {}),
                 **({"routing_guard": routing_guard} if routing_guard is not None else {}),
                 **({"calibration": True} if calibration else {}),
+                **({"project_slots": project_slots} if project_slots is not None else {}),
             )
         return False
 
