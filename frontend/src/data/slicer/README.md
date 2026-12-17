@@ -1,7 +1,7 @@
-# Process-settings data of each slicer
+# Process and filament settings data of each slicer
 
 The Slice dialog's settings panel shows the process tab of the slicer that
-slices. Each slicer has a folder of its own, read from that slicer's own C++
+slices, and its Filament tab for each slot's filament (`filament-*`, below). Each slicer has a folder of its own, read from that slicer's own C++
 sources at the release the slicer-api sidecar runs, never from the other
 slicer: the two name, bound, group and translate their options differently.
 
@@ -110,6 +110,49 @@ Each holds:
 - `process-uk.json` – the Ukrainian text of the tab, display only.
 - `process-uk-overrides.json` – reviewed supplements to it (below).
 
+The Filament tab (`scripts/extract_slicer_filament_schema.py`, which reads C++
+as the process extractor does):
+
+- `filament-schema.json` – every option a filament preset holds
+  (`s_Preset_filament_options`) or the tab names, in the process schema's form;
+  an override option `PrintConfigDef` declares in a loop over a list of keys
+  (`filament_extruder_override_keys`) is the printer option its key names
+  without `filament_`, copied as the loop copies it. `nullable` marks an option
+  the tab offers with an «override» check box: unticked, the printer's value
+  holds (the server takes `nil` for these keys only, `NULLABLE_KEYS`);
+  `read_only` marks one the tab shows and the server never takes
+  (`READ_ONLY_KEYS`: the type, the vendor, Bambu Studio's impact strength). The
+  extractor stops when the tab's check boxes or the options it always greys out
+  name a key the server's sets do not.
+- `filament-ui-tree.json` – the tab's pages, groups and options in order
+  (`TabFilament::build`, the groups its lambdas build included). A line of
+  several options, or one with a label of its own, is a `lines` entry of its
+  group: its label and tooltip, and the label or unit it gives one of its
+  options (`labels`, `sidetexts`: Bambu Studio's «At» … «layers»). An option the
+  tab adds only for some printers (`if (!m_single_hotend_change)`) gets a rule
+  that hides it on the others. Left out by name, with the reason (`LEFT_OUT`):
+  the start and end G-code and the notes (text of many lines), OrcaSlicer's
+  plugin configuration, ramming table and adaptive pressure advance model, and
+  the profile's dependencies (`compatible_*`).
+- `filament-toggle-rules.json` – what the tab greys out or hides
+  (`TabFilament::toggle_options`, the override page's
+  `update_filament_overrides_page` inlined with its arguments), in the process
+  rules' form for the same evaluator, a constant part folded. A printer or
+  project fact the tab reads is a key of its own, `printer.<key>` or
+  `project.<key>` (`facts`; `.size` is a vector's number of entries, `.max` its
+  largest): the panel reads them from the printer profile the sidecar
+  flattened and from the project, and leaves the field available while one is
+  unknown. An override's check box greyed out greys its option out; an option
+  following its own check box is the third state the panel draws. `titles`
+  names a group by the printer (Bambu Studio's auxiliary fans by their side):
+  the first entry whose `if` holds gives the title, an unknown condition the
+  built one. A widget's state the panel has not (Bambu Studio's purge-mode
+  switch) stays unknown, so both flush temperatures are offered.
+- `filament-uk.json`, `filament-uk-overrides.json` – its Ukrainian text and
+  supplements, as the process tab's.
+
+`is_BBL_printer` is true here too; the tab's rules are read with it.
+
 BamDude slices for Bambu Lab printers only and the panel edits the process
 preset, so `is_BBL_Printer` and `is_global_config` are true. A printer fact
 every Bambu Lab machine profile of the release shares is held at its value –
@@ -158,9 +201,17 @@ git -C <BambuStudio clone> -c core.autocrlf=false -c core.eol=lf archive v02.09.
 python scripts/extract_slicer_process_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
 
 python -m pip install polib==1.2.0
+python scripts/extract_slicer_filament_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
+
+python -m pip install polib==1.2.0
 python scripts/sync_slicer_translations.py --slicer bambu_studio --catalog <dir>/bbl/i18n/uk/BambuStudio_uk.po
 python scripts/sync_slicer_translations.py --slicer bambu_studio --catalog <dir>/bbl/i18n/uk/BambuStudio_uk.po --check
 ```
+
+`--kind process` or `--kind filament` syncs one tab; without it, both.
+`backend/tests/unit/test_slicer_filament_extractor.py` extracts the Filament tab
+again from a `references/BambuStudio` or `references/OrcaSlicer` checkout beside
+the repository, when there is one, and compares it with the committed files.
 
 OrcaSlicer is the same with tag `v2.5.4`, `localization/i18n/uk` in the archive,
 `--out frontend/src/data/slicer/orcaslicer` and `--slicer orcaslicer --catalog
@@ -191,7 +242,8 @@ sparse infill is «Розріджене», OrcaSlicer's «Часткове»; Ba
 tower is a «Підставка для очищення форсунки», OrcaSlicer's a «Підготовча
 вежа»), and a panel in one slicer's words must read as that slicer does.
 
-`process-uk-overrides.json` holds reviewed supplements, each keyed by the whole
+`process-uk-overrides.json` and `filament-uk-overrides.json` hold reviewed
+supplements, each keyed by the whole
 English text so a schema update cannot reuse a translation describing other
 behaviour:
 
