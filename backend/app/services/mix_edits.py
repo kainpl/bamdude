@@ -1,0 +1,327 @@
+"""Mixed filaments tuned for one slice, checked, and recoloured (G01·Н §9, §10, §11).
+
+Pure functions over 3MF bytes: no route, no database, no slicer.
+
+- :func:`apply_mix_edits` writes the dialog's edits into a COPY's
+  ``project_settings.config`` with Bambu Studio's keys and formats; each bound
+  of §10's table refuses with 422 ``mixed_filament_edit_invalid`` naming the
+  mix by its slot in the file and the field.
+- :func:`broken_mixes` is Studio's check of a mix before it slices one: the
+  components exist and are physical, the profiles chosen for them are one
+  ``filament_type``, the nozzle diameter is one where the slice sets it.
+- :func:`recolour_mixes` writes a mix's colour on the colours a slice path cuts
+  with, only where the mix was edited or a component's colour differs from the
+  file's; otherwise the colour Studio wrote stays.
+- :func:`effective_sublayer` is the ``enable_mixed_color_sublayer`` a slice
+  path runs with.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import zipfile
+from collections.abc import Iterable, Mapping
+from copy import copy
+from dataclasses import dataclass
+from io import BytesIO
+from shutil import copyfileobj
+from typing import Literal
+
+from fastapi import HTTPException
+
+from backend.app.schemas.slicer import MixEdit
+from backend.app.services.mix_colour import colour_of, same_colour
+from backend.app.utils.mixed_filaments import Mix, project_mixes
+from backend.app.utils.threemf_tools import PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS
+
+#: Studio's ``MIN_COMPONENT_RATIO`` (``MixedFilamentDialog.cpp``): the least share a component keeps, in percent.
+MIN_SHARE = 10
+#: Studio's ``kGradientMinRatio`` / ``kGradientMaxRatio``: a gradient's ends and a curve's y stay inside.
+GRADIENT_MIN, GRADIENT_MAX = 0.1, 0.9
+EDIT_INVALID = "mixed_filament_edit_invalid"
+
+CurvePoint = tuple[float, float, float | None, float | None]
+
+
+def _edit_refusal(slot: int, field: str, message: str) -> HTTPException:
+    return HTTPException(422, {"error": EDIT_INVALID, "message": message, "slot": slot, "field": field})
+
+
+def _tangent(token: str) -> float | None:
+    """A curve point's tangent: empty, ``nan`` or anything that is no finite number is the default (``None``)."""
+    if not token or token.strip().lower() == "nan":
+        return None
+    try:
+        value = float(token)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def parse_gradient_curve(text: str) -> list[CurvePoint] | None:
+    """A gradient curve by Studio's ``parse_gradient_curve``, refusing instead of clamping a y.
+
+    Segments split by ``|`` (empty ones skipped), each ``x,y`` or
+    ``x,y,m_in,m_out``; x is clamped to [0, 1] as Studio clamps it, sorted by x.
+    ``None`` – a refusal – for a segment of another field count, a coordinate
+    that is no number, a y outside [0.1, 0.9] (the editor never leaves it), or
+    fewer than two points.
+    """
+    points: list[CurvePoint] = []
+    for segment in text.split("|"):
+        if not segment:
+            continue
+        fields = segment.split(",")
+        if len(fields) not in (2, 4):
+            return None
+        try:
+            x, y = float(fields[0]), float(fields[1])
+        except ValueError:
+            return None
+        if not (math.isfinite(x) and math.isfinite(y)) or not GRADIENT_MIN <= y <= GRADIENT_MAX:
+            return None
+        m_in, m_out = (_tangent(fields[2]), _tangent(fields[3])) if len(fields) == 4 else (None, None)
+        points.append((min(1.0, max(0.0, x)), y, m_in, m_out))
+    if len(points) < 2:
+        return None
+    return sorted(points, key=lambda point: point[0])
+
+
+def _serialise_curve(points: list[CurvePoint]) -> str:
+    """Studio's ``serialize_gradient_curve``: two fields a point, four when a tangent is set."""
+    out = []
+    for x, y, m_in, m_out in points:
+        if m_in is None and m_out is None:
+            out.append(f"{x:.4f},{y:.4f}")
+        else:
+            tangent_in = f"{m_in:.4f}" if m_in is not None else ""
+            tangent_out = f"{m_out:.4f}" if m_out is not None else ""
+            out.append(f"{x:.4f},{y:.4f},{tangent_in},{tangent_out}")
+    return "|".join(out)
+
+
+def _read(data: bytes) -> tuple[dict, tuple[Mix, ...]] | None:
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as zf:
+            project = json.loads(zf.read(PROJECT_SETTINGS_PATH).decode("utf-8"))
+            mixes = project_mixes(zf)
+    except (*ZIP_READ_ERRORS, KeyError, UnicodeDecodeError, ValueError):
+        return None
+    return (project, mixes) if isinstance(project, dict) else None
+
+
+def _with_project(data: bytes, project: dict) -> bytes:
+    """A copy of ``data`` with ``project`` as its ``project_settings.config``; every other member as it was."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(buffer, "w") as output:
+        output.comment = source.comment
+        for member in source.infolist():
+            if member.filename == PROJECT_SETTINGS_PATH:
+                output.writestr(copy(member), json.dumps(project, indent=4, ensure_ascii=False).encode("utf-8"))
+            else:
+                with source.open(member) as original, output.open(copy(member), "w") as target:
+                    copyfileobj(original, target)
+    return buffer.getvalue()
+
+
+def _set(project: dict, key: str, slot: int, value: str, fill: str) -> None:
+    """``project[key][slot - 1] = value``, the list made or padded (with ``fill``) to the project's slots."""
+    count = max(slot, len(project.get("filament_settings_id") or []))
+    values = project.get(key)
+    values = list(values) if isinstance(values, list) else []
+    values.extend([fill] * (count - len(values)))
+    values[slot - 1] = value
+    project[key] = values
+
+
+def apply_mix_edits(data: bytes, edits: list[MixEdit]) -> tuple[bytes, frozenset[int]]:
+    """``data`` with ``edits`` written into a copy's project settings, and the slots they touched.
+
+    Studio's formats: shares ``%.4f`` of 1, a gradient's flag ``"1"`` and its
+    range ``%.4f,%.4f``, the curve as Studio serialises it, ``per_part``
+    ``"1"``/``"0"``. The input bytes are never changed; no edits give them back.
+    """
+    if not edits:
+        return data, frozenset()
+    read = _read(data)
+    if read is None:
+        raise _edit_refusal(edits[0].slot, "slot", f"Filament {edits[0].slot} is not a mixed filament in this file.")
+    project, mixes = read
+    by_slot = {mix.slot: mix for mix in mixes}
+    changed: set[int] = set()
+    for edit in edits:
+        slot = edit.slot
+        mix = by_slot.get(slot)
+        if mix is None:
+            raise _edit_refusal(slot, "slot", f"Filament {slot} is not a mixed filament in this file.")
+        gradient = mix.gradient is not None
+        if edit.ratios is not None:
+            ratios = edit.ratios
+            if len(ratios) != len(mix.components) or any(r < MIN_SHARE for r in ratios) or sum(ratios) != 100:
+                raise _edit_refusal(
+                    slot,
+                    "ratios",
+                    f"Mixed filament {slot}: give one whole percentage per component, each at least 10, "
+                    "adding up to 100.",
+                )
+            _set(project, "filament_mixed_sublayer_ratios", slot, ",".join(f"{r / 100:.4f}" for r in ratios), "")
+        if edit.gradient is not None:
+            if len(mix.components) != 2:
+                raise _edit_refusal(
+                    slot, "gradient", f"Mixed filament {slot}: only a mix of two filaments can be a gradient."
+                )
+            if not all(GRADIENT_MIN <= end <= GRADIENT_MAX for end in edit.gradient):
+                raise _edit_refusal(
+                    slot, "gradient", f"Mixed filament {slot}: both ends of the gradient must be between 0.1 and 0.9."
+                )
+            _set(project, "filament_mixed_gradient", slot, "1", "0")
+            _set(project, "filament_mixed_gradient_range", slot, "{:.4f},{:.4f}".format(*edit.gradient), "")
+            gradient = True
+        if edit.curve is not None:
+            points = parse_gradient_curve(edit.curve) if edit.curve else []
+            if points is None:
+                raise _edit_refusal(
+                    slot,
+                    "curve",
+                    f"Mixed filament {slot}: the gradient curve needs at least two points, each x,y or "
+                    "x,y,in,out, with y between 0.1 and 0.9.",
+                )
+            _set(project, "filament_mixed_gradient_curve", slot, _serialise_curve(points), "")
+        if edit.per_part is not None:
+            if edit.per_part and not gradient:
+                raise _edit_refusal(slot, "per_part", f"Mixed filament {slot}: a gradient per part needs a gradient.")
+            _set(project, "filament_mixed_gradient_per_part", slot, "1" if edit.per_part else "0", "0")
+        if any(value is not None for value in (edit.ratios, edit.gradient, edit.curve, edit.per_part)):
+            changed.add(slot)
+    if not changed:
+        return data, frozenset()
+    return _with_project(data, project), frozenset(changed)
+
+
+@dataclass(frozen=True)
+class BrokenMix:
+    """A mix Studio would not slice, by its slot in the file, and why."""
+
+    slot: int
+    reason: Literal["component_missing", "component_not_physical", "types_differ", "diameters_differ"]
+
+
+def broken_mixes(
+    mixes: Iterable[Mix],
+    physical: int,
+    types: Mapping[int, str],
+    diameters: Mapping[int, float] | None,
+) -> list[BrokenMix]:
+    """Studio's check of each mix (``validate_mixed_filament_params``, the type and diameter consistency checks).
+
+    ``types`` are the ``filament_type`` of the profiles a slice path chose for
+    the physical slots, ``diameters`` the nozzle diameter of each physical
+    slot where the slice sets one (``None``: it sets none). A slot a component
+    names that is a mix – the mix itself among them – is not physical; one
+    below 1 or past the physical slots that is no mix does not exist; a mix of
+    fewer than two components is missing one.
+    """
+    mixes = list(mixes)
+    mix_slots = {mix.slot for mix in mixes}
+    out: list[BrokenMix] = []
+    for mix in mixes:
+        components = mix.components
+        if len(components) < 2 or any(c < 1 or (c > physical and c not in mix_slots) for c in components):
+            out.append(BrokenMix(mix.slot, "component_missing"))
+        elif any(c in mix_slots or c > physical for c in components):
+            out.append(BrokenMix(mix.slot, "component_not_physical"))
+        elif len({t for c in components if (t := types.get(c))}) > 1:
+            out.append(BrokenMix(mix.slot, "types_differ"))
+        elif diameters and len({round(d, 3) for c in components if (d := diameters.get(c)) is not None}) > 1:
+            out.append(BrokenMix(mix.slot, "diameters_differ"))
+    return out
+
+
+def recolour_mixes(
+    data: bytes,
+    slot_colours: Mapping[int, str],
+    *,
+    edited: frozenset[int],
+    broken: frozenset[int],
+) -> bytes:
+    """``data`` with each mix's colour on the colours this slice path cuts with (§11).
+
+    ``slot_colours`` are the physical slots' colours on the path (a slot it
+    does not name keeps the file's). A mix is recoloured when it was
+    ``edited`` or a component's colour differs from that slot's colour in the
+    file (normalised RGBA: ``#ff0000`` = ``#FF0000FF``); otherwise Studio's
+    colour stays. A ``broken`` mix keeps its own. Written to
+    ``filament_colour``, and to ``filament_multi_colour`` when the project has
+    it. Nothing to change gives the same bytes back.
+    """
+    read = _read(data)
+    if read is None:
+        return data
+    project, mixes = read
+    file_colours = project.get("filament_colour") if isinstance(project.get("filament_colour"), list) else []
+    changed = False
+    for mix in mixes:
+        if mix.slot in broken:
+            continue
+        colours: dict[int, str | None] = {}
+        differs = False
+        for component in mix.components:
+            in_file = file_colours[component - 1] if 0 < component <= len(file_colours) else None
+            on_path = slot_colours.get(component) or in_file
+            colours[component] = on_path
+            if isinstance(on_path, str) and isinstance(in_file, str):
+                differs |= not same_colour(on_path, in_file)
+            elif on_path != in_file:
+                differs = True
+        if mix.slot not in edited and not differs:
+            continue
+        colour = colour_of(mix, colours)
+        _set(project, "filament_colour", mix.slot, colour, "")
+        if isinstance(project.get("filament_multi_colour"), list):
+            _set(project, "filament_multi_colour", mix.slot, colour, "")
+        changed = True
+    return _with_project(data, project) if changed else data
+
+
+def _sublayer(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true"):
+            return True
+        if text in ("0", "false"):
+            return False
+    return None
+
+
+def effective_sublayer(
+    *,
+    typed: str | None,
+    designer: str | None,
+    chain: str | None,
+    chain_resolved: bool,
+    project: str | None,
+    as_designed: bool,
+) -> bool | None:
+    """The ``enable_mixed_color_sublayer`` a slice runs with (§10), ``None`` when nobody can know it.
+
+    With profiles: what the process panel typed, else the designer's key when
+    taken, else the process preset's chain, else the slicer's default (off) –
+    the farm writes it, so the project's unmarked value never applies (M4b). A
+    chain nobody could resolve is unknown, never a guessed off. As designed:
+    the project's value, else off (M4c).
+    """
+    if as_designed:
+        value = _sublayer(project)
+        return value if value is not None else False
+    for value in (_sublayer(typed), _sublayer(designer)):
+        if value is not None:
+            return value
+    if not chain_resolved:
+        return None
+    value = _sublayer(chain)
+    return value if value is not None else False

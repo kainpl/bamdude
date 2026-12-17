@@ -58,6 +58,25 @@ class PresetRef(BaseModel):
     )
 
 
+class MixEdit(BaseModel):
+    """One mixed filament tuned in the Slice dialog, for this slice only (G01·Н §10).
+
+    ``slot`` is the mix's slot IN THE FILE – its identity, which an added slot
+    does not change. Every field left ``None`` stays as the file has it:
+    ``ratios`` whole percentages, one per component; ``gradient`` the first
+    component's share at the bottom and at the top (setting it makes the mix a
+    gradient); ``curve`` Bambu Studio's ``filament_mixed_gradient_curve``
+    (``""`` removes it, the range then applies); ``per_part`` one gradient per
+    part. Bounds are checked against the file (``services/mix_edits``).
+    """
+
+    slot: int = Field(ge=1)
+    ratios: list[int] | None = None
+    gradient: tuple[float, float] | None = None
+    curve: str | None = None
+    per_part: bool | None = None
+
+
 class SliceRequest(BaseModel):
     """Body for ``POST /library/files/{file_id}/slice``.
 
@@ -241,6 +260,22 @@ class SliceRequest(BaseModel):
             "Per-job slicer override. When the user has both OrcaSlicer and BambuStudio "
             "URLs configured, the SliceModal exposes a radio so the slicer can be picked "
             "per source file. Falls back to the global preferred_slicer setting when null."
+        ),
+    )
+    mix_edits: list[MixEdit] | None = Field(
+        default=None,
+        description=(
+            "Mixed filaments tuned for this slice (G01·Н §10), each named by its slot in the file. Written into "
+            "the copy sent to the slicer, never into the library file or the archive."
+        ),
+    )
+    added_slots: int = Field(
+        default=0,
+        ge=0,
+        le=15,
+        description=(
+            "Physical filament slots added after the file's own, before its mixes (G01·Н §13). The mixes move "
+            "up by this many in the slice's numbering; the file's own numbers stay the mixes' identity."
         ),
     )
 
