@@ -200,31 +200,42 @@ async def test_a_direct_print_asks_the_right_it_never_asked(
     assert await _rows(db_session, PrintQueueItem) == []
 
 
+@pytest.mark.parametrize("bond", ["link", "plate", "origin_only"])
 async def test_a_file_a_workshop_product_prints_from_is_refused(
-    committing_client, db_session, tmp_path, printer_factory, monkeypatch
+    committing_client, db_session, tmp_path, printer_factory, monkeypatch, bond
 ):
-    """The removal is for good, and the product's plates would go with the file (review r1 #1)."""
+    """The removal is for good, and the product's plates would go with the file (review r1 #1). A product only made
+    from the file (its origin, no plate, no link) does not print from it: removing the file clears that origin,
+    as the File Manager's delete does, so it is no refusal (review r2 #3)."""
     from sqlalchemy import insert
 
-    from backend.app.models.product import Product, product_files
+    from backend.app.models.product import Product, ProductPlate, product_files
 
     _source, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
     headers, user_id = await _login(
         committing_client, "oksana", ["queue:create", "library:read_own", "library:delete_own"]
     )
     own = await _file(db_session, tmp_path, user_id, "own.gcode.3mf")
-    product = Product(name="Bracket")
+    product = Product(name="Bracket", origin_file_id=own.id if bond == "origin_only" else None)
     db_session.add(product)
     await db_session.flush()
-    await db_session.execute(insert(product_files).values(product_id=product.id, library_file_id=own.id))
+    if bond == "link":
+        await db_session.execute(insert(product_files).values(product_id=product.id, library_file_id=own.id))
+    if bond == "plate":
+        db_session.add(ProductPlate(product_id=product.id, library_file_id=own.id, plate_index=PLATE))
     await db_session.commit()
 
-    refused = await committing_client.post(
+    answer = await committing_client.post(
         "/api/v1/queue/", json=_queue_body(queue.id, own.id, cleanup_library_after_dispatch=True), headers=headers
     )
 
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == (
+    if bond == "origin_only":
+        assert answer.status_code == 200, answer.text
+        (row,) = await _rows(db_session, PrintQueueItem)
+        assert row.cleanup_library_identity is not None
+        return
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"] == (
         "A Workshop product prints from this file, so it cannot be removed from the library once it prints"
     )
     assert await _rows(db_session, PrintQueueItem) == []

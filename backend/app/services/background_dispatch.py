@@ -4750,6 +4750,8 @@ class BackgroundDispatchService:
 
                     async def remove_transient_source():
                         library_id = library_identity.id
+                        from fastapi import HTTPException
+
                         from backend.app.services.library_cleanup_rights import (
                             RemovalSkipped,
                             ensure_still_removable,
@@ -4829,8 +4831,9 @@ class BackgroundDispatchService:
 
                             async def recheck(session) -> None:
                                 # A delayed write: the author's account guard comes before the plan's
-                                # rows, so a deactivation or a right taken away cannot commit between
-                                # this answer and the delete (inv-auth-credential-belongs-to-immutable-account).
+                                # rows, so a deactivation or a change of the account's groups or role
+                                # cannot commit between this answer and the delete
+                                # (inv-auth-credential-belongs-to-immutable-account).
                                 author["id"] = await recheck_author(
                                     session, job.attribution if job.attribution is not None else job.authority
                                 )
@@ -4844,13 +4847,15 @@ class BackgroundDispatchService:
                                     await detach_own_row(cleanup_db)
                                     await library_trash_service.purge_rows(cleanup_db, current)
                                     await cleanup_db.commit()
-                            except RemovalSkipped as skipped:
+                            except (RemovalSkipped, HTTPException) as skipped:
+                                # The plan's own refusals (the file changed, a product being edited) leave
+                                # the file too: an outcome of the removal, not a failure of the dispatch.
                                 await cleanup_db.rollback()
                                 logger.info(
                                     "Dispatch %s: library file %s stays (%s); cleanup skipped",
                                     job.id,
                                     library_id,
-                                    skipped,
+                                    getattr(skipped, "detail", skipped),
                                 )
                                 return
                             await finish(cleanup_db)  # recounts the queues the release cancelled rows on

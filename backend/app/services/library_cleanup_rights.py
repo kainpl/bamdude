@@ -35,13 +35,16 @@ class RemovalSkipped(Exception):
 
 
 async def names_a_product(db, file_id: int) -> bool:
-    """Whether a Workshop product prints from the file: a plate of it, a link to it, or the file it was made from."""
-    from backend.app.models.product import Product, ProductPlate, product_files
+    """Whether a Workshop product prints from the file: a plate of it or a link to it (the file's ``products``).
+
+    A product only made from it (``origin_file_id``) with neither does not print from it: removing the file clears
+    that origin and nothing else (``purge_file_product_links``), as a File Manager delete does.
+    """
+    from backend.app.models.product import ProductPlate, product_files
 
     for statement in (
         select(ProductPlate.id).where(ProductPlate.library_file_id == file_id),
         select(product_files.c.product_id).where(product_files.c.library_file_id == file_id),
-        select(Product.id).where(Product.origin_file_id == file_id),
     ):
         if await db.scalar(statement.limit(1)) is not None:
             return True
@@ -96,9 +99,10 @@ async def ensure_may_remove(db, creds: RequestCredentials, user, library_file) -
 async def recheck_author(db, attribution) -> int:
     """The delayed write's recheck of the job's author, first in the deleting transaction (``first=``).
 
-    ``attribution`` is the job's captured author (``auth_lifetime.AccountCapture``). The account's lifetime guard
-    is taken before anything else, so a deactivation or a right taken away cannot commit between this answer and
-    the removal. Answers :data:`ANY_FILE` for ``library:delete_all``, else the author's id (``delete_own``: their
+    ``attribution`` is who the job is for: a queued job's captured author (``auth_lifetime.AccountCapture``), or a
+    direct print's request authority. The account's lifetime guard is taken before anything else, so a deactivation
+    or a change of the account's groups or role cannot commit between this answer and the removal (a group's own
+    permissions are edited without it, as for the File Manager's delete). Answers :data:`ANY_FILE` for ``library:delete_all``, else the author's id (``delete_own``: their
     own file only, asked of the locked row by :func:`ensure_still_removable`); no author, a replaced or disabled
     account, or no delete right at all raises :class:`RemovalSkipped`.
     """
@@ -124,10 +128,13 @@ async def recheck_author(db, attribution) -> int:
     raise RemovalSkipped("the job's author may not delete library files")
 
 
-async def ensure_still_removable(db, library_file, author: int | None) -> None:
+async def ensure_still_removable(db, library_file, author: int) -> None:
     """The recheck on the row the deleting plan holds: the author's own file under ``delete_own`` (``author`` from
-    :func:`recheck_author`; ``None`` asks nothing, a Direct-Print upload's own flow), and no Workshop product."""
-    if author is not None and author != ANY_FILE and library_file.created_by_id != author:
+    :func:`recheck_author`), not in the trash (someone chose to delete it there, restorably), and no Workshop
+    product."""
+    if author != ANY_FILE and library_file.created_by_id != author:
         raise RemovalSkipped("the file is not its author's own")
+    if library_file.deleted_at is not None:
+        raise RemovalSkipped("the file is in the trash")
     if await names_a_product(db, library_file.id):
         raise RemovalSkipped("a Workshop product prints from it")

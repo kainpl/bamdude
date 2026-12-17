@@ -10,8 +10,10 @@ still that file and its author still may delete it. The file's other jobs print 
 from __future__ import annotations
 
 import hashlib
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -243,6 +245,7 @@ async def test_the_file_is_removed_once_the_printer_accepted_and_its_other_job_k
         "no_author",
         "another_persons_file",
         "a_product_prints_from_it",
+        "in_the_trash",
     ],
 )
 async def test_nothing_is_removed_unless_it_is_still_that_file_and_its_author_may_delete_it(
@@ -267,6 +270,9 @@ async def test_nothing_is_removed_unless_it_is_still_that_file_and_its_author_ma
         db_session.add(product)
         await db_session.flush()
         await db_session.execute(insert(product_files).values(product_id=product.id, library_file_id=source_id))
+    if case == "in_the_trash":
+        # Someone moved it to the trash meanwhile: it is theirs to restore or empty, not this job's to destroy.
+        source.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await db_session.commit()
     if case == "author_disabled":
         # Disabled once the print is on its way: the job still prints, the removal asks the account again.
@@ -350,6 +356,77 @@ async def test_a_direct_print_with_no_one_behind_it_removes_nothing(
     assert path.exists()
     claim = await db_session.get(PrintQueueItem, job.queue_item_id)
     assert claim.library_file_id == source_id
+
+
+async def test_the_author_is_asked_in_the_transaction_that_deletes(
+    db_session, test_engine, tmp_path, printer_factory, monkeypatch, sessions
+):
+    """The recheck holds the author's account guard through the delete (review r1 #3, r2 #4): the guard is taken in
+    the very transaction that purges the row, never in one committed before it."""
+    from backend.app.core import auth_lifetime
+    from backend.app.services.library_trash import library_trash_service
+
+    _unused, _printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    settings.archive_dir.mkdir(parents=True, exist_ok=True)
+    author = await _author(db_session, "olena", ["library:delete_own"])
+    source = await _managed_file(db_session, "bracket.gcode.3mf", author)
+    source_id = source.id
+    await _queue_two(db_session, queue, source, author)
+    seen: dict[str, object] = {}
+    guard, purge = auth_lifetime.guard_accounts, library_trash_service.purge_rows
+
+    async def guarded(session, accounts, *args, **kwargs):
+        held = await guard(session, accounts, *args, **kwargs)
+        seen["guard"] = session.sync_session.get_transaction()  # the transaction its proof was taken in
+        return held
+
+    async def purged(session, *args, **kwargs):
+        seen["purge"] = session.sync_session.get_transaction()
+        return await purge(session, *args, **kwargs)
+
+    monkeypatch.setattr(auth_lifetime, "guard_accounts", guarded)
+    monkeypatch.setattr(library_trash_service, "purge_rows", purged)
+
+    await _start_one(test_engine, monkeypatch)
+
+    mqtt._client.publish.assert_called_once()
+    db_session.expire_all()
+    assert await db_session.get(LibraryFile, source_id) is None
+    assert seen["guard"] is not None and seen["guard"] is seen["purge"]
+
+
+async def test_a_refusal_of_the_deleting_plan_leaves_the_file_and_is_no_dispatch_error(
+    db_session, test_engine, tmp_path, printer_factory, monkeypatch, sessions, caplog
+):
+    """The plan's own refusal (the file changed under it, a product being edited) is an outcome of the removal: the
+    file and the job's link stay, and the dispatch logs no failure (review r2, out of scope 6)."""
+    from fastapi import HTTPException
+
+    from backend.app.services.library_trash import library_trash_service
+
+    _unused, _printer, queue, mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    settings.archive_dir.mkdir(parents=True, exist_ok=True)
+    author = await _author(db_session, "olena", ["library:delete_all"])
+    source = await _managed_file(db_session, "bracket.gcode.3mf", author)
+    source_id, path = source.id, Path(source.file_path)
+    first_id = (await _queue_two(db_session, queue, source, author))[0].id
+
+    async def refused(*_args, **_kwargs):
+        raise HTTPException(409, {"error": "source_changed", "message": "changed"})
+
+    monkeypatch.setattr(library_trash_service, "purge_rows", refused)
+    caplog.set_level(logging.INFO, logger="backend.app.services.background_dispatch")
+
+    await _start_one(test_engine, monkeypatch)
+
+    mqtt._client.publish.assert_called_once()
+    db_session.expire_all()
+    assert await db_session.get(LibraryFile, source_id) is not None
+    assert path.exists()
+    first = await db_session.get(PrintQueueItem, first_id)
+    assert (first.status, first.library_file_id) == ("printing", source_id)
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR and "cleanup" in r.getMessage()]
+    assert any("stays" in r.getMessage() for r in caplog.records)
 
 
 def test_the_version_wizard_drops_it_when_it_moves_a_job_onto_other_bytes():
