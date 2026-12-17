@@ -23,6 +23,7 @@ import logging
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import httpx
@@ -146,6 +147,52 @@ REQUIRED_SIDECAR_VERSION = 5
 SIDECAR_MAP_FLOW_VERSION = 3
 #: The sidecar knows every flow name (older ones only Standard and High Flow).
 SIDECAR_ALL_FLOWS_VERSION = 5
+#: The sidecar renumbers a project's filament slots (``filamentRemap``) and exports the 3MF without
+#: slicing it (``noSlice``); an older one ignores both and slices (G01·Н §14).
+SIDECAR_REMAP_VERSION = 6
+
+
+@dataclass(frozen=True)
+class FilamentRemap:
+    """A renumbering of a project's filament slots for Bambu Studio's own remap (G01·Н §14).
+
+    The sidecar's ``filamentRemap`` (upstream a3c33cc), field for field: ``old_to_new`` has the new
+    slot (from 1) of every old slot; every other list has one entry per NEW slot – its colour, whether
+    it is a mix, and a mix's components, ratios, gradient, gradient range and curve as the project
+    writes them. The sidecar hands it to the CLI's ``--old-to-new-filament-map``.
+    """
+
+    old_to_new: tuple[int, ...]
+    colours: tuple[str, ...]
+    is_mixed: tuple[bool, ...]
+    components: tuple[str, ...]
+    ratios: tuple[str, ...]
+    gradient: tuple[bool, ...]
+    gradient_range: tuple[str, ...]
+    gradient_curve: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        slots = len(self.colours)
+        lists = (self.is_mixed, self.components, self.ratios, self.gradient, self.gradient_range, self.gradient_curve)
+        if any(len(values) != slots for values in lists):
+            raise ValueError(f"every per-slot list of a filament remap needs {slots} entries")
+        if not all(1 <= new <= slots for new in self.old_to_new):
+            raise ValueError(f"a filament remap maps every old slot to 1..{slots}")
+
+    def to_json(self) -> str:
+        """The sidecar's ``filamentRemap`` form field."""
+        return json.dumps(
+            {
+                "oldToNew": list(self.old_to_new),
+                "colours": list(self.colours),
+                "isMixed": list(self.is_mixed),
+                "components": list(self.components),
+                "ratios": list(self.ratios),
+                "gradient": list(self.gradient),
+                "gradientRange": list(self.gradient_range),
+                "gradientCurve": list(self.gradient_curve),
+            }
+        )
 
 
 def sidecar_version_of(health_body: object) -> int | None:
@@ -1022,6 +1069,42 @@ class SlicerApiService:
         _log_slice_request(model_filename, model_bytes, plate=plate, profiles=0)
         response = await self._post_slice(files=files, data=data, request_id=request_id, on_progress=on_progress)
         return _handle_slice_response(response, export_3mf=export_3mf, model_size_bytes=len(model_bytes))
+
+    async def remap_filaments(
+        self,
+        model_bytes: bytes,
+        filename: str,
+        *,
+        printer_json: str,
+        process_json: str,
+        filament_jsons: list[str],
+        remap: FilamentRemap,
+    ) -> bytes:
+        """The project renumbered by Bambu Studio's own remap, not sliced (``noSlice``, sidecar 6).
+
+        ``filament_jsons`` are the profiles of the NEW physical slots, in order; the sidecar gives
+        every mix after them an empty entry the CLI fills. The answer is the 3MF the CLI wrote; it is
+        only a slicer's input – the farm reads slot numbers from the original (§13).
+
+        Raises as :meth:`slice_with_profiles`: ``SlicerInputError`` on a refused remap (400),
+        ``SlicerApiServerError`` on a CLI failure or a body that is no 3MF.
+        """
+        files: list[tuple[str, tuple[str, bytes, str]]] = [
+            ("file", (filename, model_bytes, _guess_model_content_type(filename))),
+            ("printerProfile", ("printer.json", printer_json.encode("utf-8"), "application/json")),
+            ("presetProfile", ("preset.json", process_json.encode("utf-8"), "application/json")),
+        ]
+        for idx, fjson in enumerate(filament_jsons):
+            files.append(("filamentProfile", (f"filament_{idx + 1}.json", fjson.encode("utf-8"), "application/json")))
+        data = {"exportType": "3mf", "noSlice": "true", "filamentRemap": remap.to_json()}
+        logger.info(
+            "Renumbering the filament slots of %s (%.1f MB): old to new %s",
+            filename,
+            len(model_bytes) / (1024 * 1024),
+            ",".join(str(new) for new in remap.old_to_new),
+        )
+        response = await self._post_slice(files=files, data=data, request_id=None, on_progress=None)
+        return _handle_slice_response(response, export_3mf=True, model_size_bytes=len(model_bytes)).content
 
 
 def _add_layout_flags(data: dict[str, str], *, arrange: bool, orient: bool) -> None:
