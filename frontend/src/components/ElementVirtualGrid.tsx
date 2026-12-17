@@ -40,6 +40,9 @@ export function ElementVirtualGrid<T>({
   const virtualized = forceVirtualized ?? items.length > virtualizeAfter;
   const rowCount = Math.ceil(items.length / columns);
   const overscan = useAdaptiveVirtualGridOverscan(baseOverscan, scrollElement);
+  // The rule speaks for the React Compiler, which would leave this component unmemoised (TanStack Virtual hands
+  // back functions it cannot track). The build has no compiler, and nothing here is memoised by it.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: virtualized ? rowCount : 0,
     getScrollElement: () => scrollElement,
