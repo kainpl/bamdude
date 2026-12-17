@@ -38,9 +38,13 @@ export interface MixedFilament {
  * What the Slice dialog's requirements (`full_slots`) say of a project's mixes (G01·Н §6): every mix's
  * recipe, by which the dialog lays out the slots of its own settings; the physical slot count; whether
  * the mixes stand after the physical slots; and whether the project has a variable layer height.
+ * `model_mixes`: per plate (its index as the key), the slots of the mixes its geometry prints – the
+ * file's process slots left out, which the dialog's own settings replace; a plate of unknown geometry
+ * is missing, and its mixes as designed (`mixed_filaments`) stand in.
  */
 export interface ProjectMixFields {
   project_mixes?: MixedFilament[];
+  model_mixes?: Record<string, number[]>;
   physical_slots?: number | null;
   mixes_follow_physical?: boolean;
   variable_layer_height?: boolean;

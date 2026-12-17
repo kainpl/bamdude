@@ -101,6 +101,11 @@ async def test_slice_dialog_requirements_open_a_geometry_mixs_filaments(
     body = response.json()
     assert [(f["slot_id"], f["used_in_plate"]) for f in body["filaments"]] == [(1, False), (2, True), (3, True)]
     assert [mix["slot"] for mix in body["mixed_filaments"]] == [4]
+    assert body["model_mixes"] == {"1": [4]}
+
+    printing = await async_client.get(f"/api/v1/library/files/{row.id}/filament-requirements?plate_id=1")
+    assert printing.status_code == 200, printing.text
+    assert "model_mixes" not in printing.json()
 
 
 async def test_archive_plates_and_requirements_list_mixes(

@@ -15,7 +15,8 @@ _HEX_COLOUR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 # cap) – since an older request names a profile for each mix row too, trimmed before anything is
 # resolved. Upstream caps the list at 16, the Slice dialog's «Add filament» limit (#3826); here 16
 # stays that limit only (the dialog, ``added_slots``), so a file with more filaments of its own than
-# that slices as it did before (G01·Н review r1, M1).
+# that is not refused here (G01·Н review r1, M1): it slices as designed, and with profiles on a
+# sidecar of version 6, which takes one per physical slot up to 32 (an older one takes 16).
 MAX_FILAMENT_SLOTS = 96
 
 

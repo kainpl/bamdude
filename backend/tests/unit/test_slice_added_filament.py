@@ -67,8 +67,9 @@ def test_a_slice_takes_96_filaments_and_refuses_97():
         SliceRequest(**_PRESETS, filament_presets=_refs(97))
 
 
-def test_a_file_with_more_than_16_filaments_of_its_own_still_slices():
-    """16 is the dialog's limit for adding filaments, never a cap on a file's own (Studio holds 32)."""
+def test_a_file_with_more_than_16_filaments_of_its_own_is_not_refused_by_the_request():
+    """16 is the dialog's limit for adding filaments, never a cap on a file's own (Studio holds 32; the
+    sidecar takes a profile for each of them from version 6)."""
     assert len(SliceRequest(**_PRESETS, filament_presets=_refs(20)).filament_presets) == 20
     assert len(SlicerPipelineCreate(name="p", **_PRESETS, filament_presets=_refs(20)).filament_presets) == 20
 

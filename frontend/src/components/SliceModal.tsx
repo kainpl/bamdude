@@ -764,16 +764,21 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   ]);
 
   // The project's mixes this slice prints (G01·Н §6, §9): the ones the plate's geometry prints – every
-  // plate's on all plates – and the ones a process setting prints, the same final set the rows are
-  // opened by. Only these are tuned and sent.
+  // plate's on all plates – and the ones a process setting of the dialog prints, the same final set the
+  // rows are opened by. Only these are tuned and sent.
   const sliceMixes = useMemo<MixedFilament[]>(() => {
+    const reqs = filamentReqsQuery.data;
+    // A plate's geometry, never the file's process slots (the dialog's settings replace them); a plate
+    // of unknown geometry by its mixes as designed.
+    const plateGeometry = (plate: number, asDesigned: MixedFilament[] | undefined) =>
+      reqs?.model_mixes?.[String(plate)] ?? (asDesigned ?? []).map((mix) => mix.slot);
     const geometry = sliceAllPlates
-      ? (platesQuery.data?.plates ?? []).flatMap((plate) => plate.mixed_filaments ?? [])
-      : (filamentReqsQuery.data?.mixed_filaments ?? []);
+      ? (platesQuery.data?.plates ?? []).flatMap((plate) => plateGeometry(plate.index, plate.mixed_filaments))
+      : plateGeometry(effectivePlateId, reqs?.mixed_filaments);
     // The plate's geometry names a mix by the file; the process slots are the slice's.
-    const printed = new Set([...geometry.map((mix) => toSlice(mix.slot)), ...processSlots]);
+    const printed = new Set([...geometry.map((slot) => toSlice(slot)), ...processSlots]);
     return projectMixes.filter((mix) => printed.has(toSlice(mix.slot)));
-  }, [sliceAllPlates, platesQuery.data, filamentReqsQuery.data, processSlots, projectMixes, toSlice]);
+  }, [sliceAllPlates, platesQuery.data, filamentReqsQuery.data, effectivePlateId, processSlots, projectMixes, toSlice]);
   // The number the dialog shows for a slot in the file: its number in the slice (§13).
   const shownSlot = toSlice;
   const editMix = useCallback(

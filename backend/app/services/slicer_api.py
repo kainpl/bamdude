@@ -954,7 +954,8 @@ class SlicerApiService:
         ``filament_profile_jsons`` is plate-slot-ordered: index 0 is the
         profile for slot 1, etc. Single-color callers pass a one-element
         list. Multiple ``filamentProfile`` parts are sent as a repeated
-        form field — the sidecar's route declares ``maxCount: 16`` and the
+        form field — the sidecar's routes take up to 32 (version 6, a Bambu
+        Studio project's physical filaments; an older one 16) and the
         slicing service joins them as semicolon-separated
         ``--load-filaments`` for the OrcaSlicer / BambuStudio CLI.
 

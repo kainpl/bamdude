@@ -68,10 +68,12 @@ interface Serve {
   values?: Record<string, unknown>;
   /** The plate's geometry prints mix 4. */
   geometryMix?: boolean;
+  /** Mix 4 is the file's support filament: the plate's as designed, not its geometry's. */
+  supportMix?: boolean;
   preview?: (body: Record<string, unknown>) => SliceMixPreview;
 }
 
-function serve({ values = {}, geometryMix = false, preview }: Serve) {
+function serve({ values = {}, geometryMix = false, supportMix = false, preview }: Serve) {
   const previews: Array<Record<string, unknown>> = [];
   const slices: Array<Record<string, unknown>> = [];
   server.use(
@@ -88,8 +90,9 @@ function serve({ values = {}, geometryMix = false, preview }: Serve) {
           { slot_id: 3, type: 'PLA', color: '#FF00FF', used_grams: 0, used_meters: 0, used_in_plate: geometryMix },
         ],
         object_slot_settings: [],
-        mixed_filaments: geometryMix ? [MIX4] : [],
+        mixed_filaments: geometryMix || supportMix ? [MIX4] : [],
         project_mixes: [MIX4],
+        model_mixes: { '1': geometryMix ? [4] : [] },
         physical_slots: 3,
         mixes_follow_physical: true,
         variable_layer_height: false,
@@ -185,6 +188,16 @@ describe('SliceModal – the mixes the slice prints', () => {
     expect(row(3).disabled).toBe(false);
     expect(within(await block()).getByText('Mixed filament 4')).toBeInTheDocument();
   }, 30000);
+
+  it("leaves out a file's support mix the dialog's settings do not print", async () => {
+    serve({ supportMix: true });
+    open();
+
+    await waitFor(() => expect(row(1).disabled).toBe(false), { timeout: 5000 });
+    expect(row(2).disabled).toBe(true);
+    expect(row(3).disabled).toBe(true);
+    expect(screen.queryByTestId('slice-mix-block')).toBeNull();
+  });
 
   it('holds Slice back while the plate prints a broken mix, and says why', async () => {
     serve({ geometryMix: true, preview: () => plain([previewMix({ broken: 'types_differ' })]) });
