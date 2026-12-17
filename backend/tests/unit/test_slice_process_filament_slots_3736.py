@@ -366,9 +366,10 @@ async def _slice(source: bytes, plate: int | None = 1, resolved=None, **request_
         seen["slots_thread"] = threading.get_ident()
         return real_slots(*args)
 
-    def spy(source_bytes, plate_id, items, support_slots=None):
+    def spy(source_bytes, plate_id, items, support_slots=None, slot_map=None):
         seen.update(plate=plate_id, support_slots=support_slots, thread=threading.get_ident())
-        seen["sent"] = [json.loads(item)["name"] for item in real(source_bytes, plate_id, items, support_slots)]
+        sent = real(source_bytes, plate_id, items, support_slots, slot_map=slot_map)
+        seen["sent"] = [json.loads(item)["name"] for item in sent]
         raise _Stop
 
     def reached_the_sidecar(*_args, **_kwargs):

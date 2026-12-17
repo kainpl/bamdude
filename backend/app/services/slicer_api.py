@@ -138,7 +138,10 @@ _shared_http_client: httpx.AsyncClient | None = None
 #   5  every Bambu Studio flow class in ``nozzleVolumeType`` (TPU High Flow,
 #      TPU285, E3D High Flow), and a filament's ``include`` templates resolved
 #      as the slicer's loader does.
-REQUIRED_SIDECAR_VERSION = 5
+#   6  a project's filament slots renumbered by Bambu Studio's own remap,
+#      exported without slicing (a filament added to a project with mixed
+#      filaments, G01·Н).
+REQUIRED_SIDECAR_VERSION = 6
 
 # ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's
 # version with THESE, never with REQUIRED_SIDECAR_VERSION — that one moves on

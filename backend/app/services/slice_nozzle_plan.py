@@ -21,7 +21,7 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 from fastapi import HTTPException
 
@@ -31,6 +31,9 @@ from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
 from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
 from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model, normalize_model_name
+
+if TYPE_CHECKING:
+    from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
 
@@ -814,7 +817,9 @@ def _project_flow(source_3mf: bytes | None) -> tuple[str, ...] | None:
     return None
 
 
-def _plate_slots(source_3mf: bytes | None, plates: list[int]) -> dict[int, set[int] | None]:
+def _plate_slots(
+    source_3mf: bytes | None, plates: list[int], slot_map: SlotMap | None = None
+) -> dict[int, set[int] | None]:
     from backend.app.services.slicer_3mf_convert import count_plates_in_3mf, plate_used_slots
 
     if not source_3mf:
@@ -822,7 +827,7 @@ def _plate_slots(source_3mf: bytes | None, plates: list[int]) -> dict[int, set[i
     wanted = set(plates) - {0}
     if 0 in plates:
         wanted |= set(range(1, count_plates_in_3mf(source_3mf) + 1))
-    return {plate: plate_used_slots(source_3mf, plate) for plate in sorted(wanted)}
+    return {plate: plate_used_slots(source_3mf, plate, slot_map=slot_map) for plate in sorted(wanted)}
 
 
 async def _spool_filament(service, filament_json: str, colour: str | None) -> SpoolFilament:
@@ -914,13 +919,16 @@ async def build_plan(
     target_printer_id: int | None,
     plate_slots: dict[int, set[int] | None] | None = None,
     file_slots: int | None = None,
+    slot_map: SlotMap | None = None,
 ) -> NozzlePlan:
     """Plan one slice's nozzles: the profile resolved once, the printers read once, a map per
     plate in ``plates`` (``[N]``, ``[0]`` or each plate of a per-plate loop) and one flow.
 
     ``plate_slots``: the slots each plate prints, when the caller knows them with the support
     slots of the settings the slice runs with; else they are read from the file. ``file_slots``:
-    the file's own physical slots; the slots past them were added (:func:`plan_filament_map`)."""
+    the file's own physical slots; the slots past them were added (:func:`plan_filament_map`).
+    ``slot_map``: slots added before the file's mixes (G01·Н §13) – ``source_3mf`` is the ORIGINAL,
+    and what is read of it (the plates' slots and own maps) is put in the slice's numbering."""
     from backend.app.services.slicer_3mf_convert import plate_manual_maps
     from backend.app.services.slicer_api import SlicerApiUnavailableError
 
@@ -936,7 +944,7 @@ async def build_plan(
             reason = "it names no extruder layout" if profile is None else reason
     except SlicerApiUnavailableError:
         reason = "sidecar_unavailable"
-    manual = await asyncio.to_thread(plate_manual_maps, source_3mf) if source_3mf else {}
+    manual = await asyncio.to_thread(plate_manual_maps, source_3mf, slot_map) if source_3mf else {}
     if profile is None:
         log.append(f"the printer profile is not resolved ({reason}): no printer is read")
         lost = sorted(p for p in manual if p in plates or 0 in plates)
@@ -957,7 +965,9 @@ async def build_plan(
         if profile is not None
         else []
     )
-    used = plate_slots if plate_slots is not None else await asyncio.to_thread(_plate_slots, source_3mf, plates)
+    used = (
+        plate_slots if plate_slots is not None else await asyncio.to_thread(_plate_slots, source_3mf, plates, slot_map)
+    )
     count = len(filament_jsons)
     every = set(range(1, count + 1))
 

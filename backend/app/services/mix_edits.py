@@ -20,18 +20,20 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import zipfile
 from collections.abc import Iterable, Mapping
 from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from shutil import copyfileobj
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import HTTPException
 
 from backend.app.schemas.slicer import MixEdit
 from backend.app.services.mix_colour import colour_of, same_colour
+from backend.app.services.slicer_api import FilamentRemap
 from backend.app.utils.mixed_filaments import (
     Mix,
     has_layer_height_profile,
@@ -39,7 +41,10 @@ from backend.app.utils.mixed_filaments import (
     physical_slot_count,
     project_mixes,
 )
-from backend.app.utils.threemf_tools import PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS
+from backend.app.utils.threemf_tools import MODEL_SETTINGS_PATH, PROJECT_SETTINGS_PATH, ZIP_READ_ERRORS
+
+if TYPE_CHECKING:
+    from backend.app.utils.mixed_filaments import SlotMap
 
 #: Studio's ``MIN_COMPONENT_RATIO`` (``MixedFilamentDialog.cpp``): the least share a component keeps, in percent.
 MIN_SHARE = 10
@@ -222,6 +227,10 @@ class ProjectMixes:
     #: Each slot's nozzle diameter where the project sets one (``multi_nozzle_diameter_mode``), else ``None``.
     diameters: dict[int, float] | None
     variable_layer_height: bool
+    #: The project's slots, physical and mixed (``filament_settings_id``), and how many colours it lists:
+    #: the slicer's renumbering counts the old slots by the colours (§2), the farm's map by the slots (§13).
+    slots: int = 0
+    colour_slots: int | None = None
 
 
 def _diameters(project: dict) -> dict[int, float] | None:
@@ -268,6 +277,7 @@ def read_project_mixes(data: bytes) -> ProjectMixes | None:
         }
 
     sublayer = project.get("enable_mixed_color_sublayer")
+    ids, colours = project.get("filament_settings_id"), project.get("filament_colour")
     return ProjectMixes(
         mixes=mixes,
         physical=physical,
@@ -277,6 +287,8 @@ def read_project_mixes(data: bytes) -> ProjectMixes | None:
         sublayer=sublayer if isinstance(sublayer, str) else None,
         diameters=_diameters(project),
         variable_layer_height=variable,
+        slots=len(ids) if isinstance(ids, list) else 0,
+        colour_slots=len(colours) if isinstance(colours, list) else None,
     )
 
 
@@ -379,6 +391,163 @@ def broken_mixes(
         elif diameters and len({round(d, 3) for c in components if (d := diameters.get(c)) is not None}) > 1:
             out.append(BrokenMix(mix.slot, "diameters_differ"))
     return out
+
+
+#: A filament added to a project with mixes that the slicer's own renumbering cannot take (§13, §14).
+REMAP_UNAVAILABLE = "mixed_filament_remap_unavailable"
+RemapReason = Literal["orca", "sidecar_outdated", "colour_count", "remap_result"]
+
+
+def remap_refusal(reason: RemapReason) -> MixRefusal:
+    """Why a filament cannot be added to this project with mixes, with what to do instead."""
+    if reason == "orca":
+        return MixRefusal(
+            REMAP_UNAVAILABLE,
+            "OrcaSlicer cannot add a filament to a project with mixed filaments; slice it with Bambu Studio, "
+            "or without the added filament.",
+            reason=reason,
+        )
+    if reason == "sidecar_outdated":
+        return MixRefusal(
+            REMAP_UNAVAILABLE,
+            "The Bambu Studio slicer sidecar is too old to add a filament to a project with mixed filaments – "
+            "rebuild the slicer containers, or slice without the added filament.",
+            reason=reason,
+        )
+    if reason == "colour_count":
+        return MixRefusal(
+            REMAP_UNAVAILABLE,
+            "This project lists a different number of filament colours than filaments, so no filament can be "
+            "added to it; slice it without the added filament.",
+            reason=reason,
+        )
+    return MixRefusal(
+        REMAP_UNAVAILABLE,
+        "The slicer sidecar did not renumber the project's filaments – rebuild the slicer containers, or "
+        "slice without the added filament.",
+        reason=reason,
+    )
+
+
+def _flags(values: object, count: int) -> list[bool]:
+    values = values if isinstance(values, list) else []
+    return [_flag(values[i]) if i < len(values) else False for i in range(count)]
+
+
+def _texts(values: object, count: int) -> list[str]:
+    values = values if isinstance(values, list) else []
+    return [str(values[i]).strip() if i < len(values) and values[i] is not None else "" for i in range(count)]
+
+
+def _flag(value: object) -> bool:
+    return str(value).strip().lower() in ("1", "true")
+
+
+def remap_for_slice(path_bytes: bytes, slot_map: SlotMap, colours: Mapping[int, str]) -> FilamentRemap:
+    """The slicer's renumbering of the project ``path_bytes`` holds, for ``slot_map`` (§13, §14).
+
+    ``path_bytes`` is the copy this path slices, after the dialog's edits (§10) and the mixes'
+    colours (§11), in the file's numbering. ``colours`` are the physical and added slots' colours by
+    their number in the slice; a mix keeps the colour the copy has. Each new slot takes the lists of
+    the file's slot the map puts there – its components through the map too – and an added slot is a
+    plain filament. A colour the slicer would not read (``#RRGGBB`` / ``#RRGGBBAA``) is white.
+    """
+    read = _read(path_bytes)
+    project = read[0] if read is not None else {}
+    total = len(project.get("filament_settings_id") or [])
+    count = total + slot_map.added
+    file_colours = _texts(project.get("filament_colour"), total)
+    is_mixed = _flags(project.get("filament_is_mixed"), total)
+    components = _texts(project.get("filament_mixed_components"), total)
+    ratios = _texts(project.get("filament_mixed_sublayer_ratios"), total)
+    gradient = _flags(project.get("filament_mixed_gradient"), total)
+    ranges = _texts(project.get("filament_mixed_gradient_range"), total)
+    curves = _texts(project.get("filament_mixed_gradient_curve"), total)
+    new_colours, new_mixed, new_components, new_ratios = [], [], [], []
+    new_gradient, new_ranges, new_curves = [], [], []
+    for slot in range(1, count + 1):
+        old = slot_map.old(slot)
+        mixed = old is not None and is_mixed[old - 1]
+        colour = file_colours[old - 1] if mixed else (colours.get(slot) or (file_colours[old - 1] if old else ""))
+        new_colours.append(colour if _HEX_COLOUR.fullmatch(colour or "") else "#FFFFFF")
+        new_mixed.append(mixed)
+        if not mixed:
+            new_components.append("")
+            new_ratios.append("")
+            new_gradient.append(False)
+            new_ranges.append("")
+            new_curves.append("")
+            continue
+        parts = [part.strip() for part in components[old - 1].split(",") if part.strip()]
+        new_components.append(",".join(str(slot_map.new(int(part))) if part.isdigit() else part for part in parts))
+        new_ratios.append(ratios[old - 1])
+        new_gradient.append(gradient[old - 1])
+        new_ranges.append(ranges[old - 1])
+        new_curves.append(curves[old - 1])
+    return FilamentRemap(
+        old_to_new=tuple(slot_map.old_to_new(total)),
+        colours=tuple(new_colours),
+        is_mixed=tuple(new_mixed),
+        components=tuple(new_components),
+        ratios=tuple(new_ratios),
+        gradient=tuple(new_gradient),
+        gradient_range=tuple(new_ranges),
+        gradient_curve=tuple(new_curves),
+    )
+
+
+#: The colour forms the slicer sidecar takes for a renumbering.
+_HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
+#: Bambu Studio's ``filament_colour_type`` of a slot it has not been told about (``PrintConfig.cpp``).
+_DEFAULT_COLOUR_TYPE = "1"
+
+
+def remapped_slot_count(data: bytes) -> int | None:
+    """The slots of a renumbered copy as the slicer counts them (its colours), or ``None`` unreadable."""
+    read = _read(data)
+    colours = read[0].get("filament_colour") if read is not None else None
+    return len(colours) if isinstance(colours, list) else None
+
+
+def restore_after_remap(copy_bytes: bytes, source: bytes, slot_map: SlotMap) -> bytes:
+    """The renumbered copy with what the renumbering resets put back by the same map (§13).
+
+    ``filament_mixed_gradient_per_part`` and ``filament_colour_type`` come from ``source`` (the bytes
+    sent to the renumbering, in the file's numbering); an added slot takes ``"0"`` and Studio's
+    default colour type. A key the source does not have is not left in the copy. Each plate's
+    ``filament_maps`` grows by the map (:func:`renumbered_plate_maps`), which the slicer leaves as it was.
+    """
+    from backend.app.services.slicer_3mf_convert import renumbered_plate_maps
+
+    copy_read, source_read = _read(copy_bytes), _read(source)
+    if copy_read is None or source_read is None:
+        return copy_bytes
+    project, original = copy_read[0], source_read[0]
+    total = len(original.get("filament_settings_id") or [])
+    count = total + slot_map.added
+    for key, added in (("filament_mixed_gradient_per_part", "0"), ("filament_colour_type", _DEFAULT_COLOUR_TYPE)):
+        values = original.get(key)
+        if not isinstance(values, list):
+            project.pop(key, None)
+            continue
+        grown = []
+        for slot in range(1, count + 1):
+            old = slot_map.old(slot)
+            grown.append(added if old is None else (values[old - 1] if old <= len(values) else added))
+        project[key] = grown
+    buffer = BytesIO()
+    with zipfile.ZipFile(BytesIO(copy_bytes)) as zf, zipfile.ZipFile(buffer, "w") as output:
+        output.comment = zf.comment
+        for member in zf.infolist():
+            if member.filename == PROJECT_SETTINGS_PATH:
+                output.writestr(copy(member), json.dumps(project, indent=4, ensure_ascii=False).encode("utf-8"))
+            elif member.filename == MODEL_SETTINGS_PATH:
+                text = zf.read(member).decode("utf-8")
+                output.writestr(copy(member), renumbered_plate_maps(text, slot_map).encode("utf-8"))
+            else:
+                with zf.open(member) as original_member, output.open(copy(member), "w") as target:
+                    copyfileobj(original_member, target)
+    return buffer.getvalue()
 
 
 @dataclass(frozen=True)

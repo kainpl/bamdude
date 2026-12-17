@@ -445,18 +445,47 @@ _PLATE_MAP_MODE_RE = re.compile(r'<metadata\s+key="filament_map_mode"\s+value="(
 _PLATE_MAPS_RE = re.compile(r'<metadata\s+key="filament_maps"\s+value="([^"]*)"\s*/>')
 
 
-def plate_manual_maps(source_3mf: bytes | Path) -> dict[int, list[int]]:
+_PLATE_MAPS_VALUE_RE = re.compile(r'(<metadata\s+key="filament_maps"\s+value=")([^"]*)("\s*/>)')
+
+
+def renumbered_plate_maps(model_settings: str, slot_map: SlotMap | None) -> str:
+    """``model_settings.config`` text with each plate's ``filament_maps`` in the slice's numbering (G01·Н §13).
+
+    The slicer's renumbering leaves the plate maps alone, so the farm writes them: an entry for each
+    added slot goes after the physical slots' – before the mixes' in a map of every slot (M1), at the
+    end of a map of the physical slots (M6). An added slot's entry is ``1``, there for the length the CLI
+    reads, never a pin (the nozzle plan places the slot). A map shorter than the physical slots is left
+    as it is.
+    """
+    if slot_map is None or not slot_map.added:
+        return model_settings
+
+    def grow(match: re.Match) -> str:
+        entries = match.group(2).split()
+        if len(entries) < slot_map.physical:
+            return match.group(0)
+        cut = slot_map.physical
+        grown = [*entries[:cut], *(["1"] * slot_map.added), *entries[cut:]]
+        return f"{match.group(1)}{' '.join(grown)}{match.group(3)}"
+
+    return _PLATE_MAPS_VALUE_RE.sub(grow, model_settings)
+
+
+def plate_manual_maps(source_3mf: bytes | Path, slot_map: SlotMap | None = None) -> dict[int, list[int]]:
     """Each plate's own filament map (slicer extruder per filament, from 1), for the plates
     whose own ``filament_map_mode`` is Manual in ``model_settings.config`` (Bambu Studio 2.x;
     upstream ``has_manual_plate_filament_map``). Anything unreadable — no file, a plate
-    without its id, an entry that is no extruder — is no map at all: ``{}``."""
+    without its id, an entry that is no extruder — is no map at all: ``{}``.
+
+    ``slot_map`` (slots added before the mixes, G01·Н §13): the maps in the slice's numbering, as
+    :func:`renumbered_plate_maps` writes them into the copy the slicer cuts."""
     from backend.app.utils.threemf_tools import ZIP_READ_ERRORS
 
     try:
         with zipfile.ZipFile(source_3mf if isinstance(source_3mf, Path) else BytesIO(source_3mf), "r") as zf:
             if _MODEL_SETTINGS_PATH not in zf.namelist():
                 return {}
-            xml = zf.read(_MODEL_SETTINGS_PATH).decode("utf-8")
+            xml = renumbered_plate_maps(zf.read(_MODEL_SETTINGS_PATH).decode("utf-8"), slot_map)
     except (UnicodeDecodeError, *ZIP_READ_ERRORS) as exc:
         logger.warning("Plate filament maps unreadable (%s); no plate keeps its own map", exc)
         return {}

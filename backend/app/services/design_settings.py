@@ -44,9 +44,12 @@ from collections.abc import Mapping
 from copy import copy
 from io import BytesIO
 from shutil import copyfileobj
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from backend.app.services.process_overrides import REFUSED_KEYS
+
+if TYPE_CHECKING:
+    from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +339,24 @@ def extract_design_filament_overrides(zip_bytes: bytes) -> dict[int, list[Filame
     except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError):
         return {}
     return filament_overrides_from_config(config)
+
+
+def shift_design_overrides(overrides: list[DesignOverride], slot_map: SlotMap | None) -> list[DesignOverride]:
+    """The designer's values in the slice's numbering, when slots were added before the file's mixes (G01·Н §13).
+
+    The values are read from the ORIGINAL file, whose numbers are its own; a value naming a slot (the six
+    keys a mix can be the value of, and their older names) moves through the map once, as the slicer's
+    renumbering moves the geometry. Every other value stays. No map, or none added: the list as given.
+    """
+    from backend.app.utils.mixed_filaments import renumbered_slot_settings
+
+    if slot_map is None or not slot_map.added:
+        return overrides
+    shifted = []
+    for override in overrides:
+        value = renumbered_slot_settings({override.key: override.value}, slot_map)[override.key]
+        shifted.append(override._replace(value=value) if value != override.value else override)
+    return shifted
 
 
 def apply_design_overrides(process_json: str, overrides: list[DesignOverride], selected_keys: list[str]) -> str:
