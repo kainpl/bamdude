@@ -251,8 +251,9 @@ def plate_model_mixes(zf: zipfile.ZipFile, plate_id: int | None, mixes) -> list[
     paint and its tool changes, never ``plate_model_slots``' fallback to what a
     slice used (physical slots only, which would hide the plate's mixes).
     ``[]`` for a plate with no object on it (it prints nothing); ``None`` for no
-    mixes, no plate, or a plate whose objects name no slot – the dialog then
-    reads the plate's mixes as designed.
+    mixes, no plate, or a plate whose geometry names no slot (a print job's 3MF
+    without its model among them) – the dialog then reads the plate's mixes as
+    designed.
     """
     if not mixes or plate_id is None or plate_id <= 0:
         return None

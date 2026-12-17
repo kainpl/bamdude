@@ -222,6 +222,7 @@ from backend.app.utils.slicer_strings import first_slicer_string
 from backend.app.utils.threemf_tools import (
     PROCESS_SLOT_KEYS,
     ZIP_READ_ERRORS,
+    empty_plates,
     extract_build_volume_from_3mf,
     extract_embedded_filament_presets_from_3mf,
     extract_embedded_presets_from_3mf,
@@ -3388,6 +3389,27 @@ def _plates_printed(
     return printed
 
 
+def _empty_plates_print_nothing(
+    source: bytes, plates_printed: dict[int, set[int] | None]
+) -> dict[int, set[int] | None]:
+    """A plate the file places no object on prints no mix (``empty_plates``) – not every slot.
+
+    The plate lists and the Slice dialog give such a plate no mix, so the preview and the door judge
+    none there either (review r4, F1). Only the mix check reads it so; the slice keeps reading an
+    unknown plate as every slot (``plate_used_slots``).
+    """
+    if all(slots is not None for slots in plates_printed.values()):
+        return plates_printed
+    from io import BytesIO
+
+    try:
+        with zipfile.ZipFile(BytesIO(source)) as zf:
+            empty = empty_plates(zf)
+    except ZIP_READ_ERRORS:
+        return plates_printed
+    return {plate: set() if slots is None and plate in empty else slots for plate, slots in plates_printed.items()}
+
+
 def _in_file_numbers(
     plates_printed: dict[int, set[int] | None], slot_map: SlotMap | None
 ) -> dict[int, set[int] | None]:
@@ -4036,6 +4058,7 @@ async def _run_slicer_with_fallback(
                 slot_map,
             )
         )
+        plates_printed = await asyncio.to_thread(_empty_plates_print_nothing, primary_bytes, plates_printed)
         printed = _union_of(plates_printed)
 
         def _in_slice(slot: int) -> int:

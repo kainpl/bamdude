@@ -205,6 +205,23 @@ def test_an_empty_plate_prints_no_mix(tmp_path):
     assert answer.mixed_filaments == []
 
 
+def test_a_print_job_without_its_model_keeps_the_plates_mixes(tmp_path):
+    """Bambu Studio's print-job 3MF carries every plate but no object (``SaveStrategy::SkipModel``): its geometry
+    is unknown, so the Slice dialog reads the plate's ``<mixed_filament>`` (review r4, F2)."""
+    path = tmp_path / "print_job.3mf"
+    path.write_bytes(
+        build(
+            project=project_settings(slots=3, mixes=[MixSpec(slot=3, components="1,2")]),
+            objects={},
+            plates={1: []},
+            sliced=[SlicedPlate(index=1, filaments=[(1, 4.97), (2, 0.0)], mixes=[(3, "PLA", "#7F57BD", "1,2")])],
+        )
+    )
+    answer = read_plate_filaments(path, 1, True)
+    assert answer.model_mixes is None
+    assert [mix["slot"] for mix in answer.mixed_filaments] == [3]
+
+
 def test_requirements_say_when_the_project_has_a_variable_layer_height(tmp_path):
     path = tmp_path / "vlh.3mf"
     path.write_bytes(

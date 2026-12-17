@@ -2047,12 +2047,17 @@ def empty_plates(zf: zipfile.ZipFile) -> set[int]:
     """The plates ``model_settings.config`` declares with no object on them; none when it does not read.
 
     Such a plate prints nothing, which is not "the file does not say": the plate
-    lists and the Slice dialog give it no mix (G01·Н). The first ``<plate>`` of a
+    lists, the Slice dialog, its mix preview and the slice door give it no mix
+    (G01·Н). A file that declares no object at all names none – Bambu Studio's
+    print-job 3MF carries every plate without its model (``SaveStrategy::SkipModel``),
+    so no plate of it can be judged (review r4, F2). The first ``<plate>`` of a
     ``plater_id`` decides, as in :func:`_plate_object_ids`.
     """
     try:
         root = read_model_settings(zf)
     except (KeyError, ET.ParseError, DefusedXmlException, *ZIP_READ_ERRORS):
+        return set()
+    if root.find(".//object") is None:
         return set()
     seen: set[int] = set()
     empty: set[int] = set()
