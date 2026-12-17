@@ -7931,7 +7931,10 @@ const PrinterCard = memo(function PrinterCard({
       {/* Print Modal (after upload) — Direct-Print flow: the upload is transient,
           so the library row + disk file get deleted after the print dispatches
           (upstream #730 / #1682b695). Every other api.printLibraryFile caller
-          (File Manager Print, Project Detail Print) leaves the flag unset. */}
+          (File Manager Print, Project Detail Print) leaves the flag unset. The
+          print door refuses it without library:delete_own / delete_all (#3880);
+          the upload is the user's own, so either right is enough, and without
+          them the file stays. */}
       {printAfterUpload && (
         <PrintModal
           mode="reprint"
@@ -7940,7 +7943,7 @@ const PrinterCard = memo(function PrinterCard({
           initialSelectedPrinterIds={[printer.id]}
           onClose={() => setPrintAfterUpload(null)}
           onSuccess={() => setPrintAfterUpload(null)}
-          cleanupLibraryAfterDispatch
+          cleanupLibraryAfterDispatch={hasPermission('library:delete_own') || hasPermission('library:delete_all')}
         />
       )}
 

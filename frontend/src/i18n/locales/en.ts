@@ -7943,6 +7943,7 @@ export default {
     runningWithProgress: '{{name}} - {{stage}} ({{percent}}%) - {{elapsed}}',
     queuedToast: 'Queued: {{name}} - {{elapsed}}',
     completedToast: 'Sliced {{name}}',
+    addToQueue: 'Add to queue',
     externalFallbackToast: 'Sliced {{name}}, but it could not be written to the external folder ({{reason}}) – saved to the library instead.',
     failedToast: 'Slicing {{name}} failed: {{detail}}',
     failed: 'Slice failed',
@@ -13240,6 +13241,7 @@ export default {
 
   // Print modal
   printModal: {
+    removeAfterStart: 'Remove from the library once it has started printing (the archive keeps it)',
     plateNumber: 'Plate {{number}}',
     eventMacros: 'Macros',
     eventMacrosCount: '{{selected}} of {{total}}',

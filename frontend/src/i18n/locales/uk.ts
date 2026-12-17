@@ -8075,6 +8075,7 @@ export default {
     runningWithProgress: '{{name}} - {{stage}} ({{percent}}%) - {{elapsed}}',
     queuedToast: 'У черзі: {{name}} - {{elapsed}}',
     completedToast: 'Нарізано {{name}}',
+    addToQueue: 'Додати до черги',
     externalFallbackToast: 'Нарізано {{name}}, але записати в зовнішню теку не вдалося ({{reason}}) – збережено в бібліотеку.',
     failedToast: 'Нарізання {{name}} не вдалося: {{detail}}',
     failed: 'Помилка нарізання',
@@ -13575,6 +13576,7 @@ export default {
 
   // Print modal
   printModal: {
+    removeAfterStart: 'Видалити з бібліотеки, коли почнеться друк (в архіві залишиться копія)',
     plateNumber: 'Плита {{number}}',
     eventMacros: 'Макроси',
     eventMacrosCount: '{{selected}} з {{total}}',

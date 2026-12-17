@@ -759,6 +759,23 @@ export function PrintModal({
     enabled: isLibraryFile && !!libraryFileId,
   });
 
+  // "Remove from the library once it has started printing" (#3880): opt-in, off by default, for a library file
+  // queued here. The job keeps the file's incarnation and the dispatch removes it after the printer accepted (the
+  // archive keeps a copy; the file's other jobs print from their own). Hidden where it would do nothing or is not
+  // the user's call: a user who may not delete this file (the File Manager's Delete rule), an external file (never
+  // removed), the immediate Print (several printers would race the removal) and the Direct-Print flow (the
+  // printer card's Print), which sets the removal itself.
+  const [removeAfterStart, setRemoveAfterStart] = useState(false);
+  const offerLibraryCleanup =
+    mode === 'add-to-queue' &&
+    isLibraryFile &&
+    !cleanupLibraryAfterDispatch &&
+    !!libraryFileDetails &&
+    !libraryFileDetails.is_external &&
+    canModify('library', 'delete', libraryFileDetails.created_by_id);
+  // Unchanged when the box is not ticked: the prop's own value (usually undefined, so the field is omitted).
+  const cleanupAfterDispatch = offerLibraryCleanup && removeAfterStart ? true : cleanupLibraryAfterDispatch;
+
   // A copied queued job is self-contained.  Fetch one profile from its managed
   // bytes instead of touching its archive/library records, which may no longer
   // exist or may now point at a re-sliced revision.
@@ -1919,6 +1936,7 @@ export function PrintModal({
           plate_quantities: Object.keys(plateQuantities).length > 0
             ? Object.fromEntries(platesToQueue.map((index) => [index, quantityForPlate(index)]))
             : undefined,
+          cleanup_library_after_dispatch: cleanupAfterDispatch || undefined,
         };
         await api.addToAutoQueue(payload);
         reportAnswer();
@@ -2216,6 +2234,7 @@ export function PrintModal({
       quantity: dealtCopies(plateId, printerId),
       project_id: submitProjectId,
       project_line_id: submitProjectLineId,
+      cleanup_library_after_dispatch: cleanupAfterDispatch || undefined,
       };
     };
 
@@ -3434,6 +3453,19 @@ export function PrintModal({
                   ))}
                 </div>
               </div>
+            )}
+
+            {offerLibraryCleanup && (
+              <label className="flex items-start gap-2 text-sm text-bambu-gray cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-bambu-green"
+                  checked={removeAfterStart}
+                  onChange={(e) => setRemoveAfterStart(e.target.checked)}
+                  data-testid="remove-after-start"
+                />
+                <span>{t('printModal.removeAfterStart')}</span>
+              </label>
             )}
 
             {/* Schedule options - only for queue modes */}

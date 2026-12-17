@@ -20,6 +20,12 @@ import { SliceJobTrackerProvider, useSliceJobTracker } from '../../contexts/Slic
 import { ToastProvider } from '../../contexts/ToastContext';
 import { api } from '../../api/client';
 
+// The tracker reads the user's rights for the finished toast's "Add to queue" (#3880); not what these tests are about.
+vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/AuthContext')>()),
+  useAuth: () => ({ hasPermission: () => false }),
+}));
+
 function Harness({ onReady }: { onReady: (track: (id: number) => void) => void }) {
   const { trackJob } = useSliceJobTracker();
   onReady((id) => trackJob(id, 'libraryFile', 'Cube.3mf'));
