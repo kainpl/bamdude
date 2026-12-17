@@ -5,6 +5,7 @@ import base64
 import binascii
 import contextlib
 import errno
+import functools
 import hashlib
 import json
 import logging
@@ -3223,6 +3224,7 @@ async def _run_slicer_with_fallback(
     job_id: int | None = None,
     ingest_authority=None,
     credential_snapshots=None,
+    target_printer_id: int | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3238,6 +3240,9 @@ async def _run_slicer_with_fallback(
     :meth:`SliceDispatchService.set_progress` so the UI's persistent toast
     can show "Generating G-code (75%)" instead of just elapsed time. Pass
     ``None`` for synchronous routes that aren't tracked by the dispatcher.
+
+    ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
+    plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3473,22 +3478,27 @@ async def _run_slicer_with_fallback(
     # unused-slot entries with the lowest used slot's pick first. No plate is
     # plate 1 (the sidecar slices ``--slice 1``); slice-all (0) uses every
     # slot; the slice as designed loads no filament profile at all.
+    plan_slots: dict[int, set[int] | None] | None = None
     if is_3mf and request.plate != 0 and not embedded_mode:
-        from backend.app.services.slicer_3mf_convert import substitute_unused_plate_filaments
+        from backend.app.services.slicer_3mf_convert import plate_used_slots, substitute_unused_plate_filaments
 
         plate = request.plate or 1
         preset_values = await _resolved_process_values(service, presets["process"])
 
-        def _plate_filaments(process_json: str, items: list[str]) -> list[str]:
+        def _plate_filaments(process_json: str, items: list[str]) -> tuple[list[str], set[int] | None]:
             # The support and region slots of the settings the slice runs with, not
             # of the file: a support slot picked in the slice dialog is in no file,
             # and one the dialog or an unticked design key switched off is still in
-            # it (upstream #3736).
+            # it (upstream #3736). The nozzle plan places the plate's filaments by the same slots.
             support_slots = _process_filament_slots(process_json, primary_bytes, plate, preset_values)
-            return substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots)
+            return (
+                substitute_unused_plate_filaments(primary_bytes, plate, items, support_slots),
+                plate_used_slots(primary_bytes, plate, support_slots),
+            )
 
         # Both read the whole 3MF: in a thread.
-        filament_jsons = await asyncio.to_thread(_plate_filaments, presets["process"], filament_jsons)
+        filament_jsons, used_slots = await asyncio.to_thread(_plate_filaments, presets["process"], filament_jsons)
+        plan_slots = {plate: used_slots}
 
     # Cross-class slice-all (#1493): plate=0 (all plates) + a class crossing →
     # ``--slice 0 --arrange`` would consolidate every plate onto one bed
@@ -3510,7 +3520,66 @@ async def _run_slicer_with_fallback(
             "Slice-all with arrange: not forwarding --arrange on a single-call path (it would merge the plates)"
         )
 
+    # The nozzles the file is cut for (G01·П1) are decided by ONE function, once per slice:
+    # the flow per extruder and a filament map per sliced plate. The slice as designed plans
+    # nothing – the file keeps its own.
+    single_plate = request.plate if request.plate is not None else 1
+    plan = None
+
+    def _nozzle_fields(filament_map: list[int] | None) -> dict:
+        fields: dict = {}
+        if filament_map is not None:
+            fields["filament_map"] = filament_map
+        if plan is not None and plan.flow is not None:
+            fields["nozzle_volume_type"] = list(plan.flow)
+        return fields
+
+    async def _with_map_retry(plan_plate: int, **kwargs):
+        """Slice with the plan's map; a map only the spools placed is retried as the plate's
+        own (upstream ``map_was_planned``), never one a person or a nozzle size decided."""
+        sent = plan.map_for(plan_plate) if plan is not None else None
+        try:
+            return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent))
+        except SlicerApiServerError as exc:
+            if plan is None or not plan.retry_allowed(plan_plate):
+                raise
+            retry = plan.retry_map(plan_plate)
+            logger.warning(
+                "The slicer failed %s with filament map %s (%s); retrying with %s",
+                model_filename,
+                sent,
+                exc,
+                retry if retry is not None else "no filament map",
+            )
+            return await service.slice_with_profiles(**kwargs, **_nozzle_fields(retry))
+
     try:
+        if not embedded_mode:
+            from backend.app.services.printer_manager import printer_manager
+            from backend.app.services.slice_nozzle_plan import build_plan
+            from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
+
+            if use_cross_class_slice_all:
+                plan_plates = list(range(1, await asyncio.to_thread(count_plates_in_3mf, primary_bytes) + 1))
+            else:
+                plan_plates = [single_plate]
+            plan = await build_plan(
+                db,
+                service=service,
+                slicer=chosen,
+                printer_json=presets["printer"],
+                filament_jsons=filament_jsons,
+                filament_colours=request.filament_colours,
+                request=request,
+                source_3mf=primary_bytes if is_3mf else None,
+                plates=plan_plates,
+                authority=ingest_authority,
+                printer_manager=printer_manager,
+                target_printer_id=target_printer_id,
+                plate_slots=plan_slots,
+            )
+            for line in plan.log:
+                logger.info("Slice nozzle plan for %s: %s", model_filename, line)
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
@@ -3563,7 +3632,7 @@ async def _run_slicer_with_fallback(
                 for plate_num in range(1, plate_count + 1):
                     plate_cb = _wrap_progress_for_plate(plate_num, plate_count)
                     per_plate = await _keep_layout_if_arrange_fails(
-                        service.slice_with_profiles,
+                        functools.partial(_with_map_retry, plate_num),
                         model_bytes=primary_bytes,
                         model_filename=model_filename,
                         printer_profile_json=presets["printer"],
@@ -3593,7 +3662,7 @@ async def _run_slicer_with_fallback(
                 )
             else:
                 result = await _keep_layout_if_arrange_fails(
-                    service.slice_with_profiles,
+                    functools.partial(_with_map_retry, single_plate),
                     model_bytes=primary_bytes,
                     model_filename=model_filename,
                     printer_profile_json=presets["printer"],
@@ -3623,6 +3692,15 @@ async def _run_slicer_with_fallback(
                 # there is nothing to fall back TO, so surface the server error
                 # (the outer handler turns it into a 502) instead of re-running
                 # the identical embedded slice.
+                raise
+            if plan is not None and not plan.embedded_retry_allowed:
+                # The file's own settings would drop a side a person picked or a nozzle size
+                # closed, or a flow a person named (G01·П1 §9): the failure is reported.
+                logger.warning(
+                    "Slicer CLI failed %s (%s); not retrying with embedded settings: they would drop the nozzle plan",
+                    model_filename,
+                    exc,
+                )
                 raise
             from backend.app.utils.printer_models import PRINTER_MODEL_MAP
 
@@ -4016,6 +4094,7 @@ async def slice_and_persist_as_archive(
         current_user_id=current_user_id,
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
+        target_printer_id=source_archive.printer_id,
     )
 
     await db.commit()

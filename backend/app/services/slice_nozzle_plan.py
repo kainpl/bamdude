@@ -21,10 +21,12 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
+from typing import get_args
 
 from fastapi import HTTPException
 
 from backend.app.core import printer_scope
+from backend.app.schemas.slicer import NozzleFlowName
 from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
 from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
@@ -33,7 +35,7 @@ from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer
 logger = logging.getLogger(__name__)
 
 #: Bambu Studio's flow classes, in its order (``NozzleVolumeType``). Hybrid is no class to slice for.
-FLOW_NAMES = ("Standard", "High Flow", "TPU High Flow", "TPU285", "E3D High Flow")
+FLOW_NAMES: tuple[str, ...] = get_args(NozzleFlowName)
 #: OrcaSlicer has no TPU285.
 ORCA_FLOW_NAMES = tuple(name for name in FLOW_NAMES if name != "TPU285")
 STANDARD = "Standard"
@@ -842,9 +844,13 @@ async def build_plan(
     authority,
     printer_manager,
     target_printer_id: int | None,
+    plate_slots: dict[int, set[int] | None] | None = None,
 ) -> NozzlePlan:
     """Plan one slice's nozzles: the profile resolved once, the printers read once, a map per
-    plate in ``plates`` (``[N]``, ``[0]`` or each plate of a per-plate loop) and one flow."""
+    plate in ``plates`` (``[N]``, ``[0]`` or each plate of a per-plate loop) and one flow.
+
+    ``plate_slots``: the slots each plate prints, when the caller knows them with the support
+    slots of the settings the slice runs with; else they are read from the file."""
     from backend.app.services.slicer_3mf_convert import plate_manual_maps
     from backend.app.services.slicer_api import SlicerApiUnavailableError
 
@@ -877,7 +883,7 @@ async def build_plan(
         if profile is not None
         else []
     )
-    used = await asyncio.to_thread(_plate_slots, source_3mf, plates)
+    used = plate_slots if plate_slots is not None else await asyncio.to_thread(_plate_slots, source_3mf, plates)
     count = len(filament_jsons)
     every = set(range(1, count + 1))
 
