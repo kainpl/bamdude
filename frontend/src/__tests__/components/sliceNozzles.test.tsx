@@ -48,12 +48,14 @@ function serve({
   plates = [{ index: 1, name: 'Plate 1' }],
   embedded = false,
   pipelines = [],
+  extruders = DUAL,
 }: {
   sidecarVersion?: number;
   plan?: SlicePlanPreview;
   plates?: { index: number; name: string; manual_filament_map?: boolean }[];
   embedded?: boolean;
   pipelines?: { id: number; name: string; filament_map: (0 | 1 | 2)[] | null }[];
+  extruders?: SliceProfileExtruders;
 } = {}) {
   const previews: Sent[] = [];
   const slices: Sent[] = [];
@@ -106,7 +108,7 @@ function serve({
         return HttpResponse.json({ resolved: false, values: {}, reason: 'x' });
       }
       printerValues += 1;
-      return HttpResponse.json({ resolved: true, values: { nozzle_diameter: ['0.4', '0.4'] }, reason: null, extruders: DUAL });
+      return HttpResponse.json({ resolved: true, values: { nozzle_diameter: ['0.4', '0.4'] }, reason: null, extruders });
     }),
     http.post('*/api/v1/library/files/:id/slice-plan', async ({ request }) => {
       previews.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
@@ -376,6 +378,72 @@ describe('SliceModal – the flow and side pickers', () => {
     // Arranged, all plates go one by one, each with its own map.
     await user.click(screen.getByRole('checkbox', { name: /Auto-arrange/ }));
     await waitFor(() => expect(screen.queryByText(/replace the plates’ own filament maps/)).toBeNull());
+  });
+
+  it("between two answers the dialog's own word says the all-plates note, not the last answer's", async () => {
+    const sent = serve({
+      plates: [
+        { index: 1, name: 'Plate 1', manual_filament_map: true },
+        { index: 2, name: 'Plate 2' },
+      ],
+    });
+    open();
+    const user = userEvent.setup();
+
+    expect(await screen.findByText('High Flow – as on H2D Farm', {}, { timeout: 3000 })).toBeInTheDocument();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post('*/api/v1/library/files/:id/slice-plan', async ({ request }) => {
+        sent.previews.push({ url: request.url, body: (await request.json()) as Record<string, unknown> });
+        await held;
+        return HttpResponse.json({ ...PLAN, all_plates_note: true });
+      }),
+    );
+    const before = sent.previews.length;
+    await user.click(screen.getByRole('checkbox', { name: /Slice all plates/ }));
+    await waitFor(() => expect(sent.previews.length).toBe(before + 1), { timeout: 3000 });
+    // The single plate's answer said no note because it was not asked about all plates.
+    expect(screen.getByText(/replace the plates’ own filament maps/)).toBeInTheDocument();
+    release();
+  });
+
+  it('a profile without sides never says the sides go to every plate', async () => {
+    serve({
+      extruders: {
+        count: 1,
+        sides: [{ extruder: 1, side: 'single', classes: ['Standard', 'High Flow'], default: 'Standard' }],
+        rack: false,
+        direct_rack: false,
+      },
+      plates: [
+        { index: 1, name: 'Plate 1', manual_filament_map: true },
+        { index: 2, name: 'Plate 2' },
+      ],
+    });
+    server.use(
+      http.get('*/api/v1/auth/me', () =>
+        HttpResponse.json({
+          id: 2,
+          username: 'slicer',
+          role: 'user',
+          is_active: true,
+          is_admin: false,
+          groups: [],
+          permissions: ['library:upload', 'library:read_all'],
+          created_at: '2024-01-01T00:00:00Z',
+        }),
+      ),
+    );
+    open();
+    const user = userEvent.setup();
+
+    await screen.findByRole('combobox', { name: 'Nozzle flow' }, { timeout: 3000 });
+    await user.click(screen.getByRole('checkbox', { name: /Slice all plates/ }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByText(/replace the plates’ own filament maps/)).toBeNull();
   });
 
   it('all plates with a manual plate says the map applies to every plate', async () => {
