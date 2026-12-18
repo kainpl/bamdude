@@ -4,6 +4,7 @@ import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutTex
 import { NumberInput } from '../components/NumberInput';
 import { PrinterDepreciationSection } from '../components/PrinterDepreciationSection';
 import { getCurrencySymbol } from '../utils/currency';
+import { useUiPreferences } from '../hooks/useUiPreferences';
 import { QueueDuration } from '../components/QueueDuration';
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, useCallback, memo } from 'react';
 import { PlateDetectionAreaEditor } from '../components/PlateDetectionAreaEditor';
@@ -10336,10 +10337,7 @@ export function EditPrinterModal({
     queryFn: macrosApi.getSwapProfiles,
     staleTime: Infinity,
   });
-  const { data: uiPreferences } = useQuery({
-    queryKey: ['ui-preferences'],
-    queryFn: api.getUiPreferences,
-  });
+  const { data: uiPreferences } = useUiPreferences();
   const currency = getCurrencySymbol(uiPreferences?.currency || 'USD');
 
   const [showAccessCode, setShowAccessCode] = useState(false);

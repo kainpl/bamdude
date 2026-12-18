@@ -91,7 +91,18 @@ def test_crossing_zero_without_a_flat_rate_charges_the_depreciation_only():
 def test_a_fully_depreciated_printer_charges_the_flat_rate():
     v = V(1, 0, 0, 0)
     result = charge([v], runtime_start=0, runtime_end=2 * HOUR, flat_rate=1.5)
-    assert result == Charge(cost=3.0, hours=2.0, depreciation=0.0, depreciation_hours=0.0, flat_rate=1.5)
+    # Its basis is «without depreciation»: no depreciation part of 0 beside it.
+    assert result == Charge(cost=3.0, hours=2.0, depreciation=None, depreciation_hours=None, flat_rate=1.5)
+
+
+def test_a_valuation_worth_nothing_is_fully_depreciated():
+    # A gift, or a paid price of 0: the printer has no value to spread, so the flat rate applies
+    # for its whole life instead of switching wear off (final review, item 4).
+    v = V(1, 0, 0, 1000)
+    assert standing_at(v, HOUR).fully_depreciated
+    assert standing_at(v, HOUR).remaining_hours_now == 0
+    result = charge([v], runtime_start=0, runtime_end=2 * HOUR, flat_rate=1.5)
+    assert result == Charge(cost=3.0, hours=2.0, depreciation=None, depreciation_hours=None, flat_rate=1.5)
 
 
 def test_a_fully_depreciated_printer_without_a_flat_rate_charges_nothing():

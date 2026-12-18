@@ -183,7 +183,7 @@ async def stamp_measured_end(
             return None
         archive.wear_cost = figure
         archive.wear_rate = rate
-        archive.wear_hours = round(seconds / 3600.0, PRECISION)
+        # Wall time, not the counter's hours: `wear_hours` stays empty, as on every pre-counter print.
         return figure
 
     valuations = await printer_depreciation.valuations(db, printer_id)

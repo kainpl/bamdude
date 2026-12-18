@@ -38,6 +38,7 @@ export function ArchiveWearFact({
         t('archives.wear.depreciationPart', {
           amount: formatMoney(parts.depreciation.amount, currency),
           hours: parts.depreciation.hours.toFixed(2),
+          rate: formatMoney(parts.depreciation.amount / parts.depreciation.hours, currency),
         }),
       );
     }

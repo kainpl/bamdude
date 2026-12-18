@@ -15,6 +15,8 @@ import { Trash2 } from 'lucide-react';
 import { api, type PrinterDepreciation } from '../api/client';
 import { NumberInput } from './NumberInput';
 import { formatMoney } from '../utils/currency';
+import { formatDateOnly } from '../utils/date';
+import { useUiPreferences } from '../hooks/useUiPreferences';
 
 const INPUT =
   'w-32 px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:ring-1 focus:ring-bambu-green';
@@ -39,7 +41,14 @@ export function PrinterDepreciationSection({ printerId, currency }: { printerId:
   const show = (answer: PrinterDepreciation) => queryClient.setQueryData(queryKey, answer);
 
   return (
-    <div className="space-y-3 border-t border-bambu-dark-tertiary pt-4">
+    // The section sits inside the printer's edit form: Enter in its fields must not save (and close)
+    // that form with the commissioning unsent.
+    <div
+      className="space-y-3 border-t border-bambu-dark-tertiary pt-4"
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}
+    >
       <div>
         <h3 className="text-sm font-medium text-white">{t('printers.depreciation.title')}</h3>
         <p className="text-xs text-bambu-gray mt-1">{t('printers.depreciation.intro')}</p>
@@ -84,8 +93,10 @@ function CommissionForm({ printerId, data, currency, onDone }: Props) {
 
   const workedNow = worked ?? data.printer_hours;
   const remaining = fullLife != null ? Math.max(0, fullLife - workedNow) : null;
+  // As the server stores it: no life left is no value left, whatever was paid.
   let residual: number | null = null;
-  if (paid != null) residual = paid;
+  if (remaining != null && remaining <= 0) residual = 0;
+  else if (paid != null) residual = paid;
   else if (newPrice != null && fullLife != null && fullLife > 0 && remaining != null)
     residual = (newPrice * remaining) / fullLife;
   const ready = newPrice != null && newPrice > 0 && fullLife != null && fullLife > 0;
@@ -139,11 +150,13 @@ function CommissionForm({ printerId, data, currency, onDone }: Props) {
       </div>
       {ready && residual != null && remaining != null && (
         <p className="text-xs text-white" data-testid="commission-preview">
-          {t('printers.depreciation.preview', {
-            residual: formatMoney(residual, currency),
-            hours: hours(remaining),
-            rate: formatMoney(remaining > 0 ? residual / remaining : 0, currency),
-          })}
+          {remaining > 0 && residual > 0
+            ? t('printers.depreciation.preview', {
+                residual: formatMoney(residual, currency),
+                hours: hours(remaining),
+                rate: formatMoney(residual / remaining, currency),
+              })
+            : t('printers.depreciation.previewSpent')}
         </p>
       )}
       {mutation.isError && (
@@ -260,6 +273,8 @@ function Standing({ printerId, data, currency, onDone }: Props) {
 
 function History({ printerId, data, currency, onDone }: Props) {
   const { t } = useTranslation();
+  const { data: settings } = useUiPreferences();
+  const dateFormat = settings?.date_format || 'system';
   const [confirming, setConfirming] = useState<number | null>(null);
   const mutation = useMutation({
     mutationFn: (valuationId: number) => api.deletePrinterValuation(printerId, valuationId),
@@ -281,7 +296,7 @@ function History({ printerId, data, currency, onDone }: Props) {
                   ? t('printers.depreciation.kindCommission')
                   : t('printers.depreciation.kindRevaluation')}
               </span>
-              <span>{new Date(row.recorded_at).toLocaleDateString()}</span>
+              <span>{formatDateOnly(row.recorded_at, undefined, dateFormat)}</span>
               <span>{t('printers.depreciation.atHours', { hours: hours(row.hours_at) })}</span>
               <span>
                 {t('printers.depreciation.rowValue', {
@@ -305,7 +320,11 @@ function History({ printerId, data, currency, onDone }: Props) {
             {row.note && <p className="text-bambu-gray/80">{row.note}</p>}
             {confirming === row.id && (
               <div className="flex items-center gap-2 mt-1">
-                <span className="text-amber-300">{t('printers.depreciation.confirmDelete')}</span>
+                <span className="text-amber-300">
+                  {row.kind === 'commission'
+                    ? t('printers.depreciation.confirmDeleteCommission')
+                    : t('printers.depreciation.confirmDelete')}
+                </span>
                 <button
                   type="button"
                   className="px-2 py-1 rounded bg-red-600 text-white"

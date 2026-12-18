@@ -100,7 +100,9 @@ def standing_at(valuation, runtime_seconds: int) -> Standing:
     remaining = _number(valuation.remaining_hours)
     hours_since = max(0.0, (runtime_seconds - valuation.runtime_anchor) / _HOUR)
     rate = residual / remaining if remaining > 0 else 0.0
-    remaining_now = max(0.0, remaining - hours_since)
+    # A valuation worth nothing (a gift, a price paid of 0) has no value to spread: it reads as
+    # fully depreciated, so the rate without depreciation applies, never a silent rate of 0.
+    remaining_now = max(0.0, remaining - hours_since) if residual > 0 else 0.0
     residual_now = residual * remaining_now / remaining if remaining > 0 else 0.0
     return Standing(
         valuation_id=valuation.id,
@@ -206,7 +208,8 @@ async def commission(
     if abs(worked - total) > _SAME_HOURS:
         from backend.app.services import printer_hours
 
-        await printer_hours.set_total(db, printer, worked)
+        # The offset from the counter read under the lock, not the caller's possibly older copy.
+        await printer_hours.set_offset(db, printer, max(0.0, worked - runtime_hours))
     residual, remaining = commissioning_values(
         new_price=new_price, full_life_hours=full_life_hours, worked_hours=worked, paid_price=paid_price
     )
@@ -311,8 +314,9 @@ def charge(valuations: Sequence, *, runtime_start: int, runtime_end: int, flat_r
             continue
         standing = standing_at(valuation, start)
         charged = min(hours, standing.remaining_hours_now)
-        depreciation = (depreciation or 0.0) + charged * standing.rate
-        depreciation_hours = (depreciation_hours or 0.0) + charged
+        if charged > 0:
+            depreciation = (depreciation or 0.0) + charged * standing.rate
+            depreciation_hours = (depreciation_hours or 0.0) + charged
         flat_hours += hours - charged
 
     rate = _positive(flat_rate)

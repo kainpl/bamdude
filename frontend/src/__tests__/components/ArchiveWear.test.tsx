@@ -30,7 +30,18 @@ describe('ArchiveWearFact', () => {
 
     expect(hint).toMatch(/2\.00 h/);
     expect(hint).toMatch(/depreciation \$2\.00/i);
+    // The depreciation rate applied is named too: the figure over its hours.
+    expect(hint).toMatch(/\$1\.00 per hour/i);
     expect(hint).not.toMatch(/without depreciation/i);
+  });
+
+  it('names no depreciation part of zero hours', () => {
+    const hint = hintOf(
+      fact({ wear_cost: 2, wear_rate: 2, wear_hours: 1, wear_depreciation: 0, wear_depreciation_hours: 0 }),
+    );
+
+    expect(hint).not.toMatch(/depreciation \$0\.00/i);
+    expect(hint).toMatch(/1\.00 h without depreciation at \$2\.00/i);
   });
 
   it('names both parts of a print that crossed the end of the printer’s life', () => {

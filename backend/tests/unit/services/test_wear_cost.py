@@ -173,7 +173,8 @@ async def test_a_print_started_before_the_upgrade_keeps_the_wall_time():
     archive = _archive(wear_runtime_start=None, extra_data={LEGACY_START_KEY: True})
 
     assert await _stamp(archive, 3.0, wall_seconds=HOUR) == 3.0
-    assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (3.0, 3.0, 1.0)
+    # Its hours are wall time, not the counter's: no `wear_hours`, so the archive keeps its old hint.
+    assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (3.0, 3.0, None)
     assert archive.wear_depreciation is None
 
 

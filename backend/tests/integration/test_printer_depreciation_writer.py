@@ -184,3 +184,24 @@ async def test_forget_printer_removes_its_valuations(db_session, printer_factory
     await db_session.commit()
     left = (await db_session.execute(select(PrinterValuation.printer_id))).scalars().all()
     assert left == [other.id]
+
+
+async def test_the_worked_hours_are_set_from_the_counter_read_under_the_lock(db_session, printer_factory):
+    # The runtime tracker ticked after the route loaded the printer: the hours still come out
+    # exactly as entered (final review, item 11).
+    from sqlalchemy import update
+
+    from backend.app.models.printer import Printer
+
+    printer = await _printer(printer_factory, db_session, runtime_hours=2)
+    await db_session.execute(
+        update(Printer)
+        .where(Printer.id == printer.id)
+        .values(runtime_seconds=3 * HOUR)
+        .execution_options(synchronize_session=False)
+    )
+    row = await _commission(db_session, printer, worked_hours=3600)
+
+    offset = await db_session.scalar(select(Printer.print_hours_offset).where(Printer.id == printer.id))
+    assert row.runtime_anchor == 3 * HOUR
+    assert 3 + offset == pytest.approx(3600)

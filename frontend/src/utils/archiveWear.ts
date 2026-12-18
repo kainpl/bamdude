@@ -22,9 +22,11 @@ export function wearParts(archive: ArchiveWearFields): {
 } | null {
   if (archive.wear_cost == null || archive.wear_hours == null) return null;
   const hours = archive.wear_hours;
+  const depreciationHours = archive.wear_depreciation_hours ?? hours;
+  // A part of no hours is no part: its basis is the rate without depreciation alone.
   const depreciation =
-    archive.wear_depreciation != null
-      ? { amount: archive.wear_depreciation, hours: archive.wear_depreciation_hours ?? hours }
+    archive.wear_depreciation != null && depreciationHours > 0.005
+      ? { amount: archive.wear_depreciation, hours: depreciationHours }
       : null;
   const flatHours = Math.max(0, hours - (depreciation?.hours ?? 0));
   const flat = archive.wear_rate != null && flatHours > 0.005 ? { hours: flatHours, rate: archive.wear_rate } : null;

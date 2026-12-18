@@ -162,4 +162,67 @@ describe('PrinterDepreciationSection', () => {
       /fully depreciated.*rate without depreciation/i,
     );
   });
+
+  it('says a printer whose life is already spent starts fully depreciated, and previews no value', async () => {
+    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    await screen.findByRole('button', { name: 'Commission' });
+
+    await fill('Price new', '10000');
+    await fill('Life of a new one, hours', '10000');
+    await fill('Hours already worked', '12000');
+    await fill('Price paid', '500');
+
+    const preview = screen.getByTestId('commission-preview');
+    expect(preview).toHaveTextContent(/fully depreciated from the start/i);
+    expect(preview).not.toHaveTextContent('$500.00');
+  });
+
+  it('never lets Enter in its fields submit the printer form around it', async () => {
+    let submitted = 0;
+    render(
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitted += 1;
+        }}
+      >
+        <PrinterDepreciationSection printerId={7} currency="$" />
+        <button type="submit">Save printer</button>
+      </form>,
+    );
+    await screen.findByRole('button', { name: 'Commission' });
+
+    await userEvent.type(screen.getByLabelText('Price new'), '10000{Enter}');
+    await userEvent.type(screen.getByLabelText('Note'), 'used{Enter}');
+
+    expect(submitted).toBe(0);
+  });
+
+  it('says deleting the commissioning leaves the printer not commissioned', async () => {
+    answer = { ...notCommissioned, standing: commissioned.standing, valuations: [commissionRow] };
+    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    const row = await screen.findByTestId('valuation-row-1');
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Delete valuation' }));
+
+    expect(row).toHaveTextContent(/no longer commissioned/i);
+    expect(row).toHaveTextContent(/printer’s hours stay/i);
+  });
+
+  it('dates the history in UTC as the server records it', async () => {
+    answer = {
+      ...notCommissioned,
+      standing: commissioned.standing,
+      valuations: [{ ...commissionRow, recorded_at: '2026-12-01T23:30:00' }],
+    };
+    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    const row = await screen.findByTestId('valuation-row-1');
+
+    const expected = new Date(Date.UTC(2026, 11, 1, 23, 30)).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    expect(row).toHaveTextContent(expected);
+  });
 });
