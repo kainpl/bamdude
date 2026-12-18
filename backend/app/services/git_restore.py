@@ -1811,12 +1811,18 @@ class GitRestoreService:
                         )
                 elif any(key in entry for key in ("energy_kwh", "energy_cost", "energy_record")):
                     energy_kept += 1
-                # Wear is a fact of the run: the backup's pair as recorded, for the same row and
+                # Wear is a fact of the run: the backup's bundle as recorded, for the same row and
                 # under the same identity checks as its energy -- never recomputed, never over a
                 # local figure, and never for an execution whose outcome the backup does not prove.
                 if not (insert and record.unknown):
                     wear_pair = (entry.get("wear_cost"), entry.get("wear_rate"))
-                    carried = wear_cost.carry_restored(row, *wear_pair)
+                    carried = wear_cost.carry_restored(
+                        row,
+                        *wear_pair,
+                        wear_hours=entry.get("wear_hours"),
+                        wear_depreciation=entry.get("wear_depreciation"),
+                        wear_depreciation_hours=entry.get("wear_depreciation_hours"),
+                    )
                     if insert and not carried and any(value is not None for value in wear_pair):
                         corrected.add("wear_cost")
                 write, declared = swap_compatibility.restored_declaration(entry, None if insert else row)

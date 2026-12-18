@@ -283,6 +283,9 @@ def archive_to_response(
         "outcome_unchecked": archive_outcome.is_unchecked(archive),
         "wear_cost": archive.wear_cost,
         "wear_rate": archive.wear_rate,
+        "wear_hours": archive.wear_hours,
+        "wear_depreciation": archive.wear_depreciation,
+        "wear_depreciation_hours": archive.wear_depreciation_hours,
         # The declaration through its reader: a legacy False and a malformed
         # record are unknown, never the column's False (spec r4 §9).
         **swap_compatibility.wire_fields(swap_compatibility.archive_fact(archive).value),

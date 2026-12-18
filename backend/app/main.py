@@ -83,6 +83,7 @@ from backend.app.api.routes import (
     print_options_preferences,
     print_queue,
     print_state_recovery,
+    printer_depreciation as printer_depreciation_routes,
     printer_locations,
     printer_queues,
     printer_sensor_history,
@@ -15865,6 +15866,7 @@ app.include_router(mfa.router, prefix=app_settings.api_prefix)
 app.include_router(users.router, prefix=app_settings.api_prefix)
 app.include_router(groups.router, prefix=app_settings.api_prefix)
 app.include_router(printers.router, prefix=app_settings.api_prefix)
+app.include_router(printer_depreciation_routes.router, prefix=app_settings.api_prefix)
 app.include_router(scheduled_drying_routes.router, prefix=app_settings.api_prefix)
 app.include_router(hms_routes.router, prefix=app_settings.api_prefix)
 app.include_router(printer_locations.router, prefix=app_settings.api_prefix)

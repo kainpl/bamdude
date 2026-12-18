@@ -1503,6 +1503,10 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
         from backend.app.services.spare_parts_stock import forget_printer as forget_printer_parts
 
         await forget_printer_parts(db, printer_id, at=datetime.now(timezone.utc), performer=performer)
+        # Its valuations go with it: its depreciation is its own (SQLite keeps foreign keys off).
+        from backend.app.services.printer_depreciation import forget_printer as forget_printer_valuations
+
+        await forget_printer_valuations(db, printer_id)
         if maintenance_ids:
             await db.execute(sql_delete(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id))
 

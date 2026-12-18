@@ -115,18 +115,12 @@ def standing_at(valuation, runtime_seconds: int) -> Standing:
 class DepreciationRefusal(Exception):
     """A valuation write that is refused: an English sentence, translated at the API boundary."""
 
-    def __init__(self, code: str, status: int, message: str):
+    def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
         self.code = code
         self.status = status
         self.message = message
 
-
-ALREADY_COMMISSIONED = "This printer is already commissioned. Revalue it instead."
-NOT_COMMISSIONED = "This printer has not been commissioned yet."
-NOT_LATEST_VALUATION = "Only the printer's latest valuation can be deleted."
-WORKED_BELOW_COUNTER = "The hours already worked cannot be fewer than the hours BamDude has counted for this printer."
-RESIDUAL_WITHOUT_LIFE = "A residual value needs hours of life left to be spread over."
 
 #: Hours closer than this are the same reading (the form rounds to hundredths).
 _SAME_HOURS = 0.005
@@ -197,12 +191,18 @@ async def commission(
     refused. Flushes; the caller commits."""
     runtime, offset = await _lock_printer(db, printer.id)
     if await _latest(db, printer.id) is not None:
-        raise DepreciationRefusal("already_commissioned", 409, ALREADY_COMMISSIONED)
+        raise DepreciationRefusal(
+            409, "already_commissioned", "This printer is already commissioned. Revalue it instead."
+        )
     runtime_hours = runtime / _HOUR
     total = runtime_hours + offset
     worked = total if worked_hours is None else float(worked_hours)
     if worked < runtime_hours - _SAME_HOURS:
-        raise DepreciationRefusal("worked_below_counter", 422, WORKED_BELOW_COUNTER)
+        raise DepreciationRefusal(
+            422,
+            "worked_below_counter",
+            "The hours already worked cannot be fewer than the hours BamDude has counted for this printer.",
+        )
     if abs(worked - total) > _SAME_HOURS:
         from backend.app.services import printer_hours
 
@@ -240,10 +240,12 @@ async def revalue(
     """A new valuation of a commissioned ``printer`` from now on. Flushes; the caller commits."""
     runtime, offset = await _lock_printer(db, printer.id)
     if await _latest(db, printer.id) is None:
-        raise DepreciationRefusal("not_commissioned", 409, NOT_COMMISSIONED)
+        raise DepreciationRefusal(409, "not_commissioned", "This printer has not been commissioned yet.")
     residual, remaining = _number(residual_value), _number(remaining_hours)
     if residual > 0 and remaining <= 0:
-        raise DepreciationRefusal("residual_without_life", 422, RESIDUAL_WITHOUT_LIFE)
+        raise DepreciationRefusal(
+            422, "residual_without_life", "A residual value needs hours of life left to be spread over."
+        )
     row = _row(
         printer.id,
         "revaluation",
@@ -265,7 +267,7 @@ async def delete_latest(db: AsyncSession, printer: Printer, valuation_id: int) -
     await _lock_printer(db, printer.id)
     latest = await _latest(db, printer.id)
     if latest is None or latest.id != valuation_id:
-        raise DepreciationRefusal("not_latest_valuation", 409, NOT_LATEST_VALUATION)
+        raise DepreciationRefusal(409, "not_latest_valuation", "Only the printer's latest valuation can be deleted.")
     await db.execute(delete(PrinterValuation).where(PrinterValuation.id == latest.id))
     await db.flush()
 
