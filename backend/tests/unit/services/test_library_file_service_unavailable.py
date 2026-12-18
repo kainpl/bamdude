@@ -352,6 +352,31 @@ async def test_our_own_stop_writes_no_lost_broker_line(caplog):
     assert lost_lines(caplog) == []
 
 
+async def test_a_stop_is_marked_before_it_closes_its_connection(caplog):
+    """nats-py runs the close callback on our own close too. The stop - and so the cleanup of a failed start, which
+    is a stop - marks itself first, or its own close would be logged as a lost broker."""
+
+    class Stoppable(FakeServer):
+        def stop(self):
+            return None
+
+    class Calling(FakeConnection):
+        def __init__(self, closed_cb):
+            super().__init__()
+            self.closed_cb = closed_cb
+
+        async def close(self):
+            await super().close()
+            await self.closed_cb()
+
+    owner = broker_with(Stoppable([0]))
+    owner.nc = Calling(owner._closed)
+    with caplog.at_level(logging.WARNING, logger=lwb.__name__):
+        await owner.stop()
+    assert lost_lines(caplog) == []
+    assert owner.server is None and owner.nc is None
+
+
 class FakeContainment:
     def __init__(self):
         self.closed = False

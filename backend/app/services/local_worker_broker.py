@@ -115,8 +115,8 @@ class LocalWorkerBroker:
             else:
                 ended = "is still running"
         logger.warning(
-            "Local worker broker lost: nats-server pid=%s %s; the worker services on it stay unavailable until "
-            "BamDude restarts; nats-server log: %s",
+            "Local worker broker lost: nats-server pid=%s %s; the worker services that lost their connection to it "
+            "stay unavailable until BamDude restarts; nats-server log: %s",
             pid,
             ended,
             server.log_path,
