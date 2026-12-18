@@ -1096,6 +1096,62 @@ export interface PrinterLocationListItem extends PrinterLocation {
 }
 
 /** A label a printer carries. Flat — a tag has no parent. */
+/** One valuation of a printer: its commissioning or a revaluation (spec printer-depreciation). */
+export interface PrinterValuation {
+  id: number;
+  kind: 'commission' | 'revaluation';
+  recorded_at: string;
+  /** The printer's hours when it was recorded. */
+  hours_at: number;
+  new_price: number | null;
+  full_life_hours: number | null;
+  paid_price: number | null;
+  residual_value: number;
+  remaining_hours: number;
+  note: string | null;
+  created_by_name: string | null;
+  /** Only the latest valuation can be deleted. */
+  deletable: boolean;
+}
+
+/** The latest valuation read at the printer's hour counter now. */
+export interface PrinterDepreciationStanding {
+  valuation_id: number;
+  rate: number;
+  residual_now: number;
+  remaining_hours_now: number;
+  hours_since: number;
+  fully_depreciated: boolean;
+}
+
+export interface PrinterDepreciation {
+  /** The rate without depreciation: before commissioning and once the printer is fully depreciated. */
+  flat_rate: number | null;
+  /** The printer's hours as its page shows them. */
+  printer_hours: number;
+  /** The hours BamDude counted itself: the floor for the hours already worked. */
+  runtime_hours: number;
+  standing: PrinterDepreciationStanding | null;
+  /** Newest first. */
+  valuations: PrinterValuation[];
+}
+
+export interface PrinterCommission {
+  new_price: number;
+  full_life_hours: number;
+  /** Null = the printer's hours now. */
+  worked_hours: number | null;
+  /** Null = the residual in proportion to the hours left. */
+  paid_price: number | null;
+  note: string | null;
+}
+
+export interface PrinterRevaluation {
+  residual_value: number;
+  remaining_hours: number;
+  note: string | null;
+}
+
 export interface PrinterTag {
   id: number;
   name: string;
@@ -2364,6 +2420,11 @@ export interface Archive {
    *  (no rate on the printer, or a start or end nobody measured), never a zero. Older servers omit both. */
   wear_cost?: number | null;
   wear_rate?: number | null;
+  /** The printer's counter hours the figure was charged for, and how much of it (over how many of those
+   *  hours) is depreciation; the rest is at `wear_rate`. Null on a print stamped before the counter was kept. */
+  wear_hours?: number | null;
+  wear_depreciation?: number | null;
+  wear_depreciation_hours?: number | null;
   /** What `energy_kwh` is — never read off the number alone (spec plug-meter-watchdog W11):
    *  `estimated` from the power history over a stalled counter, `unavailable` with no usable
    *  figure (not a zero), `approximate` a counter difference over a recovered window, `measured`
@@ -13270,6 +13331,22 @@ export const api = {
   updatePrinterTag: (id: number, patch: { name?: string; color?: string | null }) =>
     request<PrinterTag>(`/printer-tags/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deletePrinterTag: (id: number) => request<{ deleted: number }>(`/printer-tags/${id}`, { method: 'DELETE' }),
+  getPrinterDepreciation: (printerId: number) =>
+    request<PrinterDepreciation>(`/printers/${printerId}/depreciation`),
+  commissionPrinter: (printerId: number, body: PrinterCommission) =>
+    request<PrinterDepreciation>(`/printers/${printerId}/depreciation/commission`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revaluePrinter: (printerId: number, body: PrinterRevaluation) =>
+    request<PrinterDepreciation>(`/printers/${printerId}/depreciation/revaluations`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deletePrinterValuation: (printerId: number, valuationId: number) =>
+    request<PrinterDepreciation>(`/printers/${printerId}/depreciation/valuations/${valuationId}`, {
+      method: 'DELETE',
+    }),
   getDeveloperModeWarnings: () =>
     request<{ printer_id: number; name: string }[]>('/printers/developer-mode-warnings'),
   getFilamentStock: () => request<FilamentStock>('/inventory/filament-stock'),
