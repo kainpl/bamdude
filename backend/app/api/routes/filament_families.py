@@ -318,16 +318,22 @@ async def list_families(
     "installed filaments" behaviour: the browse list is the families the
     user actually has (own presets' bases, spool links, calibrations,
     custom families); a non-empty search always sweeps the FULL catalog.
-    Falls back to the full catalog when 'mine' is empty (fresh install)."""
+    Falls back to the full catalog when 'mine' is empty (fresh install).
+    A retired family (one the slicer no longer ships) is listed only for
+    someone who already has it — it is offered for no new pick."""
     mine: set[str] | None = None
+    own: set[str] | None = None
     if scope == "mine" and not q.strip():
-        mine = await _my_family_ids(db)
-        if not mine:
+        own = await _my_family_ids(db)
+        if not own:
             mine = None  # fresh install — show everything
         else:
             # The standard shelf: generics are everyone's. Without them the
             # FIRST spool of a new material has no family to browse for.
-            mine = mine | catalog.generic_family_ids()
+            mine = own | catalog.generic_family_ids()
+    found = catalog.search_families(q, 100000, retired=True)
+    if own is None and any(f.retired for f in found):
+        own = await _my_family_ids(db)
     out = [
         {
             "filament_id": f.filament_id,
@@ -337,8 +343,8 @@ async def list_families(
             "filament_type": f.filament_type,
             "origin": "system",
         }
-        for f in catalog.search_families(q, limit if mine is None else 1000)
-        if mine is None or f.filament_id in mine
+        for f in found
+        if (not f.retired or f.filament_id in own) and (mine is None or f.filament_id in mine)
     ]
     needle = q.strip().lower()
     user_rows = (

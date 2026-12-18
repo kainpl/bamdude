@@ -59,15 +59,16 @@ async def test_default_scope_is_the_users_own_set(async_client: AsyncClient, db_
     assert len(resp.json()) > 50
 
     # A spool linked to GFA00 narrows the browse list to it — plus the
-    # always-present generic shelf (user-approved 2026-08-25).
+    # always-present generic shelf (user-approved 2026-08-25), less the
+    # generics the slicer no longer ships (retired).
     from backend.app.models.spool import Spool
-    from backend.app.utils.filament_catalog import generic_family_ids
+    from backend.app.utils.filament_catalog import generic_family_ids, get_family
 
     db_session.add(Spool(material="PLA", filament_family_id="GFA00"))
     await db_session.commit()
     resp = await async_client.get("/api/v1/filament-families", params={"limit": 200})
     ids = {row["filament_id"] for row in resp.json()}
-    assert ids == {"GFA00"} | set(generic_family_ids())
+    assert ids == {"GFA00"} | {fid for fid in generic_family_ids() if not get_family(fid).retired}
 
     # Searching still reaches the whole catalog.
     resp = await async_client.get("/api/v1/filament-families", params={"q": "petg"})
@@ -273,3 +274,40 @@ async def test_generic_families_are_always_on_the_browse_shelf(async_client: Asy
     assert "GFR99" in ids  # Generic EVA
     # a non-generic family nothing references stays out of the browse list
     assert "GFU01" not in ids  # Bambu TPU 95A
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_a_retired_family_is_listed_only_where_it_is_used(async_client: AsyncClient, db_session):
+    """BETA ABS (BABB00) and Generic SBS left OrcaSlicer's BBL bundle; the
+    catalog keeps them retired. An installation that uses neither is offered
+    neither; once a spool here names one, the picker lists it."""
+    resp = await async_client.get("/api/v1/filament-families", params={"limit": 200})
+    assert not {"BABB00", "GFLSBS99"} & {r["filament_id"] for r in resp.json()}
+    resp = await async_client.get("/api/v1/filament-families", params={"q": "beta"})
+    assert all(r["filament_id"] != "BABB00" for r in resp.json())
+    resp = await async_client.get("/api/v1/filament-families", params={"q": "generic", "limit": 200})
+    assert any(r["filament_id"] == "GFG99" for r in resp.json())
+    assert all(r["filament_id"] != "GFLSBS99" for r in resp.json())
+
+    from backend.app.models.spool import Spool
+
+    db_session.add(Spool(material="ABS", filament_family_id="BABB00"))
+    await db_session.commit()
+    resp = await async_client.get("/api/v1/filament-families", params={"limit": 200})
+    browse = {r["filament_id"] for r in resp.json()}
+    assert "BABB00" in browse and "GFLSBS99" not in browse
+    resp = await async_client.get("/api/v1/filament-families", params={"q": "beta"})
+    assert [r["filament_id"] for r in resp.json()] == ["BABB00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_the_builtin_filament_list_marks_retired_families(async_client: AsyncClient):
+    """The list is a name lookup too (K-profiles, the print dialog's slots), so a
+    retired family is in it — marked, for the pickers to leave out."""
+    resp = await async_client.get("/api/v1/cloud/builtin-filaments")
+    assert resp.status_code == 200
+    rows = {r["filament_id"]: r for r in resp.json()}
+    assert rows["GFG99"]["retired"] is False
+    assert (rows["BABB00"]["name"], rows["BABB00"]["retired"]) == ("BETA ABS", True)

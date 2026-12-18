@@ -137,7 +137,7 @@ class TestDistiller:
 
     def test_the_catalog_it_writes_holds_bambu_ids_only(self, tmp_path):
         distiller = _distiller()
-        catalog_out, errors = distiller.distill(self._checkout(tmp_path, with_table=True), "test")
+        catalog_out, errors, _left_out = distiller.distill(self._checkout(tmp_path, with_table=True), "test")
 
         assert [f["filament_id"] for f in catalog_out["families"]] == ["GFL99"]
         assert [(p["name"], p["filament_id"]) for p in catalog_out["presets"]] == [("Generic PLA @BBL X1C", "GFL99")]
@@ -153,6 +153,6 @@ class TestDistiller:
         """BambuStudio and OrcaSlicer < 2.5: the ids already are Bambu's."""
         distiller = _distiller()
         checkout = self._checkout(tmp_path, with_table=False)
-        catalog_out, _errors = distiller.distill(checkout, "test")
+        catalog_out, _errors, _left_out = distiller.distill(checkout, "test")
         assert distiller.distill_ids(checkout, "test") is None
         assert sorted(f["filament_id"] for f in catalog_out["families"]) == ["OFaaaaaa", "OFbbbbbb"]

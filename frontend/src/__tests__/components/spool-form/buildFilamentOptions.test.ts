@@ -151,6 +151,17 @@ describe('buildFilamentOptions', () => {
     expect(asaCount).toBe(1);
   });
 
+  it('offers no retired built-in filament (the list still names it elsewhere)', () => {
+    const options = buildFilamentOptions(
+      [],
+      new Set(),
+      undefined,
+      [builtin(), builtin({ filament_id: 'BABB00', name: 'BETA ABS', retired: true })],
+    );
+    expect(options.map(o => o.name)).toContain('Bambu ASA Basic');
+    expect(options.map(o => o.name)).not.toContain('BETA ABS');
+  });
+
   it('result is sorted alphabetically by displayName', () => {
     const options = buildFilamentOptions(
       [],

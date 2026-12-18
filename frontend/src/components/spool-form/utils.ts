@@ -341,6 +341,7 @@ export function buildFilamentOptions(
   const builtinOptions: FilamentOption[] = [];
   if (builtinFilaments && builtinFilaments.length > 0) {
     for (const bf of builtinFilaments) {
+      if (bf.retired) continue;
       const settingId = bf.filament_id.startsWith('GF')
         ? 'GFS' + bf.filament_id.slice(2)
         : bf.filament_id;

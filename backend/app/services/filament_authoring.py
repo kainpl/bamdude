@@ -88,7 +88,7 @@ async def _known_names(db: AsyncSession) -> dict[str, set[str]]:
     """filament_id -> pre-'@' names, across catalog + mirrors + families —
     BS get_filament_id walks system+user preset bundles the same way."""
     known: dict[str, set[str]] = {}
-    for fam in catalog.search_families("", 100000):
+    for fam in catalog.search_families("", 100000, retired=True):
         known.setdefault(fam.filament_id, set()).add(fam.alias)
     for row in (await db.execute(select(UserFilamentPreset))).scalars():
         if row.family_filament_id:

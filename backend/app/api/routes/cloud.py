@@ -1282,7 +1282,10 @@ async def get_builtin_filaments(
     """
     from backend.app.utils import filament_catalog as catalog
 
-    return [{"filament_id": fam.filament_id, "name": fam.alias} for fam in catalog.search_families("", limit=1000)]
+    return [
+        {"filament_id": fam.filament_id, "name": fam.alias, "retired": fam.retired}
+        for fam in catalog.search_families("", limit=1000, retired=True)
+    ]
 
 
 # Cache for filament_id → name mapping (resolved from cloud preset details)

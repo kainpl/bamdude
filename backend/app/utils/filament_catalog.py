@@ -6,6 +6,10 @@ presets).
 
 Lookup precedence bambu-then-orca: GF* ids coincide across ecosystems (Orca
 mirrors BBL), so the first hit is canonical.
+
+A ``retired`` family is one the slicer no longer ships, carried over by the
+distiller: it resolves like any other (spools, calibrations and printer slots
+still name it), but a search for a new pick leaves it out.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ class CatalogFamily:
     vendor: str | None
     filament_type: str | None
     is_support: bool
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,7 @@ def _load(ecosystem: str) -> _Indexed:
             vendor=f.get("vendor"),
             filament_type=f.get("filament_type"),
             is_support=bool(f.get("is_support")),
+            retired=bool(f.get("retired")),
         )
         for f in data.get("families", [])
     }
@@ -109,11 +115,15 @@ def _load(ecosystem: str) -> _Indexed:
 
 
 def get_family(filament_id: str) -> CatalogFamily | None:
+    """The family of ``filament_id``, bambu first — but retired is per file, so a
+    family one catalog retired and the other still ships answers current."""
+    found = None
     for eco in _ECOSYSTEMS:
         fam = _load(eco).families.get(filament_id)
-        if fam:
+        if fam and not fam.retired:
             return fam
-    return None
+        found = found or fam
+    return found
 
 
 def preset_for_setting_id(setting_id: str) -> CatalogPreset | None:
@@ -221,24 +231,30 @@ def presets_for_family(filament_id: str) -> list[CatalogPreset]:
     return sorted(seen.values(), key=lambda p: p.name)
 
 
-def search_families(q: str, limit: int = 50) -> list[CatalogFamily]:
+def search_families(q: str, limit: int = 50, *, retired: bool = False) -> list[CatalogFamily]:
+    """Families whose name, vendor, type or id holds ``q``, by alias. A retired
+    family is offered for no new pick, so it is left out unless ``retired``."""
     needle = (q or "").strip().lower()
     out: dict[str, CatalogFamily] = {}
     for eco in _ECOSYSTEMS:
         for fam in _load(eco).families.values():
-            if fam.filament_id in out:
+            if fam.filament_id in out and not out[fam.filament_id].retired:
                 continue
             hay = f"{fam.alias} {fam.vendor or ''} {fam.filament_type or ''} {fam.filament_id}".lower()
-            if needle in hay:
+            if needle in hay and (fam.filament_id not in out or not fam.retired):
                 out[fam.filament_id] = fam
+    if not retired:
+        out = {fid: fam for fid, fam in out.items() if not fam.retired}
     return sorted(out.values(), key=lambda f: f.alias)[:limit]
 
 
 @cache
 def generic_family_ids() -> frozenset[str]:
-    """The "standard shelf": every Generic-vendor family across ecosystems.
-    The mine-scope browse list always carries these — the first spool of a
-    new material needs its generic before anything references it."""
+    """The "standard shelf": every Generic-vendor family across ecosystems,
+    retired ones included (a Generic is generic whether the slicer still
+    ships it or not). The mine-scope browse list carries those not retired —
+    the first spool of a new material needs its generic before anything
+    references it."""
     ids = set()
     for eco in _ECOSYSTEMS:
         for fam in _load(eco).families.values():

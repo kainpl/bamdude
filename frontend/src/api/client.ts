@@ -6614,6 +6614,8 @@ export interface SlicerSettingDeleteResponse {
 export interface BuiltinFilament {
   filament_id: string;
   name: string;
+  // A family the slicer no longer ships: named, never offered for a pick.
+  retired?: boolean;
 }
 
 // Model sources with a catalogue (`/model-sources/{source}/…`) — Manyfold, a self-hosted model library.

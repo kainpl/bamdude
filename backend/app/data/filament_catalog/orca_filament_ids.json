@@ -103,7 +103,7 @@
  },
  "source": {
   "checkout": "OrcaSlicer",
-  "generated": "2026-11-15",
-  "tag": "v2.5.0"
+  "generated": "2026-12-18",
+  "tag": "v2.5.4"
  }
 }
