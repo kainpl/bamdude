@@ -3270,6 +3270,23 @@ def _is_arrange_failure(error_text: str) -> bool:
     return "auto-arranging object" in error_text or "arrange failed" in error_text
 
 
+def _arrange_failed(exc) -> bool:
+    """Did the slicer fail in its arrange pass? By the number when the sidecar (7) gave one.
+
+    A coded refusal (``SlicerCliRefusal``) is an arrange failure only as
+    ``CLI_OBJECT_ARRANGE_FAILED``, read through the mirror of the slicer's table
+    (the number alone means different things in the two slicers); its ``str()``
+    is our sentence, never read for a decision. An older sidecar's refusal keeps
+    the text rule.
+    """
+    from backend.app.services.slicer_api import SlicerCliRefusal
+    from backend.app.services.slicer_cli_refusals import constant_name
+
+    if isinstance(exc, SlicerCliRefusal):
+        return constant_name(exc.slicer, exc.code) == "CLI_OBJECT_ARRANGE_FAILED"
+    return _is_arrange_failure(str(exc))
+
+
 def _slicer_rejection_message(error_text: str) -> str | None:
     """Extract the slicer's own rejection reason from a sidecar error string,
     or ``None`` when the failure isn't a content rejection.
@@ -3669,6 +3686,7 @@ async def _run_slicer_with_fallback(
         SlicerApiServerError,
         SlicerApiService,
         SlicerApiUnavailableError,
+        SlicerCliRefusal,
         SlicerInputError,
         SlicerTimeoutError,
         get_stall_timeout_seconds,
@@ -3935,7 +3953,7 @@ async def _run_slicer_with_fallback(
         try:
             return await slice_call(**kwargs)
         except SlicerApiServerError as exc:
-            if not (arrange_forced and kwargs.get("arrange") and _is_arrange_failure(str(exc))):
+            if not (arrange_forced and kwargs.get("arrange") and _arrange_failed(exc)):
                 raise
             logger.warning(
                 "Automatic arrange for the %s -> %s re-slice failed (%s); slicing the original layout",
@@ -4211,6 +4229,7 @@ async def _run_slicer_with_fallback(
                     model_bytes=primary_bytes,
                     model_filename=model_filename,
                     plate=request.plate,
+                    name_plate=request.plate == 0,
                     export_3mf=request.export_3mf,
                     arrange=arrange_single_call,
                     orient=request.auto_orient,
@@ -4258,6 +4277,8 @@ async def _run_slicer_with_fallback(
                         process_profile_json=presets["process"],
                         filament_profile_jsons=filament_jsons,
                         plate=plate_num,
+                        # A person sliced every plate: a refusal names the plate it stopped at.
+                        name_plate=True,
                         export_3mf=True,
                         arrange=True,
                         orient=request.auto_orient,
@@ -4288,6 +4309,7 @@ async def _run_slicer_with_fallback(
                     process_profile_json=presets["process"],
                     filament_profile_jsons=filament_jsons,
                     plate=request.plate,
+                    name_plate=request.plate == 0,
                     export_3mf=request.export_3mf,
                     arrange=arrange,
                     orient=request.auto_orient,
@@ -4303,6 +4325,9 @@ async def _run_slicer_with_fallback(
             # source file's original printer and hide the real problem — surface
             # the CLI's own reason instead. Only genuine sidecar/CLI crashes
             # (no rejection marker) fall through to the embedded-settings retry.
+            if isinstance(exc, SlicerCliRefusal):
+                # The sidecar (7) named the CLI's number: a refusal of the content, always.
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             rejection = _slicer_rejection_message(str(exc))
             if rejection:
                 raise HTTPException(status_code=400, detail=rejection) from exc
@@ -4359,6 +4384,7 @@ async def _run_slicer_with_fallback(
                 model_bytes=unpadded_bytes if unpadded_bytes is not None else primary_bytes,
                 model_filename=model_filename,
                 plate=request.plate,
+                name_plate=request.plate == 0,
                 export_3mf=request.export_3mf,
                 arrange=arrange_single_call,
                 orient=request.auto_orient,
@@ -4370,7 +4396,10 @@ async def _run_slicer_with_fallback(
     except SlicerInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except SlicerApiServerError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        # A refusal the CLI made by its number (the embedded-settings retry's, the
+        # renumbering's) is the slicer's decision about the content, not a gateway failure.
+        status = 400 if isinstance(exc, SlicerCliRefusal) else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
     except SlicerTimeoutError as exc:
         # 504, not 502: the slicer answered, we stopped waiting. There is no
         # base SlicerApiError handler on this route, so without this the timeout
