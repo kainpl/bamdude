@@ -175,6 +175,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         # plate in front and the slicer's words behind (services/slicer_cli_refusals).
         "SLICER_CLI_REFUSAL_MESSAGES",
         "SLICER_CLI_REFUSAL_FORMS",
+        # A slice job's unexpected failure, framed (services/slice_dispatch).
+        "SLICE_JOB_MESSAGES",
     }
 )
 

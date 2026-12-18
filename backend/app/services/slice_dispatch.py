@@ -68,6 +68,11 @@ class SliceJob:
 _RETENTION_SECONDS = 30 * 60
 
 
+# The frame of a job's unexpected failure: a catalog sentence (a forwarded map of
+# scripts/api_error_catalog), said in the reader's language when the job is read.
+SLICE_JOB_MESSAGES = {"unexpected": "Unexpected error: {}"}
+
+
 class SliceDispatchService:
     def __init__(self) -> None:
         self._jobs: dict[int, SliceJob] = {}
@@ -140,7 +145,7 @@ class SliceDispatchService:
             logger.exception("Slice job %s failed unexpectedly", job.id)
             job.status = "failed"
             job.error_status = 500
-            job.error_detail = f"Unexpected error: {exc}"
+            job.error_detail = SLICE_JOB_MESSAGES["unexpected"].format(exc)
         finally:
             job.completed_at = datetime.now(timezone.utc)
             self._tasks.pop(job.id, None)

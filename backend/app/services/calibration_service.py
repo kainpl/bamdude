@@ -535,6 +535,7 @@ class CalibrationService:
             SlicerApiError,
             SlicerApiService,
             SlicerApiUnavailableError,
+            SlicerCliRefusal,
             SlicerInputError,
             get_stall_timeout_seconds,
         )
@@ -628,6 +629,10 @@ class CalibrationService:
                     export_3mf=True,
                     bed_type=effective,
                 )
+        except SlicerCliRefusal as exc:
+            # Our sentence for the CLI's number, as it is: a frame around it would
+            # nest two levels, and the boundary translates one.
+            raise ValueError(str(exc)) from exc
         except (SlicerInputError, SlicerApiUnavailableError, SlicerApiError) as exc:
             raise ValueError(f"Slicer sidecar failed for calibration slice: {exc}") from exc
 
