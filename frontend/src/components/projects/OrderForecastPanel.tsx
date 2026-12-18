@@ -177,9 +177,20 @@ function DraftForecastBody({ draft }: { draft: DraftForecastState }) {
           <dd className="tabular-nums">{hoursMinutes(m.total_seconds)}</dd>
         </div>)}
       </dl>
-      {!result.coverage_complete && <p className="text-amber-600 dark:text-amber-400" data-testid="draft-unplanned">
-        {t('orderDraft.unplanned', { count: result.coverage.reduce((n, p) => n + p.missing, 0) })}
-      </p>}
+      {!result.coverage_complete && <div className="text-amber-600 dark:text-amber-400" data-testid="draft-unplanned">
+        <p>{t('orderDraft.unplanned', { count: result.coverage.reduce((n, p) => n + p.missing, 0) })}</p>
+        {/* Which parts, by the name their order line knows – a part deleted from the catalog
+            keeps it – and why no file makes one (spec part-delete-removes-from-orders). */}
+        <ul className="mt-1 space-y-0.5 text-xs">
+          {result.coverage.filter(p => p.missing > 0).map(p => <li key={`${p.line_id}-${p.part_id}`}>
+            {p.reason
+              ? t('orderDraft.unplannedPartWhy', {
+                name: p.name, count: p.missing, reason: t(`orderDraft.partReasons.${p.reason}`),
+              })
+              : t('orderDraft.unplannedPart', { name: p.name, count: p.missing })}
+          </li>)}
+        </ul>
+      </div>}
       {result.issues.length > 0 && <p className="text-amber-600 dark:text-amber-400">{t('orderDraft.sourceIssues', { count: result.issues.length })}</p>}
       <div className="border-t border-bambu-dark-tertiary pt-2">
         <p className="text-xs text-bambu-gray">{t(result.coverage_complete ? 'orderDraft.orderDate' : 'orderDraft.selectedDate')}</p>

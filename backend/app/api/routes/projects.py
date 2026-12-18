@@ -189,6 +189,7 @@ from backend.app.services import (
     order_from_files,
     order_fulfilment,
     order_journal,
+    order_part_removal,
     part_images,
     part_stock,
     plate_fit,
@@ -2603,22 +2604,9 @@ async def configure_line(
             ],
             review_version=outcome.review_version,
         )
-    if finished_before and (line.config_key != old_key or len(line.composition_revisions or []) != old_revision):
-        # The ready units follow the line into the position of its new configuration
-        # (spec workshop-add-to-order, rule 8), in this same transaction.
-        before, after = await finished_stock.move_for_line(db, line, actor=current_user)
-        product = await db.get(Product, line.product_id)
-        await order_journal.record(
-            db,
-            project_id,
-            "line_changed",
-            {
-                "line_id": line.id,
-                "product": product.name if product else None,
-                "changes": {"from_finished": [before, after]},
-            },
-            actor=current_user,
-        )
+    await order_part_removal.follow_finished_stock(
+        db, line, old_key=old_key, old_revision=old_revision, finished_before=finished_before, actor=current_user
+    )
     return await _response(db, project_id)
 
 

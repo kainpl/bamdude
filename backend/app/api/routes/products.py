@@ -93,8 +93,10 @@ from backend.app.schemas.product import (
     FolderLinkRequest,
     ListVariantGroup,
     ListVariantOption,
+    PartOrdersOut,
     PartSourceOut,
     PartSourcesOut,
+    PartWantingOrderOut,
     PlateRecipeResponse,
     PlateUnassignedEntry,
     PlateYieldEntry,
@@ -140,6 +142,7 @@ from backend.app.services import (
     finished_stock,
     finished_stock_views,
     line_config,
+    order_part_removal,
     part_images,
     part_stock,
     plan_engine,
@@ -1845,18 +1848,81 @@ async def update_part(
     return await _part_out(db, part)
 
 
+@router.get("/{product_id}/parts/{part_id}/orders", response_model=PartOrdersOut)
+async def part_orders(
+    product_id: int,
+    part_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_READ),
+):
+    """The active orders whose lines still want the part — what its delete dialog names
+    (spec part-delete-removes-from-orders). The orders themselves only for a caller who
+    may read orders; everyone else gets the count."""
+    part = await _part(db, await _get(db, product_id), part_id)
+    orders = await order_part_removal.orders_wanting(db, part)
+    if not (await workshop_view()).orders:
+        return PartOrdersOut(count=len(orders))
+    return PartOrdersOut(
+        count=len(orders),
+        orders=[
+            PartWantingOrderOut(
+                project_id=o.project_id, code=o.code, name=o.name, quantity=o.quantity, blocked=o.blocked
+            )
+            for o in orders
+        ],
+    )
+
+
 @router.delete("/{product_id}/parts/{part_id}")
 async def delete_part(
     product_id: int,
     part_id: int,
+    remove_from_orders: bool = Query(False),
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
+    current_user: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
     creds: RequestCredentials = Depends(request_credentials),
 ):
+    """Delete a part from the catalog. Saved order lines keep it in their kits — unless
+    ``remove_from_orders``: then every line of an ACTIVE order that wants it takes 0 of
+    it first, through the line's one writer (spec part-delete-removes-from-orders)."""
     product = await _get(db, product_id)
     # The gate, then everything the deletion rewrites or removes, without waiting
     # (WS-13 E1 BL3 / BL5): lines of both modes that count the part, its ledger rows.
     await product_gate.product_gate(db, [product.id])
+    if remove_from_orders:
+        # The orders' locks wait, so they come before the NOWAIT footprint below — never
+        # a lower class after a higher one (WS-13 E1 BL0).
+        # The orders first, then what they want: a cancel or a reactivation takes the
+        # order's lock, so the active set read behind it holds until the commit.
+        part = await _part(db, await _get(db, product_id, fresh=True), part_id)
+        await order_part_removal.lock_holding_orders(db, part)
+        wanting = await order_part_removal.lines_wanting(db, part)
+        if wanting:
+            await ensure_consequence(creds, Permission.ORDERS_UPDATE)
+            try:
+                await order_part_removal.lock(db, part, wanting)
+                if await order_part_removal.holds_stock(db, wanting):
+                    await ensure_consequence(creds, Permission.STOCK_MOVE)
+                await order_part_removal.remove(db, part, wanting, actor=current_user)
+            except order_part_removal.LineNotChangeable as e:
+                if e.reason == "parts_alone":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Order {e.order_code} has a parts line of this part alone – remove that line by "
+                        "hand, or delete the part without removing it from orders",
+                    ) from e
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Order {e.order_code} has already moved this line's stock (assembled, received, "
+                    "issued or written off) – change that line by hand, or delete the part without removing it "
+                    "from orders",
+                ) from e
+            except line_config.LineConfigError as e:
+                raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
+            except finished_stock.FinishedStockError as e:
+                raise HTTPException(status_code=e.status, detail=str(e)) from e
+            except part_stock.PartStockError as e:
+                raise HTTPException(status_code=409, detail=str(e)) from e
     try:
         await product_gate.lock_part_edit(db, product.id, [part_id])
     except product_gate.ProductBusy as e:

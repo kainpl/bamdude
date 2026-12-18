@@ -244,6 +244,28 @@ class ProductPartMerge(BaseModel):
     source_part_id: int
 
 
+class PartWantingOrderOut(BaseModel):
+    """An active order whose lines still want the part (spec part-delete-removes-from-orders)."""
+
+    project_id: int
+    code: str
+    name: str
+    #: Of the part over the order's lines: per unit × the line's quantity.
+    quantity: int
+    #: Why a line of the order refuses the removal (``stock_moved`` — its stock has moved;
+    #: ``parts_alone`` — a parts line of this part alone), or ``None``.
+    blocked: Literal["stock_moved", "parts_alone"] | None = None
+
+
+class PartOrdersOut(BaseModel):
+    """What deleting the part leaves behind in active orders. ``orders`` is ``None``
+    for a caller who may not read orders — the count alone tells them the delete
+    reaches orders."""
+
+    count: int
+    orders: list[PartWantingOrderOut] | None = None
+
+
 class ProductPartAlias(BaseModel):
     name_key: str = Field(min_length=1, max_length=512)
 

@@ -543,6 +543,26 @@ async def lock_positions_for_lines(db: AsyncSession, line_ids: Iterable[int]) ->
             await lock_item(db, item_id)
 
 
+async def lock_lines_for_reconfiguration(db: AsyncSession, moves: Iterable[tuple[ProjectLine, str]]) -> None:
+    """Several lines about to move to new configurations in one transaction (a deleted
+    part taken out of the orders that want it): the positions of every line and of every
+    configuration it moves to, ascending; then the lines, ascending — :func:`lock_line`
+    for one line, done for many without a position after a line (WS-13 E1 BL0)."""
+    ordered = sorted(moves, key=lambda move: move[0].id)
+    held = ledger(db)
+    with db.no_autoflush:
+        ids: set[int] = set()
+        for line, key in ordered:
+            ids |= await _line_position_ids(db, line, (key,))
+        new = ids - held.held("stock_items")
+        if new and held.held_existing("project_lines"):
+            raise FinishedStockError(STOCK_CHANGED, 409)
+        for item_id in sorted(new):
+            await lock_item(db, item_id)
+    for line, key in ordered:
+        await lock_line(db, line, also_keys=[key])
+
+
 async def lock_lines_with_parts(db: AsyncSession, lines: Iterable[ProjectLine]) -> None:
     """Every lock a door over SEVERAL lines of an order will wait on, in class order
     (WS-13 E1 BL0): the positions of all the lines, ascending; then the lines,

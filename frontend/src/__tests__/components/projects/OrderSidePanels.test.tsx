@@ -34,13 +34,22 @@ describe('OrderForecastPanel', () => {
       client_revision: 'r', inputs_token: 'i', forecast: null, forecast_error: 'forecast_unavailable',
       totals: { prints: 8, rows: 1, print_time_seconds: 57600, filament_used_grams: 80, cost: null },
       workload: { prints: 8, known_seconds: 57600, total_seconds: 57600, unknown_prints: 0, by_model: [], by_line: [] },
-      coverage: [{ line_id: 1, part_id: 1, required: 10, planned: 8, missing: 2, surplus: 0 }],
+      coverage: [
+        { line_id: 1, part_id: 1, required: 10, planned: 8, missing: 2, surplus: 0, name: 'Lid', reason: null },
+        { line_id: 1, part_id: 2, required: 8, planned: 0, missing: 8, surplus: 0, name: 'Clip', reason: 'no_plate' },
+        { line_id: 1, part_id: 3, required: 4, planned: 4, missing: 0, surplus: 0, name: 'Base', reason: null },
+      ],
       coverage_complete: false, issues: [], order_ready_at: null, comparison: { status: 'no_baseline' },
     };
     render(<OrderForecastPanel view={{ kind: 'error' }} remaining={10} onRetry={() => {}}
       draft={{ result, pending: false, error: false, invalid: false, retry: () => {} }} />);
     expect(screen.getByTestId('draft-machine-hours')).toHaveTextContent('16:00');
-    expect(screen.getByTestId('draft-unplanned')).toHaveTextContent('2 printed parts');
+    const unplanned = screen.getByTestId('draft-unplanned');
+    expect(unplanned).toHaveTextContent('10 printed parts');
+    // Each missing part by name; why, when no file makes it; a covered one not at all.
+    expect(unplanned).toHaveTextContent('Lid: 2 pcs');
+    expect(unplanned).toHaveTextContent('Clip: 8 pcs – no linked file makes this part');
+    expect(unplanned).not.toHaveTextContent('Base');
     expect(panel()).toHaveTextContent('Save a plan');
     expect(panel()).toHaveTextContent('whole order is not covered');
   });

@@ -247,6 +247,15 @@ export default {
     knownTime_other: "{{time}} known; {{count}} runs have no estimate",
     unplanned_one: "Still unplanned: {{count}} printed part",
     unplanned_other: "Still unplanned: {{count}} printed parts",
+    unplannedPart: '{{name}}: {{count}} pcs',
+    unplannedPartWhy: '{{name}}: {{count}} pcs – {{reason}}',
+    // Why no file makes the part (plan_engine.plan_lines' reasons).
+    partReasons: {
+      no_plate: 'no linked file makes this part',
+      needs_slicing: 'it is only on unsliced plates',
+      material_mismatch: 'it is only on plates of another material',
+      printer_resources: 'no file for the order’s selected printers makes it',
+    },
     sourceIssues_one: "{{count}} plan entry needs source review.",
     sourceIssues_other: "{{count}} plan entries need source review.",
 
@@ -11053,10 +11062,24 @@ export default {
     // WS-13 E10 C09: deleting a part — its history goes with it, no write-off is recorded.
     partDelete: {
       title: 'Delete the part?',
-      body: '“{{name}}” leaves the product’s composition with the history of its movements on the shelf; saved order and stock lines will no longer contain this part. The next file sync creates it again if the object is on a plate.',
-      bodyPurchased:
-        '“{{name}}” leaves the product’s composition with the history of its purchases in orders; saved order and stock lines will no longer contain this part.',
+      body: '“{{name}}” leaves the product’s composition with the history of its movements on the shelf. The next file sync creates it again if the object is on a plate.',
+      bodyPurchased: '“{{name}}” leaves the product’s composition with the history of its purchases in orders.',
       onShelf: 'On the shelf now: {{count}} pcs – they go with the history; no write-off movement is recorded.',
+      inOrders_one: 'Still wanted by {{count}} active order:',
+      inOrders_other: 'Still wanted by {{count}} active orders:',
+      inOrdersCount_one: 'Still wanted by {{count}} active order.',
+      inOrdersCount_other: 'Still wanted by {{count}} active orders.',
+      orderRow: '{{code}} {{name}} – {{count}} pcs',
+      blocked: {
+        stock_moved: '(its line’s stock has already moved)',
+        parts_alone: '(a parts line of this part alone)',
+      },
+      removeFromOrders: 'Remove the part from these orders',
+      removeHint: 'Each order line gets a new composition without this part, noted in the order’s journal. Ready units a line held go back to the shelf, and copies of this part already printed for it are no longer needed. Completed orders keep theirs.',
+      keepHint: 'The orders keep waiting for this part, and no file will make it – their plans show it as unplanned.',
+      blockedHint: 'A marked order cannot be changed this way – change or remove its line by hand first, or delete the part and leave it in the orders.',
+      noOrdersRight: 'Taking the part out of orders needs the right to change orders – any order that wants it keeps waiting for it.',
+      ordersUnknown: 'Could not check which orders still want this part.',
       deleted: 'Part deleted',
     },
     variants: {

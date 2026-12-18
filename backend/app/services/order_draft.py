@@ -226,6 +226,28 @@ def project(data: Inputs, entries: list[DraftEntry], *, visible=None):
     return plan, coverage, issues, targets
 
 
+def described_coverage(data: Inputs, coverage: list[dict]) -> list[dict]:
+    """The coverage rows as the panel shows them: each part's name — the line's own,
+    so a part deleted from the catalog keeps the name its order knows — and, for a part
+    no candidate plate yields, why (``plan_lines``' reason). Copies: the rows the
+    working plan stores and compares stay as they are."""
+    figures = attribute(data.ctx)[0]
+    names = {(line_id, p.part_id): p.name for line_id, f in figures.items() for p in f.parts}
+    reasons = {
+        (line.line_id, part_id): reason
+        for line in data.baseline.lines
+        for part_id, reason in (line.unsatisfiable_reasons or {}).items()
+    }
+    return [
+        row
+        | {
+            "name": names.get((row["line_id"], row["part_id"]), ""),
+            "reason": reasons.get((row["line_id"], row["part_id"])),
+        }
+        for row in coverage
+    ]
+
+
 def wire(f):
     out = asdict(f)
     out["incomplete_reasons"] = [{"code": c, "count": n} for c, n in f.incomplete_reasons]
@@ -318,7 +340,7 @@ async def preview(
         "schema_version": 1,
         "inputs_token": data.token,
         "forecast": None,
-        "coverage": coverage,
+        "coverage": described_coverage(data, coverage),
         "coverage_complete": complete,
         "issues": issues,
         "order_ready_at": None,
