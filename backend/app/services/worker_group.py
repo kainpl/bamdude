@@ -364,6 +364,10 @@ def _delay(consecutive: int) -> int:
     return min(2 ** (consecutive - 1), _DELAY_CAP_SECONDS)
 
 
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment is not None else None
+
+
 def _utc_in(seconds: float) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
@@ -620,6 +624,57 @@ class WorkerGroup:
             return True
         done, _ = await asyncio.wait({cycle}, timeout=within)
         return cycle in done
+
+    # --- health (spec §4) ---------------------------------------------------------------------------------------
+
+    def member_health(self, name: str, **kwargs) -> Any:
+        """The member's health as every reader shows it: its own answer, with the group's state over it.
+
+        The broker's answer carries the supervision state (``restarts``, ``last_lost_at``, ``blocked`` always; the
+        cycle's state over its ``state``/``reason``). Another member keeps its own shape -- a ``PreviewHealth`` or
+        a dict -- and only ``state``/``reason`` change while the cycle holds it stopped (``broker_restarting``) or an
+        unproven stop blocked it (``broker_restart_blocked``). After :meth:`close` there is no overlay."""
+        member = MEMBERS[name]
+        if member.health is None:
+            raise ValueError(f"worker group member {name} has no health of its own ({member.shared_field_reason})")
+        raw = member.health(**kwargs)
+        if name == "broker":
+            return self._broker_health(raw)
+        if self.closed:
+            return raw
+        if name in self.blocked:
+            reason = "broker_restart_blocked"
+        elif name in self._overlaid:
+            reason = "broker_restarting"
+        else:
+            return raw
+        if hasattr(raw, "model_copy"):  # PreviewHealth: a closed Literal of reasons, copied, never rebuilt
+            update = {"state": "unavailable", "reason": reason, "recovery_required": reason == "broker_restart_blocked"}
+            return raw.model_copy(update=update)
+        return {**raw, "state": "unavailable", "reason": reason}
+
+    def _broker_health(self, raw: dict) -> dict:
+        health = {
+            **raw,
+            "restarts": self.restarts,
+            "last_lost_at": _iso(self.last_lost_at),
+            "blocked": sorted(self.blocked),
+        }
+        if self.broker_blocked:
+            health.update(state="unavailable", reason="restart_blocked", blocked_by="broker")
+        elif self.paused_until is not None:
+            health.update(state="unavailable", reason="restart_paused", until=_iso(self.paused_until))
+        elif self.restarting:
+            health.update(
+                state="unavailable",
+                reason="restarting",
+                attempt=self.attempt,
+                next_attempt_at=_iso(self.next_attempt_at),
+                waiting_for=self.waiting_for,
+            )
+        elif self.recovery_required:
+            health.update(state="unavailable", reason="recovery_required")
+        return health
 
     # --- stops --------------------------------------------------------------------------------------------------
 

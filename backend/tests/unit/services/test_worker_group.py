@@ -579,3 +579,103 @@ async def test_close_cancels_a_member_start_and_stops_it(group, fakes, clock, tm
     assert fakes.stop_calls["analysis"] == 2
     assert {"assembly", "library_file"}.isdisjoint(fakes.started()[fakes.started().index("analysis") :])
     assert group._overlaid == set() and not group.restarting
+
+
+# --- the health signal: broker supervision state and the members' overlay (worker group spec §4) ---------------
+
+
+async def test_broker_health_during_cycle(group, fakes, tmp_path):
+    from datetime import datetime, timezone
+
+    worker_group.MEMBERS["broker"] = replace_health(worker_group.MEMBERS["broker"], {"state": "ready", "reason": None})
+    at = datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc)
+    group.restarts, group.last_lost_at, group.blocked = 2, at, {"part_render", "assembly"}
+    group.restarting, group.attempt, group.next_attempt_at, group.waiting_for = True, 3, at, "analysis"
+    health = group.member_health("broker")
+    assert health["reason"] == "restarting" and health["state"] == "unavailable"
+    assert health["attempt"] == 3 and health["next_attempt_at"] == at.isoformat()
+    assert health["waiting_for"] == "analysis"
+    assert health["restarts"] == 2 and health["last_lost_at"] == at.isoformat()
+    assert health["blocked"] == ["assembly", "part_render"]
+    group.paused_until = at
+    health = group.member_health("broker")
+    assert health["reason"] == "restart_paused" and health["until"] == at.isoformat()
+    group.broker_blocked = True
+    health = group.member_health("broker")
+    assert (health["state"], health["reason"], health["blocked_by"]) == ("unavailable", "restart_blocked", "broker")
+    for field in ("restarts", "last_lost_at", "blocked"):
+        assert field in health
+
+
+async def test_broker_health_without_supervision_is_the_brokers_own(group, fakes):
+    worker_group.MEMBERS["broker"] = replace_health(worker_group.MEMBERS["broker"], {"state": "ready", "reason": None})
+    assert group.member_health("broker") == {
+        "state": "ready",
+        "reason": None,
+        "restarts": 0,
+        "last_lost_at": None,
+        "blocked": [],
+    }
+    group.recovery_required = True
+    assert group.member_health("broker")["reason"] == "recovery_required"
+
+
+def replace_health(member, raw):
+    from dataclasses import replace
+
+    return replace(member, health=lambda **kwargs: raw)
+
+
+async def test_overlay_keeps_member_fields(group, fakes):
+    raw = {"state": "ready", "reason": None, "transport": {"pending": 1}}
+    worker_group.MEMBERS["analysis"] = replace_health(worker_group.MEMBERS["analysis"], raw)
+    group._overlaid = {"analysis"}
+    health = group.member_health("analysis")
+    assert health == {"state": "unavailable", "reason": "broker_restarting", "transport": {"pending": 1}}
+    assert raw["state"] == "ready"  # the member's own answer is not changed in place
+    group._overlaid = set()
+    group.blocked = {"analysis"}
+    assert group.member_health("analysis")["reason"] == "broker_restart_blocked"
+
+
+async def test_preview_overlay_is_a_valid_preview_health(group, fakes):
+    from backend.app.schemas.system import PreviewHealth
+
+    own = PreviewHealth(state="ready", runtime_dir="x")
+    worker_group.MEMBERS["preview"] = replace_health(worker_group.MEMBERS["preview"], own)
+    group._overlaid = {"preview"}
+    restarting = group.member_health("preview")
+    assert isinstance(restarting, PreviewHealth)
+    assert PreviewHealth.model_validate(restarting.model_dump()) == restarting
+    assert (restarting.reason, restarting.recovery_required, restarting.runtime_dir) == (
+        "broker_restarting",
+        False,
+        "x",
+    )
+    group._overlaid, group.blocked = set(), {"preview"}
+    blocked = group.member_health("preview")
+    assert blocked.reason == "broker_restart_blocked" and blocked.recovery_required is True
+
+
+async def test_overlay_is_gone_after_close(group, fakes):
+    raw = {"state": "ready", "reason": None}
+    worker_group.MEMBERS["analysis"] = replace_health(worker_group.MEMBERS["analysis"], raw)
+    group._overlaid, group.blocked = {"analysis"}, {"assembly"}
+    worker_group.MEMBERS["assembly"] = replace_health(worker_group.MEMBERS["assembly"], raw)
+    await group.close("test", within=1)
+    assert group.member_health("analysis") == raw
+    assert group.member_health("assembly") == raw
+
+
+async def test_member_health_passes_its_arguments(group, fakes):
+    seen = {}
+
+    def health(**kwargs):
+        seen.update(kwargs)
+        return {"state": "ready", "reason": None}
+
+    from dataclasses import replace
+
+    worker_group.MEMBERS["part_render"] = replace(worker_group.MEMBERS["part_render"], health=health)
+    group.member_health("part_render", cached_only=True)
+    assert seen == {"cached_only": True}

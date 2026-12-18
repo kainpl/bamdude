@@ -56,6 +56,35 @@ class TestSystemAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_system_info_during_cycle_is_200(self, async_client: AsyncClient):
+        """Worker group spec §4: while the restart cycle holds every member stopped, each field shows the overlay
+        in its own shape -- the preview a valid PreviewHealth, never a 500."""
+        from backend.app.services import worker_group
+        from backend.app.services.worker_group import START_ORDER
+
+        group = worker_group.group
+        group.restarting, group.attempt, group.waiting_for = True, 1, "preview"
+        group._overlaid = {name for name in START_ORDER if name != "broker"}
+        with patch("backend.app.api.routes.system.psutil") as mock_psutil:
+            mock_psutil.disk_usage.return_value = MagicMock(total=1, used=0, free=1, percent=0.0)
+            mock_psutil.virtual_memory.return_value = MagicMock(total=1, available=1, used=0, percent=0.0)
+            mock_psutil.boot_time.return_value = 1700000000.0
+            mock_psutil.Process.return_value.create_time.return_value = 1700000000.0
+            mock_psutil.cpu_count.return_value = 4
+            mock_psutil.cpu_percent.return_value = 25.0
+            response = await async_client.get("/api/v1/system/info")
+        assert response.status_code == 200
+        result = response.json()
+        assert result["preview"]["reason"] == "broker_restarting"
+        assert result["preview"]["state"] == "unavailable"
+        for field in ("analysis_worker", "assembly_worker", "library_file_worker", "part_render_worker"):
+            assert result[field]["reason"] == "broker_restarting", field
+        broker = result["worker_broker"]
+        assert (broker["reason"], broker["attempt"], broker["waiting_for"]) == ("restarting", 1, "preview")
+        assert broker["restarts"] == 0 and broker["blocked"] == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_system_info_app_section(self, async_client: AsyncClient):
         """Verify app section contains version and directory info."""
         with patch("backend.app.api.routes.system.psutil") as mock_psutil:
