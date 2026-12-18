@@ -31,6 +31,7 @@ from backend.app.services.downtime_waits import CHANGER
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.live_authority import Entitlements
 from backend.app.services.printer_manager import PrinterManager, printer_manager
+from backend.tests.unit.services.test_background_dispatch import dispatch_claim_db  # noqa: F401
 
 pytestmark = [pytest.mark.integration]
 
@@ -65,6 +66,20 @@ def announced(monkeypatch):
 async def _swap_printer(printer_factory, *, capacity=5, remaining=5, swap=True, **kwargs):
     return await printer_factory(
         swap_mode_enabled=swap, plate_capacity=capacity, plates_remaining=remaining, model="A1MINI", **kwargs
+    )
+
+
+async def _direct_print(service, kind: str, printer):
+    """«Print» on one printer: the library file or the archive ``dispatch_claim_db`` seeds."""
+    return await service._dispatch(
+        kind=kind,
+        source_id=22 if kind == "print_library_file" else 1,
+        source_name="cube",
+        printer_id=printer.id,
+        printer_name=printer.name,
+        options={},
+        requested_by_user_id=None,
+        requested_by_username=None,
     )
 
 
@@ -360,6 +375,94 @@ class TestNoWorkOnAnEmptyChanger:
             await refuse_empty_plate_changer(db_session, empty.id)
         assert refused.value.reason == plate_changer.EMPTY
         await refuse_empty_plate_changer(db_session, full.id)
+
+    @pytest.mark.parametrize("kind", ["print_library_file", "reprint_archive"])
+    async def test_a_direct_print_is_refused_before_the_file_is_copied(
+        self, monkeypatch, db_session, printer_factory, dispatch_claim_db, kind
+    ):
+        """Print from the library or the archive: an empty changer answers at once, with no upload to wait for."""
+        from backend.app.services import queue_source_capture
+        from backend.app.services.background_dispatch import BackgroundDispatchService, DispatchEnqueueRejected
+
+        empty = await _swap_printer(printer_factory, capacity=5, remaining=0, name="Swap A1")
+        service = BackgroundDispatchService()
+        monkeypatch.setattr(service, "_printer_is_busy_printing", lambda *_: False)
+        capture = AsyncMock(side_effect=AssertionError("the file must not be copied"))
+        monkeypatch.setattr(queue_source_capture, "capture_staged", capture)
+
+        with pytest.raises(DispatchEnqueueRejected) as refused:
+            await _direct_print(service, kind, empty)
+
+        detail = refused.value.detail()
+        assert detail["code"] == plate_changer.EMPTY and detail["printer_id"] == empty.id
+        assert "Swap A1" in detail["message"]
+        capture.assert_not_awaited()
+        assert not service.has_work_for_printer(empty.id)
+
+    @pytest.mark.parametrize("kind", ["print_library_file", "reprint_archive"])
+    async def test_a_changer_emptied_while_the_file_was_copied_refuses_the_claim(
+        self, monkeypatch, db_session, printer_factory, dispatch_claim_db, kind
+    ):
+        """The answer that decides is the one under the claim: a count booked to zero during the copy stops it."""
+        from backend.app.services import queue_batch, queue_source_capture
+        from backend.app.services.background_dispatch import BackgroundDispatchService, DispatchEnqueueRejected
+
+        printer = await _swap_printer(printer_factory, capacity=5, remaining=1)
+        service = BackgroundDispatchService()
+        monkeypatch.setattr(service, "_printer_is_busy_printing", lambda *_: False)
+        staged = SimpleNamespace(receipt=SimpleNamespace(swap_fact=SimpleNamespace(value=False)))
+
+        async def the_last_plate_went_while_copying(*_args, **_kwargs):
+            printer.plates_remaining = 0
+            await db_session.commit()
+            return staged
+
+        monkeypatch.setattr(
+            queue_source_capture, "capture_staged", AsyncMock(side_effect=the_last_plate_went_while_copying)
+        )
+        discard = AsyncMock()
+        monkeypatch.setattr(queue_source_capture, "discard_staged", discard)
+        claim = AsyncMock(side_effect=AssertionError("claimed a printer with an empty changer"))
+        monkeypatch.setattr(queue_batch, "claim_printer_for_direct_print", claim)
+
+        with pytest.raises(DispatchEnqueueRejected) as refused:
+            await _direct_print(service, kind, printer)
+
+        assert refused.value.detail()["code"] == plate_changer.EMPTY
+        discard.assert_awaited_once_with(staged)
+        claim.assert_not_awaited()
+        assert not service.has_work_for_printer(printer.id)
+
+    @pytest.mark.parametrize(("swap", "capacity", "remaining"), [(True, 5, 1), (True, None, None), (False, 5, 0)])
+    async def test_a_printer_with_a_plate_or_no_count_is_claimed(
+        self, monkeypatch, db_session, printer_factory, dispatch_claim_db, swap, capacity, remaining
+    ):
+        from backend.app.services import queue_batch, queue_source_capture
+        from backend.app.services.background_dispatch import BackgroundDispatchService
+
+        printer = await _swap_printer(printer_factory, capacity=capacity, remaining=remaining, swap=swap)
+        service = BackgroundDispatchService()
+        monkeypatch.setattr(service, "_printer_is_busy_printing", lambda *_: False)
+        staged = SimpleNamespace(receipt=SimpleNamespace(swap_fact=SimpleNamespace(value=False)))
+        monkeypatch.setattr(queue_source_capture, "capture_staged", AsyncMock(return_value=staged))
+        monkeypatch.setattr(queue_source_capture, "discard_staged", AsyncMock())
+
+        class Claimed(Exception):
+            pass
+
+        monkeypatch.setattr(queue_batch, "claim_printer_for_direct_print", AsyncMock(side_effect=Claimed))
+
+        with pytest.raises(Claimed):
+            await _direct_print(service, "print_library_file", printer)
+
+    async def test_the_refusal_speaks_ukrainian(self):
+        from backend.app.i18n.api_errors import translate_sentence
+
+        sentence = (
+            "The plate changer of printer Swap A1 is empty – refill it, empty its bin and reset the count "
+            "on the printer card."
+        )
+        assert "Swap A1" in translate_sentence(sentence, "uk") != sentence
 
     async def test_the_forecast_reads_it_as_a_halted_lane(self, db_session, printer_factory):
         """The rebalancer and the timeline read the forecast: an empty changer receives nothing there either."""

@@ -409,6 +409,24 @@ async def refuse_empty_plate_changer(db, printer_id: int) -> None:
         raise RoutingDeferred(reason)
 
 
+async def refuse_direct_print_on_empty_plate_changer(db, printer_id: int, printer_name: str) -> None:
+    """A direct print (Print from the library or the archive) is refused at the door on an empty plate changer.
+
+    The queue waits for a refill and AutoQueue passes such a printer over; a direct print has no wait to go
+    to, so it is refused at once, before its file is copied and uploaded -- not after the upload by
+    :func:`refuse_empty_plate_changer`, which stays the last word before the start.
+    """
+    from backend.app.services import plate_changer
+
+    if await plate_changer.refusal(db, printer_id) is not None:
+        raise DispatchEnqueueRejected(
+            f"The plate changer of printer {printer_name} is empty – refill it, empty its bin and reset the count "
+            "on the printer card.",
+            code=plate_changer.EMPTY,
+            printer_id=printer_id,
+        )
+
+
 class StartRefused(RoutingDeferred):
     """``start_print`` published nothing: the printer was busy or not connected at the last moment.
 
@@ -1997,6 +2015,7 @@ class BackgroundDispatchService:
                 source = await prep_db.get(LibraryFile, source_id)
                 if not library_identity.matches(source):
                     raise SourceUnavailable()
+            await refuse_direct_print_on_empty_plate_changer(prep_db, printer_id, printer_name)
             capture_plan = await direct_print_capture_plan(prep_db, kind=kind, source_id=source_id)
             printer_row = await prep_db.get(Printer, printer_id)
             printer_swap_on = bool(printer_row is not None and printer_row.swap_mode_enabled)
@@ -2135,6 +2154,8 @@ class BackgroundDispatchService:
             from backend.app.services.queue_batch import claim_printer_for_direct_print
 
             async with async_session() as claim_db:
+                # Read fresh under the lock, as the claim is: a plate change may have ended during the copy.
+                await refuse_direct_print_on_empty_plate_changer(claim_db, printer_id, printer_name)
                 try:
                     claim_item = await claim_printer_for_direct_print(
                         claim_db,
