@@ -3,7 +3,8 @@
 The event comes from a real MQTT client fed the frames of the attempt; ``main.on_print_complete`` handles it
 as any bound terminal: the binding is accepted (finishing, the veto gone, the rows still printing), then the
 final commit closes the archive and the queue row and the lane follows; no swap macro runs for a print that
-never printed, wear is charged for the measured interval and the filament estimate is charged for nothing.
+never printed, no wear is charged (the hour counter does not run in preparation) and the filament estimate is
+charged for nothing.
 """
 
 from __future__ import annotations
@@ -72,7 +73,10 @@ async def bind(rig, *, owed=False):
         item = await db.get(PrintQueueItem, item_id)
         printer = await db.get(Printer, rig.printer_id)
         printer.wear_cost_per_hour = 12
+        printer.runtime_seconds = 7200
         archive.started_at -= timedelta(minutes=10)
+        # Noted at the start; preparation is not RUNNING, so the counter stays where it was.
+        archive.wear_runtime_start = 7200
         recovery = archive.recovery_identity
         await db.commit()
     bind_print_run(
@@ -128,12 +132,9 @@ async def test_a_failure_in_preparation_is_accepted_then_committed(make_rig, mon
     assert accepted == [(item_id, None, [archive_id], False, "printing", "printing")]
     archive = await archive_of(rig, archive_id)
     assert (archive.status, (await item_of(rig, item_id)).status, await queue_status(rig)) == ("failed", "failed", lane)
-    assert archive.wear_rate == 12
+    # Ten minutes on the clock, none of them printing: wear is the counter's hours, and there are none.
     stamp.assert_awaited_once()
-    assert archive.wear_cost == wear_cost.wear_for(
-        wear_cost.measured_seconds(archive, stamp.await_args.kwargs["ended_at"]), 12
-    )
-    assert archive.wear_cost > 0
+    assert (archive.wear_cost, archive.wear_rate) == (None, None)
     rig.macro.assert_not_awaited()
 
 

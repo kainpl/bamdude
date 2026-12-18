@@ -1426,6 +1426,12 @@ class ArchiveService:
         from backend.app.services.layer_source import write_layer_source
 
         write_layer_source(archive, plates_payload)
+        if status == "printing" and printer_id is not None:
+            # The printer's hour counter at the start this row was given: its wear is the
+            # counter's hours to the measured end (spec printer-depreciation).
+            from backend.app.services import wear_cost
+
+            await wear_cost.note_start(self.db, archive, printer_id=printer_id)
 
         self.db.add(archive)
         await self.db.flush()

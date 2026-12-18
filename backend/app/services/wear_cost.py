@@ -1,17 +1,29 @@
-"""Wear cost of a print: the printer's rate per printing hour times the measured duration.
+"""Wear cost of a print: the printer's depreciation, or its rate per hour, over the hours it ran.
 
-This module is the ONE writer of ``print_archives.wear_cost`` / ``wear_rate``
-(``tests/unit/test_wear_cost_has_one_writer.py`` scans the tree). The figure is a fact
-of the run: it is stamped once, where the archive receives its terminal status from a
-MEASURED end, with the rate the printer had at that moment, and it is never recomputed
--- a later rate change moves no stored figure and there is no backfill.
+This module is the ONE writer of the archive's wear columns -- ``wear_cost``, ``wear_rate``,
+``wear_runtime_start``, ``wear_hours``, ``wear_depreciation``, ``wear_depreciation_hours``
+(``tests/unit/test_wear_cost_has_one_writer.py`` scans the tree). The figure is a fact of the run:
+it is stamped once, where the archive receives its terminal status from a MEASURED end, and it is
+never recomputed -- a later rate change, commissioning, revaluation or deletion of a valuation moves
+no stored figure, and there is no backfill.
 
-No figure is NULL, never 0: a print whose end was not measured (a reconciliation or
-cleanup close with an estimated end, an operator's close of a stopped print, a terminal
-auto-repair), a print whose start was not measured (missing, or reconstructed for a
-print adopted mid-flight), a printer without a rate, and a printer record that is gone
-all leave both columns empty. The closers without a measured end simply never call
-:func:`stamp_measured_end`.
+The hours are the printer's own counter (``printers.runtime_seconds``, RUNNING only -- pauses are
+not wear): :func:`note_start` keeps it on the archive where the print starts, and the stamp charges
+the counter's delta at the end (spec printer-depreciation, owner 2026-12-18). The hours are charged
+by ``services/printer_depreciation.charge``: at the rate of the printer's valuation in effect, split
+at every valuation recorded during the print and where the life runs out, and the rest at the rate
+WITHOUT depreciation (``printers.wear_cost_per_hour``, the rate of m246).
+
+No figure is NULL, never 0: a print whose end was not measured (a reconciliation or cleanup close
+with an estimated end, an operator's close of a stopped print, a terminal auto-repair), a print
+whose start was not measured (missing, reconstructed for a print adopted mid-flight, or with no
+counter noted), a counter that did not move, a printer with neither a valuation nor a rate, and a
+printer record that is gone all leave every column empty. The closers without a measured end simply
+never call :func:`stamp_measured_end`.
+
+One transition: a print already running when m317 was applied has no counter at its start; it is
+marked ``LEGACY_START_KEY`` and charged once, the way it would have been before -- its wall time at
+the rate without depreciation.
 """
 
 from __future__ import annotations
@@ -29,6 +41,9 @@ PRECISION = 3
 #: ``extra_data`` key ``services/archive.py`` sets on a print adopted mid-flight whose
 #: start was worked out from the printer's remaining time, not observed.
 _RECONSTRUCTED_START = "started_at_reconstructed"
+
+#: ``extra_data`` key m317 set on the archives that were printing at upgrade (no counter at start).
+LEGACY_START_KEY = "wear_started_before_counter"
 
 
 def _positive(value) -> float | None:
@@ -62,21 +77,56 @@ def _utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
+def _extra(archive) -> dict | None:
+    """The archive's metadata as a dict; None when it is of another shape (nothing is trusted then)."""
+    extra = getattr(archive, "extra_data", None)
+    if extra is None:
+        return {}
+    return extra if isinstance(extra, dict) else None
+
+
+def _start_measured(archive) -> bool:
+    """Whether the archive's start was observed: present and not reconstructed for an adopted print."""
+    extra = _extra(archive)
+    return (
+        isinstance(getattr(archive, "started_at", None), datetime)
+        and extra is not None
+        and not extra.get(_RECONSTRUCTED_START)
+    )
+
+
 def measured_seconds(archive, ended_at) -> float | None:
     """Wall time from the archive's MEASURED start to ``ended_at``; None when either is not measured.
 
     A start that is missing, or that was reconstructed for a print adopted mid-flight,
     is not a measurement, and neither is an end that does not lie after the start.
     """
-    started_at = getattr(archive, "started_at", None)
-    if not isinstance(started_at, datetime) or not isinstance(ended_at, datetime):
+    if not _start_measured(archive) or not isinstance(ended_at, datetime):
         return None
-    extra = getattr(archive, "extra_data", None)
-    if not isinstance(extra, (dict, type(None))):
-        return None
-    if (extra or {}).get(_RECONSTRUCTED_START):
-        return None
-    return _positive((_utc(ended_at) - _utc(started_at)).total_seconds())
+    return _positive((_utc(ended_at) - _utc(archive.started_at)).total_seconds())
+
+
+async def note_start(db, archive, *, printer_id: int, observed: bool = False) -> None:
+    """Keep the printer's hour counter on ``archive`` where its print starts.
+
+    Called by the starts of a live print alone (``test_only_print_starts_note_the_counter``), right
+    where they set ``started_at`` to now: the archive our dispatch creates as ``printing`` before
+    the upload, and the moment the printer is seen running that archive (``observed``) -- which
+    sets ``started_at`` again and so replaces the dispatch's note. Otherwise never over a counter
+    already noted; never on an archive of another printer or a start reconstructed for an adopted
+    print. No commit.
+    """
+    from backend.app.models.printer import Printer
+
+    if archive.printer_id != printer_id or (archive.wear_runtime_start is not None and not observed):
+        return
+    if (_extra(archive) or {}).get(_RECONSTRUCTED_START):
+        return
+    runtime = await db.scalar(
+        select(Printer.runtime_seconds).where(Printer.id == printer_id).execution_options(autoflush=False)
+    )
+    if isinstance(runtime, int) and not isinstance(runtime, bool) and runtime >= 0:
+        archive.wear_runtime_start = runtime
 
 
 async def stamp_measured_end(
@@ -87,58 +137,129 @@ async def stamp_measured_end(
     ended_at,
     record_holds: Callable[[], bool],
 ) -> float | None:
-    """Stamp ``archive`` with its wear figure and the rate applied; return the figure written.
+    """Stamp ``archive`` with its wear and how it was reached; return the figure written.
 
     Called by the two terminal writes of a live completion alone, inside the
     transaction that gives the archive its terminal status, with the end that
     transaction writes. ``printer_id`` is the completion's printer; an archive of
-    another printer is left alone. The rate is one scalar read on ``db`` (no lock, no
-    flush); ``record_holds`` -- the completion's own record-life check -- is asked
-    after that read and immediately before the write, with no await in between, so a
-    rate read off a printer row that replaced a deleted one (SQLite reuses the id) is
-    never applied.
+    another printer is left alone. The printer's counter and rate are one read and its
+    valuations a second on ``db`` (no lock, no flush); ``record_holds`` -- the
+    completion's own record-life check -- is asked after those reads and immediately
+    before the write, with no await in between, so figures read off a printer row that
+    replaced a deleted one (SQLite reuses the id) are never applied.
 
     Never commits and never overwrites a figure already stamped.
     """
     from backend.app.models.printer import Printer
+    from backend.app.services import printer_depreciation
 
-    if archive.wear_cost is not None or archive.wear_rate is not None:
+    if archive.wear_cost is not None:
         return None
     if archive.printer_id is None or archive.printer_id != printer_id:
         return None
-    seconds = measured_seconds(archive, ended_at)
-    if seconds is None:
+    if not _start_measured(archive):
         return None
-    rate = _positive(
-        await db.scalar(
-            select(Printer.wear_cost_per_hour).where(Printer.id == printer_id).execution_options(autoflush=False)
+    start = archive.wear_runtime_start
+    legacy = start is None and bool((_extra(archive) or {}).get(LEGACY_START_KEY))
+    if start is None and not legacy:
+        return None
+    if legacy and measured_seconds(archive, ended_at) is None:
+        return None
+
+    reading = (
+        await db.execute(
+            select(Printer.runtime_seconds, Printer.wear_cost_per_hour)
+            .where(Printer.id == printer_id)
+            .execution_options(autoflush=False)
         )
-    )
-    figure = wear_for(seconds, rate)
-    if figure is None or not record_holds():
+    ).one_or_none()
+    if reading is None:
         return None
-    archive.wear_cost = figure
-    archive.wear_rate = rate
-    return figure
+    if legacy:
+        seconds = measured_seconds(archive, ended_at)
+        rate = _positive(reading.wear_cost_per_hour)
+        figure = wear_for(seconds, rate)
+        if figure is None or not record_holds():
+            return None
+        archive.wear_cost = figure
+        archive.wear_rate = rate
+        archive.wear_hours = round(seconds / 3600.0, PRECISION)
+        return figure
+
+    valuations = await printer_depreciation.valuations(db, printer_id)
+    charged = printer_depreciation.charge(
+        valuations,
+        runtime_start=start,
+        runtime_end=int(reading.runtime_seconds or 0),
+        flat_rate=reading.wear_cost_per_hour,
+    )
+    if charged is None or not record_holds():
+        return None
+    archive.wear_cost = charged.cost
+    archive.wear_rate = charged.flat_rate
+    archive.wear_hours = charged.hours
+    archive.wear_depreciation = charged.depreciation
+    archive.wear_depreciation_hours = charged.depreciation_hours
+    return charged.cost
 
 
-def carry_restored(archive, wear_cost, wear_rate) -> bool:
-    """Write a backup's stored pair onto a restored ``archive``; True when it was written.
+def _finite(value, *, minimum: float, strict: bool) -> float | None:
+    """``value`` as a real number (not bool) at or above / strictly above ``minimum``, else None."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < minimum or (strict and number == minimum):
+        return None
+    return number
+
+
+def carry_restored(
+    archive,
+    wear_cost,
+    wear_rate,
+    wear_hours=None,
+    wear_depreciation=None,
+    wear_depreciation_hours=None,
+) -> bool:
+    """Write a backup's stored wear onto a restored ``archive``; True when it was written.
 
     For the Git metadata restore alone, at the place it restores that archive's own
-    cost and energy facts and under the same identity checks. The pair is one bundle
+    cost and energy facts and under the same identity checks. The values are one bundle
     taken as recorded -- nothing is recomputed from a duration or a current rate -- and
-    it is refused whole when the figure is not a finite number >= 0 or the rate is not
-    a finite number > 0. Never commits and never overwrites a figure already there.
+    the bundle is refused whole when the figure is not a finite number >= 0, a rate given
+    is not > 0, there is neither a rate nor a depreciation part, the depreciation part is
+    negative or above the figure, or an hours value is not a finite number >= 0. A backup
+    of an older version carries the pair alone. Never commits and never overwrites a
+    figure already there.
     """
-    if archive.wear_cost is not None or archive.wear_rate is not None:
+    if archive.wear_cost is not None:
         return False
-    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (wear_cost, wear_rate)):
+    figure = _finite(wear_cost, minimum=0, strict=False)
+    if figure is None:
         return False
-    rate = _positive(wear_rate)
-    figure = float(wear_cost)
-    if rate is None or not math.isfinite(figure) or figure < 0:
+    rate = None
+    if wear_rate is not None:
+        rate = _finite(wear_rate, minimum=0, strict=True)
+        if rate is None:
+            return False
+    depreciation = None
+    if wear_depreciation is not None:
+        depreciation = _finite(wear_depreciation, minimum=0, strict=False)
+        if depreciation is None or depreciation > figure:
+            return False
+    if rate is None and depreciation is None:
         return False
+    hours = {}
+    for name, value in (("wear_hours", wear_hours), ("wear_depreciation_hours", wear_depreciation_hours)):
+        if value is None:
+            hours[name] = None
+            continue
+        hours[name] = _finite(value, minimum=0, strict=False)
+        if hours[name] is None:
+            return False
     archive.wear_cost = round(figure, PRECISION)
     archive.wear_rate = rate
+    archive.wear_hours = hours["wear_hours"]
+    archive.wear_depreciation = None if depreciation is None else round(depreciation, PRECISION)
+    archive.wear_depreciation_hours = hours["wear_depreciation_hours"]
     return True

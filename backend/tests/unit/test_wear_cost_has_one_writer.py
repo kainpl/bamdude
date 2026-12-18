@@ -1,4 +1,4 @@
-"""Only services/wear_cost.py writes print_archives.wear_cost / wear_rate.
+"""Only services/wear_cost.py writes the archive's wear columns (wear_cost, wear_rate and m317's four).
 
 The figure is a fact of the run, stamped once from a measured end. A second writer is how a
 close without a measured end (reconciliation, an operator's close) would start charging wear.
@@ -9,7 +9,14 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 ALLOWED = {APP / "services" / "wear_cost.py"}
-COLUMNS = {"wear_cost", "wear_rate"}
+COLUMNS = {
+    "wear_cost",
+    "wear_rate",
+    "wear_runtime_start",
+    "wear_hours",
+    "wear_depreciation",
+    "wear_depreciation_hours",
+}
 #: Calls whose keyword arguments are column writes: the ORM constructor and Core ``.values()``.
 _ROW_WRITERS = {"PrintArchive", "values"}
 
@@ -107,3 +114,20 @@ def test_only_the_live_completion_reaches_the_stamp():
                 wear_callers.add(path.relative_to(APP).as_posix())
     assert stampers == {"main.py", "services/archive.py"}
     assert wear_callers == {"main.py"}
+
+
+def test_only_print_starts_note_the_counter():
+    """The counter at a print's start is noted where a live print starts -- the archive created as
+    ``printing`` and the expected archive the printer began -- and nowhere else: a note taken at a
+    later moment would charge a print fewer hours than it ran."""
+    noters = set()
+    for path in APP.rglob("*.py"):
+        if path.name == "wear_cost.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", getattr(node.func, "id", None)) == "note_start"
+            ):
+                noters.add(path.relative_to(APP).as_posix())
+    assert noters == {"main.py", "services/archive.py"}
