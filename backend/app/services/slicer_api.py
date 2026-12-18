@@ -20,6 +20,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 import time
 import zipfile
 from collections.abc import Callable
@@ -27,6 +28,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import httpx
+
+from backend.app.services.slicer_cli_refusals import compose_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,38 @@ class SlicerApiServerError(SlicerApiError):
     Distinguished from :class:`SlicerApiUnavailableError` so the caller can
     decide whether to retry with a different request shape (e.g. a 3MF
     embedded-settings fallback)."""
+
+
+class SlicerCliRefusal(SlicerApiServerError):
+    """The slicer CLI refused the slice with a number of its own table (sidecar 7).
+
+    ``str()`` is our sentence for the number (``services/slicer_cli_refusals``):
+    the plate in front when the caller asked for it and it is known, the
+    slicer's own words behind; the boundary translates it. A
+    :class:`SlicerApiServerError` so every catcher still catches it, but a
+    decision never reads its ``str()``: the CLI's output is ``cli_output`` (the
+    sidecar's ``details``), the number ``code``, the plate the CLI named
+    ``plate`` (0 = the whole project).
+    """
+
+    def __init__(
+        self,
+        sentence: str,
+        *,
+        code: int,
+        plate: int,
+        slicer: str,
+        slicer_text: str,
+        diagnostic: str | None,
+        cli_output: str,
+    ) -> None:
+        super().__init__(sentence)
+        self.code = code
+        self.plate = plate
+        self.slicer = slicer
+        self.slicer_text = slicer_text
+        self.diagnostic = diagnostic
+        self.cli_output = cli_output
 
 
 class SlicerInputError(SlicerApiError):
@@ -142,7 +177,9 @@ _shared_http_client: httpx.AsyncClient | None = None
 #      exported without slicing (a filament added to a project with mixed
 #      filaments, G01·Н); a filament profile per physical slot, up to 32 (an
 #      older sidecar takes 16).
-REQUIRED_SIDECAR_VERSION = 6
+#   7  a CLI refusal answered by its number (``cli_refused``), translated by
+#      our sentence; an older sidecar's refusal keeps the text rules.
+REQUIRED_SIDECAR_VERSION = 7
 
 # ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's
 # version with THESE, never with REQUIRED_SIDECAR_VERSION — that one moves on
@@ -489,8 +526,61 @@ def _log_slice_request(filename: str, model_bytes: bytes, *, plate: int | None, 
     )
 
 
+_CLI_REFUSED = "cli_refused"
+_DECIMAL = re.compile(r"-?\d+")
+
+
+def _raise_if_cli_refused(response: httpx.Response, *, plate: int | None, name_plate: bool) -> None:
+    """Say a refusal the sidecar (7) answered by the CLI's number by our sentence.
+
+    Any field that does not read as the sidecar writes it (a decimal string for
+    the number and the plate) leaves the answer to the plain 5xx branch, as an
+    older sidecar's. The plate is named only when the caller asks
+    (``name_plate``: a person sliced all plates) and it is known: the CLI's
+    plate when it names one, else the plate this call sent; never "Plate 0".
+    """
+    try:
+        payload = response.json()
+    except Exception:
+        return
+    if not isinstance(payload, dict) or payload.get("error") != _CLI_REFUSED:
+        return
+    code, plate_index = payload.get("return_code"), payload.get("plate_index")
+    if not (isinstance(code, str) and _DECIMAL.fullmatch(code)):
+        return
+    if not (isinstance(plate_index, str) and _DECIMAL.fullmatch(plate_index)):
+        return
+    slicer = payload.get("slicer") if isinstance(payload.get("slicer"), str) else ""
+    slicer_text = payload.get("error_string") if isinstance(payload.get("error_string"), str) else ""
+    diagnostic = payload.get("diagnostic") if isinstance(payload.get("diagnostic"), str) else None
+    details = payload.get("details") if isinstance(payload.get("details"), str) else ""
+    named = None
+    if name_plate:
+        named = next((p for p in (int(plate_index), plate) if p is not None and p >= 1), None)
+    raise SlicerCliRefusal(
+        compose_refusal(
+            slicer=slicer,
+            code=int(code),
+            plate=named,
+            slicer_text=slicer_text,
+            diagnostic=diagnostic,
+        ),
+        code=int(code),
+        plate=int(plate_index),
+        slicer=slicer,
+        slicer_text=slicer_text,
+        diagnostic=diagnostic,
+        cli_output=details,
+    )
+
+
 def _handle_slice_response(
-    response: httpx.Response, *, export_3mf: bool, model_size_bytes: int | None = None
+    response: httpx.Response,
+    *,
+    export_3mf: bool,
+    model_size_bytes: int | None = None,
+    plate: int | None = None,
+    name_plate: bool = False,
 ) -> SliceResult:
     """Turn a sidecar ``/slice`` response into a validated ``SliceResult``.
 
@@ -515,6 +605,9 @@ def _handle_slice_response(
         SlicerPresetUnresolvedError: the sidecar could not complete a preset's
             ``inherits`` chain and refused to slice on its defaults.
         SlicerInputError: 4xx from the sidecar, including a proxy's 413.
+        SlicerCliRefusal: 5xx the sidecar (7) answered with the CLI's number;
+            ``plate`` (the plate this call sent) and ``name_plate`` decide
+            whether the sentence names a plate.
         SlicerApiServerError: 5xx, or a 2xx whose body is not a valid 3MF.
     """
     if response.status_code >= 400:
@@ -548,6 +641,7 @@ def _handle_slice_response(
             "behind Cloudflare, note its request-size cap."
         )
     if response.status_code >= 500:
+        _raise_if_cli_refused(response, plate=plate, name_plate=name_plate)
         raise SlicerApiServerError(f"Slicer CLI failed ({response.status_code}): {_format_sidecar_error(response)}")
     if response.status_code >= 400:
         raise SlicerInputError(f"Slicer rejected input ({response.status_code}): {_format_sidecar_error(response)}")
@@ -945,6 +1039,7 @@ class SlicerApiService:
         on_progress: Callable[[dict], None] | None = None,
         filament_map: list[int] | None = None,
         nozzle_volume_type: list[str] | None = None,
+        name_plate: bool = False,
     ) -> SliceResult:
         """``POST /slice`` with model + printer/process/filament profiles.
 
@@ -1018,7 +1113,13 @@ class SlicerApiService:
         # complex models.
         _log_slice_request(model_filename, model_bytes, plate=plate, profiles=len(filament_profile_jsons) + 2)
         response = await self._post_slice(files=files, data=data, request_id=request_id, on_progress=on_progress)
-        return _handle_slice_response(response, export_3mf=export_3mf, model_size_bytes=len(model_bytes))
+        return _handle_slice_response(
+            response,
+            export_3mf=export_3mf,
+            model_size_bytes=len(model_bytes),
+            plate=plate,
+            name_plate=name_plate,
+        )
 
     async def slice_without_profiles(
         self,
@@ -1032,6 +1133,7 @@ class SlicerApiService:
         bed_type: str | None = None,
         request_id: str | None = None,
         on_progress: Callable[[dict], None] | None = None,
+        name_plate: bool = False,
     ) -> SliceResult:
         """``POST /slice`` with only the model file and no profile triplet.
 
@@ -1073,7 +1175,13 @@ class SlicerApiService:
 
         _log_slice_request(model_filename, model_bytes, plate=plate, profiles=0)
         response = await self._post_slice(files=files, data=data, request_id=request_id, on_progress=on_progress)
-        return _handle_slice_response(response, export_3mf=export_3mf, model_size_bytes=len(model_bytes))
+        return _handle_slice_response(
+            response,
+            export_3mf=export_3mf,
+            model_size_bytes=len(model_bytes),
+            plate=plate,
+            name_plate=name_plate,
+        )
 
     async def remap_filaments(
         self,
