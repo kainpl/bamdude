@@ -379,8 +379,9 @@ class PartRenderRuntime:
         return decode(message.data)
 
     async def start(self) -> None:
-        """Fail-soft. Whatever does not come up now -- the broker, the connection, the bucket, the worker -- the
-        monitor brings up later, with a bounded backoff and a circuit (consilium E3-R9). Only
+        """Fail-soft. Whatever does not come up now -- the connection, the bucket, the worker -- the monitor brings
+        up later, with a bounded backoff and a circuit (consilium E3-R9); a missing or lost broker is the worker
+        group's to restart, never the monitor's (worker group spec §2). Only
         ownership_uncertain stops that for good."""
         self.reason = "starting"
         await disk(self._directories)
@@ -422,10 +423,8 @@ class PartRenderRuntime:
         """Every stage that is not up yet, in order; a stage that is up is left alone (no second worker)."""
         import nats
 
-        if self.broker is None:
-            self.broker = get_local_worker_broker()
-            if self.broker is None:
-                raise RuntimeError("local worker broker unavailable")
+        if self.broker is None:  # the broker it was started with, never the module's (worker group spec §2)
+            raise RuntimeError("local worker broker unavailable")
         if self.nc is None or not self.nc.is_connected:
             self.nc = await nats.connect(
                 self.broker.url,
@@ -608,6 +607,10 @@ class PartRenderRuntime:
                     self.active_task.cancel()  # render's own path retires and proves the tree, under the slot
                 continue
             if self.slot.locked() or self.uncertain:
+                continue
+            if self.broker is None or self.broker.nc is None or not self.broker.nc.is_connected:
+                # the broker is the worker group's: its restart cycle stops this runtime and starts a new one with
+                # the new broker (worker group spec §2) -- no attempt here, no restart counted, no circuit
                 continue
             if self.service is not None:
                 try:

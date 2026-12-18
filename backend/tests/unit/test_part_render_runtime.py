@@ -477,26 +477,56 @@ async def test_a_failed_node_replaced_by_a_working_one_is_taken_by_the_monitor_a
         await asyncio.gather(monitor, return_exceptions=True)
 
 
-@pytest.mark.asyncio
-async def test_a_broker_that_arrives_late_brings_the_runtime_up_by_itself(tmp_path, monkeypatch):
-    """Consilium E3-R9: no broker at start, then one -- ready without a restart, one worker only."""
-    broker = LocalWorkerBroker(tmp_path / ".cache" / "preview-service")
-    await broker.start()
-    given = iter([None])
-    monkeypatch.setattr(prr, "get_local_worker_broker", lambda: next(given, broker))
-    runtime = PartRenderRuntime(tmp_path, None, app_dir=ROOT)
+async def _monitor_passes(runtime, seconds: float = 2.0) -> None:
+    """The monitor for ``seconds`` -- long enough for its first recovery attempt (0.5 s tick + 1 s backoff)."""
+    monitor = asyncio.create_task(runtime._monitor())
     try:
-        await runtime.start()
-        assert runtime.reason == "startup_failed" and runtime.monitor is not None
-        for _ in range(300):
-            if runtime.ready:
-                break
-            await asyncio.sleep(0.1)
-        assert runtime.ready
-        assert len(top_guardians()) == 1  # one worker, never a second beside the first
+        await asyncio.sleep(seconds)
     finally:
-        await runtime.stop()
-        await broker.stop()
+        runtime.closed = True
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+
+
+def _monitor_without_worker(monkeypatch, runtime) -> AsyncMock:
+    monkeypatch.setattr(prr, "_NODE_REFRESH_SECONDS", 3600)
+    monkeypatch.setattr(PartRenderRuntime, "_healthy", lambda self: False)
+    initialize = AsyncMock()
+    monkeypatch.setattr(runtime, "_initialize", initialize)
+    return initialize
+
+
+@pytest.mark.asyncio
+async def test_monitor_waits_without_a_broker(tmp_path, monkeypatch):
+    """Worker group spec §2: the broker is the group's; with none, the monitor waits for the group's restart --
+    no attempt, no restart counted, no circuit."""
+    runtime = PartRenderRuntime(tmp_path, None, app_dir=ROOT)
+    initialize = _monitor_without_worker(monkeypatch, runtime)
+    await _monitor_passes(runtime)
+    initialize.assert_not_called()
+    assert runtime.restarts == []
+    assert runtime.circuit_until == 0
+
+
+@pytest.mark.asyncio
+async def test_monitor_waits_while_the_broker_connection_is_closed(tmp_path, monkeypatch):
+    broker = SimpleNamespace(nc=SimpleNamespace(is_connected=False), url="nats://127.0.0.1:1", token="x")
+    runtime = PartRenderRuntime(tmp_path, broker, app_dir=ROOT)
+    initialize = _monitor_without_worker(monkeypatch, runtime)
+    await _monitor_passes(runtime)
+    initialize.assert_not_called()
+    assert runtime.restarts == []
+
+
+@pytest.mark.asyncio
+async def test_initialize_never_reads_the_module_broker(tmp_path, monkeypatch):
+    def read():
+        pytest.fail("the runtime read the module's broker; it takes the one it was started with")
+
+    monkeypatch.setattr(prr, "get_local_worker_broker", read)
+    runtime = PartRenderRuntime(tmp_path, None, app_dir=ROOT)
+    with pytest.raises(RuntimeError, match="local worker broker unavailable"):
+        await runtime._initialize()
 
 
 @pytest.mark.asyncio
@@ -1140,7 +1170,9 @@ async def test_an_unexpected_error_inside_the_proof_closes_restore_and_keeps_the
 
 
 def lifecycle_runtime(tmp_path) -> PartRenderRuntime:
-    runtime = PartRenderRuntime(tmp_path, SimpleNamespace(url="unused", token="unused"), app_dir=tmp_path)
+    # a broker the group keeps connected: the monitor waits for the group while it is not (worker group spec §2)
+    broker = SimpleNamespace(url="unused", token="unused", nc=SimpleNamespace(is_connected=True))
+    runtime = PartRenderRuntime(tmp_path, broker, app_dir=tmp_path)
     runtime.staging.mkdir(parents=True)
     runtime.store = object()
     runtime.nc = SimpleNamespace(is_connected=True, close=AsyncMock())
@@ -1412,7 +1444,8 @@ async def test_a_launch_ended_before_a_later_error_still_reaches_the_parent_log(
 def monitor_retire_in_proof(tmp_path, monkeypatch, phase: str):
     """The runtime after its worker died while idle: the monitor's retire -- outside the slot -- is held inside the
     named proof phase, which then answers a refusal. Returns the runtime and the phase's two events."""
-    runtime = PartRenderRuntime(tmp_path, None, app_dir=ROOT)
+    connected = SimpleNamespace(url="unused", token="unused", nc=SimpleNamespace(is_connected=True))
+    runtime = PartRenderRuntime(tmp_path, connected, app_dir=ROOT)
     this_run(runtime)  # its records and one retained attempt directory
     entered, release = threading.Event(), threading.Event()
 
