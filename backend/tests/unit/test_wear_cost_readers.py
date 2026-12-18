@@ -279,3 +279,32 @@ async def test_a_local_print_still_in_flight_takes_no_figure_from_a_backup(db_se
     row = (await db_session.execute(select(PrintArchive).execution_options(populate_existing=True))).scalar_one()
     assert row.status == "printing"
     assert (row.wear_cost, row.wear_rate) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_the_archive_answer_carries_the_depreciation_split(async_client, db_session):
+    row = _archive(print_name="d", wear_cost=2.0, wear_rate=0.5, wear_hours=3.0, wear_depreciation=1.0)
+    row.wear_depreciation_hours = 1.0
+    await _seed(db_session, row)
+
+    answer = (await async_client.get(f"/api/v1/archives/{row.id}")).json()
+
+    assert (answer["wear_hours"], answer["wear_depreciation"], answer["wear_depreciation_hours"]) == (3.0, 1.0, 1.0)
+
+
+@pytest.mark.asyncio
+async def test_a_backup_carries_the_depreciation_bundle_and_a_restore_brings_it_back(db_session):
+    run = _run(wear_cost=2.0, wear_rate=None, wear_hours=3.0, wear_depreciation=2.0)
+    run.wear_depreciation_hours = 3.0
+    await _seed(db_session, run)
+    payload = await _backup_of(db_session)
+    entry = payload["archives"][0]
+    assert (entry["wear_hours"], entry["wear_depreciation"], entry["wear_depreciation_hours"]) == (3.0, 2.0, 3.0)
+
+    await db_session.execute(PrintArchive.__table__.delete())
+    await db_session.commit()
+    await _restore(db_session, payload)
+
+    row = (await db_session.execute(select(PrintArchive))).scalar_one()
+    assert (row.wear_cost, row.wear_rate, row.wear_hours) == (2.0, None, 3.0)
+    assert (row.wear_depreciation, row.wear_depreciation_hours) == (2.0, 3.0)

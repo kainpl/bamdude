@@ -952,6 +952,9 @@ class GitBackupService:
                     # Wear: the figure charged to this run and the rate applied -- facts of the run.
                     "wear_cost": a.wear_cost,
                     "wear_rate": a.wear_rate,
+                    "wear_hours": a.wear_hours,
+                    "wear_depreciation": a.wear_depreciation,
+                    "wear_depreciation_hours": a.wear_depreciation_hours,
                     # When somebody looked at this print's result (an operator's mark, not a
                     # verdict). Without it every restored print would read «not checked yet».
                     "outcome_checked_at": a.outcome_checked_at.isoformat() if a.outcome_checked_at else None,

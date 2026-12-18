@@ -478,6 +478,7 @@ def import_all_models() -> None:
         printer_sensor_history,
         printer_setting_audit,
         printer_tag,
+        printer_valuation,
         product,
         product_category,
         product_variant,

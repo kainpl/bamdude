@@ -241,6 +241,11 @@ class ArchiveResponse(BaseModel):
     # Wear charged to this run and the printer's rate per hour applied; None = no figure, never 0.
     wear_cost: float | None = None
     wear_rate: float | None = None
+    # The printer's counter hours it was charged for, and how much of the figure (over how many of
+    # those hours) is depreciation; the rest is at ``wear_rate`` (spec printer-depreciation).
+    wear_hours: float | None = None
+    wear_depreciation: float | None = None
+    wear_depreciation_hours: float | None = None
     # What that figure is (spec plug-meter-watchdog W11, ``meter_watch.energy_wire_fields``):
     # measured / approximate / estimated / unavailable, or None when there is no energy at all.
     energy_status: str | None = None

@@ -314,6 +314,8 @@ def canonical_check_cases():
         ),
         "ck_aq_unsent_return_ordinal": ({"ordinal": 0}, {"ordinal": 1}),
         "ck_energy_price_history_source": ({"source": "unknown"}, {"source": "manual"}),
+        # m317: a printer valuation is a commissioning or a revaluation.
+        "ck_printer_valuations_kind": ({"kind": "bad"}, {"kind": "commission"}),
         "ck_stock_items_reserved_le_on_hand": ({"reserved": 1, "on_hand": 0}, {"reserved": 0, "on_hand": 0}),
         "ck_ha_history_one_owner": (
             {"printer_sensor_id": None, "location_sensor_id": None},

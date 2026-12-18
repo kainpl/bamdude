@@ -88,6 +88,8 @@ FORWARDED_ARG_INDEX = {
     "StockRefusal": 2,
     # ``_tag_refusal(status, code, message)`` (routes/inventory, the manual tag doors), answered the same way.
     "_tag_refusal": 2,
+    # ``DepreciationRefusal(status, code, message)`` (services/printer_depreciation), answered the same way.
+    "DepreciationRefusal": 2,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(

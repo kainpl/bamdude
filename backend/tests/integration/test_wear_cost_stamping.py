@@ -15,7 +15,10 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
+from backend.app.models.printer_valuation import PrinterValuation
+from backend.app.services import printer_depreciation
 from backend.app.services.archive import ArchiveService
+from backend.app.services.maintenance_reset import NOBODY
 from backend.tests.integration.swap_terminal_support import (  # noqa: F401
     an_execution,
     archive_of,
@@ -30,6 +33,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 RATE = 3.6  # per hour: a thousand seconds of printing is 1.0
 RAN_FOR = 1000
+#: The printer's counter when the print started.
+RUN_START = 50 * 3600
 
 
 async def _a_run(rig, *, rate=RATE, started="measured", bound=True, extra=None):
@@ -38,7 +43,10 @@ async def _a_run(rig, *, rate=RATE, started="measured", bound=True, extra=None):
     async with rig.db() as db:
         printer = await db.get(Printer, rig.printer_id)
         printer.wear_cost_per_hour = rate
+        # The hour counter ran RAN_FOR seconds since the start was noted (spec printer-depreciation).
+        printer.runtime_seconds = RUN_START + RAN_FOR
         archive = await db.get(PrintArchive, archive_id)
+        archive.wear_runtime_start = RUN_START
         archive.started_at = (
             None if started is None else datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=RAN_FOR)
         )
@@ -51,8 +59,8 @@ async def _a_run(rig, *, rate=RATE, started="measured", bound=True, extra=None):
 
 
 def _is_the_measured_figure(archive) -> bool:
-    # The run took RAN_FOR seconds plus however long the test itself needed.
-    return archive.wear_rate == RATE and 1.0 <= archive.wear_cost < 1.1
+    # The counter ran RAN_FOR seconds: a thousand seconds at RATE is 1.0.
+    return archive.wear_rate == RATE and archive.wear_cost == 1.0
 
 
 @pytest.mark.parametrize(
@@ -251,5 +259,60 @@ async def test_the_measured_figure_is_what_the_rows_say(make_rig):
 
     async with rig.db() as db:
         archive = await db.scalar(select(PrintArchive).where(PrintArchive.id == archive_id))
-    seconds = (archive.completed_at - archive.started_at).total_seconds()
-    assert archive.wear_cost == round(seconds / 3600 * RATE, 3)
+    # The counter's hours, not the wall time between the rows' start and end.
+    assert archive.wear_cost == round(RAN_FOR / 3600 * RATE, 3)
+    assert archive.wear_hours == round(RAN_FOR / 3600, 3)
+    assert archive.wear_runtime_start == RUN_START
+
+
+async def test_a_commissioned_printer_charges_depreciation(make_rig):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, _ = await _a_run(rig)
+    async with rig.db() as db:
+        db.add(
+            PrinterValuation(
+                printer_id=rig.printer_id,
+                kind="commission",
+                recorded_at=datetime(2026, 1, 1),
+                runtime_anchor=0,
+                hours_at=0,
+                residual_value=7200,
+                remaining_hours=1000,  # 7.2 per hour: a thousand seconds is 2.0
+            )
+        )
+        await db.commit()
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    assert (archive.wear_cost, archive.wear_depreciation, archive.wear_rate) == (2.0, 2.0, None)
+
+
+async def test_deleting_the_latest_valuation_mid_print_charges_by_what_remains(make_rig):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, _ = await _a_run(rig)
+    async with rig.db() as db:
+        printer = await db.get(Printer, rig.printer_id)
+        printer.runtime_seconds = RUN_START + 500  # half way through the print
+        await db.commit()
+        row = await printer_depreciation.commission(
+            db,
+            printer,
+            new_price=7200,
+            full_life_hours=1000,
+            worked_hours=None,
+            paid_price=7200,
+            note=None,
+            performer=NOBODY,
+        )
+        await db.commit()
+        await printer_depreciation.delete_latest(db, printer, row.id)
+        printer.runtime_seconds = RUN_START + RAN_FOR
+        await db.commit()
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    # Nothing of the deleted valuation is left: the whole print is charged at the flat rate.
+    assert _is_the_measured_figure(archive), (archive.wear_cost, archive.wear_rate)
+    assert archive.wear_depreciation is None

@@ -2,6 +2,9 @@ import { QueueStateBadge } from '../components/QueueStateBadge';
 import { PreheatStartNowButton, PreheatTemperatures } from '../components/QueuePreheat';
 import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../utils/queuePreheat';
 import { NumberInput } from '../components/NumberInput';
+import { PrinterDepreciationSection } from '../components/PrinterDepreciationSection';
+import { getCurrencySymbol } from '../utils/currency';
+import { useUiPreferences } from '../hooks/useUiPreferences';
 import { QueueDuration } from '../components/QueueDuration';
 import { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, useCallback, memo } from 'react';
 import { PlateDetectionAreaEditor } from '../components/PlateDetectionAreaEditor';
@@ -10335,6 +10338,8 @@ export function EditPrinterModal({
     queryFn: macrosApi.getSwapProfiles,
     staleTime: Infinity,
   });
+  const { data: uiPreferences } = useUiPreferences();
+  const currency = getCurrencySymbol(uiPreferences?.currency || 'USD');
 
   const [showAccessCode, setShowAccessCode] = useState(false);
 
@@ -10595,6 +10600,7 @@ export function EditPrinterModal({
                 />
                 <p className="text-xs text-bambu-gray mt-1">{t('printers.modal.wearCostPerHourHint')}</p>
               </div>
+              <PrinterDepreciationSection printerId={printer.id} currency={currency} />
               <div>
                 <label htmlFor="edit_dispatch_priority" className="block text-sm font-medium text-bambu-gray mb-1">
                   {t('printers.modal.dispatchPriorityLabel')}

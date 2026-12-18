@@ -203,6 +203,14 @@ class PrintArchive(Base):
     # never 0. Written only by ``services/wear_cost.py``; never recomputed.
     wear_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     wear_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Printer depreciation (m317), same writer. ``wear_runtime_start``: the printer's
+    # ``runtime_seconds`` when the print started; ``wear_hours``: the counter's hours charged;
+    # ``wear_depreciation`` / ``wear_depreciation_hours``: the part charged as the printer's
+    # depreciation (NULL when none) -- the rest is the flat rate ``wear_rate``.
+    wear_runtime_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    wear_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    wear_depreciation: Mapped[float | None] = mapped_column(Float, nullable=True)
+    wear_depreciation_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     # This print's end is in its printer's print and filament counters (m294): set once by
     # ``services/printer_counters.py`` -- a repeated end counts nothing twice. Archives finished
     # before the counters existed carry it too, with nothing added.

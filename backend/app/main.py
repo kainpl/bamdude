@@ -83,6 +83,7 @@ from backend.app.api.routes import (
     print_options_preferences,
     print_queue,
     print_state_recovery,
+    printer_depreciation as printer_depreciation_routes,
     printer_locations,
     printer_queues,
     printer_sensor_history,
@@ -6299,6 +6300,11 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                 # printer is preserved (no clobber).
                 if archive.printer_id != printer_id:
                     archive.printer_id = printer_id
+                # Its hour counter from this start, not from the dispatch that created the row
+                # (spec printer-depreciation).
+                from backend.app.services import wear_cost as _wear_cost
+
+                await _wear_cost.note_start(db, archive, printer_id=printer_id, observed=True)
                 await db.commit()
                 if stale_timelapse_relpath:
                     # Only now, after the commit that took it off the row, and
@@ -6609,6 +6615,10 @@ async def _on_print_start_impl(printer_id: int, data: dict):
             swap_compatibility.write_archive_fact(archive, True)
         else:
             swap_compatibility.write_archive_fact(archive, None, pending_external=True)
+        # Its hour counter at this start: the print's wear is the counter's hours to its end.
+        from backend.app.services import wear_cost as _wear_cost
+
+        await _wear_cost.note_start(db, archive, printer_id=printer_id)
         if not owns_start():
             # Revoked while the row was being built -- by a deletion of this
             # printer record among others: no archive for a start nobody owns.
@@ -15875,6 +15885,7 @@ app.include_router(mfa.router, prefix=app_settings.api_prefix)
 app.include_router(users.router, prefix=app_settings.api_prefix)
 app.include_router(groups.router, prefix=app_settings.api_prefix)
 app.include_router(printers.router, prefix=app_settings.api_prefix)
+app.include_router(printer_depreciation_routes.router, prefix=app_settings.api_prefix)
 app.include_router(scheduled_drying_routes.router, prefix=app_settings.api_prefix)
 app.include_router(hms_routes.router, prefix=app_settings.api_prefix)
 app.include_router(printer_locations.router, prefix=app_settings.api_prefix)
