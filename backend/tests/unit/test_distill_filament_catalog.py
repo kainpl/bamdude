@@ -171,6 +171,121 @@ def test_vendor_index_subdirectories_are_followed(fake_checkout, tmp_path):
     assert any(p["setting_id"] == "GFST99_00" for p in data["presets"])
 
 
+def _library(checkout: Path, entries: dict[str, dict], ids: dict[str, str]) -> None:
+    """An OrcaFilamentLibrary (>= 2.5) beside the BBL bundle: ``entries`` maps a
+    sub_path under the library to its profile; ``ids`` is the Orca -> Bambu table."""
+    profiles_root = checkout / "resources" / "profiles"
+    for sub_path, payload in entries.items():
+        path = profiles_root / "OrcaFilamentLibrary" / sub_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    index = {
+        "name": "OrcaFilamentLibrary",
+        "filament_list": [{"name": payload["name"], "sub_path": sub} for sub, payload in entries.items()],
+    }
+    (profiles_root / "OrcaFilamentLibrary.json").write_text(json.dumps(index), encoding="utf-8")
+    table = checkout / "resources" / "printers" / "bambu_filament_ids.json"
+    table.parent.mkdir(parents=True, exist_ok=True)
+    table.write_text(json.dumps({"filaments": {k: {"bambu_id": v} for k, v in ids.items()}}), encoding="utf-8")
+
+
+def _library_brand(brand: str, product: str, orca_id: str, setting_id: str, folder: str = "BBL") -> dict[str, dict]:
+    return {
+        f"filament/{brand}/{product} @base.json": {
+            "name": f"{product} @base",
+            "instantiation": "false",
+            "inherits": "fdm_filament_pet",
+            "filament_id": orca_id,
+            "filament_vendor": [brand],
+        },
+        f"filament/{brand}/{folder}/{product} @BBL base.json": {
+            "name": f"{product} @BBL base",
+            "instantiation": "false",
+            "inherits": f"{product} @base",
+        },
+        f"filament/{brand}/{folder}/{product} @BBL X1C.json": {
+            "name": f"{product} @BBL X1C",
+            "instantiation": "true",
+            "inherits": f"{product} @BBL base",
+            "setting_id": setting_id,
+            "compatible_printers": ["Bambu Lab X1 Carbon 0.4 nozzle"],
+        },
+    }
+
+
+def test_the_librarys_bambu_printer_presets_are_read(fake_checkout, tmp_path):
+    """OrcaSlicer 2.5 moved the BBL filaments Bambu Studio does not ship into
+    OrcaFilamentLibrary/filament/<Brand>/BBL: they are BBL presets still, read
+    through the library's own bases, their Orca id translated by the table."""
+    _library(
+        fake_checkout, _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00"), {"OFesd001": "GFL06"}
+    )
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    fam = next(f for f in data["families"] if f["filament_id"] == "GFL06")
+    assert (fam["alias"], fam["vendor"], fam["filament_type"]) == ("Fiberon PETG-ESD", "Fiberon", "PETG")
+    preset = next(p for p in data["presets"] if p["setting_id"] == "OFSESD_00")
+    assert preset["name"] == "Fiberon PETG-ESD @BBL X1C"
+    assert preset["filament_id"] == "GFL06"
+    assert preset["compatible_printers"] == ["Bambu Lab X1 Carbon 0.4 nozzle"]
+    assert any(p["setting_id"] == "GFST99_00" for p in data["presets"])  # the bundle is read as before
+
+
+def test_a_library_preset_no_printer_knows_is_counted_not_listed(fake_checkout, tmp_path):
+    """An Orca id the table lacks is no id (never a family): such a library
+    family and its presets stay out, said once as a count, not as errors."""
+    _library(
+        fake_checkout,
+        {
+            **_library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00"),
+            **_library_brand("BETA", "BETA ABS", "OFbeta01", "OFSBETA_00"),
+        },
+        {"OFesd001": "GFL06"},
+    )
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert all(f["alias"] != "BETA ABS" for f in data["families"])
+    assert all(p["setting_id"] != "OFSBETA_00" for p in data["presets"])
+    assert "BETA ABS" not in result.stderr
+    assert "1 library preset" in result.stdout
+    assert "1 errors" in result.stdout  # Broken @BBL A1M alone
+
+
+def test_a_library_preset_for_other_printers_is_not_read(fake_checkout, tmp_path):
+    _library(
+        fake_checkout,
+        _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00", folder="Prusa"),
+        {"OFesd001": "GFL06"},
+    )
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert all(p["setting_id"] != "OFSESD_00" for p in data["presets"])
+    assert all(f["filament_id"] != "GFL06" for f in data["families"])
+
+
+def test_the_bundle_wins_a_name_both_hold(fake_checkout, tmp_path):
+    """The library has its own fdm_filament_* bases; a bundle preset's chain is the bundle's."""
+    entries = _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00")
+    entries["filament/base/fdm_filament_pet.json"] = {
+        "name": "fdm_filament_pet",
+        "instantiation": "false",
+        "filament_type": ["PCTG"],
+        "nozzle_temperature_range_low": ["999"],
+    }
+    _library(fake_checkout, entries, {"OFesd001": "GFL06"})
+    out = tmp_path / "cat.json"
+    _run(fake_checkout, out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert next(f for f in data["families"] if f["filament_id"] == "GFT99")["filament_type"] == "PETG"
+    assert next(p for p in data["presets"] if p["setting_id"] == "GFST99_00")["nozzle_temp"] == [220, 270]
+
+
 def test_output_is_sorted_and_deterministic(fake_checkout, tmp_path):
     out1, out2 = tmp_path / "a.json", tmp_path / "b.json"
     _run(fake_checkout, out1)
@@ -206,3 +321,13 @@ def test_shipped_orca_catalog_golden():
     assert fam["GFG99"]["alias"] == "Generic PETG"
     # The name Orca-cloud children put into `inherits` must exist as a preset:
     assert any(p["name"] == "Generic PETG @BBL A1M" for p in data["presets"])
+    # v2.5.4 (2026-12-18, the sidecar's Orca): Orca 2.5 moved the third-party
+    # BBL filaments to OrcaFilamentLibrary with Orca ids of their own; only the
+    # ones its table maps to a Bambu id are families (one preset today), so
+    # BETA, Polymaker and the rest left the catalog. A count change means a
+    # re-distill: pin the new count here only together with that catalog.
+    assert data["source"]["tag"] == "v2.5.4"
+    assert next(p for p in data["presets"] if p["name"] == "Fiberon PETG-ESD @BBL X1")["filament_id"] == "GFL06"
+    assert "BABB00" not in fam and all(f["vendor"] != "BETA" for f in data["families"])
+    assert fam["GFL00"]["alias"] == "PolyLite PLA"  # a third-party filament Bambu ships keeps its family
+    assert len(data["presets"]) == 1929

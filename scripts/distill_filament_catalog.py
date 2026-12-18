@@ -4,7 +4,11 @@ compact identity catalog for backend/app/data/filament_catalog/.
 Usage:
     python scripts/distill_filament_catalog.py <checkout> [--out FILE] [--tag TAG] [--ids-only]
 
-Only the BBL vendor is read (identity catalog = the Bambu-printer ecosystem).
+Only the Bambu-printer filaments are read (identity catalog = the Bambu-printer
+ecosystem): the BBL vendor bundle, and in OrcaSlicer >= 2.5 also the BBL
+presets of ``OrcaFilamentLibrary`` (``filament/<Brand>/BBL/``), where Orca moved
+the third-party BBL filaments Bambu Studio does not ship; a library preset is
+merged through the library's own bases, and the bundle wins a name both hold.
 Values in BS profiles are single-element lists of strings; the inherits chain
 is leaf -> "<family> @base" -> "fdm_filament_*" -> "fdm_filament_common".
 
@@ -127,6 +131,50 @@ def load_profiles(profiles_root: Path) -> dict[str, dict]:
     return profiles
 
 
+LIBRARY = "OrcaFilamentLibrary"
+
+
+def load_library(profiles_root: Path) -> tuple[dict[str, dict], list[str]]:
+    """OrcaFilamentLibrary's profiles by name, and the names of its Bambu-printer
+    presets (a file in a ``BBL`` folder of the index's sub_path). Empty for a
+    checkout without the library (BambuStudio, OrcaSlicer < 2.5)."""
+    index_path = profiles_root / f"{LIBRARY}.json"
+    if not index_path.is_file():
+        return {}, []
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"unreadable vendor index {index_path}: {e}", file=sys.stderr)
+        return {}, []
+    profiles: dict[str, dict] = {}
+    bambu: list[str] = []
+    for entry in index.get("filament_list") or []:
+        sub_path = entry.get("sub_path")
+        if not sub_path:
+            continue
+        path = profiles_root / LIBRARY / sub_path
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"unreadable library profile {path}: {e}", file=sys.stderr)
+            continue
+        name = data.get("name") or path.stem
+        profiles[name] = data
+        if "BBL" in Path(sub_path).parts[:-1]:
+            bambu.append(name)
+    return profiles, bambu
+
+
+def _chain_names(profiles: dict[str, dict], name: str) -> list[str]:
+    """``name`` and the names it inherits from, leaf first."""
+    names: list[str] = []
+    current: str | None = name
+    while current and current not in names and current in profiles:
+        names.append(current)
+        current = profiles[current].get("inherits")
+    return names
+
+
 def merged_chain(profiles: dict[str, dict], name: str) -> dict:
     """Merge the inherits chain root-first so the leaf's values win."""
     chain: list[dict] = []
@@ -147,24 +195,40 @@ def merged_chain(profiles: dict[str, dict], name: str) -> dict:
     return merged
 
 
-def distill(checkout: Path, tag: str) -> tuple[dict, list[str]]:
+def distill(checkout: Path, tag: str) -> tuple[dict, list[str], int]:
+    """The catalog, the gaps (named), and how many library presets carry an Orca id
+    the table lacks — no printer knows them, so they and their family are left out
+    by design (an untranslatable Orca id is "no id", never a family)."""
     profiles_root = checkout / "resources" / "profiles"
     if not (profiles_root / "BBL" / "filament").is_dir():
         raise SystemExit(f"not a slicer checkout (missing {profiles_root / 'BBL' / 'filament'})")
-    profiles = load_profiles(profiles_root)
+    bundle = load_profiles(profiles_root)
+    library, library_bambu = load_library(profiles_root)
+    profiles = {**library, **bundle}  # the bundle wins a name both hold
     bambu_ids = load_bambu_ids(checkout)
 
+    # The bundle's profiles, then the library's Bambu-printer presets with the
+    # library @base families their chains reach.
+    candidates: dict[str, bool] = dict.fromkeys(bundle, False)
+    for leaf in library_bambu:
+        for name in _chain_names(profiles, leaf):
+            if name not in bundle and (name == leaf or name.endswith(" @base")):
+                candidates.setdefault(name, True)
+
     errors: list[str] = []
+    library_without_id = 0
     families: dict[str, dict] = {}
     presets: list[dict] = []
 
-    for name, data in profiles.items():
+    for name, from_library in candidates.items():
+        data = profiles[name]
         merged = merged_chain(profiles, name)
         if name.endswith(" @base"):
             own_id = _scalar(merged.get("filament_id"))
             fid = to_bambu_id(own_id, bambu_ids)
             if not fid:
-                errors.append(f"@base without a Bambu filament_id (own id {own_id!r}): {name}")
+                if not from_library:
+                    errors.append(f"@base without a Bambu filament_id (own id {own_id!r}): {name}")
                 continue
             families[fid] = {
                 "filament_id": fid,
@@ -178,6 +242,9 @@ def distill(checkout: Path, tag: str) -> tuple[dict, list[str]]:
             continue
         fid = to_bambu_id(_scalar(merged.get("filament_id")), bambu_ids)
         sid = _scalar(merged.get("setting_id"))
+        if from_library and not fid and sid:
+            library_without_id += 1
+            continue
         if not fid or not sid:
             errors.append(f"unresolvable leaf (filament_id={fid!r} setting_id={sid!r}): {name}")
             continue
@@ -202,7 +269,7 @@ def distill(checkout: Path, tag: str) -> tuple[dict, list[str]]:
         "families": sorted(families.values(), key=lambda f: f["filament_id"]),
         "presets": sorted(presets, key=lambda p: p["name"]),
     }
-    return catalog, errors
+    return catalog, errors, library_without_id
 
 
 def distill_ids(checkout: Path, tag: str) -> dict | None:
@@ -258,11 +325,14 @@ def main() -> int:
     if args.ids_only:
         return 0
 
-    catalog, errors = distill(args.checkout, tag)
+    catalog, errors, library_without_id = distill(args.checkout, tag)
     for line in errors:
         print(line, file=sys.stderr)
     _write(out, catalog)
-    print(f"{out}: {len(catalog['families'])} families, {len(catalog['presets'])} presets, {len(errors)} errors")
+    print(
+        f"{out}: {len(catalog['families'])} families, {len(catalog['presets'])} presets, {len(errors)} errors"
+        + (f", {library_without_id} library preset(s) left out: no Bambu id" if library_without_id else "")
+    )
     return 0
 
 
