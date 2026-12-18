@@ -1,0 +1,412 @@
+{
+  "bambu": {
+    "tag": "v02.09.02.65",
+    "errors": {
+      "0": {
+        "name": "CLI_SUCCESS",
+        "text": "Success."
+      },
+      "-1": {
+        "name": "CLI_ENVIRONMENT_ERROR",
+        "text": "Failed setting up server environment."
+      },
+      "-2": {
+        "name": "CLI_INVALID_PARAMS",
+        "text": "Invalid parameters to the slicer."
+      },
+      "-3": {
+        "name": "CLI_FILE_NOTFOUND",
+        "text": "The input files to the slicer are not found."
+      },
+      "-4": {
+        "name": "CLI_FILELIST_INVALID_ORDER",
+        "text": "File list order to the slicer is invalid. Please make sure the 3mf in the first place."
+      },
+      "-5": {
+        "name": "CLI_CONFIG_FILE_ERROR",
+        "text": "The input preset file is invalid and can not be parsed."
+      },
+      "-6": {
+        "name": "CLI_DATA_FILE_ERROR",
+        "text": "The input model file to the slicer can not be parsed."
+      },
+      "-7": {
+        "name": "CLI_INVALID_PRINTER_TECH",
+        "text": "Unsupported printer technology (not FDM)."
+      },
+      "-8": {
+        "name": "CLI_UNSUPPORTED_OPERATION",
+        "text": "Unsupported CLI instruction."
+      },
+      "-9": {
+        "name": "CLI_COPY_OBJECTS_ERROR",
+        "text": "Failed copying objects."
+      },
+      "-10": {
+        "name": "CLI_SCALE_TO_FIT_ERROR",
+        "text": "Failed scaling an object to fit the plate."
+      },
+      "-11": {
+        "name": "CLI_EXPORT_STL_ERROR",
+        "text": "Failed exporting STL files."
+      },
+      "-12": {
+        "name": "CLI_EXPORT_OBJ_ERROR",
+        "text": "Failed exporting OBJ files."
+      },
+      "-13": {
+        "name": "CLI_EXPORT_3MF_ERROR",
+        "text": "Failed exporting 3mf files."
+      },
+      "-14": {
+        "name": "CLI_OUT_OF_MEMORY",
+        "text": "Out of memory during slicing. Please upload a model with lower geometry resolution and try again."
+      },
+      "-15": {
+        "name": "CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE",
+        "text": "The selected printer is not supported."
+      },
+      "-16": {
+        "name": "CLI_3MF_NEW_MACHINE_NOT_SUPPORTED",
+        "text": "The selected printer is not compatible with the 3mf."
+      },
+      "-17": {
+        "name": "CLI_PROCESS_NOT_COMPATIBLE",
+        "text": "The selected printer is not compatible with the process preset in the 3mf."
+      },
+      "-18": {
+        "name": "CLI_INVALID_VALUES_IN_3MF",
+        "text": "Invalid parameter value(s) included in the 3mf file."
+      },
+      "-19": {
+        "name": "CLI_POSTPROCESS_NOT_SUPPORTED",
+        "text": "post_process is not supported under CLI."
+      },
+      "-20": {
+        "name": "CLI_PRINTABLE_SIZE_REDUCED",
+        "text": "The selected printer's bed size is smaller than the bed size used in the print profile."
+      },
+      "-21": {
+        "name": "CLI_OBJECT_ARRANGE_FAILED",
+        "text": "An error occurred when auto-arranging object(s)."
+      },
+      "-22": {
+        "name": "CLI_OBJECT_ORIENT_FAILED",
+        "text": "An error occurred when auto-orienting object(s)."
+      },
+      "-23": {
+        "name": "CLI_MODIFIED_PARAMS_TO_PRINTER",
+        "text": "You cannot change the Printable Area, Printable Height, and Exclude Area in Printer Settings."
+      },
+      "-24": {
+        "name": "CLI_FILE_VERSION_NOT_SUPPORTED",
+        "text": "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version."
+      },
+      "-25": {
+        "name": "CLI_3MF_FEATURE_NOT_SUPPORTED",
+        "text": "Unsupported features were found in this 3MF file. These features are still in an experimental stage. Please wait until MakerWorld supports them before uploading."
+      },
+      "-50": {
+        "name": "CLI_NO_SUITABLE_OBJECTS",
+        "text": "One of the plate is empty or has no object fully inside it. Please check that the 3mf contains no empty plate in Bambu Studio before uploading."
+      },
+      "-51": {
+        "name": "CLI_VALIDATE_ERROR",
+        "text": "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in Bambu Studio before uploading."
+      },
+      "-52": {
+        "name": "CLI_OBJECTS_PARTLY_INSIDE",
+        "text": "Some objects are located over the boundary of the heated bed."
+      },
+      "-53": {
+        "name": "CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED",
+        "text": "Failed creating directory when exporting cache data."
+      },
+      "-54": {
+        "name": "CLI_EXPORT_CACHE_WRITE_FAILED",
+        "text": "Failed exporting cache data."
+      },
+      "-55": {
+        "name": "CLI_IMPORT_CACHE_NOT_FOUND",
+        "text": "Cache data not found."
+      },
+      "-56": {
+        "name": "CLI_IMPORT_CACHE_DATA_CAN_NOT_USE",
+        "text": "Cache data can not be parsed."
+      },
+      "-57": {
+        "name": "CLI_IMPORT_CACHE_LOAD_FAILED",
+        "text": "Failed importing cache data."
+      },
+      "-58": {
+        "name": "CLI_SLICING_TIME_EXCEEDS_LIMIT",
+        "text": "Slicing time of a certain plate exceeds the limit. Please simplify the model or use a larger slicing layer height."
+      },
+      "-59": {
+        "name": "CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT",
+        "text": "Triangle count of single plate exceeds the limit. Please simplify the model and try to upload again."
+      },
+      "-60": {
+        "name": "CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP",
+        "text": "No printable objects to slice after skipping."
+      },
+      "-61": {
+        "name": "CLI_FILAMENT_NOT_MATCH_BED_TYPE",
+        "text": "Filaments are not compatible with the plate type. Please verify the slicing of all plates in Bambu Studio before uploading."
+      },
+      "-62": {
+        "name": "CLI_FILAMENTS_DIFFERENT_TEMP",
+        "text": "The temperature difference of the filaments used is too large. Please verify the slicing of all plates in Bambu Studio before uploading."
+      },
+      "-63": {
+        "name": "CLI_OBJECT_COLLISION_IN_SEQ_PRINT",
+        "text": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Bambu Studio before uploading."
+      },
+      "-64": {
+        "name": "CLI_OBJECT_COLLISION_IN_LAYER_PRINT",
+        "text": "Object conflicts were detected. Please verify the slicing of all plates in Bambu Studio before uploading."
+      },
+      "-65": {
+        "name": "CLI_SPIRAL_MODE_INVALID_PARAMS",
+        "text": "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in Bambu Studio before uploading."
+      },
+      "-66": {
+        "name": "CLI_FILAMENT_CAN_NOT_MAP",
+        "text": "Some filaments cannot be mapped to correct extruders for multi-extruder Printer."
+      },
+      "-67": {
+        "name": "CLI_ONLY_ONE_TPU_SUPPORTED",
+        "text": "Not support printing 2 or more TPU filaments."
+      },
+      "-68": {
+        "name": "CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER",
+        "text": "Some filaments cannot be printed on the extruder mapped to."
+      },
+      "-100": {
+        "name": "CLI_SLICING_ERROR",
+        "text": "Failed slicing the model. Please verify the slicing of all plates on Bambu Studio before uploading."
+      },
+      "-101": {
+        "name": "CLI_GCODE_PATH_CONFLICTS",
+        "text": " G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio. If the file slices normally in Bambu Studio, try moving the wipe tower further from other models, as we use more conservative parameters for it during upload."
+      },
+      "-102": {
+        "name": "CLI_GCODE_PATH_IN_UNPRINTABLE_AREA",
+        "text": "Found G-code in unprintable area of multi-extruder printers after slicing. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio."
+      },
+      "-103": {
+        "name": "CLI_FILAMENT_UNPRINTABLE_ON_FIRST_LAYER",
+        "text": "Found some filament unprintable at first layer on current Plate. Please make sure the 3mf file can be successfully sliced with the same Plate type in the latest Bambu Studio."
+      },
+      "-104": {
+        "name": "CLI_GCODE_PATH_OUTSIDE",
+        "text": "Found G-code outside of the printable area. The issue may be caused by support, wipe tower, brim, or skirt. If the file slices normally in Bambu Studio, try moving the wipe tower further inside the build plate, as we use more conservative parameters for it during upload."
+      },
+      "-105": {
+        "name": "CLI_GCODE_IN_WRAPPING_DETECT_AREA",
+        "text": "Found G-code in the wrapping detect area. Please make sure the 3mf file can be successfully sliced in the latest Bambu Studio."
+      }
+    }
+  },
+  "orca": {
+    "tag": "v2.5.4",
+    "errors": {
+      "0": {
+        "name": "CLI_SUCCESS",
+        "text": "Success."
+      },
+      "-1": {
+        "name": "CLI_ENVIRONMENT_ERROR",
+        "text": "Failed setting up server environment."
+      },
+      "-2": {
+        "name": "CLI_INVALID_PARAMS",
+        "text": "Invalid parameters to the slicer."
+      },
+      "-3": {
+        "name": "CLI_FILE_NOTFOUND",
+        "text": "The input files to the slicer are not found."
+      },
+      "-4": {
+        "name": "CLI_FILELIST_INVALID_ORDER",
+        "text": "File list order to the slicer is invalid. Please make sure the 3mf in the first place."
+      },
+      "-5": {
+        "name": "CLI_CONFIG_FILE_ERROR",
+        "text": "The input preset file is invalid and can not be parsed."
+      },
+      "-6": {
+        "name": "CLI_DATA_FILE_ERROR",
+        "text": "The input model file to the slicer can not be parsed."
+      },
+      "-7": {
+        "name": "CLI_INVALID_PRINTER_TECH",
+        "text": "Unsupported printer technology (not FDM)."
+      },
+      "-8": {
+        "name": "CLI_UNSUPPORTED_OPERATION",
+        "text": "Unsupported CLI instruction."
+      },
+      "-9": {
+        "name": "CLI_COPY_OBJECTS_ERROR",
+        "text": "Failed copying objects."
+      },
+      "-10": {
+        "name": "CLI_SCALE_TO_FIT_ERROR",
+        "text": "Failed scaling an object to fit the plate."
+      },
+      "-11": {
+        "name": "CLI_EXPORT_STL_ERROR",
+        "text": "Failed exporting STL files."
+      },
+      "-12": {
+        "name": "CLI_EXPORT_OBJ_ERROR",
+        "text": "Failed exporting OBJ files."
+      },
+      "-13": {
+        "name": "CLI_EXPORT_3MF_ERROR",
+        "text": "Failed exporting 3mf files."
+      },
+      "-14": {
+        "name": "CLI_OUT_OF_MEMORY",
+        "text": "Out of memory during slicing. Please upload a model with lower geometry resolution and try again."
+      },
+      "-15": {
+        "name": "CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE",
+        "text": "The selected printer is not supported."
+      },
+      "-16": {
+        "name": "CLI_3MF_NEW_MACHINE_NOT_SUPPORTED",
+        "text": "The selected printer is not compatible with the 3mf."
+      },
+      "-17": {
+        "name": "CLI_PROCESS_NOT_COMPATIBLE",
+        "text": "The selected printer is not compatible with the process preset in the 3mf."
+      },
+      "-18": {
+        "name": "CLI_INVALID_VALUES_IN_3MF",
+        "text": "Invalid parameter value(s) included in the 3mf file."
+      },
+      "-19": {
+        "name": "CLI_POSTPROCESS_NOT_SUPPORTED",
+        "text": "post_process is not supported under CLI."
+      },
+      "-20": {
+        "name": "CLI_PRINTABLE_SIZE_REDUCED",
+        "text": "The selected printer's bed size is smaller than the bed size used in the print profile."
+      },
+      "-21": {
+        "name": "CLI_OBJECT_ARRANGE_FAILED",
+        "text": "An error occurred when auto-arranging object(s)."
+      },
+      "-22": {
+        "name": "CLI_OBJECT_ORIENT_FAILED",
+        "text": "An error occurred when auto-orienting object(s)."
+      },
+      "-23": {
+        "name": "CLI_MODIFIED_PARAMS_TO_PRINTER",
+        "text": "Found modified parameter in printer preset in the 3mf file, which should not be changed."
+      },
+      "-24": {
+        "name": "CLI_FILE_VERSION_NOT_SUPPORTED",
+        "text": "Unsupported 3MF version. Please make sure the 3MF file was created with the official version of Bambu Studio, not a beta version."
+      },
+      "-25": {
+        "name": "CLI_EXPORT_STATISTICS_ERROR",
+        "text": "Failed exporting the G-code statistics."
+      },
+      "-50": {
+        "name": "CLI_NO_SUITABLE_OBJECTS",
+        "text": "The plate has nothing to slice: it is empty, or no object on it is both printable and fully inside the print volume."
+      },
+      "-51": {
+        "name": "CLI_VALIDATE_ERROR",
+        "text": "There are some incorrect slicing parameters in the 3mf. Please verify the slicing of all plates in Orca Slicer before uploading."
+      },
+      "-52": {
+        "name": "CLI_OBJECTS_PARTLY_INSIDE",
+        "text": "Some objects are located over the boundary of the heated bed."
+      },
+      "-53": {
+        "name": "CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED",
+        "text": "Failed creating directory when exporting cache data."
+      },
+      "-54": {
+        "name": "CLI_EXPORT_CACHE_WRITE_FAILED",
+        "text": "Failed exporting cache data."
+      },
+      "-55": {
+        "name": "CLI_IMPORT_CACHE_NOT_FOUND",
+        "text": "Cache data not found."
+      },
+      "-56": {
+        "name": "CLI_IMPORT_CACHE_DATA_CAN_NOT_USE",
+        "text": "Cache data can not be parsed."
+      },
+      "-57": {
+        "name": "CLI_IMPORT_CACHE_LOAD_FAILED",
+        "text": "Failed importing cache data."
+      },
+      "-58": {
+        "name": "CLI_SLICING_TIME_EXCEEDS_LIMIT",
+        "text": "Slicing time of a certain plate exceeds the limit. Please simplify the model or use a larger slicing layer height."
+      },
+      "-59": {
+        "name": "CLI_TRIANGLE_COUNT_EXCEEDS_LIMIT",
+        "text": "Triangle count of single plate exceeds the limit. Please simplify the model and try to upload again."
+      },
+      "-60": {
+        "name": "CLI_NO_SUITABLE_OBJECTS_AFTER_SKIP",
+        "text": "No printable objects to slice after skipping."
+      },
+      "-61": {
+        "name": "CLI_FILAMENT_NOT_MATCH_BED_TYPE",
+        "text": "Filaments are not compatible with the plate type. Please verify the slicing of all plates in Orca Slicer before uploading."
+      },
+      "-62": {
+        "name": "CLI_FILAMENTS_DIFFERENT_TEMP",
+        "text": "The temperature difference of the filaments used is too large. Please verify the slicing of all plates in Orca Slicer before uploading."
+      },
+      "-63": {
+        "name": "CLI_OBJECT_COLLISION_IN_SEQ_PRINT",
+        "text": "Object conflicts were detected when using print-by-object mode. Please verify the slicing of all plates in Orca Slicer before uploading."
+      },
+      "-64": {
+        "name": "CLI_OBJECT_COLLISION_IN_LAYER_PRINT",
+        "text": "Object conflicts were detected. Please verify the slicing of all plates in Orca Slicer before uploading."
+      },
+      "-65": {
+        "name": "CLI_SPIRAL_MODE_INVALID_PARAMS",
+        "text": "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in Orca Slicer before uploading."
+      },
+      "-66": {
+        "name": "CLI_FILAMENT_CAN_NOT_MAP",
+        "text": "Some filaments cannot be mapped to correct extruders for multi-extruder Printer."
+      },
+      "-67": {
+        "name": "CLI_ONLY_ONE_TPU_SUPPORTED",
+        "text": "Not support printing 2 or more TPU filaments."
+      },
+      "-68": {
+        "name": "CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER",
+        "text": "Some filaments cannot be printed on the extruder mapped to."
+      },
+      "-69": {
+        "name": "CLI_MIXED_FILAMENT_INVALID",
+        "text": "A mixed filament is invalid: its components are different filament types, or it has no filament of its own."
+      },
+      "-100": {
+        "name": "CLI_SLICING_ERROR",
+        "text": "Failed slicing the model. Please verify the slicing of all plates on Orca Slicer before uploading."
+      },
+      "-101": {
+        "name": "CLI_GCODE_PATH_CONFLICTS",
+        "text": " G-code conflicts detected after slicing. Please make sure the 3mf file can be successfully sliced in the latest Orca Slicer. If the file slices normally in Orca Slicer, try moving the wipe tower further from other models, as we use more conservative parameters for it during upload."
+      },
+      "-102": {
+        "name": "CLI_GCODE_PATH_IN_UNPRINTABLE_AREA",
+        "text": "Found G-code in unprintable area of multi-extruder printers after slicing. Please make sure the 3mf file can be successfully sliced in the latest Orca Slicer."
+      }
+    }
+  }
+}

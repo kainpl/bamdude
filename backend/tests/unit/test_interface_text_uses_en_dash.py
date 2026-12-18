@@ -25,8 +25,10 @@ EM, EN = "—", "–"
 # Any way a source can spell the dash: a file without one is not parsed.
 _EM_IN_SOURCE = re.compile(r"—|\\u2014|\\U00002014|\\N\{EM DASH\}", re.IGNORECASE)
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
-# Developer documentation kept as data, not text a person is shown.
-_NOT_INTERFACE_DATA = {"content_delete_json_reference_policy.json"}
+# Developer documentation kept as data, not text a person is shown; and the
+# protocol mirror of the slicers' CLI error tables (like data/printers/): its
+# texts are the slicers' own, byte for byte, never shown as ours.
+_NOT_INTERFACE_DATA = {"content_delete_json_reference_policy.json", "slicer_cli_errors.json"}
 
 
 def _is_log_call(node: ast.AST) -> bool:

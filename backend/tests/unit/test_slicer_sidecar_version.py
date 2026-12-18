@@ -71,7 +71,12 @@ class TestOlderThanNeeded:
         # Sidecar 5 slices where a filament added to a project with mixed filaments
         # needs Bambu Studio's own renumbering first (G01·Н); 6 renumbers.
         assert sidecar_is_outdated(5) is True
-        assert sidecar_is_outdated(6) is False
+
+    def test_a_sidecar_without_coded_cli_refusals_is_older(self):
+        # Sidecar 6 answers a slicer CLI refusal in English text only; 7 adds its
+        # number, plate and the slicer's words, which the farm says by its sentence.
+        assert sidecar_is_outdated(6) is True
+        assert sidecar_is_outdated(7) is False
 
 
 @pytest.fixture
