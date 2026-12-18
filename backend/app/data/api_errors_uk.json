@@ -1436,6 +1436,7 @@
   "The photo may have at most {} pixels": "Фото може мати щонайбільше {} пікселів",
   "The photo must be a PNG, JPEG or WebP picture": "Фото має бути зображенням PNG, JPEG або WebP",
   "The picture renderer (pypdfium2) is not installed on this server – reinstall the requirements, then try again": "Модуль відтворення зображень (pypdfium2) не встановлено на цьому сервері – перевстановіть залежності та спробуйте ще раз",
+  "The plate changer of printer {} is empty – refill it, empty its bin and reset the count on the printer card.": "Змінювач пластин принтера {} порожній – поповніть його, спорожніть лоток і скиньте лічильник на картці принтера.",
   "The plate has not been cleared": "Стіл не підтверджено як прибраний",
   "The plate pairs name a plate twice or a plate that does not exist.": "Пари плит називають одну плиту двічі або плиту, якої немає.",
   "The plug did not acknowledge the setting – is it powered and in range?": "Розетка не підтвердила налаштування – чи ввімкнено її живлення і чи вона в зоні дії?",

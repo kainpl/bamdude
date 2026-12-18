@@ -11,7 +11,8 @@ plate change (owner, 2026-12-14: "any execution of change_table counts the plate
 
 A printer outside Swap mode neither counts nor shows a count, whatever is stored. Once none is
 left the printer takes no work: AutoQueue passes it over as it does a halted queue and never wakes
-it, its own queue waits («Plate changer empty»), and no dispatch starts on it -- until a person
+it, its own queue waits («Plate changer empty»), a direct print is refused at its door, and no dispatch starts on
+it -- until a person
 refills the changer, empties its bin and resets the count (:func:`refill`). A count that could not
 be booked reads as empty until it is reset: a plate changer with no plate left can damage the
 printer.
