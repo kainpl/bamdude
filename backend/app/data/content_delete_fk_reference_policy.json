@@ -1014,5 +1014,21 @@
     "target": "printers.id",
     "ondelete": "CASCADE",
     "policy": "Existing printer deletion owner after owned runtime shutdown: explicit per-table policy and assignments/history/VP cleanup; archives use the shared guarded archive path, never ORM cascade. Named edge: external_input_settings.printer_id (a printer's external input names and links, PRINTER_CASCADE_MODELS)"
+  },
+  "printer_valuations.created_by_user_id": {
+    "table": "printer_valuations",
+    "column": "created_by_user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "printer_valuations.printer_id": {
+    "table": "printer_valuations",
+    "column": "printer_id",
+    "nullable": false,
+    "target": "printers.id",
+    "ondelete": "CASCADE",
+    "policy": "A printer's valuations are its own: the printer delete removes them explicitly through their one writer (printer_depreciation.forget_printer) - SQLite keeps FK actions off"
   }
 }

@@ -2082,6 +2082,22 @@
     },
     {
       "site": [
+        "services/printer_depreciation.py::delete_latest",
+        "sqlalchemy.delete",
+        "backend.app.models.printer_valuation.PrinterValuation"
+      ],
+      "owner_policy": "Printer depreciation: services/printer_depreciation.py::delete_latest deletes only the printer's newest valuation (a mistaken one) in the caller's transaction, under the printer's write lock; the printer's hours and every stamped print stay"
+    },
+    {
+      "site": [
+        "services/printer_depreciation.py::forget_printer",
+        "sqlalchemy.delete",
+        "backend.app.models.printer_valuation.PrinterValuation"
+      ],
+      "owner_policy": "Printer depreciation: services/printer_depreciation.py::forget_printer removes a deleted printer's valuations in the printer delete's transaction (SQLite keeps FK actions off); the valuations' one writer"
+    },
+    {
+      "site": [
         "services/printer_queues.py::_detach_queue_children",
         "sqlalchemy.delete",
         "backend.app.models.print_queue.PrintQueueItem"
