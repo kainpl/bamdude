@@ -10,6 +10,8 @@ without a readable number is the plain ``Slicer CLI failed`` it always was.
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -98,7 +100,8 @@ def test_a_coded_body_on_a_4xx_is_no_cli_refusal():
     ("plate_index", "plate", "name_plate", "prefix"),
     [
         ("2", None, False, ""),
-        ("2", 5, True, "Plate 2: "),
+        # a one-plate call can only be refused for the plate it sent
+        ("2", 5, True, "Plate 5: "),
         ("0", 3, True, "Plate 3: "),
         ("0", None, True, ""),
         ("0", 0, True, ""),
@@ -109,6 +112,38 @@ def test_the_plate_is_named_only_when_asked_and_known(plate_index, plate, name_p
     exc = _refusal(_body(plate_index=plate_index, diagnostic=None), plate=plate, name_plate=name_plate)
     assert str(exc) == prefix + SENTENCE
     assert exc.plate == int(plate_index)
+
+
+@pytest.mark.parametrize("slicer", ["bambu", "orca"])
+@pytest.mark.parametrize(("plate", "prefix"), [(None, ""), (0, ""), (3, "Plate 3: ")])
+def test_a_filament_map_refusal_names_no_plate_by_its_plate_index(slicer, plate, prefix):
+    """-66 (``CLI_FILAMENT_CAN_NOT_MAP``) under a manual map records the FILAMENT's number as the plate (both pinned slicers shadow the plate's
+    loop variable), so only the plate the call sent names it."""
+    sentence = SLICER_CLI_REFUSAL_MESSAGES["CLI_FILAMENT_CAN_NOT_MAP"]
+    body = _body(
+        return_code="-66", slicer=slicer, plate_index="1", error_string=table_text(slicer, -66), diagnostic=None
+    )
+    exc = _refusal(body, plate=plate, name_plate=True)
+    assert str(exc) == prefix + sentence
+
+
+def test_a_cut_character_in_the_slicers_words_never_breaks_the_answer():
+    """A sidecar that cut its words inside an astral character sends a lone surrogate (as the JSON escape
+    ``\\udc00``, which Express writes); the sentence stays sendable."""
+    body = _body(diagnostic="\udc00" + "x" * 20, error_string="\udc00 own text")
+    response = httpx.Response(
+        500,
+        content=json.dumps(body).encode("ascii"),
+        headers={"content-type": "application/json"},
+        request=httpx.Request("POST", "http://sidecar/slice"),
+    )
+    with pytest.raises(SlicerCliRefusal) as caught:
+        _handle_slice_response(response, export_3mf=True)
+    exc = caught.value
+    str(exc).encode("utf-8")
+    exc.diagnostic.encode("utf-8")
+    exc.slicer_text.encode("utf-8")
+    assert str(exc).endswith("x" * 20 + '"')
 
 
 @pytest.mark.asyncio

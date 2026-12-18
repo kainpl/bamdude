@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 import httpx
 
-from backend.app.services.slicer_cli_refusals import compose_refusal
+from backend.app.services.slicer_cli_refusals import compose_refusal, constant_name
 
 logger = logging.getLogger(__name__)
 
@@ -530,14 +530,26 @@ _CLI_REFUSED = "cli_refused"
 _DECIMAL = re.compile(r"-?\d+")
 
 
+def _sendable(value: object) -> str | None:
+    """``value`` when it is a string, a lone surrogate replaced by U+FFFD; else None."""
+    if not isinstance(value, str):
+        return None
+    return value.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
+
+
 def _raise_if_cli_refused(response: httpx.Response, *, plate: int | None, name_plate: bool) -> None:
     """Say a refusal the sidecar (7) answered by the CLI's number by our sentence.
 
     Any field that does not read as the sidecar writes it (a decimal string for
     the number and the plate) leaves the answer to the plain 5xx branch, as an
     older sidecar's. The plate is named only when the caller asks
-    (``name_plate``: a person sliced all plates) and it is known: the CLI's
-    plate when it names one, else the plate this call sent; never "Plate 0".
+    (``name_plate``: a person sliced all plates) and it is known: the plate
+    this call sent when it sent one (a one-plate call is refused only for that
+    plate), else the CLI's; never "Plate 0". ``CLI_FILAMENT_CAN_NOT_MAP`` under
+    a manual map records a filament's number in ``plate_index`` (both pinned
+    slicers shadow the plate's loop variable), so a whole-project call names no
+    plate for it. A lone surrogate (a sidecar that cut its words inside an
+    astral character) becomes U+FFFD, or the sentence could not be sent.
     """
     try:
         payload = response.json()
@@ -550,13 +562,16 @@ def _raise_if_cli_refused(response: httpx.Response, *, plate: int | None, name_p
         return
     if not (isinstance(plate_index, str) and _DECIMAL.fullmatch(plate_index)):
         return
-    slicer = payload.get("slicer") if isinstance(payload.get("slicer"), str) else ""
-    slicer_text = payload.get("error_string") if isinstance(payload.get("error_string"), str) else ""
-    diagnostic = payload.get("diagnostic") if isinstance(payload.get("diagnostic"), str) else None
-    details = payload.get("details") if isinstance(payload.get("details"), str) else ""
+    slicer = _sendable(payload.get("slicer")) or ""
+    slicer_text = _sendable(payload.get("error_string")) or ""
+    diagnostic = _sendable(payload.get("diagnostic"))
+    details = _sendable(payload.get("details")) or ""
     named = None
     if name_plate:
-        named = next((p for p in (int(plate_index), plate) if p is not None and p >= 1), None)
+        if plate is not None and plate >= 1:
+            named = plate
+        elif int(plate_index) >= 1 and constant_name(slicer, int(code)) != "CLI_FILAMENT_CAN_NOT_MAP":
+            named = int(plate_index)
     raise SlicerCliRefusal(
         compose_refusal(
             slicer=slicer,
