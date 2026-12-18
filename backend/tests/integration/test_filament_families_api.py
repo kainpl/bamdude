@@ -278,10 +278,10 @@ async def test_generic_families_are_always_on_the_browse_shelf(async_client: Asy
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_a_retired_family_is_listed_only_for_whoever_has_it(async_client: AsyncClient, db_session):
+async def test_a_retired_family_is_listed_only_where_it_is_used(async_client: AsyncClient, db_session):
     """BETA ABS (BABB00) and Generic SBS left OrcaSlicer's BBL bundle; the
-    catalog keeps them retired. Nobody is offered one for a new spool; someone
-    whose spool names one still finds it."""
+    catalog keeps them retired. An installation that uses neither is offered
+    neither; once a spool here names one, the picker lists it."""
     resp = await async_client.get("/api/v1/filament-families", params={"limit": 200})
     assert not {"BABB00", "GFLSBS99"} & {r["filament_id"] for r in resp.json()}
     resp = await async_client.get("/api/v1/filament-families", params={"q": "beta"})
@@ -303,8 +303,11 @@ async def test_a_retired_family_is_listed_only_for_whoever_has_it(async_client: 
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_the_builtin_filament_list_offers_no_retired_family(async_client: AsyncClient):
+async def test_the_builtin_filament_list_marks_retired_families(async_client: AsyncClient):
+    """The list is a name lookup too (K-profiles, the print dialog's slots), so a
+    retired family is in it — marked, for the pickers to leave out."""
     resp = await async_client.get("/api/v1/cloud/builtin-filaments")
     assert resp.status_code == 200
-    ids = {r["filament_id"] for r in resp.json()}
-    assert "GFG99" in ids and not {"BABB00", "GFLSBS99"} & ids
+    rows = {r["filament_id"]: r for r in resp.json()}
+    assert rows["GFG99"]["retired"] is False
+    assert (rows["BABB00"]["name"], rows["BABB00"]["retired"]) == ("BETA ABS", True)

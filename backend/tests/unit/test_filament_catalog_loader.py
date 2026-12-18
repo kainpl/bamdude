@@ -103,3 +103,19 @@ def test_a_material_whose_only_family_is_retired_still_has_one():
     """Generic SBS left Orca's BBL bundle with no successor; an SBS spool's slot
     still borrows it rather than having no profile at all."""
     assert cat.family_for_material("SBS").filament_id == "GFLSBS99"
+
+
+def test_a_family_current_in_one_catalog_is_current(monkeypatch):
+    """Retired is per file: a family Bambu Studio dropped and OrcaSlicer still
+    ships is current — get_family and every search agree."""
+    fam = {"alias": "Shared PLA", "vendor": "V", "filament_type": "PLA", "is_support": False}
+    retired = cat.CatalogFamily(filament_id="GFSH1", retired=True, **fam)
+    current = cat.CatalogFamily(filament_id="GFSH1", **fam)
+    files = {
+        "bambu": cat._Indexed({"GFSH1": retired}, {}, {}, {}),
+        "orca": cat._Indexed({"GFSH1": current}, {}, {}, {}),
+    }
+    monkeypatch.setattr(cat, "_load", lambda eco: files[eco])
+    assert cat.get_family("GFSH1").retired is False
+    assert [f.retired for f in cat.search_families("shared")] == [False]
+    assert [f.retired for f in cat.search_families("shared", retired=True)] == [False]

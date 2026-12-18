@@ -391,17 +391,25 @@ def test_a_retired_preset_yields_to_a_current_one(fake_checkout, tmp_path):
 
 
 def test_a_catalog_it_cannot_carry_from_is_refused(fake_checkout, tmp_path):
-    """Writing over another slicer's catalog, or one it cannot read, would drop
-    retired families unseen: refused, the file left as it was, until --fresh."""
+    """Writing over the other slicer's catalog, or one it cannot read, would drop
+    retired families unseen: refused before anything is written, until --fresh,
+    whose consequence the refusal names."""
+    _library(
+        fake_checkout, _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00"), {"OFesd001": "GFL06"}
+    )
     out = tmp_path / "cat.json"
-    _previous(out, [_OLD_FAMILY], [_OLD_PRESET], checkout="SomeOtherSlicer")
+    ids = tmp_path / "orca_filament_ids.json"
+    ids.write_text("untouched", encoding="utf-8")
+    _previous(out, [_OLD_FAMILY], [_OLD_PRESET], checkout="BambuStudio")
     before = out.read_text(encoding="utf-8")
     result = _run(fake_checkout, out)
-    assert result.returncode != 0 and "--fresh" in result.stderr
+    assert result.returncode != 0 and "--fresh" in result.stderr and "retired" in result.stderr
     assert out.read_text(encoding="utf-8") == before
+    assert ids.read_text(encoding="utf-8") == "untouched"
     out.write_text("{not json", encoding="utf-8")
     result = _run(fake_checkout, out)
     assert result.returncode != 0 and "--fresh" in result.stderr
+    assert ids.read_text(encoding="utf-8") == "untouched"
 
     fresh = subprocess.run(
         [sys.executable, str(SCRIPT), str(fake_checkout), "--out", str(out), "--tag", "vTEST", "--fresh"],
@@ -411,6 +419,17 @@ def test_a_catalog_it_cannot_carry_from_is_refused(fake_checkout, tmp_path):
     assert fresh.returncode == 0, fresh.stderr
     data = json.loads(out.read_text(encoding="utf-8"))
     assert all(f["filament_id"] != "GFOLD9" for f in data["families"])
+
+
+def test_a_clone_under_another_folder_name_still_carries(fake_checkout, tmp_path):
+    """The checkout's folder is not its slicer: an OrcaSlicer clone named
+    OrcaSlicer-2.6 carries the OrcaSlicer catalog's retired families."""
+    out = tmp_path / "cat.json"
+    _previous(out, [_OLD_FAMILY], [_OLD_PRESET], checkout="OrcaSlicer")
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert any(f["filament_id"] == "GFOLD9" and f["retired"] for f in data["families"])
 
 
 def test_output_is_sorted_and_deterministic(fake_checkout, tmp_path):

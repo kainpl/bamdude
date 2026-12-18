@@ -115,11 +115,15 @@ def _load(ecosystem: str) -> _Indexed:
 
 
 def get_family(filament_id: str) -> CatalogFamily | None:
+    """The family of ``filament_id``, bambu first — but retired is per file, so a
+    family one catalog retired and the other still ships answers current."""
+    found = None
     for eco in _ECOSYSTEMS:
         fam = _load(eco).families.get(filament_id)
-        if fam:
+        if fam and not fam.retired:
             return fam
-    return None
+        found = found or fam
+    return found
 
 
 def preset_for_setting_id(setting_id: str) -> CatalogPreset | None:
@@ -234,11 +238,13 @@ def search_families(q: str, limit: int = 50, *, retired: bool = False) -> list[C
     out: dict[str, CatalogFamily] = {}
     for eco in _ECOSYSTEMS:
         for fam in _load(eco).families.values():
-            if fam.filament_id in out or (fam.retired and not retired):
+            if fam.filament_id in out and not out[fam.filament_id].retired:
                 continue
             hay = f"{fam.alias} {fam.vendor or ''} {fam.filament_type or ''} {fam.filament_id}".lower()
-            if needle in hay:
+            if needle in hay and (fam.filament_id not in out or not fam.retired):
                 out[fam.filament_id] = fam
+    if not retired:
+        out = {fid: fam for fid, fam in out.items() if not fam.retired}
     return sorted(out.values(), key=lambda f: f.alias)[:limit]
 
 

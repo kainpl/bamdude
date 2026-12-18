@@ -36,12 +36,16 @@ are still free. Spools, calibrations and printer slots may still name it, and
 the startup backfill (`services/filament_family_backfill.py`) clears a spool's
 family link the catalog cannot resolve — so a family never simply disappears.
 A retired family resolves like any other; a search for a new pick leaves it out
-(`search_families`, the family picker lists it only for someone who has it). A
-family the slicer ships again is current again.
+(`search_families`; the family picker lists it once the installation's spools,
+presets or calibrations name it; the built-in filament list names it, marked
+`retired`). A family the slicer ships again is current again, and one that only
+one of the two files retired is current.
 
-The distiller reads the file it is about to replace and refuses one it cannot
-read or one distilled from another checkout; `--fresh` writes without it
-(nothing carried over — only for a deliberate reset).
+Before writing anything, the distiller reads the file it is about to replace and
+refuses one it cannot read or one of the other slicer (BambuStudio vs
+OrcaSlicer, judged as the default `--out` is); `--fresh` writes without it
+(nothing carried over, and the next start clears the spool links to what is
+gone — only for a deliberate reset).
 
 Current sources:
 

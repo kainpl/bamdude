@@ -2,7 +2,7 @@
 compact identity catalog for backend/app/data/filament_catalog/.
 
 Usage:
-    python scripts/distill_filament_catalog.py <checkout> [--out FILE] [--tag TAG] [--ids-only]
+    python scripts/distill_filament_catalog.py <checkout> [--out FILE] [--tag TAG] [--ids-only] [--fresh]
 
 Only the Bambu-printer filaments are read (identity catalog = the Bambu-printer
 ecosystem): the BBL vendor bundle, and in OrcaSlicer >= 2.5 also the BBL
@@ -295,19 +295,30 @@ def distill(checkout: Path, tag: str) -> tuple[dict, list[str], int]:
     return catalog, errors, library_without_id
 
 
+_FRESH = (
+    "--fresh replaces it carrying over no retired family, and the next start then clears every spool's "
+    "link to a family that is gone"
+)
+
+
+def _is_bambu_studio(checkout: str) -> bool:
+    """The slicer a checkout is, by the same rule that picks its default --out."""
+    return "BambuStudio" in checkout
+
+
 def read_previous(path: Path, checkout: str) -> dict | None:
     """The catalog a re-distill replaces, to carry its retired families from.
-    None when there is none; a file of another checkout or one it cannot read
-    is refused — writing over it would drop retired families unseen."""
+    None when there is none; the other slicer's catalog or one it cannot read is
+    refused — writing over it would drop retired families unseen."""
     if not path.is_file():
         return None
     try:
         previous = json.loads(path.read_text(encoding="utf-8"))
         source = previous["source"]["checkout"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
-        raise SystemExit(f"cannot read the previous catalog {path} ({e}); --fresh replaces it without it")
-    if source != checkout:
-        raise SystemExit(f"{path} is distilled from {source!r}, not {checkout!r}; --fresh replaces it")
+        raise SystemExit(f"cannot read the previous catalog {path} ({e}); {_FRESH}")
+    if _is_bambu_studio(str(source)) != _is_bambu_studio(checkout):
+        raise SystemExit(f"{path} is distilled from {source!r}, another slicer than {checkout!r}; {_FRESH}")
     return previous
 
 
@@ -375,8 +386,10 @@ def main() -> int:
     catalog_dir = Path(__file__).resolve().parent.parent / "backend" / "app" / "data" / "filament_catalog"
     out = args.out
     if out is None:
-        name = "bambu.json" if "BambuStudio" in args.checkout.name else "orca.json"
+        name = "bambu.json" if _is_bambu_studio(args.checkout.name) else "orca.json"
         out = catalog_dir / name
+    # Before anything is written: a refusal leaves the id table as it was too.
+    previous = None if args.fresh or args.ids_only else read_previous(out, args.checkout.name)
 
     ids = distill_ids(args.checkout, tag)
     if ids is not None:
@@ -388,7 +401,6 @@ def main() -> int:
     if args.ids_only:
         return 0
 
-    previous = None if args.fresh else read_previous(out, args.checkout.name)
     catalog, errors, library_without_id = distill(args.checkout, tag)
     retired = carry_retired(catalog, previous)
     for line in errors:
