@@ -252,6 +252,9 @@ class PartWantingOrderOut(BaseModel):
     name: str
     #: Of the part over the order's lines: per unit × the line's quantity.
     quantity: int
+    #: Why a line of the order refuses the removal (``stock_moved`` — its stock has moved;
+    #: ``parts_alone`` — a parts line of this part alone), or ``None``.
+    blocked: Literal["stock_moved", "parts_alone"] | None = None
 
 
 class PartOrdersOut(BaseModel):

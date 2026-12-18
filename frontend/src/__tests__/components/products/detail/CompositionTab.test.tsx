@@ -450,7 +450,8 @@ describe('CompositionTab', () => {
         within(dialog).getByRole('button', { name: 'Delete' }).click();
       });
       await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
-      expect(remove).toHaveBeenCalledWith(7, 4, false);
+      // No order wants it, yet the flag goes: the server reads the orders again behind its locks.
+      expect(remove).toHaveBeenCalledWith(7, 4, true);
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(await screen.findByText('Part deleted')).toBeInTheDocument();
       // The focus went back to the row's menu; the re-read takes the row away.
@@ -507,8 +508,68 @@ describe('CompositionTab', () => {
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
       const dialog = await screen.findByRole('dialog', { name: 'Delete the part?' });
       const orders = await within(dialog).findByTestId('part-delete-orders');
-      expect(orders).toHaveTextContent('Still wanted by 1 active order:');
+      expect(orders).toHaveTextContent('Still wanted by 1 active order.');
+      expect(orders).not.toHaveTextContent('order:');
       expect(within(orders).queryByRole('listitem')).not.toBeInTheDocument();
+    });
+
+    it('an order the removal cannot change is marked, and the removal is not offered', async () => {
+      vi.spyOn(api, 'getProductPartOrders').mockResolvedValue({
+        count: 2,
+        orders: [
+          { project_id: 22, code: 'OR-0022', name: 'Shop', quantity: 8, blocked: null },
+          { project_id: 23, code: 'OR-0023', name: 'Club', quantity: 3, blocked: 'stock_moved' },
+        ],
+      });
+      const remove = vi.spyOn(api, 'deleteProductPart').mockResolvedValue(undefined as never);
+      render(<Host />);
+      fireEvent.click(within(row(1)).getByRole('button', { name: 'Actions' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete the part?' });
+      const orders = await within(dialog).findByTestId('part-delete-orders');
+      expect(orders).toHaveTextContent('OR-0023 Club – 3 pcs (its line’s stock has already moved)');
+      expect(orders).not.toHaveTextContent('OR-0022 Shop – 8 pcs (');
+      const box = within(dialog).getByRole('checkbox', { name: 'Remove the part from these orders' });
+      expect(box).not.toBeChecked();
+      expect(box).toBeDisabled();
+      expect(dialog).toHaveTextContent('A marked order cannot be changed this way');
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled());
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(remove).toHaveBeenCalledWith(7, 1, false));
+    });
+
+    it('without the right to change orders the removal is not offered', async () => {
+      auth.granted = new Set(['orders:read', 'products:read', 'products:update']);
+      vi.spyOn(api, 'getProductPartOrders').mockResolvedValue({
+        count: 1,
+        orders: [{ project_id: 22, code: 'OR-0022', name: 'Shop', quantity: 8, blocked: null }],
+      });
+      const remove = vi.spyOn(api, 'deleteProductPart').mockResolvedValue(undefined as never);
+      render(<Host />);
+      fireEvent.click(within(row(1)).getByRole('button', { name: 'Actions' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete the part?' });
+      const box = await within(dialog).findByRole('checkbox', { name: 'Remove the part from these orders' });
+      expect(box).not.toBeChecked();
+      expect(box).toBeDisabled();
+      expect(dialog).toHaveTextContent('Taking the part out of orders needs the right to change orders');
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled());
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(remove).toHaveBeenCalledWith(7, 1, false));
+    });
+
+    it('a failed read still offers the removal, ticked, and sends it', async () => {
+      vi.spyOn(api, 'getProductPartOrders').mockRejectedValue(new Error('offline'));
+      const remove = vi.spyOn(api, 'deleteProductPart').mockResolvedValue(undefined as never);
+      render(<Host />);
+      fireEvent.click(within(row(1)).getByRole('button', { name: 'Actions' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete the part?' });
+      expect(await within(dialog).findByText('Could not check which orders still want this part.')).toBeInTheDocument();
+      const box = within(dialog).getByRole('checkbox', { name: 'Remove the part from these orders' });
+      expect(box).toBeChecked();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(remove).toHaveBeenCalledWith(7, 1, true));
     });
 
     it('a row the re-read takes while the confirmation is still open: the heading still gets the focus', async () => {

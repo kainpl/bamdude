@@ -3884,10 +3884,19 @@ export type PartImageSize = 'sm' | 'lg';
 
 /** The active orders whose lines still want a part (spec part-delete-removes-from-orders).
  *  `orders` is null for a caller who may not read orders – the count alone says the delete
- *  reaches orders. `quantity` – of the part over the order's lines. */
+ *  reaches orders. `quantity` – of the part over the order's lines; `blocked` – why a line
+ *  of the order refuses the removal (its stock has moved; a parts line of this part alone). */
 export interface PartOrders {
   count: number;
-  orders: { project_id: number; code: string; name: string; quantity: number }[] | null;
+  orders:
+    | {
+        project_id: number;
+        code: string;
+        name: string;
+        quantity: number;
+        blocked?: 'stock_moved' | 'parts_alone' | null;
+      }[]
+    | null;
 }
 
 export interface ProductPart {

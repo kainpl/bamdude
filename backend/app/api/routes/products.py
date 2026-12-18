@@ -1865,7 +1865,10 @@ async def part_orders(
     return PartOrdersOut(
         count=len(orders),
         orders=[
-            PartWantingOrderOut(project_id=o.project_id, code=o.code, name=o.name, quantity=o.quantity) for o in orders
+            PartWantingOrderOut(
+                project_id=o.project_id, code=o.code, name=o.name, quantity=o.quantity, blocked=o.blocked
+            )
+            for o in orders
         ],
     )
 
@@ -1889,6 +1892,9 @@ async def delete_part(
     if remove_from_orders:
         # The orders' locks wait, so they come before the NOWAIT footprint below — never
         # a lower class after a higher one (WS-13 E1 BL0).
+        # The orders first, then what they want: a cancel or a reactivation takes the
+        # order's lock, so the active set read behind it holds until the commit.
+        await order_part_removal.lock_product_orders(db, product.id)
         part = await _part(db, await _get(db, product_id, fresh=True), part_id)
         wanting = await order_part_removal.lines_wanting(db, part)
         if wanting:
@@ -1898,11 +1904,18 @@ async def delete_part(
                 if await order_part_removal.holds_stock(db, wanting):
                     await ensure_consequence(creds, Permission.STOCK_MOVE)
                 await order_part_removal.remove(db, part, wanting, actor=current_user)
-            except order_part_removal.LineStockMoved as e:
+            except order_part_removal.LineNotChangeable as e:
+                if e.reason == "parts_alone":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Order {e.order_code} has a parts line of this part alone – remove that line by "
+                        "hand, or delete the part without removing it from orders",
+                    ) from e
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Order {e.order_code} has already moved this line's stock – "
-                    "delete the part without removing it from orders, or change that line by hand",
+                    detail=f"Order {e.order_code} has already moved this line's stock (assembled, received, "
+                    "issued or written off) – change that line by hand, or delete the part without removing it "
+                    "from orders",
                 ) from e
             except line_config.LineConfigError as e:
                 raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e

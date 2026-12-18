@@ -10,14 +10,23 @@ the line's one writer, exactly as «Edit line» → 0 would: a new composition r
 the reservation following the new kit, finished units following the line, and the
 order's journal. Completed and cancelled orders are history and keep their kits.
 
-Lock order (WS-13 E1 BL0), after the caller's product gate: the orders, ascending; the
-stock positions of every line and of the configuration it moves to, ascending; the
-lines, ascending. The caller takes the part-delete NOWAIT footprint only afterwards.
+Two lines are not the removal's to change, and refuse it with the order's code: a line
+whose stock has moved (assembled, received, issued or written off — spec
+workshop-product-variants, rule 13), and a parts line of this part alone (a parts line
+needs at least one part). The dialog names both before the person sends.
+
+Lock order (WS-13 E1 BL0), after the caller's product gate: every order with a line of
+the product, ascending — BEFORE the active set is read, so a cancel or a reactivation
+(which take the order's lock) is either wholly before the read or wholly after the
+commit; then the stock positions of every line and of the configuration it moves to,
+ascending; the lines, ascending. The caller takes the part-delete NOWAIT footprint only
+afterwards.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,14 +45,17 @@ from backend.app.services import (
 )
 from backend.app.services.entity_codes import code_for
 
+#: Why an order's line is not the removal's to change.
+Blocked = Literal["stock_moved", "parts_alone"]
 
-class LineStockMoved(Exception):
-    """A line of ``order_code`` has assembled, received or issued goods: its kit is no
-    longer the removal's to change (spec workshop-product-variants, rule 13)."""
 
-    def __init__(self, order_code: str) -> None:
-        super().__init__(order_code)
+class LineNotChangeable(Exception):
+    """A line of ``order_code`` refuses the removal, for ``reason``."""
+
+    def __init__(self, order_code: str, reason: Blocked) -> None:
+        super().__init__(order_code, reason)
         self.order_code = order_code
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -52,6 +64,8 @@ class Wanting:
 
     line: ProjectLine
     per: int
+    #: A parts line with no other counted part: 0 of this one would leave it empty.
+    alone: bool
 
 
 @dataclass(frozen=True)
@@ -61,6 +75,19 @@ class WantingOrder:
     name: str
     #: Of the part, over the order's lines: per unit × the line's quantity.
     quantity: int
+    #: Why a line of this order refuses the removal, or ``None``.
+    blocked: Blocked | None
+
+
+async def lock_product_orders(db: AsyncSession, product_id: int) -> None:
+    """Every order with a line of the product, ascending — whatever its status, since the
+    status is what the next read asks."""
+    ids = (
+        (await db.execute(select(ProjectLine.project_id).where(ProjectLine.product_id == product_id).distinct()))
+        .scalars()
+        .all()
+    )
+    await order_fulfilment.lock_orders(db, ids)
 
 
 async def lines_wanting(db: AsyncSession, part: ProductPart) -> list[Wanting]:
@@ -85,30 +112,54 @@ async def lines_wanting(db: AsyncSession, part: ProductPart) -> list[Wanting]:
     identity = line_composition.part_identity(part)
     out = []
     for line in lines:
-        per = sum(n for p, n in compositions.get(line.id, []) if line_composition.part_identity(p) == identity)
+        kit = compositions.get(line.id, [])
+        per = sum(n for p, n in kit if line_composition.part_identity(p) == identity)
         if per > 0:
-            out.append(Wanting(line, per))
+            others = any(n > 0 and not p.ignored and line_composition.part_identity(p) != identity for p, n in kit)
+            out.append(Wanting(line, per, alone=line.mode == "parts" and not others))
+    return out
+
+
+async def _blocked(db: AsyncSession, wanting: list[Wanting]) -> dict[int, Blocked]:
+    """Per line that refuses the removal, why."""
+    out: dict[int, Blocked] = {w.line.id: "parts_alone" for w in wanting if w.alone}
+    for line_id in await order_fulfilment.moved_line_ids(db, [w.line for w in wanting]):
+        out.setdefault(line_id, "stock_moved")
     return out
 
 
 async def orders_wanting(db: AsyncSession, part: ProductPart) -> list[WantingOrder]:
-    """The active orders that want ``part``, oldest first — what the delete dialog names."""
+    """The active orders that want ``part``, oldest first — what the delete dialog names,
+    each with why it would refuse the removal, if it would."""
     wanting = await lines_wanting(db, part)
     if not wanting:
         return []
+    blocked = await _blocked(db, wanting)
     totals: dict[int, int] = {}
+    reasons: dict[int, Blocked] = {}
     for w in wanting:
         totals[w.line.project_id] = totals.get(w.line.project_id, 0) + w.per * w.line.quantity
+        if w.line.id in blocked:
+            reasons.setdefault(w.line.project_id, blocked[w.line.id])
     names = dict((await db.execute(select(Project.id, Project.name).where(Project.id.in_(totals)))).all())
     return [
-        WantingOrder(project_id=pid, code=code_for("order", pid), name=names.get(pid) or "", quantity=qty)
+        WantingOrder(
+            project_id=pid,
+            code=code_for("order", pid),
+            name=names.get(pid) or "",
+            quantity=qty,
+            blocked=reasons.get(pid),
+        )
         for pid, qty in sorted(totals.items())
     ]
 
 
 async def lock(db: AsyncSession, part: ProductPart, wanting: list[Wanting]) -> None:
-    """The orders, then the positions and the lines — before a byte is written."""
-    await order_fulfilment.lock_orders(db, {w.line.project_id for w in wanting})
+    """The positions and the lines, then the lines that refuse — before a byte is written.
+    The caller holds the orders (:func:`lock_product_orders`) and read ``wanting`` behind them."""
+    alone = [w for w in wanting if w.alone]
+    if alone:
+        raise LineNotChangeable(code_for("order", min(w.line.project_id for w in alone)), "parts_alone")
     moves = [
         (w.line, await line_config.target_key(db, w.line, choices={}, counts={}, edits={part.id: 0})) for w in wanting
     ]
@@ -116,7 +167,7 @@ async def lock(db: AsyncSession, part: ProductPart, wanting: list[Wanting]) -> N
     moved = await order_fulfilment.moved_line_ids(db, [w.line for w in wanting])
     if moved:
         first = min(w.line.project_id for w in wanting if w.line.id in moved)
-        raise LineStockMoved(code_for("order", first))
+        raise LineNotChangeable(code_for("order", first), "stock_moved")
 
 
 async def holds_stock(db: AsyncSession, wanting: list[Wanting]) -> bool:
