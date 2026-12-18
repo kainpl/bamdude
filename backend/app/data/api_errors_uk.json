@@ -1052,6 +1052,7 @@
   "Order line not found in this project": "Рядок замовлення не знайдено в цьому замовленні",
   "Order print options do not fit the target printer": "Параметри друку замовлення не підтримуються вибраним принтером",
   "Order printer restrictions changed": "Обмеження принтерів замовлення змінилися",
+  "Order {} has already moved this line's stock – delete the part without removing it from orders, or change that line by hand": "У замовленні {} товар цієї позиції вже рухався – видаліть деталь, не прибираючи її із замовлень, або змініть позицію вручну",
   "Order(s) not found: {}": "Замовлення не знайдено: {}",
   "Orders or stock of this product are being changed right now – try again": "Замовлення або склад цього виробу саме зараз змінюють – спробуйте ще раз",
   "Other imports are still running. Try again in a few minutes.": "Інші імпорти ще тривають. Спробуйте за кілька хвилин.",

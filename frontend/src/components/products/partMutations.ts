@@ -34,7 +34,12 @@ export function invalidateComposition(qc: QueryClient, productId: number): void 
 }
 
 /** One delete of a part for every door — the row menu's and the editor's (D05). */
-export async function deleteProductPart(qc: QueryClient, productId: number, part: Pick<ProductPart, 'id'>): Promise<void> {
-  await api.deleteProductPart(productId, part.id);
+export async function deleteProductPart(
+  qc: QueryClient,
+  productId: number,
+  part: Pick<ProductPart, 'id'>,
+  removeFromOrders = false,
+): Promise<void> {
+  await api.deleteProductPart(productId, part.id, removeFromOrders);
   invalidateComposition(qc, productId);
 }

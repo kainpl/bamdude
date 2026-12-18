@@ -1,22 +1,20 @@
 import { useState, type RefObject } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, GitMerge, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { PartSource, PartSourcesSummary, Product, ProductPart, ProductSources } from '../../../api/client';
 import { useAuth } from '../../../contexts/AuthContext';
-import { useToast } from '../../../contexts/ToastContext';
 import { useFocusWhenRowLeaves } from '../../../hooks/useFocusWhenRowLeaves';
 import { formatMoney } from '../../../utils/currency';
 import { Button } from '../../Button';
 import { CardActionMenu, CardActionMenuItem } from '../../CardActionMenu';
-import { ActionConfirm } from '../../workshop/ActionConfirm';
 import { LoadFailedNote } from '../../workshop/LoadFailedNote';
 import { RefreshFailedNote } from '../../workshop/RefreshFailedNote';
 import { MergePartDialog } from '../MergePartDialog';
 import { ProductPartDialog } from '../ProductPartDialog';
 import { ProductVariantsDialog } from '../ProductVariantsDialog';
-import { deleteProductPart } from '../partMutations';
+import { PartDeleteConfirm } from './PartDeleteConfirm';
 import { bindingLabel, bindingVariants, variantsTitle } from '../partBinding';
 import { PartThumb } from '../../PartThumb';
 import { CombinationsTable } from './CombinationsTable';
@@ -113,8 +111,6 @@ export function CompositionTab({
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('products:update');
-  const queryClient = useQueryClient();
-  const { showToast } = useToast();
 
   // The part dialog: `part: null` is a new part.
   const [partDialog, setPartDialog] = useState<{ part: ProductPart | null } | null>(null);
@@ -417,30 +413,12 @@ export function CompositionTab({
       )}
 
       {deleting && (
-        <ActionConfirm
-          title={t('products.partDelete.title')}
-          body={
-            <div className="space-y-2 text-sm">
-              {/* C09: what the server really does — the history goes; no write-off is recorded. */}
-              <p>
-                {t(deleting.kind === 'purchased' ? 'products.partDelete.bodyPurchased' : 'products.partDelete.body', {
-                  name: deleting.name,
-                })}
-              </p>
-              {deleting.kind === 'printed' && (deleting.stock_balance ?? 0) > 0 && (
-                <p>{t('products.partDelete.onShelf', { count: deleting.stock_balance ?? 0 })}</p>
-              )}
-            </div>
-          }
-          primaryLabel={t('common.delete')}
-          danger
-          send={async () => {
-            // The row — and its menu, where the focus goes back — leaves with the re-read;
-            // watched before the request, which may land while this is still open.
-            keepFocusWhenRowLeaves(rowOf(deleting));
-            await deleteProductPart(queryClient, product.id, deleting);
-            showToast(t('products.partDelete.deleted'));
-          }}
+        <PartDeleteConfirm
+          productId={product.id}
+          part={deleting}
+          // The row — and its menu, where the focus goes back — leaves with the re-read;
+          // watched before the request, which may land while this is still open.
+          beforeSend={() => keepFocusWhenRowLeaves(rowOf(deleting))}
           onClose={() => setDeleting(null)}
         />
       )}

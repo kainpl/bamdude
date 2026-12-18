@@ -3882,6 +3882,14 @@ export interface PartImageCandidate {
 
 export type PartImageSize = 'sm' | 'lg';
 
+/** The active orders whose lines still want a part (spec part-delete-removes-from-orders).
+ *  `orders` is null for a caller who may not read orders – the count alone says the delete
+ *  reaches orders. `quantity` – of the part over the order's lines. */
+export interface PartOrders {
+  count: number;
+  orders: { project_id: number; code: string; name: string; quantity: number }[] | null;
+}
+
 export interface ProductPart {
   /** Additional printed parts, rounded up once over an order line. */
   extra_percent?: number;
@@ -8647,7 +8655,9 @@ export interface DraftPreview {
   forecast_error: string | null;
   totals: PlanTotals;
   workload: DraftWorkloadGroup & { by_model: DraftWorkloadGroup[]; by_line: DraftWorkloadGroup[] };
-  coverage: { line_id: number; part_id: number; required: number; planned: number; missing: number; surplus: number }[];
+  /** `name` – the part as its order line knows it; `reason` – why no candidate plate makes it
+   *  (`no_plate`, `needs_slicing`, `material_mismatch`, `printer_resources`), else null. */
+  coverage: { line_id: number; part_id: number; required: number; planned: number; missing: number; surplus: number; name: string; reason: string | null }[];
   coverage_complete: boolean;
   issues: { entry_id: string; code: string }[];
   order_ready_at: string | null;
@@ -17409,8 +17419,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
-  deleteProductPart: (productId: number, partId: number) =>
-    request<{ message: string }>(`/products/${productId}/parts/${partId}`, { method: 'DELETE' }),
+  /** `removeFromOrders` – every line of an active order that wants the part takes 0 of it
+   *  first (spec part-delete-removes-from-orders). */
+  deleteProductPart: (productId: number, partId: number, removeFromOrders = false) =>
+    request<{ message: string }>(
+      `/products/${productId}/parts/${partId}${removeFromOrders ? '?remove_from_orders=true' : ''}`,
+      { method: 'DELETE' },
+    ),
+  /** The active orders that still want the part – what its delete dialog names. */
+  getProductPartOrders: (productId: number, partId: number) =>
+    request<PartOrders>(`/products/${productId}/parts/${partId}/orders`),
   // Variants (spec workshop-product-variants, rule 18) — every call answers the product.
   /** The whole draft in one transaction, against the revision the page read (WS-13 E1
    *  VR4–VR9); a refusal is `{error, message}` — `variants_changed`, `option_moved`, … */

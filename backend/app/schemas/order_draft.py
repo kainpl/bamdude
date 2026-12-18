@@ -45,6 +45,11 @@ class DraftCoverage(BaseModel):
     surplus: int
     need: int = 0
     covered: int = 0
+    #: The part's name as its order line knows it.
+    name: str = ""
+    #: Why no candidate plate makes the part (``no_plate``, ``needs_slicing``,
+    #: ``material_mismatch``, ``printer_resources``); ``None`` when one does.
+    reason: str | None = None
 
 
 class DraftIssue(BaseModel):
