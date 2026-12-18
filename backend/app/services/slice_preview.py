@@ -37,7 +37,9 @@ import defusedxml.ElementTree as ET
 from backend.app.services.slicer_api import (
     SlicerApiError,
     SlicerApiService,
+    SlicerCliRefusal,
 )
+from backend.app.services.slicer_cli_refusals import constant_name
 from backend.app.utils.threemf_tools import repair_3mf_model_settings, sanitize_project_settings_sentinels
 
 logger = logging.getLogger(__name__)
@@ -110,6 +112,21 @@ def _unparsable_gcode_option(error_text: str) -> str | None:
         return None
     option = _normalise_option(match.group(1))
     return option if option in _BLANKABLE_GCODE_FIELDS else None
+
+
+def _gcode_retry_text(exc: SlicerApiError) -> str | None:
+    """The text the G-code retry reads for ``exc``, or None when it must not retry.
+
+    A refusal the sidecar (7) named by the CLI's number says our sentence in
+    ``str()``; the template the slicer choked on is in the CLI's output, and
+    only a slicing error (``CLI_SLICING_ERROR``) is one the retry can fix. An
+    older sidecar's failure is read as its text, as before.
+    """
+    if isinstance(exc, SlicerCliRefusal):
+        if constant_name(exc.slicer, exc.code) != "CLI_SLICING_ERROR":
+            return None
+        return exc.cli_output
+    return str(exc)
 
 
 def _blank_custom_gcode(file_bytes: bytes, option: str) -> bytes | None:
@@ -254,7 +271,8 @@ async def get_preview_filaments(
             # reader looking for a bug in a path that fixed itself twenty
             # seconds later, several screens further down the log.
             retry_bytes = None
-            option = _unparsable_gcode_option(str(e))
+            text = _gcode_retry_text(e)
+            option = _unparsable_gcode_option(text) if text is not None else None
             if option is not None:
                 retry_bytes = _blank_custom_gcode(slice_bytes, option)
             if retry_bytes is None:

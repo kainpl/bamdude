@@ -29,9 +29,11 @@ import pytest
 
 from backend.app.services.slice_preview import (
     _blank_custom_gcode,
+    _gcode_retry_text,
     _normalise_option,
     _unparsable_gcode_option,
 )
+from backend.app.services.slicer_api import SlicerApiServerError, SlicerCliRefusal
 
 PARSE_ERROR = (
     "Slicing failed\ntimelapse_gcode Parsing error at line 13: Not a variable name\n    {if timelapse_inline_photo}\n"
@@ -175,3 +177,63 @@ def test_the_recovery_is_decided_before_anything_is_logged():
     decision = block.index("_unparsable_gcode_option")
     first_warning = block.index("logger.warning")
     assert decision < first_warning
+
+
+def _coded(code: int, cli_output: str) -> SlicerCliRefusal:
+    return SlicerCliRefusal(
+        "Our sentence.", code=code, plate=1, slicer="bambu", slicer_text="", diagnostic=None, cli_output=cli_output
+    )
+
+
+async def _attempts(first: Exception) -> int:
+    """How many preview slices run when the first fails with ``first`` (any retry fails plainly)."""
+    from unittest.mock import patch
+
+    from backend.app.services import slice_preview
+
+    calls: list[bytes] = []
+
+    class _Service:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def slice_without_profiles(self, *, model_bytes, **_kwargs):
+            calls.append(model_bytes)
+            raise first if len(calls) == 1 else SlicerApiServerError("Slicer CLI failed (500): again")
+
+    source = _threemf({"time_lapse_gcode": "{if timelapse_inline_photo}\nM400"})
+    slice_preview._preview_cache.clear()
+    with patch.object(slice_preview, "SlicerApiService", _Service):
+        answer = await slice_preview.get_preview_filaments(
+            kind="library", source_id=id(first), plate_id=1, file_bytes=source, file_name="m.3mf", api_url="http://s"
+        )
+    assert answer is None
+    return len(calls)
+
+
+class TestACodedRefusalIsReadByItsNumber:
+    """A coded refusal's ``str()`` is our sentence; the retry reads the CLI's output, and only for a slicing error."""
+
+    def test_the_text_the_retry_reads(self):
+        assert _gcode_retry_text(_coded(-100, PARSE_ERROR)) == PARSE_ERROR
+        assert _gcode_retry_text(_coded(-61, PARSE_ERROR)) is None
+        assert _gcode_retry_text(SlicerApiServerError(PARSE_ERROR)) == PARSE_ERROR
+
+    @pytest.mark.parametrize(
+        ("first", "attempts"),
+        [
+            (_coded(-100, PARSE_ERROR), 2),
+            (_coded(-61, PARSE_ERROR), 1),
+            (_coded(-100, "Slicer process failed (exit code 156)\nstdout: run found error, return -100"), 1),
+            (SlicerApiServerError(PARSE_ERROR), 2),
+        ],
+        ids=["slicing-error-with-parse-line", "another-number", "slicing-error-without-parse-line", "older-sidecar"],
+    )
+    async def test_one_retry_only_for_a_slicing_error_that_names_a_template(self, first, attempts):
+        assert await _attempts(first) == attempts
