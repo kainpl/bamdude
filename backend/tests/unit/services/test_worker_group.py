@@ -5,6 +5,8 @@ are tested against monkeypatched module functions."""
 
 import asyncio
 import inspect
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,6 +14,15 @@ import pytest
 
 from backend.app.services import worker_group
 from backend.app.services.worker_group import START_ORDER, STOP_ORDER, Member, StartContext, WorkerGroup
+
+
+class FakeServer:
+    """nats-server as the supervision sees it: a pid and an exit status the test sets."""
+
+    def __init__(self):
+        self.pid = 4242
+        self.returncode = None
+        self.log_path = "nats-server.log"
 
 
 class Fakes:
@@ -35,11 +46,12 @@ class Fakes:
         async def start(ctx: StartContext) -> None:
             self.locked_at_start.append(self.group.lock.locked())
             self.journal.append(("start", name))
-            if name in self.start_gates:
-                await self.start_gates[name].wait()
             if name in self.start_errors:
                 raise self.start_errors[name]
-            self.objects[name] = object()
+            # the object first, as a real member publishes its runtime before it awaits anything
+            self.objects[name] = SimpleNamespace(server=FakeServer()) if name == "broker" else object()
+            if name in self.start_gates:
+                await self.start_gates[name].wait()
 
         async def stop(cause: str) -> bool:
             self.stop_calls[name] += 1
@@ -334,3 +346,236 @@ def test_preview_never_starts_a_broker_of_its_own():
     from backend.app.services import preview_runtime
 
     assert "start_local_worker_broker" not in inspect.getsource(preview_runtime)
+
+
+# --- supervision: the watch, the restart cycle, close() (worker group spec §2, §3) --------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _isolated_listener(monkeypatch):
+    from backend.app.services import local_worker_broker
+
+    monkeypatch.setattr(local_worker_broker, "_loss_listener", None)
+    monkeypatch.setattr(worker_group, "_POLL_SECONDS", 0.01)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fake clock and sleep for the cycle: every sleep is recorded and advances the clock at once."""
+    state = SimpleNamespace(now=1000.0, sleeps=[], during=[], hook=None)
+
+    async def sleep(seconds):
+        state.sleeps.append(seconds)
+        state.during.append(SimpleNamespace(paused_until=None))
+        if state.hook is not None:
+            await state.hook(seconds)
+        state.now += seconds
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(worker_group, "_monotonic", lambda: state.now)
+    monkeypatch.setattr(worker_group, "_sleep", sleep)
+    return state
+
+
+async def _until(predicate, seconds=3.0):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+def _lose(group, fakes, code=1):
+    server = fakes.objects["broker"].server
+    assert group.broker_lost(server) is True
+    server.returncode = code
+    return server
+
+
+async def test_process_death_restarts_in_order(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: group.restarts == 1)
+    assert fakes.stopped() == list(STOP_ORDER)
+    assert fakes.started() == list(START_ORDER)
+    assert clock.sleeps == [1]
+    assert group.last_lost_at is not None and not group.restarting
+
+
+async def test_still_running_does_nothing_until_it_exits(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    fakes.journal.clear()
+    server = fakes.objects["broker"].server
+    assert group.broker_lost(server) is True
+    await asyncio.sleep(0.1)  # ten polls
+    assert fakes.journal == [] and group.restarts == 0
+    server.returncode = 9
+    await _until(lambda: group.restarts == 1)
+
+
+async def test_foreign_stop_ends_the_watch(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    group.broker_lost(fakes.objects["broker"].server)
+    assert await group.stop_member("broker", "shutdown") is True
+    await _until(lambda: group._watcher.done())
+    assert group._cycle is None and group.restarts == 0
+
+
+async def test_close_during_watch_ends_it_and_leaves_no_thread(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    threads = threading.active_count()
+    group.broker_lost(fakes.objects["broker"].server)
+    assert await group.close("shutdown", within=1) is True
+    await _until(lambda: group._watcher.done())
+    assert threading.active_count() == threads
+    assert group.broker_lost(fakes.objects["broker"].server) is False
+
+
+async def test_late_proven_stop_is_success(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    fakes.stop_gates["analysis"] = gate = asyncio.Event()
+    _lose(group, fakes)
+    await _until(lambda: group.waiting_for == "analysis")
+    assert group.restarting
+    gate.set()
+    await _until(lambda: group.restarts == 1)
+    assert group.blocked == set() and group.waiting_for is None
+
+
+async def test_unproven_member_stop_blocks_only_that_member(group, fakes, clock, tmp_path, monkeypatch):
+    notify = Mock()
+    monkeypatch.setattr(group, "_notify", notify)
+    await _start(group, tmp_path)
+    fakes.answers["assembly"] = False
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: group.restarts == 1)
+    assert group.blocked == {"assembly"}
+    assert "assembly" not in fakes.started()
+    assert fakes.started() == [n for n in START_ORDER if n != "assembly"]
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: group.restarts == 2)
+    assert "assembly" not in fakes.started() and "assembly" not in fakes.stopped()
+    notify.assert_called_once_with("worker_services_blocked", "assembly", "broker_restart_blocked")
+
+
+async def test_unproven_broker_stop_blocks_the_group(group, fakes, clock, tmp_path, monkeypatch):
+    notify = Mock()
+    monkeypatch.setattr(group, "_notify", notify)
+    await _start(group, tmp_path)
+    fakes.answers["broker"] = False
+    fakes.journal.clear()
+    server = _lose(group, fakes)
+    await _until(lambda: group.broker_blocked)
+    await _until(lambda: group._cycle is not None and group._cycle.done())
+    assert "broker" not in fakes.started() and group.restarts == 0
+    assert group.broker_lost(server) is False
+    notify.assert_called_once_with("worker_services_blocked", "broker", "restart_blocked")
+
+
+async def test_recovery_required_is_not_retried(group, fakes, clock, tmp_path, monkeypatch):
+    from embedded_nats import RecoveryRequired
+
+    notify = Mock()
+    monkeypatch.setattr(group, "_notify", notify)
+    await _start(group, tmp_path)
+    fakes.start_errors["broker"] = RecoveryRequired("held", reason="lease_held", marker_path=tmp_path / "m.json")
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: group._cycle is not None and group._cycle.done())
+    assert fakes.started() == list(START_ORDER)  # one broker attempt, the rest started without a broker
+    assert group.recovery_required and clock.sleeps == [1]
+    notify.assert_called_once_with("worker_broker_recovery_required", "broker", "recovery_required")
+
+
+def test_backoff_is_1_2_4_up_to_60():
+    assert [worker_group._delay(n) for n in range(1, 9)] == [1, 2, 4, 8, 16, 32, 60, 60]
+
+
+async def test_five_attempts_in_ten_minutes_pause(group, fakes, clock, tmp_path, monkeypatch):
+    notify = Mock()
+    monkeypatch.setattr(group, "_notify", notify)
+    paused = []
+
+    async def hook(seconds):
+        paused.append((seconds, group.paused_until is not None))
+
+    clock.hook = hook
+    await _start(group, tmp_path)
+    fakes.start_errors["broker"] = RuntimeError("no store")
+    _lose(group, fakes)
+    await _until(lambda: len(clock.sleeps) >= 7)
+    await group.close("shutdown", within=1)
+    assert clock.sleeps[:7] == [1, 2, 4, 8, 16, 600, 32]
+    assert (600, True) in paused and all(flag is False for s, flag in paused if s != 600)
+    notify.assert_not_called()
+
+
+async def test_failed_first_broker_start_is_not_retried(group, fakes, clock, tmp_path):
+    from backend.app.services import local_worker_broker
+
+    fakes.start_errors["broker"] = RuntimeError("no store")
+    await _start(group, tmp_path)
+    assert fakes.started() == list(START_ORDER)
+    assert group._watcher is None and group._cycle is None
+    assert local_worker_broker._loss_listener is None
+
+
+async def test_a_started_broker_is_watched(group, fakes, clock, tmp_path):
+    from backend.app.services import local_worker_broker
+
+    await _start(group, tmp_path)
+    assert local_worker_broker._loss_listener == group.broker_lost
+
+
+async def test_loss_during_cycle_runs_one_more_cycle(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    fakes.journal.clear()
+    _lose(group, fakes)
+    fakes.start_gates["analysis"] = gate = asyncio.Event()
+    await _until(lambda: ("start", "analysis") in fakes.journal)
+    _lose(group, fakes)  # the new broker dies while the cycle still starts the members
+    del fakes.start_gates["analysis"]
+    gate.set()
+    await _until(lambda: group.restarts == 2)
+    for name in START_ORDER:
+        assert fakes.started().count(name) == 2  # once per cycle, never beside a live one
+
+
+async def test_loss_during_first_start_waits_for_the_lock(group, fakes, clock, tmp_path):
+    fakes.start_gates["part_render"] = gate = asyncio.Event()
+    first = asyncio.create_task(_start(group, tmp_path))
+    await _until(lambda: ("start", "part_render") in fakes.journal)
+    _lose(group, fakes)
+    await asyncio.sleep(0.05)
+    assert fakes.stopped() == []  # the cycle waits for the first start to let go of the lock
+    del fakes.start_gates["part_render"]
+    gate.set()
+    await first
+    await _until(lambda: group.restarts == 1)
+    assert fakes.stopped() == list(STOP_ORDER)
+
+
+async def test_close_during_pause_ends_at_once(group, fakes, tmp_path, monkeypatch):
+    monkeypatch.setattr(worker_group, "_sleep", asyncio.sleep)  # a real 600 s pause
+    await _start(group, tmp_path)
+    group._attempts = [worker_group._monotonic()] * 5
+    _lose(group, fakes)
+    await _until(lambda: group.paused_until is not None)
+    began = time.monotonic()
+    assert await group.close("shutdown", within=1) is True
+    assert time.monotonic() - began < 1
+
+
+async def test_close_cancels_a_member_start_and_stops_it(group, fakes, clock, tmp_path):
+    await _start(group, tmp_path)
+    fakes.start_gates["analysis"] = asyncio.Event()  # never set: the start hangs like a stuck worker spawn
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: ("start", "analysis") in fakes.journal)
+    assert await group.close("restore", within=1) is True
+    assert fakes.stopped()[-1] == "analysis"  # the cancelled start was stopped by the registry
+    assert fakes.stop_calls["analysis"] == 2
+    assert {"assembly", "library_file"}.isdisjoint(fakes.started()[fakes.started().index("analysis") :])
+    assert group._overlaid == set() and not group.restarting
