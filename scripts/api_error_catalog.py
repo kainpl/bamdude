@@ -171,6 +171,10 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "VERSION_MIGRATION_MESSAGES",
         # A restore refused while the virtual printers drain (services/virtual_printer/lifecycle.VPDrainRefused).
         "VP_DRAIN_MESSAGES",
+        # A slicer CLI refusal: our sentence per constant name and the forms that put the
+        # plate in front and the slicer's words behind (services/slicer_cli_refusals).
+        "SLICER_CLI_REFUSAL_MESSAGES",
+        "SLICER_CLI_REFUSAL_FORMS",
     }
 )
 
