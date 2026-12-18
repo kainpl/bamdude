@@ -90,3 +90,16 @@ async def test_backfill_repairs_a_link_the_catalog_cannot_resolve(db_session):
         "repaired": 0,
         "cleared": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_backfill_keeps_a_link_to_a_retired_family(db_session):
+    """BETA ABS (BABB00) left OrcaSlicer's BBL bundle in 2.5; the catalog keeps
+    it as retired, so the backfill must not take it for garbage and clear it."""
+    db_session.add(_spool(filament_family_id="BABB00", slicer_filament="BABB00", material="ABS"))
+    await db_session.commit()
+
+    summary = await backfill_spool_families(db_session)
+    assert (summary["already_linked"], summary["cleared"], summary["repaired"]) == (1, 0, 0)
+    spool = (await db_session.execute(select(Spool))).scalars().one()
+    assert spool.filament_family_id == "BABB00"

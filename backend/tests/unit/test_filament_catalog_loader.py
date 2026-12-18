@@ -85,3 +85,21 @@ def test_unambiguous_bases_are_aliases():
     assert "GFSA00" in cat.alias_bases_for_family("GFA00")
     assert "GFSA06" in cat.alias_bases_for_family("GFA06")  # no bare GFSA06 in the catalogue
     assert cat.alias_bases_for_family("NO-SUCH-FAMILY") == frozenset()
+
+
+def test_a_retired_family_resolves_but_is_not_offered():
+    """A family the slicer no longer ships (OrcaSlicer 2.5 took BETA ABS out of
+    its BBL bundle) still resolves — spools, calibrations and printer slots
+    name it — but a search for a new pick does not offer it."""
+    fam = cat.get_family("BABB00")
+    assert fam is not None and fam.alias == "BETA ABS" and fam.retired
+    assert not cat.get_family("GFG99").retired
+    assert cat.presets_for_family("BABB00")
+    assert all(f.filament_id != "BABB00" for f in cat.search_families("beta abs"))
+    assert any(f.filament_id == "BABB00" for f in cat.search_families("beta abs", retired=True))
+
+
+def test_a_material_whose_only_family_is_retired_still_has_one():
+    """Generic SBS left Orca's BBL bundle with no successor; an SBS spool's slot
+    still borrows it rather than having no profile at all."""
+    assert cat.family_for_material("SBS").filament_id == "GFLSBS99"

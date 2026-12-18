@@ -110,6 +110,19 @@ async def _configure(async_client, printer, **params):
 
 
 @pytest.mark.asyncio
+async def test_an_sbs_spool_gets_a_slot(db_session):
+    """Generic SBS is SBS's only family, retired from Orca's BBL bundle in 2.5."""
+    plan = await build_slot_assignment(db_session, spool=_spool("SBS"), printer_model="P1S")
+    assert (plan.tray_info_idx, plan.tray_type) == ("GFLSBS99", "SBS")
+
+
+@pytest.mark.asyncio
+async def test_a_spool_of_a_retired_family_keeps_it_on_the_slot(db_session):
+    plan = await build_slot_assignment(db_session, family_id="BABB00", material_override="ABS", printer_model="X1C")
+    assert (plan.tray_info_idx, plan.degraded) == ("BABB00", None)
+
+
+@pytest.mark.asyncio
 async def test_configure_says_when_the_slot_got_a_generic_instead(async_client, printer_factory):
     printer = await printer_factory(name="P1S", model="P1S")
     client, body = await _configure(async_client, printer, tray_info_idx="Pdeadbee")

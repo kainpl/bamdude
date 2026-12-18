@@ -1,6 +1,358 @@
 {
  "families": [
   {
+   "alias": "BETA ABS",
+   "filament_id": "BABB00",
+   "filament_type": "ABS",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA ASA",
+   "filament_id": "BASB00",
+   "filament_type": "ASA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA HIPS",
+   "filament_id": "BHIB00",
+   "filament_type": "HIPS",
+   "is_support": true,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PAHT-CF",
+   "filament_id": "BPAB00",
+   "filament_type": "PA-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PEBA 90A",
+   "filament_id": "BPBB00",
+   "filament_type": "TPU",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG",
+   "filament_id": "BPGB00",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Heat Color Change",
+   "filament_id": "BPGB01",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Fluorescence",
+   "filament_id": "BPGB02",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Glitter",
+   "filament_id": "BPGB03",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Glow",
+   "filament_id": "BPGB04",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Gradient",
+   "filament_id": "BPGB05",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG HF",
+   "filament_id": "BPGB06",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Marble",
+   "filament_id": "BPGB07",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Matte",
+   "filament_id": "BPGB08",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Metallic",
+   "filament_id": "BPGB09",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG Transparent",
+   "filament_id": "BPGB10",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG UV Color Change",
+   "filament_id": "BPGB11",
+   "filament_type": "PETG",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG-CF",
+   "filament_id": "BPGB12",
+   "filament_type": "PETG-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PETG-GF",
+   "filament_id": "BPGB13",
+   "filament_type": "PETG-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Basic",
+   "filament_id": "BPLB00",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Silk+",
+   "filament_id": "BPLB01",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Chameleon",
+   "filament_id": "BPLB02",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Heat Color Change",
+   "filament_id": "BPLB03",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Fluorescence",
+   "filament_id": "BPLB04",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Glitter",
+   "filament_id": "BPLB05",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Glow",
+   "filament_id": "BPLB06",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Gradient",
+   "filament_id": "BPLB07",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Marble",
+   "filament_id": "BPLB08",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Matte",
+   "filament_id": "BPLB09",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Metal",
+   "filament_id": "BPLB10",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Metallic",
+   "filament_id": "BPLB11",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA PRO",
+   "filament_id": "BPLB12",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Silk",
+   "filament_id": "BPLB13",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Transparent",
+   "filament_id": "BPLB14",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA UV Color Change",
+   "filament_id": "BPLB15",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Youth",
+   "filament_id": "BPLB16",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA-CF",
+   "filament_id": "BPLB17",
+   "filament_type": "PLA-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA High Temp",
+   "filament_id": "BPLB18",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA Wood",
+   "filament_id": "BPLB19",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA PLA High Speed",
+   "filament_id": "BPLB20",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA TPU 90A",
+   "filament_id": "BTUB00",
+   "filament_type": "TPU",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA TPU Matte",
+   "filament_id": "BTUB01",
+   "filament_type": "TPU",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA TPU 95A",
+   "filament_id": "BTUB02",
+   "filament_type": "TPU",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
+   "alias": "BETA TPU 98A",
+   "filament_id": "BTUB03",
+   "filament_type": "TPU",
+   "is_support": false,
+   "retired": true,
+   "vendor": "BETA"
+  },
+  {
    "alias": "Bambu PLA Basic",
    "filament_id": "GFA00",
    "filament_type": "PLA",
@@ -365,6 +717,126 @@
    "vendor": "Polymaker"
   },
   {
+   "alias": "Fiberon PA12-CF10",
+   "filament_id": "GFL56",
+   "filament_type": "PA-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Fiberon PA6-CF20",
+   "filament_id": "GFL57",
+   "filament_type": "PA6-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Fiberon PA6-GF25",
+   "filament_id": "GFL58",
+   "filament_type": "PA-GF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Fiberon PA612-CF15",
+   "filament_id": "GFL59",
+   "filament_type": "PA-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Fiberon PET-CF17",
+   "filament_id": "GFL60",
+   "filament_type": "PET-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Fiberon PETG-rCF08",
+   "filament_id": "GFL61",
+   "filament_type": "PETG-CF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite CosPLA",
+   "filament_id": "GFL62",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Galaxy",
+   "filament_id": "GFL63",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Glow",
+   "filament_id": "GFL64",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Luminous",
+   "filament_id": "GFL65",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Neon",
+   "filament_id": "GFL66",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Starlight",
+   "filament_id": "GFL67",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Translucent",
+   "filament_id": "GFL68",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyTerra PLA Marble",
+   "filament_id": "GFL69",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyTerra PLA+",
+   "filament_id": "GFL70",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
    "alias": "Generic PLA High Speed",
    "filament_id": "GFL95",
    "filament_type": "PLA",
@@ -390,6 +862,14 @@
    "filament_id": "GFL99",
    "filament_type": "PLA",
    "is_support": false,
+   "vendor": "Generic"
+  },
+  {
+   "alias": "Generic SBS",
+   "filament_id": "GFLSBS99",
+   "filament_type": "SBS",
+   "is_support": false,
+   "retired": true,
    "vendor": "Generic"
   },
   {
@@ -456,6 +936,22 @@
    "vendor": "Generic"
   },
   {
+   "alias": "Numakers PLA+",
+   "filament_id": "GFNMK00",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Numakers"
+  },
+  {
+   "alias": "Overture PLA Pro",
+   "filament_id": "GFOT001",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Overture"
+  },
+  {
    "alias": "Generic PP-GF",
    "filament_id": "GFP95",
    "filament_type": "PP-GF",
@@ -489,6 +985,166 @@
    "filament_type": "PE",
    "is_support": false,
    "vendor": "Generic"
+  },
+  {
+   "alias": "Panchroma PLA",
+   "filament_id": "GFPM001",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Matte",
+   "filament_id": "GFPM002",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Marble",
+   "filament_id": "GFPM003",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Silk",
+   "filament_id": "GFPM004",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Satin",
+   "filament_id": "GFPM005",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Translucent",
+   "filament_id": "GFPM006",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Galaxy",
+   "filament_id": "GFPM007",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Celestial",
+   "filament_id": "GFPM008",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Starlight",
+   "filament_id": "GFPM009",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Glow",
+   "filament_id": "GFPM010",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Luminous",
+   "filament_id": "GFPM011",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Metallic",
+   "filament_id": "GFPM012",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Neon",
+   "filament_id": "GFPM013",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA UV Shift",
+   "filament_id": "GFPM014",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma PLA Temp Shift",
+   "filament_id": "GFPM015",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Panchroma CoPE",
+   "filament_id": "GFPM016",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Polymaker HT-PLA",
+   "filament_id": "GFPM017",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "Polymaker HT-PLA-GF",
+   "filament_id": "GFPM018",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "PolyLite PLA Pro",
+   "filament_id": "GFPM019",
+   "filament_type": "PLA",
+   "is_support": false,
+   "retired": true,
+   "vendor": "Polymaker"
+  },
+  {
+   "alias": "FusRock ABS-GF",
+   "filament_id": "GFR00",
+   "filament_type": "ABS-GF",
+   "is_support": false,
+   "retired": true,
+   "vendor": "FusRock"
   },
   {
    "alias": "Generic PHA",
@@ -702,6 +1358,2876 @@
   }
  ],
  "presets": [
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BABB00",
+   "name": "BETA ABS @BBL A1",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BABB00_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BABB00",
+   "name": "BETA ABS @BBL H2D",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BABB00_11"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BABB00",
+   "name": "BETA ABS @BBL P1P",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BABB00_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle"
+   ],
+   "filament_id": "BABB00",
+   "name": "BETA ABS @BBL X1C",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BABB00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BASB00",
+   "name": "BETA ASA @BBL A1 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BASB00_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BASB00",
+   "name": "BETA ASA @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BASB00_13"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.8 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle"
+   ],
+   "filament_id": "BASB00",
+   "name": "BETA ASA @BBL X1C 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "BASB00_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BHIB00",
+   "name": "BETA HIPS @BBL H2D",
+   "nozzle_temp": [
+    220,
+    270
+   ],
+   "setting_id": "BHIB00_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BHIB00",
+   "name": "BETA HIPS @BBL X1C",
+   "nozzle_temp": [
+    220,
+    270
+   ],
+   "setting_id": "BHIB00_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPAB00",
+   "name": "BETA PAHT-CF @BBL H2D",
+   "nozzle_temp": [
+    260,
+    300
+   ],
+   "setting_id": "BPAB00_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPAB00",
+   "name": "BETA PAHT-CF @BBL P1P",
+   "nozzle_temp": [
+    260,
+    300
+   ],
+   "setting_id": "BPAB00_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPAB00",
+   "name": "BETA PAHT-CF @BBL X1C",
+   "nozzle_temp": [
+    260,
+    300
+   ],
+   "setting_id": "BPAB00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPBB00",
+   "name": "BETA PEBA 90A @BBL A1",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BPBB00_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPBB00",
+   "name": "BETA PEBA 90A @BBL A1M",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BPBB00_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPBB00",
+   "name": "BETA PEBA 90A @BBL H2D",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BPBB00_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPBB00",
+   "name": "BETA PEBA 90A @BBL P1P",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPBB00_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPBB00",
+   "name": "BETA PEBA 90A @BBL X1C",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPBB00_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB00",
+   "name": "BETA PETG @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB00_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB00",
+   "name": "BETA PETG @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB00_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB00",
+   "name": "BETA PETG @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB00_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB00",
+   "name": "BETA PETG @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB00_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB02",
+   "name": "BETA PETG Fluorescence @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB02_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB02",
+   "name": "BETA PETG Fluorescence @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB02_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB02",
+   "name": "BETA PETG Fluorescence @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB02_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB02",
+   "name": "BETA PETG Fluorescence @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB02_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB03",
+   "name": "BETA PETG Glitter @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB03_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB03",
+   "name": "BETA PETG Glitter @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB03_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB03",
+   "name": "BETA PETG Glitter @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB03_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB03",
+   "name": "BETA PETG Glitter @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB03_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB04",
+   "name": "BETA PETG Glow @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB04_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB04",
+   "name": "BETA PETG Glow @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB04_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB04",
+   "name": "BETA PETG Glow @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB04_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB04",
+   "name": "BETA PETG Glow @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB04_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB05",
+   "name": "BETA PETG Gradient @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB05_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB05",
+   "name": "BETA PETG Gradient @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB05_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB05",
+   "name": "BETA PETG Gradient @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB05_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB05",
+   "name": "BETA PETG Gradient @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB05_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB06",
+   "name": "BETA PETG HF @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB06_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB06",
+   "name": "BETA PETG HF @BBL A1M",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB06_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB06",
+   "name": "BETA PETG HF @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB06_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB06",
+   "name": "BETA PETG HF @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB06_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB01",
+   "name": "BETA PETG Heat Color Change @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB01_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB01",
+   "name": "BETA PETG Heat Color Change @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB01_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB01",
+   "name": "BETA PETG Heat Color Change @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB01_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB01",
+   "name": "BETA PETG Heat Color Change @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB01_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB07",
+   "name": "BETA PETG Marble @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB07_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB07",
+   "name": "BETA PETG Marble @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB07_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB07",
+   "name": "BETA PETG Marble @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB07_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB07",
+   "name": "BETA PETG Marble @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB07_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB08",
+   "name": "BETA PETG Matte @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB08_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB08",
+   "name": "BETA PETG Matte @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB08_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB08",
+   "name": "BETA PETG Matte @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB08_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB08",
+   "name": "BETA PETG Matte @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB08_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB09",
+   "name": "BETA PETG Metallic @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB09_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB09",
+   "name": "BETA PETG Metallic @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB09_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB09",
+   "name": "BETA PETG Metallic @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB09_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB09",
+   "name": "BETA PETG Metallic @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB09_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB10",
+   "name": "BETA PETG Transparent @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB10_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB10",
+   "name": "BETA PETG Transparent @BBL A1M",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB10_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB10",
+   "name": "BETA PETG Transparent @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB10_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB10",
+   "name": "BETA PETG Transparent @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB10_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB11",
+   "name": "BETA PETG UV Color Change @BBL A1",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB11_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB11",
+   "name": "BETA PETG UV Color Change @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB11_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB11",
+   "name": "BETA PETG UV Color Change @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB11_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB11",
+   "name": "BETA PETG UV Color Change @BBL X1C",
+   "nozzle_temp": [
+    230,
+    270
+   ],
+   "setting_id": "BPGB11_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB12",
+   "name": "BETA PETG-CF @BBL A1 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB12_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB12",
+   "name": "BETA PETG-CF @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB12_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB12",
+   "name": "BETA PETG-CF @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB12_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle"
+   ],
+   "filament_id": "BPGB12",
+   "name": "BETA PETG-CF @BBL P1P 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB12_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB12",
+   "name": "BETA PETG-CF @BBL X1C 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB12_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPGB13",
+   "name": "BETA PETG-GF @BBL A1 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB13_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPGB13",
+   "name": "BETA PETG-GF @BBL A1M 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB13_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPGB13",
+   "name": "BETA PETG-GF @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB13_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle"
+   ],
+   "filament_id": "BPGB13",
+   "name": "BETA PETG-GF @BBL P1P 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB13_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPGB13",
+   "name": "BETA PETG-GF @BBL X1C 0.4 nozzle",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "BPGB13_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB00",
+   "name": "BETA PLA Basic @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB00_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB00",
+   "name": "BETA PLA Basic @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB00_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB00",
+   "name": "BETA PLA Basic @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB00_12"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB00",
+   "name": "BETA PLA Basic @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB00_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle"
+   ],
+   "filament_id": "BPLB00",
+   "name": "BETA PLA Basic @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB02",
+   "name": "BETA PLA Chameleon @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB02_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB02",
+   "name": "BETA PLA Chameleon @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB02_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB02",
+   "name": "BETA PLA Chameleon @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB02_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB02",
+   "name": "BETA PLA Chameleon @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB02_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB02",
+   "name": "BETA PLA Chameleon @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB02_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB04",
+   "name": "BETA PLA Fluorescence @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB04_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB04",
+   "name": "BETA PLA Fluorescence @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB04_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB04",
+   "name": "BETA PLA Fluorescence @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB04_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB04",
+   "name": "BETA PLA Fluorescence @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB04_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB04",
+   "name": "BETA PLA Fluorescence @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB04_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB05",
+   "name": "BETA PLA Glitter @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB05_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB05",
+   "name": "BETA PLA Glitter @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB05_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB05",
+   "name": "BETA PLA Glitter @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB05_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB05",
+   "name": "BETA PLA Glitter @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB05_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB05",
+   "name": "BETA PLA Glitter @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB05_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB06",
+   "name": "BETA PLA Glow @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB06_11"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB06",
+   "name": "BETA PLA Glow @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB06_16"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB06",
+   "name": "BETA PLA Glow @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB06_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB06",
+   "name": "BETA PLA Glow @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB06_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle"
+   ],
+   "filament_id": "BPLB06",
+   "name": "BETA PLA Glow @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB06_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB07",
+   "name": "BETA PLA Gradient @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB07_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB07",
+   "name": "BETA PLA Gradient @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB07_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB07",
+   "name": "BETA PLA Gradient @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB07_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB07",
+   "name": "BETA PLA Gradient @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB07_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB07",
+   "name": "BETA PLA Gradient @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB07_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB03",
+   "name": "BETA PLA Heat Color Change @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB03_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB03",
+   "name": "BETA PLA Heat Color Change @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB03_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB03",
+   "name": "BETA PLA Heat Color Change @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB03_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB03",
+   "name": "BETA PLA Heat Color Change @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB03_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB03",
+   "name": "BETA PLA Heat Color Change @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB03_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB20",
+   "name": "BETA PLA High Speed @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB20_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB20",
+   "name": "BETA PLA High Speed @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB20_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB20",
+   "name": "BETA PLA High Speed @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB20_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB20",
+   "name": "BETA PLA High Speed @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB20_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB20",
+   "name": "BETA PLA High Speed @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB20_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB18",
+   "name": "BETA PLA High Temp @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB18_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB18",
+   "name": "BETA PLA High Temp @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB18_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB18",
+   "name": "BETA PLA High Temp @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB18_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB18",
+   "name": "BETA PLA High Temp @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB18_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB18",
+   "name": "BETA PLA High Temp @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB18_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB08",
+   "name": "BETA PLA Marble @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB08_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB08",
+   "name": "BETA PLA Marble @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB08_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB08",
+   "name": "BETA PLA Marble @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB08_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB08",
+   "name": "BETA PLA Marble @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB08_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB08",
+   "name": "BETA PLA Marble @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB08_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB09",
+   "name": "BETA PLA Matte @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB09_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB09",
+   "name": "BETA PLA Matte @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB09_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB09",
+   "name": "BETA PLA Matte @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB09_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB09",
+   "name": "BETA PLA Matte @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB09_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle"
+   ],
+   "filament_id": "BPLB09",
+   "name": "BETA PLA Matte @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB10",
+   "name": "BETA PLA Metal @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB10_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB10",
+   "name": "BETA PLA Metal @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB10_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB10",
+   "name": "BETA PLA Metal @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB10_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB10",
+   "name": "BETA PLA Metal @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB10_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB10",
+   "name": "BETA PLA Metal @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB11",
+   "name": "BETA PLA Metallic @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB11_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB11",
+   "name": "BETA PLA Metallic @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB11_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB11",
+   "name": "BETA PLA Metallic @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB11_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB11",
+   "name": "BETA PLA Metallic @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB11_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB11",
+   "name": "BETA PLA Metallic @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB11"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB12",
+   "name": "BETA PLA PRO @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB12_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB12",
+   "name": "BETA PLA PRO @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB12_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB12",
+   "name": "BETA PLA PRO @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB12_12"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB12",
+   "name": "BETA PLA PRO @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB12_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle"
+   ],
+   "filament_id": "BPLB12",
+   "name": "BETA PLA PRO @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB12"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB13",
+   "name": "BETA PLA Silk @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB13_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB13",
+   "name": "BETA PLA Silk @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB13_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB13",
+   "name": "BETA PLA Silk @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB13_16"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB13",
+   "name": "BETA PLA Silk @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB13_12"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB13",
+   "name": "BETA PLA Silk @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB13_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB01",
+   "name": "BETA PLA Silk+ @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB01_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB01",
+   "name": "BETA PLA Silk+ @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB01_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB01",
+   "name": "BETA PLA Silk+ @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB01_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB01",
+   "name": "BETA PLA Silk+ @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB01_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BPLB01",
+   "name": "BETA PLA Silk+ @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB01_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPLB14",
+   "name": "BETA PLA Transparent @BBL A1",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPLB14_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPLB14",
+   "name": "BETA PLA Transparent @BBL A1M",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPLB14_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB14",
+   "name": "BETA PLA Transparent @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB14_12"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle"
+   ],
+   "filament_id": "BPLB14",
+   "name": "BETA PLA Transparent @BBL P1P",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPLB14_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPLB14",
+   "name": "BETA PLA Transparent @BBL X1C",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BPLB14_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB15",
+   "name": "BETA PLA UV Color Change @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB15_11"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB15",
+   "name": "BETA PLA UV Color Change @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB15_16"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BPLB15",
+   "name": "BETA PLA UV Color Change @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB15_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB15",
+   "name": "BETA PLA UV Color Change @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB15_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle"
+   ],
+   "filament_id": "BPLB15",
+   "name": "BETA PLA UV Color Change @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB15_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB19",
+   "name": "BETA PLA Wood @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB19_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB19",
+   "name": "BETA PLA Wood @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB19_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle"
+   ],
+   "filament_id": "BPLB19",
+   "name": "BETA PLA Wood @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB19_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB19",
+   "name": "BETA PLA Wood @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB19_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle"
+   ],
+   "filament_id": "BPLB19",
+   "name": "BETA PLA Wood @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB19_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BPLB16",
+   "name": "BETA PLA Youth @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB16_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BPLB16",
+   "name": "BETA PLA Youth @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB16_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB16",
+   "name": "BETA PLA Youth @BBL H2D",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB16_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BPLB16",
+   "name": "BETA PLA Youth @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB16_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle"
+   ],
+   "filament_id": "BPLB16",
+   "name": "BETA PLA Youth @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "BPLB16"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle"
+   ],
+   "filament_id": "BPLB17",
+   "name": "BETA PLA-CF @BBL A1",
+   "nozzle_temp": [
+    210,
+    250
+   ],
+   "setting_id": "BPLB17_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle"
+   ],
+   "filament_id": "BPLB17",
+   "name": "BETA PLA-CF @BBL A1M",
+   "nozzle_temp": [
+    210,
+    250
+   ],
+   "setting_id": "BPLB17_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle"
+   ],
+   "filament_id": "BPLB17",
+   "name": "BETA PLA-CF @BBL H2D 0.4 nozzle",
+   "nozzle_temp": [
+    210,
+    250
+   ],
+   "setting_id": "BPLB17_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle"
+   ],
+   "filament_id": "BPLB17",
+   "name": "BETA PLA-CF @BBL P1P",
+   "nozzle_temp": [
+    210,
+    250
+   ],
+   "setting_id": "BPLB17_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "BPLB17",
+   "name": "BETA PLA-CF @BBL X1C",
+   "nozzle_temp": [
+    210,
+    250
+   ],
+   "setting_id": "BPLB17_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BTUB00",
+   "name": "BETA TPU 90A @BBL A1",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB00_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BTUB00",
+   "name": "BETA TPU 90A @BBL A1M",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB00_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BTUB00",
+   "name": "BETA TPU 90A @BBL H2D",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB00_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BTUB00",
+   "name": "BETA TPU 90A @BBL P1P",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BTUB00_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BTUB00",
+   "name": "BETA TPU 90A @BBL X1C",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BTUB00_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BTUB02",
+   "name": "BETA TPU 95A @BBL A1",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB02_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BTUB02",
+   "name": "BETA TPU 95A @BBL A1M",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB02_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BTUB02",
+   "name": "BETA TPU 95A @BBL H2D",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB02_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BTUB02",
+   "name": "BETA TPU 95A @BBL P1P",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB02_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BTUB02",
+   "name": "BETA TPU 95A @BBL X1C",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BTUB03",
+   "name": "BETA TPU 98A @BBL A1",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB03_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BTUB03",
+   "name": "BETA TPU 98A @BBL A1M",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB03_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BTUB03",
+   "name": "BETA TPU 98A @BBL H2D",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB03_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BTUB03",
+   "name": "BETA TPU 98A @BBL P1P",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB03_10"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BTUB03",
+   "name": "BETA TPU 98A @BBL X1C",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "BTUB01",
+   "name": "BETA TPU Matte @BBL A1",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB01_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "BTUB01",
+   "name": "BETA TPU Matte @BBL A1M",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB01_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "BTUB01",
+   "name": "BETA TPU Matte @BBL H2D",
+   "nozzle_temp": [
+    200,
+    250
+   ],
+   "setting_id": "BTUB01_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "BTUB01",
+   "name": "BETA TPU Matte @BBL P1P",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BTUB01_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "BTUB01",
+   "name": "BETA TPU Matte @BBL X1C",
+   "nozzle_temp": [
+    200,
+    240
+   ],
+   "setting_id": "BTUB01_00"
+  },
   {
    "compatible_printers": [
     "Bambu Lab A1 0.4 nozzle",
@@ -17400,6 +20926,21 @@
   },
   {
    "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "GFL56",
+   "name": "Fiberon PA12-CF10 @BBL X1",
+   "nozzle_temp": [
+    280,
+    300
+   ],
+   "setting_id": "GFSL56_00"
+  },
+  {
+   "compatible_printers": [
     "Bambu Lab H2D 0.4 nozzle",
     "Bambu Lab H2D 0.6 nozzle",
     "Bambu Lab H2D 0.8 nozzle"
@@ -17428,6 +20969,21 @@
     300
    ],
    "setting_id": "GFSL50_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "GFL57",
+   "name": "Fiberon PA6-CF20 @BBL X1",
+   "nozzle_temp": [
+    280,
+    300
+   ],
+   "setting_id": "GFSL57_00"
   },
   {
    "compatible_printers": [
@@ -17465,6 +21021,21 @@
   },
   {
    "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "GFL58",
+   "name": "Fiberon PA6-GF25 @BBL X1",
+   "nozzle_temp": [
+    280,
+    300
+   ],
+   "setting_id": "GFSL58_00"
+  },
+  {
+   "compatible_printers": [
     "Bambu Lab H2D 0.4 nozzle",
     "Bambu Lab H2D 0.6 nozzle",
     "Bambu Lab H2D 0.8 nozzle"
@@ -17496,6 +21067,21 @@
   },
   {
    "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "GFL59",
+   "name": "Fiberon PA612-CF15 @BBL X1",
+   "nozzle_temp": [
+    250,
+    300
+   ],
+   "setting_id": "GFSL59_00"
+  },
+  {
+   "compatible_printers": [
     "Bambu Lab H2D 0.4 nozzle",
     "Bambu Lab H2D 0.6 nozzle",
     "Bambu Lab H2D 0.8 nozzle"
@@ -17524,6 +21110,21 @@
     300
    ],
    "setting_id": "GFSL54_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1E 0.4 nozzle"
+   ],
+   "filament_id": "GFL60",
+   "name": "Fiberon PET-CF17 @BBL X1",
+   "nozzle_temp": [
+    270,
+    300
+   ],
+   "setting_id": "GFSL60_00"
   },
   {
    "compatible_printers": [
@@ -17599,6 +21200,85 @@
     270
    ],
    "setting_id": "GFSL55_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL61",
+   "name": "Fiberon PETG-rCF08 @BBL X1",
+   "nozzle_temp": [
+    240,
+    270
+   ],
+   "setting_id": "GFSL61_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFR00",
+   "name": "FusRock ABS-GF @BBL A1",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "GFSR00_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle"
+   ],
+   "filament_id": "GFR00",
+   "name": "FusRock ABS-GF @BBL H2D",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "GFSR00_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFR00",
+   "name": "FusRock ABS-GF @BBL P1P",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "GFSR00_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFR00",
+   "name": "FusRock ABS-GF @BBL X1C",
+   "nozzle_temp": [
+    240,
+    280
+   ],
+   "setting_id": "GFSR00_05"
   },
   {
    "compatible_printers": [
@@ -23612,6 +27292,133 @@
     "Bambu Lab A1 0.6 nozzle",
     "Bambu Lab A1 0.8 nozzle"
    ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL A1",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS04_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL A1M",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS05_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL P1P",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS03_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL X1",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL X1C",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFNMK00",
+   "name": "Numakers PLA+ @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    200,
+    255
+   ],
+   "setting_id": "GFNMKS00_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
    "filament_id": "GFL05",
    "name": "Overture Matte PLA @BBL A1",
    "nozzle_temp": [
@@ -24022,6 +27829,2352 @@
     "Bambu Lab A1 0.6 nozzle",
     "Bambu Lab A1 0.8 nozzle"
    ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL A1",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL A1M",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL P1P",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL X1",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL X1C",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFOT001",
+   "name": "Overture PLA Pro @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFOT001_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL A1",
+   "nozzle_temp": [
+    200,
+    230
+   ],
+   "setting_id": "GFSPM016_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL A1M",
+   "nozzle_temp": [
+    200,
+    230
+   ],
+   "setting_id": "GFSPM016_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL P1P",
+   "nozzle_temp": [
+    200,
+    230
+   ],
+   "setting_id": "GFSPM016_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL X1",
+   "nozzle_temp": [
+    200,
+    230
+   ],
+   "setting_id": "GFSPM016_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM016",
+   "name": "Panchroma CoPE @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM016_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM001_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM001_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM001_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM001_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM001",
+   "name": "Panchroma PLA @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM001_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM008_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM008_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM008_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM008_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM008",
+   "name": "Panchroma PLA Celestial @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM008_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM007_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM007_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM007_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM007_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM007",
+   "name": "Panchroma PLA Galaxy @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM007_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM010_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM010_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM010_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM010_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM010",
+   "name": "Panchroma PLA Glow @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM010_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM011_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM011_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM011_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM011_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM011",
+   "name": "Panchroma PLA Luminous @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM011_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM003_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM003_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM003_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM003_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM003",
+   "name": "Panchroma PLA Marble @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM003_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM002_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM002_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM002_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM002_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM002",
+   "name": "Panchroma PLA Matte @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM002_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM012_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM012_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM012_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM012_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM012",
+   "name": "Panchroma PLA Metallic @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM012_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM013_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM013_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM013_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM013_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM013",
+   "name": "Panchroma PLA Neon @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM013_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM005_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM005_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM005_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM005_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM005",
+   "name": "Panchroma PLA Satin @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM005_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM004_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM004_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM004_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM004_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM004",
+   "name": "Panchroma PLA Silk @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM004_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM009_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM009_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM009_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM009_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM009",
+   "name": "Panchroma PLA Starlight @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM009_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL A1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL A1M",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL P1P",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL X1",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM015",
+   "name": "Panchroma PLA Temp Shift @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM015_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM006_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM006_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM006_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM006_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM006",
+   "name": "Panchroma PLA Translucent @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM006_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM014_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM014_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM014_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSPM014_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL X1C",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM014",
+   "name": "Panchroma PLA UV Shift @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    240
+   ],
+   "setting_id": "GFSPM014_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
    "filament_id": "GFB60",
    "name": "PolyLite ABS @BBL A1",
    "nozzle_temp": [
@@ -24343,6 +30496,62 @@
     280
    ],
    "setting_id": "GFSB61_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL62",
+   "name": "PolyLite CosPLA @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL62_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL62",
+   "name": "PolyLite CosPLA @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL62_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL62",
+   "name": "PolyLite CosPLA @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL62_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL62",
+   "name": "PolyLite CosPLA @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL62_03"
   },
   {
    "compatible_printers": [
@@ -24749,6 +30958,480 @@
     "Bambu Lab A1 0.6 nozzle",
     "Bambu Lab A1 0.8 nozzle"
    ],
+   "filament_id": "GFL63",
+   "name": "PolyLite PLA Galaxy @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL63_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL63",
+   "name": "PolyLite PLA Galaxy @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL63_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL63",
+   "name": "PolyLite PLA Galaxy @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL63_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL63",
+   "name": "PolyLite PLA Galaxy @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL63_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL64",
+   "name": "PolyLite PLA Glow @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL64_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL64",
+   "name": "PolyLite PLA Glow @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL64_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL64",
+   "name": "PolyLite PLA Glow @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL64_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL64",
+   "name": "PolyLite PLA Glow @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL64_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL65",
+   "name": "PolyLite PLA Luminous @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL65_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL65",
+   "name": "PolyLite PLA Luminous @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL65_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL65",
+   "name": "PolyLite PLA Luminous @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL65_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL65",
+   "name": "PolyLite PLA Luminous @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL65_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL66",
+   "name": "PolyLite PLA Neon @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL66_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL66",
+   "name": "PolyLite PLA Neon @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL66_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL66",
+   "name": "PolyLite PLA Neon @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL66_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL66",
+   "name": "PolyLite PLA Neon @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL66_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL A1",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL A1M",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL P1P",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL X1",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL X1C",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM019",
+   "name": "PolyLite PLA Pro @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    190,
+    220
+   ],
+   "setting_id": "GFSPM019_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL67",
+   "name": "PolyLite PLA Starlight @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL67_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL67",
+   "name": "PolyLite PLA Starlight @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL67_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL67",
+   "name": "PolyLite PLA Starlight @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL67_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL67",
+   "name": "PolyLite PLA Starlight @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL67_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL68",
+   "name": "PolyLite PLA Translucent @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL68_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL68",
+   "name": "PolyLite PLA Translucent @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL68_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL68",
+   "name": "PolyLite PLA Translucent @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL68_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL68",
+   "name": "PolyLite PLA Translucent @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL68_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
    "filament_id": "GFL01",
    "name": "PolyTerra PLA @BBL A1",
    "nozzle_temp": [
@@ -24947,6 +31630,394 @@
     240
    ],
    "setting_id": "GFSL24"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL69",
+   "name": "PolyTerra PLA Marble @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL69_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL69",
+   "name": "PolyTerra PLA Marble @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL69_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL69",
+   "name": "PolyTerra PLA Marble @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL69_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL69",
+   "name": "PolyTerra PLA Marble @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL69_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFL70",
+   "name": "PolyTerra PLA+ @BBL A1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL70_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFL70",
+   "name": "PolyTerra PLA+ @BBL A1M",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL70_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFL70",
+   "name": "PolyTerra PLA+ @BBL P1P",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL70_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFL70",
+   "name": "PolyTerra PLA+ @BBL X1",
+   "nozzle_temp": [
+    190,
+    230
+   ],
+   "setting_id": "GFSL70_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL A1",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL A1M",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL P1P",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL X1",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL X1C",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM017",
+   "name": "Polymaker HT-PLA @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM017_09"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.4 nozzle",
+    "Bambu Lab A1 0.6 nozzle",
+    "Bambu Lab A1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL A1",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_00"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL A1 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_01"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.4 nozzle",
+    "Bambu Lab A1 mini 0.6 nozzle",
+    "Bambu Lab A1 mini 0.8 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL A1M",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_02"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab A1 mini 0.2 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL A1M 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_03"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL P1P",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_04"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1P 0.2 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL P1P 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_05"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 0.6 nozzle",
+    "Bambu Lab X1 0.8 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL X1",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_06"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab X1 0.2 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL X1 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_07"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab X1E 0.6 nozzle",
+    "Bambu Lab X1E 0.8 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL X1C",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_08"
+  },
+  {
+   "compatible_printers": [
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1E 0.2 nozzle"
+   ],
+   "filament_id": "GFPM018",
+   "name": "Polymaker HT-PLA-GF @BBL X1C 0.2 nozzle",
+   "nozzle_temp": [
+    210,
+    230
+   ],
+   "setting_id": "GFSPM018_09"
   },
   {
    "compatible_printers": [

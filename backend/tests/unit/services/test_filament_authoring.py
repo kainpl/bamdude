@@ -50,6 +50,13 @@ async def test_mint_is_deterministic_md5(db_session):
 
 
 @pytest.mark.asyncio
+async def test_mint_adopts_a_retired_familys_id_on_name_match(db_session):
+    """A family the slicer no longer ships is still a name the catalog knows:
+    authoring it again converges on its id, as before it was retired."""
+    assert await mint_filament_id(db_session, "BETA ABS") == ("BABB00", True)
+
+
+@pytest.mark.asyncio
 async def test_mint_adopts_existing_id_on_name_match(db_session):
     """BS convergence: a known pre-'@' name returns ITS id (attached=True)."""
     db_session.add(

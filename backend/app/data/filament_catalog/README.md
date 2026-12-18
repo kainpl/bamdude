@@ -3,8 +3,10 @@
 `bambu.json` and `orca.json` are **generated** distillates of the Bambu-printer
 filament profiles from the two slicer reference checkouts: the BBL vendor
 bundle, and in OrcaSlicer ≥ 2.5 also the BBL presets of `OrcaFilamentLibrary`
-(`filament/<Brand>/BBL/`), merged through the library's own bases (the bundle
-wins a name both hold). They are the SYSTEM
+(`filament/<Brand>/BBL/`). A library preset inherits within the library (its
+own `fdm_filament_*` bases; the bundle only for a name the library lacks), a
+bundle profile within the bundle; the bundle wins a preset name or a family id
+both hold. They are the SYSTEM
 tier of the filament family catalog (spec:
 `docs/superpowers/specs/2026-08-22-filament-family-catalog-design.md`):
 identity only — family (`filament_id` ↔ alias ↔ vendor ↔ type) and preset
@@ -25,6 +27,21 @@ python scripts/distill_filament_catalog.py <OrcaSlicer checkout> --tag <tag>    
 
 Then `git diff` this folder — output is deterministic (sorted rows), so the
 diff shows exactly what upstream changed. **Never hand-edit the JSONs.**
+
+### Retired families
+
+A family the file had and the slicer no longer ships is carried over by the
+distiller, marked `"retired": true`, with its presets whose name and setting id
+are still free. Spools, calibrations and printer slots may still name it, and
+the startup backfill (`services/filament_family_backfill.py`) clears a spool's
+family link the catalog cannot resolve — so a family never simply disappears.
+A retired family resolves like any other; a search for a new pick leaves it out
+(`search_families`, the family picker lists it only for someone who has it). A
+family the slicer ships again is current again.
+
+The distiller reads the file it is about to replace and refuses one it cannot
+read or one distilled from another checkout; `--fresh` writes without it
+(nothing carried over — only for a deliberate reset).
 
 Current sources:
 
@@ -63,11 +80,12 @@ assigned to an AMS tray by id, so excluding them from the identity catalog is
 correct behaviour, not a distiller failure. Both slicers distill with 0 errors
 today.
 
-The summary line also counts the library presets left out: OrcaSlicer 2.5 moved
-the third-party BBL filaments Bambu Studio does not ship (BETA, Polymaker's
-Panchroma, COEX, Overture, addnorth, …) into `OrcaFilamentLibrary` with Orca ids
-of their own. Only the ones its table maps to a Bambu id are read (one preset at
-v2.5.4); the rest carry an id no printer knows, so they and their family are not
-in the catalog (an untranslatable Orca id is "no id", never a family). v2.5.4
-leaves out 749 such presets; v2.4.2's catalog had 82 of these families under
-older ids (`BABB00` …) that Orca 2.5 no longer uses.
+The summary line also counts the library presets left out and the retired
+families carried over. OrcaSlicer 2.5 moved the third-party BBL filaments Bambu
+Studio does not ship (BETA, Polymaker's Panchroma, COEX, Overture, addnorth, …)
+into `OrcaFilamentLibrary` with Orca ids of their own. Only the ones its table
+maps to a Bambu id are read (one preset at v2.5.4); the rest carry an id no
+printer knows, so they are left out (an untranslatable Orca id is "no id",
+never a family) — 749 presets at v2.5.4. The 82 families v2.4.2's catalog had
+for them under older ids (`BABB00` …) are carried over as retired. A library
+preset whose chain names no filament id at all is an error line, not counted.

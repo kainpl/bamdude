@@ -269,21 +269,148 @@ def test_a_library_preset_for_other_printers_is_not_read(fake_checkout, tmp_path
     assert all(f["filament_id"] != "GFL06" for f in data["families"])
 
 
-def test_the_bundle_wins_a_name_both_hold(fake_checkout, tmp_path):
-    """The library has its own fdm_filament_* bases; a bundle preset's chain is the bundle's."""
+def test_a_library_preset_merges_through_the_librarys_own_bases(fake_checkout, tmp_path):
+    """The library has its own fdm_filament_* bases: a library preset's chain is
+    the library's, a bundle preset's chain the bundle's."""
     entries = _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00")
     entries["filament/base/fdm_filament_pet.json"] = {
         "name": "fdm_filament_pet",
         "instantiation": "false",
         "filament_type": ["PCTG"],
-        "nozzle_temperature_range_low": ["999"],
+        "nozzle_temperature_range_low": ["231"],
     }
     _library(fake_checkout, entries, {"OFesd001": "GFL06"})
     out = tmp_path / "cat.json"
-    _run(fake_checkout, out)
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
     data = json.loads(out.read_text(encoding="utf-8"))
+    assert next(f for f in data["families"] if f["filament_id"] == "GFL06")["filament_type"] == "PCTG"
+    assert next(p for p in data["presets"] if p["setting_id"] == "OFSESD_00")["nozzle_temp"][0] == 231
     assert next(f for f in data["families"] if f["filament_id"] == "GFT99")["filament_type"] == "PETG"
     assert next(p for p in data["presets"] if p["setting_id"] == "GFST99_00")["nozzle_temp"] == [220, 270]
+
+
+def test_a_library_family_never_replaces_the_bundles(fake_checkout, tmp_path):
+    _library(fake_checkout, _library_brand("Other", "Other PETG", "OFoth001", "OFSOTH_00"), {"OFoth001": "GFT99"})
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [f["alias"] for f in data["families"] if f["filament_id"] == "GFT99"] == ["Test PETG"]
+    assert next(p for p in data["presets"] if p["setting_id"] == "OFSOTH_00")["filament_id"] == "GFT99"
+
+
+def test_a_library_family_without_a_preset_is_not_listed(fake_checkout, tmp_path):
+    """Only an instantiated Bambu-printer preset brings a library family in."""
+    entries = _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00")
+    del entries["filament/Fiberon/BBL/Fiberon PETG-ESD @BBL X1C.json"]
+    _library(fake_checkout, entries, {"OFesd001": "GFL06"})
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert all(f["filament_id"] != "GFL06" for f in data["families"])
+
+
+def test_a_broken_library_chain_is_an_error(fake_checkout, tmp_path):
+    """A library preset whose chain names no filament id at all is a gap to
+    report, not a filament no printer knows."""
+    entries = _library_brand("Fiberon", "Fiberon PETG-ESD", "OFesd001", "OFSESD_00")
+    del entries["filament/Fiberon/Fiberon PETG-ESD @base.json"]["filament_id"]
+    _library(fake_checkout, entries, {"OFesd001": "GFL06"})
+    out = tmp_path / "cat.json"
+    result = _run(fake_checkout, out)
+    assert "Fiberon PETG-ESD @BBL X1C" in result.stderr
+    assert "left out" not in result.stdout
+
+
+def _previous(out: Path, families: list[dict], presets: list[dict], checkout: str = "") -> None:
+    """The catalog a re-distill overwrites (``checkout`` defaults to the fake one's name)."""
+    out.write_text(
+        json.dumps({"source": {"checkout": checkout, "tag": "vOLD"}, "families": families, "presets": presets}),
+        encoding="utf-8",
+    )
+
+
+_OLD_FAMILY = {
+    "filament_id": "GFOLD9",
+    "alias": "Old PLA",
+    "vendor": "Old",
+    "filament_type": "PLA",
+    "is_support": False,
+}
+_OLD_PRESET = {
+    "name": "Old PLA @BBL A1M",
+    "setting_id": "GFSOLD9_00",
+    "filament_id": "GFOLD9",
+    "compatible_printers": ["Bambu Lab A1 mini 0.4 nozzle"],
+    "nozzle_temp": [190, 230],
+}
+
+
+def test_a_family_the_slicer_dropped_is_carried_as_retired(fake_checkout, tmp_path):
+    """A spool, a calibration or a printer slot may still name a family the
+    slicer no longer ships; the startup backfill clears a link the catalog
+    cannot resolve. So a re-distill keeps such a family, marked retired, with
+    its presets."""
+    out = tmp_path / "cat.json"
+    _previous(out, [_OLD_FAMILY], [_OLD_PRESET], checkout=fake_checkout.name)
+    result = _run(fake_checkout, out)
+    assert result.returncode == 0, result.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert next(f for f in data["families"] if f["filament_id"] == "GFOLD9") == {**_OLD_FAMILY, "retired": True}
+    assert _OLD_PRESET in data["presets"]
+    assert "retired" not in next(f for f in data["families"] if f["filament_id"] == "GFT99")
+    assert "1 retired" in result.stdout
+    # Carried again by the next re-distill, unchanged.
+    again = _run(fake_checkout, out)
+    assert again.returncode == 0, again.stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["families"] == data["families"]
+
+
+def test_a_retired_family_back_in_the_slicer_is_current_again(fake_checkout, tmp_path):
+    out = tmp_path / "cat.json"
+    back = {"filament_id": "GFT99", "alias": "Test PETG", "vendor": "Generic", "filament_type": "PETG"}
+    _previous(out, [{**back, "is_support": False, "retired": True}], [], checkout=fake_checkout.name)
+    _run(fake_checkout, out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert "retired" not in next(f for f in data["families"] if f["filament_id"] == "GFT99")
+
+
+def test_a_retired_preset_yields_to_a_current_one(fake_checkout, tmp_path):
+    out = tmp_path / "cat.json"
+    taken_name = {**_OLD_PRESET, "name": "Test PETG @BBL A1M", "setting_id": "GFSOLD9_01"}
+    taken_id = {**_OLD_PRESET, "name": "Old PLA @BBL X1C", "setting_id": "GFST99_00"}
+    _previous(out, [_OLD_FAMILY], [_OLD_PRESET, taken_name, taken_id], checkout=fake_checkout.name)
+    _run(fake_checkout, out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    by_name = {p["name"]: p for p in data["presets"]}
+    assert by_name["Test PETG @BBL A1M"]["filament_id"] == "GFT99"
+    assert [p["filament_id"] for p in data["presets"] if p["setting_id"] == "GFST99_00"] == ["GFT99"]
+    assert "Old PLA @BBL X1C" not in by_name and "Old PLA @BBL A1M" in by_name
+
+
+def test_a_catalog_it_cannot_carry_from_is_refused(fake_checkout, tmp_path):
+    """Writing over another slicer's catalog, or one it cannot read, would drop
+    retired families unseen: refused, the file left as it was, until --fresh."""
+    out = tmp_path / "cat.json"
+    _previous(out, [_OLD_FAMILY], [_OLD_PRESET], checkout="SomeOtherSlicer")
+    before = out.read_text(encoding="utf-8")
+    result = _run(fake_checkout, out)
+    assert result.returncode != 0 and "--fresh" in result.stderr
+    assert out.read_text(encoding="utf-8") == before
+    out.write_text("{not json", encoding="utf-8")
+    result = _run(fake_checkout, out)
+    assert result.returncode != 0 and "--fresh" in result.stderr
+
+    fresh = subprocess.run(
+        [sys.executable, str(SCRIPT), str(fake_checkout), "--out", str(out), "--tag", "vTEST", "--fresh"],
+        capture_output=True,
+        text=True,
+    )
+    assert fresh.returncode == 0, fresh.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert all(f["filament_id"] != "GFOLD9" for f in data["families"])
 
 
 def test_output_is_sorted_and_deterministic(fake_checkout, tmp_path):
@@ -323,11 +450,23 @@ def test_shipped_orca_catalog_golden():
     assert any(p["name"] == "Generic PETG @BBL A1M" for p in data["presets"])
     # v2.5.4 (2026-12-18, the sidecar's Orca): Orca 2.5 moved the third-party
     # BBL filaments to OrcaFilamentLibrary with Orca ids of their own; only the
-    # ones its table maps to a Bambu id are families (one preset today), so
-    # BETA, Polymaker and the rest left the catalog. A count change means a
-    # re-distill: pin the new count here only together with that catalog.
+    # ones its table maps to a Bambu id are current families (one preset
+    # today). The 82 families of v2.4.2 that left (BETA, Panchroma, Generic
+    # SBS …) are carried as retired, so the spools naming them keep their link.
+    # A count change means a re-distill: pin the new counts here only together
+    # with that catalog.
     assert data["source"]["tag"] == "v2.5.4"
     assert next(p for p in data["presets"] if p["name"] == "Fiberon PETG-ESD @BBL X1")["filament_id"] == "GFL06"
-    assert "BABB00" not in fam and all(f["vendor"] != "BETA" for f in data["families"])
-    assert fam["GFL00"]["alias"] == "PolyLite PLA"  # a third-party filament Bambu ships keeps its family
-    assert len(data["presets"]) == 1929
+    assert fam["GFL00"]["alias"] == "PolyLite PLA" and "retired" not in fam["GFL00"]
+    assert fam["BABB00"] == {
+        "alias": "BETA ABS",
+        "filament_id": "BABB00",
+        "filament_type": "ABS",
+        "is_support": False,
+        "retired": True,
+        "vendor": "BETA",
+    }
+    assert fam["GFLSBS99"]["alias"] == "Generic SBS" and fam["GFLSBS99"]["retired"] is True
+    retired = {f["filament_id"] for f in data["families"] if f.get("retired")}
+    assert (len(data["families"]) - len(retired), len(retired)) == (100, 82)
+    assert sum(p["filament_id"] not in retired for p in data["presets"]) == 1929
