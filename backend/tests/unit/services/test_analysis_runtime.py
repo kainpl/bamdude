@@ -782,9 +782,14 @@ async def test_service_death_during_parse_degrades_request_and_recovers(tmp_path
 @pytest.mark.asyncio
 async def test_shared_broker_stops_only_after_both_services(tmp_path):
     from backend.app.services import analysis_runtime, preview_runtime
-    from backend.app.services.local_worker_broker import get_local_worker_broker, stop_local_worker_broker
+    from backend.app.services.local_worker_broker import (
+        get_local_worker_broker,
+        start_local_worker_broker,
+        stop_local_worker_broker,
+    )
 
     (tmp_path / "archive").mkdir()
+    await start_local_worker_broker(tmp_path)  # the worker group starts it before its members
     await preview_runtime.start_preview_runtime(tmp_path)
     broker = get_local_worker_broker()
     assert broker is not None

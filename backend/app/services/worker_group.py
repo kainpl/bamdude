@@ -1,0 +1,461 @@
+"""The worker group: every worker on the shared local broker, started and stopped by one protocol.
+
+A member is a registry entry with a start, a one-shot stop that answers whether the member's processes are
+proven gone, and a health read. The lifespan, the broker's supervision, a data restore and shutdown start and
+stop members only here, and read their health only through :meth:`WorkerGroup.member_health` (worker group spec,
+vault ``60-specs/worker-group-supervision-spec``; invariant ``inv-worker-group-one-protocol``).
+
+Member callbacks import their modules lazily and look functions up as module attributes when called, so the
+modules stay importable on their own and a test's ``monkeypatch`` reaches them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class StartContext:
+    base: Path
+    app_dir: Path
+    #: The process's own start (the lifespan); False for a restart of the group after the broker was lost.
+    first: bool
+
+
+@dataclass(frozen=True)
+class Member:
+    name: str
+    #: The modules that belong to this member (the invariant's guard matches broker and NATS importers by them).
+    modules: tuple[str, ...]
+    #: The member's key in ``/system/info``.
+    health_field: str
+    start: Callable[[StartContext], Awaitable[None]]
+    #: One stop of the current object; True when the member's processes are proven gone.
+    stop: Callable[[str], Awaitable[bool]]
+    #: The object one stop belongs to (``None`` when nothing of the member is running).
+    current: Callable[[], object | None]
+    health: Callable[..., Any] | None
+    #: Why a member without a health field of its own shares another's.
+    shared_field_reason: str | None = None
+
+
+# --- the members ----------------------------------------------------------------------------------------------
+
+#: The previous part render runtime's startup install of Node did not finish when it was stopped: the next start
+#: of the member asks it again (worker group spec §1, ``first=False``).
+_provision_owed = False
+
+
+async def _start_broker(ctx: StartContext) -> None:
+    from embedded_nats import RecoveryRequired
+
+    from backend.app.services import local_worker_broker
+
+    try:
+        await local_worker_broker.start_local_worker_broker(ctx.base)
+    except RecoveryRequired as exc:
+        from backend.app.services.preview_runtime import RECOVERY_GUIDE
+
+        # The reason is a closed diagnostic code of embedded-nats (lease_held, lease_identity_changed, ...),
+        # never a credential: without it a refused start cannot be told apart from the next one.
+        logger.warning(
+            "Local worker broker recovery refused: reason=%s marker=%s; follow %s",
+            exc.reason,
+            exc.marker_path,
+            RECOVERY_GUIDE,
+        )
+        raise
+
+
+async def _stop_broker(cause: str) -> bool:
+    from backend.app.services import local_worker_broker
+
+    return await local_worker_broker.stop_local_worker_broker()
+
+
+def _current_broker():
+    from backend.app.services import local_worker_broker
+
+    return local_worker_broker.get_local_worker_broker()
+
+
+def _broker_health() -> dict:
+    from backend.app.services import local_worker_broker
+
+    return local_worker_broker.get_local_worker_broker_health()
+
+
+async def _start_preview(ctx: StartContext) -> None:
+    from backend.app.services import preview_runtime
+
+    await preview_runtime.start_preview_runtime(ctx.base, ctx.app_dir)
+
+
+async def _stop_preview(cause: str) -> bool:
+    from backend.app.services import preview_runtime
+
+    return await preview_runtime.stop_preview_runtime()
+
+
+def _current_preview():
+    from backend.app.services import preview_runtime
+
+    return preview_runtime.runtime
+
+
+def _preview_health():
+    from backend.app.services import preview_runtime
+
+    return preview_runtime.get_preview_health()
+
+
+async def _start_preview_jobs(ctx: StartContext) -> None:
+    from backend.app.services import library_preview_jobs
+
+    library_preview_jobs.start_library_preview_jobs()  # volatile: nothing from an earlier start is replayed
+
+
+async def _stop_preview_jobs(cause: str) -> bool:
+    from backend.app.services import library_preview_jobs
+
+    return await library_preview_jobs.stop_library_preview_jobs(cause)
+
+
+def _current_preview_jobs():
+    from backend.app.services import library_preview_jobs
+
+    return library_preview_jobs.jobs
+
+
+async def _start_analysis(ctx: StartContext) -> None:
+    from backend.app.services import analysis_runtime
+
+    await analysis_runtime.start_analysis_runtime(ctx.base)
+
+
+async def _stop_analysis(cause: str) -> bool:
+    from backend.app.services import analysis_runtime
+
+    return await analysis_runtime.stop_analysis_runtime()
+
+
+def _current_analysis():
+    from backend.app.services import analysis_runtime
+
+    return analysis_runtime.runtime
+
+
+def _analysis_health() -> dict:
+    from backend.app.services import analysis_runtime
+
+    return analysis_runtime.get_analysis_health()
+
+
+async def _start_assembly(ctx: StartContext) -> None:
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    try:
+        await assembly_runtime.start_assembly_runtime(ctx.base)
+    except Exception:
+        logger.exception("Assembly service unavailable at startup")
+
+
+async def _stop_assembly(cause: str) -> bool:
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    return await assembly_runtime.stop_assembly_runtime()
+
+
+def _current_assembly():
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    return assembly_runtime.runtime
+
+
+def _assembly_health() -> dict:
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    return assembly_runtime.get_assembly_health()
+
+
+async def _start_library_file(ctx: StartContext) -> None:
+    from backend.app.services import library_file_runtime, queue_sources
+
+    try:
+        await library_file_runtime.start_library_file_runtime(ctx.base)
+        if ctx.first:
+            # Lifespan start only: a data restore closed raw upload writes until the process restarts, and a
+            # restart of the group never reopens them (worker group spec §1).
+            library_file_runtime.upload_writes.reopen()
+    except Exception:
+        logger.exception("Library file service unavailable at startup")
+        return
+    queue_sources.wake_describer()  # its passes since the service went away stopped at the service's refusal
+
+
+async def _stop_library_file(cause: str) -> bool:
+    from backend.app.services import library_file_runtime
+
+    return await library_file_runtime.stop_library_file_runtime()
+
+
+def _current_library_file():
+    from backend.app.services import library_file_runtime
+
+    return library_file_runtime.runtime
+
+
+def _library_file_health() -> dict:
+    from backend.app.services import library_file_runtime
+
+    return library_file_runtime.get_library_file_health()
+
+
+async def _start_part_render(ctx: StartContext) -> None:
+    global _provision_owed
+    from backend.app.services import part_render_scheduler
+
+    # A kept scheduler belongs to an earlier start; its stored answer must never read as this start's proof.
+    part_render_scheduler.scheduler = None
+    provision, _provision_owed = ctx.first or _provision_owed, False
+    try:
+        await part_render_scheduler.start_part_render(ctx.base, ctx.app_dir, provision=provision)
+    except Exception:
+        logger.exception("Part render service unavailable at startup")
+
+
+async def _stop_part_render(cause: str) -> bool:
+    global _provision_owed
+    from backend.app.services import part_render_runtime, part_render_scheduler
+
+    _provision_owed = _provision_owed or part_render_runtime.part_render_provisioning_unfinished()
+    proven = await part_render_scheduler.stop_part_render_scheduler(cause)
+    await part_render_runtime.stop_part_render_runtime()
+    return proven
+
+
+def _current_part_render():
+    from backend.app.services import part_render_runtime, part_render_scheduler
+
+    return part_render_scheduler.scheduler or part_render_runtime.runtime
+
+
+def _part_render_health(**kwargs) -> dict:
+    from backend.app.services import part_render_runtime
+
+    return part_render_runtime.get_part_render_health(**kwargs)
+
+
+_S = "backend.app.services."
+
+MEMBERS: dict[str, Member] = {
+    "broker": Member(
+        "broker",
+        (_S + "local_worker_broker",),
+        "worker_broker",
+        _start_broker,
+        _stop_broker,
+        _current_broker,
+        _broker_health,
+    ),
+    "preview": Member(
+        "preview",
+        (_S + "preview_runtime",),
+        "preview",
+        _start_preview,
+        _stop_preview,
+        _current_preview,
+        _preview_health,
+    ),
+    "library_preview_jobs": Member(
+        "library_preview_jobs",
+        (_S + "library_preview_jobs",),
+        "preview",
+        _start_preview_jobs,
+        _stop_preview_jobs,
+        _current_preview_jobs,
+        None,
+        shared_field_reason="its jobs run on the preview runtime, whose state is theirs",
+    ),
+    "analysis": Member(
+        "analysis",
+        (_S + "analysis_runtime",),
+        "analysis_worker",
+        _start_analysis,
+        _stop_analysis,
+        _current_analysis,
+        _analysis_health,
+    ),
+    "assembly": Member(
+        "assembly",
+        (_S + "assembly.runtime",),
+        "assembly_worker",
+        _start_assembly,
+        _stop_assembly,
+        _current_assembly,
+        _assembly_health,
+    ),
+    "library_file": Member(
+        "library_file",
+        (_S + "library_file_runtime",),
+        "library_file_worker",
+        _start_library_file,
+        _stop_library_file,
+        _current_library_file,
+        _library_file_health,
+    ),
+    "part_render": Member(
+        "part_render",
+        (_S + "part_render_scheduler", _S + "part_render_runtime"),
+        "part_render_worker",
+        _start_part_render,
+        _stop_part_render,
+        _current_part_render,
+        _part_render_health,
+    ),
+}
+
+START_ORDER: tuple[str, ...] = (
+    "broker",
+    "preview",
+    "library_preview_jobs",
+    "analysis",
+    "assembly",
+    "library_file",
+    "part_render",
+)
+#: Shutdown's order of today: part render first, the jobs before the runtime they run on, the broker last.
+STOP_ORDER: tuple[str, ...] = (
+    "part_render",
+    "library_preview_jobs",
+    "preview",
+    "library_file",
+    "assembly",
+    "analysis",
+    "broker",
+)
+
+
+def _answer(task: asyncio.Task) -> bool:
+    if task.cancelled() or task.exception() is not None:
+        return False
+    return bool(task.result())
+
+
+class WorkerGroup:
+    def __init__(self) -> None:
+        #: Serialises the group's STARTS: the lifespan's first start and every restart cycle. Stops never take it.
+        self.lock = asyncio.Lock()
+        #: One per process: the inbox notices' episode key.
+        self.run_id = uuid.uuid4().hex
+        self.closed = False
+        #: Members whose stop did not prove their processes gone: never started again in this process.
+        self.blocked: set[str] = set()
+        self._stops: dict[str, tuple[object | None, asyncio.Task]] = {}
+        #: Members whose bounded stop ran out once: a later walk does not wait for them again.
+        self._exhausted: set[str] = set()
+
+    # --- starts -------------------------------------------------------------------------------------------------
+
+    async def start(self, base: Path, app_dir: Path, *, first: bool) -> None:
+        """Start every member in the start order, under the group's lock; a member that fails to start shows its
+        own reason and the rest start."""
+        ctx = StartContext(base=Path(base), app_dir=Path(app_dir), first=first)
+        async with self.lock:
+            for name in START_ORDER:
+                if self.closed:
+                    return
+                if name in self.blocked:
+                    continue
+                await self._start_member(name, ctx)
+
+    async def _start_member(self, name: str, ctx: StartContext) -> BaseException | None:
+        """Start one member; the exception it failed with, or None. A start cancelled midway (``close()``) is
+        stopped here, by the member's own stop: the start itself is not relied on to clean up."""
+        member = MEMBERS[name]
+        self._exhausted.discard(name)
+        try:
+            await member.start(ctx)
+        except asyncio.CancelledError:
+            await self.stop_member(name, "cancelled")
+            raise
+        except Exception as exc:
+            # The type only: a connection error's text may carry the broker's token.
+            logger.warning("Worker group: %s did not start: %s", name, type(exc).__name__)
+            return exc
+        return None
+
+    # --- stops --------------------------------------------------------------------------------------------------
+
+    async def stop_member(self, name: str, cause: str, *, within: float | None = None) -> bool:
+        """The one stop of the member's current object; True when its processes are proven gone.
+
+        A second caller for the same object waits for the same stop and hears its answer; with nothing running,
+        the last stop's answer stands (True when there was none). ``within`` bounds the answer, never the stop:
+        past it the caller hears False, the stop goes on, and :meth:`stop` does not wait for it again."""
+        member = MEMBERS[name]
+        current = member.current()
+        entry = self._stops.get(name)
+        if entry is not None and (current is None or entry[0] is current):
+            task = entry[1]
+        elif current is None:
+            return True
+        else:
+            task = asyncio.ensure_future(self._run_stop(member, cause))
+            task.set_name(f"worker-group-stop-{name}")
+            self._stops[name] = (current, task)
+        if within is not None:
+            done, _ = await asyncio.wait({task}, timeout=within)
+            if task not in done:
+                self._exhausted.add(name)
+                return False
+            return _answer(task)
+        try:
+            return await asyncio.shield(task)  # a cancelled caller never cancels the stop it waits for
+        except asyncio.CancelledError:
+            if task.cancelled():
+                return False
+            raise
+
+    async def _run_stop(self, member: Member, cause: str) -> bool:
+        began = time.monotonic()
+        try:
+            proven = bool(await member.stop(cause))
+        except Exception:
+            logger.warning("Worker group: %s stop failed; its end is not proven", member.name, exc_info=True)
+            proven = False
+        logger.info(
+            "Worker group: %s stopped proven=%s in %.1fs (cause=%s)",
+            member.name,
+            proven,
+            time.monotonic() - began,
+            cause,
+        )
+        return proven
+
+    async def stop(self, cause: str) -> dict[str, bool]:
+        """Stop every member in the stop order. Never halts on an unproven answer: the broker always stops. A
+        member that answered already is not stopped again, one whose bounded stop ran out is not waited for."""
+        results: dict[str, bool] = {}
+        for name in STOP_ORDER:
+            if name in self._exhausted:
+                entry = self._stops.get(name)
+                results[name] = entry is not None and entry[1].done() and _answer(entry[1])
+                continue
+            results[name] = await self.stop_member(name, cause)
+        return results
+
+    def reset_for_tests(self) -> None:
+        self.__init__()
+
+
+group = WorkerGroup()

@@ -1221,27 +1221,18 @@ def get_preview_health() -> PreviewHealth:
 
 
 async def start_preview_runtime(base: Path, app_dir: Path | None = None):
+    """Start the runtime on the worker group's broker. The group starts the broker before this; without one the
+    runtime shows the broker's own reason (``recovery_required`` / ``startup_failed``) and starts nothing."""
     global runtime
-    from backend.app.services.local_worker_broker import start_local_worker_broker
+    from backend.app.services.local_worker_broker import get_local_worker_broker, get_local_worker_broker_health
 
     if _stopping is not None:
         raise RuntimeError("the previous preview runtime is still stopping")  # never a replacement beside it
     runtime = PreviewRuntime(base / ".cache" / "preview-service", app_dir=app_dir)
-    try:
-        broker = await start_local_worker_broker(base)
-    except Exception as exc:
-        from embedded_nats import RecoveryRequired
-
-        runtime._unavailable("recovery_required" if isinstance(exc, RecoveryRequired) else "startup_failed", exc)
-        if isinstance(exc, RecoveryRequired):
-            # The reason is a closed diagnostic code of embedded-nats (lease_held, lease_identity_changed, ...),
-            # never a credential: without it a refused start cannot be told apart from the next one.
-            logger.warning(
-                "Preview broker recovery refused: reason=%s marker=%s; follow %s",
-                exc.reason,
-                exc.marker_path,
-                RECOVERY_GUIDE,
-            )
+    broker = get_local_worker_broker()
+    if broker is None:
+        refused = get_local_worker_broker_health().get("reason") == "recovery_required"
+        runtime._unavailable("recovery_required" if refused else "startup_failed")
         return
     runtime.shared_broker = broker
     await runtime.start()

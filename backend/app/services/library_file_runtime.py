@@ -371,7 +371,6 @@ async def start_library_file_runtime(base: Path):
     _start_failure = None
     runtime = LibraryFileRuntime(base, broker)
     await runtime.start()
-    upload_writes.reopen()  # Lifespan start only, never a worker restart after restore.
 
 
 async def stop_library_file_runtime() -> bool:

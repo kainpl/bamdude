@@ -13,14 +13,19 @@ APP = Path(__file__).resolve().parents[2] / "app"
 
 
 def test_the_lifespan_starts_part_render_after_the_library_worker_and_stops_it_first():
+    """Part render is the group's last member to start and its first to stop (worker group spec §1)."""
+    from backend.app.services.worker_group import START_ORDER, STOP_ORDER
+
+    assert START_ORDER.index("library_file") < START_ORDER.index("part_render") == len(START_ORDER) - 1
+    assert STOP_ORDER[0] == "part_render"
     text = (APP / "main.py").read_text(encoding="utf-8")
-    assert text.index("await start_library_file_runtime(") < text.index("await start_part_render(")
     shutdown = text.index("    # Shutdown")
-    assert (
-        shutdown
-        < text.index('await stop_part_render_scheduler("shutdown")')
-        < text.index("await stop_preview_runtime_within(", shutdown)
-    )
+    assert text.index("await worker_group.start(") < text.index("printer_file_runtime.reopen()") < shutdown
+    early = text.index('worker_group.stop_member("part_render", "shutdown")', shutdown)
+    preview = text.index('worker_group.stop_member("preview", "shutdown", within=10)', shutdown)
+    drain = text.index("await quiesce_upload_writes_at_shutdown()", shutdown)
+    late = text.index('await worker_group.stop("shutdown")', shutdown)
+    assert shutdown < early < preview < drain < late
 
 
 def test_a_restore_proves_vp_then_render_writer_before_the_database_is_replaced():
