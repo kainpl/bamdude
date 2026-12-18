@@ -15,10 +15,11 @@ whose stock has moved (assembled, received, issued or written off — spec
 workshop-product-variants, rule 13), and a parts line of this part alone (a parts line
 needs at least one part). The dialog names both before the person sends.
 
-Lock order (WS-13 E1 BL0), after the caller's product gate: every order with a line of
-the product, ascending — BEFORE the active set is read, so a cancel or a reactivation
-(which take the order's lock) is either wholly before the read or wholly after the
-commit; then the stock positions of every line and of the configuration it moves to,
+Lock order (WS-13 E1 BL0), after the caller's product gate: every order, whatever its
+status, with a line whose kit holds the part, ascending — BEFORE the active set is read,
+so a cancel or a reactivation (which take the order's lock) is either wholly before the
+read or wholly after the commit. Behind the product gate no line of the product is added
+or reconfigured, so the kits read before those locks hold; then the stock positions of every line and of the configuration it moves to,
 ascending; the lines, ascending. The caller takes the part-delete NOWAIT footprint only
 afterwards.
 """
@@ -79,32 +80,23 @@ class WantingOrder:
     blocked: Blocked | None
 
 
-async def lock_product_orders(db: AsyncSession, product_id: int) -> None:
-    """Every order with a line of the product, ascending — whatever its status, since the
-    status is what the next read asks."""
-    ids = (
-        (await db.execute(select(ProjectLine.project_id).where(ProjectLine.product_id == product_id).distinct()))
-        .scalars()
-        .all()
-    )
-    await order_fulfilment.lock_orders(db, ids)
+async def lock_holding_orders(db: AsyncSession, part: ProductPart) -> None:
+    """Every order whose line's kit holds ``part``, ascending — whatever its status, since
+    the status is what :func:`lines_wanting` asks next. Call behind the product gate."""
+    await order_fulfilment.lock_orders(db, {w.line.project_id for w in await _lines_holding(db, part, active=False)})
 
 
 async def lines_wanting(db: AsyncSession, part: ProductPart) -> list[Wanting]:
     """The lines of active orders whose current kit holds ``part`` — by its composition
     identity, read through the line composition's one reader."""
-    lines = list(
-        (
-            await db.execute(
-                select(ProjectLine)
-                .join(Project, Project.id == ProjectLine.project_id)
-                .where(ProjectLine.product_id == part.product_id, Project.status == "active")
-                .order_by(ProjectLine.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    return await _lines_holding(db, part, active=True)
+
+
+async def _lines_holding(db: AsyncSession, part: ProductPart, *, active: bool) -> list[Wanting]:
+    query = select(ProjectLine).where(ProjectLine.product_id == part.product_id).order_by(ProjectLine.id)
+    if active:
+        query = query.join(Project, Project.id == ProjectLine.project_id).where(Project.status == "active")
+    lines = list((await db.execute(query)).scalars().all())
     if not lines:
         return []
     catalog = (await db.execute(select(ProductPart).where(ProductPart.product_id == part.product_id))).scalars().all()
@@ -155,8 +147,9 @@ async def orders_wanting(db: AsyncSession, part: ProductPart) -> list[WantingOrd
 
 
 async def lock(db: AsyncSession, part: ProductPart, wanting: list[Wanting]) -> None:
-    """The positions and the lines, then the lines that refuse — before a byte is written.
-    The caller holds the orders (:func:`lock_product_orders`) and read ``wanting`` behind them."""
+    """Before a byte is written: a parts line of this part alone refuses at once; then the
+    positions and the lines are locked and a line whose stock moved refuses. The caller holds
+    the orders (:func:`lock_holding_orders`) and read ``wanting`` behind them."""
     alone = [w for w in wanting if w.alone]
     if alone:
         raise LineNotChangeable(code_for("order", min(w.line.project_id for w in alone)), "parts_alone")

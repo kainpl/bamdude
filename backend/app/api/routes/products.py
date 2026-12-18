@@ -1894,8 +1894,8 @@ async def delete_part(
         # a lower class after a higher one (WS-13 E1 BL0).
         # The orders first, then what they want: a cancel or a reactivation takes the
         # order's lock, so the active set read behind it holds until the commit.
-        await order_part_removal.lock_product_orders(db, product.id)
         part = await _part(db, await _get(db, product_id, fresh=True), part_id)
+        await order_part_removal.lock_holding_orders(db, part)
         wanting = await order_part_removal.lines_wanting(db, part)
         if wanting:
             await ensure_consequence(creds, Permission.ORDERS_UPDATE)

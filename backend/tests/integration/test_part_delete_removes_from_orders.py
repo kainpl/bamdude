@@ -198,6 +198,7 @@ async def test_the_removal_asks_the_right_to_change_orders(committing_client, db
     )
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "consequence_right_required"
+    assert refused.json()["detail"]["right"] == "orders:update"
     assert await db_session.get(ProductPart, clip_kit["clip"], populate_existing=True) is not None
     assert (await _kit(db_session, clip_kit))["A"] == {"body": 1, "clip": 3}
     # Without the flag the same person deletes the part; the orders keep it.
@@ -221,6 +222,7 @@ async def test_a_line_holding_ready_units_asks_stock_move_and_gives_them_back(co
     )
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "consequence_right_required"
+    assert refused.json()["detail"]["right"] == "stock:move"
     assert (await _kit(db_session, clip_kit))["A"] == {"body": 1, "clip": 3}
     await _user(
         db_session, "pdo_keeper", ["products:read", "products:update", "orders:read", "orders:update", "stock:move"]
