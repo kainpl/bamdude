@@ -1290,20 +1290,6 @@ async def stop_preview_runtime() -> bool:
         raise
 
 
-async def stop_preview_runtime_within(seconds: float) -> bool:
-    """The same stop, its answer bounded (Codex A-R2): an attempt inside an owned read of a hung share cannot be
-    cancelled out of it, so past ``seconds`` the caller hears False while the stop goes on, owned and shared — the
-    slot and the staging stay held, the singleton stays until that stop ends proven, and a later call waits for the
-    same stop rather than starting another (or hears its negative answer again)."""
-    task = _stop_task()
-    if task is None:
-        return True
-    done, _ = await asyncio.wait({task}, timeout=seconds)
-    if task not in done or task.cancelled() or task.exception() is not None:
-        return False
-    return task.result()
-
-
 @asynccontextmanager
 async def preview_attempt(inputs, **kwargs):
     if runtime is None:

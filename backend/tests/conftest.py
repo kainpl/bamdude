@@ -155,6 +155,15 @@ def _log_handler_formatters_restored():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_worker_group(monkeypatch):
+    """Every test gets a worker group of its own: a restore closes the group for good, and that must not reach
+    the next test."""
+    from backend.app.services import worker_group
+
+    monkeypatch.setattr(worker_group, "group", worker_group.WorkerGroup())
+
+
+@pytest.fixture(autouse=True)
 def _virtual_printer_sign_ins_start_uncounted():
     """Every test starts with no virtual-printer sign-in counted against any address.
 

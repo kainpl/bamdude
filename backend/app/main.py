@@ -14691,6 +14691,9 @@ async def _application_lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    # Worker group spec §3: nothing restarts from here on; a cycle still running past 10 s goes on owned.
+    if not await worker_group.close("shutdown", within=10):
+        logging.getLogger(__name__).warning("Worker group restart cycle was still running at shutdown")
     from backend.app.services.auto_queue_return_runtime import auto_queue_return_runtime
 
     auto_queue_return_runtime.close_admission()

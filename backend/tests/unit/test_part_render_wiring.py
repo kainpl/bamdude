@@ -21,6 +21,8 @@ def test_the_lifespan_starts_part_render_after_the_library_worker_and_stops_it_f
     text = (APP / "main.py").read_text(encoding="utf-8")
     shutdown = text.index("    # Shutdown")
     assert text.index("await worker_group.start(") < text.index("printer_file_runtime.reopen()") < shutdown
+    close = text.index('await worker_group.close("shutdown", within=10)', shutdown)
+    assert close < text.index("auto_queue_return_runtime.close_admission()", shutdown)
     early = text.index('worker_group.stop_member("part_render", "shutdown")', shutdown)
     preview = text.index('worker_group.stop_member("preview", "shutdown", within=10)', shutdown)
     drain = text.index("await quiesce_upload_writes_at_shutdown()", shutdown)
@@ -51,6 +53,7 @@ async def test_the_restore_gate_refuses_an_attempt_whose_end_is_not_proven(monke
         return False
 
     monkeypatch.setattr(part_render_scheduler, "stop_part_render_scheduler", unproven)
+    monkeypatch.setattr(part_render_scheduler, "scheduler", object())  # a running scheduler for the group to stop
     with pytest.raises(HTTPException) as refused:
         await settings_routes._quiesce_part_render()
     assert refused.value.status_code == 409
@@ -64,6 +67,7 @@ async def test_the_restore_gate_lets_a_proven_stop_through(monkeypatch):
         return True
 
     monkeypatch.setattr(part_render_scheduler, "stop_part_render_scheduler", proven)
+    monkeypatch.setattr(part_render_scheduler, "scheduler", object())
     await settings_routes._quiesce_part_render()
 
 
