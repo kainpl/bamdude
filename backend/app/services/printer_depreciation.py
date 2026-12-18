@@ -25,7 +25,15 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.database import take_write_lock
+from backend.app.models.printer import Printer
+from backend.app.models.printer_valuation import PrinterValuation
+from backend.app.services.maintenance_reset import Performer
 from backend.app.services.wear_cost import PRECISION, _positive
 
 _HOUR = 3600.0
@@ -102,6 +110,169 @@ def standing_at(valuation, runtime_seconds: int) -> Standing:
         hours_since=hours_since,
         fully_depreciated=remaining_now <= 0,
     )
+
+
+class DepreciationRefusal(Exception):
+    """A valuation write that is refused: an English sentence, translated at the API boundary."""
+
+    def __init__(self, code: str, status: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.message = message
+
+
+ALREADY_COMMISSIONED = "This printer is already commissioned. Revalue it instead."
+NOT_COMMISSIONED = "This printer has not been commissioned yet."
+NOT_LATEST_VALUATION = "Only the printer's latest valuation can be deleted."
+WORKED_BELOW_COUNTER = "The hours already worked cannot be fewer than the hours BamDude has counted for this printer."
+RESIDUAL_WITHOUT_LIFE = "A residual value needs hours of life left to be spread over."
+
+#: Hours closer than this are the same reading (the form rounds to hundredths).
+_SAME_HOURS = 0.005
+
+
+async def _lock_printer(db: AsyncSession, printer_id: int) -> tuple[int, float]:
+    """Serialise the printer's valuation writes; its ``(runtime_seconds, print_hours_offset)`` as stored now."""
+    await take_write_lock(db, Printer.__table__, printer_id)
+    row = (
+        await db.execute(
+            select(Printer.runtime_seconds, Printer.print_hours_offset)
+            .where(Printer.id == printer_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).one()
+    return int(row.runtime_seconds or 0), float(row.print_hours_offset or 0.0)
+
+
+async def valuations(db: AsyncSession, printer_id: int) -> list[PrinterValuation]:
+    """The printer's valuations, oldest anchor first (the order :func:`charge` reads them in)."""
+    return list(
+        (
+            await db.execute(
+                select(PrinterValuation)
+                .where(PrinterValuation.printer_id == printer_id)
+                .order_by(PrinterValuation.runtime_anchor, PrinterValuation.id)
+            )
+        ).scalars()
+    )
+
+
+async def _latest(db: AsyncSession, printer_id: int) -> PrinterValuation | None:
+    return await db.scalar(
+        select(PrinterValuation)
+        .where(PrinterValuation.printer_id == printer_id)
+        .order_by(PrinterValuation.id.desc())
+        .limit(1)
+    )
+
+
+def _row(printer_id: int, kind: str, runtime: int, hours: float, performer: Performer, **values) -> PrinterValuation:
+    return PrinterValuation(
+        printer_id=printer_id,
+        kind=kind,
+        recorded_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        runtime_anchor=runtime,
+        hours_at=round(hours, 2),
+        created_by_user_id=performer.user_id,
+        created_by_name=performer.name,
+        **values,
+    )
+
+
+async def commission(
+    db: AsyncSession,
+    printer: Printer,
+    *,
+    new_price: float,
+    full_life_hours: float,
+    worked_hours: float | None,
+    paid_price: float | None,
+    note: str | None,
+    performer: Performer,
+) -> PrinterValuation:
+    """Commission ``printer``. ``worked_hours`` None = the printer's hours now; a larger number sets
+    them (through ``printer_hours``, the offset's one writer); a smaller one than BamDude counted is
+    refused. Flushes; the caller commits."""
+    runtime, offset = await _lock_printer(db, printer.id)
+    if await _latest(db, printer.id) is not None:
+        raise DepreciationRefusal("already_commissioned", 409, ALREADY_COMMISSIONED)
+    runtime_hours = runtime / _HOUR
+    total = runtime_hours + offset
+    worked = total if worked_hours is None else float(worked_hours)
+    if worked < runtime_hours - _SAME_HOURS:
+        raise DepreciationRefusal("worked_below_counter", 422, WORKED_BELOW_COUNTER)
+    if abs(worked - total) > _SAME_HOURS:
+        from backend.app.services import printer_hours
+
+        await printer_hours.set_total(db, printer, worked)
+    residual, remaining = commissioning_values(
+        new_price=new_price, full_life_hours=full_life_hours, worked_hours=worked, paid_price=paid_price
+    )
+    row = _row(
+        printer.id,
+        "commission",
+        runtime,
+        worked,
+        performer,
+        new_price=float(new_price),
+        full_life_hours=float(full_life_hours),
+        paid_price=None if paid_price is None else float(paid_price),
+        residual_value=residual,
+        remaining_hours=remaining,
+        note=note,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def revalue(
+    db: AsyncSession,
+    printer: Printer,
+    *,
+    residual_value: float,
+    remaining_hours: float,
+    note: str | None,
+    performer: Performer,
+) -> PrinterValuation:
+    """A new valuation of a commissioned ``printer`` from now on. Flushes; the caller commits."""
+    runtime, offset = await _lock_printer(db, printer.id)
+    if await _latest(db, printer.id) is None:
+        raise DepreciationRefusal("not_commissioned", 409, NOT_COMMISSIONED)
+    residual, remaining = _number(residual_value), _number(remaining_hours)
+    if residual > 0 and remaining <= 0:
+        raise DepreciationRefusal("residual_without_life", 422, RESIDUAL_WITHOUT_LIFE)
+    row = _row(
+        printer.id,
+        "revaluation",
+        runtime,
+        runtime / _HOUR + offset,
+        performer,
+        residual_value=residual,
+        remaining_hours=remaining,
+        note=note,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def delete_latest(db: AsyncSession, printer: Printer, valuation_id: int) -> None:
+    """Delete ``printer``'s newest valuation (a mistaken one); the one before it applies again.
+    The printer's hours stay as they are (owner, 2026-12-18) and no stamped print changes."""
+    await _lock_printer(db, printer.id)
+    latest = await _latest(db, printer.id)
+    if latest is None or latest.id != valuation_id:
+        raise DepreciationRefusal("not_latest_valuation", 409, NOT_LATEST_VALUATION)
+    await db.execute(delete(PrinterValuation).where(PrinterValuation.id == latest.id))
+    await db.flush()
+
+
+async def forget_printer(db: AsyncSession, printer_id: int) -> None:
+    """A deleted printer's valuations go with it (SQLite keeps foreign keys off)."""
+    await db.execute(delete(PrinterValuation).where(PrinterValuation.printer_id == printer_id))
 
 
 def charge(valuations: Sequence, *, runtime_start: int, runtime_end: int, flat_rate) -> Charge | None:
