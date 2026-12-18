@@ -845,6 +845,14 @@ def get_part_render_health(*, cached_only: bool = False) -> dict:
     return runtime.health(cached_only=True) if cached_only else runtime.health()
 
 
+def part_render_provisioning_unfinished() -> bool:
+    """Whether the current runtime's startup install of Node began and did not finish (running or cancelled)."""
+    task = runtime.provisioning if runtime is not None else None
+    if task is None:
+        return False
+    return not task.done() or task.cancelled()
+
+
 def get_part_render_runtime() -> PartRenderRuntime | None:
     return runtime
 

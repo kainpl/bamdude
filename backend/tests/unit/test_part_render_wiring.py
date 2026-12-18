@@ -17,7 +17,9 @@ def test_the_lifespan_starts_part_render_after_the_library_worker_and_stops_it_f
     assert text.index("await start_library_file_runtime(") < text.index("await start_part_render(")
     shutdown = text.index("    # Shutdown")
     assert (
-        shutdown < text.index("await stop_part_render()") < text.index("await stop_preview_runtime_within(", shutdown)
+        shutdown
+        < text.index('await stop_part_render_scheduler("shutdown")')
+        < text.index("await stop_preview_runtime_within(", shutdown)
     )
 
 

@@ -237,7 +237,7 @@ async def test_the_process_start_provisions_a_native_install_without_node(tmp_pa
     monkeypatch.setattr(part_render_scheduler, "start_part_render_runtime", started)
     monkeypatch.setattr(part_render_scheduler, "PartRenderScheduler", Scheduler)
     monkeypatch.setattr(part_render_scheduler, "scheduler", None)
-    await part_render_scheduler.start_part_render(tmp_path / "data", app_dir)
+    await part_render_scheduler.start_part_render(tmp_path / "data", app_dir, provision=True)
     try:
         assert runtime.provisioning is not None
         assert runtime.node_reason == "runtime_provisioning"
@@ -398,7 +398,7 @@ async def test_a_failing_install_kind_probe_never_stops_the_scheduler(tmp_path, 
     monkeypatch.setattr(part_render_scheduler, "PartRenderScheduler", Scheduler)
     monkeypatch.setattr(part_render_scheduler, "scheduler", None)
     with caplog.at_level(logging.INFO):
-        await part_render_scheduler.start_part_render(tmp_path / "data", tmp_path / "install")
+        await part_render_scheduler.start_part_render(tmp_path / "data", tmp_path / "install", provision=True)
     assert started == [True]
     assert runtime.provisioning is None and runtime.node_reason == "runtime_missing"
     assert "PermissionError" in caplog.text and str(tmp_path) not in caplog.text

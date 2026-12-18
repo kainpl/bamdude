@@ -374,13 +374,32 @@ async def start_library_file_runtime(base: Path):
     upload_writes.reopen()  # Lifespan start only, never a worker restart after restore.
 
 
-async def stop_library_file_runtime():
+async def stop_library_file_runtime() -> bool:
+    """Stop the worker; True when its end is proven (no uncertain child). Only a proven stop clears ``runtime``.
+    Raw upload writes are not this stop's: they need no broker, and a worker restart leaves them open."""
     global runtime
-    if not await upload_writes.quiesce():
-        logger.warning("Library upload writes were still running at shutdown")
-    if runtime:
-        await runtime.stop()
+    stopping = runtime
+    if stopping is None:
+        return True
+    try:
+        await stopping.stop()
+    except Exception:
+        logger.warning("Library file service stop failed; its ownership stays unproven", exc_info=True)
+        return False
+    if stopping.uncertain:
+        return False
+    if runtime is stopping:
         runtime = None
+    return True
+
+
+async def quiesce_upload_writes_at_shutdown(seconds: float = 30.0) -> bool:
+    """Shutdown's own step: close raw upload writes and wait for them, bounded; a write that outlives the wait
+    is logged and keeps running to its end."""
+    if await upload_writes.quiesce(seconds):
+        return True
+    logger.warning("Library upload writes were still running at shutdown")
+    return False
 
 
 def get_library_file_runtime() -> LibraryFileRuntime:

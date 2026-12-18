@@ -14634,7 +14634,11 @@ async def _application_lifespan(app: FastAPI):
         await start_assembly_runtime(Path(app_settings.base_dir))
     except Exception:
         logging.getLogger(__name__).exception("Assembly service unavailable at startup")
-    from backend.app.services.library_file_runtime import start_library_file_runtime, stop_library_file_runtime
+    from backend.app.services.library_file_runtime import (
+        quiesce_upload_writes_at_shutdown,
+        start_library_file_runtime,
+        stop_library_file_runtime,
+    )
 
     try:
         await start_library_file_runtime(Path(app_settings.base_dir))
@@ -14698,10 +14702,11 @@ async def _application_lifespan(app: FastAPI):
             )
     except Exception:
         logging.getLogger(__name__).exception("Timelapse edit jobs could not be reset at startup")
-    from backend.app.services.part_render_scheduler import start_part_render, stop_part_render
+    from backend.app.services.part_render_runtime import stop_part_render_runtime
+    from backend.app.services.part_render_scheduler import start_part_render, stop_part_render_scheduler
 
     try:
-        await start_part_render(Path(app_settings.base_dir), Path(app_settings.app_dir))
+        await start_part_render(Path(app_settings.base_dir), Path(app_settings.app_dir), provision=True)
     except Exception:
         logging.getLogger(__name__).exception("Part render service unavailable at startup")
     # What a killed process left of a streamed model import (its own old ``.part`` files only).
@@ -14738,7 +14743,9 @@ async def _application_lifespan(app: FastAPI):
 
     await drain_runtime_operations(timeout=10)
     revoke_print_effects(printer_manager)
-    await stop_part_render()  # its attempt ends with its proof before any worker or the broker goes
+    # its attempt ends with its proof before any worker or the broker goes
+    await stop_part_render_scheduler("shutdown")
+    await stop_part_render_runtime()
     from backend.app.services import part_images
 
     await part_images.shutdown()  # events and photo removals already started finish, or are cancelled
@@ -14947,6 +14954,7 @@ async def _application_lifespan(app: FastAPI):
             "Archive video operations did not end before shutdown; admission stays closed"
         )
     printer_manager.disconnect_all()
+    await quiesce_upload_writes_at_shutdown()
     await stop_library_file_runtime()
     await stop_assembly_runtime()
     await stop_analysis_runtime()

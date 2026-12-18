@@ -183,8 +183,15 @@ async def start_local_worker_broker(base: Path) -> LocalWorkerBroker:
     return owner
 
 
-async def stop_local_worker_broker() -> None:
+async def stop_local_worker_broker() -> bool:
+    """Stop the broker; True when its stop did not fail (an exit before the stop is caught inside and is proven)."""
     global _owner
     owner, _owner = _owner, None
-    if owner:
+    if owner is None:
+        return True
+    try:
         await owner.stop()
+    except Exception:
+        logger.warning("Local worker broker stop failed; its end is not proven", exc_info=True)
+        return False
+    return True

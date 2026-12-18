@@ -560,11 +560,23 @@ async def start_assembly_runtime(base: Path) -> None:
     await runtime.start()
 
 
-async def stop_assembly_runtime() -> None:
+async def stop_assembly_runtime() -> bool:
+    """Stop the service; True when its jobs and children are proven gone (``quiesced``). Only a proven stop clears
+    ``runtime``, so a restore's ``assembly_quiesced()`` reads the unproven one (worker group spec §1)."""
     global runtime
-    if runtime:
-        await runtime.stop()
+    stopping = runtime
+    if stopping is None:
+        return True
+    try:
+        await stopping.stop()
+    except Exception:
+        logger.warning("Assembly service stop failed; its ownership stays unproven", exc_info=True)
+        return False
+    if not stopping.quiesced():
+        return False
+    if runtime is stopping:
         runtime = None
+    return True
 
 
 async def run_assembly(
