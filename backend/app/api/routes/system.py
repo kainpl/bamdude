@@ -667,6 +667,7 @@ async def get_system_info(
     from backend.app.services.assembly.runtime import get_assembly_health
     from backend.app.services.camera_runtime import camera_runtime_health
     from backend.app.services.library_file_runtime import get_library_file_health
+    from backend.app.services.local_worker_broker import get_local_worker_broker_health
     from backend.app.services.part_render_runtime import get_part_render_health
 
     return {
@@ -681,6 +682,7 @@ async def get_system_info(
         "farm_startup": farm_startup_guard.status(),
         "preview": get_preview_health().model_dump(),
         "step_preview": await step_preview_state(),
+        "worker_broker": get_local_worker_broker_health(),
         "analysis_worker": get_analysis_health(),
         "assembly_worker": get_assembly_health(),
         "library_file_worker": get_library_file_health(),

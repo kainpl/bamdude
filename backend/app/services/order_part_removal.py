@@ -51,11 +51,11 @@ Blocked = Literal["stock_moved", "parts_alone"]
 
 
 class LineNotChangeable(Exception):
-    """A line of ``order_code`` refuses the removal, for ``reason``."""
+    """A line of the order coded ``order`` refuses the removal, for ``reason``."""
 
-    def __init__(self, order_code: str, reason: Blocked) -> None:
-        super().__init__(order_code, reason)
-        self.order_code = order_code
+    def __init__(self, order: str, reason: Blocked) -> None:
+        super().__init__(order, reason)
+        self.order = order
         self.reason = reason
 
 

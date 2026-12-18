@@ -17949,7 +17949,8 @@ export const api = {
       body: JSON.stringify({ file_ids: fileIds, tag_ids: tagIds, action }),
     }),
   getLibraryFile: (id: number) => request<LibraryFile>(`/library/files/${id}`),
-  uploadLibraryFile: async (
+  /** A refusal arrives as an `ApiError` in the interface's language (its `message` the sentence, its `code` any). */
+  uploadLibraryFile: (
     file: File,
     folderId?: number | null,
     generateStlThumbnails: boolean = true
@@ -17959,20 +17960,7 @@ export const api = {
     const params = new URLSearchParams();
     if (folderId) params.set('folder_id', String(folderId));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/library/files?${params}`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
+    return sendForm<LibraryFileUploadResponse>(`/library/files?${params}`, formData);
   },
   /** The rows of the target folder under these names that the caller may give a new version. */
   libraryNameCheck: (folderId: number | null, names: string[]) =>
@@ -18007,7 +17995,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  extractZipFile: async (
+  extractZipFile: (
     file: File,
     folderId?: number | null,
     preserveStructure: boolean = true,
@@ -18021,20 +18009,7 @@ export const api = {
     params.set('preserve_structure', String(preserveStructure));
     params.set('create_folder_from_zip', String(createFolderFromZip));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/library/files/extract-zip?${params}`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
+    return sendForm<ZipExtractResponse>(`/library/files/extract-zip?${params}`, formData);
   },
   updateLibraryFile: (id: number, data: LibraryFileUpdate) =>
     request<LibraryFile>(`/library/files/${id}`, {
@@ -18911,7 +18886,10 @@ export interface StepPreviewState {
 export interface SystemInfo {
   preview?: PreviewHealth;
   step_preview?: StepPreviewState;
+  /** The local broker the workers below share; `reason` is a raw code (`disconnected`, `startup_failed`, …). */
+  worker_broker?: { state: 'ready' | 'unavailable'; reason: string | null };
   analysis_worker?: { state: 'ready' | 'unavailable'; reason: string | null };
+  assembly_worker?: { state: 'ready' | 'unavailable'; reason: string | null };
   library_file_worker?: { state: 'ready' | 'unavailable'; reason: string | null };
   part_render_worker?: PartRenderWorkerHealth;
   camera_worker?: CameraWorkerHealth;

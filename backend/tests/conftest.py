@@ -1447,6 +1447,9 @@ def inprocess_library_worker():
     from backend.app.services.library_file_preparation import hash_file, prepare_file
 
     class TestWorker:
+        # The doors' readiness check reads these flags of the module runtime (library_file_runtime).
+        ready, closed = True, False
+
         def __init__(self):
             self.walks = {}
 
@@ -1485,12 +1488,18 @@ def inprocess_library_worker():
         async def present(self, root, paths):
             return await asyncio.to_thread(lambda: [Path(path).exists() for path in paths])
 
+    from backend.app.services import local_worker_broker
+
     previous = library_file_runtime.runtime
+    # What a start remembered (library file service, broker) never leaks from one test into the next.
+    remembered = library_file_runtime._start_failure, local_worker_broker._start_failure
     library_file_runtime.runtime = TestWorker()
+    library_file_runtime._start_failure = local_worker_broker._start_failure = None
     try:
         yield
     finally:
         library_file_runtime.runtime = previous
+        library_file_runtime._start_failure, local_worker_broker._start_failure = remembered
 
 
 @pytest.fixture

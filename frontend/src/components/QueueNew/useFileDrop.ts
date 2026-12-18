@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { api } from '../../api/client';
+import { api, ApiError } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import { isPrintable } from '../../lib/fileTags';
 import { dropRejectionKey, partitionDroppedFiles } from '../../utils/printableDrop';
@@ -80,8 +80,9 @@ export function useFileDrop({ enabled, refuse, onQueued }: {
               continue;
             }
             queued.push({ id: result.id, name: result.filename });
-          } catch {
-            showToast(t('common.uploadFailed'), 'error');
+          } catch (err) {
+            // The server's own sentence when it answered (a 503 says what to do); the generic line otherwise.
+            showToast(err instanceof ApiError ? err.message : t('common.uploadFailed'), 'error');
           }
         }
         void queryClient.invalidateQueries({ queryKey: ['library-files'] });

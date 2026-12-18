@@ -247,6 +247,30 @@ async def test_backfill_waits_for_the_library_file_service(sessions, tmp_path):
     assert (await reread(sessions, source.id)).plate_metadata == {"plates": PLATES}
 
 
+async def test_a_worker_that_died_on_the_file_sets_only_that_source_aside(sessions, tmp_path):
+    """A request the monitor interrupted with the broker serving is a plain RuntimeError: the file's own failure.
+    The describer sets that source aside and goes on – it waits only for the service's typed refusal."""
+    first, second = tmp_path / "a.3mf", tmp_path / "b.3mf"
+    make_3mf(first)
+    make_3mf(second, payload=b"<other/>")
+    killer = await publish(sessions, first)
+    other = await publish(sessions, second)
+    read = []
+
+    async def died_on_the_first(path: Path) -> dict:
+        read.append(path)
+        if len(read) == 1:
+            raise RuntimeError("library file service unavailable")
+        return {"plates": PLATES, EXTRACTION_KEY: {"version": EXTRACTION_VERSION, "hash": "x"}}
+
+    try:
+        assert await queue_sources.backfill_metadata(session_factory=sessions, prepare=died_on_the_first) == 1
+        assert len(read) == 2
+        assert {killer.id, other.id} & queue_sources._describe_failed == {killer.id}
+    finally:
+        queue_sources._describe_failed.discard(killer.id)
+
+
 def test_the_library_file_service_getter_says_it_is_not_up():
     from backend.app.services import library_file_runtime
 

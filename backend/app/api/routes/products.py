@@ -1908,12 +1908,12 @@ async def delete_part(
                 if e.reason == "parts_alone":
                     raise HTTPException(
                         status_code=409,
-                        detail=f"Order {e.order_code} has a parts line of this part alone – remove that line by "
+                        detail=f"Order {e.order} has a parts line of this part alone – remove that line by "
                         "hand, or delete the part without removing it from orders",
                     ) from e
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Order {e.order_code} has already moved this line's stock (assembled, received, "
+                    detail=f"Order {e.order} has already moved this line's stock (assembled, received, "
                     "issued or written off) – change that line by hand, or delete the part without removing it "
                     "from orders",
                 ) from e

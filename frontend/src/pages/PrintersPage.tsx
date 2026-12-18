@@ -4061,8 +4061,9 @@ const PrinterCard = memo(function PrinterCard({
             continue;
           }
           queued.push({ id: result.id, name: result.filename });
-        } catch {
-          showToast(t('common.uploadFailed'), 'error');
+        } catch (err) {
+          // The server's own sentence when it answered (a 503 says what to do); the generic line otherwise.
+          showToast(err instanceof ApiError ? err.message : t('common.uploadFailed'), 'error');
         }
       }
       queryClient.invalidateQueries({ queryKey: ['library-files'] });

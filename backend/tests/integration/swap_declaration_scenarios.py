@@ -284,6 +284,9 @@ def _inprocess_library_worker() -> None:
     from backend.app.services.library_file_preparation import hash_file, prepare_file
 
     class Worker:
+        # The doors' readiness check reads these flags of the module runtime (library_file_runtime).
+        ready, closed = True, False
+
         def __init__(self):
             self.walks = {}
 

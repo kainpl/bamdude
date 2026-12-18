@@ -3228,6 +3228,9 @@ async def import_printer_files_to_library(
     resolved = _resolve_storage(request.get("storage"), printer.model, printer_manager.get_status(printer_id))
     transport = transport_for(printer, resolved)
 
+    from backend.app.services.library_file_runtime import ensure_library_file_service_ready
+
+    ensure_library_file_service_ready()  # once, before the first file is read from the printer
     await db.commit()
     for path in paths:
         if not isinstance(path, str) or not path:
