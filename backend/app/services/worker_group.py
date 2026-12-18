@@ -604,7 +604,27 @@ class WorkerGroup:
             return None, None
 
     def _notify(self, event: str, member: str, reason_code: str) -> None:
-        """An inbox notice for a state that waits for a person (Task 7 delivers it)."""
+        """An inbox notice for a state that waits for a person (spec §5): once per ``(event, member)`` in this
+        process, delivered by its own task so a slow or failed inbox never holds the supervision; :meth:`close`
+        cancels it."""
+        key = (event, member)
+        if key in self._notified or self.closed:
+            return
+        self._notified.add(key)
+        task = asyncio.ensure_future(self._deliver_notice(event, member, reason_code))
+        task.set_name(f"worker-group-notice-{event}-{member}")
+        self._notice_tasks.add(task)
+        task.add_done_callback(self._notice_tasks.discard)
+
+    async def _deliver_notice(self, event: str, member: str, reason_code: str) -> None:
+        from backend.app.services import worker_group_notices
+
+        try:
+            await worker_group_notices.deliver(event, member, reason_code, run_id=self.run_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # deliver never raises; a replaced one must not end the task with an error either
+            logger.warning("Worker group notice %s for %s failed: %s", event, member, type(exc).__name__)
 
     # --- close (spec §3) ----------------------------------------------------------------------------------------
 

@@ -15672,7 +15672,9 @@ export default {
         plug_meter_stalled: 'Лічильник енергії розетки завис',
         credentials_reissue_required: "Потрібно перевипустити облікові дані інтеграцій",
         external_app_message: 'Повідомлення від зовнішньої програми',
-        vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу'
+        vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу',
+        worker_services_blocked: 'Службу воркерів зупинено до перезапуску',
+        worker_broker_recovery_required: 'Брокер воркерів потребує відновлення'
       }
     },
     // User email notification preferences

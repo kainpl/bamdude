@@ -679,3 +679,85 @@ async def test_member_health_passes_its_arguments(group, fakes):
     worker_group.MEMBERS["part_render"] = replace(worker_group.MEMBERS["part_render"], health=health)
     group.member_health("part_render", cached_only=True)
     assert seen == {"cached_only": True}
+
+
+# --- the notices (worker group spec §5) --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def delivered(monkeypatch):
+    from backend.app.services import worker_group_notices
+
+    calls = []
+
+    async def deliver(event, member, reason_code, *, run_id, **kwargs):
+        calls.append((event, member, reason_code, run_id))
+        return True
+
+    monkeypatch.setattr(worker_group_notices, "deliver", deliver)
+    return calls
+
+
+async def _settled(group):
+    await asyncio.gather(*group._notice_tasks, return_exceptions=True)
+
+
+async def test_recovery_required_notice_at_start_and_after_attempt_once_per_process(group, fakes, delivered, tmp_path):
+    from embedded_nats import RecoveryRequired
+
+    fakes.start_errors["broker"] = RecoveryRequired("held", reason="lease_held", marker_path=tmp_path / "m.json")
+    await _start(group, tmp_path)
+    group._notify("worker_broker_recovery_required", "broker", "recovery_required")
+    await _settled(group)
+    assert delivered == [("worker_broker_recovery_required", "broker", "recovery_required", group.run_id)]
+
+
+async def test_each_blocked_member_is_its_own_notice(group, fakes, delivered):
+    group._notify("worker_services_blocked", "assembly", "broker_restart_blocked")
+    group._notify("worker_services_blocked", "library_file", "broker_restart_blocked")
+    group._notify("worker_services_blocked", "assembly", "broker_restart_blocked")
+    await _settled(group)
+    assert [member for _, member, _, _ in delivered] == ["assembly", "library_file"]
+
+
+async def test_paused_sends_nothing(group, fakes, clock, delivered, tmp_path):
+    await _start(group, tmp_path)
+    fakes.start_errors["broker"] = RuntimeError("no store")
+    _lose(group, fakes)
+    await _until(lambda: group.paused_until is not None)
+    await group.close("shutdown", within=1)
+    assert delivered == []
+
+
+async def test_failed_delivery_does_not_stop_supervision(group, fakes, clock, tmp_path, monkeypatch):
+    from backend.app.services import worker_group_notices
+
+    async def deliver(*args, **kwargs):
+        raise RuntimeError("inbox unavailable")
+
+    monkeypatch.setattr(worker_group_notices, "deliver", deliver)
+    await _start(group, tmp_path)
+    fakes.answers["assembly"] = False
+    fakes.journal.clear()
+    _lose(group, fakes)
+    await _until(lambda: group.restarts == 1)
+    await _settled(group)
+    assert fakes.started() == [n for n in START_ORDER if n != "assembly"]
+
+
+async def test_close_cancels_a_notice_in_flight(group, fakes, monkeypatch):
+    from backend.app.services import worker_group_notices
+
+    gate = asyncio.Event()
+
+    async def deliver(*args, **kwargs):
+        await gate.wait()
+        return True
+
+    monkeypatch.setattr(worker_group_notices, "deliver", deliver)
+    group._notify("worker_services_blocked", "assembly", "broker_restart_blocked")
+    (task,) = group._notice_tasks
+    await asyncio.sleep(0)
+    await group.close("shutdown", within=1)
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()

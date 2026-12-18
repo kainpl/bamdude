@@ -15333,7 +15333,9 @@ export default {
         plug_meter_stalled: 'Plug energy counter stalled',
         credentials_reissue_required: "Integration credentials need reissuing",
         external_app_message: 'Message from an external app',
-        vp_upload_not_queued: 'Upload through a virtual printer not queued'
+        vp_upload_not_queued: 'Upload through a virtual printer not queued',
+        worker_services_blocked: 'Worker service stopped until restart',
+        worker_broker_recovery_required: 'Worker broker needs recovery'
       }
     },
     // User email notification preferences
