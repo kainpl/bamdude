@@ -664,7 +664,13 @@ async def test_a_job_stuck_on_a_hung_share_makes_the_quiesce_unproven_not_endles
         return True
 
     monkeypatch.setattr(jobs_module, "stop_library_preview_jobs", stuck)
-    monkeypatch.setattr(jobs_module, "jobs", object())  # a running service for the group to stop
+    from types import SimpleNamespace
+
+    async def stopped(cause="shutdown"):
+        return True
+
+    # a running service for the group to stop; the isolation fixture stops it again at teardown
+    monkeypatch.setattr(jobs_module, "jobs", SimpleNamespace(stop=stopped))
     started = _time.monotonic()
     try:
         assert await jobs_module.quiesce_library_previews_for_restore(drain_seconds=0.3) is False
