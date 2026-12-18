@@ -15168,6 +15168,25 @@ async def forecast_source_unavailable_handler(request, exc):
     return json_error(503, {"error": "spoolman_unreachable", "message": "Spoolman server is not reachable"})
 
 
+from backend.app.services.library_file_runtime import LibraryFileServiceUnavailable  # noqa: E402
+
+
+@app.exception_handler(LibraryFileServiceUnavailable)
+async def library_file_service_unavailable_handler(request, exc):
+    # The library file service cannot take work: its worker is being restarted (back within a minute) or its broker
+    # is gone (back after a restart). One sentence true for both, with where to look (services/library_file_runtime).
+    from backend.app.i18n.api_errors import json_error
+
+    return json_error(
+        503,
+        {
+            "error": "library_file_service_unavailable",
+            "message": "The background file service is not running. Try again in a minute; if it still fails, "
+            "restart BamDude – the Information page shows why.",
+        },
+    )
+
+
 from backend.app.services.spoolman_binding_fence import SpoolBeingDeleted  # noqa: E402
 
 

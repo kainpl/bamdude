@@ -248,6 +248,52 @@ describe('SystemInfoPage', () => {
     }
   });
 
+  it('shows a lost worker broker and the assembly worker beside the library file worker, reasons as raw codes', async () => {
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: { state: 'unavailable', reason: 'disconnected' },
+      assembly_worker: { state: 'unavailable', reason: 'not_started' },
+      library_file_worker: { state: 'unavailable', reason: 'broker_disconnected' },
+    } as never);
+    render(<SystemInfoPage />);
+    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    expect(within(broker).getByText('Unavailable')).toBeInTheDocument();
+    expect(within(broker).getByText('disconnected')).toBeInTheDocument();
+    expect(within(broker).getByText(/stay unavailable until BamDude restarts/)).toBeInTheDocument();
+    const assembly = screen.getByText('Assembly worker').closest('div')!.parentElement!;
+    expect(within(assembly).getByText('not_started')).toBeInTheDocument();
+    expect(screen.getByText('broker_disconnected')).toBeInTheDocument();
+  });
+
+  it('a ready broker shows no reason line', async () => {
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: { state: 'ready', reason: null },
+      assembly_worker: { state: 'ready', reason: null, jobs: {} },
+    } as never);
+    render(<SystemInfoPage />);
+    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    expect(within(broker).getByText('Available')).toBeInTheDocument();
+    expect(within(broker).queryByText(/Status reason/)).not.toBeInTheDocument();
+  });
+
+  it('localizes the worker broker and assembly worker panels', async () => {
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: { state: 'ready', reason: null },
+      assembly_worker: { state: 'ready', reason: null },
+    } as never);
+    await i18n.changeLanguage('uk');
+    const view = render(<SystemInfoPage />);
+    try {
+      expect(await screen.findByText('Брокер воркерів')).toBeInTheDocument();
+      expect(screen.getByText('Воркер збирання')).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      await i18n.changeLanguage('en');
+    }
+  });
+
   it('shows the part thumbnail worker with its queue and last attempt', async () => {
     vi.mocked(api.getSystemInfo).mockResolvedValue({
       ...mockSystemInfo,

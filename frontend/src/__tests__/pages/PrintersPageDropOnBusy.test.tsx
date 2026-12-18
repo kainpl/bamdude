@@ -112,4 +112,19 @@ describe('PrintersPage – a file dropped on a busy printer is queued', () => {
     fireEvent.drop(el, { dataTransfer: { files: [file()] } });
     await waitFor(() => expect(uploads).toHaveLength(1));
   });
+
+  it('a refused upload says the server’s sentence, not only «Upload failed»', async () => {
+    const sentence =
+      'The background file service is not running. Try again in a minute; if it still fails, restart BamDude – the Information page shows why.';
+    renderWith({ state: 'IDLE' });
+    server.use(
+      http.post('/api/v1/library/files', () =>
+        HttpResponse.json({ detail: { error: 'library_file_service_unavailable', message: sentence } }, { status: 503 })),
+    );
+    const el = await card();
+    fireEvent.dragEnter(el, { dataTransfer: { files: [file()] } });
+    fireEvent.drop(el, { dataTransfer: { files: [file()] } });
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText('Upload failed')).toBeNull();
+  });
 });

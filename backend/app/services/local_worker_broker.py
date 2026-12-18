@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from pathlib import Path
 
 from backend.app.services.preview_artifacts import disk
@@ -12,6 +13,20 @@ from backend.app.services.preview_protocol import CONTROL_SECONDS, STARTUP_SECON
 from backend.app.services.worker_containment import WorkerContainment, WorkerContainmentError
 
 logger = logging.getLogger(__name__)
+
+#: How long the lost-broker line waits for nats-server's exit status: the control socket can close a few
+#: milliseconds before the process has ended. Past it the line says the process is still running.
+_EXIT_WAIT_SECONDS = 1.0
+
+
+def _exit_status(server, seconds: float) -> int | None:
+    """nats-server's exit status, waiting at most ``seconds`` for it (in a thread: it sleeps)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        status = server.returncode
+        if status is not None or time.monotonic() >= deadline:
+            return status
+        time.sleep(0.02)
 
 
 class LocalWorkerBroker:
@@ -22,6 +37,8 @@ class LocalWorkerBroker:
         self.token = secrets.token_urlsafe(32)
         self.server = None
         self.nc = None
+        # Set before our own close of the control connection, so its close callback tells a stop from a loss.
+        self.stopping = False
         # Ties nats-server to this process's lifetime (a kill-on-close Job Object on
         # Windows). A hard stop runs no shutdown code; an untied child outlives it,
         # keeps the broker's lifetime lease, and every later start refuses to recover.
@@ -55,6 +72,7 @@ class LocalWorkerBroker:
                     token=self.token,
                     allow_reconnect=False,
                     connect_timeout=CONTROL_SECONDS,
+                    closed_cb=self._closed,
                 )
         except BaseException:
             try:
@@ -72,13 +90,54 @@ class LocalWorkerBroker:
             # The broker still serves; only a hard stop could now orphan it.
             logger.warning("Local worker broker is not tied to BamDude's lifetime: %s", exc)
 
+    async def _closed(self) -> None:
+        """The control connection closed. Unless we closed it, the broker is gone: one line says which process and
+        how it ended, waiting a bounded moment off the loop for the exit status. Never raises; never logs the token."""
+        if self.stopping:
+            return
+        server = self.server  # captured before the wait: a stop running meanwhile clears the field
+        if server is None:
+            return
+        try:
+            pid = server.pid
+        except Exception:
+            pid = None
+        try:
+            status = await asyncio.to_thread(_exit_status, server, _EXIT_WAIT_SECONDS)
+        except Exception:
+            ended = "has an exit status that could not be read"
+        else:
+            if status is not None:
+                ended = f"exited with code {status}"
+            elif self.stopping:
+                # Our stop took the process during the wait, and the manager no longer holds it: unknown, not alive.
+                ended = "has an exit status that was not read before BamDude stopped it"
+            else:
+                ended = "is still running"
+        logger.warning(
+            "Local worker broker lost: nats-server pid=%s %s; the worker services on it stay unavailable until "
+            "BamDude restarts; nats-server log: %s",
+            pid,
+            ended,
+            server.log_path,
+        )
+
     async def stop(self) -> None:
+        self.stopping = True
         if self.nc:
             await self.nc.close()
             self.nc = None
         if self.server:
+            from embedded_nats import RecoveryRequired
+
             try:
                 await disk(self.server.stop)
+            except RecoveryRequired as exc:
+                if exc.reason != "child_exited":
+                    raise
+                # The broker died before this stop. The package has released its lease and store lock already,
+                # and the next start recovers the store; the rest of BamDude's shutdown must still run.
+                logger.warning("Local worker broker had already exited at stop; the next start recovers its store")
             finally:
                 self.server = None
                 if self.containment is not None:
@@ -87,18 +146,39 @@ class LocalWorkerBroker:
 
 
 _owner: LocalWorkerBroker | None = None
+#: Why the last start published no owner (``startup_failed`` / ``recovery_required``); ``None`` before the first
+#: start and after one that succeeded.
+_start_failure: str | None = None
 
 
 def get_local_worker_broker() -> LocalWorkerBroker | None:
     return _owner
 
 
+def get_local_worker_broker_health() -> dict:
+    """The broker's row on the Information page: a snapshot of what this module holds, no disk, process or network.
+    The control connection reads closed from the moment the broker is lost (nats-py marks it first)."""
+    owner = _owner
+    if owner is not None:
+        if owner.nc is not None and owner.nc.is_connected:
+            return {"state": "ready", "reason": None}
+        return {"state": "unavailable", "reason": "disconnected"}
+    return {"state": "unavailable", "reason": _start_failure or "not_started"}
+
+
 async def start_local_worker_broker(base: Path) -> LocalWorkerBroker:
-    global _owner
+    global _owner, _start_failure
     if _owner is not None:
         raise RuntimeError("local worker broker already started")
     owner = LocalWorkerBroker(base / ".cache" / "preview-service")
-    await owner.start()
+    try:
+        await owner.start()
+    except Exception as exc:
+        from embedded_nats import RecoveryRequired
+
+        _start_failure = "recovery_required" if isinstance(exc, RecoveryRequired) else "startup_failed"
+        raise
+    _start_failure = None
     _owner = owner
     return owner
 

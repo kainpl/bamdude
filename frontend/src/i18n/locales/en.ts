@@ -11887,6 +11887,18 @@ export default {
       scope: 'Prepares managed and mounted library files in the background. Existing files remain available during an outage.',
       reason: 'Status reason',
     },
+    workerBroker: {
+      title: 'Worker broker',
+      states: { ready: 'Available', unavailable: 'Unavailable' },
+      scope: 'The local message broker shared by the preview, 3MF analysis, assembly, library file and part thumbnail workers. If it is lost, they stay unavailable until BamDude restarts.',
+      reason: 'Status reason',
+    },
+    assemblyWorker: {
+      title: 'Assembly worker',
+      states: { ready: 'Available', unavailable: 'Unavailable' },
+      scope: 'Lays models out into project files for Assemble project, in the background. An outage stops new assemblies; existing files remain available.',
+      reason: 'Status reason',
+    },
     partRenderWorker: {
       title: 'Part thumbnail worker',
       states: { ready: 'Available', degraded: 'Fallback only', unavailable: 'Unavailable' },

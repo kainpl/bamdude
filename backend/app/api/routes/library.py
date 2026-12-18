@@ -122,7 +122,11 @@ from backend.app.services.design_settings import (
 )
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.entity_codes import code_for
-from backend.app.services.library_file_runtime import UPLOADS_CLOSED
+from backend.app.services.library_file_runtime import (
+    UPLOADS_CLOSED,
+    LibraryFileServiceUnavailable,
+    ensure_library_file_service_ready,
+)
 from backend.app.services.library_folder_access import (
     FolderActor,
     FolderIndex,
@@ -1009,6 +1013,7 @@ async def save_3mf_bytes_to_library(
     await db.commit()
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
+    ensure_library_file_service_ready()  # before the first byte: a refused file leaves nothing behind
     try:
         if staged is not None:
             content_size = await upload_writes.run(_adopt_staged, file_path, staged)
@@ -5506,6 +5511,7 @@ async def store_library_upload(
     # (a 505 MiB upload froze the server for ~2 s, OrcaBamDude P7 risk audit 2026-11-08).
     from backend.app.services.library_file_runtime import UploadWritesClosed, upload_writes
 
+    ensure_library_file_service_ready()  # before the first byte: a refused upload leaves nothing behind
     try:
         content_size = await upload_writes.run(_adopt_staged, file_path, staged)
     except UploadWritesClosed as exc:
@@ -5749,6 +5755,8 @@ async def upload_file(
         )
     except HTTPException:
         raise
+    except LibraryFileServiceUnavailable:
+        raise  # the app's handler answers it 503 with what to do
     except Exception as e:
         logger.error("Upload failed for %s: %s", file.filename, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
@@ -5798,6 +5806,9 @@ async def extract_zip_file(
             raise HTTPException(status_code=404, detail="Target folder not found")
         if target_folder.is_external and target_folder.external_readonly:
             raise HTTPException(status_code=403, detail="Cannot extract ZIP to a read-only external folder")
+
+    # A service that cannot take the files refuses before the archive is received or its folder made.
+    ensure_library_file_service_ready()
 
     # Save ZIP to temp file -- streamed, in a worker thread: the archive is never held whole in memory.
     def _receive_zip() -> str:
@@ -5966,6 +5977,8 @@ async def extract_zip_file(
 
     except zipfile.BadZipFile:
         raise HTTPException(status_code=400, detail="Invalid or corrupted ZIP file")
+    except LibraryFileServiceUnavailable:
+        raise  # the app's handler answers it 503 with what to do
     except Exception as e:
         logger.error("ZIP extraction failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"ZIP extraction failed: {str(e)}")

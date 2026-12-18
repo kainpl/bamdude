@@ -719,6 +719,18 @@ export function SystemInfoPage() {
         )}
       </Section>
 
+      <Section title={t('system.workerBroker.title')} icon={Activity}>
+        <p className={systemInfo.worker_broker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
+          {t(`system.workerBroker.states.${systemInfo.worker_broker?.state ?? 'unavailable'}`)}
+        </p>
+        <p className="text-sm text-bambu-gray mt-2">{t('system.workerBroker.scope')}</p>
+        {systemInfo.worker_broker?.reason && (
+          <p className="text-sm text-bambu-gray mt-2">
+            {t('system.workerBroker.reason')}: <code>{systemInfo.worker_broker.reason}</code>
+          </p>
+        )}
+      </Section>
+
       <Section title={t('system.analysisWorker.title')} icon={Activity}>
         <p className={systemInfo.analysis_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
           {t(`system.analysisWorker.states.${systemInfo.analysis_worker?.state ?? 'unavailable'}`)}
@@ -727,6 +739,18 @@ export function SystemInfoPage() {
         {systemInfo.analysis_worker?.reason && (
           <p className="text-sm text-bambu-gray mt-2">
             {t('system.analysisWorker.reason')}: <code>{systemInfo.analysis_worker.reason}</code>
+          </p>
+        )}
+      </Section>
+
+      <Section title={t('system.assemblyWorker.title')} icon={Activity}>
+        <p className={systemInfo.assembly_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
+          {t(`system.assemblyWorker.states.${systemInfo.assembly_worker?.state ?? 'unavailable'}`)}
+        </p>
+        <p className="text-sm text-bambu-gray mt-2">{t('system.assemblyWorker.scope')}</p>
+        {systemInfo.assembly_worker?.reason && (
+          <p className="text-sm text-bambu-gray mt-2">
+            {t('system.assemblyWorker.reason')}: <code>{systemInfo.assembly_worker.reason}</code>
           </p>
         )}
       </Section>

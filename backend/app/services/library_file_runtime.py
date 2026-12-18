@@ -66,6 +66,18 @@ class UploadWriteOwner:
 
 upload_writes = UploadWriteOwner()
 
+#: The one sentence of the refusal below (``str(exc)``); the API answers it as 503 ``library_file_service_unavailable``.
+UNAVAILABLE = "library file service unavailable"
+
+
+class LibraryFileServiceUnavailable(RuntimeError):
+    """The library file service cannot take work now: not started, stopped, failed to start, its worker is being
+    restarted, or its broker is gone. The app answers it 503 ``library_file_service_unavailable`` (``main.py``).
+
+    A request the monitor interrupts because the worker died or outgrew its memory budget while the broker still
+    serves is NOT this refusal: that is a plain ``RuntimeError``, the file's own failure, and "try again in a
+    minute" would be false for it."""
+
 
 class LibraryFileRuntime:
     def __init__(self, base: Path, broker):
@@ -111,10 +123,15 @@ class LibraryFileRuntime:
             await self.launch()
             self.monitor = asyncio.create_task(self.watch(), name="library-file-service-monitor")
         except Exception:
+            # Closed BEFORE the connection is: its close callback must not take this cleanup for a lost broker
+            # and write ``broker_disconnected`` over ``startup_failed``.
+            self.closed = True
             self.reason = "startup_failed"
-            await self.retire()
-            if self.nc:
-                await self.nc.close()
+            try:
+                await self.retire()
+            finally:
+                if self.nc:
+                    await self.nc.close()
             raise
 
     async def launch(self):
@@ -156,7 +173,12 @@ class LibraryFileRuntime:
         return decode(message.data)
 
     async def disconnected(self):
+        if self.closed:
+            return  # our own close (stop, or the cleanup of a failed start): nothing was lost
         self.ready, self.reason = False, "broker_disconnected"
+        logger.warning(
+            "Library file service lost the local worker broker; library uploads will fail until BamDude restarts"
+        )
         if self.active_task:
             self.interrupted_task = self.active_task
             self.active_task.cancel()
@@ -195,16 +217,25 @@ class LibraryFileRuntime:
                 await self.retire()
                 await self.launch()
             except Exception:
-                self.reason = "worker_restarting"
+                if not self.uncertain:  # an unproven retire stays ownership_uncertain: no restart follows it
+                    self.reason = "worker_restarting"
                 logger.warning("library file worker restart failed", exc_info=True)
                 await asyncio.sleep(2)
 
+    def _interrupted(self) -> RuntimeError:
+        """What a request this runtime interrupted raises. The broker is gone only when the connection already reads
+        closed (nats-py marks it at the start of its close, before the callback runs): the service's refusal. A
+        worker that died or outgrew its budget with the broker serving is this file's own failure."""
+        if self.nc is None or not self.nc.is_connected:
+            return LibraryFileServiceUnavailable(UNAVAILABLE)
+        return RuntimeError(UNAVAILABLE)
+
     async def request(self, operation: str, source: dict) -> dict:
         if not self.ready or self.closed:
-            raise RuntimeError("library file service unavailable")
+            raise LibraryFileServiceUnavailable(UNAVAILABLE)
         async with self.slot:
             if not self.ready or self.worker.process.poll() is not None:
-                raise RuntimeError("library file service unavailable")
+                raise LibraryFileServiceUnavailable(UNAVAILABLE)
             attempt = uuid.uuid4().hex
             output = self.root / "results" / f"{attempt}.json"
             command = {
@@ -241,10 +272,10 @@ class LibraryFileRuntime:
                     await owned(self.retire())
                 except asyncio.CancelledError:
                     if self.interrupted_task is asyncio.current_task():
-                        raise RuntimeError("library file service unavailable") from exc
+                        raise self._interrupted() from exc
                     raise
                 if self.interrupted_task is asyncio.current_task():
-                    raise RuntimeError("library file service unavailable") from exc
+                    raise self._interrupted() from exc
                 raise
             except Exception as exc:
                 failure = str(exc) or type(exc).__name__
@@ -310,21 +341,34 @@ class LibraryFileRuntime:
 
 
 runtime: LibraryFileRuntime | None = None
-
-
-class LibraryFileServiceUnavailable(RuntimeError):
-    """The library file service is not running — not yet started, stopped, or failed to start."""
+#: Why the last start left no runtime (``broker_unavailable``); ``None`` before the first start. A start that
+#: failed later keeps its runtime, whose own reason (``startup_failed``) the health reads.
+_start_failure: str | None = None
 
 
 def get_library_file_health():
-    return runtime.health() if runtime else {"state": "unavailable", "reason": "not_started"}
+    if runtime:
+        return runtime.health()
+    return {"state": "unavailable", "reason": _start_failure or "not_started"}
+
+
+def ensure_library_file_service_ready() -> None:
+    """Refuse before a door writes the first byte of a library file, so a refused upload leaves nothing on disk.
+
+    A snapshot of the module runtime's own flags, nothing more: no ``health()``, no probe, and not through
+    ``get_library_file_runtime()`` (tests replace that with fakes of their own)."""
+    current = runtime
+    if current is None or not current.ready or current.closed:
+        raise LibraryFileServiceUnavailable(UNAVAILABLE)
 
 
 async def start_library_file_runtime(base: Path):
-    global runtime
+    global runtime, _start_failure
     broker = get_local_worker_broker()
     if broker is None:
+        _start_failure = "broker_unavailable"
         raise RuntimeError("local worker broker unavailable")
+    _start_failure = None
     runtime = LibraryFileRuntime(base, broker)
     await runtime.start()
     upload_writes.reopen()  # Lifespan start only, never a worker restart after restore.
@@ -341,5 +385,5 @@ async def stop_library_file_runtime():
 
 def get_library_file_runtime() -> LibraryFileRuntime:
     if runtime is None:
-        raise LibraryFileServiceUnavailable("library file service unavailable")
+        raise LibraryFileServiceUnavailable(UNAVAILABLE)
     return runtime
