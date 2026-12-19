@@ -33,7 +33,9 @@ class RevaluationRequest(BaseModel):
 
 class ValuationResponse(BaseModel):
     id: int
-    kind: Literal["commission", "revaluation"]
+    #: An addition or a removal is a part's price (or a retired part's remainder) a stock act put
+    #: on the printer's value or took off it again (m318).
+    kind: Literal["commission", "revaluation", "addition", "removal"]
     recorded_at: datetime
     hours_at: float
     new_price: float | None
@@ -41,9 +43,11 @@ class ValuationResponse(BaseModel):
     paid_price: float | None
     residual_value: float
     remaining_hours: float
+    #: An addition's or a removal's money.
+    amount: float | None = None
     note: str | None
     created_by_name: str | None
-    #: Only the latest valuation can be deleted.
+    #: Only the latest commission or revaluation can be deleted.
     deletable: bool
 
 

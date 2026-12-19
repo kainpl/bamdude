@@ -16,8 +16,9 @@ from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
-from backend.app.services import printer_depreciation
+from backend.app.services import asset_valuations
 from backend.app.services.archive import ArchiveService
+from backend.app.services.asset_valuations import Subject
 from backend.app.services.maintenance_reset import NOBODY
 from backend.tests.integration.swap_terminal_support import (  # noqa: F401
     an_execution,
@@ -296,18 +297,18 @@ async def test_deleting_the_latest_valuation_mid_print_charges_by_what_remains(m
         printer = await db.get(Printer, rig.printer_id)
         printer.runtime_seconds = RUN_START + 500  # half way through the print
         await db.commit()
-        row = await printer_depreciation.commission(
+        row = await asset_valuations.commission(
             db,
-            printer,
+            Subject.printer(printer.id),
             new_price=7200,
-            full_life_hours=1000,
-            worked_hours=None,
+            full_life=1000,
+            worked=None,
             paid_price=7200,
             note=None,
             performer=NOBODY,
         )
         await db.commit()
-        await printer_depreciation.delete_latest(db, printer, row.id)
+        await asset_valuations.delete_latest(db, Subject.printer(printer.id), row.id)
         printer.runtime_seconds = RUN_START + RAN_FOR
         await db.commit()
 

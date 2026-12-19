@@ -1,4 +1,4 @@
-"""Valuations of printers, accessories and parts have one writer (``services/printer_depreciation.py``).
+"""Valuations of printers, accessories and parts have one writer (``services/asset_valuations.py``).
 
 The residual value is read from the newest valuation and the hour counter. A second writer -- a
 route that edited a row, an import that inserted one -- would re-cost the life of a printer behind
@@ -11,7 +11,7 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
-WRITER = APP / "services" / "printer_depreciation.py"
+WRITER = APP / "services" / "asset_valuations.py"
 MODEL = "AssetValuation"
 #: Names no other table uses: an assignment to one of them can only be a valuation's.
 COLUMNS = {"residual_value", "remaining_life", "full_life", "worked"}

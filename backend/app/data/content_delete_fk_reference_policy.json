@@ -1029,7 +1029,7 @@
     "nullable": true,
     "target": "printers.id",
     "ondelete": "CASCADE",
-    "policy": "A printer's valuations are its own: the printer delete removes them explicitly through their one writer (printer_depreciation.forget_printer) - SQLite keeps FK actions off; an instance's valuation has no printer"
+    "policy": "A printer's valuations are its own: the printer delete removes them explicitly through their one writer (asset_valuations.forget_printer) - SQLite keeps FK actions off; an instance's valuation has no printer"
   },
   "print_wear_rows.archive_id": {
     "table": "print_wear_rows",

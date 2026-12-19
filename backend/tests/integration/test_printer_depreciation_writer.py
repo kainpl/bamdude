@@ -4,9 +4,9 @@ import pytest
 from sqlalchemy import select
 
 from backend.app.models.asset_valuation import AssetValuation
-from backend.app.services import printer_depreciation, printer_hours
+from backend.app.services import asset_valuations, printer_hours
+from backend.app.services.asset_valuations import Subject, ValuationRefusal
 from backend.app.services.maintenance_reset import NOBODY
-from backend.app.services.printer_depreciation import DepreciationRefusal
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -22,9 +22,9 @@ async def _printer(printer_factory, db_session, *, runtime_hours: float = 2, off
 
 
 async def _commission(db, printer, **kwargs):
-    values = {"new_price": 10000, "full_life_hours": 10000, "worked_hours": None, "paid_price": None, "note": None}
+    values = {"new_price": 10000, "full_life": 10000, "worked": None, "paid_price": None, "note": None}
     values.update(kwargs)
-    row = await printer_depreciation.commission(db, printer, performer=NOBODY, **values)
+    row = await asset_valuations.commission(db, Subject.printer(printer.id), performer=NOBODY, **values)
     await db.commit()
     return row
 
@@ -43,7 +43,7 @@ async def test_commission_anchors_at_the_runtime_counter(db_session, printer_fac
 
 async def test_commission_with_more_worked_hours_sets_the_printer_hours(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
-    row = await _commission(db_session, printer, worked_hours=3600)
+    row = await _commission(db_session, printer, worked=3600)
     await db_session.refresh(printer)
     assert await _total_hours(printer) == pytest.approx(3600)
     assert printer.print_hours_offset == pytest.approx(3598)
@@ -54,13 +54,13 @@ async def test_commission_with_more_worked_hours_sets_the_printer_hours(db_sessi
 
 async def test_worked_hours_below_the_counter_are_refused(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session, runtime_hours=4000)
-    with pytest.raises(DepreciationRefusal) as refused:
-        await printer_depreciation.commission(
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.commission(
             db_session,
-            printer,
+            Subject.printer(printer.id),
             new_price=10000,
-            full_life_hours=10000,
-            worked_hours=3600,
+            full_life=10000,
+            worked=3600,
             paid_price=None,
             note=None,
             performer=NOBODY,
@@ -80,23 +80,23 @@ async def test_worked_hours_default_to_the_printer_hours(db_session, printer_fac
 async def test_a_printer_is_commissioned_once(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     await _commission(db_session, printer)
-    with pytest.raises(DepreciationRefusal) as refused:
+    with pytest.raises(ValuationRefusal) as refused:
         await _commission(db_session, printer)
     assert (refused.value.code, refused.value.status) == ("already_commissioned", 409)
 
 
 async def test_worked_beyond_life_commissions_fully_depreciated(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
-    row = await _commission(db_session, printer, worked_hours=12000, paid_price=3000)
+    row = await _commission(db_session, printer, worked=12000, paid_price=3000)
     assert (row.residual_value, row.remaining_life) == (0, 0)
     assert row.paid_price == 3000
 
 
 async def test_revalue_needs_a_commission(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
-    with pytest.raises(DepreciationRefusal) as refused:
-        await printer_depreciation.revalue(
-            db_session, printer, residual_value=100, remaining_hours=100, note=None, performer=NOBODY
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.revalue(
+            db_session, Subject.printer(printer.id), residual_value=100, remaining_life=100, note=None, performer=NOBODY
         )
     assert (refused.value.code, refused.value.status) == ("not_commissioned", 409)
 
@@ -106,8 +106,13 @@ async def test_revalue_writes_a_new_anchor(db_session, printer_factory):
     await _commission(db_session, printer)
     printer.runtime_seconds = 10 * HOUR
     await db_session.commit()
-    row = await printer_depreciation.revalue(
-        db_session, printer, residual_value=5000, remaining_hours=2000, note="new hotend", performer=NOBODY
+    row = await asset_valuations.revalue(
+        db_session,
+        Subject.printer(printer.id),
+        residual_value=5000,
+        remaining_life=2000,
+        note="new hotend",
+        performer=NOBODY,
     )
     await db_session.commit()
     assert (row.kind, row.anchor, row.residual_value, row.remaining_life, row.note) == (
@@ -118,15 +123,15 @@ async def test_revalue_writes_a_new_anchor(db_session, printer_factory):
         "new hotend",
     )
     assert (row.new_price, row.full_life) == (None, None)
-    assert [v.id for v in await printer_depreciation.valuations(db_session, printer.id)][-1] == row.id
+    assert [v.id for v in await asset_valuations.valuations(db_session, Subject.printer(printer.id))][-1] == row.id
 
 
 async def test_residual_without_life_is_refused(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     await _commission(db_session, printer)
-    with pytest.raises(DepreciationRefusal) as refused:
-        await printer_depreciation.revalue(
-            db_session, printer, residual_value=100, remaining_hours=0, note=None, performer=NOBODY
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.revalue(
+            db_session, Subject.printer(printer.id), residual_value=100, remaining_life=0, note=None, performer=NOBODY
         )
     assert (refused.value.code, refused.value.status) == ("residual_without_life", 422)
 
@@ -134,45 +139,45 @@ async def test_residual_without_life_is_refused(db_session, printer_factory):
 async def test_only_the_latest_valuation_is_deleted(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     first = await _commission(db_session, printer)
-    second = await printer_depreciation.revalue(
-        db_session, printer, residual_value=1, remaining_hours=1, note=None, performer=NOBODY
+    second = await asset_valuations.revalue(
+        db_session, Subject.printer(printer.id), residual_value=1, remaining_life=1, note=None, performer=NOBODY
     )
     await db_session.commit()
-    with pytest.raises(DepreciationRefusal) as refused:
-        await printer_depreciation.delete_latest(db_session, printer, first.id)
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.delete_latest(db_session, Subject.printer(printer.id), first.id)
     assert (refused.value.code, refused.value.status) == ("not_latest_valuation", 409)
-    await printer_depreciation.delete_latest(db_session, printer, second.id)
+    await asset_valuations.delete_latest(db_session, Subject.printer(printer.id), second.id)
     await db_session.commit()
-    assert [v.id for v in await printer_depreciation.valuations(db_session, printer.id)] == [first.id]
+    assert [v.id for v in await asset_valuations.valuations(db_session, Subject.printer(printer.id))] == [first.id]
 
 
 async def test_a_valuation_of_another_printer_is_not_deleted(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     other = await _printer(printer_factory, db_session)
     row = await _commission(db_session, other)
-    with pytest.raises(DepreciationRefusal) as refused:
-        await printer_depreciation.delete_latest(db_session, printer, row.id)
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.delete_latest(db_session, Subject.printer(printer.id), row.id)
     assert refused.value.code == "not_latest_valuation"
 
 
 async def test_deleting_the_commission_leaves_the_printer_hours(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
-    row = await _commission(db_session, printer, worked_hours=3600)
-    await printer_depreciation.delete_latest(db_session, printer, row.id)
+    row = await _commission(db_session, printer, worked=3600)
+    await asset_valuations.delete_latest(db_session, Subject.printer(printer.id), row.id)
     await db_session.commit()
     await db_session.refresh(printer)
     assert await _total_hours(printer) == pytest.approx(3600)
-    assert await printer_depreciation.valuations(db_session, printer.id) == []
+    assert await asset_valuations.valuations(db_session, Subject.printer(printer.id)) == []
 
 
 async def test_an_hours_edit_does_not_move_the_residual(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
-    row = await _commission(db_session, printer, worked_hours=3600)
-    before = printer_depreciation.standing_at(row, printer.runtime_seconds)
+    row = await _commission(db_session, printer, worked=3600)
+    before = asset_valuations.standing_at(row, printer.runtime_seconds / 3600)
     await printer_hours.set_offset(db_session, printer, 100)
     await db_session.commit()
-    (latest,) = await printer_depreciation.valuations(db_session, printer.id)
-    assert printer_depreciation.standing_at(latest, printer.runtime_seconds) == before
+    (latest,) = await asset_valuations.valuations(db_session, Subject.printer(printer.id))
+    assert asset_valuations.standing_at(latest, printer.runtime_seconds / 3600) == before
 
 
 async def test_forget_printer_removes_its_valuations(db_session, printer_factory):
@@ -180,7 +185,7 @@ async def test_forget_printer_removes_its_valuations(db_session, printer_factory
     other = await _printer(printer_factory, db_session)
     await _commission(db_session, printer)
     await _commission(db_session, other)
-    await printer_depreciation.forget_printer(db_session, printer.id)
+    await asset_valuations.forget_printer(db_session, printer.id)
     await db_session.commit()
     left = (await db_session.execute(select(AssetValuation.printer_id))).scalars().all()
     assert left == [other.id]
@@ -200,7 +205,7 @@ async def test_the_worked_hours_are_set_from_the_counter_read_under_the_lock(db_
         .values(runtime_seconds=3 * HOUR)
         .execution_options(synchronize_session=False)
     )
-    row = await _commission(db_session, printer, worked_hours=3600)
+    row = await _commission(db_session, printer, worked=3600)
 
     offset = await db_session.scalar(select(Printer.print_hours_offset).where(Printer.id == printer.id))
     assert row.anchor == 3.0

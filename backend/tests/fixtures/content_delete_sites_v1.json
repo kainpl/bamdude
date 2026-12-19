@@ -1370,6 +1370,22 @@
     },
     {
       "site": [
+        "services/asset_valuations.py::delete_latest",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Printer depreciation: services/asset_valuations.py::delete_latest deletes only the printer's newest valuation (a mistaken one) in the caller's transaction, under the printer's write lock; the printer's hours and every stamped print stay"
+    },
+    {
+      "site": [
+        "services/asset_valuations.py::forget_printer",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Printer depreciation: services/asset_valuations.py::forget_printer removes a deleted printer's valuations in the printer delete's transaction (SQLite keeps FK actions off); the valuations' one writer"
+    },
+    {
+      "site": [
         "services/auto_stock_spool.py::claim_on_insertion",
         "db.delete",
         "existing"
@@ -2079,22 +2095,6 @@
         "path"
       ],
       "owner_policy": "Outside C parent purge: services/printer_cleanup.py::remove_verified_copies retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "services/printer_depreciation.py::delete_latest",
-        "sqlalchemy.delete",
-        "backend.app.models.asset_valuation.AssetValuation"
-      ],
-      "owner_policy": "Printer depreciation: services/printer_depreciation.py::delete_latest deletes only the printer's newest valuation (a mistaken one) in the caller's transaction, under the printer's write lock; the printer's hours and every stamped print stay"
-    },
-    {
-      "site": [
-        "services/printer_depreciation.py::forget_printer",
-        "sqlalchemy.delete",
-        "backend.app.models.asset_valuation.AssetValuation"
-      ],
-      "owner_policy": "Printer depreciation: services/printer_depreciation.py::forget_printer removes a deleted printer's valuations in the printer delete's transaction (SQLite keeps FK actions off); the valuations' one writer"
     },
     {
       "site": [

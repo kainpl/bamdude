@@ -10,7 +10,7 @@ no stored figure, and there is no backfill.
 The hours are the printer's own counter (``printers.runtime_seconds``, RUNNING only -- pauses are
 not wear): :func:`note_start` keeps it on the archive where the print starts, and the stamp charges
 the counter's delta at the end (spec printer-depreciation, owner 2026-12-18). The hours are charged
-by ``services/printer_depreciation.charge``: at the rate of the printer's valuation in effect, split
+by ``services/asset_valuations.charge``: at the rate of the printer's valuation in effect, split
 at every valuation recorded during the print and where the life runs out, and the rest at the rate
 WITHOUT depreciation (``printers.wear_cost_per_hour``, the rate of m246).
 
@@ -151,7 +151,7 @@ async def stamp_measured_end(
     Never commits and never overwrites a figure already stamped.
     """
     from backend.app.models.printer import Printer
-    from backend.app.services import printer_depreciation
+    from backend.app.services import asset_valuations
 
     if archive.wear_cost is not None:
         return None
@@ -186,8 +186,8 @@ async def stamp_measured_end(
         # Wall time, not the counter's hours: `wear_hours` stays empty, as on every pre-counter print.
         return figure
 
-    valuations = await printer_depreciation.valuations(db, printer_id)
-    charged = printer_depreciation.charge(
+    valuations = await asset_valuations.valuations(db, asset_valuations.Subject.printer(printer_id))
+    charged = asset_valuations.charge(
         valuations,
         runtime_start=start,
         runtime_end=int(reading.runtime_seconds or 0),
