@@ -1,6 +1,7 @@
 /**
- * A spare-part group: its name, unit, «installed in a printer» and its
- * characteristics, in order. A new group is sent whole; an existing one is
+ * A spare-part group: its name, unit, «installed in a printer», its kind (a
+ * part, an accessory, an AMS), the basis its life is counted in (none = no
+ * life) and its characteristics, in order. A new group is sent whole; an existing one is
  * changed field by field — a characteristic renamed, made numeric, added, or
  * removed while no item has a value for it (the server refuses otherwise).
  * A group that was used is archived, never deleted.
@@ -9,15 +10,24 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Archive, ArchiveRestore, Boxes, Plus, Trash2 } from 'lucide-react';
-import { api, type SparePartCharacteristic, type SparePartGroup } from '../../api/client';
+import {
+  api,
+  type SparePartCharacteristic,
+  type SparePartGroup,
+  type SparePartKind,
+  type WearBasis,
+} from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
+import { Select } from '../Select';
 import { DOWNTIME_FIELD } from '../downtime/causes';
 
 const LABEL = 'block text-sm text-bambu-gray';
 const MAX_CHARACTERISTICS = 10;
 const UNIT_KEYS = ['pcs', 'm', 'g', 'ml'] as const;
+const KINDS: SparePartKind[] = ['part', 'accessory', 'ams'];
+const BASES: WearBasis[] = ['hours', 'prints', 'grams'];
 
 interface Draft {
   name: string;
@@ -125,6 +135,8 @@ export function GroupEditor({ group = null, onClose }: Props) {
   const [name, setName] = useState(group?.name ?? '');
   const [unit, setUnit] = useState(group?.unit ?? t('spareParts.group.units.pcs'));
   const [installable, setInstallable] = useState(group?.installable ?? false);
+  const [kind, setKind] = useState<SparePartKind>(group?.kind ?? 'part');
+  const [basis, setBasis] = useState<WearBasis | null>(group?.wear_basis ?? null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
@@ -135,6 +147,8 @@ export function GroupEditor({ group = null, onClose }: Props) {
         name: name.trim(),
         unit: unit.trim() || undefined,
         installable,
+        kind,
+        wear_basis: basis,
         characteristics: drafts.filter((d) => d.name.trim()).map((d) => ({ name: d.name.trim(), numeric: d.numeric })),
       }),
     onSuccess: () => {
@@ -164,7 +178,12 @@ export function GroupEditor({ group = null, onClose }: Props) {
   const existing = group?.characteristics ?? [];
   const room = MAX_CHARACTERISTICS - existing.length - drafts.length;
   const headerChanged =
-    group !== null && (name.trim() !== group.name || unit.trim() !== group.unit || installable !== group.installable);
+    group !== null &&
+    (name.trim() !== group.name ||
+      unit.trim() !== group.unit ||
+      installable !== group.installable ||
+      kind !== group.kind ||
+      basis !== group.wear_basis);
   const busy = create.isPending || save.isPending || addCharacteristic.isPending;
 
   const setDraft = (index: number, patch: Partial<Draft>) =>
@@ -190,7 +209,16 @@ export function GroupEditor({ group = null, onClose }: Props) {
           </Button>
           {group ? (
             <Button
-              onClick={() => save.mutate({ name: name.trim(), unit: unit.trim(), installable })}
+              onClick={() =>
+                save.mutate({
+                  name: name.trim(),
+                  unit: unit.trim(),
+                  installable,
+                  ...(kind !== group.kind ? { kind } : {}),
+                  // Only a changed basis is sent: null takes the life away.
+                  ...(basis !== group.wear_basis ? { wear_basis: basis } : {}),
+                })
+              }
               disabled={!headerChanged || !name.trim() || busy}
             >
               {t('spareParts.group.save')}
@@ -218,6 +246,41 @@ export function GroupEditor({ group = null, onClose }: Props) {
             <span className="block text-xs text-bambu-gray">{t('spareParts.group.installableHint')}</span>
           </span>
         </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="spare-group-kind" className={LABEL}>{t('spareParts.group.kind')}</label>
+            <Select
+              id="spare-group-kind"
+              value={kind}
+              aria-describedby="spare-group-kind-hint"
+              onChange={(e) => setKind(e.target.value as SparePartKind)}
+            >
+              {KINDS.map((option) => (
+                <option key={option} value={option}>
+                  {t(`spareParts.kind.${option}`)}
+                </option>
+              ))}
+            </Select>
+            <p id="spare-group-kind-hint" className="text-xs text-bambu-gray">{t('spareParts.group.kindHint')}</p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="spare-group-basis" className={LABEL}>{t('spareParts.group.basis')}</label>
+            <Select
+              id="spare-group-basis"
+              value={basis ?? ''}
+              aria-describedby="spare-group-basis-hint"
+              onChange={(e) => setBasis(e.target.value ? (e.target.value as WearBasis) : null)}
+            >
+              <option value="">{t('spareParts.group.basisNone')}</option>
+              {BASES.map((option) => (
+                <option key={option} value={option}>
+                  {t(`spareParts.basis.${option}`)}
+                </option>
+              ))}
+            </Select>
+            <p id="spare-group-basis-hint" className="text-xs text-bambu-gray">{t('spareParts.group.basisHint')}</p>
+          </div>
+        </div>
 
         <div className="space-y-2">
           <h3 className="text-sm font-medium text-white">{t('spareParts.group.characteristics')}</h3>

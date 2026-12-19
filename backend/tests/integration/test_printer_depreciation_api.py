@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
+from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.printer import Printer
-from backend.app.models.printer_valuation import PrinterValuation
 from backend.tests.integration.test_printer_scope_n62 import farm  # noqa: F401 -- N62's person fixture
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -62,7 +62,7 @@ async def test_commissioning_answers_the_standing(async_client, db_session, prin
         True,
     )
     assert (row["residual_value"], row["remaining_hours"], row["hours_at"]) == (6400, 6400, 3600)
-    stored = (await db_session.execute(select(PrinterValuation))).scalar_one()
+    stored = (await db_session.execute(select(AssetValuation))).scalar_one()
     assert stored.printer_id == printer.id
 
 
@@ -163,7 +163,7 @@ async def test_deleting_a_printer_removes_its_valuations(async_client, db_sessio
     deleted = await async_client.delete(f"/api/v1/printers/{printer.id}")
 
     assert deleted.status_code in (200, 204), deleted.text
-    assert (await db_session.execute(select(PrinterValuation))).scalars().all() == []
+    assert (await db_session.execute(select(AssetValuation))).scalars().all() == []
     assert await db_session.scalar(select(Printer.id).where(Printer.id == printer.id)) is None
 
 

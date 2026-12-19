@@ -68,6 +68,21 @@ describe('ArchiveWearFact', () => {
     );
   });
 
+  it('opens the rows of a print that wore accessories but was charged nothing', () => {
+    render(
+      <ArchiveWearFact
+        archive={{ ...fact({}), wear_rows_count: 2 }}
+        archiveId={7}
+        currency="$"
+        className="fact"
+        iconClassName="icon"
+      />,
+    );
+    const chip = screen.getByRole('button');
+    expect(chip).toHaveTextContent('–');
+    expect(chip.getAttribute('data-hint')).toBe('Nothing was charged for wear · What the print wore');
+  });
+
   it('shows nothing for a print without a figure', () => {
     const { container } = render(
       <ArchiveWearFact archive={fact({})} currency="$" className="fact" iconClassName="icon" />,

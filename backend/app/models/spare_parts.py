@@ -26,6 +26,11 @@ class SparePartGroup(Base):
     unit: Mapped[str] = mapped_column(String(16), nullable=False, default="pcs", server_default="pcs")
     #: A part that is installed in a printer and wears (a hotend), not only consumed (a screw).
     installable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    # m318 (spec equipment-wear-depreciation). ``part`` / ``accessory`` / ``ams`` -- an accessory
+    # (an AMS is one that feeds filament) is one unit per instance, installable, and may carry parts; ``wear_basis`` -- what its life is
+    # counted in (``hours`` / ``prints`` / ``grams``), NULL = no life.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="part", server_default="part")
+    wear_basis: Mapped[str | None] = mapped_column(String(8), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
@@ -66,6 +71,12 @@ class SparePartItem(Base):
     stock_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     #: below its minimum and announced — the next ``spare_parts_low`` waits for it to come back.
     low_notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    # m318. The person's life of one unit, in the group's basis; whether a unit is depreciated on
+    # its own (else its price goes to what it is first installed on).
+    life_units: Mapped[float | None] = mapped_column(Float, nullable=True)
+    depreciate_separately: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("FALSE")
+    )
 
 
 class SparePartItemValue(Base):

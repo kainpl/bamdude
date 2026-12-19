@@ -1783,6 +1783,7 @@ class GitRestoreService:
                     )
                 for key, value in fields.items():
                     setattr(row, key, value)
+            wear_carried = False
             if not protected:
                 bundle = energy_bundle(entry, _parse_dt)
                 if insert and record.unknown:
@@ -1815,16 +1816,13 @@ class GitRestoreService:
                 # under the same identity checks as its energy -- never recomputed, never over a
                 # local figure, and never for an execution whose outcome the backup does not prove.
                 if not (insert and record.unknown):
-                    wear_pair = (entry.get("wear_cost"), entry.get("wear_rate"))
-                    carried = wear_cost.carry_restored(
-                        row,
-                        *wear_pair,
-                        wear_hours=entry.get("wear_hours"),
-                        wear_depreciation=entry.get("wear_depreciation"),
-                        wear_depreciation_hours=entry.get("wear_depreciation_hours"),
-                    )
-                    if insert and not carried and any(value is not None for value in wear_pair):
+                    wear_bundle = {key: entry[key] for key in wear_cost.RESTORED_KEYS if key in entry}
+                    wear_carried = wear_cost.carry_restored(row, wear_bundle)
+                    figures = (value for key, value in wear_bundle.items() if key != "wear_stamped")
+                    if insert and not wear_carried and any(value is not None for value in figures):
                         corrected.add("wear_cost")
+                    if wear_carried:
+                        wear_cost.mark_history(row)
                 write, declared = swap_compatibility.restored_declaration(entry, None if insert else row)
                 if insert or write:
                     swap_compatibility.write_archive_fact(row, declared)
@@ -1833,9 +1831,13 @@ class GitRestoreService:
             # history must not light up as unchecked or be reminded about.
             archive_outcome.carry_restored(row, _parse_dt(entry.get("outcome_checked_at")), insert=insert)
             if insert:
+                # History: its rows are what the backup carried, never the missed-end sweep's.
+                wear_cost.mark_history(row)
                 db.add(row)
             await db.flush()
             planned.add(row.id)  # Rows inserted by this category are already owned.
+            if wear_carried:
+                await wear_cost.carry_restored_rows(db, row.id, entry.get("wear_rows"))
             # The printer's counters: a restored print is history and adds nothing; an overwritten
             # weight of a print counted here moves them by the difference, as a person's edit does.
             if insert:

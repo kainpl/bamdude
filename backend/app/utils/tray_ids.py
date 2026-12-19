@@ -313,6 +313,28 @@ def regular_slot_key(tray_id: int) -> tuple[int, int]:
     return tray_id // 4, tray_id % 4
 
 
+def unit_of_tray(tray_id: object, *, direct_rack: bool = False) -> int | None:
+    """The AMS unit a global tray id feeds from, as BamDude stores units; None for an external input.
+
+    A regular AMS's id is ``tray // 4`` -- the A2L's AMS Lite (24..27) reads as its stored unit 6
+    (``normalize_am_unit_id``); an AMS-HT's one tray is its unit; on a direct-rack printer the rack
+    AMS's trays are its unit (32 / 33). Anything else is no unit.
+    """
+    if not isinstance(tray_id, int) or isinstance(tray_id, bool) or tray_id < 0:
+        return None
+    if is_external_id(tray_id):
+        return None
+    if tray_id in AMS_HT_IDS:
+        return tray_id
+    if direct_rack:
+        for kind, base in ZMULTI_TRAY_BASE.items():
+            if base <= tray_id < base + MAX_RACK_SLOTS:
+                return ZMULTI_UNIT_IDS[kind]
+    if tray_id < len(REGULAR_UNIT_IDS) * 4:
+        return tray_id // 4
+    return None
+
+
 def local_slot(tray_id: int) -> int:
     """The slot within its unit a regular AMS / AMS-HT global id names (an AMS-HT's one tray is 0)."""
     if tray_id >= AMS_HT_FIRST_ID:

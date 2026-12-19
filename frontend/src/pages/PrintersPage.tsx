@@ -2,7 +2,7 @@ import { QueueStateBadge } from '../components/QueueStateBadge';
 import { PreheatStartNowButton, PreheatTemperatures } from '../components/QueuePreheat';
 import { formatCountdown, preheatProgress, preheatStageLabel, preheatTimedOutText, useSoakSecondsLeft } from '../utils/queuePreheat';
 import { NumberInput } from '../components/NumberInput';
-import { PrinterDepreciationSection } from '../components/PrinterDepreciationSection';
+import { ValuationSection } from '../components/ValuationSection';
 import { getCurrencySymbol } from '../utils/currency';
 import { useUiPreferences } from '../hooks/useUiPreferences';
 import { QueueDuration } from '../components/QueueDuration';
@@ -10600,7 +10600,7 @@ export function EditPrinterModal({
                 />
                 <p className="text-xs text-bambu-gray mt-1">{t('printers.modal.wearCostPerHourHint')}</p>
               </div>
-              <PrinterDepreciationSection printerId={printer.id} currency={currency} />
+              <ValuationSection subject={{ kind: 'printer', id: printer.id }} currency={currency} />
               <div>
                 <label htmlFor="edit_dispatch_priority" className="block text-sm font-medium text-bambu-gray mb-1">
                   {t('printers.modal.dispatchPriorityLabel')}

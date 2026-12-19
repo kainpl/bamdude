@@ -14,7 +14,7 @@ import type { SparePartInstallation, SparePartItem } from '../../../api/client';
 const nozzle: SparePartItem = {
   id: 5, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: 'Nozzle Bambu 0.4',
   manufacturer: 'Bambu', values: [], models: ['P1S'], universal: false, compatible: true, part_number: null,
-  purchase_url: null, shelf_location: null, min_quantity: null, note: null, is_archived: false,
+  purchase_url: null, shelf_location: null, min_quantity: null, note: null, is_archived: false, kind: 'part', wear_basis: null, life_units: null, depreciate_separately: false,
 };
 const installation: SparePartInstallation = {
   id: 20, instance_id: 3, instance_code: 'SI-0003', label: 'left', item: nozzle, printer_id: 1, printer_name: 'Alpha',
@@ -64,6 +64,23 @@ describe('RemoveInstallationModal', () => {
     await waitFor(() => expect(removals).toHaveLength(1));
     expect(removals[0]).toMatchObject({ destination: { kind: 'retired', reason: 'cracked' } });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('retires a part as a loss only when the person asks', async () => {
+    const user = userEvent.setup();
+    render(<RemoveInstallationModal installation={installation} onClose={vi.fn()} />);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('checkbox', { name: 'Write its remainder off as a loss' })).toBeNull();
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Retired' }));
+    const loss = within(dialog).getByRole('checkbox', { name: 'Write its remainder off as a loss' });
+    expect(loss).not.toBeChecked();
+    await user.click(loss);
+    await user.type(within(dialog).getByLabelText('Why it is removed'), 'a bad batch');
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(removals).toHaveLength(1));
+    expect(removals[0]).toMatchObject({ destination: { kind: 'retired', reason: 'a bad batch', as_loss: true } });
   });
 
   it('sends a part to another printer with its place', async () => {

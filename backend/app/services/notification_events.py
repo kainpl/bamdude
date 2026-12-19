@@ -39,6 +39,9 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     # The worker group (worker group spec §5): a service stopped until BamDude restarts, a broker that needs recovery.
     "worker_services_blocked": _e("error", "system"),
     "worker_broker_recovery_required": _e("error", "system"),
+    # A part's price that does not reach the prints yet: its carrier has no life, or a separately
+    # depreciated item has none (spec equipment-wear §2) -- once per act line.
+    "equipment_needs_action": _e("warning", "inventory"),
     # Another program of the farm speaking (spec external-app-messages-spec). ``warning`` so the inbox
     # shows it to everybody by default; each message's own level colours its row.
     "external_app_message": _e("warning", "system"),
@@ -121,6 +124,7 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "vp_upload_not_queued",
         "worker_services_blocked",
         "worker_broker_recovery_required",
+        "equipment_needs_action",
     }
 )
 

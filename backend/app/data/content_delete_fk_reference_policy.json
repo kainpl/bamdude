@@ -1015,20 +1015,44 @@
     "ondelete": "CASCADE",
     "policy": "Existing printer deletion owner after owned runtime shutdown: explicit per-table policy and assignments/history/VP cleanup; archives use the shared guarded archive path, never ORM cascade. Named edge: external_input_settings.printer_id (a printer's external input names and links, PRINTER_CASCADE_MODELS)"
   },
-  "printer_valuations.created_by_user_id": {
-    "table": "printer_valuations",
+  "asset_valuations.created_by_user_id": {
+    "table": "asset_valuations",
     "column": "created_by_user_id",
     "nullable": true,
     "target": "users.id",
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   },
-  "printer_valuations.printer_id": {
-    "table": "printer_valuations",
+  "asset_valuations.printer_id": {
+    "table": "asset_valuations",
     "column": "printer_id",
-    "nullable": false,
+    "nullable": true,
     "target": "printers.id",
     "ondelete": "CASCADE",
-    "policy": "A printer's valuations are its own: the printer delete removes them explicitly through their one writer (printer_depreciation.forget_printer) - SQLite keeps FK actions off"
+    "policy": "A printer's valuations are its own: the printer delete removes them explicitly through their one writer (asset_valuations.forget_printer) - SQLite keeps FK actions off; an instance's valuation has no printer"
+  },
+  "print_wear_rows.archive_id": {
+    "table": "print_wear_rows",
+    "column": "archive_id",
+    "nullable": true,
+    "target": "print_archives.id",
+    "ondelete": "SET NULL",
+    "policy": "A print's wear rows are wear, not only the print's breakdown: the archive delete detaches them explicitly (content_delete_rows.archive_rows) - SQLite keeps FK actions off; the instance's usage counter keeps that print"
+  },
+  "pending_carrier_prices.printer_id": {
+    "table": "pending_carrier_prices",
+    "column": "printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the price's history; the printer delete detaches it explicitly (spare_parts_stock.forget_printer) - SQLite keeps FK actions off"
+  },
+  "spare_part_act_lines.value_printer_id": {
+    "table": "spare_part_act_lines",
+    "column": "value_printer_id",
+    "nullable": true,
+    "target": "printers.id",
+    "ondelete": "SET NULL",
+    "policy": "Retain the stock act's line under the act's kept printer name; the printer delete detaches where its money went explicitly (spare_parts_stock.forget_printer) - SQLite keeps FK actions off"
   }
 }

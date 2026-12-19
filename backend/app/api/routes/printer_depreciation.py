@@ -3,7 +3,7 @@
 No new permissions: the printer's value is farm configuration, as its wear rate is -- reads ride
 ``PRINTERS_READ``, writes ``PRINTERS_UPDATE`` (which no API key is granted). The printer is named
 in the path, so the permission gate asks the caller's printer scope. Every write goes through
-``services/printer_depreciation`` (the valuations' one writer); this module only reads and answers.
+``services/asset_valuations`` (the valuations' one writer); this module only reads and answers.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -22,7 +22,8 @@ from backend.app.schemas.printer_depreciation import (
     StandingResponse,
     ValuationResponse,
 )
-from backend.app.services import printer_depreciation
+from backend.app.services import asset_valuations
+from backend.app.services.asset_valuations import Subject
 from backend.app.services.maintenance_reset import Performer
 
 router = APIRouter(
@@ -41,23 +42,25 @@ async def _printer(db: AsyncSession, printer_id: int) -> Printer:
     return printer
 
 
-def _refused(refusal: printer_depreciation.DepreciationRefusal) -> HTTPException:
+def _refused(refusal: asset_valuations.ValuationRefusal) -> HTTPException:
     return HTTPException(refusal.status, detail={"error": refusal.code, "message": refusal.message})
 
 
 async def _answer(db: AsyncSession, printer_id: int) -> DepreciationResponse:
     printer = await db.get(Printer, printer_id, populate_existing=True)
     runtime = int(printer.runtime_seconds or 0)
-    rows = sorted(await printer_depreciation.valuations(db, printer_id), key=lambda row: row.id, reverse=True)
+    rows = sorted(
+        await asset_valuations.valuations(db, Subject.printer(printer_id)), key=lambda row: row.id, reverse=True
+    )
     standing = None
     if rows:
-        now = printer_depreciation.standing_at(rows[0], runtime)
+        now = asset_valuations.standing_at(rows[0], runtime / _HOUR)
         standing = StandingResponse(
             valuation_id=now.valuation_id,
             rate=now.rate,
             residual_now=now.residual_now,
-            remaining_hours_now=now.remaining_hours_now,
-            hours_since=now.hours_since,
+            remaining_hours_now=now.remaining_now,
+            hours_since=now.used_since,
             fully_depreciated=now.fully_depreciated,
         )
     return DepreciationResponse(
@@ -72,13 +75,14 @@ async def _answer(db: AsyncSession, printer_id: int) -> DepreciationResponse:
                 recorded_at=row.recorded_at,
                 hours_at=row.hours_at,
                 new_price=row.new_price,
-                full_life_hours=row.full_life_hours,
+                full_life_hours=row.full_life,
                 paid_price=row.paid_price,
                 residual_value=row.residual_value,
-                remaining_hours=row.remaining_hours,
+                remaining_hours=row.remaining_life,
+                amount=row.amount,
                 note=row.note,
                 created_by_name=row.created_by_name,
-                deletable=index == 0,
+                deletable=index == 0 and row.kind in ("commission", "revaluation"),
             )
             for index, row in enumerate(rows)
         ],
@@ -102,19 +106,19 @@ async def commission_printer(
     db: AsyncSession = Depends(get_db),
     user: User | None = RequirePermission(Permission.PRINTERS_UPDATE),
 ):
-    printer = await _printer(db, printer_id)
+    await _printer(db, printer_id)
     try:
-        await printer_depreciation.commission(
+        await asset_valuations.commission(
             db,
-            printer,
+            Subject.printer(printer_id),
             new_price=body.new_price,
-            full_life_hours=body.full_life_hours,
-            worked_hours=body.worked_hours,
+            full_life=body.full_life_hours,
+            worked=body.worked_hours,
             paid_price=body.paid_price,
             note=body.note,
             performer=Performer.of_user(user),
         )
-    except printer_depreciation.DepreciationRefusal as refusal:
+    except asset_valuations.ValuationRefusal as refusal:
         raise _refused(refusal) from None
     await db.commit()
     return await _answer(db, printer_id)
@@ -127,17 +131,17 @@ async def revalue_printer(
     db: AsyncSession = Depends(get_db),
     user: User | None = RequirePermission(Permission.PRINTERS_UPDATE),
 ):
-    printer = await _printer(db, printer_id)
+    await _printer(db, printer_id)
     try:
-        await printer_depreciation.revalue(
+        await asset_valuations.revalue(
             db,
-            printer,
+            Subject.printer(printer_id),
             residual_value=body.residual_value,
-            remaining_hours=body.remaining_hours,
+            remaining_life=body.remaining_hours,
             note=body.note,
             performer=Performer.of_user(user),
         )
-    except printer_depreciation.DepreciationRefusal as refusal:
+    except asset_valuations.ValuationRefusal as refusal:
         raise _refused(refusal) from None
     await db.commit()
     return await _answer(db, printer_id)
@@ -150,10 +154,10 @@ async def delete_valuation(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.PRINTERS_UPDATE),
 ):
-    printer = await _printer(db, printer_id)
+    await _printer(db, printer_id)
     try:
-        await printer_depreciation.delete_latest(db, printer, valuation_id)
-    except printer_depreciation.DepreciationRefusal as refusal:
+        await asset_valuations.delete_latest(db, Subject.printer(printer_id), valuation_id)
+    except asset_valuations.ValuationRefusal as refusal:
         raise _refused(refusal) from None
     await db.commit()
     return await _answer(db, printer_id)

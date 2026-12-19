@@ -1370,6 +1370,30 @@
     },
     {
       "site": [
+        "services/asset_valuations.py::delete_latest",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Asset depreciation: services/asset_valuations.py::delete_latest deletes only the subject's newest commission or revaluation (a mistaken one) in the caller's transaction, under the subject's lock; an addition or removal is never deleted, the printer's hours and every stamped print stay"
+    },
+    {
+      "site": [
+        "services/asset_valuations.py::drop_automatic_commission",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Equipment wear: services/asset_valuations.py::drop_automatic_commission removes an instance's automatic commission when the reversal of the installation that made it runs, only while it is the instance's one valuation and no print row charged by it, under the instance's lock in the reversal's transaction; the valuations' one writer"
+    },
+    {
+      "site": [
+        "services/asset_valuations.py::forget_printer",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Printer depreciation: services/asset_valuations.py::forget_printer removes a deleted printer's valuations in the printer delete's transaction (SQLite keeps FK actions off); the valuations' one writer"
+    },
+    {
+      "site": [
         "services/auto_stock_spool.py::claim_on_insertion",
         "db.delete",
         "existing"
@@ -2079,22 +2103,6 @@
         "path"
       ],
       "owner_policy": "Outside C parent purge: services/printer_cleanup.py::remove_verified_copies retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "services/printer_depreciation.py::delete_latest",
-        "sqlalchemy.delete",
-        "backend.app.models.printer_valuation.PrinterValuation"
-      ],
-      "owner_policy": "Printer depreciation: services/printer_depreciation.py::delete_latest deletes only the printer's newest valuation (a mistaken one) in the caller's transaction, under the printer's write lock; the printer's hours and every stamped print stay"
-    },
-    {
-      "site": [
-        "services/printer_depreciation.py::forget_printer",
-        "sqlalchemy.delete",
-        "backend.app.models.printer_valuation.PrinterValuation"
-      ],
-      "owner_policy": "Printer depreciation: services/printer_depreciation.py::forget_printer removes a deleted printer's valuations in the printer delete's transaction (SQLite keeps FK actions off); the valuations' one writer"
     },
     {
       "site": [

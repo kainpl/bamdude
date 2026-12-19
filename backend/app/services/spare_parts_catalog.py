@@ -33,6 +33,13 @@ from backend.app.utils.printer_models import normalize_model_name
 
 #: At most this many characteristics in a group — keeps an identity inside its column.
 MAX_CHARACTERISTICS = 10
+#: What a group is (m318): a part, or an accessory -- one unit per instance, which may carry parts.
+GROUP_KINDS = ("part", "accessory", "ams")
+#: The kinds that are accessories: an AMS (AMS, AMS 2 Pro, HT, Lite) is an accessory that feeds
+#: filament, so its installation may name its unit on the printer (spec equipment-wear §3).
+ACCESSORY_KINDS = ("accessory", "ams")
+#: What a group's life is counted in (m318); None = no life.
+WEAR_BASES = ("hours", "prints", "grams")
 _SEPARATOR = "\x1f"
 
 
@@ -159,17 +166,44 @@ async def _refuse_characteristic_name(
     return tidy
 
 
+def _kind(kind: str) -> str:
+    if kind not in GROUP_KINDS:
+        raise CatalogRefusal(422, None, "A spare-part group is a part, an accessory or an AMS")
+    return kind
+
+
+def _basis(basis: str | None) -> str | None:
+    if basis is not None and basis not in WEAR_BASES:
+        raise CatalogRefusal(422, None, "A group's life is counted in hours, prints or grams")
+    return basis
+
+
 async def create_group(
-    db: AsyncSession, *, name: str, unit: str, installable: bool, characteristics: list[tuple[str, bool]]
+    db: AsyncSession,
+    *,
+    name: str,
+    unit: str,
+    installable: bool,
+    characteristics: list[tuple[str, bool]],
+    kind: str = "part",
+    wear_basis: str | None = None,
 ) -> SparePartGroup:
-    """A group with its characteristics in the order given."""
+    """A group with its characteristics in the order given. An accessory is installable."""
     if len(characteristics) > MAX_CHARACTERISTICS:
         raise CatalogRefusal(422, None, "A spare-part group has at most 10 characteristics")
+    kind, wear_basis = _kind(kind), _basis(wear_basis)
     tidy = await _refuse_group_name(db, name)
     keys = [name_key(n) for n, _numeric in characteristics]
     if any(not key for key in keys) or len(set(keys)) != len(keys):
         raise CatalogRefusal(422, None, "Each characteristic needs its own name")
-    group = SparePartGroup(name=tidy, name_key=name_key(tidy), unit=_collapse(unit) or "pcs", installable=installable)
+    group = SparePartGroup(
+        name=tidy,
+        name_key=name_key(tidy),
+        unit=_collapse(unit) or "pcs",
+        installable=installable or kind in ACCESSORY_KINDS,
+        kind=kind,
+        wear_basis=wear_basis,
+    )
     db.add(group)
     await db.flush()
     for position, (char_name, numeric) in enumerate(characteristics):
@@ -191,7 +225,15 @@ async def edit_group(
     unit=UNSET,
     installable=UNSET,
     is_archived=UNSET,
+    kind=UNSET,
+    wear_basis=UNSET,
 ) -> SparePartGroup:
+    if kind is not UNSET and _kind(kind) != group.kind:
+        await _refuse_kind_in_use(db, group)
+        group.kind = _kind(kind)
+    if group.kind in ACCESSORY_KINDS:
+        # An accessory is one unit per instance, installed on a printer.
+        installable = True
     if name is not UNSET:
         tidy = await _refuse_group_name(db, name, other_than=group.id)
         group.name = tidy
@@ -217,8 +259,85 @@ async def edit_group(
         group.installable = bool(installable)
     if is_archived is not UNSET:
         group.is_archived = bool(is_archived)
+    if wear_basis is not UNSET and _basis(wear_basis) != group.wear_basis:
+        await _change_basis(db, group, wear_basis)
     await db.flush()
     return group
+
+
+async def _refuse_kind_in_use(db: AsyncSession, group: SparePartGroup) -> None:
+    """A part and an accessory are placed differently (an accessory carries parts and is named by
+    a serial): the kind changes only while no unit of the group stands installed, carries a part
+    or has a serial. The group's instances are locked first, as the stock's writers lock them."""
+    from backend.app.core.database import take_write_lock
+    from backend.app.models.spare_parts_stock import SparePartInstallation, SparePartInstance
+
+    await take_write_lock(db, SparePartGroup.__table__, group.id)
+    instances = (
+        select(SparePartInstance.id)
+        .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+        .where(SparePartItem.group_id == group.id)
+    )
+    await db.execute(instances.order_by(SparePartInstance.id).with_for_update(of=SparePartInstance))
+    placed = exists().where(
+        SparePartInstallation.removed_at.is_(None),
+        or_(
+            SparePartInstallation.instance_id.in_(instances),
+            SparePartInstallation.carrier_instance_id.in_(instances),
+        ),
+    )
+    named = exists().where(
+        SparePartInstance.id.in_(instances),
+        SparePartInstance.serial.is_not(None),
+        SparePartInstance.state != "retired",
+    )
+    if await db.scalar(select(or_(placed, named))):
+        raise CatalogRefusal(
+            409,
+            "group_kind_in_use",
+            "This group's parts are installed or carry serials; its kind cannot change",
+        )
+
+
+async def _change_basis(db: AsyncSession, group: SparePartGroup, basis: str | None) -> None:
+    """Units of different bases never add up: refused while an instance of the group has a valuation
+    or units from print rows (a seed alone does not hold it -- a wrong basis is put right before the
+    first print). An allowed change seeds every instance again by the new basis. The group's
+    instances are locked ascending before the check -- the lock a print's row writer and a
+    valuation take on an instance -- so a row in flight is read, not overtaken (PostgreSQL; SQLite's
+    write lock already orders them)."""
+    from backend.app.core.database import take_write_lock
+    from backend.app.models.asset_valuation import AssetValuation
+    from backend.app.models.print_wear_row import PrintWearRow
+    from backend.app.models.spare_parts_stock import SparePartInstance
+    from backend.app.services.spare_parts_stock import seed_group_usage
+
+    await take_write_lock(db, SparePartGroup.__table__, group.id)
+    instances = (
+        select(SparePartInstance.id)
+        .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+        .where(SparePartItem.group_id == group.id)
+    )
+    await db.execute(
+        select(SparePartInstance.id)
+        .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+        .where(SparePartItem.group_id == group.id)
+        .order_by(SparePartInstance.id)
+        .with_for_update(of=SparePartInstance)
+    )
+    valued = exists().where(AssetValuation.instance_id.in_(instances))
+    counted = exists().where(
+        PrintWearRow.instance_id.in_(instances), PrintWearRow.units > 0, PrintWearRow.restored.is_(False)
+    )
+    if await db.scalar(select(or_(valued, counted))):
+        raise CatalogRefusal(
+            409,
+            "wear_basis_in_use",
+            "This group's parts already have valuations or counted use; its basis cannot change",
+        )
+    group.wear_basis = basis
+    await db.flush()
+    await seed_group_usage(db, group.id, basis)
 
 
 async def archive_group(db: AsyncSession, group: SparePartGroup, archived: bool = True) -> SparePartGroup:
@@ -440,6 +559,8 @@ async def edit_item(
     min_quantity=UNSET,
     note=UNSET,
     is_archived=UNSET,
+    life_units=UNSET,
+    depreciate_separately=UNSET,
 ) -> SparePartItem:
     """Change what was sent. ``values`` replaces the values it names (an empty one removes it);
     an identity onto another item is refused (409 ``item_identity_taken`` with that item's id)."""
@@ -478,6 +599,12 @@ async def edit_item(
         item.min_quantity = min_quantity
     if is_archived is not UNSET:
         item.is_archived = bool(is_archived)
+    if life_units is not UNSET:
+        if life_units is not None and not life_units > 0:
+            raise CatalogRefusal(422, None, "A service life is more than zero")
+        item.life_units = life_units
+    if depreciate_separately is not UNSET:
+        item.depreciate_separately = bool(depreciate_separately)
     await db.flush()
     return item
 

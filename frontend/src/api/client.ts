@@ -1099,7 +1099,8 @@ export interface PrinterLocationListItem extends PrinterLocation {
 /** One valuation of a printer: its commissioning or a revaluation (spec printer-depreciation). */
 export interface PrinterValuation {
   id: number;
-  kind: 'commission' | 'revaluation';
+  /** An addition or removal is a part's price joining or leaving the printer's value. */
+  kind: 'commission' | 'revaluation' | 'addition' | 'removal';
   recorded_at: string;
   /** The printer's hours when it was recorded. */
   hours_at: number;
@@ -1108,6 +1109,8 @@ export interface PrinterValuation {
   paid_price: number | null;
   residual_value: number;
   remaining_hours: number;
+  /** An addition's or removal's money; null on a commission or revaluation. */
+  amount?: number | null;
   note: string | null;
   created_by_name: string | null;
   /** Only the latest valuation can be deleted. */
@@ -2317,6 +2320,22 @@ function swapSourcePath(kind: SwapSourceKind, id: number): string {
   return kind === 'archive' ? `/archives/${id}` : `/library/files/${id}`;
 }
 
+/** What one print wore of one accessory or part, as recorded at its end (spec equipment-wear §5). */
+export interface ArchiveWearRow {
+  instance_id: number | null;
+  subject_code: string;
+  subject_name: string;
+  subject_serial: string | null;
+  basis: WearBasis;
+  /** Units in `basis`: hours, prints or grams. */
+  units: number;
+  /** Null = no valuation, never a zero. */
+  amount: number | null;
+  rate: number | null;
+  /** Came back with a Git restore: history, read by no counter. */
+  restored: boolean;
+}
+
 export interface Archive {
   /** Workshop accounting projection; archive names, paths and file links are withheld. */
   restricted?: boolean;
@@ -2425,6 +2444,14 @@ export interface Archive {
   wear_hours?: number | null;
   wear_depreciation?: number | null;
   wear_depreciation_hours?: number | null;
+  /** The printer's part of `wear_cost`; the rest is the accessories' and parts' rows. Null = no figure. */
+  wear_printer_cost?: number | null;
+  /** The print's measured end was recorded (a figure may still be null: nothing was charged). */
+  wear_stamped?: boolean;
+  /** What the print wore of each accessory and part — only the archive's own page carries them. */
+  wear_rows?: ArchiveWearRow[];
+  /** How many such rows it has — every view carries it. */
+  wear_rows_count?: number;
   /** What `energy_kwh` is — never read off the number alone (spec plug-meter-watchdog W11):
    *  `estimated` from the power history over a stalled counter, `unavailable` with no usable
    *  figure (not a zero), `approximate` a counter difference over a recovered window, `measured`
@@ -11488,12 +11515,20 @@ export interface SparePartCharacteristic {
   position: number;
 }
 
+/** A part, an accessory (filter, TPU feeder, hub…) or an AMS (spec equipment-wear §2). */
+export type SparePartKind = 'part' | 'accessory' | 'ams';
+/** What a life is counted in: the printer's printing hours, prints, or grams of filament. */
+export type WearBasis = 'hours' | 'prints' | 'grams';
+
 export interface SparePartGroup {
   id: number;
   name: string;
   unit: string;
   /** A part that is installed in a printer (a hotend) rather than used up. */
   installable: boolean;
+  kind: SparePartKind;
+  /** Null: the group counts no life. */
+  wear_basis: WearBasis | null;
   is_archived: boolean;
   item_count: number;
   characteristics: SparePartCharacteristic[];
@@ -11507,6 +11542,12 @@ export interface SparePartItem {
   installable: boolean;
   /** Group, manufacturer and values, as the server composes it. */
   name: string;
+  kind: SparePartKind;
+  wear_basis: WearBasis | null;
+  /** A new one's life in `wear_basis`; null = none set. */
+  life_units: number | null;
+  /** Depreciated on its own («окремо»); otherwise its price goes to what it is installed on. */
+  depreciate_separately: boolean;
   manufacturer: string;
   values: Array<{ characteristic_id: number; characteristic_name: string; value: string }>;
   /** The printer models it fits; empty = universal. */
@@ -11526,6 +11567,8 @@ export interface SparePartGroupCreate {
   name: string;
   unit?: string;
   installable?: boolean;
+  kind?: SparePartKind;
+  wear_basis?: WearBasis | null;
   characteristics?: Array<{ name: string; numeric?: boolean }>;
 }
 
@@ -11533,6 +11576,9 @@ export interface SparePartGroupUpdate {
   name?: string;
   unit?: string;
   installable?: boolean;
+  kind?: SparePartKind;
+  /** Null takes the basis away (refused 409 `wear_basis_in_use` once something was counted). */
+  wear_basis?: WearBasis | null;
   is_archived?: boolean;
 }
 
@@ -11561,6 +11607,8 @@ export interface SparePartItemUpdate {
   min_quantity?: number | null;
   note?: string | null;
   is_archived?: boolean;
+  life_units?: number | null;
+  depreciate_separately?: boolean;
 }
 
 export interface SparePartItemQuery {
@@ -11637,6 +11685,11 @@ export interface SparePartInstance {
   shelf_location: string | null;
   prior_hours: number;
   batch_id: number | null;
+  serial?: string | null;
+  /** Its price went to what it was installed on: it never takes a valuation of its own. */
+  price_to_carrier?: boolean;
+  /** The accessory a part is in, when it stands where the caller may look. */
+  carrier_code?: string | null;
   installation_id: number | null;
   printer_id: number | null;
   printer_name: string | null;
@@ -11666,9 +11719,28 @@ export interface SparePartLife {
 
 export interface SparePartLifeRow extends SparePartItem, SparePartLife {}
 
+/** A printer's, an accessory's or a part's standing against its own life (spec equipment-wear §6). */
+export interface LifeRow {
+  subject: { kind: 'printer' | 'instance'; id: number };
+  label: string;
+  printer_id: number | null;
+  basis: WearBasis;
+  used: number | null;
+  life: number | null;
+  left: number | null;
+  level: 'ok' | 'soon' | 'due';
+  /** A price waits on it for a life or a valuation. */
+  needs_action: boolean;
+  pending_amount: number | null;
+  /** The waiting prices behind `pending_amount`, oldest first. */
+  pending_ids: number[];
+}
+
 export interface SparePartLifePage {
   items: SparePartLifeRow[];
   total: number;
+  /** Every printer, accessory and part on the caller's printers (and the shelf) against its life. */
+  subjects?: LifeRow[];
 }
 
 export interface SparePartLifeQuery {
@@ -11787,7 +11859,8 @@ export interface SparePartReceipt {
   occurred_at?: string | null;
   supplier?: string | null;
   note?: string | null;
-  lines: Array<{ item_id: number; quantity: number; unit_price: number }>;
+  /** An accessory's line may name its serials, one per unit. */
+  lines: Array<{ item_id: number; quantity: number; unit_price: number; serials?: string[] }>;
 }
 
 export interface SparePartWriteOff {
@@ -11822,11 +11895,19 @@ export interface SparePartDestination {
   place?: string | null;
   reason?: string | null;
   shelf_location?: string | null;
+  /** Retired: its remainder written off as a loss, reaching no print. */
+  as_loss?: boolean;
 }
 
 /** A new part oldest batch first (no `instance_id`), a used one by id. */
 export interface SparePartInstall {
-  printer_id: number;
+  /** Null with `carrier_instance_id`: a part into an accessory. */
+  printer_id: number | null;
+  carrier_instance_id?: number | null;
+  /** An AMS's unit on the printer. */
+  ams_unit?: number | null;
+  /** `extruder:<n>` or `rack:<n>`. */
+  nozzle?: string | null;
   item_id: number;
   instance_id?: number | null;
   place?: string | null;
@@ -11843,6 +11924,76 @@ export interface SparePartBeforeTracking {
   prior_hours?: number;
   place?: string | null;
   label?: string | null;
+  serial?: string | null;
+}
+
+/** What an installation will do with the price it takes out of the stock. */
+export interface SparePartInstallPreview {
+  route: 'carrier' | 'own' | 'no_life' | 'none';
+  carrier: { kind: 'printer' | 'instance'; id: number; label: string } | null;
+  amount: number | null;
+}
+
+/** A printer's marks from its module report: serials another printer names, serials the stock lacks. */
+export interface AccessoryMarks {
+  conflicts: string[];
+  unaccounted: string[];
+}
+
+export interface InstanceValuationRow {
+  id: number;
+  kind: 'commission' | 'revaluation' | 'addition' | 'removal';
+  recorded_at: string;
+  /** The instance's counter at the record, in its basis. */
+  anchor: number;
+  new_price: number | null;
+  full_life: number | null;
+  worked: number | null;
+  paid_price: number | null;
+  residual_value: number;
+  remaining_life: number;
+  amount: number | null;
+  note: string | null;
+  created_by_name: string | null;
+  deletable: boolean;
+}
+
+/** An accessory's or a part's valuation in its own basis (spec equipment-wear §4). */
+export interface InstanceValuation {
+  instance_id: number;
+  code: string;
+  /** Null: its group counts no life, so it cannot be valued. */
+  basis: WearBasis | null;
+  usage: number;
+  price_to_carrier: boolean;
+  /** Its own price waiting on a carrier. */
+  pending_amount: number | null;
+  standing: {
+    valuation_id: number;
+    rate: number;
+    residual_now: number;
+    remaining_now: number;
+    used_since: number;
+    fully_depreciated: boolean;
+  } | null;
+  /** Newest first. */
+  valuations: InstanceValuationRow[];
+}
+
+export interface InstanceCommission {
+  new_price: number;
+  full_life: number;
+  worked: number | null;
+  paid_price: number | null;
+  note: string | null;
+  /** Its waiting price is let go in the same transaction. */
+  discard_pending?: boolean;
+}
+
+export interface InstanceRevaluation {
+  residual_value: number;
+  remaining_life: number;
+  note: string | null;
 }
 
 export interface SparePartInstallation {
@@ -11860,7 +12011,7 @@ export interface SparePartInstallation {
   downtime_record_id: number | null;
   removed_at: string | null;
   hours_at_removal: number | null;
-  removal_code: 'replaced' | 'printer_deleted' | 'reversed' | null;
+  removal_code: 'replaced' | 'printer_deleted' | 'reversed' | 'reported_elsewhere' | 'not_reported' | null;
   removal_reason: string | null;
   /** The hours of this installation. */
   hours_here: number;
@@ -11868,10 +12019,17 @@ export interface SparePartInstallation {
   hours_total: number;
   /** At the place the list was asked about — the install form's «replaced» mark. */
   same_place: boolean;
+  serial?: string | null;
+  /** The accessory it is in; null on a printer. */
+  carrier_instance_id?: number | null;
+  ams_unit?: number | null;
+  nozzle?: string | null;
 }
 
 export interface SparePartInstallationQuery {
   printer_id?: number;
+  /** The parts in that accessory. */
+  carrier_instance_id?: number;
   instance_id?: number;
   current?: boolean;
   group_id?: number;
@@ -16874,8 +17032,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  updateSparePartInstance: (instanceId: number, data: { label: string | null }) =>
-    request<{ id: number; code: string; label: string | null; state: SparePartInstanceState }>(
+  previewSparePartInstall: (query: {
+    item_id: number;
+    printer_id?: number | null;
+    carrier_instance_id?: number | null;
+    instance_id?: number | null;
+  }) => request<SparePartInstallPreview>(`/spare-parts/installations/preview${queryString(query)}`),
+  getInstanceValuation: (instanceId: number) =>
+    request<InstanceValuation>(`/spare-parts/instances/${instanceId}/valuation`),
+  commissionInstance: (instanceId: number, body: InstanceCommission) =>
+    request<InstanceValuation>(`/spare-parts/instances/${instanceId}/valuation/commission`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revalueInstance: (instanceId: number, body: InstanceRevaluation) =>
+    request<InstanceValuation>(`/spare-parts/instances/${instanceId}/valuation/revaluations`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteInstanceValuation: (instanceId: number, valuationId: number) =>
+    request<InstanceValuation>(`/spare-parts/instances/${instanceId}/valuation/valuations/${valuationId}`, {
+      method: 'DELETE',
+    }),
+  discardPendingPrice: (pendingId: number) =>
+    request<{ ok: boolean }>(`/spare-parts/pending-prices/${pendingId}/discard`, { method: 'POST' }),
+  getAccessoryMarks: (printerId: number) => request<AccessoryMarks>(`/printers/${printerId}/accessory-marks`),
+  updateSparePartInstance: (instanceId: number, data: { label?: string | null; serial?: string | null }) =>
+    request<{ id: number; code: string; label: string | null; serial: string | null; state: SparePartInstanceState }>(
       `/spare-parts/instances/${instanceId}`,
       { method: 'PATCH', body: JSON.stringify(data) },
     ),

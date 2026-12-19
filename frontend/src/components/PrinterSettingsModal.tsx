@@ -69,7 +69,7 @@ export function PrinterSettingsModal({ isOpen, onClose, printerId }: Props) {
         ) : activeTab === 'parts' ? (
           <PrinterPartsTab data={data} onRefetch={() => refetch()} />
         ) : (
-          <PrinterAddonsTab data={data} onRefetch={() => refetch()} />
+          <PrinterAddonsTab data={data} printerId={printerId} onRefetch={() => refetch()} />
         )}
       </div>
     </Modal>

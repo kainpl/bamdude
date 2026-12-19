@@ -395,6 +395,27 @@ async def _keep_preheat_note(db, archive_id: int, note: dict | None) -> None:
     )
 
 
+async def _keep_nozzle_plan(db, archive_id: int, wire) -> None:
+    """The print's archive keeps which nozzle each slot went to (spec equipment-wear §5), in the dispatch's
+    transaction: the physical ``nozzle_mapping`` this dispatch sends. A nozzle part's wear rows read it; with
+    none (the firmware picks) every named nozzle takes the whole print."""
+    from backend.app.models.archive import PrintArchive
+    from backend.app.services.print_feeds import NOZZLE_PLAN_KEY, nozzle_plan_of_wire
+
+    plan = nozzle_plan_of_wire(wire)
+    if plan is None:
+        return
+    extra = await db.scalar(select(PrintArchive.extra_data).where(PrintArchive.id == archive_id))
+    extra = dict(extra) if isinstance(extra, dict) else {}
+    extra[NOZZLE_PLAN_KEY] = {str(slot): nozzle for slot, nozzle in plan.items()}
+    await db.execute(
+        update(PrintArchive)
+        .where(PrintArchive.id == archive_id)
+        .values(extra_data=extra)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def refuse_empty_plate_changer(db, printer_id: int) -> None:
     """No start on a swap printer whose plate changer has no plate left (upstream #3575, G02 N14).
 
@@ -3418,6 +3439,11 @@ class BackgroundDispatchService:
                     owner_id=job.requested_by_user_id,
                 )
                 await _keep_preheat_note(db, archive.id, preheat_note)
+                await _keep_nozzle_plan(
+                    db,
+                    archive.id,
+                    rack.nozzle_mapping if rack.nozzle_mapping else job.options.get("nozzle_mapping"),
+                )
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name
@@ -4515,6 +4541,11 @@ class BackgroundDispatchService:
                     owner_id=job.requested_by_user_id,
                 )
                 await _keep_preheat_note(db, archive.id, preheat_note)
+                await _keep_nozzle_plan(
+                    db,
+                    archive.id,
+                    rack.nozzle_mapping if rack.nozzle_mapping else job.options.get("nozzle_mapping"),
+                )
 
                 if not printer_manager.printer_life_is_current(job.printer_id, job.printer_life):
                     # The printer was deleted while this job uploaded or preheated; its id may already name

@@ -12,12 +12,13 @@ from sqlalchemy import select
 
 from backend.app import main
 from backend.app.models.archive import PrintArchive
+from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
-from backend.app.models.printer_valuation import PrinterValuation
-from backend.app.services import printer_depreciation
+from backend.app.services import asset_valuations
 from backend.app.services.archive import ArchiveService
+from backend.app.services.asset_valuations import Subject
 from backend.app.services.maintenance_reset import NOBODY
 from backend.tests.integration.swap_terminal_support import (  # noqa: F401
     an_execution,
@@ -87,7 +88,21 @@ async def test_a_printer_without_a_rate_charges_nothing(make_rig, rate):
 
     archive = await archive_of(rig, archive_id)
     assert archive.status == "completed"
-    assert (archive.wear_cost, archive.wear_rate) == (None, None)
+    assert (archive.wear_cost, archive.wear_printer_cost, archive.wear_rate) == (None, None, None)
+    # The measured end is recorded all the same: the rows read it (spec equipment-wear §5).
+    assert archive.wear_stamped
+    assert archive.wear_hours == pytest.approx(RAN_FOR / 3600, abs=1e-3)
+
+
+async def test_the_stamp_writes_the_printer_part_and_the_total(make_rig):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, _ = await _a_run(rig)
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    assert archive.wear_printer_cost == archive.wear_cost == 1.0
+    assert archive.wear_stamped
 
 
 @pytest.mark.parametrize("started", [None, "reconstructed"])
@@ -132,6 +147,7 @@ async def test_a_completion_of_a_deleted_printer_record_charges_nothing(make_rig
 
     archive = await archive_of(rig, archive_id)
     assert (archive.wear_cost, archive.wear_rate) == (None, None)
+    assert not archive.wear_stamped
 
 
 async def test_the_status_update_asks_the_record_life_before_it_stamps(make_rig):
@@ -270,14 +286,15 @@ async def test_a_commissioned_printer_charges_depreciation(make_rig):
     archive_id, _ = await _a_run(rig)
     async with rig.db() as db:
         db.add(
-            PrinterValuation(
+            AssetValuation(
                 printer_id=rig.printer_id,
                 kind="commission",
                 recorded_at=datetime(2026, 1, 1),
-                runtime_anchor=0,
+                basis="hours",
+                anchor=0,
                 hours_at=0,
                 residual_value=7200,
-                remaining_hours=1000,  # 7.2 per hour: a thousand seconds is 2.0
+                remaining_life=1000,  # 7.2 per hour: a thousand seconds is 2.0
             )
         )
         await db.commit()
@@ -295,18 +312,18 @@ async def test_deleting_the_latest_valuation_mid_print_charges_by_what_remains(m
         printer = await db.get(Printer, rig.printer_id)
         printer.runtime_seconds = RUN_START + 500  # half way through the print
         await db.commit()
-        row = await printer_depreciation.commission(
+        row = await asset_valuations.commission(
             db,
-            printer,
+            Subject.printer(printer.id),
             new_price=7200,
-            full_life_hours=1000,
-            worked_hours=None,
+            full_life=1000,
+            worked=None,
             paid_price=7200,
             note=None,
             performer=NOBODY,
         )
         await db.commit()
-        await printer_depreciation.delete_latest(db, printer, row.id)
+        await asset_valuations.delete_latest(db, Subject.printer(printer.id), row.id)
         printer.runtime_seconds = RUN_START + RAN_FOR
         await db.commit()
 
@@ -316,3 +333,64 @@ async def test_deleting_the_latest_valuation_mid_print_charges_by_what_remains(m
     # Nothing of the deleted valuation is left: the whole print is charged at the flat rate.
     assert _is_the_measured_figure(archive), (archive.wear_cost, archive.wear_rate)
     assert archive.wear_depreciation is None
+
+
+async def test_the_live_completion_writes_the_rows(make_rig):
+    """The wear rows of what stood on the printer, written by the live end beside the counters (§5)."""
+    from sqlalchemy import update
+
+    from backend.app.models.print_wear_row import PrintWearRow
+    from backend.app.models.settings import Settings
+    from backend.app.models.spare_parts_stock import SparePartInstallation
+    from backend.app.services import spare_parts_catalog, spare_parts_stock
+    from backend.app.services.spare_parts_stock import ReceiptLine
+
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    async with rig.db() as db:
+        db.add(Settings(key="extended_maintenance_enabled", value="true"))
+        group = await spare_parts_catalog.create_group(
+            db, name="Filter", unit="pcs", installable=True, characteristics=[], kind="accessory", wear_basis="prints"
+        )
+        item, _ = await spare_parts_catalog.find_or_create_item(db, group.id, manufacturer="Bambu", values={})
+        await db.commit()
+        await spare_parts_stock.receive(db, [ReceiptLine(item.id, 1, 0.0)], performer=NOBODY)
+        await spare_parts_stock.install(
+            db,
+            printer_id=rig.printer_id,
+            item_id=item.id,
+            instance_id=None,
+            place=None,
+            downtime_record_id=None,
+            performer=NOBODY,
+        )
+        # It stood on the printer before the print started.
+        await db.execute(
+            update(SparePartInstallation).values(
+                installed_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+            )
+        )
+        await db.commit()
+    archive_id, _ = await _a_run(rig)
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    assert archive.wear_rows_done
+    assert archive.wear_printer_cost == archive.wear_cost == 1.0
+    async with rig.db() as db:
+        rows = (await db.execute(select(PrintWearRow).where(PrintWearRow.archive_id == archive_id))).scalars().all()
+    assert [(row.basis, row.units, row.amount) for row in rows] == [("prints", 1.0, None)]
+
+
+async def test_a_completion_with_the_switch_off_marks_the_rows_only(make_rig):
+    from backend.app.models.print_wear_row import PrintWearRow
+
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, _ = await _a_run(rig)
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    assert archive.wear_stamped and archive.wear_rows_done
+    async with rig.db() as db:
+        assert (await db.execute(select(PrintWearRow).where(PrintWearRow.archive_id == archive_id))).first() is None

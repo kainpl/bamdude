@@ -230,5 +230,9 @@
   "notification_lock_screen_widgets.printer_id": {
     "policy": "ownership row outlives the printer until the remote resource is closed; never command/auth authority",
     "nullable": false
+  },
+  "print_wear_rows.valuation_id": {
+    "policy": "the valuation a wear row was charged by, kept for its story; a deleted latest valuation leaves the number behind, never read as authority",
+    "nullable": true
   }
 }

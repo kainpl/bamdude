@@ -2608,14 +2608,13 @@ async def _track_from_3mf(
     logger.info("[UsageTracker] 3MF: archive %s, filament_usage=%s", archive_id, filament_usage)
 
     # --- Resolve slot-to-tray mapping ---
-    mapping_source = None
+    # Its first three sources, and their order, are ``print_feeds``' -- the one reader the print's
+    # wear rows read the same plan through (spec equipment-wear §5).
+    from backend.app.services.print_feeds import slot_trays_with_source
 
-    # 1. Use stored ams_mapping from the print command (reprints/direct prints)
-    slot_to_tray = ams_mapping
-    if slot_to_tray:
-        mapping_source = "print_cmd"
-
-    # 2. Try queue item ams_mapping (queue-initiated prints store the exact mapping)
+    # 1. The stored ams_mapping from the print command (reprints/direct prints).
+    #
+    # 2. The queue item's ams_mapping (queue-initiated prints store the exact mapping).
     #
     # ⚠️ Ranked ABOVE the live MQTT field on purpose: ``mapping`` reports the
     # tray the printer is feeding from *now*, and AMS filament backup rewrites
@@ -2628,7 +2627,8 @@ async def _track_from_3mf(
     # Fetched both as the fallback source AND to un-lose the -1 external
     # markers the send-side remap put into the command mapping — on a
     # dual-external machine only the queue copy still names WHICH external.
-    _needs_queue = not slot_to_tray or any(m == -1 for m in slot_to_tray if isinstance(m, int))
+    queue_map = None
+    _needs_queue = not ams_mapping or any(m == -1 for m in ams_mapping if isinstance(m, int))
     if _needs_queue and archive_id:
         queue_result = await db.execute(
             select(PrintQueueItem)
@@ -2644,27 +2644,16 @@ async def _track_from_3mf(
                 queue_map = json.loads(queue_item.ams_mapping)
             except (json.JSONDecodeError, TypeError):
                 queue_map = None
-            if queue_map and not slot_to_tray:
-                slot_to_tray = queue_map
-                mapping_source = "queue"
-            elif queue_map and slot_to_tray:
-                from backend.app.services.spoolman_tracking import unlose_external_markers
 
-                merged = unlose_external_markers(slot_to_tray, queue_map)
-                if merged is not slot_to_tray:
-                    slot_to_tray = merged
-                    mapping_source = "print_cmd+queue_external"
-
-    # 3. Try MQTT mapping field from printer state (universal, all print sources)
-    if not slot_to_tray:
+    # 3. The MQTT mapping field from printer state (universal, all print sources).
+    live_map = None
+    if not ams_mapping and not queue_map:
         state = printer_manager.get_status(printer_id)
         raw_data = getattr(state, "raw_data", None) if state else None
         if raw_data:
-            mqtt_mapping = raw_data.get("mapping")
-            decoded = _decode_mqtt_mapping(mqtt_mapping, track_layout)
-            if decoded:
-                slot_to_tray = decoded
-                mapping_source = "mqtt"
+            live_map = _decode_mqtt_mapping(raw_data.get("mapping"), track_layout) or None
+
+    slot_to_tray, mapping_source = slot_trays_with_source(ams_mapping, queue_map, live_map)
 
     # 4. Color-match 3MF filament slots to AMS trays (for printers without mapping field)
     if not slot_to_tray:

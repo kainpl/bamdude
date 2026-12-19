@@ -1838,6 +1838,34 @@ class ModuleInfo:
     serial: str = ""
 
 
+@dataclass(frozen=True)
+class ReportedModule:
+    """One accessory a module report names (spec equipment-wear §2): its module name, its serial as
+    the printer sent it (None when it sent none) and, for an AMS, its unit -- normalised as the
+    version cache files it (A2L's Lite 16 is 6)."""
+
+    name: str
+    serial: str | None
+    ams_unit: int | None
+
+
+@dataclass(frozen=True)
+class ModuleReport:
+    """The accessories of a ``get_version`` answer BamDude asked for in this connection -- the only
+    proof the stock moves an accessory by. The printer body and its internal boards are not in it."""
+
+    modules: tuple[ReportedModule, ...]
+
+
+def _module_ams_unit(name: str) -> int | None:
+    if not any(name.startswith(prefix) for prefix in _AMS_MODULE_PREFIXES):
+        return None
+    try:
+        return normalize_am_unit_id(int(name.split("/", 1)[1]))
+    except (ValueError, IndexError):
+        return None
+
+
 @dataclass
 class ExtrusionCaliResult:
     """One row from push ``extrusion_cali_get_result`` (X1 auto-cali path).
@@ -2799,6 +2827,7 @@ class BambuMQTTClient:
         request_topic_refused_firmware: str | None = None,
         on_request_topic_verdict: Callable[[str | None], None] | None = None,
         on_setting_accepted: Callable[[int, int], None] | None = None,
+        on_module_report: Callable[[ModuleReport], None] | None = None,
     ):
         self.ip_address = ip_address
         self.serial_number = serial_number
@@ -2813,6 +2842,11 @@ class BambuMQTTClient:
         self.on_spool_inserted = on_spool_inserted
         # A slot's filament setting the weight follows was accepted (or the slot held it): (ams, tray).
         self.on_setting_accepted = on_setting_accepted
+        # The accessories of the printer, by the answer to a ``get_version`` we asked in this
+        # connection (spec equipment-wear §2). A request pending in this connection makes the
+        # next answer a report; a connect or a disconnect forgets it.
+        self.on_module_report = on_module_report
+        self._version_request_pending = False
         self._stock_presence_generation = None
         self._stock_presence: dict[tuple[int, int], bool] = {}
         self._stock_presence_bits: str | int | None = None
@@ -3784,7 +3818,8 @@ class BambuMQTTClient:
                     self._refuse_request_topic()
             # Request full status update (includes nozzle info in push_status response)
             self._request_push_all()
-            # Request firmware version info
+            # Request firmware version info -- this connection's first module report.
+            self._version_request_pending = False
             self._request_version()
             # Note: get_accessories returns stale nozzle data on H2D, so we don't use it.
             # The correct nozzle data comes from push_status.
@@ -3880,6 +3915,8 @@ class BambuMQTTClient:
         # waits on it - every callback path must fire it.
         if self._disconnection_event:
             self._disconnection_event.set()
+        # An answer that comes after this belongs to no request of the next connection.
+        self._version_request_pending = False
 
         # If we intentionally closed the socket for stale reconnect, don't broadcast
         # another state change - check_staleness() already set connected=False and
@@ -4819,6 +4856,13 @@ class BambuMQTTClient:
         if state_changed and self.on_state_change:
             self.on_state_change(self.state)
 
+        # The answer to our own request in this connection is the accessories' report (spec
+        # equipment-wear §2); any other answer -- unasked, or a second one -- reports nothing.
+        if self._version_request_pending:
+            self._version_request_pending = False
+            if self.on_module_report is not None:
+                self.on_module_report(self._module_report(modules))
+
         # Warn if any AMS unit is still missing serial number or firmware version
         # after processing the version info response. Warn only once per connection
         # to avoid repeated noise on older firmware that doesn't report these fields.
@@ -4845,6 +4889,22 @@ class BambuMQTTClient:
                             self.serial_number,
                             ams_id,
                         )
+
+    def _module_report(self, modules: list) -> ModuleReport:
+        """The accessories of an answer: modules with a display name, the printer body (``ota``,
+        or the printer's own serial) left out."""
+        reported = []
+        for module in modules:
+            if not isinstance(module, dict):
+                continue
+            name = str(module.get("name", "") or "")
+            if name == "ota" or not str(module.get("product_name", "") or "").strip():
+                continue
+            serial = str(module.get("sn", "") or "").strip() or None
+            if serial is not None and serial.upper() == str(self.serial_number or "").strip().upper():
+                continue
+            reported.append(ReportedModule(name=name, serial=serial, ams_unit=_module_ams_unit(name)))
+        return ModuleReport(modules=tuple(reported))
 
     def _apply_ams_version_cache(self, ams_list: list) -> None:
         """Apply cached AMS firmware/SN (from get_version) onto an AMS list in-place.
@@ -10518,9 +10578,17 @@ class BambuMQTTClient:
             message = {"pushing": {"command": "pushall"}}
             self._client.publish(self.topic_publish, json.dumps(message), qos=1)
 
+    def request_version(self) -> bool:
+        """Ask the printer for its modules (public: the accessory report's timer); False when not connected."""
+        if not self._client or not self.state.connected:
+            return False
+        self._request_version()
+        return True
+
     def _request_version(self):
-        """Request firmware version info from printer."""
+        """Request firmware version info from printer; its answer is a module report."""
         if self._client:
+            self._version_request_pending = True
             self._sequence_id += 1
             message = {
                 "info": {

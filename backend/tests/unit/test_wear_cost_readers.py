@@ -167,6 +167,10 @@ def _run(**kwargs) -> PrintArchive:
         "started_at": datetime(2026, 3, 1, 10, 0, 0),
         "completed_at": datetime(2026, 3, 1, 11, 0, 0),
     }
+    if kwargs.get("wear_cost") is not None:
+        # A stamped run as m318 leaves it: the printer's part beside the total, the record marked.
+        kwargs.setdefault("wear_printer_cost", kwargs["wear_cost"])
+        kwargs.setdefault("wear_stamped", True)
     return _archive(**{**defaults, **kwargs})
 
 
@@ -204,6 +208,8 @@ async def test_a_backup_without_a_figure_restores_none(db_session):
 async def test_half_a_pair_or_an_unreadable_one_restores_nothing(db_session, cost, rate):
     await _seed(db_session, _run())
     payload = await _backup_of(db_session)
+    # A backup made before m318: the pair alone, no printer part (a newer one may carry a total alone).
+    payload["archives"][0].pop("wear_printer_cost")
     payload["archives"][0].update(wear_cost=cost, wear_rate=rate)
 
     await db_session.execute(PrintArchive.__table__.delete())
@@ -255,7 +261,11 @@ async def test_an_overwrite_fills_the_missing_figure_of_the_same_finished_run(db
     await _seed(db_session, _run(wear_cost=1.5, wear_rate=3.0))
     payload = await _backup_of(db_session)
     row = (await db_session.execute(select(PrintArchive))).scalar_one()
-    await db_session.execute(PrintArchive.__table__.update().values(wear_cost=None, wear_rate=None))
+    await db_session.execute(
+        PrintArchive.__table__.update().values(
+            wear_cost=None, wear_printer_cost=None, wear_rate=None, wear_stamped=False
+        )
+    )
     await db_session.commit()
     await db_session.refresh(row)
 

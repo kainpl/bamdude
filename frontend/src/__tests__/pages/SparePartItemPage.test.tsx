@@ -17,7 +17,7 @@ import type { SparePartInstallation, SparePartInstance, SparePartItem, SparePart
 const nozzle: SparePartItem = {
   id: 5, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: 'Nozzle Bambu 0.4',
   manufacturer: 'Bambu', values: [], models: ['P1S'], universal: false, compatible: true, part_number: 'FAP014',
-  purchase_url: null, shelf_location: 'B2', min_quantity: 2, note: null, is_archived: false,
+  purchase_url: null, shelf_location: 'B2', min_quantity: 2, note: null, is_archived: false, kind: 'part', wear_basis: null, life_units: null, depreciate_separately: false,
 };
 
 function instance(id: number, state: SparePartInstance['state'], extra: Partial<SparePartInstance> = {}): SparePartInstance {
@@ -120,6 +120,78 @@ describe('SparePartItemPage', () => {
     const field = within(row).getByLabelText('Label of SI-0007');
     await user.type(field, 'spare for Alpha{Enter}');
     await waitFor(() => expect(patches).toEqual([{ id: '7', body: { label: 'spare for Alpha' } }]));
+  });
+
+  it('shows an accessory’s serial and values one of its parts', async () => {
+    server.use(
+      http.get('/api/v1/spare-parts/items/5/stock', () =>
+        HttpResponse.json({
+          ...stock,
+          item: { ...nozzle, kind: 'accessory', wear_basis: 'prints', life_units: 300, depreciate_separately: true },
+          instances: [instance(7, 'new', { serial: 'FLT-7' })],
+        }),
+      ),
+      http.get('/api/v1/spare-parts/instances/7/valuation', () =>
+        HttpResponse.json({
+          instance_id: 7, code: 'SI-0007', basis: 'prints', usage: 0, price_to_carrier: false, pending_amount: null,
+          standing: null, valuations: [],
+        }),
+      ),
+    );
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-7');
+    expect(row).toHaveTextContent('FLT-7');
+    await userEvent.click(within(row).getByRole('button', { name: 'Valuation of SI-0007' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('button', { name: 'Commission' })).toBeInTheDocument();
+  });
+
+  it('sets an accessory’s serial in place', async () => {
+    server.use(
+      http.get('/api/v1/spare-parts/items/5/stock', () =>
+        HttpResponse.json({
+          ...stock,
+          item: { ...nozzle, kind: 'ams', wear_basis: 'grams', life_units: null, depreciate_separately: true },
+          instances: [instance(7, 'new', { serial: null })],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-7');
+    await user.click(within(row).getByRole('button', { name: 'Edit the serial number of SI-0007' }));
+    await user.type(within(row).getByLabelText('Serial number of SI-0007'), 'AMS-7{Enter}');
+    await waitFor(() => expect(patches).toEqual([{ id: '7', body: { serial: 'AMS-7' } }]));
+  });
+
+  it('offers no serial on a part', async () => {
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-7');
+    expect(within(row).queryByRole('button', { name: 'Edit the serial number of SI-0007' })).toBeNull();
+  });
+
+  it('places a part in an accessory where its accessory stands', async () => {
+    server.use(
+      http.get('/api/v1/spare-parts/items/5/stock', () =>
+        HttpResponse.json({
+          ...stock,
+          instances: [
+            instance(9, 'installed', { installation_id: 4, printer_id: 1, printer_name: 'Alpha', carrier_code: 'SI-0042' }),
+          ],
+        }),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByTestId('spare-part-instance-9')).toHaveTextContent('Alpha · in SI-0042');
+  });
+
+  it('offers no valuation of a part whose group counts no life', async () => {
+    renderPage();
+    const row = await screen.findByTestId('spare-part-instance-7');
+
+    expect(within(row).queryByRole('button', { name: 'Valuation of SI-0007' })).toBeNull();
   });
 
   it('shows the item’s service life', async () => {

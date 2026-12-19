@@ -91,8 +91,8 @@ FORWARDED_ARG_INDEX = {
     # ``NativeDownloadFailure(status, detail)`` (routes/media_downloads): an HTTPException the
     # native download doors answer as ``download-failed.txt``, translated the same way.
     "NativeDownloadFailure": 1,
-    # ``DepreciationRefusal(status, code, message)`` (services/printer_depreciation), answered the same way.
-    "DepreciationRefusal": 2,
+    # ``ValuationRefusal(status, code, message)`` (services/asset_valuations), answered the same way.
+    "ValuationRefusal": 2,
 }
 
 FORWARDED_EXCEPTIONS = frozenset(

@@ -9,8 +9,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
-import { PrinterDepreciationSection } from '../../components/PrinterDepreciationSection';
-import type { PrinterDepreciation, PrinterValuation } from '../../api/client';
+import { ValuationSection } from '../../components/ValuationSection';
+import type { InstanceValuation, PrinterDepreciation, PrinterValuation } from '../../api/client';
 
 const commissionRow: PrinterValuation = {
   id: 1, kind: 'commission', recorded_at: '2026-12-01T10:00:00', hours_at: 3600, new_price: 10000,
@@ -75,9 +75,9 @@ async function fill(label: string, value: string) {
   if (value) await userEvent.type(input, value);
 }
 
-describe('PrinterDepreciationSection', () => {
+describe('ValuationSection – a printer', () => {
   it('previews what a used printer starts with and commissions it', async () => {
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     await screen.findByRole('button', { name: 'Commission' });
 
     await fill('Price new', '10000');
@@ -101,7 +101,7 @@ describe('PrinterDepreciationSection', () => {
   });
 
   it('leaves the hours already worked to the printer’s own when empty, and shows a refusal', async () => {
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     await screen.findByRole('button', { name: 'Commission' });
     expect(screen.getByLabelText('Hours already worked')).toHaveAttribute('placeholder', '120');
 
@@ -115,7 +115,7 @@ describe('PrinterDepreciationSection', () => {
 
   it('shows what is left, offers a revaluation, and the history newest first', async () => {
     answer = commissioned;
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
 
     const standing = await screen.findByTestId('depreciation-standing');
     expect(standing).toHaveTextContent('$2850.00');
@@ -140,7 +140,7 @@ describe('PrinterDepreciationSection', () => {
 
   it('deletes the latest valuation only after a confirmation that the hours stay', async () => {
     answer = commissioned;
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     const row = await screen.findByTestId('valuation-row-2');
 
     await userEvent.click(within(row).getByRole('button', { name: 'Delete valuation' }));
@@ -156,7 +156,7 @@ describe('PrinterDepreciationSection', () => {
       ...commissioned,
       standing: { ...commissioned.standing!, residual_now: 0, remaining_hours_now: 0, fully_depreciated: true },
     };
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
 
     expect(await screen.findByTestId('depreciation-standing')).toHaveTextContent(
       /fully depreciated.*rate without depreciation/i,
@@ -164,7 +164,7 @@ describe('PrinterDepreciationSection', () => {
   });
 
   it('says a printer whose life is already spent starts fully depreciated, and previews no value', async () => {
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     await screen.findByRole('button', { name: 'Commission' });
 
     await fill('Price new', '10000');
@@ -186,7 +186,7 @@ describe('PrinterDepreciationSection', () => {
           submitted += 1;
         }}
       >
-        <PrinterDepreciationSection printerId={7} currency="$" />
+        <ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />
         <button type="submit">Save printer</button>
       </form>,
     );
@@ -200,7 +200,7 @@ describe('PrinterDepreciationSection', () => {
 
   it('says deleting the commissioning leaves the printer not commissioned', async () => {
     answer = { ...notCommissioned, standing: commissioned.standing, valuations: [commissionRow] };
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     const row = await screen.findByTestId('valuation-row-1');
 
     await userEvent.click(within(row).getByRole('button', { name: 'Delete valuation' }));
@@ -215,7 +215,7 @@ describe('PrinterDepreciationSection', () => {
       standing: commissioned.standing,
       valuations: [{ ...commissionRow, recorded_at: '2026-12-01T23:30:00' }],
     };
-    render(<PrinterDepreciationSection printerId={7} currency="$" />);
+    render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
     const row = await screen.findByTestId('valuation-row-1');
 
     const expected = new Date(Date.UTC(2026, 11, 1, 23, 30)).toLocaleDateString(undefined, {
@@ -224,5 +224,82 @@ describe('PrinterDepreciationSection', () => {
       day: 'numeric',
     });
     expect(row).toHaveTextContent(expected);
+  });
+});
+
+describe('ValuationSection – an accessory or a part', () => {
+  const blank: InstanceValuation = {
+    instance_id: 5, code: 'SI-0005', basis: 'prints', usage: 12, price_to_carrier: false, pending_amount: null,
+    standing: null, valuations: [],
+  };
+  let instance: InstanceValuation;
+  let commissioned: unknown[];
+
+  beforeEach(() => {
+    instance = blank;
+    commissioned = [];
+    server.use(
+      http.get('/api/v1/spare-parts/instances/:id/valuation', () => HttpResponse.json(instance)),
+      http.post('/api/v1/spare-parts/instances/:id/valuation/commission', async ({ request }) => {
+        commissioned.push(await request.json());
+        instance = {
+          ...blank,
+          standing: { valuation_id: 3, rate: 2, residual_now: 176, remaining_now: 88, used_since: 0, fully_depreciated: false },
+          valuations: [
+            { id: 3, kind: 'commission', recorded_at: '2026-12-01T10:00:00', anchor: 12, new_price: 200, full_life: 100,
+              worked: null, paid_price: null, residual_value: 176, remaining_life: 88, amount: null, note: null,
+              created_by_name: 'admin', deletable: true },
+          ],
+        };
+        return HttpResponse.json(instance);
+      }),
+    );
+  });
+
+  it('counts in its own basis and commissions it', async () => {
+    render(<ValuationSection subject={{ kind: 'instance', id: 5 }} currency="$" />);
+    await screen.findByRole('button', { name: 'Commission' });
+
+    expect(screen.getByLabelText('Life of a new one, prints')).toBeInTheDocument();
+    expect(screen.getByLabelText('Already worked, prints')).toHaveAttribute('placeholder', '12');
+    await fill('Price new', '200');
+    await fill('Life of a new one, prints', '100');
+    expect(screen.getByTestId('commission-preview')).toHaveTextContent('$176.00 over 88 prints: $2.00 per print');
+    await userEvent.click(screen.getByRole('button', { name: 'Commission' }));
+
+    expect(await screen.findByTestId('depreciation-standing')).toHaveTextContent('88 prints');
+    expect(commissioned).toEqual([
+      { new_price: 200, full_life: 100, worked: null, paid_price: null, note: null, discard_pending: false },
+    ]);
+  });
+
+  it('lets a waiting price go as it is commissioned', async () => {
+    instance = { ...blank, pending_amount: 12 };
+    render(<ValuationSection subject={{ kind: 'instance', id: 5 }} currency="$" />);
+    await screen.findByRole('button', { name: 'Commission' });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /\$12\.00/ }));
+    await fill('Price new', '200');
+    await fill('Life of a new one, prints', '100');
+    await userEvent.click(screen.getByRole('button', { name: 'Commission' }));
+
+    await screen.findByTestId('depreciation-standing');
+    expect(commissioned).toEqual([expect.objectContaining({ discard_pending: true })]);
+  });
+
+  it('says why a part whose price went to its carrier takes no valuation', async () => {
+    instance = { ...blank, price_to_carrier: true };
+    render(<ValuationSection subject={{ kind: 'instance', id: 5 }} currency="$" />);
+
+    expect(await screen.findByTestId('valuation-price-to-carrier')).toHaveTextContent(/price went into/i);
+    expect(screen.queryByRole('button', { name: 'Commission' })).toBeNull();
+  });
+
+  it('takes no valuation in a group that counts no life', async () => {
+    instance = { ...blank, basis: null };
+    render(<ValuationSection subject={{ kind: 'instance', id: 5 }} currency="$" />);
+
+    expect(await screen.findByText(/counts no life/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Commission' })).toBeNull();
   });
 });

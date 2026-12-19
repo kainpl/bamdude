@@ -132,6 +132,7 @@ ALLOWED: dict[str, str] = {
     "services/user_content_delete.py::delete_content": FILES,
     # the run
     "services/background_dispatch.py::_original_identities": RUN,
+    "services/background_dispatch.py::_keep_nozzle_plan": RUN,
     "services/dispatch_phase.py::advance": RUN,
     # A wait names the print it paused, a calibration run's too: its pause counts like any (spec downtime-waits §11.2).
     "services/downtime_waits.py::open_wait": RUN,
@@ -215,6 +216,11 @@ ALLOWED: dict[str, str] = {
     "services/usage_tracker.py::_lock_usage_archive": ACCOUNTING,
     "services/usage_tracker.py::_on_print_complete": ACCOUNTING,
     "services/usage_tracker.py::_track_from_3mf": ACCOUNTING,
+    # A calibration run wears the printer, its accessories and its parts like any run (spec equipment-wear §5).
+    "services/spare_parts_stock.py::_unwritten_hours": ACCOUNTING,
+    "services/wear_cost.py::write_missed_rows": ACCOUNTING,
+    "services/wear_cost.py::write_rows": ACCOUNTING,
+    "services/wear_cost.py::write_rows.load": ACCOUNTING,
 }
 
 

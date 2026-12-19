@@ -1636,6 +1636,15 @@ class PrinterManager:
                 printer_id, session_life, _store_request_topic_verdict(printer_id, printer_serial, firmware)
             )
 
+        def on_module_report(report):
+            # The answer to our own ``get_version`` in this connection: the accessories with a
+            # serial follow it (spec equipment-wear §2), as work of this session's record.
+            from backend.app.services import accessory_reports
+
+            self._schedule_for_client(
+                printer_id, session_life, accessory_reports.on_report(printer_id, report, session_life)
+            )
+
         def on_first_status(live_state: str, live_file: str, live_subtask_id: str = "", live_subtask_name: str = ""):
             # First full status after each fresh connect — run the reconcile
             # sweep so a print that finished while BamDude was stopped or
@@ -1685,6 +1694,7 @@ class PrinterManager:
             request_topic_refused_firmware=getattr(printer, "request_topic_refused_firmware", None),
             on_request_topic_verdict=on_request_topic_verdict,
             on_setting_accepted=on_setting_accepted,
+            on_module_report=on_module_report,
         )
 
         # Carry print-tracking state across the client recreation so a
@@ -1781,6 +1791,10 @@ class PrinterManager:
             self._clients[printer_id].disconnect(timeout=timeout)
             del self._clients[printer_id]
         self._connected_at.pop(printer_id, None)  # Clean up connection timestamp
+        # No connection, no current module report: its serials contest nothing (spec equipment-wear §2).
+        from backend.app.services import accessory_reports
+
+        accessory_reports.forget(printer_id)
         self._models.pop(printer_id, None)  # Clean up model cache
         self._printer_info.pop(printer_id, None)  # Clean up printer info cache
 

@@ -211,6 +211,13 @@ class PrintArchive(Base):
     wear_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     wear_depreciation: Mapped[float | None] = mapped_column(Float, nullable=True)
     wear_depreciation_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # m318 (spec equipment-wear-depreciation), same writer. ``wear_stamped``: the printer stamp
+    # recorded this print's measured end (the once-guard, money or not); ``wear_printer_cost``: the
+    # printer's part, while ``wear_cost`` is the print's total -- the printer's part plus the money
+    # of its ``print_wear_rows``; ``wear_rows_done``: the rows' own once-mark.
+    wear_stamped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    wear_printer_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    wear_rows_done: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     # This print's end is in its printer's print and filament counters (m294): set once by
     # ``services/printer_counters.py`` -- a repeated end counts nothing twice. Archives finished
     # before the counters existed carry it too, with nothing added.

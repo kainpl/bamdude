@@ -44,6 +44,7 @@ import { PerformMaintenanceModal } from '../components/Maintenance/PerformMainte
 import { ClearHistoryModal } from '../components/Maintenance/ClearHistoryModal';
 import { InstalledParts } from '../components/spare-parts/InstalledParts';
 import { PrinterReminders } from '../components/Maintenance/PrinterReminders';
+import { LifeSection } from '../components/spare-parts/LifeSection';
 import { IntervalIcon } from '../components/Maintenance/maintenanceIcons';
 import { formatCount, getIcon, isCountedType } from '../components/Maintenance/maintenanceTypes';
 
@@ -1075,6 +1076,7 @@ export function MaintenancePage() {
         <>
         {activeTab === 'status' ? (
           <div className="space-y-4">
+            {showParts && <LifeSection />}
             {overview && overview.length > 0 ? (
               visibleOverviews.length === 0 ? (
                 <Card>

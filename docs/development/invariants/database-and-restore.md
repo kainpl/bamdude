@@ -65,7 +65,7 @@ and local prints allow only operator fields. File paths, order links and
 existing execution identity stay local. Energy numbers and provenance form one
 bundle. Usage links recheck the committed archive UUID, not just its integer id,
 and retain spool/printer row lifetimes through their write. Categories commit
-separately; metadata import never replays physical accounting or completion.
+separately; metadata import never replays physical accounting or completion. A print's wear rows travel with it as history: the restore carries them where it carries the print's wear figure, marks them `restored` — they count in the print's total and move no accessory's or part's counter — and keeps an instance link only when the serial (or, without one, the code) still names the same instance.
 Until restore admission/drain is accepted, the farm must be idle.
 Vault: 40-invariants/inv-git-restore-keeps-execution-identity.md.
 

@@ -58,6 +58,8 @@ async def _group_out(db: AsyncSession, group: SparePartGroup) -> dict:
         "unit": group.unit,
         "installable": group.installable,
         "is_archived": group.is_archived,
+        "kind": group.kind,
+        "wear_basis": group.wear_basis,
         "item_count": int(items or 0),
         "characteristics": [_characteristic_out(c) for c in characteristics],
     }
@@ -89,6 +91,10 @@ def _item_out(view: ItemView) -> dict:
         "min_quantity": item.min_quantity,
         "note": item.note,
         "is_archived": item.is_archived,
+        "kind": view.group.kind,
+        "wear_basis": view.group.wear_basis,
+        "life_units": item.life_units,
+        "depreciate_separately": item.depreciate_separately,
     }
 
 
@@ -138,6 +144,8 @@ async def create_group(
             unit=data.unit,
             installable=data.installable,
             characteristics=[(c.name, c.numeric) for c in data.characteristics],
+            kind=data.kind,
+            wear_basis=data.wear_basis,
         )
     except CatalogRefusal as exc:
         raise _refusal(exc) from None
@@ -162,6 +170,8 @@ async def update_group(
             unit=_sent(data, "unit"),
             installable=_sent(data, "installable"),
             is_archived=_sent(data, "is_archived"),
+            kind=_sent(data, "kind"),
+            wear_basis=_sent(data, "wear_basis"),
         )
     except CatalogRefusal as exc:
         raise _refusal(exc) from None

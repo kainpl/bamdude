@@ -25,6 +25,7 @@ TABLES = (
     "spare_part_acts",
 )
 ITEM_COLUMNS = ("stock_new", "stock_used", "low_notified")
+LATER_INDEXES = {"ux_spare_part_instances_serial", "ix_spare_part_installations_carrier"}
 
 
 @pytest.fixture
@@ -77,7 +78,9 @@ async def test_upgrade_builds_what_create_all_builds(pg_engine):
     async with pg_engine.begin() as conn:
         await m288.upgrade(conn)
         await m288.replay(conn)
-        assert await _indexes(conn) == expected
+        # Indexes a later migration adds on these tables are that migration's (m318: an accessory's
+        # serial, a part's carrier) -- m288 builds what was there when it shipped.
+        assert await _indexes(conn) == {row for row in expected if row[1] not in LATER_INDEXES}
         assert await _item_columns(conn) == columns
 
 

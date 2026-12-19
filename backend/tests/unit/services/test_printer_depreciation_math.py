@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from backend.app.services.printer_depreciation import Charge, charge, commissioning_values, standing_at
+from backend.app.services.asset_valuations import Charge, charge, commissioning_values, standing_at
 
 HOUR = 3600
 
@@ -19,34 +19,37 @@ class V:
     remaining_hours: float
     hours_at: float = 0.0
 
+    # The stored row reads its anchor in counter hours and its life as ``remaining_life`` (m318).
+    @property
+    def anchor(self) -> float:
+        return self.runtime_anchor / 3600
+
+    @property
+    def remaining_life(self) -> float:
+        return self.remaining_hours
+
 
 def test_new_printer_rate_is_price_over_life():
-    assert commissioning_values(new_price=10000, full_life_hours=10000, worked_hours=0, paid_price=None) == (
+    assert commissioning_values(new_price=10000, full_life=10000, worked=0, paid_price=None) == (
         10000,
         10000,
     )
 
 
 def test_used_printer_residual_is_proportional():
-    residual, remaining = commissioning_values(
-        new_price=10000, full_life_hours=10000, worked_hours=3600, paid_price=None
-    )
+    residual, remaining = commissioning_values(new_price=10000, full_life=10000, worked=3600, paid_price=None)
     assert (residual, remaining) == (6400, 6400)
     assert standing_at(V(1, 0, residual, remaining), 0).rate == 1.0
 
 
 def test_paid_price_replaces_the_proportional_residual():
-    residual, remaining = commissioning_values(
-        new_price=10000, full_life_hours=10000, worked_hours=3600, paid_price=5000
-    )
+    residual, remaining = commissioning_values(new_price=10000, full_life=10000, worked=3600, paid_price=5000)
     assert (residual, remaining) == (5000, 6400)
     assert standing_at(V(1, 0, residual, remaining), 0).rate == pytest.approx(0.78125)
 
 
 def test_worked_beyond_life_is_fully_depreciated():
-    residual, remaining = commissioning_values(
-        new_price=10000, full_life_hours=10000, worked_hours=12000, paid_price=None
-    )
+    residual, remaining = commissioning_values(new_price=10000, full_life=10000, worked=12000, paid_price=None)
     assert (residual, remaining) == (0, 0)
     standing = standing_at(V(1, 0, residual, remaining), 0)
     assert standing.fully_depreciated is True
@@ -55,18 +58,18 @@ def test_worked_beyond_life_is_fully_depreciated():
 
 def test_standing_moves_with_the_counter_only():
     v = V(1, 0, 6400, 6400)
-    standing = standing_at(v, 400 * HOUR)
+    standing = standing_at(v, 400)
     assert standing.residual_now == 6000
-    assert standing.remaining_hours_now == 6000
-    assert standing.hours_since == 400
+    assert standing.remaining_now == 6000
+    assert standing.used_since == 400
     assert standing.fully_depreciated is False
-    past = standing_at(v, 7000 * HOUR)
-    assert (past.residual_now, past.remaining_hours_now, past.fully_depreciated) == (0, 0, True)
+    past = standing_at(v, 7000)
+    assert (past.residual_now, past.remaining_now, past.fully_depreciated) == (0, 0, True)
 
 
 def test_a_counter_below_the_anchor_counts_no_hours():
     standing = standing_at(V(1, 10 * HOUR, 6400, 6400), 0)
-    assert (standing.hours_since, standing.residual_now) == (0, 6400)
+    assert (standing.used_since, standing.residual_now) == (0, 6400)
 
 
 def test_a_print_inside_one_valuation():
@@ -99,8 +102,8 @@ def test_a_valuation_worth_nothing_is_fully_depreciated():
     # A gift, or a paid price of 0: the printer has no value to spread, so the flat rate applies
     # for its whole life instead of switching wear off (final review, item 4).
     v = V(1, 0, 0, 1000)
-    assert standing_at(v, HOUR).fully_depreciated
-    assert standing_at(v, HOUR).remaining_hours_now == 0
+    assert standing_at(v, 1).fully_depreciated
+    assert standing_at(v, 1).remaining_now == 0
     result = charge([v], runtime_start=0, runtime_end=2 * HOUR, flat_rate=1.5)
     assert result == Charge(cost=3.0, hours=2.0, depreciation=None, depreciation_hours=None, flat_rate=1.5)
 

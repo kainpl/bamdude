@@ -22,7 +22,7 @@ from backend.app.models.git_backup import GitBackupConfig, GitBackupLog
 from backend.app.models.printer import Printer
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
-from backend.app.services import meter_watch, swap_compatibility
+from backend.app.services import meter_watch, swap_compatibility, wear_cost
 from backend.app.services.bambu_cloud import BambuCloudService
 from backend.app.services.bambu_cloud_credentials import renew_for_service, renewal_credentials
 from backend.app.services.bambu_mqtt import KProfileReadError
@@ -907,6 +907,8 @@ class GitBackupService:
         # magnitude.
         user_names = dict((await db.execute(select(User.id, User.username))).all())
         printer_serials = dict((await db.execute(select(Printer.id, Printer.serial_number))).all())
+        # Each print's accessories and parts, as recorded -- a restore brings them back as history.
+        wear_rows = await wear_cost.backup_rows(db, [a.id for a in archives])
 
         archives_data = []
         for a in archives:
@@ -950,11 +952,15 @@ class GitBackupService:
                     # (spec plug-meter-watchdog W11). Only these keys of extra_data.
                     "energy_record": meter_watch.energy_record(a.extra_data),
                     # Wear: the figure charged to this run and the rate applied -- facts of the run.
+                    "wear_stamped": bool(a.wear_stamped),
                     "wear_cost": a.wear_cost,
+                    # The printer's part of the total (m318): a restore tells an older backup by its absence.
+                    "wear_printer_cost": a.wear_printer_cost,
                     "wear_rate": a.wear_rate,
                     "wear_hours": a.wear_hours,
                     "wear_depreciation": a.wear_depreciation,
                     "wear_depreciation_hours": a.wear_depreciation_hours,
+                    "wear_rows": wear_rows.get(a.id, []),
                     # When somebody looked at this print's result (an operator's mark, not a
                     # verdict). Without it every restored print would read «not checked yet».
                     "outcome_checked_at": a.outcome_checked_at.isoformat() if a.outcome_checked_at else None,

@@ -979,6 +979,23 @@ async def set_mqtt_recording(
     return {"enabled": printer.mqtt_recording, "file": str(mqtt_recorder.file_for(printer_id) or "")}
 
 
+@router.get("/{printer_id}/accessory-marks")
+async def get_accessory_marks(
+    printer_id: int,
+    _=RequirePermission(Permission.PRINTERS_READ),
+    db: AsyncSession = Depends(get_db),
+):
+    """The printer's marks from its current module report (spec equipment-wear §2): serials another
+    printer's report names too («conflict»), and serials the stock does not hold («unaccounted»).
+    Empty when the printer has no current report or extended maintenance is off."""
+    from backend.app.services import accessory_reports
+
+    if await db.get(Printer, printer_id) is None:
+        raise HTTPException(status_code=404, detail="Printer not found")
+    marks = accessory_reports.marks(printer_id)
+    return {"conflicts": marks.conflicts, "unaccounted": marks.unaccounted}
+
+
 @router.get("/{printer_id}/mqtt-recording")
 async def get_mqtt_recording(
     printer_id: int,
@@ -1504,7 +1521,7 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
 
         await forget_printer_parts(db, printer_id, at=datetime.now(timezone.utc), performer=performer)
         # Its valuations go with it: its depreciation is its own (SQLite keeps foreign keys off).
-        from backend.app.services.printer_depreciation import forget_printer as forget_printer_valuations
+        from backend.app.services.asset_valuations import forget_printer as forget_printer_valuations
 
         await forget_printer_valuations(db, printer_id)
         if maintenance_ids:

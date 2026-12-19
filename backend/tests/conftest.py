@@ -155,12 +155,20 @@ def _log_handler_formatters_restored():
 
 
 @pytest.fixture(autouse=True)
-def _fresh_worker_group(monkeypatch):
+def _fresh_worker_group():
     """Every test gets a worker group of its own: a restore closes the group for good, and that must not reach
-    the next test."""
+    the next test.
+
+    Swapped by hand, not through ``monkeypatch``: an autouse fixture that takes ``monkeypatch`` sets it up
+    before ``_no_dialect_check_leaks``, so a test's own dialect patch was undone only after that guard had
+    looked, and every test that patches ``is_postgres`` failed as a leak.
+    """
     from backend.app.services import worker_group
 
-    monkeypatch.setattr(worker_group, "group", worker_group.WorkerGroup())
+    saved = worker_group.group
+    worker_group.group = worker_group.WorkerGroup()
+    yield
+    worker_group.group = saved
 
 
 @pytest.fixture(autouse=True)

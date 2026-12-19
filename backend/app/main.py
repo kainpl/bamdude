@@ -11753,6 +11753,45 @@ async def _on_print_complete_impl(
     except Exception as e:
         logger.warning("Printer %s counters: archive %s not counted: %s", printer_id, archive_id, e)
 
+    # The wear of the accessories and parts the print used, where its weight is final -- beside the
+    # counters, not through them (spec equipment-wear §5). By what this completion captured: the
+    # command's mapping, the printer's own at the end, a stopped print's grams. One that fails here
+    # waits for the next restart, as a failed count does: a connect's sweep (``write_missed_rows``)
+    # takes only prints that ended before this process started, so no live end races it.
+    try:
+        from backend.app.models.archive import PrintArchive
+        from backend.app.services import print_feeds, wear_cost as _wear_rows
+
+        async with async_session() as db:
+            wear_archive = await db.get(PrintArchive, archive_id)
+            if wear_archive is not None and wear_archive.wear_stamped and not wear_archive.wear_rows_done:
+                feeds = await print_feeds.feeds_at_completion(
+                    db,
+                    wear_archive,
+                    command_mapping=stored_ams_mapping,
+                    live_mapping=print_feeds.live_slot_trays(
+                        spoolman_closing.live_raw if spoolman_closing else None, printer_id, printer_manager
+                    ),
+                    stopped_slot_grams=stopped_slot_grams,
+                    printer_manager=printer_manager,
+                )
+                await _wear_rows.write_rows(
+                    db,
+                    archive_id,
+                    printer_id=printer_id,
+                    feeds=feeds,
+                    record_holds=lambda: printer_manager.life_holds(printer_id, data.get("_bamdude_printer_life")),
+                )
+                await db.commit()
+    except Exception as e:
+        logger.warning("Printer %s wear rows: archive %s not written: %s", printer_id, archive_id, e)
+
+    # Its hours and its rows are written: what rose to «soon» or «due» on this printer is announced
+    # once, what fell is cleared (spec equipment-wear §6). Never raises.
+    from backend.app.services import life_reminders
+
+    await life_reminders.check(printer_id)
+
     # Run slow operations as background tasks to avoid blocking the event loop
     # These operations can take 5-10+ seconds and would freeze the UI if awaited
 
@@ -14487,6 +14526,10 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     slot_filament_weight.start()
+    # The accessories' module reports (spec equipment-wear §2): every connected printer asked periodically.
+    from backend.app.services import accessory_reports
+
+    accessory_reports.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14900,6 +14943,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
+    from backend.app.services import accessory_reports
+
+    await accessory_reports.stop()  # its periodic module request, cancelled
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 
