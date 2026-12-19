@@ -154,6 +154,13 @@ def can_auto_turn_off(plug) -> bool:
     return not is_script_plug(plug) and not is_monitor_only(plug)
 
 
+def printer_busy(printer_id: int) -> bool:
+    """A print is running, or a dispatch holds the printer (stagger wait, upload, preheat) before it starts."""
+    from backend.app.services.background_dispatch import background_dispatch  # lazy: heavy module, import order
+
+    return printer_manager.is_print_active(printer_id) or background_dispatch.has_work_for_printer(printer_id)
+
+
 async def run_linked_scripts(printer_id: int, plug_state: str, db: AsyncSession) -> int:
     """Run the Home Assistant scripts linked to a printer after its plug switched; how many ran.
 
@@ -923,9 +930,9 @@ class SmartPlugManager:
             # re-started (or reprinted) in the meantime, the printer is active
             # again — skip the off and clear the pending flag rather than
             # killing the print mid-way.
-            if printer_manager.is_print_active(printer_id):
+            if printer_busy(printer_id):
                 logger.info(
-                    "Skipping auto-off for plug %s: printer %s is printing again (state=%s)",
+                    "Skipping auto-off for plug %s: printer %s is printing or a job is dispatching to it (state=%s)",
                     plug_id,
                     printer_id,
                     getattr(printer_manager.get_status(printer_id), "state", "unknown"),
@@ -943,7 +950,7 @@ class SmartPlugManager:
                 await self._mark_auto_off_pending(plug_id, False, may_run=may_run)
                 return
             service = await self.get_service_for_plug(plug_info)
-            if (may_run is not None and not may_run()) or printer_manager.is_print_active(printer_id):
+            if (may_run is not None and not may_run()) or printer_busy(printer_id):
                 return
             success = await service.turn_off(plug_info)
 
@@ -1123,9 +1130,9 @@ class SmartPlugManager:
                         # touchscreen reprint during the PREPARE/heating phase).
                         # Guard the turn-off so we never cut power on a loaded
                         # print; keep polling until it's genuinely idle again.
-                        if printer_manager.is_print_active(printer_id):
+                        if printer_busy(printer_id):
                             logger.info(
-                                "Deferring temp-based auto-off for plug %s: printer %s is printing again (state=%s)",
+                                "Deferring temp-based auto-off for plug %s: printer %s is printing or a job is dispatching to it (state=%s)",
                                 plug_id,
                                 printer_id,
                                 getattr(printer_manager.get_status(printer_id), "state", "unknown"),
@@ -1144,7 +1151,7 @@ class SmartPlugManager:
                             await self._mark_auto_off_pending(plug_id, False, may_run=may_run)
                             return
                         service = await self.get_service_for_plug(plug_info)
-                        if (may_run is not None and not may_run()) or printer_manager.is_print_active(printer_id):
+                        if (may_run is not None and not may_run()) or printer_busy(printer_id):
                             return
                         success = await service.turn_off(plug_info)
 
@@ -1318,7 +1325,7 @@ class SmartPlugManager:
                     # printer started a new print during the downtime, the stale
                     # pending off must be dropped, not executed — same guard the
                     # live off-executors use.
-                    if printer_manager.is_print_active(plug.printer_id):
+                    if printer_busy(plug.printer_id):
                         logger.info(
                             "Not resuming auto-off for plug '%s': printer %s is printing (state=%s); clearing pending",
                             plug.name,

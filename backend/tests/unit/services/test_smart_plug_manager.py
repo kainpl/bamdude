@@ -1026,6 +1026,22 @@ class TestActivePrintGuard:
             mock_mark_pending.assert_awaited_with(1, False)  # pending flag cleared
 
     @pytest.mark.asyncio
+    async def test_delayed_off_skips_while_a_dispatch_holds_the_printer(self, manager):
+        """Preheat / upload of the next job: not printing yet, but the off must not cut it."""
+        with (
+            patch("backend.app.services.smart_plug_manager.printer_manager") as mock_pm,
+            patch("backend.app.services.background_dispatch.background_dispatch.has_work_for_printer", return_value=True),
+            patch.object(manager, "get_service_for_plug", new_callable=AsyncMock) as mock_get_svc,
+            patch.object(manager, "_mark_auto_off_pending", new_callable=AsyncMock) as mock_mark_pending,
+        ):
+            mock_pm.is_print_active.return_value = False
+
+            await manager._delayed_off(1, "tasmota", 1, 0)
+
+            mock_get_svc.assert_not_called()
+            mock_mark_pending.assert_awaited_with(1, False)
+
+    @pytest.mark.asyncio
     async def test_delayed_off_powers_off_when_idle(self, manager, mock_plug):
         """When the printer is genuinely idle, the delayed off still fires."""
         mock_service = AsyncMock()
