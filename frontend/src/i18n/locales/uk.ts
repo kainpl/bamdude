@@ -15694,7 +15694,8 @@ export default {
         external_app_message: 'Повідомлення від зовнішньої програми',
         vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу',
         worker_services_blocked: 'Службу воркерів зупинено до перезапуску',
-        worker_broker_recovery_required: 'Брокер воркерів потребує відновлення'
+        worker_broker_recovery_required: 'Брокер воркерів потребує відновлення',
+        equipment_needs_action: 'Обладнання потребує дії'
       }
     },
     // User email notification preferences

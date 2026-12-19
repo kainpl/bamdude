@@ -333,5 +333,10 @@
     "name": "Worker broker needs recovery",
     "title_template": "The worker broker needs manual recovery",
     "body_template": "The local worker broker refused to start: an earlier copy may still hold its store. Library uploads, 3MF analysis, previews and part thumbnails stay off until it is recovered. Follow the recovery guide linked on the Information page."
+  },
+  "equipment_needs_action": {
+    "name": "Equipment needs action",
+    "title_template": "Needs action: {part}",
+    "body_template": "{part} on {printer}: its price {amount} does not reach the prints yet. Give {target} a life or a valuation on the Maintenance page – until then the price waits."
   }
 }

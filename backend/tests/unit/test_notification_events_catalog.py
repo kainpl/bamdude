@@ -31,7 +31,7 @@ AGGREGATE_FLAGS = {
 
 
 def test_the_catalog_has_exactly_the_agreed_events():
-    assert len(EVENT_CATALOG) == 56  # worker_services_blocked, worker_broker_recovery_required
+    assert len(EVENT_CATALOG) == 57  # worker_services_blocked, worker_broker_recovery_required, equipment_needs_action
     for key, meta in EVENT_CATALOG.items():
         assert meta.severity in SEVERITIES, key
         assert meta.group in GROUPS, key

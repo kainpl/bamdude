@@ -15355,7 +15355,8 @@ export default {
         external_app_message: 'Message from an external app',
         vp_upload_not_queued: 'Upload through a virtual printer not queued',
         worker_services_blocked: 'Worker service stopped until restart',
-        worker_broker_recovery_required: 'Worker broker needs recovery'
+        worker_broker_recovery_required: 'Worker broker needs recovery',
+        equipment_needs_action: 'Equipment needs action'
       }
     },
     // User email notification preferences

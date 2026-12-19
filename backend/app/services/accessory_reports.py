@@ -51,7 +51,7 @@ def _named_elsewhere(printer_id: int) -> frozenset[str]:
 async def on_report(printer_id: int, report, life) -> None:
     """Apply ``printer_id``'s module report, its session's record ``life`` proved before the writes."""
     from backend.app.core.database import async_session
-    from backend.app.services import spare_parts_stock
+    from backend.app.services import life_reminders, spare_parts_stock
     from backend.app.services.printer_manager import printer_manager
 
     serials = frozenset(serial for module in report.modules if (serial := normalise_serial(module.serial)))
@@ -67,7 +67,9 @@ async def on_report(printer_id: int, report, life) -> None:
                     contested=contested,
                     record_holds=lambda: printer_manager.life_holds(printer_id, life),
                 )
+                waiting = spare_parts_stock.needs_action_noted(db)
                 await db.commit()
+            await life_reminders.announce_needs_action(waiting)
         except Exception as e:  # noqa: BLE001 -- the next report applies again
             logger.warning("Printer %s module report not applied: %s", printer_id, e)
             return

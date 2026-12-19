@@ -493,6 +493,31 @@ async def value_receiver(db: AsyncSession, installation: SparePartInstallation):
     return None if printer_id is None else Subject.printer(printer_id)
 
 
+#: ``db.info`` key: the act lines of this transaction whose money waits for a person (spec equipment-wear §2).
+_NEEDS_ACTION = "equipment_needs_action_lines"
+
+
+def _note_needs_action(db: AsyncSession, line_id: int) -> None:
+    db.info.setdefault(_NEEDS_ACTION, []).append(line_id)
+
+
+def needs_action_noted(db: AsyncSession) -> list[int]:
+    """The act lines this transaction left waiting for a person -- a price waiting on a carrier, a
+    separate item installed new without a life; taken once. The caller takes them before its commit
+    and hands them to ``life_reminders.announce_needs_action`` after it."""
+    return list(db.info.pop(_NEEDS_ACTION, []))
+
+
+async def set_life_notice(db: AsyncSession, instance_id: int, level: str | None) -> None:
+    """The end-of-life level last announced for an instance (``life_reminders`` decides it)."""
+    await db.execute(
+        update(SparePartInstance)
+        .where(SparePartInstance.id == instance_id)
+        .values(life_notice=level)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def _route(db: AsyncSession, line: SparePartActLine, receiver, amount: float, performer: Performer) -> None:
     """``amount`` out of the stock onto ``receiver``'s value: added while it has life left, else
     waiting on it (decision 5). Nothing for no receiver or no money."""
@@ -522,6 +547,7 @@ async def _route(db: AsyncSession, line: SparePartActLine, receiver, amount: flo
     )
     line.value_state = "pending"
     await db.flush()
+    _note_needs_action(db, line.id)
 
 
 async def _route_first_install(
@@ -558,7 +584,10 @@ async def _route_first_install(
                 performer=performer,
                 act_line_id=line.id,
             )
-        # Without a life the price waits for one: never onto the carrier (the same money twice).
+        else:
+            # Without a life the price waits for one: never onto the carrier (the same money twice).
+            await db.flush()
+            _note_needs_action(db, line.id)
         return
     await _route(db, line, await value_receiver(db, installation), price, performer)
     if line.value_state == "added":

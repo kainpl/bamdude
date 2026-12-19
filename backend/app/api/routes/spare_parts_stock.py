@@ -103,10 +103,14 @@ async def _record_right(request: Request, db: AsyncSession, user: User | None, r
 async def _written(db: AsyncSession, result: ActResult) -> dict:
     """Commit, announce what fell below its minimum, answer the acts written — by the caller, who
     reached every printer they name, so a move names where its part came from."""
+    from backend.app.services import life_reminders
+
     act_ids = [act.id for act in result.acts]
     low = list(result.low)
+    waiting = stock.needs_action_noted(db)
     await db.commit()
     await stock.announce_low(low)
+    await life_reminders.announce_needs_action(waiting)
     acts = [await db.get(SparePartAct, act_id) for act_id in act_ids]
     return {"acts": await stock.act_dicts(db, acts)}
 

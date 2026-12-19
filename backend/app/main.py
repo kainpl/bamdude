@@ -11785,6 +11785,12 @@ async def _on_print_complete_impl(
     except Exception as e:
         logger.warning("Printer %s wear rows: archive %s not written: %s", printer_id, archive_id, e)
 
+    # Its hours and its rows are written: what rose to «soon» or «due» on this printer is announced
+    # once, what fell is cleared (spec equipment-wear §6). Never raises.
+    from backend.app.services import life_reminders
+
+    await life_reminders.check(printer_id)
+
     # Run slow operations as background tasks to avoid blocking the event loop
     # These operations can take 5-10+ seconds and would freeze the UI if awaited
 
