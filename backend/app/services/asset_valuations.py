@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.database import take_write_lock
 from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.pending_carrier_price import PendingCarrierPrice
+from backend.app.models.print_wear_row import PrintWearRow
 from backend.app.models.printer import Printer
 from backend.app.models.spare_parts import SparePartGroup, SparePartItem
 from backend.app.models.spare_parts_stock import SparePartActLine, SparePartInstallation, SparePartInstance
@@ -380,10 +381,13 @@ async def commission(
     note: str | None,
     performer: Performer,
     discard_pending: bool = False,
+    act_line_id: int | None = None,
 ) -> AssetValuation:
     """Commission ``subject``. ``worked`` None = its counter now; less than the counter is refused.
     A printer's larger figure sets its hours (through ``printer_hours``, the offset's one writer);
-    an instance's raises its counter's seed (through the stock writer). Flushes; the caller commits."""
+    an instance's raises its counter's seed (through the stock writer). ``act_line_id``: the
+    stock's first installation that commissioned the instance by itself (its reversal may take
+    the commission back). Flushes; the caller commits."""
     await lock_subject(db, subject)
     basis = await _basis(db, subject)
     if await _latest(db, subject) is not None:
@@ -441,11 +445,38 @@ async def commission(
         residual_value=residual,
         remaining_life=remaining,
         note=note,
+        act_line_id=act_line_id,
     )
     db.add(row)
     await db.flush()
     await _take_carried_pending(db, subject, performer)
     return row
+
+
+async def drop_automatic_commission(db: AsyncSession, instance_id: int, act_line_id: int) -> bool:
+    """The reversal of the installation that commissioned an instance by itself takes that
+    commission back -- only while it is the instance's one valuation and no print's row has
+    charged by it; otherwise it stays and the next installation continues it (spec §4). Whether
+    it went. Flushes."""
+    subject = Subject.instance(instance_id)
+    await lock_subject(db, subject)
+    rows = await valuations(db, subject)
+    if len(rows) != 1 or rows[0].kind != "commission" or rows[0].act_line_id != act_line_id:
+        return False
+    charged = await db.scalar(select(PrintWearRow.id).where(PrintWearRow.valuation_id == rows[0].id).limit(1))
+    if charged is not None:
+        return False
+    await db.execute(delete(AssetValuation).where(AssetValuation.id == rows[0].id))
+    await db.flush()
+    return True
+
+
+async def residual_now(db: AsyncSession, subject: Subject) -> float | None:
+    """The subject's residual at its counter now; None when it has no valuation."""
+    latest = await _latest(db, subject)
+    if latest is None:
+        return None
+    return standing_at(latest, await usage_now(db, subject)).residual_now
 
 
 async def revalue(

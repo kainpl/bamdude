@@ -1374,7 +1374,15 @@
         "sqlalchemy.delete",
         "backend.app.models.asset_valuation.AssetValuation"
       ],
-      "owner_policy": "Printer depreciation: services/asset_valuations.py::delete_latest deletes only the printer's newest valuation (a mistaken one) in the caller's transaction, under the printer's write lock; the printer's hours and every stamped print stay"
+      "owner_policy": "Asset depreciation: services/asset_valuations.py::delete_latest deletes only the subject's newest commission or revaluation (a mistaken one) in the caller's transaction, under the subject's lock; an addition or removal is never deleted, the printer's hours and every stamped print stay"
+    },
+    {
+      "site": [
+        "services/asset_valuations.py::drop_automatic_commission",
+        "sqlalchemy.delete",
+        "backend.app.models.asset_valuation.AssetValuation"
+      ],
+      "owner_policy": "Equipment wear: services/asset_valuations.py::drop_automatic_commission removes an instance's automatic commission when the reversal of the installation that made it runs, only while it is the instance's one valuation and no print row charged by it, under the instance's lock in the reversal's transaction; the valuations' one writer"
     },
     {
       "site": [

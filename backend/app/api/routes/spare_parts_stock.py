@@ -126,6 +126,7 @@ def _destination(data: DestinationIn) -> Destination:
         place=data.place,
         reason=data.reason,
         shelf_location=data.shelf_location,
+        as_loss=data.as_loss,
     )
 
 
@@ -519,10 +520,10 @@ async def remove(
     await _record_right(request, db, current_user, data.downtime_record_id)
     installation = await db.get(SparePartInstallation, installation_id)
     scope = _scope(request)
-    # A deleted printer's installation is seen only without a scope (``where_strict``).
-    if installation is None or (
-        scope is not None and (installation.printer_id is None or installation.printer_id not in scope)
-    ):
+    # A deleted printer's installation is seen only without a scope (``where_strict``); a part in
+    # an accessory by the printer the accessory stands on.
+    printer_id = None if installation is None else await stock.carrier_printer(db, installation)
+    if installation is None or (scope is not None and (printer_id is None or printer_id not in scope)):
         raise HTTPException(status_code=404, detail="Installation not found")
     return await _write(
         db,
@@ -534,6 +535,26 @@ async def remove(
             downtime_record_id=data.downtime_record_id,
         ),
     )
+
+
+@router.post("/pending-prices/{pending_id}/discard")
+async def discard_pending_price(
+    pending_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.SPARE_PARTS_UPDATE),
+):
+    """Let a part's price that waits on a carrier without life go: it stays in the repair costs."""
+    found, printer_id = await stock.pending_printer(db, pending_id)
+    scope = _scope(request)
+    if not found or (scope is not None and (printer_id is None or printer_id not in scope)):
+        raise HTTPException(status_code=404, detail="Waiting price not found")
+    try:
+        await stock.discard_pending(db, pending_id, performer=await _performer(request, db, current_user))
+    except StockRefusal as exc:
+        raise _refusal(exc) from None
+    await db.commit()
+    return {"ok": True}
 
 
 @router.patch("/instances/{instance_id}")

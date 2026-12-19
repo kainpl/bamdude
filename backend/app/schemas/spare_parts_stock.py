@@ -76,6 +76,8 @@ class DestinationIn(BaseModel):
     place: str | None = Field(default=None, max_length=120)
     reason: str | None = Field(default=None, max_length=500)
     shelf_location: str | None = Field(default=None, max_length=64)
+    #: Retired: its remainder written off as a loss, reaching no print (m318).
+    as_loss: bool = False
 
 
 class ReplaceIn(BaseModel):
