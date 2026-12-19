@@ -4191,6 +4191,8 @@ export default {
         replaced: 'Replaced',
         printer_deleted: 'Printer deleted',
         reversed: 'Installation reversed',
+        reported_elsewhere: 'Another printer reported it',
+        not_reported: 'The printer no longer reports it',
       },
     },
     instanceState: {

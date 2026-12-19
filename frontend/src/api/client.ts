@@ -11825,7 +11825,7 @@ export interface SparePartInstallation {
   downtime_record_id: number | null;
   removed_at: string | null;
   hours_at_removal: number | null;
-  removal_code: 'replaced' | 'printer_deleted' | 'reversed' | null;
+  removal_code: 'replaced' | 'printer_deleted' | 'reversed' | 'reported_elsewhere' | 'not_reported' | null;
   removal_reason: string | null;
   /** The hours of this installation. */
   hours_here: number;

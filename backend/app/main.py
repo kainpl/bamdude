@@ -14519,6 +14519,10 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     slot_filament_weight.start()
+    # The accessories' module reports (spec equipment-wear §2): every connected printer asked periodically.
+    from backend.app.services import accessory_reports
+
+    accessory_reports.start()
 
     # ⚠️ A scan the previous process was running is gone with it, and the row it
     # left says `running` — which reads on screen as progress AND makes the
@@ -14927,6 +14931,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
+    from backend.app.services import accessory_reports
+
+    await accessory_reports.stop()  # its periodic module request, cancelled
     await stop_queue_source_collector()
     await stop_library_objects_backfill()
 

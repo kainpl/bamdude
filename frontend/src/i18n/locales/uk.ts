@@ -4269,6 +4269,8 @@ export default {
         replaced: 'Замінено',
         printer_deleted: 'Принтер видалено',
         reversed: 'Встановлення сторновано',
+        reported_elsewhere: 'Його назвав інший принтер',
+        not_reported: 'Принтер його більше не називає',
       },
     },
     instanceState: {

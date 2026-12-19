@@ -2558,6 +2558,163 @@ def _place_key(value: str | None) -> str:
     return normalise_value(value or "", numeric=False)
 
 
+# -- a printer's module report (spec equipment-wear §2) ------------------------------------------
+
+#: Who the stock's automatic acts are by: a printer's module report moves an accessory, not a person.
+BAMDUDE = Performer(user_id=None, chat_id=None, name="BamDude")
+
+
+@dataclass(frozen=True)
+class ReportOutcome:
+    """What a module report did: ``applied`` False when it could not (the switch off, the printer
+    record gone); the serials it named that no live instance has -- retired or never received."""
+
+    applied: bool
+    unaccounted: tuple[str, ...] = ()
+
+
+def _kept_by_a_module_without_serial(installation: SparePartInstallation, unnamed_units: set) -> bool:
+    """A module named without a serial at the instance's place removes nothing: an AMS by its unit,
+    any other accessory by any module named so."""
+    if not unnamed_units:
+        return False
+    return installation.ams_unit is None or installation.ams_unit in unnamed_units
+
+
+async def report_apply(
+    db: AsyncSession,
+    *,
+    printer_id: int,
+    report,
+    record_holds,
+    contested: frozenset[str] = frozenset(),
+) -> ReportOutcome:
+    """The accessories a printer's module report names, applied to the stock (spec equipment-wear §2).
+
+    ``report`` is the answer to a ``get_version`` BamDude asked in this connection
+    (``bambu_mqtt.ModuleReport``) -- nothing else is proof. For each live instance whose serial it
+    names: standing elsewhere (another printer, the shelf) → removed there and installed here, by
+    name, an act by BamDude whose price is routed as a person's install routes it; standing here →
+    its AMS unit follows the report without an act. An instance standing here that this printer
+    named while it stood here and that the report no longer names goes back to stock as used,
+    unless a module at its place was named without a serial. ``contested``: serials another
+    printer's current report names too -- they move nothing. ``record_holds``: the printer record's
+    life, asked after the locks and right before the first write. Nothing with extended maintenance
+    off. The caller commits."""
+    from backend.app.services import downtime_records
+
+    if not await downtime_records.is_enabled(db):
+        return ReportOutcome(applied=False)
+    await _serialise(db)
+    reported: dict[str, object] = {}
+    unnamed_units: set = set()
+    for module in report.modules:
+        serial = normalise_serial(module.serial)
+        if serial is None:
+            unnamed_units.add(module.ams_unit)
+        else:
+            reported.setdefault(serial, module)
+    named = {serial: module for serial, module in reported.items() if serial not in contested}
+
+    def live_instances():
+        return select(SparePartInstance).where(
+            SparePartInstance.serial.in_(list(named)), SparePartInstance.state != "retired"
+        )
+
+    def standing_here():
+        return (
+            select(SparePartInstallation)
+            .where(
+                SparePartInstallation.printer_id == printer_id,
+                SparePartInstallation.removed_at.is_(None),
+                SparePartInstallation.carrier_instance_id.is_(None),
+                SparePartInstallation.reported_here.is_(True),
+            )
+            .order_by(SparePartInstallation.id)
+        )
+
+    instances = list((await db.execute(live_instances())).scalars()) if named else []
+    here = list((await db.execute(standing_here())).scalars())
+    current = {
+        row.instance_id: row
+        for row in (
+            await db.execute(
+                select(SparePartInstallation).where(
+                    SparePartInstallation.instance_id.in_([instance.id for instance in instances]),
+                    SparePartInstallation.removed_at.is_(None),
+                )
+            )
+        ).scalars()
+    }
+    here_instances = list(
+        (
+            await db.execute(
+                select(SparePartInstance).where(SparePartInstance.id.in_([row.instance_id for row in here]))
+            )
+        ).scalars()
+    )
+    # The printers whose accessories move, then their items, batches and instances -- the stock's order.
+    await _lock_printers(db, [printer_id, *(row.printer_id for row in current.values())])
+    await _lock(
+        db,
+        sorted({instance.item_id for instance in [*instances, *here_instances]}),
+        sorted({instance.batch_id for instance in instances if instance.batch_id is not None}),
+        sorted({instance.id for instance in [*instances, *here_instances]}),
+    )
+    # Read again under the locks.
+    instances = list((await db.execute(live_instances().execution_options(populate_existing=True))).scalars())
+    here = list((await db.execute(standing_here().execution_options(populate_existing=True))).scalars())
+    by_serial = {instance.serial: instance for instance in instances}
+    unaccounted = tuple(sorted(serial for serial in named if serial not in by_serial))
+    if not record_holds():
+        return ReportOutcome(applied=False)
+
+    for installation in here:
+        instance = await db.get(SparePartInstance, installation.instance_id)
+        if instance.serial in reported or _kept_by_a_module_without_serial(installation, unnamed_units):
+            continue
+        await remove(db, installation.id, Destination(kind="stock"), performer=BAMDUDE, removal_code="not_reported")
+
+    for serial in sorted(by_serial):
+        instance, module = by_serial[serial], named[serial]
+        instance.serial_reported = True
+        item, group = await _item_group(db, instance.item_id)
+        unit = module.ams_unit if group.kind == "ams" else None
+        installation = await db.scalar(
+            select(SparePartInstallation)
+            .where(SparePartInstallation.instance_id == instance.id, SparePartInstallation.removed_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
+        if installation is not None and installation.printer_id == printer_id:
+            # Here already: its unit follows the report, without an act (a hub port changes no money).
+            if unit is not None and installation.ams_unit != unit:
+                installation.ams_unit = unit
+            installation.reported_here = True
+            continue
+        if installation is not None:
+            await remove(
+                db, installation.id, Destination(kind="stock"), performer=BAMDUDE, removal_code="reported_elsewhere"
+            )
+        await install(
+            db,
+            printer_id=printer_id,
+            item_id=item.id,
+            instance_id=instance.id,
+            place=None,
+            downtime_record_id=None,
+            performer=BAMDUDE,
+            ams_unit=unit,
+        )
+        await db.execute(
+            update(SparePartInstallation)
+            .where(SparePartInstallation.instance_id == instance.id, SparePartInstallation.removed_at.is_(None))
+            .values(reported_here=True)
+            .execution_options(synchronize_session=False)
+        )
+    await db.flush()
+    return ReportOutcome(applied=True, unaccounted=unaccounted)
+
+
 async def installations(
     db: AsyncSession,
     *,

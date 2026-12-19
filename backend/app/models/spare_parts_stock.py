@@ -149,7 +149,8 @@ class SparePartInstallation(Base):
     )
     removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     hours_at_removal: Mapped[float | None] = mapped_column(Float, nullable=True)
-    #: ``replaced`` / ``printer_deleted`` / ``reversed`` — BamDude's; a person's is ``removal_reason``.
+    #: ``replaced`` / ``printer_deleted`` / ``reversed`` / ``reported_elsewhere`` / ``not_reported`` (a printer's
+    #: module report) — BamDude's; a person's is ``removal_reason``.
     removal_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     removal_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     removal_act_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_acts.id"), nullable=True)
