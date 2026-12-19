@@ -15300,6 +15300,9 @@ PUBLIC_API_PATTERNS: tuple[re.Pattern[str], ...] = (
     # A browser's native download of a prepared job (G10 D): a navigation carries no
     # header. The first segment is a one-time grant, spent by the route's own dependency.
     re.compile(r"^/api/v1/media-downloads/[A-Za-z0-9_-]+/[^/]+$"),
+    # A browser's native download of an archive export: the same one-time grant, bound to the
+    # export's parameters and spent by the route's own dependency.
+    re.compile(r"^/api/v1/archives/export/dl/[A-Za-z0-9_-]+/[^/]+$"),
     # ``{image_path:path}`` — the ONLY reason a ``.+`` appears here, and it sits
     # behind the route's own fixed segment.
     re.compile(r"^/api/v1/archives/\d+/project-image/.+$"),

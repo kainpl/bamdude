@@ -1,15 +1,20 @@
 import csv
 import io
-from datetime import datetime
-from typing import Any
+from datetime import datetime, tzinfo
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.models.archive import PrintArchive
-from backend.app.services import archive_listing
+from backend.app.services.archive_list_query import archive_list_order, archive_list_where
+from backend.app.services.table_export import TableWriter
 from backend.app.utils.spreadsheet import csv_literal
+
+if TYPE_CHECKING:
+    from backend.app.schemas.archive import ArchiveExportRequest
 
 
 def _write_xlsx_cell(sheet, row: int, column: int, value):
@@ -79,108 +84,6 @@ class ExportService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-
-    async def export_archives(
-        self,
-        format: str = "csv",
-        fields: list[str] | None = None,
-        printer_id: int | None = None,
-        project_id: int | None = None,
-        status: str | None = None,
-        date_from: datetime | None = None,
-        date_to: datetime | None = None,
-        search: str | None = None,
-        visible_to_user_id: int | None = None,
-        printer_scope: frozenset[int] | None = None,
-    ) -> tuple[bytes, str, str]:
-        """Export archives to CSV or Excel format.
-
-        Args:
-            format: Export format ('csv' or 'xlsx')
-            fields: List of fields to include (None = all default fields)
-            printer_id: Filter by printer
-            project_id: Filter by project
-            status: Filter by status
-            date_from: Filter by start date
-            date_to: Filter by end date
-            search: Search filter
-
-        Returns:
-            Tuple of (file_bytes, filename, content_type)
-        """
-        # Build query
-        # Exclude "archived" status (uploaded but never printed) and trashed
-        # rows so the export matches what /stats reports — same baseline as
-        # the dashboard the operator is exporting from.
-        query = (
-            select(PrintArchive)
-            .options(selectinload(PrintArchive.project))
-            .where(PrintArchive.status != "archived")
-            .where(PrintArchive.deleted_at.is_(None))
-            # A calibration print's row is not an archive entry (``archive_listing``).
-            .where(archive_listing.listed_archive_clause())
-            .order_by(PrintArchive.created_at.desc())
-        )
-
-        # Apply filters
-        # Ownership scoping (security #2) — export only the caller's own runs
-        # when they hold archives:read_own but not archives:read_all.
-        if visible_to_user_id is not None:
-            query = query.where(PrintArchive.created_by_id == visible_to_user_id)
-        # N62: the prints of the printers the caller reaches, and those bound to no printer.
-        from backend.app.core.printer_scope import where as printer_scope_where
-
-        if (in_scope := printer_scope_where(printer_scope, PrintArchive.printer_id)) is not None:
-            query = query.where(in_scope)
-        if printer_id:
-            query = query.where(PrintArchive.printer_id == printer_id)
-        if project_id:
-            query = query.where(PrintArchive.project_id == project_id)
-        if status:
-            query = query.where(PrintArchive.status == status)
-        if date_from:
-            query = query.where(PrintArchive.created_at >= date_from)
-        if date_to:
-            query = query.where(PrintArchive.created_at <= date_to)
-        if search:
-            like_pattern = f"%{search}%"
-            query = query.where(
-                (PrintArchive.print_name.ilike(like_pattern))
-                | (PrintArchive.filename.ilike(like_pattern))
-                | (PrintArchive.tags.ilike(like_pattern))
-                | (PrintArchive.notes.ilike(like_pattern))
-                | (PrintArchive.designer.ilike(like_pattern))
-            )
-
-        # Execute query
-        result = await self.db.execute(query)
-        archives = list(result.scalars().all())
-
-        # Determine fields to export
-        export_fields = fields if fields else self.DEFAULT_FIELDS
-
-        # Convert to rows
-        rows = []
-        for archive in archives:
-            row = self._archive_to_row(archive, export_fields)
-            rows.append(row)
-
-        # Generate headers
-        headers = [self.FIELD_LABELS.get(f, f) for f in export_fields]
-
-        # Generate file
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-        if format == "xlsx":
-            file_bytes = self._generate_xlsx(headers, rows, export_fields)
-            filename = f"archives_export_{timestamp}.xlsx"
-            content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        else:
-            file_bytes = self._generate_csv(headers, rows)
-            filename = f"archives_export_{timestamp}.csv"
-            content_type = "text/csv"
-
-        return file_bytes, filename, content_type
 
     async def export_stats(
         self,
@@ -281,67 +184,12 @@ class ExportService:
             row.append(value)
         return row
 
-    def _generate_csv(self, headers: list[str], rows: list[list]) -> bytes:
-        """Generate CSV file content."""
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(headers)
-        writer.writerows([csv_literal(value) for value in row] for row in rows)
-        return output.getvalue().encode("utf-8")
-
     def _generate_csv_simple(self, rows: list[list]) -> bytes:
         """Generate CSV file content from simple rows (no separate headers)."""
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerows([csv_literal(value) for value in row] for row in rows)
         return output.getvalue().encode("utf-8")
-
-    def _generate_xlsx(self, headers: list[str], rows: list[list], fields: list[str]) -> bytes:
-        """Generate Excel file content."""
-        try:
-            from openpyxl import Workbook
-            from openpyxl.styles import Alignment, Font, PatternFill
-            from openpyxl.utils import get_column_letter
-        except ImportError:
-            raise ImportError("openpyxl is required for Excel export. Install with: pip install openpyxl")
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Archives"
-
-        # Header style
-        header_font = Font(bold=True, color="FFFFFF")
-        header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
-        header_alignment = Alignment(horizontal="center")
-
-        # Write headers
-        for col, header in enumerate(headers, 1):
-            cell = ws.cell(row=1, column=col, value=header)
-            cell.font = header_font
-            cell.fill = header_fill
-            cell.alignment = header_alignment
-
-        # Write data
-        for row_idx, row in enumerate(rows, 2):
-            for col_idx, value in enumerate(row, 1):
-                _write_xlsx_cell(ws, row_idx, col_idx, value)
-
-        # Auto-adjust column widths
-        for col_idx, _field in enumerate(fields, 1):
-            column_letter = get_column_letter(col_idx)
-            max_length = len(headers[col_idx - 1])
-            for row in rows:
-                cell_value = row[col_idx - 1]
-                if cell_value is not None:
-                    max_length = max(max_length, len(str(cell_value)))
-            ws.column_dimensions[column_letter].width = min(max_length + 2, 50)
-
-        # Freeze header row
-        ws.freeze_panes = "A2"
-
-        output = io.BytesIO()
-        wb.save(output)
-        return output.getvalue()
 
     def _generate_xlsx_simple(self, rows: list[list]) -> bytes:
         """Generate Excel file content from simple rows."""
@@ -367,3 +215,42 @@ class ExportService:
         output = io.BytesIO()
         wb.save(output)
         return output.getvalue()
+
+
+async def write_archive_export(
+    db: AsyncSession,
+    req: "ArchiveExportRequest",
+    *,
+    visible_to_user_id: int | None,
+    printer_scope: frozenset[int] | None,
+    tz: tzinfo,
+) -> tuple[Path, str]:
+    """The archive list as a file: the list's own filters and order (``archive_list_query``).
+
+    Rows are read in batches and written to a scratch file while the request's
+    session is open; the caller hands the file out (``table_export.file_response``).
+    On any failure the file is removed and the error raised.
+    """
+    service = ExportService(db)
+    fields = req.field_list() or ExportService.DEFAULT_FIELDS
+    query = (
+        select(PrintArchive)
+        .options(selectinload(PrintArchive.project))
+        .where(
+            *archive_list_where(
+                req.list_filters(), visible_to_user_id=visible_to_user_id, printer_scope=printer_scope, tz=tz
+            )
+        )
+        .order_by(*archive_list_order(req.sort_by))
+        .execution_options(yield_per=500)
+    )
+    writer = TableWriter(req, [ExportService.FIELD_LABELS.get(f, f) for f in fields], sheet_title="Archives")
+    try:
+        async for archive in await db.stream_scalars(query):
+            writer.write(service._archive_to_row(archive, fields))
+        path = writer.finish()
+    except BaseException:
+        writer.discard()
+        raise
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return path, f"archives_export_{timestamp}.{req.format}"

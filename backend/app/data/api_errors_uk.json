@@ -694,7 +694,6 @@
   "Invalid thumbnail URL: {}": "Неприпустимий URL мініатюри: {}",
   "Invalid TOTP code": "Некоректний TOTP-код",
   "Invalid verification code": "Некоректний код підтвердження",
-  "Invalid {} format": "Некоректний формат {}",
   "Invalid {} preset id (expected preset_type='{}')": "Некоректний id пресета {} (очікувався preset_type=«{}»)",
   "Issue everything the order holds before completing it": "Спершу видайте все замовлене, потім закривайте замовлення",
   "Issue not found": "Видачу не знайдено",

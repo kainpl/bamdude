@@ -8,19 +8,28 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes._table_export_grant import (
+    canonical_query,
+    check_bound,
+    export_grant_requirements,
+    grant_user_id,
+    mint_export_link,
+)
 from backend.app.api.routes._workshop_rights import ensure_may_file, ensure_may_file_future
+from backend.app.api.routes.media_downloads import NativeDownloadFailure
 from backend.app.core import case_folding
 from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
     request_credentials,
+    require_media_download_grant,
     require_media_ownership_permission,
     require_ownership_permission,
     require_permission,
@@ -29,8 +38,13 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.db_dialect import is_postgres
 from backend.app.core.permissions import Permission
-from backend.app.core.printer_scope import in_request_scope, request_printer_scope, where as printer_scope_where
-from backend.app.core.timezones import client_timezone, day_bounds
+from backend.app.core.printer_scope import (
+    in_request_scope,
+    request_printer_scope,
+    user_scope,
+    where as printer_scope_where,
+)
+from backend.app.core.timezones import client_timezone, zone_key, zone_named
 from backend.app.core.websocket import ws_manager
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
@@ -40,6 +54,8 @@ from backend.app.models.user import User
 from backend.app.schemas.archive import (
     HAND_SET_STATUSES,
     AppliedPatch,
+    ArchiveExportDownload,
+    ArchiveExportRequest,
     ArchiveFilterOptions,
     ArchiveResponse,
     ArchiveUpdate,
@@ -51,12 +67,20 @@ from backend.app.schemas.plate_objects import PlateObjectsResponse
 from backend.app.schemas.project import StockMovedOut
 from backend.app.schemas.slicer import SliceMixPreview, SlicePlanPreview
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
-from backend.app.services import archive_listing, archive_outcome, meter_watch, part_stock, swap_compatibility
+from backend.app.services import (
+    archive_listing,
+    archive_outcome,
+    meter_watch,
+    part_stock,
+    swap_compatibility,
+    table_export,
+)
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
 from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
 from backend.app.services.dialog_filaments import mix_fields
+from backend.app.services.export import write_archive_export
 from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
@@ -940,41 +964,19 @@ async def compare_archives(
         raise HTTPException(400, str(e))
 
 
-def _export_bound(raw: str, tz, *, end: bool, name: str) -> datetime:
-    """One end of the export's range as naive UTC — what ``created_at`` holds.
-
-    A bare date is a CALENDAR DAY in the caller's zone, and as ``date_to`` it
-    means the whole of that day: read as midnight it excluded the very day that
-    was asked for. The service compares the end with ``<=``, so the day's end is
-    the last microsecond before the next one starts. A full timestamp is an
-    instant: with an offset it is converted to UTC, without one it is taken as
-    UTC, as it always was.
-    """
-    text = raw.strip()
-    try:
-        if len(text) == 10:
-            start, next_start = day_bounds(date.fromisoformat(text), tz)
-            moment = next_start - timedelta(microseconds=1) if end else start
-        else:
-            moment = datetime.fromisoformat(text)
-        if moment.tzinfo is not None:
-            moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
-    except (ValueError, OverflowError):
-        raise HTTPException(400, f"Invalid {name} format") from None
-    return moment
+def _ownership_of(user: User) -> int | None:
+    """Whose prints a person reads now: everyone's (``read_all``), their own (``read_own``), or none (403)."""
+    if user.has_permission(Permission.ARCHIVES_READ_ALL.value):
+        return None
+    if user.has_permission(Permission.ARCHIVES_READ_OWN.value):
+        return user.id
+    raise NativeDownloadFailure(403, "Required permission is no longer granted")
 
 
 @router.get("/export")
 async def export_archives(
     request: Request,
-    format: str = Query("csv", description="Export format: csv or xlsx"),
-    fields: str | None = Query(None, description="Comma-separated field names"),
-    printer_id: int | None = None,
-    project_id: int | None = None,
-    status: str | None = None,
-    date_from: str | None = Query(None, description="Start date (ISO format)"),
-    date_to: str | None = Query(None, description="End date (ISO format)"),
-    search: str | None = None,
+    req: Annotated[ArchiveExportRequest, Query()],
     db: AsyncSession = Depends(get_db),
     auth_result: tuple[User | None, bool] = Depends(
         require_ownership_permission(
@@ -983,52 +985,80 @@ async def export_archives(
         )
     ),
 ):
-    """Export archives to CSV or Excel format.
+    """The archive list as a CSV or Excel file — the list's own filters and sort, every row.
 
-    Returns a downloadable file with archive data.
+    The query parameters are ``GET /archives/``'s (no paging) plus the file's
+    format and CSV locale. Calendar days are cut in the caller's zone
+    (``X-Client-Timezone``). A browser saves the file by a one-time link
+    instead (``POST /archives/export/link``).
     """
-    from fastapi.responses import StreamingResponse
-
-    from backend.app.services.export import ExportService
-
     user, can_read_all = auth_result
-    visible_to_user_id = user.id if (user is not None and not can_read_all) else None
-
-    if format not in ("csv", "xlsx"):
-        raise HTTPException(400, "Format must be 'csv' or 'xlsx'")
-
-    # Parse fields
-    field_list = None
-    if fields:
-        field_list = [f.strip() for f in fields.split(",")]
-
-    # Parse dates: calendar days in the caller's zone, the end day included.
-    tz = client_timezone(request)
-    date_from_dt = _export_bound(date_from, tz, end=False, name="date_from") if date_from else None
-    date_to_dt = _export_bound(date_to, tz, end=True, name="date_to") if date_to else None
-
-    service = ExportService(db)
-    try:
-        file_bytes, filename, content_type = await service.export_archives(
-            format=format,
-            fields=field_list,
-            printer_id=printer_id,
-            project_id=project_id,
-            status=status,
-            date_from=date_from_dt,
-            date_to=date_to_dt,
-            search=search,
-            visible_to_user_id=visible_to_user_id,
-            printer_scope=request_printer_scope(request),
-        )
-    except ImportError as e:
-        raise HTTPException(500, str(e))
-
-    return StreamingResponse(
-        io.BytesIO(file_bytes),
-        media_type=content_type,
-        headers={"Content-Disposition": build_content_disposition(filename)},
+    path, filename = await write_archive_export(
+        db,
+        req,
+        visible_to_user_id=user.id if (user is not None and not can_read_all) else None,
+        printer_scope=request_printer_scope(request),
+        tz=client_timezone(request),
     )
+    return table_export.file_response(path, filename, req.format)
+
+
+@router.post("/export/link")
+async def archive_export_link(
+    request: Request,
+    req: ArchiveExportRequest,
+    _auth: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.ARCHIVES_READ_ALL,
+            Permission.ARCHIVES_READ_OWN,
+        )
+    ),
+):
+    """A one-time URL the browser saves the export by — a browser session only (403 for an API key).
+
+    The URL carries the export's parameters and the caller's zone; the grant in
+    it is bound to exactly those, and who may see what is read again when the
+    file is made.
+    """
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return await mint_export_link(
+        request,
+        kind="archive",
+        door="/archives/export/dl",
+        filename=f"archives_export_{timestamp}.{req.format}",
+        params={**req.model_dump(), "tz": zone_key(client_timezone(request))},
+    )
+
+
+@router.get("/export/dl/{grant}/{filename}")
+async def archive_export_download(
+    request: Request,
+    grant: str,
+    filename: str,
+    req: Annotated[ArchiveExportDownload, Query()],
+    redeemed: str | None = Depends(
+        require_media_download_grant(export_grant_requirements("archive", ()), NativeDownloadFailure)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """The browser's native download of an archive export. One use; the grant names its parameters.
+
+    No gate runs here — the grant is the credential — so the person's rights
+    and printer scope are read now, from the person the grant names: a right
+    lost since the link was made narrows the file or refuses it, never widens it.
+    """
+    check_bound(redeemed, "archive", canonical_query(req.model_dump()))
+    user = await db.get(User, grant_user_id(request))
+    if user is None:
+        raise NativeDownloadFailure(403, "Required permission is no longer granted")
+    visible_to_user_id = _ownership_of(user)
+    scope = await user_scope(db, user)
+    if req.printer_id and scope is not None and req.printer_id not in scope:
+        raise NativeDownloadFailure(404, "Printer not found")
+    path, _name = await write_archive_export(
+        db, req, visible_to_user_id=visible_to_user_id, printer_scope=scope, tz=zone_named(req.tz)
+    )
+    return table_export.file_response(path, filename, req.format)
 
 
 # Why an archive was left without its 3MF (``extra_data["no_3mf_reason"]``,

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -7,6 +7,8 @@ from backend.app.schemas.calibration_mode import CalibrationMode
 from backend.app.schemas.filament_routing import FilamentRoutingChoices
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.timelapse import TimelapseStorage
+from backend.app.services.archive_list_query import ArchiveListFilters
+from backend.app.services.table_export import TableExportOptions
 
 # One entry of ``applied_patches``: a plain identifier ("mesh_mode_fast_check_off") or a descriptor object
 # ({"name": "gcode_injection", "plate_id": N}), kept exactly as the dispatch wrote it (issue #97).
@@ -422,3 +424,60 @@ class ReprintRequest(FilamentRoutingChoices):
     selected_macro_ids: list[int] | None = None
     # Batch: first copy dispatches now, remaining (quantity-1) queue up
     quantity: int = 1
+
+
+class ArchiveExportRequest(TableExportOptions):
+    """An archive export: the list's own filters and sort, then the file's format.
+
+    The fields are ``GET /archives/``'s query parameters, under the same names,
+    so the export holds what the list shows (``services/archive_list_query``).
+    ``fields`` picks the columns (``ExportService.DEFAULT_FIELDS`` when empty).
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    printer_id: int | None = None
+    project_id: int | None = None
+    library_file_id: int | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    search: str | None = None
+    collection: str | None = None
+    material: str | None = None
+    colors: str | None = Field(None, description="Comma-separated color hex values")
+    color_mode: str = Field("or", description="'or' or 'and'")
+    favorites_only: bool = False
+    hide_failed: bool = False
+    hide_duplicates: bool = False
+    tag: str | None = None
+    outcome: str | None = None
+    sort_by: str = "date-desc"
+    fields: str | None = Field(None, description="Comma-separated field names")
+
+    def list_filters(self) -> ArchiveListFilters:
+        return ArchiveListFilters(
+            printer_id=self.printer_id,
+            project_id=self.project_id,
+            library_file_id=self.library_file_id,
+            date_from=self.date_from,
+            date_to=self.date_to,
+            search=self.search,
+            collection=self.collection,
+            material=self.material,
+            colors=tuple(c.strip() for c in (self.colors or "").split(",") if c.strip()),
+            color_mode=self.color_mode,
+            favorites_only=self.favorites_only,
+            hide_failed=self.hide_failed,
+            hide_duplicates=self.hide_duplicates,
+            tag=self.tag,
+            outcome=self.outcome,
+        )
+
+    def field_list(self) -> list[str] | None:
+        return [f.strip() for f in self.fields.split(",") if f.strip()] if self.fields else None
+
+
+class ArchiveExportDownload(ArchiveExportRequest):
+    """The one-time download door's query: the export, plus the zone its days are cut in."""
+
+    tz: str | None = None
