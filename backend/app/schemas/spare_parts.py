@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -10,6 +10,9 @@ from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 
 #: One characteristic's value; short enough that an item's identity fits its column.
 Value = Annotated[str, StringConstraints(max_length=60)]
+#: What a group is, and what its life is counted in (m318).
+GroupKind = Literal["part", "accessory"]
+WearBasis = Literal["hours", "prints", "grams"]
 
 
 class SparePartCharacteristicIn(BaseModel):
@@ -22,6 +25,10 @@ class SparePartGroupCreate(BaseModel):
     unit: str = Field(default="pcs", max_length=16)
     installable: bool = False
     characteristics: list[SparePartCharacteristicIn] = Field(default_factory=list, max_length=10)
+    #: An accessory is installable, one unit per instance.
+    kind: GroupKind = "part"
+    #: What the life of its parts is counted in; none = no life.
+    wear_basis: WearBasis | None = None
 
 
 class SparePartGroupUpdate(IgnoresNullForRequiredColumns):
@@ -31,6 +38,10 @@ class SparePartGroupUpdate(IgnoresNullForRequiredColumns):
     unit: str | None = Field(default=None, max_length=16)
     installable: bool | None = None
     is_archived: bool | None = None
+    kind: GroupKind | None = None
+    #: Null takes the basis away (the group then has no life); refused 409 ``wear_basis_in_use``
+    #: while its parts have valuations or counted use.
+    wear_basis: WearBasis | None = None
 
 
 class SparePartCharacteristicUpdate(IgnoresNullForRequiredColumns):
@@ -65,3 +76,7 @@ class SparePartItemUpdate(IgnoresNullForRequiredColumns):
     min_quantity: float | None = Field(default=None, ge=0)
     note: str | None = Field(default=None, max_length=4000)
     is_archived: bool | None = None
+    #: One unit's life in the group's basis; null = none (the learned one, when there is one).
+    life_units: float | None = Field(default=None, gt=0, le=10_000_000)
+    #: Depreciated on its own; else its price goes to what it is first installed on.
+    depreciate_separately: bool | None = None

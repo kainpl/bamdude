@@ -2,7 +2,8 @@
 
 Batches, instances, installations, acts and their lines are built there and nowhere else, and
 nothing else writes what moves the stock: a batch's remainder, an instance's state, an
-installation's removal or the item's stock counters. The routes, the record's page and a
+installation's removal or the item's stock counters -- nor, since m318, an instance's counter seed
+and serial, an accessory's place for its parts, or where an act line's money went. The routes, the record's page and a
 printer's deletion only call it.
 """
 
@@ -13,7 +14,29 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 WRITER = APP / "services" / "spare_parts_stock.py"
-FIELDS = {"quantity_remaining", "state", "removed_at", "stock_new", "stock_used", "low_notified"}
+FIELDS = {
+    "quantity_remaining",
+    "state",
+    "removed_at",
+    "stock_new",
+    "stock_used",
+    "low_notified",
+    # m318 (spec equipment-wear-depreciation): an instance's counter seed and serial, where a
+    # part stands in an accessory, and where an act line's money went.
+    "usage_seed",
+    "usage_basis",
+    "serial",
+    "serial_reported",
+    "price_to_carrier",
+    "carrier_instance_id",
+    "ams_unit",
+    "reported_here",
+    "value_amount",
+    "value_state",
+    "value_printer_id",
+    "value_instance_id",
+    "usage_at",
+}
 BUILT = {"SparePartAct", "SparePartBatch", "SparePartInstance", "SparePartInstallation", "SparePartActLine"}
 #: A module writing ``state`` or ``removed_at`` of something else is no offence unless it knows the stock.
 STOCK_NAMES = ("SparePart", "spare_part", "stock_new", "stock_used", "low_notified")

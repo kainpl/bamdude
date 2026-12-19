@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import and_, exists, func, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1329,6 +1329,9 @@ async def install_before_tracking(
     )
     db.add(instance)
     await db.flush()
+    if group.wear_basis == "hours" and prior > 0:
+        # Its hours before tracking are its counter's start; the prints from now on add to it (m318).
+        instance.usage_seed, instance.usage_basis = prior, "hours"
     _line(db, act, item_id, quantity=0, amount=None, condition=None, instance_id=instance.id)
     db.add(
         SparePartInstallation(
@@ -1684,6 +1687,147 @@ async def instance_hours(db: AsyncSession, instance_ids: list[int]) -> dict[int,
     for row in rows:
         hours[row.instance_id] = hours.get(row.instance_id, 0.0) + _span(row, printer_hours)
     return {instance_id: round(value, 2) for instance_id, value in hours.items()}
+
+
+# -- the usage counter's seed (spec equipment-wear §1) ----------------------------------
+
+
+async def _unwritten_hours(
+    db: AsyncSession, installations: list[SparePartInstallation], counters: dict[int, int]
+) -> dict[int, float]:
+    """Per instance, the counter hours of prints on its printers, while it stood there, whose rows
+    are still to come: a print running now, and a print the printer stamp ended whose rows are not
+    written. Those rows bring the hours; a seed that held them too would count them twice."""
+    from backend.app.models.archive import PrintArchive
+    from backend.app.services.printer_counters import FINISHED_STATUSES
+
+    printer_ids = sorted({row.printer_id for row in installations if row.printer_id is not None})
+    if not printer_ids:
+        return {}
+    archives = (
+        await db.execute(
+            select(
+                PrintArchive.printer_id,
+                PrintArchive.started_at,
+                PrintArchive.status,
+                PrintArchive.wear_runtime_start,
+                PrintArchive.wear_hours,
+                PrintArchive.wear_stamped,
+            ).where(
+                PrintArchive.printer_id.in_(printer_ids),
+                PrintArchive.wear_rows_done.is_(False),
+                or_(
+                    and_(PrintArchive.wear_stamped.is_(True)),
+                    and_(
+                        PrintArchive.wear_stamped.is_(False),
+                        PrintArchive.wear_runtime_start.is_not(None),
+                        PrintArchive.status.not_in(FINISHED_STATUSES),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    hours: dict[int, float] = {}
+    for printer_id, started_at, _status, runtime_start, wear_hours, stamped in archives:
+        if stamped:
+            charged = float(wear_hours or 0)
+        else:
+            charged = max(0.0, (counters.get(printer_id, 0) - runtime_start) / 3600)
+        for row in installations:
+            if row.printer_id != printer_id:
+                continue
+            if started_at is not None and (
+                started_at < row.installed_at or (row.removed_at is not None and started_at > row.removed_at)
+            ):
+                continue
+            hours[row.instance_id] = hours.get(row.instance_id, 0.0) + charged
+    return hours
+
+
+async def seed_group_usage(db: AsyncSession, group_id: int, basis: str | None) -> None:
+    """Seed every instance of the group by its new basis (the catalog calls it when the basis
+    changes, in the same transaction): hours -- the instance's hours on printers and before tracking,
+    without the prints whose rows are still to come; prints and grams -- zero; no basis -- none.
+
+    The retirement usage the learned life reads follows the basis too: in hours an instance that
+    wore out before keeps its hours; its prints or grams are unknown, so it leaves the mean."""
+    await _serialise(db)
+    rows = (
+        await db.execute(
+            select(SparePartInstance.id, SparePartInstance.item_id)
+            .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+            .where(SparePartItem.group_id == group_id)
+        )
+    ).all()
+    item_ids = sorted(
+        {item_id for _id, item_id in rows}
+        | set((await db.execute(select(SparePartItem.id).where(SparePartItem.group_id == group_id))).scalars())
+    )
+    instance_ids = sorted(instance_id for instance_id, _item in rows)
+    installations = list(
+        (
+            await db.execute(select(SparePartInstallation).where(SparePartInstallation.instance_id.in_(instance_ids)))
+        ).scalars()
+    )
+    await _lock_printers(db, (row.printer_id for row in installations))
+    _items, _batches, instances = await _lock(db, item_ids, (), instance_ids)
+    hours: dict[int, float] = {}
+    unwritten: dict[int, float] = {}
+    if basis == "hours":
+        hours = await instance_hours(db, instance_ids)
+        counters = dict(
+            (
+                await db.execute(
+                    select(Printer.id, Printer.runtime_seconds).where(
+                        Printer.id.in_({row.printer_id for row in installations if row.printer_id is not None})
+                    )
+                )
+            ).all()
+        )
+        unwritten = await _unwritten_hours(db, installations, {k: int(v or 0) for k, v in counters.items()})
+    for instance_id, instance in instances.items():
+        if basis is None:
+            instance.usage_seed, instance.usage_basis = None, None
+        elif basis == "hours":
+            seed = max(0.0, hours.get(instance_id, 0.0) - unwritten.get(instance_id, 0.0))
+            instance.usage_seed, instance.usage_basis = round(seed, 2), basis
+        else:
+            instance.usage_seed, instance.usage_basis = 0.0, basis
+    retirements = list(
+        (
+            await db.execute(
+                select(SparePartActLine)
+                .join(SparePartAct, SparePartAct.id == SparePartActLine.act_id)
+                .where(
+                    SparePartAct.kind == "retire",
+                    SparePartActLine.item_id.in_(item_ids),
+                    SparePartActLine.instance_id.is_not(None),
+                )
+            )
+        ).scalars()
+    )
+    for line in retirements:
+        line.usage_at = hours.get(line.instance_id) if basis == "hours" else None
+    await db.flush()
+
+
+async def raise_seed(db: AsyncSession, instance_id: int, by: float) -> None:
+    """Add ``by`` to the instance's counter in its group's basis: a commission said the part had
+    been used more than its counter shows. Nothing for a group without basis."""
+    await _serialise(db)
+    instance = await db.get(SparePartInstance, instance_id)
+    if instance is None:
+        raise StockRefusal(404, None, "Spare part not found")
+    item = await db.get(SparePartItem, instance.item_id)
+    group = await db.get(SparePartGroup, item.group_id)
+    if group.wear_basis is None:
+        return
+    _items, _batches, instances = await _lock(db, [item.id], (), [instance_id])
+    instance = instances[instance_id]
+    current = float(instance.usage_seed or 0) if instance.usage_basis == group.wear_basis else 0.0
+    instance.usage_seed = round(current + _number(by), _DECIMALS)
+    instance.usage_basis = group.wear_basis
+    await db.flush()
 
 
 # -- service life and repair cost (stage В: readers only) ------------------------------
