@@ -109,6 +109,7 @@ import { SwapDeclarationModal } from '../components/SwapDeclarationModal';
 import { BatchTagModal } from '../components/BatchTagModal';
 import { BatchAssignOrderModal } from '../components/projects/BatchAssignOrderModal';
 import { CalendarView } from '../components/CalendarView';
+import { TableExportModal } from '../components/TableExportModal';
 import { computeDateRange, localToday } from '../utils/statsDateRange';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { usePeriodState } from '../hooks/usePeriodState';
@@ -3009,8 +3010,7 @@ export function ArchivesPage() {
     setPage(1);
   };
   const periodDays = periodRange(period);
-  const [showExportMenu, setShowExportMenu] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [showTagManagement, setShowTagManagement] = useState(false);
   const [highlightedArchiveId, setHighlightedArchiveId] = useState<number | null>(null);
@@ -3554,84 +3554,10 @@ export function ArchivesPage() {
 
           <div className="w-px h-6 bg-bambu-dark-tertiary" />
 
-          {/* Export dropdown */}
-          <div className="relative">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowExportMenu(!showExportMenu)}
-              disabled={isExporting}
-            >
-              {isExporting ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4 mr-2" />
-              )}
-              {t('common.export')}
-            </Button>
-            {showExportMenu && (
-              <div className="absolute right-0 top-full mt-1 w-48 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl z-20">
-                <button
-                  className="w-full px-4 py-2 text-left text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center gap-2 rounded-t-lg"
-                  onClick={async () => {
-                    setShowExportMenu(false);
-                    setIsExporting(true);
-                    try {
-                      const { blob, filename } = await api.exportArchives({
-                        format: 'csv',
-                        printerId: filterPrinter || undefined,
-                        status: collection === 'failed' ? 'failed' : undefined,
-                        search: search || undefined,
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showToast(t('archives.toast.exportDownloaded'));
-                    } catch {
-                      showToast(t('archives.toast.exportFailed'), 'error');
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                >
-                  <FileText className="w-4 h-4" />
-                  {t('archives.page.exportAsCsv')}
-                </button>
-                <button
-                  className="w-full px-4 py-2 text-left text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center gap-2 rounded-b-lg"
-                  onClick={async () => {
-                    setShowExportMenu(false);
-                    setIsExporting(true);
-                    try {
-                      const { blob, filename } = await api.exportArchives({
-                        format: 'xlsx',
-                        printerId: filterPrinter || undefined,
-                        status: collection === 'failed' ? 'failed' : undefined,
-                        search: search || undefined,
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showToast(t('archives.toast.exportDownloaded'));
-                    } catch {
-                      showToast(t('archives.toast.exportFailed'), 'error');
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  {t('archives.page.exportAsExcel')}
-                </button>
-              </div>
-            )}
-          </div>
+          <Button variant="outline" size="sm" onClick={() => setShowExport(true)}>
+            <FileSpreadsheet className="w-4 h-4 mr-2" />
+            {t('common.export')}
+          </Button>
           {/* Compare button (only when 2-5 items selected) */}
           {selectedIds.size >= 2 && selectedIds.size <= 5 && (
             <Button
@@ -4054,6 +3980,15 @@ export function ArchivesPage() {
       )}
 
       {/* Compare Archives Modal */}
+      {showExport && (
+        <TableExportModal
+          title={t('archives.export.title')}
+          hint={t('archives.export.hint')}
+          onClose={() => setShowExport(false)}
+          createLink={(options) => api.createArchiveExportLink(archiveParams, options)}
+        />
+      )}
+
       {showCompareModal && selectedIds.size >= 2 && selectedIds.size <= 5 && (
         <CompareArchivesModal
           archiveIds={Array.from(selectedIds)}

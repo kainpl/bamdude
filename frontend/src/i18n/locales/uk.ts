@@ -913,6 +913,21 @@ export default {
       from: 'Від',
       to: 'До'
     },
+    tableExport: {
+      format: 'Формат',
+      formatCsv: 'CSV',
+      formatXlsx: 'Excel (XLSX)',
+      encoding: 'Кодування',
+      delimiter: 'Роздільник',
+      decimal: 'Десятковий знак',
+      utf8Bom: 'UTF-8 + BOM (Excel)',
+      comma: 'Кома (,)',
+      semicolon: 'Крапка з комою (;)',
+      tab: 'Табуляція',
+      dot: 'Крапка (.)',
+      export: 'Експорт',
+      failed: 'Помилка експорту'
+    },
     filterHint: {
       status: 'Фільтр за статусом',
       location: 'Фільтр за локацією',
@@ -2484,6 +2499,10 @@ export default {
     originalPrintNotVisible: 'Оригінальний друк не видно - спробуйте очистити фільтри',
     linkedArchiveNotVisible: 'Пов’язаного архіву немає в поточному списку - спробуйте очистити фільтри',
     noArchivesYet: 'Архівів ще немає',
+    export: {
+      title: 'Експорт архіву',
+      hint: 'Експортує всі друки за поточними фільтрами й періодом, у порядку списку – а не лише цю сторінку.'
+    },
     loadingArchives: 'Завантаження архівів...',
     showAll: 'Показати всі',
     showFavoritesOnly: 'Показати тільки обрані',
@@ -2558,9 +2577,7 @@ export default {
       photoDeleted: 'Фото видалено',
       failedDeletePhoto: 'Не вдалося видалити фото',
       failedDeleteArchives: 'Не вдалося видалити архіви',
-      failedUpdateFavorites: 'Не вдалося оновити обране',
-      exportDownloaded: 'Експорт завантажено',
-      exportFailed: 'Помилка експорту'
+      failedUpdateFavorites: 'Не вдалося оновити обране'
     },
     menu: {
       saveToLibrary: 'Зберегти в бібліотеку',
@@ -2762,8 +2779,6 @@ export default {
       unknownPrinter: 'Невідомий',
       slicedFor: 'Нарізано для {{model}}',
       noPrinter: 'Без принтера',
-      exportAsCsv: 'Експорт у CSV',
-      exportAsExcel: 'Експорт у Excel',
       compare: 'Порівняти ({{count}})',
       select: 'Вибрати'
     },
@@ -12777,7 +12792,7 @@ export default {
     },
     csv: {
       importButton: 'Імпорт CSV',
-      exportButton: 'Експорт CSV',
+      exportButton: 'Експорт',
       modalTitle: 'Імпорт котушок із CSV',
       selectFile: 'Виберіть CSV-файл або перетягніть його сюди',
       dragHint: 'Заголовок: material (обов’язково), brand, subtype, color_name, rgba, …',
@@ -12798,7 +12813,6 @@ export default {
       importing: 'Імпортування…',
       importSuccess: '{{count}} котушок імпортовано',
       importError: 'Помилка імпорту',
-      exportError: 'Помилка експорту',
       optEncoding: 'Кодування',
       optDelimiter: 'Роздільник',
       optDecimal: 'Десятковий знак',
@@ -12807,9 +12821,8 @@ export default {
       optSemicolon: 'Крапка з комою (;)',
       optTab: 'Табуляція',
       optDot: 'Крапка (.)',
-      optUtf8Bom: 'UTF-8 + BOM (Excel)',
-      exportTitle: 'Експорт котушок у CSV',
-      exportHint: 'Експортує всі котушки за поточними фільтрами, а не лише цю сторінку. Підлаштуй під свою таблицю: європейська локаль хоче крапки з комою і десяткові коми; Excel на Windows потребує UTF-8 + BOM.',
+      exportTitle: 'Експорт котушок',
+      exportHint: 'Експортує всі котушки за поточними фільтрами, а не лише цю сторінку. Для CSV підлаштуй під свою таблицю: європейська локаль хоче крапки з комою і десяткові коми; Excel на Windows потребує UTF-8 + BOM.',
     },
     title: 'Філамент',
     addSpool: 'Додати котушку',

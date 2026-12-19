@@ -10329,6 +10329,15 @@ function spoolFilterSearchParams(params: SpoolListParams): URLSearchParams {
   return qs;
 }
 
+/** Query parameters as a JSON body: a key named in `lists` keeps every value. */
+function searchParamsBody(qs: URLSearchParams, lists: string[] = []): Record<string, string | string[]> {
+  const body: Record<string, string | string[]> = {};
+  for (const key of new Set(qs.keys())) {
+    body[key] = lists.includes(key) ? qs.getAll(key) : (qs.get(key) ?? '');
+  }
+  return body;
+}
+
 // Spool label printing (B.1).
 export type SpoolLabelTemplate =
   | 'ams_holder_74x33'
@@ -12869,11 +12878,18 @@ export interface CsvImportOptions {
   delimiter?: 'auto' | 'comma' | 'semicolon' | 'tab';
   decimal?: 'auto' | 'dot' | 'comma';
 }
-/** Export-side locale knobs; the BOM is what makes Windows Excel read UTF-8. */
-export interface CsvExportOptions {
-  encoding?: 'utf-8' | 'utf-8-bom';
-  delimiter?: 'comma' | 'semicolon' | 'tab';
-  decimal?: 'dot' | 'comma';
+/** A table export's file (archive, spools): its format and, for CSV, its
+ *  locale. The BOM is what makes Windows Excel read UTF-8. */
+export interface TableExportOptions {
+  format: 'csv' | 'xlsx';
+  encoding: 'utf-8' | 'utf-8-bom';
+  delimiter: 'comma' | 'semicolon' | 'tab';
+  decimal: 'dot' | 'comma';
+}
+/** The one-time URL a browser saves an export by (`startNativeDownload`). */
+export interface ExportLink {
+  url: string;
+  expires_in: number;
 }
 /** One row's outcome from the import preview / real import. */
 export interface CsvImportRow {
@@ -14150,46 +14166,12 @@ export const api = {
     request<ArchiveComparison>(`/archives/compare?archive_ids=${archiveIds.join(',')}`),
   findSimilarArchives: (archiveId: number, limit = 10) =>
     request<SimilarArchive[]>(`/archives/${archiveId}/similar?limit=${limit}`),
-  exportArchives: async (options?: {
-    format?: 'csv' | 'xlsx';
-    fields?: string[];
-    printerId?: number;
-    projectId?: number;
-    status?: string;
-    dateFrom?: string;
-    dateTo?: string;
-    search?: string;
-  }): Promise<{ blob: Blob; filename: string }> => {
-    const params = new URLSearchParams();
-    if (options?.format) params.set('format', options.format);
-    if (options?.fields) params.set('fields', options.fields.join(','));
-    if (options?.printerId) params.set('printer_id', String(options.printerId));
-    if (options?.projectId) params.set('project_id', String(options.projectId));
-    if (options?.status) params.set('status', options.status);
-    if (options?.dateFrom) params.set('date_from', options.dateFrom);
-    if (options?.dateTo) params.set('date_to', options.dateTo);
-    if (options?.search) params.set('search', options.search);
-
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/export?${params}`, { headers });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-
-    const contentDisposition = response.headers.get('Content-Disposition');
-    let filename = options?.format === 'xlsx' ? 'archives_export.xlsx' : 'archives_export.csv';
-    if (contentDisposition) {
-      const match = contentDisposition.match(/filename="?([^"]+)"?/);
-      if (match) filename = match[1];
-    }
-
-    const blob = await response.blob();
-    return { blob, filename };
-  },
+  // The export holds what the list shows: the same filter builder, no paging.
+  createArchiveExportLink: (params: ArchiveListParams, options: TableExportOptions) =>
+    request<ExportLink>('/archives/export/link', {
+      method: 'POST',
+      body: JSON.stringify({ ...searchParamsBody(archiveFilterSearchParams(params)), ...options }),
+    }),
   exportStats: async (options?: {
     format?: 'csv' | 'xlsx';
     days?: number;
@@ -16221,34 +16203,16 @@ export const api = {
     uploadSpoolsCsv<CsvImportPreview>(file, true, options),
   importSpoolsCsv: (file: File, options?: CsvImportOptions): Promise<CsvImportResult> =>
     uploadSpoolsCsv<CsvImportResult>(file, false, options),
-  exportSpoolsCsv: async (options?: CsvExportOptions, filters?: SpoolListParams): Promise<void> => {
-    const headers: Record<string, string> = {};
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    // Export is the complete CURRENT filtered set, not the current table page.
-    // Reuse the ids endpoint's builder because it preserves every list filter
-    // while deliberately stripping page, page size, grouping and sorting.
-    const params = spoolFilterSearchParams(filters ?? { archived: 'active' });
-    if (options?.delimiter && options.delimiter !== 'comma') params.set('delimiter', options.delimiter);
-    if (options?.decimal && options.decimal !== 'dot') params.set('decimal', options.decimal);
-    if (options?.encoding && options.encoding !== 'utf-8') params.set('encoding', options.encoding);
-    const qs = params.toString();
-    const response = await fetch(`${API_BASE}/inventory/spools/export${qs ? `?${qs}` : ''}`, { headers });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    const disposition = response.headers.get('Content-Disposition');
-    const filename = parseContentDispositionFilename(disposition) || 'bamdude_inventory.csv';
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.URL.revokeObjectURL(url);
-  },
+  // Every spool matching the current filters, not the table's page: the ids
+  // endpoint's builder keeps every list filter and drops paging and sort.
+  createSpoolExportLink: (filters: SpoolListParams, options: TableExportOptions) =>
+    request<ExportLink>('/inventory/spools/export/link', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...searchParamsBody(spoolFilterSearchParams(filters), ['colors', 'color_rgbas']),
+        ...options,
+      }),
+    }),
   createSpool: (data: Omit<InventorySpool, 'id' | 'archived_at' | 'created_at' | 'updated_at' | 'k_profiles'>) =>
     request<InventorySpool>('/inventory/spools', {
       method: 'POST',
@@ -16621,8 +16585,7 @@ export const api = {
     request<ForecastChartResponse>(`/inventory/forecast/chart?days=${days}`),
   getForecastLogistics: () => request<ForecastLogisticsRow[]>('/inventory/forecast/logistics'),
   /** Server-generated shopping-list CSV via the house binary-download idiom
-   *  (direct fetch + blob + anchor — same as exportSpoolsCsv above; request()
-   *  would try to JSON-parse the body). */
+   *  (direct fetch + blob + anchor; request() would try to JSON-parse the body). */
   downloadShoppingListCsv: async (): Promise<void> => {
     const headers: Record<string, string> = {};
     if (authToken) headers['Authorization'] = `Bearer ${authToken}`;

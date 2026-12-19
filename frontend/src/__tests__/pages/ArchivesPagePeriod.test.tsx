@@ -6,14 +6,17 @@
  * render check and filter nothing.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { ArchivesPage } from '../../pages/ArchivesPage';
 import { computeDateRange } from '../../utils/statsDateRange';
+import { startNativeDownload } from '../../utils/nativeDownload';
+
+vi.mock('../../utils/nativeDownload', () => ({ startNativeDownload: vi.fn() }));
 
 const archive = {
   id: 1,
@@ -41,10 +44,13 @@ const archive = {
 
 let lastQuery: URLSearchParams | null = null;
 let aggregateQuery: URLSearchParams | null = null;
+let linkBody: Record<string, unknown> | null = null;
 
 beforeEach(() => {
   lastQuery = null;
   aggregateQuery = null;
+  linkBody = null;
+  vi.mocked(startNativeDownload).mockClear();
   localStorage.clear();
   server.use(
     http.get('/api/v1/archives/', ({ request }) => {
@@ -53,6 +59,10 @@ beforeEach(() => {
         data: [archive],
         meta: { current_page: Number(lastQuery.get('page') ?? 1), per_page: 24, total: 60, last_page: 3 },
       });
+    }),
+    http.post('/api/v1/archives/export/link', async ({ request }) => {
+      linkBody = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ url: '/api/v1/archives/export/dl/g/archives.xlsx?x=1', expires_in: 120 });
     }),
     http.get('/api/v1/statistics/aggregate', ({ request }) => {
       aggregateQuery = new URL(request.url).searchParams;
@@ -132,5 +142,30 @@ describe('archive period', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Calendar' }));
 
     await waitFor(() => expect(aggregateQuery?.get('date_from')).toBe(dateFrom));
+  });
+
+  it('exports what the list shows – its filters, period and order', async () => {
+    const { dateFrom, dateTo } = computeDateRange('last-7');
+    render(<ArchivesPage />);
+    await screen.findByText('Benchy');
+    await choose('Last 7 Days');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by printer' }), '1');
+    await waitFor(() => expect(lastQuery?.get('printer_id')).toBe('1'));
+
+    await userEvent.click(screen.getByRole('button', { name: /^Export$/ }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'xlsx');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(startNativeDownload).toHaveBeenCalledWith('/api/v1/archives/export/dl/g/archives.xlsx?x=1'));
+    expect(linkBody).toMatchObject({
+      date_from: dateFrom,
+      date_to: dateTo,
+      printer_id: '1',
+      sort_by: lastQuery?.get('sort_by'),
+      format: 'xlsx',
+    });
+    expect(linkBody).not.toHaveProperty('page');
+    expect(linkBody).not.toHaveProperty('per_page');
   });
 });
