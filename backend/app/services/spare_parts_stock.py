@@ -1643,6 +1643,58 @@ async def _carrier(
     return carrier, printer_id
 
 
+@dataclass(frozen=True)
+class MoneyPreview:
+    """What an installation will do with the price it takes out of the stock: add it to a carrier
+    with life left (``carrier``), let the part depreciate on its own (``own``), leave it waiting --
+    on a carrier with no life, or on a separate item with none (``pending``) -- or nothing (``none``:
+    no new part, no price, no receiver, routing off). ``receiver`` names the carrier."""
+
+    route: Literal["carrier", "own", "pending", "none"]
+    receiver: object | None
+    amount: float | None
+
+
+async def preview_money(
+    db: AsyncSession,
+    *,
+    item_id: int,
+    printer_id: int | None,
+    carrier_instance_id: int | None = None,
+    instance_id: int | None = None,
+) -> MoneyPreview:
+    """The money of an installation not made yet, by the functions the install uses: the part it
+    would take (``instance_id``, else the oldest new one), its batch's price, :func:`value_receiver`
+    and the receiver's life. Reads only."""
+    from backend.app.services import asset_usage, asset_valuations
+    from backend.app.services.asset_valuations import Subject
+
+    item = await db.get(SparePartItem, item_id)
+    if item is None:
+        raise StockRefusal(404, None, "Spare part not found")
+    group = await db.get(SparePartGroup, item.group_id)
+    chosen = (
+        await _oldest_new_instance(db, item_id) if instance_id is None else await db.get(SparePartInstance, instance_id)
+    )
+    if chosen is None or chosen.item_id != item_id or chosen.state != "new" or chosen.batch_id is None:
+        return MoneyPreview("none", None, None)
+    price = float((await db.get(SparePartBatch, chosen.batch_id)).unit_price or 0)
+    if price <= 0 or not await _routing_on(db):
+        return MoneyPreview("none", None, None)
+    if await asset_valuations.valuations(db, Subject.instance(chosen.id)):
+        return MoneyPreview("own", None, price)  # a reversed install kept its commission: it continues
+    if _separate(item, group):
+        return MoneyPreview("own" if await asset_usage.life_of(db, item) else "pending", None, price)
+    receiver = await value_receiver(
+        db, SparePartInstallation(printer_id=printer_id, carrier_instance_id=carrier_instance_id)
+    )
+    if receiver is None:
+        return MoneyPreview("none", None, None)
+    if await asset_valuations.has_life(db, receiver):
+        return MoneyPreview("carrier", receiver, price)
+    return MoneyPreview("pending", receiver, price)
+
+
 async def install(
     db: AsyncSession,
     *,

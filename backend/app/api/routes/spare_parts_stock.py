@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._extended_maintenance import require_extended_maintenance
@@ -32,8 +33,21 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import Scope, request_printer_scope
 from backend.app.models.spare_parts import SparePartItem
-from backend.app.models.spare_parts_stock import ACT_KINDS, SparePartAct, SparePartInstallation, SparePartInstance
+from backend.app.models.spare_parts_stock import (
+    ACT_KINDS,
+    SparePartAct,
+    SparePartActLine,
+    SparePartInstallation,
+    SparePartInstance,
+)
 from backend.app.models.user import User
+from backend.app.schemas.instance_valuation import (
+    InstanceCommissionRequest,
+    InstanceRevaluationRequest,
+    InstanceStanding,
+    InstanceValuationResponse,
+    InstanceValuationRow,
+)
 from backend.app.schemas.spare_parts_stock import (
     BeforeTrackingIn,
     DestinationIn,
@@ -236,6 +250,7 @@ def _life_out(life: stock.ItemLife) -> dict:
 
 @router.get("/life")
 async def list_life(
+    request: Request,
     group_id: int | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
@@ -244,9 +259,38 @@ async def list_life(
     _: User | None = RequirePermission(Permission.SPARE_PARTS_READ),
 ):
     """The installable items' service life — the longest-lived first: how many wore out on a printer,
-    their mean hours, how many are on printers now. The farm's, as the stock is."""
+    their mean hours, how many are on printers now. The farm's, as the stock is. ``subjects``: every
+    printer, accessory and part against its own life, on the caller's printers (and the shelf)."""
+    from backend.app.services import life_reminders
+
     rows, total = await stock.life_rows(db, group_id=group_id, q=q, limit=limit, offset=offset)
-    return {"items": [{**_item_out(view), **_life_out(life)} for view, life in rows], "total": total}
+    subjects = await life_reminders.rows(db, _scope(request))
+    return {
+        "items": [{**_item_out(view), **_life_out(life)} for view, life in rows],
+        "total": total,
+        "subjects": [_life_row_out(row) for row in subjects],
+    }
+
+
+def _life_row_out(row) -> dict:
+    """A printer's, an accessory's or a part's standing against its life (``life_reminders``)."""
+    subject = (
+        {"kind": "printer", "id": row.subject.printer_id}
+        if row.subject.printer_id is not None
+        else {"kind": "instance", "id": row.subject.instance_id}
+    )
+    return {
+        "subject": subject,
+        "label": row.label,
+        "printer_id": row.printer_id,
+        "basis": row.basis,
+        "used": row.used,
+        "life": row.life,
+        "left": row.left,
+        "level": row.level,
+        "needs_action": row.needs_action,
+        "pending_amount": row.pending_amount,
+    }
 
 
 @router.get("/last-repairs")
@@ -487,6 +531,47 @@ async def install(
     )
 
 
+@router.get("/installations/preview")
+async def preview_installation(
+    request: Request,
+    item_id: int = Query(),
+    printer_id: int | None = Query(default=None),
+    carrier_instance_id: int | None = Query(default=None),
+    instance_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SPARE_PARTS_UPDATE),
+):
+    """What installing ``item_id`` here would do with its price -- from the functions the act uses
+    (``spare_parts_stock.preview_money``). The gate asks ``printer_id``; a carrier's printer is
+    asked here."""
+    if carrier_instance_id is not None:
+        await _visible_instance(db, request, carrier_instance_id)
+    try:
+        money = await stock.preview_money(
+            db,
+            item_id=item_id,
+            printer_id=printer_id,
+            carrier_instance_id=carrier_instance_id,
+            instance_id=instance_id,
+        )
+    except StockRefusal as exc:
+        raise _refusal(exc) from None
+    carrier = None
+    if money.receiver is not None:
+        if money.receiver.printer_id is not None:
+            from backend.app.models.printer import Printer
+
+            name = await db.scalar(select(Printer.name).where(Printer.id == money.receiver.printer_id))
+            carrier = {"kind": "printer", "id": money.receiver.printer_id, "label": name or ""}
+        else:
+            carrier = {
+                "kind": "instance",
+                "id": money.receiver.instance_id,
+                "label": code_for("spare_part_instance", money.receiver.instance_id),
+            }
+    return {"route": money.route, "carrier": carrier, "amount": money.amount}
+
+
 @router.post("/installations/before-tracking")
 async def install_before_tracking(
     data: BeforeTrackingIn,
@@ -546,9 +631,10 @@ async def discard_pending_price(
     pending_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = RequirePermission(Permission.SPARE_PARTS_UPDATE),
+    current_user: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
 ):
-    """Let a part's price that waits on a carrier without life go: it stays in the repair costs."""
+    """Let a part's price that waits on a carrier without life go: it stays in the repair costs.
+    A decision about money, as a reversal is: the manage right."""
     found, printer_id = await stock.pending_printer(db, pending_id)
     scope = _scope(request)
     if not found or (scope is not None and (printer_id is None or printer_id not in scope)):
@@ -584,3 +670,176 @@ async def update_instance(
         "label": instance.label,
         "state": instance.state,
     }
+
+
+# -- an accessory's or a part's valuation (spec equipment-wear §4) ------------------------------
+
+
+async def _visible_instance(db: AsyncSession, request: Request, instance_id: int) -> SparePartInstance:
+    """The instance, or the 404 one standing on a printer outside the caller's scope reads as;
+    one on the shelf is the farm's."""
+    instance = await db.get(SparePartInstance, instance_id)
+    if instance is None:
+        raise HTTPException(status_code=404, detail="Spare part not found")
+    scope = _scope(request)
+    if scope is not None:
+        from backend.app.services.asset_valuations import standing_printer
+
+        printer_id = await standing_printer(db, instance_id)
+        if printer_id is not None and printer_id not in scope:
+            raise HTTPException(status_code=404, detail="Spare part not found")
+    return instance
+
+
+def _valuation_refused(refusal) -> HTTPException:
+    return HTTPException(refusal.status, detail={"error": refusal.code, "message": refusal.message})
+
+
+async def _instance_valuation(db: AsyncSession, instance_id: int) -> InstanceValuationResponse:
+    from backend.app.models.pending_carrier_price import PendingCarrierPrice
+    from backend.app.models.spare_parts import SparePartGroup
+    from backend.app.services import asset_valuations
+    from backend.app.services.asset_valuations import Subject
+
+    instance = await db.get(SparePartInstance, instance_id, populate_existing=True)
+    group = await db.scalar(
+        select(SparePartGroup)
+        .join(SparePartItem, SparePartItem.group_id == SparePartGroup.id)
+        .where(SparePartItem.id == instance.item_id)
+    )
+    subject = Subject.instance(instance_id)
+    usage = await asset_valuations.usage_now(db, subject)
+    rows = sorted(await asset_valuations.valuations(db, subject), key=lambda row: row.id, reverse=True)
+    standing = None
+    if rows:
+        now = asset_valuations.standing_at(rows[0], usage)
+        standing = InstanceStanding(
+            valuation_id=now.valuation_id,
+            rate=now.rate,
+            residual_now=now.residual_now,
+            remaining_now=now.remaining_now,
+            used_since=now.used_since,
+            fully_depreciated=now.fully_depreciated,
+        )
+    pending = await db.scalar(
+        select(func.sum(PendingCarrierPrice.amount))
+        .join(SparePartActLine, SparePartActLine.id == PendingCarrierPrice.act_line_id)
+        .where(SparePartActLine.instance_id == instance_id, PendingCarrierPrice.state == "pending")
+    )
+    return InstanceValuationResponse(
+        instance_id=instance_id,
+        code=code_for("spare_part_instance", instance_id),
+        basis=group.wear_basis,
+        usage=usage,
+        price_to_carrier=bool(instance.price_to_carrier),
+        pending_amount=None if pending is None else float(pending),
+        standing=standing,
+        valuations=[
+            InstanceValuationRow(
+                id=row.id,
+                kind=row.kind,
+                recorded_at=row.recorded_at,
+                anchor=row.anchor,
+                new_price=row.new_price,
+                full_life=row.full_life,
+                worked=row.worked,
+                paid_price=row.paid_price,
+                residual_value=row.residual_value,
+                remaining_life=row.remaining_life,
+                amount=row.amount,
+                note=row.note,
+                created_by_name=row.created_by_name,
+                deletable=index == 0 and row.kind in ("commission", "revaluation"),
+            )
+            for index, row in enumerate(rows)
+        ],
+    )
+
+
+@router.get("/instances/{instance_id}/valuation", response_model=InstanceValuationResponse)
+async def get_instance_valuation(
+    instance_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
+):
+    """The instance's valuations and what applies now -- money, so the manage right."""
+    await _visible_instance(db, request, instance_id)
+    return await _instance_valuation(db, instance_id)
+
+
+@router.post("/instances/{instance_id}/valuation/commission", response_model=InstanceValuationResponse)
+async def commission_instance(
+    instance_id: int,
+    body: InstanceCommissionRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
+):
+    from backend.app.services import asset_valuations
+    from backend.app.services.asset_valuations import Subject
+
+    await _visible_instance(db, request, instance_id)
+    try:
+        await asset_valuations.commission(
+            db,
+            Subject.instance(instance_id),
+            new_price=body.new_price,
+            full_life=body.full_life,
+            worked=body.worked,
+            paid_price=body.paid_price,
+            note=body.note,
+            performer=await _performer(request, db, current_user),
+            discard_pending=body.discard_pending,
+        )
+    except asset_valuations.ValuationRefusal as refusal:
+        raise _valuation_refused(refusal) from None
+    await db.commit()
+    return await _instance_valuation(db, instance_id)
+
+
+@router.post("/instances/{instance_id}/valuation/revaluations", response_model=InstanceValuationResponse)
+async def revalue_instance(
+    instance_id: int,
+    body: InstanceRevaluationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
+):
+    from backend.app.services import asset_valuations
+    from backend.app.services.asset_valuations import Subject
+
+    await _visible_instance(db, request, instance_id)
+    try:
+        await asset_valuations.revalue(
+            db,
+            Subject.instance(instance_id),
+            residual_value=body.residual_value,
+            remaining_life=body.remaining_life,
+            note=body.note,
+            performer=await _performer(request, db, current_user),
+        )
+    except asset_valuations.ValuationRefusal as refusal:
+        raise _valuation_refused(refusal) from None
+    await db.commit()
+    return await _instance_valuation(db, instance_id)
+
+
+@router.delete("/instances/{instance_id}/valuation/valuations/{valuation_id}", response_model=InstanceValuationResponse)
+async def delete_instance_valuation(
+    instance_id: int,
+    valuation_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.SPARE_PARTS_MANAGE),
+):
+    from backend.app.services import asset_valuations
+    from backend.app.services.asset_valuations import Subject
+
+    await _visible_instance(db, request, instance_id)
+    try:
+        await asset_valuations.delete_latest(db, Subject.instance(instance_id), valuation_id)
+    except asset_valuations.ValuationRefusal as refusal:
+        raise _valuation_refused(refusal) from None
+    await db.commit()
+    return await _instance_valuation(db, instance_id)
