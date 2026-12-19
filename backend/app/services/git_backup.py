@@ -951,6 +951,8 @@ class GitBackupService:
                     "energy_record": meter_watch.energy_record(a.extra_data),
                     # Wear: the figure charged to this run and the rate applied -- facts of the run.
                     "wear_cost": a.wear_cost,
+                    # The printer's part of the total (m318): a restore tells an older backup by its absence.
+                    "wear_printer_cost": a.wear_printer_cost,
                     "wear_rate": a.wear_rate,
                     "wear_hours": a.wear_hours,
                     "wear_depreciation": a.wear_depreciation,

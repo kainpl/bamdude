@@ -1,4 +1,4 @@
-"""Only services/wear_cost.py writes the archive's wear columns (wear_cost, wear_rate and m317's four).
+"""Only services/wear_cost.py writes the archive's wear columns (wear_cost, wear_rate, m317's four, m318's three).
 
 The figure is a fact of the run, stamped once from a measured end. A second writer is how a
 close without a measured end (reconciliation, an operator's close) would start charging wear.
@@ -11,6 +11,10 @@ APP = Path(__file__).resolve().parents[2] / "app"
 ALLOWED = {APP / "services" / "wear_cost.py"}
 COLUMNS = {
     "wear_cost",
+    # m318: the printer's part, the stamp record and the rows' own mark.
+    "wear_printer_cost",
+    "wear_stamped",
+    "wear_rows_done",
     "wear_rate",
     "wear_runtime_start",
     "wear_hours",

@@ -158,6 +158,8 @@ async def test_a_counter_that_did_not_move_is_no_figure(runtime):
 
     assert await _stamp(archive, 3.0, runtime=runtime) is None
     assert archive.wear_cost is None
+    # The end was measured all the same: the record stands, with no hours (spec equipment-wear §5).
+    assert (archive.wear_stamped, archive.wear_hours) == (True, None)
 
 
 async def test_depreciation_and_flat_parts_are_written():
@@ -185,6 +187,7 @@ async def test_a_print_started_before_the_upgrade_keeps_the_wall_time():
     # Its hours are wall time, not the counter's: no `wear_hours`, so the archive keeps its old hint.
     assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (3.0, 3.0, None)
     assert archive.wear_depreciation is None
+    assert (archive.wear_printer_cost, archive.wear_stamped) == (3.0, True)
 
 
 @pytest.mark.parametrize("values", [{"started_at": None}, {"extra_data": {"started_at_reconstructed": True}}])
@@ -203,11 +206,36 @@ async def test_the_marker_without_a_measured_start_is_no_figure():
 
 
 @pytest.mark.parametrize("rate", [None, 0, 0.0])
-async def test_a_printer_without_a_rate_or_a_valuation_leaves_the_columns_empty(rate):
+async def test_a_printer_without_a_rate_or_a_valuation_leaves_the_money_empty(rate):
     archive = _archive()
 
     assert await _stamp(archive, rate) is None
-    assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (None, None, None)
+    assert (archive.wear_cost, archive.wear_printer_cost, archive.wear_rate) == (None, None, None)
+
+
+async def test_stamp_records_hours_without_money():
+    archive = _archive(wear_runtime_start=0)
+
+    assert await _stamp(archive, None, runtime=1800) is None
+    assert (archive.wear_stamped, archive.wear_hours) == (True, 0.5)
+    assert (archive.wear_cost, archive.wear_printer_cost) == (None, None)
+
+
+async def test_stamp_writes_both_columns():
+    archive = _archive(wear_runtime_start=0)
+
+    assert await _stamp(archive, 3.0, runtime=HOUR) == 3.0
+    assert archive.wear_printer_cost == archive.wear_cost == 3.0
+    assert archive.wear_stamped is True
+
+
+async def test_second_stamp_writes_nothing():
+    archive = _archive(wear_runtime_start=0)
+    await _stamp(archive, None, runtime=HOUR)
+    db = _Db(9.0, runtime=9 * HOUR)
+
+    assert await _stamp(archive, db=db) is None
+    assert (archive.wear_cost, archive.wear_hours, db.reads) == (None, 1.0, [])
 
 
 async def test_a_printer_row_that_is_gone_is_no_figure():
@@ -223,6 +251,7 @@ async def test_a_printer_record_whose_life_ended_leaves_the_columns_empty():
 
     assert await _stamp(archive, 2.0, holds=False) is None
     assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (None, None, None)
+    assert not archive.wear_stamped
 
 
 async def test_the_life_is_asked_after_the_reads():
@@ -304,14 +333,67 @@ async def test_the_start_note_never_overwrites_nor_crosses_printers(values):
 def test_a_restored_pair_is_taken_as_recorded():
     archive = _archive()
 
-    assert carry_restored(archive, 1.234, 2.5) is True
+    assert carry_restored(archive, {"wear_cost": 1.234, "wear_rate": 2.5}) is True
     assert (archive.wear_cost, archive.wear_rate) == (1.234, 2.5)
+
+
+def test_carry_old_backup():
+    archive = _archive()
+
+    assert carry_restored(archive, {"wear_cost": 1.2, "wear_rate": 2}) is True
+    assert archive.wear_printer_cost == archive.wear_cost == 1.2
+    assert archive.wear_stamped is True
+
+
+def test_carry_total_without_printer_part():
+    archive = _archive()
+
+    bundle = {"wear_cost": 0.4, "wear_printer_cost": None, "wear_rate": None, "wear_hours": 1.0}
+    assert carry_restored(archive, bundle) is True
+    assert (archive.wear_cost, archive.wear_printer_cost, archive.wear_hours) == (0.4, None, 1.0)
+    assert archive.wear_stamped is True
+
+
+def test_carry_new_bundle_with_both():
+    archive = _archive()
+
+    bundle = {
+        "wear_cost": 3.0,
+        "wear_printer_cost": 2.0,
+        "wear_rate": None,
+        "wear_hours": 3.0,
+        "wear_depreciation": 1.5,
+        "wear_depreciation_hours": 1.0,
+    }
+    assert carry_restored(archive, bundle) is True
+    assert (archive.wear_cost, archive.wear_printer_cost, archive.wear_depreciation) == (3.0, 2.0, 1.5)
+
+
+def test_carry_hours_without_money():
+    archive = _archive()
+
+    assert carry_restored(archive, {"wear_cost": None, "wear_printer_cost": None, "wear_hours": 0.5}) is True
+    assert (archive.wear_stamped, archive.wear_hours, archive.wear_cost) == (True, 0.5, None)
+
+
+def test_carry_nothing_writes_nothing():
+    archive = _archive()
+
+    assert carry_restored(archive, {"wear_cost": None, "wear_printer_cost": None}) is False
+    assert not archive.wear_stamped
 
 
 def test_a_restored_depreciation_bundle_is_taken_as_recorded():
     archive = _archive()
 
-    assert carry_restored(archive, 2.0, None, 3.0, 1.5, 1.0) is True
+    bundle = {
+        "wear_cost": 2.0,
+        "wear_rate": None,
+        "wear_hours": 3.0,
+        "wear_depreciation": 1.5,
+        "wear_depreciation_hours": 1.0,
+    }
+    assert carry_restored(archive, bundle) is True
     assert (archive.wear_cost, archive.wear_rate, archive.wear_hours) == (2.0, None, 3.0)
     assert (archive.wear_depreciation, archive.wear_depreciation_hours) == (1.5, 1.0)
 
@@ -320,8 +402,17 @@ async def test_a_restore_never_overwrites_a_local_figure():
     archive = _archive()
     await _stamp(archive, 2.0)
 
-    assert carry_restored(archive, 9.0, 9.0) is False
+    assert carry_restored(archive, {"wear_cost": 9.0, "wear_rate": 9.0}) is False
     assert (archive.wear_cost, archive.wear_rate) == (2.0, 2.0)
+
+
+async def test_carry_refuses_over_local_record():
+    archive = _archive(wear_runtime_start=0)
+    await _stamp(archive, None, runtime=HOUR)
+    assert archive.wear_cost is None
+
+    assert carry_restored(archive, {"wear_cost": 9.0, "wear_rate": 9.0}) is False
+    assert (archive.wear_cost, archive.wear_hours) == (None, 1.0)
 
 
 @pytest.mark.parametrize(
@@ -344,8 +435,9 @@ async def test_a_restore_never_overwrites_a_local_figure():
 def test_a_restored_pair_is_one_bundle_or_nothing(cost, rate):
     archive = _archive()
 
-    assert carry_restored(archive, cost, rate) is False
+    assert carry_restored(archive, {"wear_cost": cost, "wear_rate": rate}) is False
     assert (archive.wear_cost, archive.wear_rate) == (None, None)
+    assert not archive.wear_stamped
 
 
 @pytest.mark.parametrize(
@@ -360,6 +452,25 @@ def test_a_restored_pair_is_one_bundle_or_nothing(cost, rate):
 )
 def test_a_restored_depreciation_bundle_is_whole_or_nothing(bundle):
     archive = _archive()
+    keys = ("wear_cost", "wear_rate", "wear_hours", "wear_depreciation", "wear_depreciation_hours")
 
-    assert carry_restored(archive, *bundle) is False
+    assert carry_restored(archive, dict(zip(keys, bundle, strict=True))) is False
     assert (archive.wear_cost, archive.wear_depreciation, archive.wear_hours) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    [
+        {"wear_cost": 1.0, "wear_printer_cost": 2.0, "wear_rate": 2.0},  # a printer part above the total
+        {"wear_cost": None, "wear_printer_cost": 1.0, "wear_rate": 2.0},  # a printer part with no total
+        {"wear_cost": 1.0, "wear_printer_cost": 1.0, "wear_rate": None},  # a printer part with no rate
+        {"wear_cost": 1.0, "wear_printer_cost": None, "wear_rate": 2.0},  # a rate with no printer part
+        {"wear_cost": -1.0, "wear_printer_cost": None},
+    ],
+)
+def test_a_new_bundle_is_whole_or_nothing(bundle):
+    archive = _archive()
+
+    assert carry_restored(archive, bundle) is False
+    assert (archive.wear_cost, archive.wear_printer_cost) == (None, None)
+    assert not archive.wear_stamped

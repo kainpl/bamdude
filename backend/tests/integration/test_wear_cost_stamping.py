@@ -88,7 +88,21 @@ async def test_a_printer_without_a_rate_charges_nothing(make_rig, rate):
 
     archive = await archive_of(rig, archive_id)
     assert archive.status == "completed"
-    assert (archive.wear_cost, archive.wear_rate) == (None, None)
+    assert (archive.wear_cost, archive.wear_printer_cost, archive.wear_rate) == (None, None, None)
+    # The measured end is recorded all the same: the rows read it (spec equipment-wear §5).
+    assert archive.wear_stamped
+    assert archive.wear_hours == pytest.approx(RAN_FOR / 3600, abs=1e-3)
+
+
+async def test_the_stamp_writes_the_printer_part_and_the_total(make_rig):
+    rig = await make_rig(require_plate_clear=False, swap_mode=False)
+    archive_id, _ = await _a_run(rig)
+
+    await complete(rig)
+
+    archive = await archive_of(rig, archive_id)
+    assert archive.wear_printer_cost == archive.wear_cost == 1.0
+    assert archive.wear_stamped
 
 
 @pytest.mark.parametrize("started", [None, "reconstructed"])
@@ -133,6 +147,7 @@ async def test_a_completion_of_a_deleted_printer_record_charges_nothing(make_rig
 
     archive = await archive_of(rig, archive_id)
     assert (archive.wear_cost, archive.wear_rate) == (None, None)
+    assert not archive.wear_stamped
 
 
 async def test_the_status_update_asks_the_record_life_before_it_stamps(make_rig):

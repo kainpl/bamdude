@@ -1,11 +1,17 @@
 """Wear cost of a print: the printer's depreciation, or its rate per hour, over the hours it ran.
 
-This module is the ONE writer of the archive's wear columns -- ``wear_cost``, ``wear_rate``,
-``wear_runtime_start``, ``wear_hours``, ``wear_depreciation``, ``wear_depreciation_hours``
-(``tests/unit/test_wear_cost_has_one_writer.py`` scans the tree). The figure is a fact of the run:
-it is stamped once, where the archive receives its terminal status from a MEASURED end, and it is
-never recomputed -- a later rate change, commissioning, revaluation or deletion of a valuation moves
-no stored figure, and there is no backfill.
+This module is the ONE writer of the archive's wear columns -- ``wear_cost``, ``wear_printer_cost``,
+``wear_stamped``, ``wear_rows_done``, ``wear_rate``, ``wear_runtime_start``, ``wear_hours``,
+``wear_depreciation``, ``wear_depreciation_hours`` (``tests/unit/test_wear_cost_has_one_writer.py``
+scans the tree). The figure is a fact of the run: it is stamped once, where the archive receives its
+terminal status from a MEASURED end, and it is never recomputed -- a later rate change,
+commissioning, revaluation or deletion of a valuation moves no stored figure, and there is no
+backfill.
+
+The stamp is a record before it is money (spec equipment-wear §5): with a measured start and a
+counter noted it always marks ``wear_stamped`` and the counter's hours, even when the printer
+charges nothing -- the accessories' and parts' rows read that record. The printer's money goes to
+``wear_printer_cost`` and to ``wear_cost``, which is the print's TOTAL: the rows add theirs to it.
 
 The hours are the printer's own counter (``printers.runtime_seconds``, RUNNING only -- pauses are
 not wear): :func:`note_start` keeps it on the archive where the print starts, and the stamp charges
@@ -17,8 +23,9 @@ WITHOUT depreciation (``printers.wear_cost_per_hour``, the rate of m246).
 No figure is NULL, never 0: a print whose end was not measured (a reconciliation or cleanup close
 with an estimated end, an operator's close of a stopped print, a terminal auto-repair), a print
 whose start was not measured (missing, reconstructed for a print adopted mid-flight, or with no
-counter noted), a counter that did not move, a printer with neither a valuation nor a rate, and a
-printer record that is gone all leave every column empty. The closers without a measured end simply
+counter noted) and a printer record that is gone leave every column empty; a counter that did not
+move (no hours) and a printer with neither a valuation nor a rate (no money) leave the stamp record
+with its money empty. The closers without a measured end simply
 never call :func:`stamp_measured_end`.
 
 One transition: a print already running when m317 was applied has no counter at its start; it is
@@ -44,6 +51,17 @@ _RECONSTRUCTED_START = "started_at_reconstructed"
 
 #: ``extra_data`` key m317 set on the archives that were printing at upgrade (no counter at start).
 LEGACY_START_KEY = "wear_started_before_counter"
+
+#: The archive's wear keys a Git backup carries and :func:`carry_restored` reads (a backup made
+#: before m318 has no ``wear_printer_cost``).
+RESTORED_KEYS = (
+    "wear_cost",
+    "wear_printer_cost",
+    "wear_rate",
+    "wear_hours",
+    "wear_depreciation",
+    "wear_depreciation_hours",
+)
 
 
 def _positive(value) -> float | None:
@@ -148,12 +166,13 @@ async def stamp_measured_end(
     before the write, with no await in between, so figures read off a printer row that
     replaced a deleted one (SQLite reuses the id) are never applied.
 
-    Never commits and never overwrites a figure already stamped.
+    Always records the measured end (``wear_stamped``, and the counter's hours when it moved);
+    the money only when something charged it. Never commits and never stamps twice.
     """
     from backend.app.models.printer import Printer
     from backend.app.services import asset_valuations
 
-    if archive.wear_cost is not None:
+    if archive.wear_stamped or archive.wear_cost is not None:
         return None
     if archive.printer_id is None or archive.printer_id != printer_id:
         return None
@@ -179,23 +198,32 @@ async def stamp_measured_end(
         seconds = measured_seconds(archive, ended_at)
         rate = _positive(reading.wear_cost_per_hour)
         figure = wear_for(seconds, rate)
-        if figure is None or not record_holds():
+        if not record_holds():
             return None
-        archive.wear_cost = figure
+        archive.wear_stamped = True
+        if figure is None:
+            return None
+        archive.wear_cost = archive.wear_printer_cost = figure
         archive.wear_rate = rate
         # Wall time, not the counter's hours: `wear_hours` stays empty, as on every pre-counter print.
         return figure
 
+    end = int(reading.runtime_seconds or 0)
     valuations = await asset_valuations.valuations(db, asset_valuations.Subject.printer(printer_id))
     charged = asset_valuations.charge(
         valuations,
         runtime_start=start,
-        runtime_end=int(reading.runtime_seconds or 0),
+        runtime_end=end,
         flat_rate=reading.wear_cost_per_hour,
     )
-    if charged is None or not record_holds():
+    if not record_holds():
         return None
-    archive.wear_cost = charged.cost
+    archive.wear_stamped = True
+    if end > start:
+        archive.wear_hours = round((end - start) / 3600.0, PRECISION)
+    if charged is None:
+        return None
+    archive.wear_cost = archive.wear_printer_cost = charged.cost
     archive.wear_rate = charged.flat_rate
     archive.wear_hours = charged.hours
     archive.wear_depreciation = charged.depreciation
@@ -213,51 +241,69 @@ def _finite(value, *, minimum: float, strict: bool) -> float | None:
     return number
 
 
-def carry_restored(
-    archive,
-    wear_cost,
-    wear_rate,
-    wear_hours=None,
-    wear_depreciation=None,
-    wear_depreciation_hours=None,
-) -> bool:
+def _printer_bundle(rate, depreciation, figure: float) -> bool:
+    """A printer part is whole: a rate > 0 or a depreciation part, the latter within the figure."""
+    return (rate is not None or depreciation is not None) and (depreciation is None or depreciation <= figure)
+
+
+def carry_restored(archive, bundle: dict) -> bool:
     """Write a backup's stored wear onto a restored ``archive``; True when it was written.
 
-    For the Git metadata restore alone, at the place it restores that archive's own
-    cost and energy facts and under the same identity checks. The values are one bundle
-    taken as recorded -- nothing is recomputed from a duration or a current rate -- and
-    the bundle is refused whole when the figure is not a finite number >= 0, a rate given
-    is not > 0, there is neither a rate nor a depreciation part, the depreciation part is
-    negative or above the figure, or an hours value is not a finite number >= 0. A backup
-    of an older version carries the pair alone. Never commits and never overwrites a
-    figure already there.
+    For the Git metadata restore alone, at the place it restores that archive's own cost and
+    energy facts and under the same identity checks. The values are one bundle taken as recorded
+    -- nothing is recomputed from a duration or a current rate. Never over a local stamp record or
+    a local total, and never commits.
+
+    A backup made before m318 has no ``wear_printer_cost``: its ``wear_cost`` is the printer's
+    figure and the total at once. A newer one carries the total and the printer part apart -- a
+    total with no printer part (only rows charged) is whole, and so are hours alone. The bundle is
+    refused whole when a figure is not a finite number >= 0, a printer part lacks its rate or
+    depreciation part or exceeds the total, a rate given is not > 0, the depreciation part is
+    negative or above the printer part, or an hours value is not a finite number >= 0.
     """
-    if archive.wear_cost is not None:
+    if archive.wear_stamped or archive.wear_cost is not None:
         return False
-    figure = _finite(wear_cost, minimum=0, strict=False)
-    if figure is None:
+    old = "wear_printer_cost" not in bundle
+
+    def number(name: str, *, strict: bool = False):
+        value = bundle.get(name)
+        if value is None:
+            return None, True
+        parsed = _finite(value, minimum=0, strict=strict)
+        return parsed, parsed is not None
+
+    total, ok = number("wear_cost")
+    if not ok:
         return False
-    rate = None
-    if wear_rate is not None:
-        rate = _finite(wear_rate, minimum=0, strict=True)
-        if rate is None:
+    if old:
+        if total is None:
             return False
-    depreciation = None
-    if wear_depreciation is not None:
-        depreciation = _finite(wear_depreciation, minimum=0, strict=False)
-        if depreciation is None or depreciation > figure:
+        printer_part = total
+    else:
+        printer_part, ok = number("wear_printer_cost")
+        if not ok or (printer_part is not None and (total is None or printer_part > total)):
             return False
-    if rate is None and depreciation is None:
+    rate, ok = number("wear_rate", strict=True)
+    if not ok:
+        return False
+    depreciation, ok = number("wear_depreciation")
+    if not ok:
+        return False
+    if printer_part is None:
+        if rate is not None or depreciation is not None:
+            return False
+    elif not _printer_bundle(rate, depreciation, printer_part):
         return False
     hours = {}
-    for name, value in (("wear_hours", wear_hours), ("wear_depreciation_hours", wear_depreciation_hours)):
-        if value is None:
-            hours[name] = None
-            continue
-        hours[name] = _finite(value, minimum=0, strict=False)
-        if hours[name] is None:
+    for name in ("wear_hours", "wear_depreciation_hours"):
+        hours[name], ok = number(name)
+        if not ok:
             return False
-    archive.wear_cost = round(figure, PRECISION)
+    if total is None and hours["wear_hours"] is None:
+        return False  # nothing recorded: no stamp to carry
+    archive.wear_stamped = True
+    archive.wear_cost = None if total is None else round(total, PRECISION)
+    archive.wear_printer_cost = None if printer_part is None else round(printer_part, PRECISION)
     archive.wear_rate = rate
     archive.wear_hours = hours["wear_hours"]
     archive.wear_depreciation = None if depreciation is None else round(depreciation, PRECISION)

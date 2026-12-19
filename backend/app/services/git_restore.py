@@ -1815,15 +1815,9 @@ class GitRestoreService:
                 # under the same identity checks as its energy -- never recomputed, never over a
                 # local figure, and never for an execution whose outcome the backup does not prove.
                 if not (insert and record.unknown):
-                    wear_pair = (entry.get("wear_cost"), entry.get("wear_rate"))
-                    carried = wear_cost.carry_restored(
-                        row,
-                        *wear_pair,
-                        wear_hours=entry.get("wear_hours"),
-                        wear_depreciation=entry.get("wear_depreciation"),
-                        wear_depreciation_hours=entry.get("wear_depreciation_hours"),
-                    )
-                    if insert and not carried and any(value is not None for value in wear_pair):
+                    wear_bundle = {key: entry[key] for key in wear_cost.RESTORED_KEYS if key in entry}
+                    carried = wear_cost.carry_restored(row, wear_bundle)
+                    if insert and not carried and any(value is not None for value in wear_bundle.values()):
                         corrected.add("wear_cost")
                 write, declared = swap_compatibility.restored_declaration(entry, None if insert else row)
                 if insert or write:

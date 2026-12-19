@@ -193,6 +193,7 @@ def archive_to_response(
     part_rows: list[PrintArchivePart] | None = None,
     cost_is_full_print: bool = False,
     stock_not_followed: bool = False,
+    wear_rows: list | None = None,
 ) -> dict:
     """Convert archive model to response dict with computed fields."""
     data = {
@@ -286,6 +287,23 @@ def archive_to_response(
         "wear_hours": archive.wear_hours,
         "wear_depreciation": archive.wear_depreciation,
         "wear_depreciation_hours": archive.wear_depreciation_hours,
+        "wear_printer_cost": archive.wear_printer_cost,
+        "wear_stamped": bool(archive.wear_stamped),
+        # Detail views only: the accessories' and parts' rows behind the total (m318).
+        "wear_rows": [
+            {
+                "instance_id": row.instance_id,
+                "subject_code": row.subject_code,
+                "subject_name": row.subject_name,
+                "subject_serial": row.subject_serial,
+                "basis": row.basis,
+                "units": row.units,
+                "amount": row.amount,
+                "rate": row.rate,
+                "restored": bool(row.restored),
+            }
+            for row in wear_rows or []
+        ],
         # The declaration through its reader: a legacy False and a malformed
         # record are unknown, never the column's False (spec r4 §9).
         **swap_compatibility.wire_fields(swap_compatibility.archive_fact(archive).value),
@@ -1266,11 +1284,20 @@ async def get_archive(
         .all()
     )
 
+    from backend.app.models.print_wear_row import PrintWearRow
+
+    wear_rows = (
+        (await db.execute(select(PrintWearRow).where(PrintWearRow.archive_id == archive.id).order_by(PrintWearRow.id)))
+        .scalars()
+        .all()
+    )
+
     return archive_to_response(
         archive,
         duplicates,
         part_rows=part_rows,
         cost_is_full_print=bool(await _unmeasured_unfinished(db, [archive])),
+        wear_rows=wear_rows,
     )
 
 

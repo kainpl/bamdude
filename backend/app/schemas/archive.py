@@ -13,6 +13,21 @@ from backend.app.schemas.timelapse import TimelapseStorage
 AppliedPatch = str | dict[str, Any]
 
 
+class WearRowOut(BaseModel):
+    """What one print wore of one accessory or part (m318): units in its basis and their money
+    (None = no valuation, never 0). The subject is named by its snapshot as well as its id."""
+
+    instance_id: int | None
+    subject_code: str
+    subject_name: str
+    subject_serial: str | None
+    basis: str
+    units: float
+    amount: float | None
+    rate: float | None
+    restored: bool
+
+
 class ArchivePartRow(BaseModel):
     """One canonical part on the printed plate (m158)."""
 
@@ -246,6 +261,11 @@ class ArchiveResponse(BaseModel):
     wear_hours: float | None = None
     wear_depreciation: float | None = None
     wear_depreciation_hours: float | None = None
+    # m318: ``wear_cost`` is the print's TOTAL; the printer's part, whether the measured end was
+    # recorded, and -- on the detail view -- the accessories' and parts' rows (spec equipment-wear §5).
+    wear_printer_cost: float | None = None
+    wear_stamped: bool = False
+    wear_rows: list[WearRowOut] = []
     # What that figure is (spec plug-meter-watchdog W11, ``meter_watch.energy_wire_fields``):
     # measured / approximate / estimated / unavailable, or None when there is no energy at all.
     energy_status: str | None = None
