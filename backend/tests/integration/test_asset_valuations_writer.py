@@ -166,8 +166,12 @@ async def test_only_latest_commission_or_revaluation_deletes(db_session, printer
 
 
 async def test_commission_takes_pending_prices(db_session, printer_factory):
+    from backend.app.models.settings import Settings
+
     printer = await _printer(printer_factory, db_session)
     _instance_id, line_id = await _installed_instance(db_session, printer)
+    # Prices wait, and are taken, only while «Extended maintenance» is on.
+    db_session.add(Settings(key="extended_maintenance_enabled", value="true"))
     db_session.add(PendingCarrierPrice(act_line_id=line_id, printer_id=printer.id, amount=40, state="pending"))
     await db_session.commit()
     subject = Subject.printer(printer.id)
@@ -285,3 +289,23 @@ async def test_an_instance_without_basis_is_not_valued(db_session, printer_facto
         )
     assert (refused.value.status, refused.value.code) == (422, "no_wear_basis")
     assert (await db_session.execute(select(AssetValuation))).first() is None
+
+
+async def test_a_retired_instance_is_not_valued(db_session, printer_factory):
+    """A part that wore out is out of the farm: no commission and no revaluation give it money."""
+    from backend.app.services.spare_parts_stock import Destination
+
+    printer = await _printer(printer_factory, db_session)
+    instance_id, _line = await _installed_instance(db_session, printer)
+    installation = await db_session.scalar(
+        select(SparePartInstallation.id).where(SparePartInstallation.instance_id == instance_id)
+    )
+    await spare_parts_stock.remove(
+        db_session, installation, Destination(kind="retired", reason="worn out"), performer=NOBODY
+    )
+    await db_session.commit()
+    values = {"new_price": 300, "full_life": 1000, "worked": None, "paid_price": None, "note": None}
+
+    with pytest.raises(ValuationRefusal) as refused:
+        await asset_valuations.commission(db_session, Subject.instance(instance_id), performer=NOBODY, **values)
+    assert (refused.value.status, refused.value.code) == (409, "instance_retired")

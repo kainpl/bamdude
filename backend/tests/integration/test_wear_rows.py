@@ -35,6 +35,11 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 UNIT0 = PrintFeeds(slot_trays=[0], slot_grams={1: 40.0}, nozzle_plan=None)
 
 
+def _async_url(url: str) -> str:
+    """CI declares a plain ``postgresql://`` URL; the async engine needs its driver named."""
+    return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -175,6 +180,28 @@ async def test_rows_for_used_objects(db_session, printer_factory, archive_factor
     assert stored.wear_cost == pytest.approx(2.0 + 4.05)
     assert stored.wear_printer_cost == 2.0
     assert stored.wear_rows_done
+
+
+async def test_deleting_an_archive_keeps_the_wear(db_session, printer_factory, archive_factory):
+    """Deleting a print's record does not un-wear an AMS: its rows leave the archive and stay in the
+    counter, as a printer's counters keep a deleted print (spec §5's counter is the rows written)."""
+    from backend.app.services import asset_usage
+    from backend.app.services.content_delete_rows import archive_rows
+
+    printer = await printer_factory()
+    farm = await _farm(db_session, printer.id)
+    archive = await _print(archive_factory, printer.id)
+    await _write(db_session, archive)
+    before = await asset_usage.usage_of(db_session, [farm["ams0"], farm["filter"]])
+    residual = await asset_valuations.residual_now(db_session, Subject.instance(farm["ams0"]))
+
+    await archive_rows(db_session, await _archive(db_session, archive.id))
+    await db_session.commit()
+
+    assert await asset_usage.usage_of(db_session, [farm["ams0"], farm["filter"]]) == before
+    assert await asset_valuations.residual_now(db_session, Subject.instance(farm["ams0"])) == residual
+    detached = (await db_session.execute(select(PrintWearRow).where(PrintWearRow.archive_id.is_(None)))).scalars()
+    assert {row.instance_id for row in detached} == {farm["ams0"], farm["nozzle"], farm["filter"], farm["cassette"]}
 
 
 async def test_unconfigured_farm_same_cost(db_session, printer_factory, archive_factory):
@@ -524,6 +551,7 @@ async def test_rows_and_retire_share_locks(tmp_path, monkeypatch, dialect):
         url = os.environ.get("TEST_POSTGRES_URL")
         if not url:
             pytest.skip("TEST_POSTGRES_URL not set; requires a disposable test server")
+        url = _async_url(url)
         admin = create_async_engine(url)
         async with admin.begin() as conn:
             await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
@@ -604,6 +632,104 @@ async def test_rows_and_retire_share_locks(tmp_path, monkeypatch, dialect):
             )
         assert row is not None
         assert (row.amount or 0.0) + (remainder or 0.0) == pytest.approx(300.0)
+    finally:
+        await engine.dispose()
+        if admin is not None:
+            async with admin.begin() as conn:
+                await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+            await admin.dispose()
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+async def test_a_basis_change_waits_for_a_print_row_in_flight(tmp_path, monkeypatch, dialect):
+    """A group's basis change and a print's row of one of its instances, at once: the change reads
+    the row the print wrote and is refused -- never two bases in one counter."""
+    from backend.app.core.database import Base, configure_sqlite_connection, import_all_models
+    from backend.app.models.printer import Printer
+    from backend.app.models.spare_parts import SparePartGroup, SparePartItem
+    from backend.app.services import asset_usage
+    from backend.app.services.spare_parts_catalog import CatalogRefusal
+
+    import_all_models()
+    admin = None
+    schema = "wear_basis_test_" + uuid.uuid4().hex
+    if dialect == "postgres":
+        url = os.environ.get("TEST_POSTGRES_URL")
+        if not url:
+            pytest.skip("TEST_POSTGRES_URL not set; requires a disposable test server")
+        url = _async_url(url)
+        admin = create_async_engine(url)
+        async with admin.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+    else:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'basis.db').as_posix()}")
+        event.listen(engine.sync_engine, "connect", configure_sqlite_connection)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions() as db:
+            db.add(Settings(key="extended_maintenance_enabled", value="true"))
+            printer = Printer(name="P", serial_number="WEARBASIS1", ip_address="192.0.2.1", access_code="x")
+            db.add(printer)
+            await db.commit()
+            ams = await _item(db, "AMS", kind="ams", basis="grams")
+            await _install(db, ams, printer_id=printer.id, ams_unit=0)
+            group_id = await db.scalar(select(SparePartItem.group_id).where(SparePartItem.id == ams))
+            start = _now() + timedelta(seconds=1)
+            archive = PrintArchive(
+                printer_id=printer.id,
+                filename="f.3mf",
+                file_path="",
+                file_size=1,
+                status="completed",
+                started_at=start,
+                completed_at=start + timedelta(hours=1),
+                filament_used_grams=40.0,
+                wear_stamped=True,
+                wear_hours=1.0,
+            )
+            db.add(archive)
+            await db.commit()
+
+        # The print's writer holds still after its locks and its read: the basis change comes then.
+        original = asset_usage.usage_of
+        armed = {"on": True}
+
+        async def slow_usage(db, ids):
+            usage = await original(db, ids)
+            if armed["on"]:
+                armed["on"] = False
+                await asyncio.sleep(0.6)
+            return usage
+
+        monkeypatch.setattr(asset_usage, "usage_of", slow_usage)
+
+        async def rows():
+            async with sessions() as db:
+                await wear_cost.write_rows(
+                    db, archive.id, printer_id=printer.id, feeds=UNIT0, record_holds=lambda: True
+                )
+                await db.commit()
+
+        async def change():
+            await asyncio.sleep(0.1)
+            async with sessions() as db:
+                group = await db.get(SparePartGroup, group_id)
+                try:
+                    await spare_parts_catalog.edit_group(db, group, wear_basis="hours")
+                    await db.commit()
+                    return "changed"
+                except CatalogRefusal as exc:
+                    await db.rollback()
+                    return exc.code
+
+        _, outcome = await asyncio.gather(rows(), change())
+
+        assert outcome == "wear_basis_in_use"
+        async with sessions() as db:
+            assert await db.scalar(select(SparePartGroup.wear_basis).where(SparePartGroup.id == group_id)) == "grams"
     finally:
         await engine.dispose()
         if admin is not None:

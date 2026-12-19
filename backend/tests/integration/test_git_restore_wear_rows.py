@@ -60,11 +60,12 @@ async def _ams(db, printer_id: int, serial: str = "AMS-1") -> int:
     item, _ = await spare_parts_catalog.find_or_create_item(db, group.id, manufacturer="Bambu", values={})
     await db.commit()
     await spare_parts_stock.receive(db, [ReceiptLine(item.id, 1, 0.0, serials=(serial,))], performer=NOBODY)
-    await spare_parts_stock.install(
+    received = await db.scalar(select(SparePartInstance.id).where(SparePartInstance.serial == serial))
+    await spare_parts_stock.install(  # a new instance with a serial is installed by name
         db,
         printer_id=printer_id,
         item_id=item.id,
-        instance_id=None,
+        instance_id=received,
         place=None,
         downtime_record_id=None,
         performer=NOBODY,

@@ -11756,7 +11756,8 @@ async def _on_print_complete_impl(
     # The wear of the accessories and parts the print used, where its weight is final -- beside the
     # counters, not through them (spec equipment-wear §5). By what this completion captured: the
     # command's mapping, the printer's own at the end, a stopped print's grams. One that fails here
-    # is written by the next connect's sweep (``write_missed_rows``).
+    # waits for the next restart, as a failed count does: a connect's sweep (``write_missed_rows``)
+    # takes only prints that ended before this process started, so no live end races it.
     try:
         from backend.app.models.archive import PrintArchive
         from backend.app.services import print_feeds, wear_cost as _wear_rows

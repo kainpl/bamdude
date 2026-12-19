@@ -149,14 +149,19 @@ def stored_nozzle_plan(extra_data) -> dict[int, str] | None:
 # -- shares -------------------------------------------------------------------------------
 
 
-def _share(slot_grams: dict[int, float] | None, belongs: Callable[[int], bool]) -> float | None:
-    """The fraction of the print's slot grams in the slots ``belongs`` names; None when no grams are known.
+def _share(
+    slot_grams: dict[int, float] | None, belongs: Callable[[int], bool], plan_slots: list[int] | None = None
+) -> float | None:
+    """The fraction of the print's slot grams in the slots ``belongs`` names.
 
     A print of no grams at all (stopped before its first layer) shares by its slots, so the plan
-    still names what it fed from.
+    still names what it fed from; so does a plan known without grams per slot (a 3MF not analysed):
+    ``plan_slots``, the slots the plan names. None only when neither is known.
     """
     if not slot_grams:
-        return None
+        if not plan_slots:
+            return None
+        return sum(1 for slot in plan_slots if belongs(slot)) / len(plan_slots)
     weights: dict[int, float] = {}
     for slot, grams in slot_grams.items():
         try:
@@ -185,7 +190,8 @@ def _tray_of(feeds: PrintFeeds, slot: int) -> int | None:
 def ams_unit_share(feeds: PrintFeeds, unit: int | None) -> float | None:
     """The fraction of the print's slot grams that unit ``unit`` fed; ``unit`` None -> every AMS slot.
 
-    None when nothing is known (no tray plan, or no grams per slot). The A2L's unit matches as 6 or 16.
+    Without grams per slot, the share of the plan's slots. None when no tray plan is known. The
+    A2L's unit matches as 6 or 16.
     """
     if not feeds.slot_trays:
         return None
@@ -198,7 +204,8 @@ def ams_unit_share(feeds: PrintFeeds, unit: int | None) -> float | None:
             return False
         return wanted is None or normalize_am_unit_id(fed_by) == wanted
 
-    return _share(feeds.slot_grams, belongs)
+    planned = [index + 1 for index in range(len(feeds.slot_trays)) if _tray_of(feeds, index + 1) is not None]
+    return _share(feeds.slot_grams, belongs, planned)
 
 
 def nozzle_share(feeds: PrintFeeds, nozzle: str) -> float | None:
@@ -206,7 +213,7 @@ def nozzle_share(feeds: PrintFeeds, nozzle: str) -> float | None:
     if not feeds.nozzle_plan:
         return None
     plan = feeds.nozzle_plan
-    return _share(feeds.slot_grams, lambda slot: plan.get(slot) == nozzle)
+    return _share(feeds.slot_grams, lambda slot: plan.get(slot) == nozzle, sorted(plan))
 
 
 # -- reading them -------------------------------------------------------------------------

@@ -518,23 +518,40 @@ async def set_life_notice(db: AsyncSession, instance_id: int, level: str | None)
     )
 
 
-async def _route(db: AsyncSession, line: SparePartActLine, receiver, amount: float, performer: Performer) -> None:
-    """``amount`` out of the stock onto ``receiver``'s value: added while it has life left, else
-    waiting on it (decision 5). Nothing for no receiver or no money."""
+def _automatic(performer: Performer) -> bool:
+    """An act BamDude makes from a printer's module report, not a person's."""
+    return performer is BAMDUDE
+
+
+async def _route(
+    db: AsyncSession, line: SparePartActLine, receiver, amount: float, performer: Performer, *, departure: bool = False
+) -> None:
+    """``amount`` out of the stock onto ``receiver``'s value: added while it has life left. A receiver
+    without life: an automatic act leaves the price waiting on it for a person (decision 5, §2); a
+    person was warned by the form and installed anyway (§4), so the price reaches no print -- an
+    install's stays in the repair costs, a departure's remainder is a loss. Nothing for no receiver
+    or no money."""
     from backend.app.services import asset_valuations
 
     if receiver is None or amount <= 0:
         return
     await db.flush()  # the line has its id before anything names it
-    line.value_amount = _money(amount)
-    line.value_printer_id = receiver.printer_id
-    line.value_instance_id = receiver.instance_id
     if await asset_valuations.has_life(db, receiver):
+        line.value_amount = _money(amount)
+        line.value_printer_id = receiver.printer_id
+        line.value_instance_id = receiver.instance_id
         await asset_valuations.add_value(
             db, receiver, amount=line.value_amount, act_line_id=line.id, performer=performer
         )
         line.value_state = "added"
         return
+    if not _automatic(performer):
+        if departure:
+            line.value_state, line.value_amount = "loss", _money(amount)
+        return
+    line.value_amount = _money(amount)
+    line.value_printer_id = receiver.printer_id
+    line.value_instance_id = receiver.instance_id
     db.add(
         PendingCarrierPrice(
             act_line_id=line.id,
@@ -584,8 +601,9 @@ async def _route_first_install(
                 performer=performer,
                 act_line_id=line.id,
             )
-        else:
+        elif _automatic(performer):
             # Without a life the price waits for one: never onto the carrier (the same money twice).
+            # A person was asked for the life by the form (§4): their install routes nothing.
             await db.flush()
             _note_needs_action(db, line.id)
         return
@@ -625,7 +643,7 @@ async def _route_departure(
     if receiver is None:
         line.value_state, line.value_amount = "loss", _money(remainder)
         return
-    await _route(db, line, receiver, remainder, performer)
+    await _route(db, line, receiver, remainder, performer, departure=True)
 
 
 async def _reverse_value(
@@ -1580,15 +1598,36 @@ async def remove(
 
 
 async def _oldest_new_instance(db: AsyncSession, item_id: int) -> SparePartInstance | None:
+    """The oldest new part without a serial: FIFO is for those alone. A serialled one is installed
+    by name, or a person who fitted the newer AMS would get the older one on the printer."""
     return (
         await db.execute(
             select(SparePartInstance)
             .join(SparePartBatch, SparePartBatch.id == SparePartInstance.batch_id)
-            .where(SparePartInstance.item_id == item_id, SparePartInstance.state == "new")
+            .where(
+                SparePartInstance.item_id == item_id,
+                SparePartInstance.state == "new",
+                SparePartInstance.serial.is_(None),
+            )
             .order_by(SparePartBatch.received_at, SparePartBatch.id, SparePartInstance.id)
             .limit(1)
         )
     ).scalar_one_or_none()
+
+
+async def _has_new_serialled(db: AsyncSession, item_id: int) -> bool:
+    return (
+        await db.scalar(
+            select(SparePartInstance.id)
+            .where(
+                SparePartInstance.item_id == item_id,
+                SparePartInstance.state == "new",
+                SparePartInstance.serial.is_not(None),
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 _NOZZLE = re.compile(r"(extruder|rack):\d{1,3}")
@@ -1646,11 +1685,12 @@ async def _carrier(
 @dataclass(frozen=True)
 class MoneyPreview:
     """What an installation will do with the price it takes out of the stock: add it to a carrier
-    with life left (``carrier``), let the part depreciate on its own (``own``), leave it waiting --
-    on a carrier with no life, or on a separate item with none (``pending``) -- or nothing (``none``:
-    no new part, no price, no receiver, routing off). ``receiver`` names the carrier."""
+    with life left (``carrier``), let the part depreciate on its own (``own``), reach no print --
+    a carrier with no life, or a separate item with none (``no_life``: the form warns, a person's
+    install routes nothing) -- or nothing (``none``: no new part, no price, no receiver, routing
+    off). ``receiver`` names the carrier."""
 
-    route: Literal["carrier", "own", "pending", "none"]
+    route: Literal["carrier", "own", "no_life", "none"]
     receiver: object | None
     amount: float | None
 
@@ -1684,7 +1724,7 @@ async def preview_money(
     if await asset_valuations.valuations(db, Subject.instance(chosen.id)):
         return MoneyPreview("own", None, price)  # a reversed install kept its commission: it continues
     if _separate(item, group):
-        return MoneyPreview("own" if await asset_usage.life_of(db, item) else "pending", None, price)
+        return MoneyPreview("own" if await asset_usage.life_of(db, item) else "no_life", None, price)
     receiver = await value_receiver(
         db, SparePartInstallation(printer_id=printer_id, carrier_instance_id=carrier_instance_id)
     )
@@ -1692,7 +1732,7 @@ async def preview_money(
         return MoneyPreview("none", None, None)
     if await asset_valuations.has_life(db, receiver):
         return MoneyPreview("carrier", receiver, price)
-    return MoneyPreview("pending", receiver, price)
+    return MoneyPreview("no_life", receiver, price)
 
 
 async def install(
@@ -1764,6 +1804,8 @@ async def install(
     items = await _locked(db, SparePartItem, sorted(set(item_ids)))
     if instance_id is None:
         chosen = await _oldest_new_instance(db, item_id)
+        if chosen is None and await _has_new_serialled(db, item_id):
+            raise StockRefusal(409, "new_by_serial", "Choose the new part by its serial number", item_id=item_id)
         if chosen is None:
             raise StockRefusal(
                 409,
@@ -1941,6 +1983,35 @@ async def set_label(db: AsyncSession, instance: SparePartInstance, label: str | 
     """The farm's own mark on a part (a sticker, a serial) — not a stock change, so no act."""
     instance.label = _label(label)
     await db.flush()
+
+
+async def set_serial(db: AsyncSession, instance_id: int, serial: str | None) -> SparePartInstance:
+    """A unit's serial set or corrected by a person (a unit received without one, a typo) -- not a
+    stock change, so no act. Normalised as a report reads it, only on an accessory, never one a live
+    unit already has; a changed serial is no longer one a report named, here or anywhere."""
+    serial = normalise_serial(serial)
+    await _serialise(db)
+    _items, _batches, instances = await _lock(db, [], [], [instance_id])
+    instance = instances.get(instance_id)
+    if instance is None:
+        raise StockRefusal(404, None, "Spare part not found")
+    if serial == instance.serial:
+        return instance
+    if serial is not None:
+        _item, group = await _item_group(db, instance.item_id)
+        if group.kind not in ACCESSORY_KINDS:
+            raise StockRefusal(422, "serial_not_accessory", "Only an accessory carries a serial")
+        await _refuse_taken_serials(db, [serial], except_ids=[instance_id])
+    instance.serial = serial
+    instance.serial_reported = False
+    await db.execute(
+        update(SparePartInstallation)
+        .where(SparePartInstallation.instance_id == instance_id, SparePartInstallation.removed_at.is_(None))
+        .values(reported_here=False)
+        .execution_options(synchronize_session=False)
+    )
+    await db.flush()
+    return instance
 
 
 async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime, performer: Performer) -> None:
@@ -2658,10 +2729,12 @@ BAMDUDE = Performer(user_id=None, chat_id=None, name="BamDude")
 @dataclass(frozen=True)
 class ReportOutcome:
     """What a module report did: ``applied`` False when it could not (the switch off, the printer
-    record gone); the serials it named that no live instance has -- retired or never received."""
+    record gone); the serials it named that no live instance has -- retired or never received;
+    ``absent``: the serials standing here that it did not name (the next report judges them)."""
 
     applied: bool
     unaccounted: tuple[str, ...] = ()
+    absent: frozenset[str] = frozenset()
 
 
 def _kept_by_a_module_without_serial(installation: SparePartInstallation, unnamed_units: set) -> bool:
@@ -2679,6 +2752,7 @@ async def report_apply(
     report,
     record_holds,
     contested: frozenset[str] = frozenset(),
+    absent_before: frozenset[str] = frozenset(),
 ) -> ReportOutcome:
     """The accessories a printer's module report names, applied to the stock (spec equipment-wear §2).
 
@@ -2688,7 +2762,9 @@ async def report_apply(
     name, an act by BamDude whose price is routed as a person's install routes it; standing here →
     its AMS unit follows the report without an act. An instance standing here that this printer
     named while it stood here and that the report no longer names goes back to stock as used,
-    unless a module at its place was named without a serial. ``contested``: serials another
+    unless a module at its place was named without a serial -- and only when the previous report
+    did not name it either (``absent_before``): one answer may come before a unit is up, and an
+    incomplete answer changes nothing (§2). ``contested``: serials another
     printer's current report names too -- they move nothing. ``record_holds``: the printer record's
     life, asked after the locks and right before the first write. Nothing with extended maintenance
     off. The caller commits."""
@@ -2760,10 +2836,14 @@ async def report_apply(
     if not record_holds():
         return ReportOutcome(applied=False)
 
+    absent: set[str] = set()
     for installation in here:
         instance = await db.get(SparePartInstance, installation.instance_id)
         if instance.serial in reported or _kept_by_a_module_without_serial(installation, unnamed_units):
             continue
+        absent.add(instance.serial)
+        if instance.serial not in absent_before:
+            continue  # missing once: the next report decides
         await remove(db, installation.id, Destination(kind="stock"), performer=BAMDUDE, removal_code="not_reported")
 
     for serial in sorted(by_serial):
@@ -2803,7 +2883,7 @@ async def report_apply(
             .execution_options(synchronize_session=False)
         )
     await db.flush()
-    return ReportOutcome(applied=True, unaccounted=unaccounted)
+    return ReportOutcome(applied=True, unaccounted=unaccounted, absent=frozenset(absent))
 
 
 async def installations(

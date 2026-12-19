@@ -1034,10 +1034,10 @@
   "print_wear_rows.archive_id": {
     "table": "print_wear_rows",
     "column": "archive_id",
-    "nullable": false,
+    "nullable": true,
     "target": "print_archives.id",
-    "ondelete": "CASCADE",
-    "policy": "A print's wear rows are part of the print: the archive delete removes them explicitly (content_delete_rows.archive_rows) - SQLite keeps FK actions off; the instance's usage counter loses that print with it"
+    "ondelete": "SET NULL",
+    "policy": "A print's wear rows are wear, not only the print's breakdown: the archive delete detaches them explicitly (content_delete_rows.archive_rows) - SQLite keeps FK actions off; the instance's usage counter keeps that print"
   },
   "pending_carrier_prices.printer_id": {
     "table": "pending_carrier_prices",

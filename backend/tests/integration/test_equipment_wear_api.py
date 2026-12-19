@@ -11,7 +11,7 @@ for a request that names it.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from backend.app.models.pending_carrier_price import PendingCarrierPrice
 from backend.app.models.spare_parts_stock import SparePartActLine
@@ -75,6 +75,23 @@ async def _install(client, item_id: int, printer_id: int) -> dict:
     response = await client.post(f"{API}/installations", json={"printer_id": printer_id, "item_id": item_id})
     assert response.status_code == 200, response.text
     return response.json()["acts"][-1]
+
+
+async def _install_automatic(db, item_id: int, printer_id: int) -> None:
+    """An installation as a printer's module report makes it: its price waits on a carrier without life."""
+    from backend.app.services import spare_parts_stock
+
+    await spare_parts_stock.install(
+        db,
+        printer_id=printer_id,
+        item_id=item_id,
+        instance_id=None,
+        place=None,
+        downtime_record_id=None,
+        performer=spare_parts_stock.BAMDUDE,
+    )
+    spare_parts_stock.needs_action_noted(db)
+    await db.commit()
 
 
 async def _instance_of(client, printer_id: int, item_id: int | None = None) -> int:
@@ -147,11 +164,11 @@ async def test_the_stock_routes_answer_404_with_the_switch_off(async_client, db_
     assert marks.status_code == 200 and marks.json() == {"conflicts": [], "unaccounted": []}
 
 
-async def test_a_refusal_reaches_the_client_in_ukrainian(async_client, on, printer_factory):
+async def test_a_refusal_reaches_the_client_in_ukrainian(async_client, on, db_session, printer_factory):
     printer = await printer_factory()
     plate = await _item(async_client, "Plate", basis="prints")
     await _receive(async_client, plate["id"], 12)
-    await _install(async_client, plate["id"], printer.id)  # its price waits on the printer
+    await _install_automatic(db_session, plate["id"], printer.id)  # its price waits on the printer
     instance = await _instance_of(async_client, printer.id)
 
     refused = await async_client.post(
@@ -174,7 +191,7 @@ async def test_discarding_a_waiting_price_takes_the_manage_right(async_client, o
     printer = await printer_factory()
     plate = await _item(async_client, "Plate", basis="prints")
     await _receive(async_client, plate["id"], 12)
-    await _install(async_client, plate["id"], printer.id)
+    await _install_automatic(db_session, plate["id"], printer.id)
     pending = await db_session.scalar(select(PendingCarrierPrice.id))
     operator = await _person(async_client, "olga", groups=["Operators"])
 
@@ -183,6 +200,24 @@ async def test_discarding_a_waiting_price_takes_the_manage_right(async_client, o
 
     assert refused.status_code == 403
     assert discarded.status_code == 200, discarded.text
+
+
+async def test_the_life_list_names_the_waiting_prices(async_client, on, db_session, printer_factory):
+    """A row that needs action names its waiting prices, so a person can let them go from it."""
+    printer = await printer_factory()
+    plate = await _item(async_client, "Plate", basis="prints")
+    await _receive(async_client, plate["id"], 12)
+    await _install_automatic(db_session, plate["id"], printer.id)
+    pending = await db_session.scalar(select(PendingCarrierPrice.id))
+
+    listed = (await async_client.get(f"{API}/life")).json()
+    row = next(row for row in listed["subjects"] if row["subject"] == {"kind": "printer", "id": printer.id})
+    assert (row["needs_action"], row["pending_amount"], row["pending_ids"]) == (True, 12.0, [pending])
+
+    await async_client.post(f"{API}/pending-prices/{pending}/discard")
+    listed = (await async_client.get(f"{API}/life")).json()
+    # A printer with no valuation and nothing waiting on it has no row.
+    assert [row for row in listed["subjects"] if row["subject"] == {"kind": "printer", "id": printer.id}] == []
 
 
 # -- the money preview ----------------------------------------------------------------------
@@ -215,10 +250,10 @@ async def test_the_preview_is_what_the_install_does(async_client, on, db_session
     assert (to_carrier["route"], to_carrier["carrier"]["kind"], to_carrier["amount"]) == ("carrier", "printer", 12)
     assert await _routed(db_session, act["id"]) == "added"
 
-    waits = await _preview(async_client, plate["id"], bare.id)
+    lifeless = await _preview(async_client, plate["id"], bare.id)
     act = await _install(async_client, plate["id"], bare.id)
-    assert (waits["route"], waits["carrier"]["id"]) == ("pending", bare.id)
-    assert await _routed(db_session, act["id"]) == "pending"
+    assert (lifeless["route"], lifeless["carrier"]["id"]) == ("no_life", bare.id)
+    assert await _routed(db_session, act["id"]) is None  # a person's install: the price reaches no print
 
     own = await _preview(async_client, filters["id"], bare.id)
     await _install(async_client, filters["id"], bare.id)
@@ -361,3 +396,79 @@ async def test_a_part_in_an_accessory_is_shown_where_its_accessory_stands(async_
         (f"SI-{carrier:04d}", farm["b"].id, farm["b"].name)
     ]
     assert [(row["carrier_code"], row["printer_id"], row["installation_id"]) for row in hers] == [(None, None, None)]
+
+
+# -- a unit's serial (spec equipment-wear §2) ---------------------------------------------------
+
+
+async def test_a_units_serial_can_be_set_and_corrected(async_client, on, db_session):
+    """A unit received without a serial (or with a typo) gets one later: normalised, unique among
+    live units, only on an accessory; a changed serial is no longer one a report named."""
+    from backend.app.models.spare_parts_stock import SparePartInstance
+
+    ams = await _item(async_client, "AMS", kind="ams", basis="grams")
+    part = await _item(async_client, "Nozzle", basis="hours")
+    await _receive(async_client, ams["id"], 300, serials=("AMS-1",))
+    await _receive(async_client, ams["id"], 300)
+    await _receive(async_client, part["id"], 30)
+    units = list((await db_session.execute(select(SparePartInstance).order_by(SparePartInstance.id))).scalars())
+    first, second, nozzle = units[0].id, units[1].id, units[2].id
+    await db_session.execute(
+        update(SparePartInstance).where(SparePartInstance.id == first).values(serial_reported=True)
+    )
+    await db_session.commit()
+
+    set_ = await async_client.patch(f"{API}/instances/{second}", json={"serial": "  ams-2 "})
+    assert set_.status_code == 200, set_.text
+    assert set_.json()["serial"] == "AMS-2"
+
+    taken = await async_client.patch(f"{API}/instances/{second}", json={"serial": "ams-1"}, headers=UK)
+    assert taken.status_code == 409
+    assert taken.json()["detail"]["error"] == "serial_taken"
+
+    corrected = await async_client.patch(f"{API}/instances/{first}", json={"serial": "AMS-10"})
+    assert corrected.status_code == 200, corrected.text
+    stored = await db_session.get(SparePartInstance, first, populate_existing=True)
+    assert (stored.serial, stored.serial_reported) == ("AMS-10", False)
+
+    cleared = await async_client.patch(f"{API}/instances/{second}", json={"serial": None})
+    assert cleared.status_code == 200 and cleared.json()["serial"] is None
+
+    refused = await async_client.patch(f"{API}/instances/{nozzle}", json={"serial": "N-1"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["error"] == "serial_not_accessory"
+
+
+# -- the archive list's wear ---------------------------------------------------------------------
+
+
+async def test_the_archive_list_counts_a_prints_wear_rows(
+    async_client, on, db_session, printer_factory, archive_factory
+):
+    """A print with accessory rows and no money anywhere still opens what it wore: the list says
+    how many rows it has, the rows themselves stay on the detail view."""
+    from backend.app.models.print_wear_row import PrintWearRow
+
+    printer = await printer_factory()
+    worn = await archive_factory(printer.id, wear_stamped=True, wear_rows_done=True)
+    bare = await archive_factory(printer.id)
+    db_session.add(
+        PrintWearRow(
+            archive_id=worn.id,
+            instance_id=None,
+            subject_code="SI-0001",
+            subject_name="AMS Bambu",
+            subject_serial=None,
+            basis="grams",
+            units=40.0,
+            amount=None,
+            rate=None,
+        )
+    )
+    await db_session.commit()
+
+    listed = (await async_client.get("/api/v1/archives/")).json()["data"]
+
+    counts = {entry["id"]: entry["wear_rows_count"] for entry in listed}
+    assert counts == {worn.id: 1, bare.id: 0}
+    assert all(entry["wear_rows"] == [] for entry in listed)

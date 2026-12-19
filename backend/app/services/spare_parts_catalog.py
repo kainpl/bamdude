@@ -228,7 +228,8 @@ async def edit_group(
     kind=UNSET,
     wear_basis=UNSET,
 ) -> SparePartGroup:
-    if kind is not UNSET:
+    if kind is not UNSET and _kind(kind) != group.kind:
+        await _refuse_kind_in_use(db, group)
         group.kind = _kind(kind)
     if group.kind in ACCESSORY_KINDS:
         # An accessory is one unit per instance, installed on a printer.
@@ -264,10 +265,47 @@ async def edit_group(
     return group
 
 
+async def _refuse_kind_in_use(db: AsyncSession, group: SparePartGroup) -> None:
+    """A part and an accessory are placed differently (an accessory carries parts and is named by
+    a serial): the kind changes only while no unit of the group stands installed, carries a part
+    or has a serial. The group's instances are locked first, as the stock's writers lock them."""
+    from backend.app.core.database import take_write_lock
+    from backend.app.models.spare_parts_stock import SparePartInstallation, SparePartInstance
+
+    await take_write_lock(db, SparePartGroup.__table__, group.id)
+    instances = (
+        select(SparePartInstance.id)
+        .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+        .where(SparePartItem.group_id == group.id)
+    )
+    await db.execute(instances.order_by(SparePartInstance.id).with_for_update(of=SparePartInstance))
+    placed = exists().where(
+        SparePartInstallation.removed_at.is_(None),
+        or_(
+            SparePartInstallation.instance_id.in_(instances),
+            SparePartInstallation.carrier_instance_id.in_(instances),
+        ),
+    )
+    named = exists().where(
+        SparePartInstance.id.in_(instances),
+        SparePartInstance.serial.is_not(None),
+        SparePartInstance.state != "retired",
+    )
+    if await db.scalar(select(or_(placed, named))):
+        raise CatalogRefusal(
+            409,
+            "group_kind_in_use",
+            "This group's parts are installed or carry serials; its kind cannot change",
+        )
+
+
 async def _change_basis(db: AsyncSession, group: SparePartGroup, basis: str | None) -> None:
     """Units of different bases never add up: refused while an instance of the group has a valuation
     or units from print rows (a seed alone does not hold it -- a wrong basis is put right before the
-    first print). An allowed change seeds every instance again by the new basis."""
+    first print). An allowed change seeds every instance again by the new basis. The group's
+    instances are locked ascending before the check -- the lock a print's row writer and a
+    valuation take on an instance -- so a row in flight is read, not overtaken (PostgreSQL; SQLite's
+    write lock already orders them)."""
     from backend.app.core.database import take_write_lock
     from backend.app.models.asset_valuation import AssetValuation
     from backend.app.models.print_wear_row import PrintWearRow
@@ -279,6 +317,13 @@ async def _change_basis(db: AsyncSession, group: SparePartGroup, basis: str | No
         select(SparePartInstance.id)
         .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
         .where(SparePartItem.group_id == group.id)
+    )
+    await db.execute(
+        select(SparePartInstance.id)
+        .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+        .where(SparePartItem.group_id == group.id)
+        .order_by(SparePartInstance.id)
+        .with_for_update(of=SparePartInstance)
     )
     valued = exists().where(AssetValuation.instance_id.in_(instances))
     counted = exists().where(

@@ -1,7 +1,8 @@
 /**
  * A part onto a printer. The item is picked as everywhere — the ones that fit the printer's model
- * and the universal ones first. A new part goes oldest batch first (the server picks it; its code
- * is said after saving), a used one is picked from the shelf with its hours. The place takes the
+ * and the universal ones first. A new part without a serial goes oldest batch first (the server
+ * picks it; its code is said after saving), a new one with a serial is picked by it, a used one is
+ * picked from the shelf with its hours. The place takes the
  * places already typed as suggestions. What of this group is on the printer now is listed; the one
  * the server finds at the same place is ticked as replaced — the person can clear the tick or tick
  * another — and a ticked part is not saved until its destination is chosen: none starts chosen.
@@ -70,18 +71,18 @@ function MoneyLine({
   let text: string;
   if (preview.route === 'carrier') text = t('spareParts.install.money.carrier', { amount, carrier: carrier?.label ?? '' });
   else if (preview.route === 'own') text = t('spareParts.install.money.own', { amount });
-  else if (carrier) text = t('spareParts.install.money.pending', { amount, carrier: carrier.label });
-  else text = t('spareParts.install.money.pendingOwn', { amount });
+  else if (carrier) text = t('spareParts.install.money.noLife', { amount, carrier: carrier.label });
+  else text = t('spareParts.install.money.noLifeOwn', { amount });
   // Valuing the carrier is its own right: a printer's edit, an accessory's manage.
   const mayValue =
-    preview.route === 'pending' &&
+    preview.route === 'no_life' &&
     carrier != null &&
     hasPermission(carrier.kind === 'printer' ? 'printers:update' : 'spare_parts:manage');
   return (
     <div className="space-y-2">
       <p
         data-testid="install-money"
-        className={`text-sm ${preview.route === 'pending' ? 'text-amber-700 dark:text-amber-300' : 'text-bambu-gray'}`}
+        className={`text-sm ${preview.route === 'no_life' ? 'text-amber-700 dark:text-amber-300' : 'text-bambu-gray'}`}
       >
         {text}
       </p>
@@ -169,7 +170,10 @@ export function InstallModal({
   });
 
   const usedOnShelf = (stock?.instances ?? []).filter((instance) => instance.state === 'used');
-  const chosenSource: Source = source !== undefined ? source : stock && stock.new > 0 ? 'new' : null;
+  // A new part with a serial is installed by name: «the oldest new» is for the ones without.
+  const newSerialled = (stock?.instances ?? []).filter((instance) => instance.state === 'new' && instance.serial);
+  const newPlain = Math.max(0, (stock?.new ?? 0) - newSerialled.length);
+  const chosenSource: Source = source !== undefined ? source : newPlain > 0 ? 'new' : null;
   const sameGroup = onPrinter ?? [];
   const choiceKey = `${item?.id ?? ''}|${placeTerm}`;
   const replaceId =
@@ -270,11 +274,24 @@ export function InstallModal({
                 name="install-source"
                 className="accent-bambu-green"
                 checked={chosenSource === 'new'}
-                disabled={stock.new <= 0}
+                disabled={newPlain <= 0}
                 onChange={() => setSource('new')}
               />
-              {t('spareParts.install.sourceNew', { count: stock.new })}
+              {t('spareParts.install.sourceNew', { count: newPlain })}
             </label>
+            {newSerialled.map((instance) => (
+              <label key={instance.id} className="flex items-center gap-2 text-sm text-white">
+                <input
+                  type="radio"
+                  name="install-source"
+                  className="accent-bambu-green"
+                  checked={chosenSource === instance.id}
+                  onChange={() => setSource(instance.id)}
+                />
+                {t('spareParts.install.sourceNewSerial', { serial: instance.serial })}
+                <span className="text-xs text-bambu-gray">{instance.code}</span>
+              </label>
+            ))}
             {usedOnShelf.map((instance) => (
               <label key={instance.id} className="flex items-center gap-2 text-sm text-white">
                 <input

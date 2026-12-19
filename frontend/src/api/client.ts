@@ -2450,6 +2450,8 @@ export interface Archive {
   wear_stamped?: boolean;
   /** What the print wore of each accessory and part — only the archive's own page carries them. */
   wear_rows?: ArchiveWearRow[];
+  /** How many such rows it has — every view carries it. */
+  wear_rows_count?: number;
   /** What `energy_kwh` is — never read off the number alone (spec plug-meter-watchdog W11):
    *  `estimated` from the power history over a stalled counter, `unavailable` with no usable
    *  figure (not a zero), `approximate` a counter difference over a recovered window, `measured`
@@ -11695,6 +11697,8 @@ export interface LifeRow {
   /** A price waits on it for a life or a valuation. */
   needs_action: boolean;
   pending_amount: number | null;
+  /** The waiting prices behind `pending_amount`, oldest first. */
+  pending_ids: number[];
 }
 
 export interface SparePartLifePage {
@@ -11890,7 +11894,7 @@ export interface SparePartBeforeTracking {
 
 /** What an installation will do with the price it takes out of the stock. */
 export interface SparePartInstallPreview {
-  route: 'carrier' | 'own' | 'pending' | 'none';
+  route: 'carrier' | 'own' | 'no_life' | 'none';
   carrier: { kind: 'printer' | 'instance'; id: number; label: string } | null;
   amount: number | null;
 }
@@ -17077,9 +17081,11 @@ export const api = {
     request<InstanceValuation>(`/spare-parts/instances/${instanceId}/valuation/valuations/${valuationId}`, {
       method: 'DELETE',
     }),
+  discardPendingPrice: (pendingId: number) =>
+    request<{ ok: boolean }>(`/spare-parts/pending-prices/${pendingId}/discard`, { method: 'POST' }),
   getAccessoryMarks: (printerId: number) => request<AccessoryMarks>(`/printers/${printerId}/accessory-marks`),
-  updateSparePartInstance: (instanceId: number, data: { label: string | null }) =>
-    request<{ id: number; code: string; label: string | null; state: SparePartInstanceState }>(
+  updateSparePartInstance: (instanceId: number, data: { label?: string | null; serial?: string | null }) =>
+    request<{ id: number; code: string; label: string | null; serial: string | null; state: SparePartInstanceState }>(
       `/spare-parts/instances/${instanceId}`,
       { method: 'PATCH', body: JSON.stringify(data) },
     ),

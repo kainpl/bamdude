@@ -14,8 +14,9 @@ import { Modal } from './Modal';
  * parts' rows. The hint names the printer's counter hours its part was charged for and what that
  * part is made of: depreciation, the rate without depreciation that was applied, or both (a print
  * that crossed the end of the printer's life). A print stamped before the counter was kept keeps
- * its old hint. With the archive's id the chip opens what the print wore. `currency` is a code or
- * an already resolved symbol; the formatter takes either.
+ * its old hint. With the archive's id the chip opens what the print wore — also for a print that
+ * wore accessories and parts but was charged nothing (rows of units alone), shown as «–».
+ * `currency` is a code or an already resolved symbol; the formatter takes either.
  */
 export function ArchiveWearFact({
   archive,
@@ -32,10 +33,13 @@ export function ArchiveWearFact({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  if (archive.wear_cost == null) return null;
+  const rowsOnly = archive.wear_cost == null && (archive.wear_rows_count ?? 0) > 0 && archiveId != null;
+  if (archive.wear_cost == null && !rowsOnly) return null;
   const parts = wearParts(archive);
   let title: string;
-  if (parts == null) {
+  if (rowsOnly) {
+    title = t('archives.wear.nothingCharged');
+  } else if (parts == null) {
     title =
       archive.wear_rate != null
         ? t('archives.wear.titleWithRate', { rate: formatMoney(archive.wear_rate, currency) })
@@ -65,7 +69,7 @@ export function ArchiveWearFact({
     return (
       <span className={className} data-hint={title}>
         <Wrench className={iconClassName} />
-        {formatMoney(archive.wear_cost, currency)}
+        {archive.wear_cost == null ? t('archives.wear.noFigure') : formatMoney(archive.wear_cost, currency)}
       </span>
     );
   }
@@ -82,7 +86,7 @@ export function ArchiveWearFact({
         }}
       >
         <Wrench className={iconClassName} />
-        {formatMoney(archive.wear_cost, currency)}
+        {archive.wear_cost == null ? t('archives.wear.noFigure') : formatMoney(archive.wear_cost, currency)}
       </button>
       {open && <ArchiveWearModal archiveId={archiveId} currency={currency} onClose={() => setOpen(false)} />}
     </>

@@ -161,7 +161,8 @@ class SparePartInstallation(Base):
     # m318. A part installed in an accessory names it here instead of a printer: it moves with
     # the accessory, and its printer is wherever the accessory stands.
     carrier_instance_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_instances.id"), nullable=True)
-    #: An AMS's unit number on its printer (normalised as the version cache: A2L's Lite is 16).
+    #: An AMS's unit number on its printer, normalised as the version cache files it (the A2L's Lite,
+    #: physical unit 16, is stored as 6 -- ``utils.tray_ids.normalize_am_unit_id``).
     ams_unit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: The nozzle a part is on: ``extruder:<n>`` or ``rack:<n>``; NULL = the whole printer.
     nozzle: Mapped[str | None] = mapped_column(String(16), nullable=True)

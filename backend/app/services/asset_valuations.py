@@ -337,20 +337,32 @@ async def _carried_pending(db: AsyncSession, subject: Subject) -> list[PendingCa
 
 
 async def _take_carried_pending(db: AsyncSession, subject: Subject, performer: Performer) -> None:
-    """A carrier that now has life takes the part prices that waited on it, as additions."""
-    if not await has_life(db, subject):
-        return
+    """A carrier that now has life takes the part prices that waited on it, as additions -- only
+    while «Extended maintenance» is on (money is routed only then); with it off they keep waiting
+    for the carrier's next valuation or a person's «leave in the repair costs»."""
+    from backend.app.services import downtime_records
     from backend.app.services.spare_parts_stock import resolve_pending
+
+    if not await downtime_records.is_enabled(db) or not await has_life(db, subject):
+        return
 
     for price in await _carried_pending(db, subject):
         await _add(db, subject, amount=price.amount, act_line_id=price.act_line_id, performer=performer)
         await resolve_pending(db, price, "added", performer=performer)
 
 
+def _refuse_retired(instance: SparePartInstance) -> None:
+    """A retired instance is out of the farm: it is valued no more (its last valuation stays)."""
+    if instance.state == "retired":
+        raise ValuationRefusal(409, "instance_retired", "This part is retired; it is not valued any more.")
+
+
 async def _refuse_instance_money(db: AsyncSession, instance_id: int, *, discard_pending: bool, performer) -> None:
     """An instance whose price went to its carrier never gets money of its own; one whose price
-    waits on a carrier is valued only by discarding that price, in the same transaction."""
+    waits on a carrier is valued only by discarding that price, in the same transaction; a retired
+    one is valued no more."""
     instance, _group = await _instance_group(db, instance_id)
+    _refuse_retired(instance)
     if instance.price_to_carrier:
         raise ValuationRefusal(
             409,
@@ -493,6 +505,8 @@ async def revalue(
     basis = await _basis(db, subject)
     if await _latest(db, subject) is None:
         raise ValuationRefusal(409, "not_commissioned", "This has not been commissioned yet.")
+    if subject.instance_id is not None:
+        _refuse_retired((await _instance_group(db, subject.instance_id))[0])
     residual, remaining = _number(residual_value), _number(remaining_life)
     if residual > 0 and remaining <= 0:
         raise ValuationRefusal(422, "residual_without_life", "A residual value needs life left to be spread over.")

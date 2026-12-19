@@ -5,8 +5,11 @@ A report is the answer to a ``get_version`` BamDude asked in the printer's curre
 by the task :func:`start` runs. :func:`on_report` keeps each printer's latest report in this
 process and hands the stock writer (``spare_parts_stock.report_apply``) the serials another
 printer's current report names too -- those move nothing, and both printers carry the «conflict»
-mark until one report stops naming it. A disconnect forgets the printer's report (:func:`forget`):
-no report, nothing changes. Reports are applied one at a time, so two printers' answers never
+mark until one report stops naming it -- a serial newly contested asks the other printer for a
+fresh report at once (:func:`_ask_again`), so a move between printers is settled by the next answer
+rather than the next interval. An accessory standing here goes back to stock only when two
+reports in a row do not name it (an answer may come before a unit is up: an incomplete one changes
+nothing). A disconnect forgets the printer's report (:func:`forget`): no report, nothing changes. Reports are applied one at a time, so two printers' answers never
 judge a serial against each other's half-applied state.
 """
 
@@ -36,8 +39,27 @@ class AccessoryMarks:
 #: Each printer's latest report in this process: the serials it named.
 _named: dict[int, frozenset[str]] = {}
 _unaccounted: dict[int, tuple[str, ...]] = {}
+#: The serials standing on each printer that its latest report did not name.
+_absent: dict[int, frozenset[str]] = {}
+#: The serials each printer's latest report shared with another printer's.
+_contested: dict[int, frozenset[str]] = {}
 _apply_lock = asyncio.Lock()
 _task: asyncio.Task | None = None
+
+
+def _ask_again(printer_id: int, serials: frozenset[str]) -> None:
+    """Ask every other printer whose report names one of ``serials`` for a fresh report."""
+    from backend.app.services.printer_manager import printer_manager
+
+    for other, named in list(_named.items()):
+        if other == printer_id or not named & serials:
+            continue
+        client = printer_manager.get_client(other)
+        if client is not None:
+            try:
+                client.request_version()
+            except Exception as e:  # noqa: BLE001 -- the interval asks again
+                logger.debug("Printer %s module request not sent: %s", other, e)
 
 
 def _named_elsewhere(printer_id: int) -> frozenset[str]:
@@ -58,6 +80,11 @@ async def on_report(printer_id: int, report, life) -> None:
     async with _apply_lock:
         _named[printer_id] = serials
         contested = serials & _named_elsewhere(printer_id)
+        # Only a newly contested serial asks: two printers that keep naming it ask each other once.
+        newly = contested - _contested.get(printer_id, frozenset())
+        _contested[printer_id] = contested
+        if newly:
+            _ask_again(printer_id, newly)
         try:
             async with async_session() as db:
                 outcome = await spare_parts_stock.report_apply(
@@ -65,6 +92,7 @@ async def on_report(printer_id: int, report, life) -> None:
                     printer_id=printer_id,
                     report=report,
                     contested=contested,
+                    absent_before=_absent.get(printer_id, frozenset()),
                     record_holds=lambda: printer_manager.life_holds(printer_id, life),
                 )
                 waiting = spare_parts_stock.needs_action_noted(db)
@@ -75,6 +103,7 @@ async def on_report(printer_id: int, report, life) -> None:
             return
         if outcome.applied:
             _unaccounted[printer_id] = outcome.unaccounted
+            _absent[printer_id] = outcome.absent
         else:
             # Switched off, or the record is gone: this report marks nothing and contests nothing.
             forget(printer_id)
@@ -84,6 +113,8 @@ def forget(printer_id: int) -> None:
     """The printer has no current report (disconnected, deleted): its serials contest nothing."""
     _named.pop(printer_id, None)
     _unaccounted.pop(printer_id, None)
+    _absent.pop(printer_id, None)
+    _contested.pop(printer_id, None)
 
 
 def marks(printer_id: int) -> AccessoryMarks:

@@ -2,16 +2,25 @@
  * The maintenance page's «Service life» (spec equipment-wear §6): every printer, accessory and
  * part on the caller's printers against its own life, as the server lists and orders them — what
  * is used of the life and what is left, in its basis; «soon» at 10 % left, «life reached» at the
- * end; «needs action» where a price waits on it for a life or a valuation. Every figure is the
- * server's.
+ * end; «needs action» where a price waits on it for a life or a valuation. With the right to value
+ * (``spare_parts:manage``) a row opens its subject's valuation – a life and a price set there take
+ * its waiting prices – or lets them go into the repair costs. Every figure is the server's.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Hourglass } from 'lucide-react';
+import { Hourglass, Landmark, Undo2 } from 'lucide-react';
 import { api, type LifeRow } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { formatMoney } from '../../utils/currency';
 import { Card, CardContent } from '../Card';
+import { Modal } from '../Modal';
+import { ValuationSection } from '../ValuationSection';
+
+const ICON_BUTTON =
+  'inline-flex rounded p-1 text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white disabled:opacity-50';
 
 /** Units as the server rounds them: up to two decimals, no trailing zeros. */
 function units(value: number): string {
@@ -27,6 +36,19 @@ const LEVEL_CLASS: Record<LifeRow['level'], string> = {
 export function LifeSection() {
   const { t } = useTranslation();
   const { data: settings } = useUiPreferences();
+  const { hasPermission } = useAuth();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const canValue = hasPermission('spare_parts:manage');
+  const [valuing, setValuing] = useState<LifeRow | null>(null);
+  // Each waiting price is its own decision on the server; one that went meanwhile is no error here.
+  const letGo = useMutation({
+    mutationFn: async (row: LifeRow) => {
+      for (const id of row.pending_ids) await api.discardPendingPrice(id);
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['spare-parts', 'life'] }),
+    onError: (e: Error) => showToast(e.message, 'error'),
+  });
   // One item row is enough: this section reads the subjects only.
   const { data } = useQuery({
     queryKey: ['spare-parts', 'life', 'subjects'],
@@ -90,6 +112,31 @@ export function LifeSection() {
                                 })}`}
                             </span>
                           )}
+                          {canValue && (
+                            <button
+                              type="button"
+                              onClick={() => setValuing(row)}
+                              aria-label={t('spareParts.lifeSection.value', { label: row.label })}
+                              data-hint={t('spareParts.lifeSection.value', { label: row.label })}
+                              className={ICON_BUTTON}
+                            >
+                              <Landmark className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canValue && row.pending_ids.length > 0 && row.pending_amount != null && (
+                            <button
+                              type="button"
+                              onClick={() => letGo.mutate(row)}
+                              disabled={letGo.isPending}
+                              aria-label={t('spareParts.lifeSection.letGo', {
+                                amount: formatMoney(row.pending_amount, settings?.currency),
+                              })}
+                              data-hint={t('spareParts.lifeSection.letGoHint')}
+                              className={ICON_BUTTON}
+                            >
+                              <Undo2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -100,6 +147,16 @@ export function LifeSection() {
           </div>
         )}
       </CardContent>
+      {valuing && (
+        <Modal
+          title={t('spareParts.lifeSection.valueTitle', { label: valuing.label })}
+          icon={<Landmark className="w-5 h-5 text-bambu-green" />}
+          onClose={() => setValuing(null)}
+          size="2xl"
+        >
+          <ValuationSection subject={valuing.subject} currency={settings?.currency ?? ''} />
+        </Modal>
+      )}
     </Card>
   );
 }

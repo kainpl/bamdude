@@ -159,9 +159,10 @@ async def test_conflict_two_reports(db_session, printer_factory):
     assert accessory_reports.marks(first.id).conflicts == ["AMS-1"]
     assert accessory_reports.marks(second.id).conflicts == ["AMS-1"]
 
-    # A's next report no longer names it: the conflict ends, and A named it while it stood there.
+    # A's next report no longer names it: the conflict ends; one miss removes nothing yet, and B's
+    # next report moves it over.
     await accessory_reports.on_report(first.id, _report(), life)
-    assert await _current(db_session, ams.id) is None
+    assert (await _current(db_session, ams.id)).printer_id == first.id
     assert accessory_reports.marks(first.id).conflicts == []
     assert accessory_reports.marks(second.id).conflicts == []
 
@@ -170,18 +171,66 @@ async def test_conflict_two_reports(db_session, printer_factory):
     assert (now.printer_id, now.ams_unit) == (second.id, 1)
 
 
+async def test_a_conflict_asks_the_other_printer_again(db_session, printer_factory, monkeypatch):
+    """A serial two reports name waits for one of them to stop: the other printer is asked for a
+    fresh report at once, not at its next interval."""
+    from backend.app.services.printer_manager import printer_manager
+
+    first = await printer_factory(name="A")
+    second = await printer_factory(name="B")
+    await _ams_item(db_session)
+    asked: list[int] = []
+
+    class _Client:
+        def __init__(self, printer_id):
+            self.printer_id = printer_id
+
+        def request_version(self):
+            asked.append(self.printer_id)
+
+    monkeypatch.setattr(printer_manager, "get_client", lambda printer_id: _Client(printer_id))
+    await accessory_reports.on_report(first.id, _report(("ams/0", "AMS-1")), 0)
+    assert asked == []
+
+    await accessory_reports.on_report(second.id, _report(("ams/1", "AMS-1")), 0)
+
+    assert asked == [first.id]
+
+
 async def test_missing_from_report_removes(db_session, printer_factory):
+    """Missing from two reports in a row -- one could be an answer given before the AMS came up."""
     printer = await printer_factory()
     await _ams_item(db_session)
-    await _apply(db_session, printer.id, _report(("ams/0", "AMS-1")))
+    await accessory_reports.on_report(printer.id, _report(("ams/0", "AMS-1")), 0)
     ams = await _instance(db_session, "AMS-1")
     installation = await _current(db_session, ams.id)
 
-    await _apply(db_session, printer.id, _report())
+    await accessory_reports.on_report(printer.id, _report(), 0)
+    still = await db_session.get(SparePartInstallation, installation.id, populate_existing=True)
+    assert still.removed_at is None
+
+    await accessory_reports.on_report(printer.id, _report(), 0)
+    accessory_reports.forget(printer.id)
 
     gone = await db_session.get(SparePartInstallation, installation.id, populate_existing=True)
     assert gone.removed_at is not None and gone.removal_code == "not_reported"
     assert (await _instance(db_session, "AMS-1")).state == "used"
+
+
+async def test_an_incomplete_report_between_two_full_ones_moves_nothing(db_session, printer_factory):
+    """The AMS missing from one answer and named again by the next: no act at all."""
+    printer = await printer_factory()
+    await _ams_item(db_session)
+    await accessory_reports.on_report(printer.id, _report(("ams/0", "AMS-1")), 0)
+    before = len(await _acts(db_session))
+
+    await accessory_reports.on_report(printer.id, _report(), 0)
+    await accessory_reports.on_report(printer.id, _report(("ams/0", "AMS-1")), 0)
+    await accessory_reports.on_report(printer.id, _report(), 0)  # a single miss again
+    accessory_reports.forget(printer.id)
+
+    assert len(await _acts(db_session)) == before
+    assert (await _current(db_session, (await _instance(db_session, "AMS-1")).id)) is not None
 
 
 async def test_a_person_installed_unreported_accessory_stays(db_session, printer_factory):

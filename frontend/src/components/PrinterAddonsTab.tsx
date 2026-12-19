@@ -3,12 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Cpu } from 'lucide-react';
 
-import { api, type AddonInfo, type PrinterSettingsGetResponse, type SparePartInstallation } from '../api/client';
+import { api, type AddonInfo, type LifeRow, type PrinterSettingsGetResponse, type SparePartInstallation } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useUiPreferences } from '../hooks/useUiPreferences';
 import { getAmsLabel } from '../utils/amsHelpers';
 import { getPrinterImage } from '../utils/printer';
 import { Button } from './Button';
+import { formatMoney } from '../utils/currency';
+import { BeforeTrackingModal } from './spare-parts/BeforeTrackingModal';
 import { ReceiptModal } from './spare-parts/ReceiptModal';
 
 interface Props {
@@ -68,14 +70,16 @@ function imageFor(key: string): string | undefined {
 /**
  * The printer's add-ons as it reports them; with «Extended maintenance» and the spare-parts right,
  * also the accessories from the stock standing on it (an AMS with its unit, each with the parts
- * in it), and the serials the stock knows otherwise: one it lacks is «unaccounted» — to receive —,
- * one another printer reports too is a «conflict». The marks are the server's.
+ * in it, its life left and what needs action, as the service-life list says), and the serials the
+ * stock knows otherwise: one it lacks is «unaccounted» — to receive, or to enter as installed before
+ * tracking —, one another printer reports too is a «conflict». The marks are the server's.
  */
 export function PrinterAddonsTab({ data, printerId, onRefetch }: Props) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const { data: settings } = useUiPreferences();
   const [receiving, setReceiving] = useState<string | null>(null);
+  const [entering, setEntering] = useState<string | null>(null);
   const addons = data.addons ?? [];
   const withStock =
     printerId != null && settings?.extended_maintenance_enabled === true && hasPermission('spare_parts:read');
@@ -113,6 +117,7 @@ export function PrinterAddonsTab({ data, printerId, onRefetch }: Props) {
               addon={a}
               mark={markOf(a.serial)}
               onReceive={mayReceive && a.serial ? () => setReceiving(a.serial!) : undefined}
+              onBeforeTracking={mayReceive && a.serial ? () => setEntering(a.serial!) : undefined}
             />
           ))}
         </div>
@@ -128,6 +133,15 @@ export function PrinterAddonsTab({ data, printerId, onRefetch }: Props) {
       {receiving != null && groups && (
         <ReceiptModal groups={groups} initialSerial={receiving} onClose={() => setReceiving(null)} />
       )}
+      {entering != null && printerId != null && (
+        <BeforeTrackingModal
+          printerId={printerId}
+          printerModel={null}
+          totalHours={null}
+          initialSerial={entering}
+          onClose={() => setEntering(null)}
+        />
+      )}
     </div>
   );
 }
@@ -140,6 +154,14 @@ function StockAccessories({ printerId }: { printerId: number }) {
     queryKey: ['spare-parts', 'installations', query],
     queryFn: () => api.getSparePartInstallations(query),
   });
+  // The service-life list's rows (one item row is enough: the subjects are what is read).
+  const { data: life } = useQuery({
+    queryKey: ['spare-parts', 'life', 'subjects'],
+    queryFn: () => api.getSparePartLife({ limit: 1 }),
+  });
+  const lifeOf = new Map(
+    (life?.subjects ?? []).filter((row) => row.subject.kind === 'instance').map((row) => [row.subject.id, row]),
+  );
   const accessories = (data ?? []).filter((row) => row.item.kind !== 'part');
   return (
     <div className="space-y-2">
@@ -148,14 +170,20 @@ function StockAccessories({ printerId }: { printerId: number }) {
         <p className="text-sm text-bambu-gray">{t('printerSettings.addons.stockEmpty')}</p>
       )}
       {accessories.map((row) => (
-        <StockAccessory key={row.id} row={row} />
+        <StockAccessory key={row.id} row={row} life={lifeOf.get(row.instance_id)} />
       ))}
     </div>
   );
 }
 
-function StockAccessory({ row }: { row: SparePartInstallation }) {
+/** Units as the server rounds them: up to two decimals, no trailing zeros. */
+function units(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function StockAccessory({ row, life }: { row: SparePartInstallation; life?: LifeRow }) {
   const { t } = useTranslation();
+  const { data: settings } = useUiPreferences();
   const query = { carrier_instance_id: row.instance_id, current: true };
   const { data: parts } = useQuery({
     queryKey: ['spare-parts', 'installations', query],
@@ -175,7 +203,32 @@ function StockAccessory({ row }: { row: SparePartInstallation }) {
           </span>
         )}
         {row.ams_unit != null && <span>{t('printerSettings.addons.amsUnit', { n: getAmsLabel(row.ams_unit) })}</span>}
+        {life?.left != null && (
+          <span>{t('printerSettings.addons.lifeLeft', { left: units(life.left), unit: t(`spareParts.valuation.units.${life.basis}`) })}</span>
+        )}
       </div>
+      {life && (life.level !== 'ok' || life.needs_action) && (
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {life.level !== 'ok' && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-xs ${
+                life.level === 'soon'
+                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  : 'bg-red-500/15 text-red-600 dark:text-red-400'
+              }`}
+            >
+              {life.level === 'soon' ? t('spareParts.lifeSection.soon') : t('spareParts.lifeSection.due')}
+            </span>
+          )}
+          {life.needs_action && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-300">
+              {t('spareParts.lifeSection.needsAction')}
+              {life.pending_amount != null &&
+                ` · ${t('spareParts.lifeSection.waiting', { amount: formatMoney(life.pending_amount, settings?.currency) })}`}
+            </span>
+          )}
+        </div>
+      )}
       {parts && parts.length > 0 && (
         <div className="mt-2 border-t border-bambu-dark-tertiary pt-2">
           <div className="text-xs text-bambu-gray">{t('printerSettings.addons.parts')}</div>
@@ -193,7 +246,17 @@ function StockAccessory({ row }: { row: SparePartInstallation }) {
   );
 }
 
-function AddonRow({ addon, mark, onReceive }: { addon: AddonInfo; mark: SerialMark; onReceive?: () => void }) {
+function AddonRow({
+  addon,
+  mark,
+  onReceive,
+  onBeforeTracking,
+}: {
+  addon: AddonInfo;
+  mark: SerialMark;
+  onReceive?: () => void;
+  onBeforeTracking?: () => void;
+}) {
   const { t } = useTranslation();
   const img = imageFor(addon.image_key);
   return (
@@ -238,6 +301,11 @@ function AddonRow({ addon, mark, onReceive }: { addon: AddonInfo; mark: SerialMa
             {mark === 'unaccounted' && onReceive && (
               <Button type="button" size="sm" variant="secondary" onClick={onReceive}>
                 {t('printerSettings.addons.receive')}
+              </Button>
+            )}
+            {mark === 'unaccounted' && onBeforeTracking && (
+              <Button type="button" size="sm" variant="secondary" onClick={onBeforeTracking}>
+                {t('spareParts.beforeTracking.title')}
               </Button>
             )}
           </div>

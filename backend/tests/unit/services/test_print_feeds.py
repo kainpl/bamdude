@@ -103,7 +103,19 @@ def test_an_unknown_unit_takes_every_ams_slot():
 
 def test_nothing_known_is_no_share():
     assert ams_unit_share(_feeds(None, {1: 30.0}), 0) is None
-    assert ams_unit_share(_feeds([1], None), 0) is None
+    assert ams_unit_share(_feeds([-1], None), 0) is None  # a plan that names no tray
+
+
+def test_a_known_plan_without_grams_decides_by_its_slots():
+    # The 3MF is not analysed (yet, or ever): the plan still says which unit fed the print. An
+    # external-only print used no AMS -- no row -- never «unknown, so every AMS».
+    assert ams_unit_share(_feeds([255], None), 0) == 0.0
+    assert ams_unit_share(_feeds([1], None), 0) == 1.0
+    assert ams_unit_share(_feeds([1, 255], None), 0) == pytest.approx(0.5)
+    assert ams_unit_share(_feeds([1, 255], None), None) == pytest.approx(0.5)
+    nozzles = {1: "extruder:0", 2: "extruder:1"}
+    assert nozzle_share(_feeds([1, 2], None, nozzles), "extruder:0") == pytest.approx(0.5)
+    assert nozzle_share(_feeds([1, 2], None, nozzles), "rack:3") == 0.0
 
 
 def test_a_print_of_no_grams_shares_by_its_slots():

@@ -266,6 +266,8 @@ class ArchiveResponse(BaseModel):
     wear_printer_cost: float | None = None
     wear_stamped: bool = False
     wear_rows: list[WearRowOut] = []
+    # How many rows it has, on every view: a print with rows and no money still opens them.
+    wear_rows_count: int = 0
     # What that figure is (spec plug-meter-watchdog W11, ``meter_watch.energy_wire_fields``):
     # measured / approximate / estimated / unavailable, or None when there is no energy at all.
     energy_status: str | None = None

@@ -184,6 +184,20 @@ def _object_count(archive: PrintArchive) -> int | None:
     return len(objects) if isinstance(objects, dict | list) else None
 
 
+async def _wear_row_counts(db: AsyncSession, archive_ids: list[int]) -> dict[int, int]:
+    """How many accessory and part rows each listed print has (m318), in one query for the page."""
+    from backend.app.models.print_wear_row import PrintWearRow
+
+    if not archive_ids:
+        return {}
+    rows = await db.execute(
+        select(PrintWearRow.archive_id, func.count())
+        .where(PrintWearRow.archive_id.in_(archive_ids))
+        .group_by(PrintWearRow.archive_id)
+    )
+    return dict(rows.all())
+
+
 def archive_to_response(
     archive: PrintArchive,
     duplicates: list[dict] | None = None,
@@ -194,6 +208,7 @@ def archive_to_response(
     cost_is_full_print: bool = False,
     stock_not_followed: bool = False,
     wear_rows: list | None = None,
+    wear_rows_count: int | None = None,
 ) -> dict:
     """Convert archive model to response dict with computed fields."""
     data = {
@@ -304,6 +319,8 @@ def archive_to_response(
             }
             for row in wear_rows or []
         ],
+        # The list counts them for its page; a detail view has the rows themselves.
+        "wear_rows_count": wear_rows_count if wear_rows_count is not None else len(wear_rows or []),
         # The declaration through its reader: a legacy False and a malformed
         # record are unknown, never the column's False (spec r4 §9).
         **swap_compatibility.wire_fields(swap_compatibility.archive_fact(archive).value),
@@ -584,6 +601,7 @@ async def list_archives(
     # Build response with duplicate sequence and original archive ID pre-computed
     data = []
     full_figures = await _unmeasured_unfinished(db, archives)
+    wear_counts = await _wear_row_counts(db, [a.id for a in archives])
 
     for a in archives:
         a_eff = _eff(a)
@@ -606,6 +624,7 @@ async def list_archives(
                 duplicate_sequence=duplicate_sequence,
                 original_archive_id=original_archive_id,
                 cost_is_full_print=a.id in full_figures,
+                wear_rows_count=wear_counts.get(a.id, 0),
             )
         )
 

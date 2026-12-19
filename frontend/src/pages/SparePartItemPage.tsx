@@ -4,7 +4,8 @@
  * each came by, the parts of an installable item with their hours and the printer one is on —
  * named only inside the caller's printers — and the item's own acts. An installable item shows its
  * service life (the server's: parts worn out, their mean hours); a part's code opens its history on
- * printers. A part's label is edited in place; «Write off» takes parts out of the stock.
+ * printers. A part's label, and an accessory's serial, are edited in place; «Write off» takes
+ * parts out of the stock.
  */
 import { useState, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router';
@@ -31,15 +32,33 @@ const CELL = 'px-4 py-3';
 const FIELD =
   'h-8 w-48 px-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:outline-none focus:border-bambu-green';
 
-function LabelCell({ instance, canEdit }: { instance: SparePartInstance; canEdit: boolean }) {
+/** The two marks a part is edited by in place: a person's label, an accessory's serial. */
+const MARK_KEYS = {
+  label: { edit: 'spareParts.itemPage.editLabel', of: 'spareParts.itemPage.labelOf', save: 'spareParts.itemPage.saveLabel' },
+  serial: { edit: 'spareParts.itemPage.editSerial', of: 'spareParts.itemPage.serialOf', save: 'spareParts.itemPage.saveSerial' },
+} as const;
+
+function MarkCell({
+  instance,
+  field,
+  canEdit,
+  muted = false,
+}: {
+  instance: SparePartInstance;
+  field: keyof typeof MARK_KEYS;
+  canEdit: boolean;
+  muted?: boolean;
+}) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(instance.label ?? '');
+  const current = instance[field] ?? null;
+  const [value, setValue] = useState(current ?? '');
+  const keys = MARK_KEYS[field];
 
   const save = useMutation({
-    mutationFn: () => api.updateSparePartInstance(instance.id, { label: value.trim() || null }),
+    mutationFn: () => api.updateSparePartInstance(instance.id, { [field]: value.trim() || null }),
     onSuccess: () => {
       setEditing(false);
       void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
@@ -50,16 +69,16 @@ function LabelCell({ instance, canEdit }: { instance: SparePartInstance; canEdit
   if (!editing) {
     return (
       <span className="inline-flex items-center gap-1.5">
-        <span className={instance.label ? 'text-white' : 'text-bambu-gray'}>{instance.label ?? '–'}</span>
+        <span className={current && !muted ? 'text-white' : 'text-bambu-gray'}>{current ?? '–'}</span>
         {canEdit && (
           <button
             type="button"
             onClick={() => {
-              setValue(instance.label ?? '');
+              setValue(current ?? '');
               setEditing(true);
             }}
-            aria-label={t('spareParts.itemPage.editLabel', { code: instance.code })}
-            data-hint={t('spareParts.itemPage.editLabel', { code: instance.code })}
+            aria-label={t(keys.edit, { code: instance.code })}
+            data-hint={t(keys.edit, { code: instance.code })}
             className="rounded p-1 text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white"
           >
             <Pencil className="w-3.5 h-3.5" />
@@ -73,7 +92,7 @@ function LabelCell({ instance, canEdit }: { instance: SparePartInstance; canEdit
       e.preventDefault();
       save.mutate();
     } else if (e.key === 'Escape') {
-      // The row's own Esc: the label goes back, the page stays.
+      // The row's own Esc: the mark goes back, the page stays.
       e.stopPropagation();
       setEditing(false);
     }
@@ -83,9 +102,9 @@ function LabelCell({ instance, canEdit }: { instance: SparePartInstance; canEdit
       <input
         autoFocus
         type="text"
-        maxLength={100}
+        maxLength={64}
         value={value}
-        aria-label={t('spareParts.itemPage.labelOf', { code: instance.code })}
+        aria-label={t(keys.of, { code: instance.code })}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={onKey}
         disabled={save.isPending}
@@ -95,8 +114,8 @@ function LabelCell({ instance, canEdit }: { instance: SparePartInstance; canEdit
         type="button"
         onClick={() => save.mutate()}
         disabled={save.isPending}
-        aria-label={t('spareParts.itemPage.saveLabel')}
-        data-hint={t('spareParts.itemPage.saveLabel')}
+        aria-label={t(keys.save)}
+        data-hint={t(keys.save)}
         className="rounded p-1 text-bambu-green transition-colors hover:bg-bambu-dark-tertiary"
       >
         <Check className="w-4 h-4" />
@@ -270,7 +289,13 @@ export function SparePartItemPage() {
                           >
                             {instance.code}
                           </button>
-                          {instance.serial && <span className="ml-2 text-xs text-bambu-gray">{instance.serial}</span>}
+                          {item.kind !== 'part' ? (
+                            <span className="ml-2 text-xs">
+                              <MarkCell instance={instance} field="serial" canEdit={canWrite} muted />
+                            </span>
+                          ) : (
+                            instance.serial && <span className="ml-2 text-xs text-bambu-gray">{instance.serial}</span>
+                          )}
                           {/* A part is valued only where its group counts a life. */}
                           {canValue && item.wear_basis != null && (
                             <button
@@ -285,7 +310,7 @@ export function SparePartItemPage() {
                           )}
                         </td>
                         <td className={CELL}>
-                          <LabelCell instance={instance} canEdit={canWrite} />
+                          <MarkCell instance={instance} field="label" canEdit={canWrite} />
                         </td>
                         <td className={`${CELL} text-bambu-gray`}>{t(`spareParts.instanceState.${instance.state}`)}</td>
                         <td className={`${CELL} text-right tabular-nums text-white`}>

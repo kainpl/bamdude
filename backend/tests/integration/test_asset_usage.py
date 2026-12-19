@@ -299,6 +299,52 @@ async def test_learned_life_needs_three_and_skips_loss(db_session, printer_facto
     assert await asset_usage.life_of(db_session, item) == 500
 
 
+async def test_a_reversed_retirement_leaves_the_learned_life(db_session, printer_factory):
+    """A unit brought back by reversing its retirement did not wear out: its line leaves the mean."""
+    from sqlalchemy import func
+
+    from backend.app.models.spare_parts_stock import SparePartAct
+
+    printer = await printer_factory()
+    _group, item = await _item(db_session, basis="hours")
+    item_id = item.id
+    for usage in (100, 140):
+        await _installed(db_session, printer, item)
+        await _retire(db_session, printer, usage)
+    # The third wears out as a new one replaces it...
+    await _installed(db_session, printer, item)
+    standing = await db_session.scalar(
+        select(SparePartInstallation.id).where(
+            SparePartInstallation.printer_id == printer.id, SparePartInstallation.removed_at.is_(None)
+        )
+    )
+    await spare_parts_stock.receive(db_session, [ReceiptLine(item_id, 1, 10)], performer=NOBODY)
+    replaced = await spare_parts_stock.install(
+        db_session,
+        printer_id=printer.id,
+        item_id=item_id,
+        instance_id=None,
+        place=None,
+        downtime_record_id=None,
+        performer=NOBODY,
+        replace=(standing, Destination(kind="retired", reason="worn out")),
+    )
+    await db_session.commit()
+    install_id = next(act.id for act in replaced.acts if act.kind == "install")
+    latest_retire = await db_session.scalar(select(func.max(SparePartAct.id)).where(SparePartAct.kind == "retire"))
+    await db_session.execute(
+        update(SparePartActLine).where(SparePartActLine.act_id == latest_retire).values(usage_at=120)
+    )
+    await db_session.commit()
+    assert await asset_usage.learned_life(db_session, [item_id]) == {item_id: 120}
+
+    # ...and the install is reversed: the old one is back on the printer, it did not wear out.
+    await spare_parts_stock.reverse(db_session, install_id, performer=NOBODY, note=None)
+    await db_session.commit()
+
+    assert await asset_usage.learned_life(db_session, [item_id]) == {item_id: None}
+
+
 async def test_reseeding_hours_carries_the_worn_out_ones_into_the_learned_life(db_session, printer_factory):
     printer = await printer_factory()
     group, item = await _item(db_session)

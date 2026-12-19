@@ -109,11 +109,11 @@ describe('InstallModal – the money', () => {
   });
 
   it('offers to value a printer without a life in place', async () => {
-    preview = { route: 'pending', carrier: { kind: 'printer', id: 1, label: 'Alpha' }, amount: 12 };
+    preview = { route: 'no_life', carrier: { kind: 'printer', id: 1, label: 'Alpha' }, amount: 12 };
     const dialog = await choose('Plate Bambu');
 
     expect(await within(dialog).findByTestId('install-money')).toHaveTextContent(
-      'Its price $12.00 waits: Alpha has no life or valuation yet.',
+      'Alpha has no life or valuation yet: its price $12.00 will reach no print – value it now, or it stays in the repair costs.',
     );
     await userEvent.click(within(dialog).getByRole('button', { name: 'Value Alpha now' }));
     expect(await within(dialog).findByRole('button', { name: 'Commission' })).toBeInTheDocument();
@@ -128,7 +128,7 @@ describe('InstallModal – the money', () => {
         }),
       ),
     );
-    preview = { route: 'pending', carrier: { kind: 'printer', id: 1, label: 'Alpha' }, amount: 12 };
+    preview = { route: 'no_life', carrier: { kind: 'printer', id: 1, label: 'Alpha' }, amount: 12 };
     const dialog = await choose('Plate Bambu');
 
     await within(dialog).findByTestId('install-money');
@@ -155,5 +155,37 @@ describe('InstallModal – the money', () => {
 
     await waitFor(() => expect(installs).toHaveLength(1));
     expect(installs[0]).toMatchObject({ printer_id: null, carrier_instance_id: 40, item_id: 5 });
+  });
+});
+
+describe('InstallModal – a new part with a serial', () => {
+  function serialledStock(withPlain: boolean): SparePartItemStock {
+    const base = stockOf(ams);
+    const plainUnit = { ...base.instances[0], id: 80, code: 'SI-0080' };
+    const serialledUnit = { ...base.instances[0], id: 81, code: 'SI-0081', serial: 'SN-B' };
+    return { ...base, new: withPlain ? 2 : 1, instances: withPlain ? [plainUnit, serialledUnit] : [serialledUnit] };
+  }
+
+  it('is offered by its serial and installed by name', async () => {
+    server.use(http.get('/api/v1/spare-parts/items/:id/stock', () => HttpResponse.json(serialledStock(true))));
+    const dialog = await choose('AMS Bambu');
+
+    expect(await within(dialog).findByRole('radio', { name: /oldest in stock \(1 new\)/ })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole('radio', { name: /SN-B/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Install' }));
+
+    await waitFor(() => expect(installs).toHaveLength(1));
+    expect(installs[0].instance_id).toBe(81);
+    expect(previews.at(-1)?.get('instance_id')).toBe('81');
+  });
+
+  it('is never the oldest new one', async () => {
+    server.use(http.get('/api/v1/spare-parts/items/:id/stock', () => HttpResponse.json(serialledStock(false))));
+    const dialog = await choose('AMS Bambu');
+
+    const oldest = await within(dialog).findByRole('radio', { name: /oldest in stock \(0 new\)/ });
+    expect(oldest).toBeDisabled();
+    expect(oldest).not.toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: /SN-B/ })).not.toBeChecked();
   });
 });

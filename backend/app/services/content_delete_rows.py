@@ -74,9 +74,16 @@ async def archive_rows(db, archive: PrintArchive) -> ArchiveRemoval:
     await spoolman_usage_history.detach_archive(db, archive.id)
     await part_stock.detach_archive(db, archive.id)
     await delete_for_archive(db, archive.id)
-    # A print's wear rows are part of the print (m318): its accessories' counters lose it with it.
-    for model in (PrintArchivePart, PrintCompletionReceipt, ActivePrintSpoolman, PrintWearRow):
+    for model in (PrintArchivePart, PrintCompletionReceipt, ActivePrintSpoolman):
         await db.execute(delete(model).where(model.archive_id == archive.id))
+    # A print's wear rows leave with the record but stay as wear (m318): an accessory's counter is
+    # its rows, and deleting a print's record does not un-wear it -- as the printer's counters.
+    await db.execute(
+        update(PrintWearRow)
+        .where(PrintWearRow.archive_id == archive.id)
+        .values(archive_id=None)
+        .execution_options(synchronize_session=False)
+    )
     await db.execute(update(LibraryFolder).where(LibraryFolder.archive_id == archive.id).values(archive_id=None))
     # A downtime event keeps the failed print's name; only the link goes (SQLite keeps FK actions off).
     await db.execute(

@@ -116,15 +116,13 @@ async def _record_right(request: Request, db: AsyncSession, user: User | None, r
 
 async def _written(db: AsyncSession, result: ActResult) -> dict:
     """Commit, announce what fell below its minimum, answer the acts written — by the caller, who
-    reached every printer they name, so a move names where its part came from."""
-    from backend.app.services import life_reminders
-
+    reached every printer they name, so a move names where its part came from. A person's act
+    leaves no price waiting (only a printer's module report does), so it announces no «needs
+    action»."""
     act_ids = [act.id for act in result.acts]
     low = list(result.low)
-    waiting = stock.needs_action_noted(db)
     await db.commit()
     await stock.announce_low(low)
-    await life_reminders.announce_needs_action(waiting)
     acts = [await db.get(SparePartAct, act_id) for act_id in act_ids]
     return {"acts": await stock.act_dicts(db, acts)}
 
@@ -290,6 +288,7 @@ def _life_row_out(row) -> dict:
         "level": row.level,
         "needs_action": row.needs_action,
         "pending_amount": row.pending_amount,
+        "pending_ids": list(row.pending_ids),
     }
 
 
@@ -662,20 +661,24 @@ async def update_instance(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SPARE_PARTS_UPDATE),
 ):
-    """The farm's own mark on a part (a sticker, a serial) — no act, the stock does not change."""
+    """The farm's own mark on a part (a sticker) and an accessory's serial — no act, the stock does
+    not change."""
     instance = await db.get(SparePartInstance, instance_id)
     if instance is None:
         raise HTTPException(status_code=404, detail="Spare part not found")
-    if "label" in data.model_fields_set:
-        try:
+    try:
+        if "serial" in data.model_fields_set:
+            instance = await stock.set_serial(db, instance_id, data.serial)
+        if "label" in data.model_fields_set:
             await stock.set_label(db, instance, data.label)
-        except StockRefusal as exc:
-            raise _refusal(exc) from None
+    except StockRefusal as exc:
+        raise _refusal(exc) from None
     await db.commit()
     return {
         "id": instance.id,
         "code": code_for("spare_part_instance", instance.id),
         "label": instance.label,
+        "serial": instance.serial,
         "state": instance.state,
     }
 

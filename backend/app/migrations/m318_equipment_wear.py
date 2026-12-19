@@ -113,7 +113,7 @@ async def upgrade(conn):
             f"""
             CREATE TABLE print_wear_rows (
                 id {pk},
-                archive_id INTEGER NOT NULL REFERENCES print_archives(id) ON DELETE CASCADE,
+                archive_id INTEGER REFERENCES print_archives(id) ON DELETE SET NULL,
                 instance_id INTEGER REFERENCES spare_part_instances(id),
                 subject_code VARCHAR(32) NOT NULL,
                 subject_name VARCHAR(255) NOT NULL,

@@ -63,6 +63,18 @@ beforeEach(() => {
       HttpResponse.json({ conflicts: ['FLT-1'], unaccounted: ['HUB-9'] }),
     ),
     http.get('/api/v1/spare-parts/groups', () => HttpResponse.json([])),
+    http.get('/api/v1/spare-parts/life', () =>
+      HttpResponse.json({
+        items: [],
+        total: 0,
+        subjects: [
+          { subject: { kind: 'instance', id: 41 }, label: 'AMS Bambu (SI-0041)', printer_id: 1, basis: 'grams', used: 900,
+            life: 1000, left: 100, level: 'soon', needs_action: false, pending_amount: null, pending_ids: [] },
+          { subject: { kind: 'instance', id: 42 }, label: 'Filter Bambu (SI-0042)', printer_id: 1, basis: 'prints',
+            used: 3, life: null, left: null, level: 'ok', needs_action: true, pending_amount: 12, pending_ids: [5] },
+        ],
+      }),
+    ),
     http.get('/api/v1/spare-parts/items', () => HttpResponse.json([])),
   );
 });
@@ -87,6 +99,26 @@ describe('PrinterAddonsTab – the stock', () => {
     await userEvent.click(within(hub).getByRole('button', { name: 'Receive into the stock' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Receipt' })).toBeInTheDocument();
+  });
+
+  it('shows each accessory’s life left and what needs action', async () => {
+    render(<PrinterAddonsTab data={data} printerId={1} onRefetch={() => {}} />);
+
+    const amsRow = await screen.findByTestId('stock-accessory-41');
+    expect(await within(amsRow).findByText('100 g left')).toBeInTheDocument();
+    expect(within(amsRow).getByText('Soon')).toBeInTheDocument();
+    const filterRow = screen.getByTestId('stock-accessory-42');
+    expect(await within(filterRow).findByText(/Needs action/)).toBeInTheDocument();
+  });
+
+  it('offers an unaccounted accessory as installed before tracking, with its serial', async () => {
+    const user = userEvent.setup();
+    render(<PrinterAddonsTab data={data} printerId={1} onRefetch={() => {}} />);
+
+    const hub = await screen.findByTestId('addon-HUB-9');
+    await user.click(await within(hub).findByRole('button', { name: 'Installed before tracking' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Serial number')).toHaveValue('HUB-9');
   });
 
   it('marks a serial another printer reports too', async () => {

@@ -3,7 +3,8 @@ import type { Archive } from '../api/client';
 export type ArchiveWearFields = Pick<
   Archive,
   'wear_cost' | 'wear_rate' | 'wear_hours' | 'wear_depreciation' | 'wear_depreciation_hours'
->;
+> &
+  Partial<Pick<Archive, 'wear_rows_count'>>;
 
 /** What the breakdown of a print's wear reads: its total, the printer's part and the rows. */
 export type ArchiveWearBreakdownFields = Pick<Archive, 'wear_cost' | 'wear_printer_cost' | 'wear_rows'>;

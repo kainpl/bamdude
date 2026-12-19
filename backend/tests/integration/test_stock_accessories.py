@@ -132,6 +132,34 @@ async def test_new_instance_by_name_when_serialled(db_session, printer_factory):
     assert (refused.value.status, refused.value.code) == (422, "new_by_fifo")
 
 
+async def test_oldest_first_never_takes_a_serialled_unit(db_session, printer_factory):
+    """FIFO is for the units without a serial: «the oldest new» never picks a serialled one,
+    else a person who fitted the newer AMS would get the older one on the printer – a phantom
+    no report removes – and the report would install the right one and route its price again."""
+    from backend.app.models.settings import Settings
+
+    db_session.add(Settings(key="extended_maintenance_enabled", value="true"))
+    printer_id = (await printer_factory()).id
+    ams = await _item(db_session, "AMS", kind="ams")
+    await spare_parts_stock.receive(db_session, [ReceiptLine(ams, 1, 300, serials=("SN-A",))], performer=NOBODY)
+    await spare_parts_stock.receive(db_session, [ReceiptLine(ams, 1, 290)], performer=NOBODY)
+    await db_session.commit()
+    serialled_id, plain_id = (i.id for i in await _instances(db_session, ams))
+
+    preview = await spare_parts_stock.preview_money(db_session, item_id=ams, printer_id=printer_id)
+    assert preview.amount == 290
+    await _install(db_session, item_id=ams, printer_id=printer_id)
+    await db_session.commit()
+    assert (await _current(db_session, plain_id)).printer_id == printer_id
+    assert {i.id: i.state for i in await _instances(db_session, ams)}[serialled_id] == "new"
+
+    with pytest.raises(StockRefusal) as refused:
+        await _install(db_session, item_id=ams, printer_id=printer_id)
+    assert (refused.value.status, refused.value.code) == (409, "new_by_serial")
+    await db_session.rollback()
+    assert (await spare_parts_stock.preview_money(db_session, item_id=ams, printer_id=printer_id)).route == "none"
+
+
 async def test_part_on_accessory_moves_with_it(db_session, printer_factory):
     first, second = await printer_factory(), await printer_factory()
     filters = await _item(db_session, "Filter", kind="accessory", basis="prints")
@@ -270,3 +298,44 @@ async def test_a_reversal_never_revives_a_taken_serial(db_session):
     with pytest.raises(StockRefusal) as refused:
         await spare_parts_stock.reverse(db_session, loss.acts[0].id, performer=NOBODY, note=None)
     assert (refused.value.status, refused.value.code) == (409, "serial_taken")
+
+
+async def test_a_groups_kind_holds_while_its_units_stand_or_carry_serials(db_session, printer_factory):
+    """A part that became an accessory on a printer, an accessory that became a part with parts in
+    it or a serial on it: the kind of a group changes only while none of its units is placed or
+    named by a serial."""
+    from backend.app.models.spare_parts import SparePartGroup, SparePartItem
+    from backend.app.services.spare_parts_catalog import CatalogRefusal
+
+    printer = await printer_factory()
+    filters = await _item(db_session, "Filter", kind="accessory", basis="prints")
+    await spare_parts_stock.receive(db_session, [ReceiptLine(filters, 1, 50)], performer=NOBODY)
+    await _install(db_session, item_id=filters, printer_id=printer.id)
+    await db_session.commit()
+    group_id = await db_session.scalar(select(SparePartItem.group_id).where(SparePartItem.id == filters))
+
+    async def change(kind: str):
+        group = await db_session.get(SparePartGroup, group_id, populate_existing=True)
+        return await spare_parts_catalog.edit_group(db_session, group, kind=kind)
+
+    with pytest.raises(CatalogRefusal) as placed:
+        await change("part")
+    assert placed.value.code == "group_kind_in_use"
+    await db_session.rollback()
+
+    (unit,) = await _instances(db_session, filters)
+    unit_id = unit.id
+    on_printer = await _current(db_session, unit_id)
+    await spare_parts_stock.remove(
+        db_session, on_printer.id, Destination(kind="stock", reason="spare"), performer=NOBODY
+    )
+    await spare_parts_stock.set_serial(db_session, unit_id, "FLT-1")
+    await db_session.commit()
+    with pytest.raises(CatalogRefusal) as named:
+        await change("part")
+    assert named.value.code == "group_kind_in_use"
+    await db_session.rollback()
+
+    await spare_parts_stock.set_serial(db_session, unit_id, None)
+    await db_session.commit()
+    assert (await change("part")).kind == "part"

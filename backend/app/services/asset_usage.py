@@ -6,8 +6,9 @@ when the basis is set, and a commission may raise it), plus the units of its pri
 that basis. A row a Git restore brought back is history: it counts in the print's total, never here.
 An instance of a group without basis has no counter -- the stock shows its hours on printers.
 
-An item's learned life is the mean usage of the instances that wore out on a carrier (retired, not
-written off as a loss), read at their retirement in the group's basis, once there are at least
+An item's learned life is the mean usage of the instances that wore out on a carrier (retired and
+still retired, not written off as a loss), read at their latest retirement in the group's basis,
+once there are at least
 :data:`LEARNED_LIFE_MIN` of them. The person's life wins; both are shown.
 """
 
@@ -59,18 +60,29 @@ async def usage_of(db: AsyncSession, instance_ids: list[int]) -> dict[int, float
 
 
 async def learned_life(db: AsyncSession, item_ids: list[int]) -> dict[int, float | None]:
-    """Each item's mean usage at retirement of its worn-out instances, or None below three."""
+    """Each item's mean usage at retirement of its worn-out instances, or None below three. An
+    instance counts once, by its latest retirement, and only while it is still retired: one a
+    reversal brought back did not wear out."""
     if not item_ids:
         return {}
     result: dict[int, float | None] = dict.fromkeys(item_ids)
+    latest = (
+        select(func.max(SparePartActLine.id))
+        .join(SparePartAct, SparePartAct.id == SparePartActLine.act_id)
+        .where(SparePartAct.kind == "retire", SparePartActLine.instance_id.is_not(None))
+        .group_by(SparePartActLine.instance_id)
+    )
     rows = await db.execute(
         select(SparePartActLine.item_id, func.count(), func.avg(SparePartActLine.usage_at))
         .join(SparePartAct, SparePartAct.id == SparePartActLine.act_id)
+        .join(SparePartInstance, SparePartInstance.id == SparePartActLine.instance_id)
         .join(SparePartItem, SparePartItem.id == SparePartActLine.item_id)
         .join(SparePartGroup, SparePartGroup.id == SparePartItem.group_id)
         .where(
             SparePartActLine.item_id.in_(item_ids),
             SparePartAct.kind == "retire",
+            SparePartInstance.state == "retired",
+            SparePartActLine.id.in_(latest),
             SparePartActLine.instance_id.is_not(None),
             SparePartActLine.usage_at.is_not(None),
             or_(SparePartActLine.value_state.is_(None), SparePartActLine.value_state != "loss"),

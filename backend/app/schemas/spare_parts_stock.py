@@ -123,8 +123,9 @@ class BeforeTrackingIn(BaseModel):
 
 
 class SparePartInstanceUpdate(IgnoresNullForRequiredColumns):
-    """The farm's own mark on a part; null or empty clears it."""
+    """The farm's own mark on a part, and an accessory's serial; null or empty clears either."""
 
     __orm_table__ = "spare_part_instances"
 
     label: str | None = Field(default=None, max_length=64)
+    serial: str | None = Field(default=None, max_length=64)

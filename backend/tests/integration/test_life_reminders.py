@@ -192,6 +192,25 @@ async def test_a_revaluation_that_lifts_life_clears_without_a_message(db_session
     assert (await db_session.get(Printer, printer.id, populate_existing=True)).life_notice is None
 
 
+async def test_a_printer_whose_valuation_is_gone_has_no_notice_left(db_session, printer_factory, announced):
+    """Its only valuation deleted, the printer counts no life: the old notice goes, so a new
+    valuation that reaches its end reminds again."""
+    from backend.app.models.asset_valuation import AssetValuation
+
+    printer = await _commissioned_printer(db_session, printer_factory)
+    printer_id = printer.id
+    await _runtime(db_session, printer_id, 95)
+    await life_reminders.check(printer_id)
+    assert (await db_session.get(Printer, printer_id, populate_existing=True)).life_notice == "soon"
+
+    latest = await db_session.scalar(select(AssetValuation.id).where(AssetValuation.printer_id == printer_id))
+    await asset_valuations.delete_latest(db_session, Subject.printer(printer_id), latest)
+    await db_session.commit()
+    await life_reminders.check(printer_id)
+
+    assert (await db_session.get(Printer, printer_id, populate_existing=True)).life_notice is None
+
+
 async def test_a_valuation_priced_zero_with_life_left_is_ok(db_session, printer_factory, announced):
     printer = await _commissioned_printer(db_session, printer_factory, price=0)
     await _runtime(db_session, printer.id, 10)
@@ -237,14 +256,14 @@ async def test_a_pending_price_is_one_inbox_notice(db_session, printer_factory, 
     printer = await printer_factory()  # never commissioned: a price has no life to go to
     plate = await _item(db_session, "Plate", kind="part", basis="prints")
     await spare_parts_stock.receive(db_session, [ReceiptLine(plate, 1, 12.0)], performer=NOBODY)
-    await spare_parts_stock.install(
+    await spare_parts_stock.install(  # automatic, as a module report installs
         db_session,
         printer_id=printer.id,
         item_id=plate,
         instance_id=None,
         place=None,
         downtime_record_id=None,
-        performer=NOBODY,
+        performer=spare_parts_stock.BAMDUDE,
     )
     lines = spare_parts_stock.needs_action_noted(db_session)
     await db_session.commit()
@@ -273,7 +292,8 @@ async def test_a_separate_item_without_life_needs_action(db_session, printer_fac
     printer = await printer_factory()
     hotend = await _item(db_session, "Hotend", kind="part", basis="hours", separately=True)
     await spare_parts_stock.receive(db_session, [ReceiptLine(hotend, 1, 40.0)], performer=NOBODY)
-    await spare_parts_stock.install(
+    await spare_parts_stock.receive(db_session, [ReceiptLine(hotend, 1, 40.0)], performer=NOBODY)
+    await spare_parts_stock.install(  # a person: the form asked for the life, nothing waits (§4)
         db_session,
         printer_id=printer.id,
         item_id=hotend,
@@ -282,17 +302,31 @@ async def test_a_separate_item_without_life_needs_action(db_session, printer_fac
         downtime_record_id=None,
         performer=NOBODY,
     )
+    assert spare_parts_stock.needs_action_noted(db_session) == []
+    await spare_parts_stock.install(  # automatic, as a module report installs
+        db_session,
+        printer_id=printer.id,
+        item_id=hotend,
+        instance_id=None,
+        place="second",
+        downtime_record_id=None,
+        performer=spare_parts_stock.BAMDUDE,
+    )
     assert len(spare_parts_stock.needs_action_noted(db_session)) == 1
     assert spare_parts_stock.needs_action_noted(db_session) == []  # taken once
     await db_session.commit()
 
     rows = [row for row in await life_reminders.rows(db_session, None) if row.subject.instance_id is not None]
-    assert [(row.needs_action, row.level) for row in rows] == [(True, "ok")]
+    # The mark on the life list is the state (a separate part with no life), whoever installed it;
+    # only the automatic install is announced.
+    assert [(row.needs_action, row.level) for row in rows] == [(True, "ok"), (True, "ok")]
     count = await db_session.scalar(select(func.count()).select_from(UserNotification))
     assert count == 0
 
 
-async def test_the_install_route_announces_after_its_commit(async_client, db_session, printer_factory, monkeypatch):
+async def test_a_persons_install_announces_no_needs_action(async_client, db_session, printer_factory, monkeypatch):
+    """A person installing onto a printer without life was warned by the form; nothing waits and
+    nobody is told (spec §4)."""
     announce = AsyncMock()
     monkeypatch.setattr(life_reminders, "announce_needs_action", announce)
     printer = await printer_factory()
@@ -305,8 +339,7 @@ async def test_the_install_route_announces_after_its_commit(async_client, db_ses
     )
 
     assert response.status_code == 200, response.text
-    (lines,) = [call.args[0] for call in announce.await_args_list]
-    assert len(lines) == 1
+    announce.assert_not_awaited()
 
 
 async def test_a_module_report_announces_after_its_commit(db_session, printer_factory, monkeypatch):

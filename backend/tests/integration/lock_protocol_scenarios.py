@@ -647,7 +647,9 @@ async def scenario_g() -> dict:
     rebind = lambda db: product_routes.update_part(  # noqa: E731
         s["product"], s["shade"], ProductPartUpdate(variant_option_ids=[s["options"]["blue"]]), db, None
     )
-    delete_base = lambda db: product_routes.delete_part(s["product"], s["base"], db, None, creds=_allow())  # noqa: E731
+    delete_base = lambda db: product_routes.delete_part(  # noqa: E731
+        s["product"], s["base"], remove_from_orders=False, db=db, current_user=None, creds=_allow()
+    )
     merge_base_into_shade = lambda db: product_routes.merge_part(  # noqa: E731
         s["product"], s["shade"], ProductPartMerge(source_part_id=s["base"]), db, None, creds=_allow()
     )

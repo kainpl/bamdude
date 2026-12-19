@@ -27,7 +27,7 @@ from backend.app.models.spare_parts_stock import (
 from backend.app.services import asset_valuations, spare_parts_catalog, spare_parts_stock
 from backend.app.services.asset_valuations import Subject
 from backend.app.services.maintenance_reset import NOBODY
-from backend.app.services.spare_parts_stock import Destination, OutLine, ReceiptLine, StockRefusal
+from backend.app.services.spare_parts_stock import BAMDUDE, Destination, OutLine, ReceiptLine, StockRefusal
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
@@ -80,7 +80,8 @@ async def _receive(db, item_id: int, price: float, quantity: int = 1) -> None:
     await db.commit()
 
 
-async def _install(db, item_id: int, *, printer_id=None, carrier=None, instance_id=None, replace=None):
+async def _install(db, item_id: int, *, printer_id=None, carrier=None, instance_id=None, replace=None, by=NOBODY):
+    """An installation; ``by=BAMDUDE`` is the automatic one a printer's module report makes."""
     result = await spare_parts_stock.install(
         db,
         printer_id=printer_id,
@@ -89,7 +90,7 @@ async def _install(db, item_id: int, *, printer_id=None, carrier=None, instance_
         instance_id=instance_id,
         place=None,
         downtime_record_id=None,
-        performer=NOBODY,
+        performer=by,
         replace=replace,
     )
     await db.commit()
@@ -176,11 +177,12 @@ async def test_first_install_adds_price_to_commissioned_printer(db_session, prin
 
 
 async def test_price_waits_on_printer_without_life(db_session, printer_factory):
+    """An automatic install (a module report) onto a carrier without life leaves the price waiting."""
     waiting = await _printer(printer_factory, db_session, residual=None)
     discarded = await _printer(printer_factory, db_session, residual=None)
     nozzle = await _item(db_session, "Nozzle")
     await _receive(db_session, nozzle, 12, quantity=2)
-    act = await _install(db_session, nozzle, printer_id=waiting.id)
+    act = await _install(db_session, nozzle, printer_id=waiting.id, by=BAMDUDE)
     first_id = await _instance_of(db_session, nozzle)
     line = await _line(db_session, act.id, first_id)
     assert (line.value_state, line.value_amount) == ("pending", 12)
@@ -194,7 +196,7 @@ async def test_price_waits_on_printer_without_life(db_session, printer_factory):
     assert (await _line(db_session, act.id, first_id)).value_state == "added"
     assert (await db_session.get(SparePartInstance, first_id, populate_existing=True)).price_to_carrier
 
-    other_act = await _install(db_session, nozzle, printer_id=discarded.id)
+    other_act = await _install(db_session, nozzle, printer_id=discarded.id, by=BAMDUDE)
     other_line = await db_session.scalar(
         select(SparePartActLine).where(SparePartActLine.act_id == other_act.id, SparePartActLine.quantity == -1)
     )
@@ -208,6 +210,34 @@ async def test_price_waits_on_printer_without_life(db_session, printer_factory):
     with pytest.raises(StockRefusal) as twice:
         await spare_parts_stock.discard_pending(db_session, other.id, performer=NOBODY)
     assert twice.value.status == 409
+
+
+async def test_a_manual_install_onto_a_carrier_without_life_routes_nothing(db_session, printer_factory):
+    """A person may install without valuing the carrier: the form warned, the price reaches no print
+    and stays in the repair costs -- nothing waits, nobody is told (spec §4; «потрібна дія» is the
+    automatic install's, §2)."""
+    printer = await _printer(printer_factory, db_session, residual=None)
+    nozzle = await _item(db_session, "Nozzle")
+    await _receive(db_session, nozzle, 12)
+    act = await spare_parts_stock.install(
+        db_session,
+        printer_id=printer.id,
+        item_id=nozzle,
+        instance_id=None,
+        place=None,
+        downtime_record_id=None,
+        performer=NOBODY,
+    )
+    assert spare_parts_stock.needs_action_noted(db_session) == []
+    await db_session.commit()
+    instance_id = await _instance_of(db_session, nozzle)
+    line = await _line(db_session, act.acts[-1].id, instance_id)
+    assert (line.value_state, line.value_amount) == (None, None)
+    assert await db_session.scalar(select(func.count()).select_from(PendingCarrierPrice)) == 0
+
+    await _commission_printer(db_session, printer.id, 800)
+    assert await _residual(db_session, Subject.printer(printer.id)) == 800
+    assert not (await db_session.get(SparePartInstance, instance_id, populate_existing=True)).price_to_carrier
 
 
 async def test_accessory_without_own_depreciation_passes_price(db_session, printer_factory):
@@ -345,6 +375,26 @@ async def test_retire_remainder_default_and_as_loss(db_session, printer_factory,
     assert (line.value_state, line.value_amount) == ("loss", 30)
 
 
+async def test_a_manual_retire_onto_a_carrier_without_life_is_a_loss(db_session, printer_factory, archive_factory):
+    """A person retires a valued part from a printer with no life: its remainder reaches no print --
+    a loss on the line, never a price waiting (the manual rule of §4, as an install's)."""
+    printer = await _printer(printer_factory, db_session, residual=None)
+    nozzle = await _item(db_session, "Nozzle", basis="prints", separately=True, life=40)
+    await _receive(db_session, nozzle, 40)
+    worn, _ = await _worn(db_session, archive_factory, printer, nozzle, used=10)
+    here = await _current(db_session, worn)
+    retire = (
+        await spare_parts_stock.remove(
+            db_session, here.id, Destination(kind="retired", reason="worn out"), performer=NOBODY
+        )
+    ).acts[0]
+    assert spare_parts_stock.needs_action_noted(db_session) == []
+    await db_session.commit()
+    line = await _line(db_session, retire.id, worn)
+    assert (line.value_state, line.value_amount) == ("loss", 30)
+    assert await db_session.scalar(select(func.count()).select_from(PendingCarrierPrice)) == 0
+
+
 async def test_shelf_write_off_of_a_valued_instance_is_a_loss(db_session, printer_factory, archive_factory):
     printer = await _printer(printer_factory, db_session)
     nozzle = await _item(db_session, "Nozzle", basis="prints", separately=True, life=40)
@@ -454,7 +504,7 @@ async def test_reversal_of_a_waiting_price_reverses_it(db_session, printer_facto
     printer = await _printer(printer_factory, db_session, residual=None)
     nozzle = await _item(db_session, "Nozzle")
     await _receive(db_session, nozzle, 12)
-    act = await _install(db_session, nozzle, printer_id=printer.id)
+    act = await _install(db_session, nozzle, printer_id=printer.id, by=BAMDUDE)
     await spare_parts_stock.reverse(db_session, act.id, performer=NOBODY, note=None)
     await db_session.commit()
     pending = await db_session.scalar(select(PendingCarrierPrice))
@@ -488,8 +538,8 @@ async def test_deleted_printer_discards_pending(db_session, printer_factory):
     ams = await _item(db_session, "AMS", kind="ams")
     await _receive(db_session, nozzle, 12)
     await _receive(db_session, ams, 300)
-    await _install(db_session, nozzle, printer_id=printer.id)
-    await _install(db_session, ams, printer_id=printer.id)
+    await _install(db_session, nozzle, printer_id=printer.id, by=BAMDUDE)
+    await _install(db_session, ams, printer_id=printer.id, by=BAMDUDE)
     ams_id = await _instance_of(db_session, ams)
 
     from datetime import datetime, timezone
@@ -517,3 +567,22 @@ async def test_switched_off_routes_no_money(db_session, printer_factory):
     act = await _install(db_session, nozzle, printer_id=printer.id)
     assert await _residual(db_session, Subject.printer(printer.id)) == 800
     assert (await _line(db_session, act.id, await _instance_of(db_session, nozzle))).value_state is None
+
+
+async def test_a_commission_with_the_switch_off_takes_no_waiting_price(db_session, printer_factory):
+    """Money is routed only while «Extended maintenance» is on: a printer valued with it off leaves
+    the prices that wait on it waiting, for when it is back on."""
+    printer = await _printer(printer_factory, db_session, residual=None)
+    printer_id = printer.id
+    nozzle = await _item(db_session, "Nozzle")
+    await _receive(db_session, nozzle, 12)
+    await _install(db_session, nozzle, printer_id=printer_id, by=BAMDUDE)
+    setting = await db_session.scalar(select(Settings).where(Settings.key == "extended_maintenance_enabled"))
+    setting.value = "false"
+    await db_session.commit()
+
+    await _commission_printer(db_session, printer_id, 800)
+
+    assert await _residual(db_session, Subject.printer(printer_id)) == 800
+    pending = await db_session.scalar(select(PendingCarrierPrice))
+    assert pending.state == "pending"

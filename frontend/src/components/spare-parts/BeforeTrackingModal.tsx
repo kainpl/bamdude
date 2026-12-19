@@ -2,7 +2,8 @@
  * A part that was on the printer before BamDude tracked it: no batch and no price, just the part
  * as it is — the day it went on, the printer's hours then (today's by default), the hours it had
  * worked before that, its place and the farm's own label. Today is sent as no moment: the server
- * takes its own now, so a computer whose clock runs ahead is not refused for a future date.
+ * takes its own now, so a computer whose clock runs ahead is not refused for a future date. Opened
+ * for a serial the printer reports (`initialSerial`), the form starts with it.
  */
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -22,6 +23,7 @@ export function BeforeTrackingModal({
   printerId,
   printerModel,
   totalHours,
+  initialSerial,
   onClose,
   onDone,
 }: {
@@ -29,6 +31,8 @@ export function BeforeTrackingModal({
   printerModel: string | null;
   /** The printer's hours now: the default for its hours when the part went on. */
   totalHours: number | null;
+  /** A serial the printer reports that the stock lacks: the accessory being entered. */
+  initialSerial?: string;
   onClose: () => void;
   onDone?: () => void;
 }) {
@@ -41,7 +45,7 @@ export function BeforeTrackingModal({
   const [prior, setPrior] = useState('0');
   const [place, setPlace] = useState('');
   const [label, setLabel] = useState('');
-  const [serial, setSerial] = useState('');
+  const [serial, setSerial] = useState(initialSerial ?? '');
   const [error, setError] = useState<string | null>(null);
 
   const save = useMutation({
@@ -113,7 +117,7 @@ export function BeforeTrackingModal({
             <label htmlFor="before-tracking-label" className={LABEL}>{t('spareParts.itemPage.label')}</label>
             <input id="before-tracking-label" type="text" maxLength={64} value={label} onChange={(e) => setLabel(e.target.value)} className={DOWNTIME_FIELD} />
           </div>
-          {item && item.kind !== 'part' && (
+          {(item ? item.kind !== 'part' : initialSerial != null) && (
             <div className="space-y-1">
               <label htmlFor="before-tracking-serial" className={LABEL}>{t('spareParts.beforeTracking.serial')}</label>
               <input id="before-tracking-serial" type="text" maxLength={64} value={serial} onChange={(e) => setSerial(e.target.value)} className={DOWNTIME_FIELD} />

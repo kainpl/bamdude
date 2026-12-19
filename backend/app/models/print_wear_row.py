@@ -26,7 +26,8 @@ class PrintWearRow(Base):
     written (NULL = no valuation, never 0) and that rate. Written once by ``services/wear_cost.py``,
     never recomputed; the subject is named by id and by a snapshot, so the row outlives a rename.
     A row a Git restore brings back is ``restored``: history for the print's breakdown and total,
-    never part of a usage counter.
+    never part of a usage counter. Deleting the print's archive detaches its rows (``archive_id``
+    NULL): the record goes, the wear it counted stays -- as a printer's counters keep a deleted print.
     """
 
     __tablename__ = "print_wear_rows"
@@ -40,7 +41,7 @@ class PrintWearRow(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    archive_id: Mapped[int] = mapped_column(ForeignKey("print_archives.id", ondelete="CASCADE"), nullable=False)
+    archive_id: Mapped[int | None] = mapped_column(ForeignKey("print_archives.id", ondelete="SET NULL"), nullable=True)
     instance_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_instances.id"), nullable=True)
     subject_code: Mapped[str] = mapped_column(String(32), nullable=False)
     subject_name: Mapped[str] = mapped_column(String(255), nullable=False)

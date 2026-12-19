@@ -24,7 +24,7 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core import printer_scope
@@ -60,6 +60,8 @@ class LifeRow:
     level: Level
     needs_action: bool
     pending_amount: float | None
+    #: The waiting prices behind ``pending_amount`` -- what a person lets go from the row.
+    pending_ids: tuple[int, ...] = ()
 
 
 def _level(life: float | None, left: float | None) -> Level:
@@ -97,20 +99,23 @@ async def _valuations(db: AsyncSession, subjects_where) -> dict[tuple[str, int],
     return out
 
 
-async def _pending(db: AsyncSession) -> dict[tuple[str, int], float]:
-    out: dict[tuple[str, int], float] = {}
-    for printer_id, instance_id, amount in await db.execute(
+async def _pending(db: AsyncSession) -> dict[tuple[str, int], tuple[float, tuple[int, ...]]]:
+    """Each carrier's waiting prices: their sum and their ids, oldest first."""
+    out: dict[tuple[str, int], tuple[float, tuple[int, ...]]] = {}
+    for pending_id, printer_id, instance_id, amount in await db.execute(
         select(
+            PendingCarrierPrice.id,
             PendingCarrierPrice.printer_id,
             PendingCarrierPrice.carrier_instance_id,
-            func.sum(PendingCarrierPrice.amount),
+            PendingCarrierPrice.amount,
         )
         .where(PendingCarrierPrice.state == "pending")
-        .group_by(PendingCarrierPrice.printer_id, PendingCarrierPrice.carrier_instance_id)
+        .order_by(PendingCarrierPrice.id)
     ):
         key = ("instance", instance_id) if instance_id is not None else ("printer", printer_id)
         if key[1] is not None:
-            out[key] = out.get(key, 0.0) + float(amount or 0)
+            total, ids = out.get(key, (0.0, ()))
+            out[key] = (total + float(amount or 0), (*ids, pending_id))
     return out
 
 
@@ -132,7 +137,7 @@ async def _printer_rows(db: AsyncSession, printers: list[Printer], pending: dict
     rows = []
     for printer in printers:
         own = valuations.get(("printer", printer.id))
-        waiting = pending.get(("printer", printer.id))
+        waiting, waiting_ids = pending.get(("printer", printer.id), (None, ()))
         if not own and waiting is None:
             continue
         used = life = left = None
@@ -150,6 +155,7 @@ async def _printer_rows(db: AsyncSession, printers: list[Printer], pending: dict
                 level=_level(life, left),
                 needs_action=waiting is not None,
                 pending_amount=waiting,
+                pending_ids=waiting_ids,
             )
         )
     return rows
@@ -226,7 +232,7 @@ async def _instance_rows(
             used = used_now
             left = None if life is None else max(0.0, life - used_now)
             no_life = separate and life is None
-        waiting = pending.get(("instance", instance.id))
+        waiting, waiting_ids = pending.get(("instance", instance.id), (None, ()))
         name = labels.get(item.id, ("", ""))[0]
         label = f"{name} ({code_for('spare_part_instance', instance.id)})"
         if instance.serial:
@@ -243,6 +249,7 @@ async def _instance_rows(
                 level=_level(life, left),
                 needs_action=no_life or waiting is not None,
                 pending_amount=waiting,
+                pending_ids=waiting_ids,
             )
         )
     return rows
@@ -313,6 +320,10 @@ async def _check(printer_id: int) -> None:
                 await db.execute(update(Printer).where(Printer.id == printer_id).values(life_notice=level))
             else:
                 await spare_parts_stock.set_life_notice(db, row.subject.instance_id, level)
+        # A printer that counts no life any more (its valuations deleted) keeps no old notice: a
+        # new valuation that reaches its end reminds again.
+        if printer.life_notice is not None and not any(row.subject.printer_id is not None for row in subjects):
+            await db.execute(update(Printer).where(Printer.id == printer_id).values(life_notice=None))
         await db.commit()
         if announce:
             await notification_service.on_maintenance_due(printer_id, printer.name or "", announce, db)
