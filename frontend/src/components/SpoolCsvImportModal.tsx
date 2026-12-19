@@ -1,16 +1,15 @@
 import { useState, useRef, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Upload, FileText, Loader2, CheckCircle, XCircle, MinusCircle, Wand2, AlertTriangle, Copy } from 'lucide-react';
-import { api, type CsvExportOptions, type CsvImportOptions, type CsvImportPreview, type CsvImportRow, type SpoolListParams } from '../api/client';
+import { api, type CsvImportOptions, type CsvImportPreview, type CsvImportRow } from '../api/client';
 import { getSwatchStyle } from '../utils/colors';
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { Select } from './Select';
 
 // The chosen locale knobs outlive the dialog — the same spreadsheet produces
-// the next file too.
+// the next file too. (The export's live in TableExportModal.)
 const IMPORT_OPTS_KEY = 'bamdude-csv-import-options';
-const EXPORT_OPTS_KEY = 'bamdude-csv-export-options';
 
 function loadOpts<T>(storageKey: string, fallback: T): T {
   try {
@@ -325,89 +324,6 @@ export function SpoolCsvImportModal({ onClose, onImported }: SpoolCsvImportModal
           ) : (
             t('inventory.csv.noValidRows', 'No valid rows')
           )}
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
-
-/**
- * Export options (#csv-locale-options): the same locale knobs as the import,
- * chosen BEFORE the download because the next stop is usually a spreadsheet —
- * a European locale wants ';' cells and ',' decimals, and Windows Excel needs
- * the BOM to read UTF-8 at all.
- */
-export function SpoolCsvExportModal({ onClose, filters }: { onClose: () => void; filters: SpoolListParams }) {
-  const { t } = useTranslation();
-  const [options, setOptions] = useState<CsvExportOptions>(() =>
-    loadOpts<CsvExportOptions>(EXPORT_OPTS_KEY, { encoding: 'utf-8', delimiter: 'comma', decimal: 'dot' }));
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const setOption = (patch: Partial<CsvExportOptions>) => {
-    const next = { ...options, ...patch };
-    setOptions(next);
-    saveOpts(EXPORT_OPTS_KEY, next);
-  };
-
-  const handleExport = async () => {
-    setExporting(true);
-    setError(null);
-    try {
-      await api.exportSpoolsCsv(options, filters);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('inventory.csv.exportError', 'Export failed'));
-      setExporting(false);
-    }
-  };
-
-  return (
-    <Modal onClose={onClose} title={t('inventory.csv.exportTitle', 'Export spools to CSV')} size="md">
-      <div className="p-4 space-y-4">
-        <p className="text-xs text-bambu-gray">
-          {t('inventory.csv.exportHint', 'Exports every spool matching the current filters, not just this page. Match your spreadsheet: a European locale wants semicolons and comma decimals; Excel on Windows needs UTF-8 + BOM.')}
-        </p>
-        <div className="flex flex-wrap gap-3">
-          <OptionSelect
-            label={t('inventory.csv.optEncoding', 'Encoding')}
-            value={options.encoding ?? 'utf-8'}
-            choices={[
-              { value: 'utf-8', label: 'UTF-8' },
-              { value: 'utf-8-bom', label: t('inventory.csv.optUtf8Bom', 'UTF-8 + BOM (Excel)') },
-            ]}
-            onChange={(v) => setOption({ encoding: v as CsvExportOptions['encoding'] })}
-          />
-          <OptionSelect
-            label={t('inventory.csv.optDelimiter', 'Delimiter')}
-            value={options.delimiter ?? 'comma'}
-            choices={[
-              { value: 'comma', label: t('inventory.csv.optComma', 'Comma (,)') },
-              { value: 'semicolon', label: t('inventory.csv.optSemicolon', 'Semicolon (;)') },
-              { value: 'tab', label: t('inventory.csv.optTab', 'Tab') },
-            ]}
-            onChange={(v) => setOption({ delimiter: v as CsvExportOptions['delimiter'] })}
-          />
-          <OptionSelect
-            label={t('inventory.csv.optDecimal', 'Decimal mark')}
-            value={options.decimal ?? 'dot'}
-            choices={[
-              { value: 'dot', label: t('inventory.csv.optDot', 'Dot (.)') },
-              { value: 'comma', label: t('inventory.csv.optComma', 'Comma (,)') },
-            ]}
-            onChange={(v) => setOption({ decimal: v as CsvExportOptions['decimal'] })}
-          />
-        </div>
-        {error && <p className="text-sm text-red-700 dark:text-red-300 break-words">{error}</p>}
-      </div>
-      <div className="p-4 border-t border-bambu-dark-tertiary flex justify-end gap-2">
-        <Button variant="secondary" onClick={onClose} disabled={exporting}>
-          {t('common.cancel')}
-        </Button>
-        <Button onClick={handleExport} disabled={exporting}>
-          {exporting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-          {t('inventory.csv.exportButton', 'Export')}
         </Button>
       </div>
     </Modal>

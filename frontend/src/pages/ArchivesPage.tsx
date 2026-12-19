@@ -5,7 +5,7 @@ import { hasWearFact } from '../utils/archiveWear';
 import { hasEnergyFact } from '../utils/archiveEnergy';
 import { preheatNoteText } from '../utils/queuePreheat';
 import { RecoveryEndTime } from '../components/RecoveryEndTime';
-import { useState, useRef, useEffect, useCallback, useId, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -109,7 +109,10 @@ import { SwapDeclarationModal } from '../components/SwapDeclarationModal';
 import { BatchTagModal } from '../components/BatchTagModal';
 import { BatchAssignOrderModal } from '../components/projects/BatchAssignOrderModal';
 import { CalendarView } from '../components/CalendarView';
-import { computeDateRange, localToday } from '../utils/statsDateRange';
+import { TableExportModal } from '../components/TableExportModal';
+import { PeriodPicker } from '../components/PeriodPicker';
+import { usePeriodState } from '../hooks/usePeriodState';
+import { calendarRange, periodRange, type PeriodState } from '../utils/period';
 import { ListViewToggle } from '../components/ListViewToggle';
 import { usePersistedState, parseArchivesView, type ArchivesView } from '../hooks/usePersistedState';
 import { QRCodeModal } from '../components/QRCodeModal';
@@ -2999,8 +3002,14 @@ export function ArchivesPage() {
   const [collection, setCollection] = useState<Collection>(() =>
     (localStorage.getItem('archiveCollection') as Collection) || 'all'
   );
-  const [showExportMenu, setShowExportMenu] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
+  // The date period, as Stats has it; applied with the collection (both hold).
+  const [period, setPeriodState] = usePeriodState('archivePeriod');
+  const setPeriod = (next: PeriodState) => {
+    setPeriodState(next);
+    setPage(1);
+  };
+  const periodDays = periodRange(period);
+  const [showExport, setShowExport] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [showTagManagement, setShowTagManagement] = useState(false);
   const [highlightedArchiveId, setHighlightedArchiveId] = useState<number | null>(null);
@@ -3044,6 +3053,8 @@ export function ArchivesPage() {
     all: perPage === -1 ? true : undefined,
     printer_id: filterPrinter || undefined,
     library_file_id: filterLibraryFile || undefined,
+    date_from: periodDays.dateFrom,
+    date_to: periodDays.dateTo,
     search: debouncedSearch || undefined,
     collection: collection !== 'all' ? collection : undefined,
     material: filterMaterial || undefined,
@@ -3150,11 +3161,11 @@ export function ArchivesPage() {
     staleTime: 60_000,
   });
 
-  // Calendar: fetch last 30 days (separate lightweight query). LOCAL days — the
-  // server cuts them in this browser's zone, so a UTC date left today's cell
-  // empty for the first hours after midnight east of UTC.
-  const calendarDateFrom = useMemo(() => computeDateRange('last-30').dateFrom, []);
-  const calendarDateTo = useMemo(() => localToday(), []);
+  // Calendar: the chosen period – the last 30 days on All Time, at most a year
+  // (separate lightweight query). LOCAL days — the server cuts them in this
+  // browser's zone, so a UTC date left today's cell empty for the first hours
+  // after midnight east of UTC.
+  const { dateFrom: calendarDateFrom, dateTo: calendarDateTo } = calendarRange(periodDays);
 
   const { data: calendarAggregate } = useQuery({
     queryKey: ['archives-calendar', calendarDateFrom, calendarDateTo],
@@ -3379,10 +3390,11 @@ export function ArchivesPage() {
     setFilterTag(null);
     clearLibraryFileFilter();
     setFilterUnchecked(false);
+    setPeriodState({ preset: 'all-time' });
     setPage(1);
   };
 
-  const hasTopFilters = search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag;
+  const hasTopFilters = period.preset !== 'all-time' || search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag;
 
   // Keyboard shortcuts. Archive uploads were removed in 0.4.2 (Audit-1):
   // archives are now strictly the print history of record — drag-drop +
@@ -3540,84 +3552,10 @@ export function ArchivesPage() {
 
           <div className="w-px h-6 bg-bambu-dark-tertiary" />
 
-          {/* Export dropdown */}
-          <div className="relative">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowExportMenu(!showExportMenu)}
-              disabled={isExporting}
-            >
-              {isExporting ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4 mr-2" />
-              )}
-              {t('common.export')}
-            </Button>
-            {showExportMenu && (
-              <div className="absolute right-0 top-full mt-1 w-48 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl z-20">
-                <button
-                  className="w-full px-4 py-2 text-left text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center gap-2 rounded-t-lg"
-                  onClick={async () => {
-                    setShowExportMenu(false);
-                    setIsExporting(true);
-                    try {
-                      const { blob, filename } = await api.exportArchives({
-                        format: 'csv',
-                        printerId: filterPrinter || undefined,
-                        status: collection === 'failed' ? 'failed' : undefined,
-                        search: search || undefined,
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showToast(t('archives.toast.exportDownloaded'));
-                    } catch {
-                      showToast(t('archives.toast.exportFailed'), 'error');
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                >
-                  <FileText className="w-4 h-4" />
-                  {t('archives.page.exportAsCsv')}
-                </button>
-                <button
-                  className="w-full px-4 py-2 text-left text-white hover:bg-bambu-dark-tertiary transition-colors flex items-center gap-2 rounded-b-lg"
-                  onClick={async () => {
-                    setShowExportMenu(false);
-                    setIsExporting(true);
-                    try {
-                      const { blob, filename } = await api.exportArchives({
-                        format: 'xlsx',
-                        printerId: filterPrinter || undefined,
-                        status: collection === 'failed' ? 'failed' : undefined,
-                        search: search || undefined,
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showToast(t('archives.toast.exportDownloaded'));
-                    } catch {
-                      showToast(t('archives.toast.exportFailed'), 'error');
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  {t('archives.page.exportAsExcel')}
-                </button>
-              </div>
-            )}
-          </div>
+          <Button variant="outline" size="sm" onClick={() => setShowExport(true)}>
+            <FileSpreadsheet className="w-4 h-4 mr-2" />
+            {t('common.export')}
+          </Button>
           {/* Compare button (only when 2-5 items selected) */}
           {selectedIds.size >= 2 && selectedIds.size <= 5 && (
             <Button
@@ -3652,17 +3590,21 @@ export function ArchivesPage() {
       {/* Filters (hidden in log/calendar views) */}
       {(viewMode === 'grid' || viewMode === 'list') && (
         <div className="flex flex-col gap-2 mb-4 p-3 bg-bambu-dark-secondary rounded-lg border border-bambu-dark-tertiary">
-          {/* Search - full width */}
-          <div className="w-full relative h-9">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder={t('archives.searchPlaceholder')}
-              className="w-full h-9 pl-10 pr-4 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:border-bambu-green focus:outline-none"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+          {/* Search across the row, the period at its end. Not in the
+              scrolling row below: an overflow box would clip the popover. */}
+          <div className="flex items-center gap-2 w-full">
+            <div className="flex-1 min-w-0 relative h-9">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder={t('archives.searchPlaceholder')}
+                className="w-full h-9 pl-10 pr-4 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:border-bambu-green focus:outline-none"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <PeriodPicker value={period} onChange={setPeriod} />
           </div>
           {/* Filters - horizontal scroll on mobile */}
           <div className="flex gap-2 md:gap-3 overflow-x-auto pb-1 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 md:flex-wrap scrollbar-hide w-full">
@@ -3906,23 +3848,30 @@ export function ArchivesPage() {
       {/* Archives */}
       {isLoading ? (
         <LoadingBlock label={t('archives.loadingArchives')} className="py-12 text-bambu-gray" />
+      ) : viewMode === 'calendar' ? (
+        // Before the empty list: the calendar draws its own days and carries the
+        // period button, which an empty period must not take away.
+        <Card className="p-4">
+          <div className="flex justify-end mb-3">
+            <PeriodPicker value={period} onChange={setPeriod} />
+          </div>
+          <CalendarView
+            buckets={calendarAggregate?.buckets || []}
+            printerMap={printerMap}
+            dateFrom={calendarDateFrom}
+            dateTo={calendarDateTo}
+          />
+        </Card>
       ) : archives?.length === 0 ? (
         <Card>
           <CardContent className="text-center py-12">
             <p className="text-bambu-gray">
-              {search ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
+              {hasTopFilters ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
             </p>
             <p className="text-sm text-bambu-gray mt-2">
               {t('archives.page.archivesAutoCreated')}
             </p>
           </CardContent>
-        </Card>
-      ) : viewMode === 'calendar' ? (
-        <Card className="p-4">
-          <CalendarView
-            buckets={calendarAggregate?.buckets || []}
-            printerMap={printerMap}
-          />
         </Card>
       ) : viewMode === 'grid' ? (
         <>
@@ -4033,6 +3982,15 @@ export function ArchivesPage() {
       )}
 
       {/* Compare Archives Modal */}
+      {showExport && (
+        <TableExportModal
+          title={t('archives.export.title')}
+          hint={t('archives.export.hint')}
+          onClose={() => setShowExport(false)}
+          createLink={(options) => api.createArchiveExportLink(archiveParams, options)}
+        />
+      )}
+
       {showCompareModal && selectedIds.size >= 2 && selectedIds.size <= 5 && (
         <CompareArchivesModal
           archiveIds={Array.from(selectedIds)}

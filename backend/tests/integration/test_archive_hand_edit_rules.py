@@ -509,11 +509,6 @@ async def test_export_includes_the_end_day_in_the_callers_zone(async_client, arc
     day = await _exported_names(async_client, "date_from=2026-11-19&date_to=2026-11-19")
     assert day == {"first-hour", "evening"}
 
-    # A full timestamp is an instant: an offset is converted, a bare one is UTC as before.
-    upto = await _exported_names(async_client, "date_to=2026-11-19T00:00:00%2B02:00")
-    assert upto == {"before"}
-    assert await _exported_names(async_client, "date_to=2026-11-18T22:00:00") == {"before"}
-
 
 @pytest.mark.parametrize("format", ["csv", "xlsx"])
 async def test_archive_spreadsheets_keep_text_literal(async_client, archive_factory, printer_factory, format):
@@ -538,11 +533,12 @@ async def test_archive_spreadsheets_keep_text_literal(async_client, archive_fact
         assert (sheet["B2"].data_type, sheet["B2"].value) == ("n", 42)
 
 
-@pytest.mark.parametrize("bad", ["yesterday", "2026-13-40", "0000-00-00T00:00:00%2B00:00"])
+@pytest.mark.parametrize("bad", ["yesterday", "2026-13-40", "0000-00-00T00:00:00%2B00:00", "2026-11-19T10:30:00"])
 async def test_export_refuses_an_unreadable_date(async_client, bad):
+    """The export takes the list's dates: calendar days, nothing else (an instant included)."""
     response = await async_client.get(f"/api/v1/archives/export?format=csv&date_to={bad}")
 
-    assert response.status_code == 400
+    assert response.status_code == 422
 
 
 # --- recalculate: a usage row without a price is not "tracked" -------------------------------------------

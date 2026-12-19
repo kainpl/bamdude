@@ -20,7 +20,6 @@ import {
   Calculator,
   Coins,
   Calendar,
-  ChevronDown,
   BarChart3,
   Unplug,
   Wrench,
@@ -48,21 +47,10 @@ import { getCurrencySymbol } from '../utils/currency';
 import { formatWeight } from '../utils/weight';
 import { formatDuration, hourOfDayLabel, localDateOfBucket, weekdayShortLabels } from '../utils/date';
 import { MetricToggle, type Metric } from '../components/MetricToggle';
-import { computeDateRange, localToday, type TimeframePreset } from '../utils/statsDateRange';
-
-// Timeframe types and helpers
-
-interface TimeframeState {
-  preset: TimeframePreset;
-  dateFrom: string | undefined; // YYYY-MM-DD
-  dateTo: string | undefined;   // YYYY-MM-DD
-}
-
-const TIMEFRAME_PRESETS: TimeframePreset[] = [
-  'today', 'this-week', 'this-month',
-  'last-7', 'last-30', 'last-90',
-  'this-year', 'all-time',
-];
+import { type TimeframePreset } from '../utils/statsDateRange';
+import { PeriodPicker } from '../components/PeriodPicker';
+import { usePeriodState } from '../hooks/usePeriodState';
+import { periodRange } from '../utils/period';
 
 // Constants
 // Hours and weekdays are named by the UI language (utils/date), never a fixed
@@ -889,8 +877,8 @@ function FailureAnalysisWidget({ size = 1, dateFrom, dateTo, preset }: {
       ? [dateFrom, dateTo]
           .filter((d): d is string => Boolean(d))
           .map((d) => localDateOfBucket(d).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' }))
-          .join(' – ') || t('stats.timeframe.custom')
-      : t(`stats.timeframe.${preset}`);
+          .join(' – ') || t('common.period.custom')
+      : t(`common.period.${preset}`);
     return <p className="text-bambu-gray text-center py-4">{t('stats.noPrintDataForRange', { range: rangeLabel })}</p>;
   }
 
@@ -1105,29 +1093,9 @@ export function StatsPage() {
   const [dashboardKey, setDashboardKey] = useState(0);
   const [hiddenCount, setHiddenCount] = useState(0);
   const [isRecalculating, setIsRecalculating] = useState(false);
-  const [timeframe, setTimeframe] = useState<TimeframeState>(() => {
-    try {
-      const saved = localStorage.getItem('bambusy-stats-timeframe');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.preset) return parsed;
-      }
-    } catch { /* ignore */ }
-    return { preset: 'all-time', dateFrom: undefined, dateTo: undefined };
-  });
-  const [showTimeframePicker, setShowTimeframePicker] = useState(false);
-
-  // Persist timeframe selection
-  useEffect(() => {
-    localStorage.setItem('bambusy-stats-timeframe', JSON.stringify(timeframe));
-  }, [timeframe]);
-
-  const effectiveDateRange = useMemo(() => {
-    if (timeframe.preset === 'custom') {
-      return { dateFrom: timeframe.dateFrom, dateTo: timeframe.dateTo };
-    }
-    return computeDateRange(timeframe.preset);
-  }, [timeframe]);
+  // The key predates the shared picker: a saved choice survives the move.
+  const [timeframe, setTimeframe] = usePeriodState('bambusy-stats-timeframe');
+  const effectiveDateRange = useMemo(() => periodRange(timeframe), [timeframe]);
 
   // Read hidden count from localStorage
   useEffect(() => {
@@ -1382,91 +1350,7 @@ export function StatsPage() {
               </div>
             )}
           </div>
-          {/* Timeframe Selector */}
-          <div className="relative">
-            <Button
-              variant="outline"
-              onClick={() => setShowTimeframePicker(!showTimeframePicker)}
-            >
-              <Calendar className="w-4 h-4" />
-              {t(`stats.timeframe.${timeframe.preset}`)}
-              <ChevronDown className="w-3 h-3" />
-            </Button>
-
-            {showTimeframePicker && (
-              <>
-                {/* not-a-modal: popover */}
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setShowTimeframePicker(false)}
-                />
-                <div className="absolute right-0 top-full mt-1 w-64 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg shadow-xl z-20 p-2">
-                  {TIMEFRAME_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      className={`w-full px-3 py-2 text-left text-sm rounded-md transition-colors ${
-                        timeframe.preset === preset
-                          ? 'bg-bambu-green text-white'
-                          : 'text-white hover:bg-bambu-dark-tertiary'
-                      }`}
-                      onClick={() => {
-                        setTimeframe({ preset, dateFrom: undefined, dateTo: undefined });
-                        setShowTimeframePicker(false);
-                      }}
-                    >
-                      {t(`stats.timeframe.${preset}`)}
-                    </button>
-                  ))}
-
-                  <div className="border-t border-bambu-dark-tertiary my-2" />
-
-                  <button
-                    className={`w-full px-3 py-2 text-left text-sm rounded-md transition-colors ${
-                      timeframe.preset === 'custom'
-                        ? 'bg-bambu-green text-white'
-                        : 'text-white hover:bg-bambu-dark-tertiary'
-                    }`}
-                    onClick={() => setTimeframe(prev => ({ ...prev, preset: 'custom' }))}
-                  >
-                    {t('stats.timeframe.custom')}
-                  </button>
-
-                  {timeframe.preset === 'custom' && (
-                    <div className="mt-2 px-1 pb-1 space-y-2">
-                      <div>
-                        <label className="text-xs text-bambu-gray block mb-1">{t('stats.timeframe.from')}</label>
-                        <input
-                          type="date"
-                          value={timeframe.dateFrom || ''}
-                          max={timeframe.dateTo || localToday()}
-                          onChange={(e) => setTimeframe(prev => ({ ...prev, dateFrom: e.target.value || undefined }))}
-                          className="w-full bg-bambu-dark border border-bambu-dark-tertiary rounded-md px-3 py-1.5 text-sm text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs text-bambu-gray block mb-1">{t('stats.timeframe.to')}</label>
-                        <input
-                          type="date"
-                          value={timeframe.dateTo || ''}
-                          min={timeframe.dateFrom}
-                          max={localToday()}
-                          onChange={(e) => setTimeframe(prev => ({ ...prev, dateTo: e.target.value || undefined }))}
-                          className="w-full bg-bambu-dark border border-bambu-dark-tertiary rounded-md px-3 py-1.5 text-sm text-white"
-                        />
-                      </div>
-                      <Button
-                        variant="primary"
-                        onClick={() => setShowTimeframePicker(false)}
-                        className="w-full"
-                      >
-                        {t('common.apply')}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          <PeriodPicker value={timeframe} onChange={setTimeframe} />
         </div>
       </div>
 

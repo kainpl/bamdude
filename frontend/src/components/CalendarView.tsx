@@ -5,6 +5,7 @@ import type { AggregateBucket } from '../api/client';
 import { api } from '../api/client';
 import { formatTimeOnly, parseUTCDate, type TimeFormat } from '../utils/date';
 import { getArchiveStatusBadge, isFailureStatus } from '../utils/archiveStatus';
+import { calendarRange } from '../utils/period';
 
 interface CalendarViewProps {
   /**
@@ -18,11 +19,15 @@ interface CalendarViewProps {
    */
   buckets: AggregateBucket[];
   printerMap?: Map<number, string>;
+  /** The days to draw (`YYYY-MM-DD`, local, both included) – the page's
+   *  `calendarRange`. Without them, the last 30 days. */
+  dateFrom?: string;
+  dateTo?: string;
 }
 
 // Day names resolved via Intl at render time for proper localization
 
-export function CalendarView({ buckets, printerMap }: CalendarViewProps) {
+export function CalendarView({ buckets, printerMap, dateFrom, dateTo }: CalendarViewProps) {
   const { t } = useTranslation();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
@@ -47,18 +52,18 @@ export function CalendarView({ buckets, printerMap }: CalendarViewProps) {
   });
   const selectedArchives = dayPage?.data ?? [];
 
-  // Build list of last 30 days (today first, 29 days back last)
+  // The days of the range, its last day first (local midnights).
   const days = useMemo(() => {
+    const range = calendarRange({ dateFrom, dateTo });
+    const [fy, fm, fd] = range.dateFrom.split('-').map(Number);
+    const [ty, tm, td] = range.dateTo.split('-').map(Number);
+    const first = new Date(fy, fm - 1, fd);
     const result: Date[] = [];
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    for (let i = 0; i <= 29; i++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
+    for (let d = new Date(ty, tm - 1, td); d >= first; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1)) {
       result.push(d);
     }
     return result;
-  }, []);
+  }, [dateFrom, dateTo]);
 
   // A print's day is the day it was CREATED (`started`, keyed on `created_at`) —
   // the same axis, in the same zone, as the list an opened day shows
@@ -80,7 +85,7 @@ export function CalendarView({ buckets, printerMap }: CalendarViewProps) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  // Stats for the 30-day period
+  // Totals of the range drawn
   const totalPrints = buckets.reduce((sum, b) => sum + b.started.prints, 0);
   const successCount = buckets.reduce((sum, b) => sum + b.started.completed, 0);
   const failedCount = buckets.reduce((sum, b) => sum + b.started.failed, 0);
@@ -106,7 +111,7 @@ export function CalendarView({ buckets, printerMap }: CalendarViewProps) {
         <div className="grid grid-cols-3 gap-4 text-center mb-4">
           <div>
             <div className="text-2xl font-bold text-white">{totalPrints}</div>
-            <div className="text-xs text-bambu-gray">{t('archives.calendar.totalPrints', 'Prints (30 days)')}</div>
+            <div className="text-xs text-bambu-gray">{t('archives.calendar.totalPrints')}</div>
           </div>
           <div>
             <div className="text-2xl font-bold text-green-700 dark:text-green-400">{successCount}</div>

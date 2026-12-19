@@ -886,6 +886,34 @@ export default {
   // Common
   common: {
     showPassword: 'Show password',
+    period: {
+      'today': 'Today',
+      'this-week': 'This Week',
+      'this-month': 'This Month',
+      'last-7': 'Last 7 Days',
+      'last-30': 'Last 30 Days',
+      'last-90': 'Last 90 Days',
+      'this-year': 'This Year',
+      'all-time': 'All Time',
+      'custom': 'Custom Range',
+      from: 'From',
+      to: 'To'
+    },
+    tableExport: {
+      format: 'Format',
+      formatCsv: 'CSV',
+      formatXlsx: 'Excel (XLSX)',
+      encoding: 'Encoding',
+      delimiter: 'Delimiter',
+      decimal: 'Decimal mark',
+      utf8Bom: 'UTF-8 + BOM (Excel)',
+      comma: 'Comma (,)',
+      semicolon: 'Semicolon (;)',
+      tab: 'Tab',
+      dot: 'Dot (.)',
+      export: 'Export',
+      failed: 'Export failed'
+    },
     filterHint: {
       status: 'Filter by status',
       location: 'Filter by location',
@@ -2440,6 +2468,10 @@ export default {
     originalPrintNotVisible: 'Original print not visible - try clearing filters',
     linkedArchiveNotVisible: 'The linked archive is not in the current list - try clearing filters',
     noArchivesYet: 'No archives yet',
+    export: {
+      title: 'Export archives',
+      hint: 'Exports every print matching the current filters and period, in the list\'s order – not just this page.'
+    },
     loadingArchives: 'Loading archives...',
     showAll: 'Show all',
     showFavoritesOnly: 'Show favorites only',
@@ -2504,9 +2536,7 @@ export default {
       photoDeleted: 'Photo deleted',
       failedDeletePhoto: 'Failed to delete photo',
       failedDeleteArchives: 'Failed to delete archives',
-      failedUpdateFavorites: 'Failed to update favorites',
-      exportDownloaded: 'Export downloaded',
-      exportFailed: 'Export failed'
+      failedUpdateFavorites: 'Failed to update favorites'
     },
     menu: {
       saveToLibrary: 'Save to library',
@@ -2719,13 +2749,11 @@ export default {
       slicedFor: 'Sliced for {{model}}',
       noPrinter: 'No Printer',
       // Actions
-      exportAsCsv: 'Export as CSV',
-      exportAsExcel: 'Export as Excel',
       compare: 'Compare ({{count}})',
       select: 'Select'
     },
     calendar: {
-      totalPrints: 'Prints (30 days)',
+      totalPrints: 'Prints in the period',
       successful: 'Successful',
       failed: 'Failed',
       noPrints: 'No prints on this day',
@@ -3509,19 +3537,6 @@ export default {
       hide: 'Hide widget',
       hiddenList: 'Hidden widgets (click to show):',
       allHidden: 'All widgets are hidden.'
-    },
-    timeframe: {
-      'today': 'Today',
-      'this-week': 'This Week',
-      'this-month': 'This Month',
-      'last-7': 'Last 7 Days',
-      'last-30': 'Last 30 Days',
-      'last-90': 'Last 90 Days',
-      'this-year': 'This Year',
-      'all-time': 'All Time',
-      'custom': 'Custom Range',
-      from: 'From',
-      to: 'To'
     }
   },
 
@@ -12449,7 +12464,7 @@ export default {
     },
     csv: {
       importButton: 'Import CSV',
-      exportButton: 'Export CSV',
+      exportButton: 'Export',
       modalTitle: 'Import spools from CSV',
       selectFile: 'Choose a CSV file or drag it here',
       dragHint: 'Header: material (required), brand, subtype, color_name, rgba, …',
@@ -12470,7 +12485,6 @@ export default {
       importing: 'Importing…',
       importSuccess: '{{count}} spools imported',
       importError: 'Import failed',
-      exportError: 'Export failed',
       optEncoding: 'Encoding',
       optDelimiter: 'Delimiter',
       optDecimal: 'Decimal mark',
@@ -12479,9 +12493,8 @@ export default {
       optSemicolon: 'Semicolon (;)',
       optTab: 'Tab',
       optDot: 'Dot (.)',
-      optUtf8Bom: 'UTF-8 + BOM (Excel)',
-      exportTitle: 'Export spools to CSV',
-      exportHint: 'Exports every spool matching the current filters, not just this page. Match your spreadsheet: a European locale wants semicolons and comma decimals; Excel on Windows needs UTF-8 + BOM.',
+      exportTitle: 'Export spools',
+      exportHint: 'Exports every spool matching the current filters, not just this page. For CSV, match your spreadsheet: a European locale wants semicolons and comma decimals; Excel on Windows needs UTF-8 + BOM.',
     },
     title: 'Spool Inventory',
     addSpool: 'Add Spool',

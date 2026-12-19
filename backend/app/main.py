@@ -14657,6 +14657,11 @@ async def _application_lifespan(app: FastAPI):
                 "Download scratch: %d leftover job directories removed, %d foreign entries left alone", removed, kept
             )
         await purge_media_download_grants()
+        # A table export's file lives only while its response is sent; what a crash left goes now.
+        from backend.app.services import table_export
+
+        if exports_left := await asyncio.to_thread(table_export.clean_scratch):
+            logging.getLogger(__name__).info("Table export scratch: %d leftover files removed", exports_left)
     except Exception:
         logging.getLogger(__name__).exception("Download jobs could not be reset at startup")
     # Edit jobs live in memory too (G10 E): the scratch of an earlier run goes, with the staged
@@ -15295,6 +15300,10 @@ PUBLIC_API_PATTERNS: tuple[re.Pattern[str], ...] = (
     # A browser's native download of a prepared job (G10 D): a navigation carries no
     # header. The first segment is a one-time grant, spent by the route's own dependency.
     re.compile(r"^/api/v1/media-downloads/[A-Za-z0-9_-]+/[^/]+$"),
+    # A browser's native download of an archive export: the same one-time grant, bound to the
+    # export's parameters and spent by the route's own dependency.
+    re.compile(r"^/api/v1/archives/export/dl/[A-Za-z0-9_-]+/[^/]+$"),
+    re.compile(r"^/api/v1/inventory/spools/export/dl/[A-Za-z0-9_-]+/[^/]+$"),
     # ``{image_path:path}`` — the ONLY reason a ``.+`` appears here, and it sits
     # behind the route's own fixed segment.
     re.compile(r"^/api/v1/archives/\d+/project-image/.+$"),

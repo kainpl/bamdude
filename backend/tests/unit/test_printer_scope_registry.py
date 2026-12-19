@@ -120,6 +120,10 @@ ROUTES: dict[tuple[str, str], str] = {
         "an administrator's support bundle: its print-state section is narrowed in support._print_state_access, "
         "and the job keeps those printers for its doors to recheck"
     ),
+    ("POST", "/api/v1/archives/export/link"): (
+        "mints a one-time URL and reads no rows (its printer_id the gate scans); the download door "
+        "reads the person's printer scope again, from the person the grant names (user_scope)"
+    ),
     ("GET", "/api/v1/archives/trash/settings"): "the trash retention setting",
     ("PUT", "/api/v1/archives/trash/settings"): "the trash retention setting",
     ("GET", "/api/v1/archives/cleanup/status"): "the 3MF clean-up loop's status (archives:read)",

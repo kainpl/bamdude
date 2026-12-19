@@ -18,7 +18,7 @@
  * - the cards view opts into `include_k_profiles` (the slim-projection gap).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { focusManager } from '@tanstack/react-query';
 import { render, findByHint, getByHint } from '../utils';
@@ -27,6 +27,9 @@ import { http, HttpResponse, delay } from 'msw';
 import { server } from '../mocks/server';
 import type { SkuForecastRow } from '../../api/client';
 import { formatDateInput, parseUTCDate } from '../../utils/date';
+import { startNativeDownload } from '../../utils/nativeDownload';
+
+vi.mock('../../utils/nativeDownload', () => ({ startNativeDownload: vi.fn() }));
 
 const baseSpool = {
   subtype: null,
@@ -612,6 +615,31 @@ describe('InventoryPage – server-driven params (task 4)', () => {
     expect(screen.getAllByRole('row').slice(1)).toEqual([single.closest('tr'), group.closest('tr')]);
     fireEvent.click(screen.getByRole('columnheader', { name: 'Net' }));
     await waitFor(() => expect(screen.getAllByRole('row').slice(1)).toEqual([group.closest('tr'), single.closest('tr')]));
+  });
+
+  it('exports every spool the filters match – by a one-time link the browser saves', async () => {
+    let linkBody: Record<string, unknown> | null = null;
+    server.use(
+      http.post('/api/v1/inventory/spools/export/link', async ({ request }) => {
+        linkBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ url: '/api/v1/inventory/spools/export/dl/g/inv.csv?usage=used', expires_in: 120 });
+      }),
+    );
+    render(<InventoryPageRouter />);
+    await waitFor(() => expect(pageRequests().length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: /^Used$/ }));
+    await waitFor(() => expect(pageRequests().some((u) => u.searchParams.get('usage') === 'used')).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Export$/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+
+    await waitFor(() =>
+      expect(startNativeDownload).toHaveBeenCalledWith('/api/v1/inventory/spools/export/dl/g/inv.csv?usage=used'),
+    );
+    expect(linkBody).toMatchObject({ archived: 'active', usage: 'used', format: 'csv' });
+    expect(linkBody).not.toHaveProperty('page');
+    expect(linkBody).not.toHaveProperty('sort_by');
   });
 
   it('"Select all N matching" rides the ids endpoint under the same filters and materializes the selection', async () => {

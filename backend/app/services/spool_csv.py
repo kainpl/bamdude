@@ -16,7 +16,10 @@ import csv
 import io
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Float, Integer, Numeric, func, inspect as sa_inspect, select, text
@@ -26,6 +29,7 @@ from backend.app.core import pg_sequences
 from backend.app.models.color_catalog import ColorCatalogEntry
 from backend.app.models.spool import Spool
 from backend.app.schemas.spool import SpoolCreate, naive_utc
+from backend.app.services import table_export
 from backend.app.utils.spreadsheet import needs_csv_text_prefix
 from backend.app.utils.tag_normalization import is_bambu_tray_uuid, normalize_tag_uid, normalize_tray_uuid
 
@@ -962,24 +966,21 @@ async def persist_import(db: AsyncSession, rows: list[ImportRowResult]) -> int:
     return len(valid)
 
 
-def serialize(spools: list[Spool], *, delimiter: str = "comma", decimal: str = "dot", bom: bool = False) -> bytes:
-    """Render spools to CSV bytes: the importable columns, then every other spool field.
+def csv_header() -> list[str]:
+    """The CSV's header row: the export columns, then the text-escapes column the import reads back."""
+    return [*export_columns(), _TEXT_ESCAPES_COLUMN]
+
+
+def csv_rows(spools: list[Spool], *, decimal: str = "dot") -> Iterator[list[str]]:
+    """The CSV's data rows, every cell already a string (escaped text, the chosen decimal mark).
 
     rgba is written without a leading `#`, matching the import-side
     normalisation, so export → import round-trips without transformation.
     `remaining` is derived (label_weight - weight_used) and `last_used` is
     written as ISO-8601; empty/None fields become empty cells.
-
-    The locale knobs mirror the import options: ``delimiter`` and ``decimal``
-    make the file open as columns-and-numbers in a European-locale
-    spreadsheet, and ``bom`` prepends the UTF-8 BOM — the only thing that
-    makes Windows Excel read UTF-8 as UTF-8 instead of mojibake.
     """
-    output = io.StringIO()
-    writer = csv.writer(output, delimiter=_DELIMITER_BY_NAME.get(delimiter, ","))
     columns = export_columns()
     numeric = _export_numeric_columns()
-    writer.writerow([*columns, _TEXT_ESCAPES_COLUMN])
     for spool in spools:
         cells = []
         escaped_fields = []
@@ -992,7 +993,49 @@ def serialize(spools: list[Spool], *, delimiter: str = "comma", decimal: str = "
                 value = "'" + value
                 escaped_fields.append(col)
             cells.append(value)
-        writer.writerow([*cells, " ".join(escaped_fields)])
+        yield [*cells, " ".join(escaped_fields)]
+
+
+def xlsx_header() -> list[str]:
+    """The spreadsheet's header row: the CSV's columns without its text-escapes column."""
+    return export_columns()
+
+
+def xlsx_rows(spools: list[Spool]) -> Iterator[list[Any]]:
+    """The spreadsheet's rows: number columns as numbers (empty is no value), the rest as the CSV's text.
+
+    No text is prefixed: a spreadsheet cell is written as a string, never read as a formula.
+    """
+    columns = export_columns()
+    numeric = _export_numeric_columns()
+    for spool in spools:
+        row: list[Any] = []
+        for col in columns:
+            value = _cell_value(spool, col)
+            if col in numeric:
+                if value == "":
+                    row.append(None)
+                else:
+                    number = float(value)
+                    row.append(int(number) if number.is_integer() else number)
+            else:
+                row.append(value or None)
+        yield row
+
+
+def serialize(spools: list[Spool], *, delimiter: str = "comma", decimal: str = "dot", bom: bool = False) -> bytes:
+    """Render spools to CSV bytes: the importable columns, then every other spool field.
+
+    The locale knobs mirror the import options: ``delimiter`` and ``decimal``
+    make the file open as columns-and-numbers in a European-locale
+    spreadsheet, and ``bom`` prepends the UTF-8 BOM — the only thing that
+    makes Windows Excel read UTF-8 as UTF-8 instead of mojibake. The export
+    door writes the same header and rows through ``table_export``.
+    """
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=_DELIMITER_BY_NAME.get(delimiter, ","))
+    writer.writerow(csv_header())
+    writer.writerows(csv_rows(spools, decimal=decimal))
     return output.getvalue().encode("utf-8-sig" if bom else "utf-8")
 
 
@@ -1019,3 +1062,45 @@ def _cell_value(spool: Spool, col: str) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
+
+
+async def write_spool_export(db: AsyncSession, req) -> tuple[Path, str]:
+    """Every spool the inventory list's filters match, into a scratch file (``table_export``).
+
+    The CSV is ``serialize``'s, byte for byte — the importer reads it back,
+    escapes included, so its cells go out verbatim. The spreadsheet carries the
+    same columns with numbers as numbers. ``req`` is a ``SpoolExportRequest``.
+    """
+    from backend.app.services import inventory_service
+
+    filters = await inventory_service.build_spool_filters(
+        db,
+        archived=req.archived,
+        usage=req.usage,
+        material=req.material,
+        brand=req.brand,
+        colors=req.colors or None,
+        color_rgbas=req.color_rgbas or None,
+        category=req.category,
+        material_number=req.material_number,
+        catalog_id=req.catalog_id,
+        location_id=req.location_id,
+        stock=req.stock,
+        assigned=req.assigned,
+        q=req.q,
+    )
+    spools = await inventory_service.list_spools(db, filters=filters)
+    if req.format == "xlsx":
+        writer = table_export.TableWriter(req, xlsx_header(), sheet_title="Spools")
+        rows = xlsx_rows(spools)
+    else:
+        writer = table_export.TableWriter(req, csv_header(), sheet_title="Spools", text="verbatim")
+        rows = csv_rows(spools, decimal=req.decimal)
+    try:
+        for row in rows:
+            writer.write(row)
+    except BaseException:
+        writer.discard()
+        raise
+    # Date-stamped so repeat exports don't overwrite each other in the browser's download folder.
+    return writer.finish(), f"bamdude_inventory_{datetime.now(timezone.utc).strftime('%Y%m%d')}.{req.format}"

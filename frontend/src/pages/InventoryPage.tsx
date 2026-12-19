@@ -31,7 +31,8 @@ import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { PaginationBar } from '../components/PaginationBar';
 import { SpoolFormModal, type SpoolFormMode } from '../components/SpoolFormModal';
-import { SpoolCsvExportModal, SpoolCsvImportModal } from '../components/SpoolCsvImportModal';
+import { SpoolCsvImportModal } from '../components/SpoolCsvImportModal';
+import { TableExportModal } from '../components/TableExportModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ColumnConfigModal, type ColumnConfig } from '../components/ColumnConfigModal';
 import { LabelTemplatePickerModal } from '../components/LabelTemplatePickerModal';
@@ -2463,7 +2464,7 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             </Button>
             <Button variant="outline" size="sm" disabled={spoolmanMode} onClick={() => setCsvExportOpen(true)} data-hint={spoolmanCsvHint}>
               <Download className="w-4 h-4" />
-              {t('inventory.csv.exportButton', 'Export CSV')}
+              {t('inventory.csv.exportButton')}
             </Button>
           </>}
           {/* Spoolman's own interface, for people used to it: a link, in a new
@@ -3351,7 +3352,14 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
       )}
 
       {/* CSV import modal (#1576) */}
-      {csvExportOpen && <SpoolCsvExportModal onClose={() => setCsvExportOpen(false)} filters={filterParams} />}
+      {csvExportOpen && (
+        <TableExportModal
+          title={t('inventory.csv.exportTitle')}
+          hint={t('inventory.csv.exportHint')}
+          onClose={() => setCsvExportOpen(false)}
+          createLink={(options) => api.createSpoolExportLink(filterParams, options)}
+        />
+      )}
 
       {csvImportOpen && (
         <SpoolCsvImportModal

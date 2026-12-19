@@ -56,6 +56,7 @@ from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
     create_media_download_grant,
+    live_capture,
     refused,
     request_credentials,
     require_media_download_grant,
@@ -149,10 +150,7 @@ def _refusal(exc: DownloadRefused) -> HTTPException:
 
 
 def _capture(request: Request):
-    descriptor = getattr(request.state, "live_descriptor", None)
-    if descriptor is None:
-        raise refused()
-    return descriptor.capture
+    return live_capture(request)
 
 
 def _job_or_404(request: Request, job_id: str, kind: str, resource_id: int) -> DownloadJob:
