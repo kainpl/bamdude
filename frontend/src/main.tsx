@@ -3,8 +3,11 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import i18n from './i18n'
 import { installStaleBuildReload } from './utils/staleBuildReload'
+import { applyDensity, readDensity } from './utils/interfaceDensity'
 
 installStaleBuildReload()
+// This browser's interface size, before the first paint so nothing jumps.
+applyDensity(readDensity())
 
 // Select the standalone shell BEFORE importing/mounting app providers. In
 // particular, token TVs must not start settings, camera or auth requests.

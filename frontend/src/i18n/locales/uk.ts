@@ -5275,7 +5275,7 @@ export default {
     smartPlugs: 'Розумні розетки',
     updates: 'Оновлення',
     language: 'Мова системи',
-    languageDescription: 'Мова сповіщень, Telegram-бота й повідомлень сервера, а також інтерфейсу в кожному браузері, де ніхто не вибрав власну. Кожен може вибрати мову інтерфейсу свого браузера кнопкою з глобусом на бічній панелі.',
+    languageDescription: 'Мова сповіщень, Telegram-бота й повідомлень сервера, а також інтерфейсу в кожному браузері, де ніхто не вибрав власну. Кожен може вибрати мову інтерфейсу свого браузера у меню облікового запису внизу бічної панелі.',
     defaultView: 'Вигляд за замовчуванням',
     defaultViewDescription: 'Сторінка, яка відображається при відкритті додатку',
     currentVersion: 'Поточна версія',
@@ -6246,7 +6246,13 @@ export default {
     styleClassic: 'Класичний',
     styleGlow: 'Світіння',
     styleVibrant: 'Яскравий',
-    themeToggleHint: 'Перемикайте між темним, світлим і системним режимом за допомогою іконки в бічній панелі.',
+    themeToggleHint: 'Перемикайте між темним, світлим і системним режимом у меню облікового запису внизу бічної панелі.',
+    interfaceSize: 'Розмір інтерфейсу',
+    interfaceSizeHint: 'Лише в цьому браузері. Компактний розмір вміщує більше на малому екрані.',
+    interfaceSizeStandard: 'Стандартний',
+    interfaceSizeCompact: 'Компактний',
+    interfaceFontSize: 'Базовий розмір шрифту, px',
+    interfaceSpacing: 'Відступи, %',
     progressInTitle: 'Показувати прогрес друку у вкладці браузера',
     progressInTitleHint: 'У заголовку вкладки з\'явиться друк, який завершиться найшвидше, а іконкою вкладки стане відповідне кільце прогресу. Діє лише в цьому браузері.',
     tabDisplay: 'Показувати в заголовку вкладки',
@@ -7031,7 +7037,7 @@ export default {
     }
   },
 
-  // The interface language of one browser (sidebar globe button)
+  // The interface language of one browser (picked in the account menu)
   languageMenu: {
     label: 'Мова',
     followSystem: 'Як у системі',

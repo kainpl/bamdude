@@ -24,6 +24,7 @@ import { useTheme, type ThemeStyle, type DarkBackground, type LightBackground, t
 import { useState, useEffect, useId } from 'react';
 import { type SettingsLocation } from '../../components/settings/tree/SettingsNav';
 import { RetentionCard } from '../../components/settings/RetentionCard';
+import { InterfaceDensityControls } from '../../components/settings/InterfaceDensityControls';
 import { StepPreviewUpdateNote } from '../../components/StepPreviewUpdateNote';
 import { useSettingsDraft } from './settingsDraftContext';
 
@@ -574,6 +575,8 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
               <p className="text-xs text-bambu-gray">
                 {t('settings.themeToggleHint')}
               </p>
+
+              <InterfaceDensityControls />
 
               {/* Per-browser, not per-account: a wall display wants this, the
                   same person's laptop may not — so it is stored locally and

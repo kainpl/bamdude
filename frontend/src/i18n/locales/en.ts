@@ -5176,7 +5176,7 @@ export default {
     smartPlugs: 'Smart Plugs',
     updates: 'Updates',
     language: 'System language',
-    languageDescription: 'The language of notifications, the Telegram bot and server messages, and of the interface in every browser where no one chose their own. Each person can choose the interface language of their browser with the globe button in the sidebar.',
+    languageDescription: 'The language of notifications, the Telegram bot and server messages, and of the interface in every browser where no one chose their own. Each person can choose the interface language of their browser in the account menu at the foot of the sidebar.',
     defaultView: 'Default View',
     defaultViewDescription: 'Page to show when opening the app',
     currentVersion: 'Current Version',
@@ -6135,7 +6135,13 @@ export default {
     styleClassic: 'Classic',
     styleGlow: 'Glow',
     styleVibrant: 'Vibrant',
-    themeToggleHint: 'Toggle between dark, light, and system mode using the icon in the sidebar.',
+    themeToggleHint: 'Toggle between dark, light, and system mode from the account menu at the foot of the sidebar.',
+    interfaceSize: 'Interface size',
+    interfaceSizeHint: 'Only in this browser. The compact size fits more on a small screen.',
+    interfaceSizeStandard: 'Standard',
+    interfaceSizeCompact: 'Compact',
+    interfaceFontSize: 'Base font size, px',
+    interfaceSpacing: 'Spacing, %',
     progressInTitle: 'Show print progress in the browser tab',
     progressInTitleHint: 'The soonest-finishing print appears in the tab title, with a matching progress ring as the tab icon. Applies to this browser only.',
     tabDisplay: 'Show in the tab title',
@@ -6902,7 +6908,7 @@ export default {
     }
   },
 
-  // The interface language of one browser (sidebar globe button)
+  // The interface language of one browser (picked in the account menu)
   languageMenu: {
     label: 'Language',
     followSystem: 'As the system',
