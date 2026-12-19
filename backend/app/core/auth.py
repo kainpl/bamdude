@@ -1333,6 +1333,14 @@ def remember_live_authority(request, authority, permissions=()):
     request.state.live_descriptor = descriptor
 
 
+def live_capture(request):
+    """The capture of the credential the request's gate (or a spent grant) admitted; refused without one."""
+    descriptor = getattr(request.state, "live_descriptor", None)
+    if descriptor is None:
+        raise refused()
+    return descriptor.capture
+
+
 def selected_api_key(request=None, credentials=None, x_api_key=None) -> str | None:
     """Presence selects one key attempt, including an explicitly empty header."""
     if request is not None and "x-api-key" in request.headers:

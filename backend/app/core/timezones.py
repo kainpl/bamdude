@@ -64,14 +64,29 @@ def client_timezone(request: Request) -> tzinfo:
     anything it does not recognise, so an unusable header degrades to the
     fallback instead of 500-ing a statistics page.
     """
-    raw = (request.headers.get(CLIENT_TIMEZONE_HEADER) or "").strip()
+    return zone_named(request.headers.get(CLIENT_TIMEZONE_HEADER))
+
+
+def zone_named(name: str | None) -> tzinfo:
+    """The IANA zone ``name``, by :func:`client_timezone`'s rules: empty or unknown is the server's.
+
+    A one-time download link carries the zone its export was asked in (a
+    browser's navigation sends no ``X-Client-Timezone``); the download door
+    reads it back here.
+    """
+    raw = (name or "").strip()
     if not raw:
         return server_timezone()
     try:
         return ZoneInfo(raw)
     except (ZoneInfoNotFoundError, ModuleNotFoundError, KeyError, ValueError):
-        logger.debug("Ignoring unusable %s header %r", CLIENT_TIMEZONE_HEADER, raw)
+        logger.debug("Ignoring unusable zone name %r", raw)
         return server_timezone()
+
+
+def zone_key(tz: tzinfo) -> str:
+    """The IANA name of ``tz``, or ``""`` for a zone that has none (the stdlib UTC fallback)."""
+    return getattr(tz, "key", "") or ""
 
 
 def day_bounds(day: date, tz: tzinfo) -> tuple[datetime, datetime]:

@@ -14657,6 +14657,11 @@ async def _application_lifespan(app: FastAPI):
                 "Download scratch: %d leftover job directories removed, %d foreign entries left alone", removed, kept
             )
         await purge_media_download_grants()
+        # A table export's file lives only while its response is sent; what a crash left goes now.
+        from backend.app.services import table_export
+
+        if exports_left := await asyncio.to_thread(table_export.clean_scratch):
+            logging.getLogger(__name__).info("Table export scratch: %d leftover files removed", exports_left)
     except Exception:
         logging.getLogger(__name__).exception("Download jobs could not be reset at startup")
     # Edit jobs live in memory too (G10 E): the scratch of an earlier run goes, with the staged
