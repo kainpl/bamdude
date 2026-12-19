@@ -6928,6 +6928,9 @@ export default {
   accountMenu: {
     title: 'Account',
   },
+  helpMenu: {
+    title: 'Help',
+  },
   connectSlicer: {
     title: 'Connect slicer',
     subtitle: 'What to enter in Bambu Studio or OrcaSlicer to send prints to BamDude.',

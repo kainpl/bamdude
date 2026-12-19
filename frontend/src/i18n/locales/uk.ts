@@ -7057,6 +7057,9 @@ export default {
   accountMenu: {
     title: 'Обліковий запис',
   },
+  helpMenu: {
+    title: 'Допомога',
+  },
   connectSlicer: {
     title: 'Підключити слайсер',
     subtitle: 'Що ввести в Bambu Studio або OrcaSlicer, щоб надсилати друк у BamDude.',

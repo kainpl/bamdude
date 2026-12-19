@@ -10,7 +10,7 @@ import { QueueTodoList } from './QueueTodoList';
  * person for, and the list in a panel. Draws nothing while the list is empty -- the layout asks
  * `useQueueTodo` before it gives the button a place, so an empty list leaves no hole in a row of icons.
  */
-export function QueueTodoLauncher({ className = '' }: { className?: string }) {
+export function QueueTodoLauncher({ className = '', padding = 'p-2' }: { className?: string; padding?: string }) {
   const { t } = useTranslation();
   const { data } = useQueueTodo();
   const [open, setOpen] = useState(false);
@@ -30,7 +30,7 @@ export function QueueTodoLauncher({ className = '' }: { className?: string }) {
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
-        className={`relative p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white ${className}`}
+        className={`relative ${padding} rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white ${className}`}
         data-hint={t('queueTodo.title')}
         aria-label={t('queueTodo.badgeLabel', { count })}
         data-testid="queue-todo-launcher"

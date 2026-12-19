@@ -2,8 +2,8 @@ import { useQueueStatus, useMaintenanceAttention } from '../hooks/useQueueStatus
 import { FarmStartupBanner } from './FarmStartupBanner';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Fragment } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
-import { Globe, Printer, Archive, Calendar, BarChart3, Cloud, Settings, Sun, Moon, Monitor, ChevronLeft, ChevronRight, Keyboard, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, LogOut, Key, Loader2, Disc3, ShieldAlert, Bell, BookOpen, Cpu, Thermometer, type LucideIcon } from 'lucide-react';
-import { GitHubIcon, TelegramIcon } from './BrandIcons';
+import { Globe, Printer, Archive, Calendar, BarChart3, Cloud, Settings, ChevronLeft, ChevronRight, GripVertical, ArrowUpCircle, Wrench, FolderKanban, FolderOpen, X, Menu, Info, Plug, Bug, Key, Loader2, Disc3, ShieldAlert, Bell, Cpu, Thermometer, type LucideIcon } from 'lucide-react';
+import { HelpMenu } from './HelpMenu';
 import { useTranslation } from 'react-i18next';
 import { useHoverIntent } from '../hooks/useHoverIntent';
 import { useTheme } from '../contexts/ThemeContext';
@@ -11,7 +11,6 @@ import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { InstallAppButton } from './InstallAppButton';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { SwitchbarPopover } from './SwitchbarPopover';
-import { LanguageMenu } from './LanguageMenu';
 import { AccountMenu } from './AccountMenu';
 import { SensorsPopover } from './zigbee/SensorsPopover';
 import { iconRows } from '../utils/iconRows';
@@ -116,6 +115,9 @@ const MAINTENANCE_CHILDREN: NavChild[] = [
 // A count on a sidebar row: its number (or «!»), its colour and what its hint says.
 type CountMark = { value: number | '!'; tone: NavDotTone; hint: string };
 
+// A sidebar footer icon and its group: a vertical line parts the groups where they share a line.
+type FooterIcon = { node: React.ReactNode; group: 'live' | 'app' };
+
 // The compact header's bell keeps its round badge; its colour is the sidebar count's.
 const BELL_TONE: Record<NavDotTone, string> = {
   red: 'bg-red-500 text-white',
@@ -211,21 +213,14 @@ export function setDefaultView(path: string) {
   localStorage.setItem('defaultView', path);
 }
 
-// External links surfaced in the sidebar footer + on the logo.
-const TELEGRAM_SUPPORT_URL = 'https://t.me/+3KQl2uNtOwo3NTgy';
-const TELEGRAM_SUPPORT_NAME = 'BamDude Friends Forum';
-const DOCS_URL = 'https://docs.bamdude.top/';
+// The landing, linked from the logo.
 const LANDING_URL = 'https://bamdude.top/';
 
 export function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { mode, resolvedMode, toggleMode } = useTheme();
+  const { resolvedMode } = useTheme();
   const { t } = useTranslation();
-  // Theme toggle cycles dark → light → system; the icon/tooltip name the NEXT
-  // mode in the cycle so the button previews what a click will do.
-  const ThemeIcon = { dark: Sun, light: Monitor, system: Moon }[mode];
-  const themeSwitchTitle = t({ dark: 'nav.switchToLight', light: 'nav.switchToSystem', system: 'nav.switchToDark' }[mode]);
   const isSidebarCompact = useIsSidebarCompact();
   // WS-13 E7 (final review): <main> is no scroll box, so a page's `sticky` bar sticks to the
   // WINDOW — where the fixed compact header (h-14) covers the top. Its height is said ONCE, as
@@ -905,35 +900,19 @@ export function Layout() {
   // The footer's icons as ONE list, so iconRows can lay them out by count.
   // Conditionals are folded in here rather than in the markup: an entry that
   // renders null would still occupy a slot and leave a gap in a line.
+  // p-1.5 (32 px a button) and no inner padding on the lines: six fit in one line of the 256 px panel.
   const iconClass =
-    'p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white';
-  const footerIcons: React.ReactNode[] = [
+    'p-1.5 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white';
+  // Two groups, a vertical line between them where they share a line: what acts now (the queue's
+  // to-do, the plugs, the sensors), then the app (install, help) and the account.
+  const liveIcons: React.ReactNode[] = [
     // The compact layout's header carries it; the drawer's footer would be a second copy.
-    !isSidebarCompact && todoCount > 0 ? <QueueTodoLauncher key="todo" /> : null,
-    maySeeSensors && hasSensors ? (
-      // ⚠️ Open AND close live on the wrapper. The popover used to own its own
-      // close, so hovering the icon and walking away left it up for good — the
-      // only way to dismiss one was to move onto it and then off it again.
-      <div className="relative" key="sensors" onMouseEnter={sensorsHover.enter} onMouseLeave={sensorsHover.leave}>
-        <button
-          onMouseEnter={sensorsHover.enter}
-          className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
-            showSensors ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
-          }`}
-          aria-label={t('settings.zigbee.sensors.title')} data-hint={t('settings.zigbee.sensors.title')}
-        >
-          <Thermometer className="w-5 h-5" />
-        </button>
-        {showSensors && (
-          <SensorsPopover onClose={() => setShowSensors(false)} onPinnedChange={sensorsHover.setPinned} />
-        )}
-      </div>
-    ) : null,
+    !isSidebarCompact && todoCount > 0 ? <QueueTodoLauncher key="todo" padding="p-1.5" /> : null,
     hasSwitchbarPlugs ? (
       <div className="relative" key="switchbar" onMouseEnter={switchbarHover.enter} onMouseLeave={switchbarHover.leave}>
         <button
           onMouseEnter={switchbarHover.enter}
-          className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
+          className={`p-1.5 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
             showSwitchbar ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
           }`}
           aria-label={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })} data-hint={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
@@ -945,40 +924,47 @@ export function Layout() {
         )}
       </div>
     ) : null,
-    <button key="shortcuts" onClick={() => setShowShortcuts(true)} className={iconClass} aria-label={t('nav.keyboardShortcuts')} data-hint={t('nav.keyboardShortcuts')}>
-      <Keyboard className="w-5 h-5" />
-    </button>,
-    <button key="theme" onClick={toggleMode} className={iconClass} aria-label={themeSwitchTitle} data-hint={themeSwitchTitle}>
-      <ThemeIcon className="w-5 h-5" />
-    </button>,
-    <LanguageMenu key="language" className={iconClass} />,
-    // The person's own things: the password and Connect slicer (N37).
+    maySeeSensors && hasSensors ? (
+      // ⚠️ Open AND close live on the wrapper. The popover used to own its own
+      // close, so hovering the icon and walking away left it up for good — the
+      // only way to dismiss one was to move onto it and then off it again.
+      <div className="relative" key="sensors" onMouseEnter={sensorsHover.enter} onMouseLeave={sensorsHover.leave}>
+        <button
+          onMouseEnter={sensorsHover.enter}
+          className={`p-1.5 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
+            showSensors ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
+          }`}
+          aria-label={t('settings.zigbee.sensors.title')} data-hint={t('settings.zigbee.sensors.title')}
+        >
+          <Thermometer className="w-5 h-5" />
+        </button>
+        {showSensors && (
+          <SensorsPopover onClose={() => setShowSensors(false)} onPinnedChange={sensorsHover.setPinned} />
+        )}
+      </div>
+    ) : null,
+  ].filter(Boolean);
+  const appIcons: React.ReactNode[] = [
+    // Asked about rather than rendered blindly: it draws nothing when the
+    // browser has no pending install, which is most sessions.
+    canInstall ? <InstallAppButton key="install" className={iconClass} /> : null,
+    // The documentation, the shortcuts (the ? key still opens them), GitHub and Telegram.
+    <HelpMenu key="help" className={iconClass} onShowShortcuts={() => setShowShortcuts(true)} />,
+    // The person's own things: the language, the theme, the password, Connect slicer (N37) and the logout.
     authEnabled && user ? (
       <AccountMenu
         key="account"
         className={iconClass}
         username={user.username}
         onChangePassword={() => setShowChangePasswordModal(true)}
+        onLogout={logout}
       />
     ) : null,
-    authEnabled && user ? (
-      <button key="logout" onClick={logout} className={iconClass} aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}>
-        <LogOut className="w-5 h-5" />
-      </button>
-    ) : null,
-    // Asked about rather than rendered blindly: it draws nothing when the
-    // browser has no pending install, which is most sessions.
-    canInstall ? <InstallAppButton key="install" /> : null,
-    <a key="github" href="https://github.com/kainpl/bamdude" target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={t('nav.viewOnGitHubIcon')} data-hint={t('nav.viewOnGitHubIcon')}>
-      <GitHubIcon className="w-5 h-5" />
-    </a>,
-    <a key="docs" href={DOCS_URL} target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={t('nav.docs')} data-hint={t('nav.docs')}>
-      <BookOpen className="w-5 h-5" />
-    </a>,
-    <a key="telegram" href={TELEGRAM_SUPPORT_URL} target="_blank" rel="noopener noreferrer" className={iconClass} aria-label={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`} data-hint={`${t('nav.telegramSupport')} - ${TELEGRAM_SUPPORT_NAME}`}>
-      <TelegramIcon className="w-5 h-5" />
-    </a>,
   ].filter(Boolean);
+  const footerIcons: FooterIcon[] = [
+    ...liveIcons.map((node) => ({ node, group: 'live' as const })),
+    ...appIcons.map((node) => ({ node, group: 'app' as const })),
+  ];
 
   return (
     // The one floating camera window belongs to the app shell: opened on the
@@ -1360,16 +1346,23 @@ export function Layout() {
         {/* Footer */}
         <div className="p-2 border-t border-bambu-dark-tertiary" data-testid="sidebar-footer">
           {isSidebarCompact || sidebarExpanded ? (
-            <div className="flex flex-col gap-2 px-2">
+            <div className="flex flex-col gap-2">
               {/* One flow of footer icons, split into lines by iconRows:
-                  at most five to a line, and never one or two stranded
+                  at most six to a line, and never one or two stranded
                   underneath — see that helper for why CSS cannot do the
                   second part. The install button is asked about rather than
                   rendered blindly, because it draws nothing in most sessions
                   and would leave a hole in the count. */}
-              {iconRows(footerIcons).map((row, index) => (
-                <div key={index} className="flex items-center justify-center gap-1">
-                  {row}
+              {iconRows(footerIcons, 6).map((row, index) => (
+                <div key={index} className="flex items-center justify-center gap-1" data-testid="footer-icon-row">
+                  {row.map((icon, i) => (
+                    <Fragment key={i}>
+                      {i > 0 && icon.group !== row[i - 1].group && (
+                        <span role="separator" aria-orientation="vertical" className="w-px h-5 mx-0.5 bg-bambu-dark-tertiary" />
+                      )}
+                      {icon.node}
+                    </Fragment>
+                  ))}
                 </div>
               ))}
 
@@ -1390,7 +1383,6 @@ export function Layout() {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1">
-              {todoCount > 0 && <QueueTodoLauncher />}
               {updateCheck?.update_available && (
                 <button
                   onClick={() => navigate('/settings')}
@@ -1399,6 +1391,23 @@ export function Layout() {
                 >
                   <ArrowUpCircle className="w-5 h-5" />
                 </button>
+              )}
+              {todoCount > 0 && <QueueTodoLauncher />}
+              {hasSwitchbarPlugs && (
+                <div className="relative" onMouseEnter={switchbarHover.enter} onMouseLeave={switchbarHover.leave}>
+                  <button
+                    onMouseEnter={switchbarHover.enter}
+                    className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
+                      showSwitchbar ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
+                    }`}
+                    aria-label={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })} data-hint={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
+                  >
+                    <Plug className="w-5 h-5" />
+                  </button>
+                  {showSwitchbar && (
+                    <SwitchbarPopover onClose={() => setShowSwitchbar(false)} onPinnedChange={switchbarHover.setPinned} />
+                  )}
+                </div>
               )}
               {maySeeSensors && hasSensors && (
                 <div className="relative" onMouseEnter={sensorsHover.enter} onMouseLeave={sensorsHover.leave}>
@@ -1416,33 +1425,17 @@ export function Layout() {
         )}
                 </div>
               )}
-              {hasSwitchbarPlugs && (
-                <div className="relative" onMouseEnter={switchbarHover.enter} onMouseLeave={switchbarHover.leave}>
-                  <button
-                    onMouseEnter={switchbarHover.enter}
-                    className={`p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors ${
-                      showSwitchbar ? 'text-bambu-green' : 'text-bambu-gray-light hover:text-white'
-                    }`}
-                    aria-label={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })} data-hint={t('nav.smartSwitches', { defaultValue: 'Smart Switches' })}
-                  >
-                    <Plug className="w-5 h-5" />
-                  </button>
-                  {showSwitchbar && (
-                    <SwitchbarPopover onClose={() => setShowSwitchbar(false)} onPinnedChange={switchbarHover.setPinned} />
-                  )}
-                </div>
-              )}
-              {/* The rail keeps what acts now (owner, 2026-12-11): the update, the sensors, the plugs and
-                  the logout. Install, links, shortcuts (the ? key still opens them), the theme and the
-                  account menu (password, Connect slicer) wait in the open panel. */}
+              {/* The rail keeps what acts now (owner, 2026-12-11, reordered 2026-12-19): the update always on
+                  top, then the queue's to-do, the plugs, the sensors and the account menu (language, theme,
+                  password, Connect slicer, the logout). Install and help wait in the open panel; the ? key
+                  still opens the shortcuts. */}
               {authEnabled && user && (
-                <button
-                  onClick={logout}
+                <AccountMenu
                   className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
-                  aria-label={t('nav.logout', { defaultValue: 'Logout' })} data-hint={t('nav.logout', { defaultValue: 'Logout' })}
-                >
-                  <LogOut className="w-5 h-5" />
-                </button>
+                  username={user.username}
+                  onChangePassword={() => setShowChangePasswordModal(true)}
+                  onLogout={logout}
+                />
               )}
             </div>
           )}

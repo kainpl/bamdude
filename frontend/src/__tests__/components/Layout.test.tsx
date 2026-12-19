@@ -276,27 +276,58 @@ describe('Layout', () => {
       localStorage.removeItem('sidebarExpanded');
     });
 
-    it('on the icon rail keeps only the update, the sensors, the plugs and the logout', async () => {
+    it('on the icon rail keeps the update on top, then the to-do, the plugs, the sensors and the account', async () => {
       everyButton();
+      server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json({ count: 1, groups: [] })));
       localStorage.setItem('sidebarExpanded', 'false');
       render(<Layout />);
 
       await waitFor(() => expect(footerButtons()).toEqual([
         'Update available: v0.1.7',
-        'Sensors',
+        'To do: 1',
         'Smart Switches',
-        'Logout',
+        'Sensors',
+        'Account',
       ]));
     });
 
-    it('open, it keeps every button', async () => {
+    it('open, it keeps every button, the logout inside the account menu', async () => {
       everyButton();
       render(<Layout />);
 
       await waitFor(() => expect(footerButtons()).toEqual(expect.arrayContaining([
-        'Sensors', 'Smart Switches', 'Install app', 'View on GitHub', 'Documentation',
-        'Keyboard shortcuts (?)', 'Account', 'Logout',
+        'Sensors', 'Smart Switches', 'Install app', 'Help', 'Account',
       ])));
+      expect(footerButtons()).not.toContain('Logout');
+      // The language and the theme went into the account menu too.
+      expect(footerButtons()).not.toContain('Language');
+      expect(footerButtons().some((label) => label?.startsWith('Switch to'))).toBe(false);
+    });
+
+    it('open, it keeps the documentation, the shortcuts, GitHub and Telegram inside the help menu', async () => {
+      everyButton();
+      render(<Layout />);
+
+      await waitFor(() => expect(footerButtons()).toContain('Help'));
+      for (const moved of ['Documentation', 'Keyboard shortcuts (?)', 'View on GitHub']) {
+        expect(footerButtons()).not.toContain(moved);
+      }
+      expect(footerButtons().some((label) => label?.startsWith('Telegram support group'))).toBe(false);
+    });
+
+    it('open, it lines up what acts now, a separator, then the app and the account', async () => {
+      everyButton();
+      server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json({ count: 1, groups: [] })));
+      render(<Layout />);
+
+      const iconLine = () =>
+        Array.from(screen.getAllByTestId('footer-icon-row')).map((row) =>
+          Array.from(row.querySelectorAll('[data-testid="queue-todo-launcher"], :scope > button, :scope > div > button, [role="separator"]'))
+            .map((el) => (el.getAttribute('role') === 'separator' ? '|' : el.getAttribute('data-testid') === 'queue-todo-launcher' ? 'To do' : el.getAttribute('aria-label'))),
+        );
+      await waitFor(() => expect(iconLine()).toEqual([
+        ['To do', 'Smart Switches', 'Sensors', '|', 'Install app', 'Help', 'Account'],
+      ]));
     });
   });
 

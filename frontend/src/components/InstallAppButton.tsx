@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useToast } from '../contexts/ToastContext';
 import { forgetInstallPrompt, useInstallPrompt } from '../hooks/useInstallPrompt';
 
+const DEFAULT_CLASS = 'p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white';
+
 /**
  * Sidebar-footer button that installs BamDude as a PWA.
  *
@@ -16,7 +18,7 @@ import { forgetInstallPrompt, useInstallPrompt } from '../hooks/useInstallPrompt
  * The capture itself lives in `/sw-register.js` and `useInstallPrompt` because the sidebar asks the
  * same question when laying out its icon rows.
  */
-export function InstallAppButton() {
+export function InstallAppButton({ className = DEFAULT_CLASS }: { className?: string }) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const promptEvent = useInstallPrompt();
@@ -39,7 +41,7 @@ export function InstallAppButton() {
   return (
     <button
       onClick={handleInstall}
-      className="p-2 rounded-lg hover:bg-bambu-dark-tertiary transition-colors text-bambu-gray-light hover:text-white"
+      className={className}
       data-hint={t('nav.installApp')}
       aria-label={t('nav.installApp')}
     >

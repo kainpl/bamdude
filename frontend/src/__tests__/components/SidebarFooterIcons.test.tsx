@@ -22,7 +22,7 @@ describe('sidebar footer icons', () => {
 
   it('lays the icons out through iconRows', () => {
     expect(source).toContain("import { iconRows } from '../utils/iconRows'");
-    expect(source).toContain('iconRows(footerIcons).map');
+    expect(source).toMatch(/iconRows\(footerIcons(, \d+)?\)\.map/);
   });
 
   it('asks whether the install button will draw before counting it', () => {

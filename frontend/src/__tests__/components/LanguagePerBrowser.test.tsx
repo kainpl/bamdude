@@ -1,6 +1,6 @@
 /**
  * The interface language of one browser: every person picks it from the
- * sidebar's globe button, with no permission. It never writes the system
+ * sidebar's account menu, with no permission. It never writes the system
  * language, the API answers refusals in it, and «As the system» returns the
  * browser to the system language.
  */
@@ -10,11 +10,12 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
-import { LanguageMenu } from '../../components/LanguageMenu';
+import { AccountMenu } from '../../components/AccountMenu';
 import { api } from '../../api/client';
 import i18n from '../../i18n';
 
 const CHOICE_KEY = 'bamdude_interface_language';
+const menu = () => <AccountMenu className="icon" username="sam" onChangePassword={() => {}} onLogout={() => {}} />;
 
 describe('the interface language of one browser', () => {
   let settingsWrites = 0;
@@ -42,8 +43,8 @@ describe('the interface language of one browser', () => {
   });
 
   it('switches this browser only and never writes the system language', async () => {
-    render(<LanguageMenu className="icon" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Language' }));
+    render(menu());
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
     const select = await screen.findByRole('combobox', { name: 'Language' });
     expect(select).toHaveFocus();
     expect(select).toHaveValue('');
@@ -58,8 +59,8 @@ describe('the interface language of one browser', () => {
   it('returns the browser to the system language', async () => {
     localStorage.setItem(CHOICE_KEY, 'uk');
     await i18n.changeLanguage('uk');
-    render(<LanguageMenu className="icon" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Мова' }));
+    render(menu());
+    fireEvent.click(screen.getByRole('button', { name: 'Обліковий запис' }));
     const select = await screen.findByRole('combobox', { name: 'Мова' });
     expect(select).toHaveValue('uk');
     await screen.findByRole('option', { name: 'Як у системі (English)' });
@@ -72,14 +73,14 @@ describe('the interface language of one browser', () => {
   });
 
   it('closes on Escape and gives the focus back to its button', async () => {
-    render(<LanguageMenu className="icon" />);
-    const trigger = screen.getByRole('button', { name: 'Language' });
+    render(menu());
+    const trigger = screen.getByRole('button', { name: 'Account' });
     fireEvent.click(trigger);
-    await screen.findByRole('dialog', { name: 'Language' });
+    await screen.findByRole('dialog', { name: 'Account' });
 
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Language' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Account' })).toBeNull());
     expect(trigger).toHaveFocus();
   });
 
