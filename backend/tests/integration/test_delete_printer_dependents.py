@@ -317,13 +317,14 @@ def test_every_fk_to_printers_is_accounted_for():
     # ``test_scheduled_drying_rows_go_with_the_printer`` below proves it. A limited group's printer list (N62) goes
     # through ``core/printer_scope.forget_printer_access`` — ``test_a_deleted_printer_leaves_every_group`` below.
     # A printer's valuations go through ``printer_depreciation.forget_printer`` (their one writer) —
-    # ``test_printer_depreciation_api.py::test_deleting_a_printer_removes_its_valuations``.
+    # ``test_printer_depreciation_api.py::test_deleting_a_printer_removes_its_valuations``. Their column
+    # is nullable since m318 (an instance's valuation has no printer), so the loop no longer needs it.
     by_owning_service = {
         "printer_tag_links",
         "drying_schedules",
         "scheduled_dryings",
         "group_printers",
-        "printer_valuations",
+        "asset_valuations",
     }
 
     unhandled = set()

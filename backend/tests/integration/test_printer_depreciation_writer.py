@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import select
 
-from backend.app.models.printer_valuation import PrinterValuation
+from backend.app.models.asset_valuation import AssetValuation
 from backend.app.services import printer_depreciation, printer_hours
 from backend.app.services.maintenance_reset import NOBODY
 from backend.app.services.printer_depreciation import DepreciationRefusal
@@ -36,9 +36,9 @@ async def _total_hours(printer) -> float:
 async def test_commission_anchors_at_the_runtime_counter(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     row = await _commission(db_session, printer)
-    assert (row.kind, row.runtime_anchor, row.hours_at) == ("commission", 2 * HOUR, 2.0)
-    assert (row.new_price, row.full_life_hours, row.paid_price) == (10000, 10000, None)
-    assert (row.residual_value, row.remaining_hours) == pytest.approx((9998, 9998))
+    assert (row.kind, row.anchor, row.hours_at) == ("commission", 2.0, 2.0)
+    assert (row.new_price, row.full_life, row.paid_price) == (10000, 10000, None)
+    assert (row.residual_value, row.remaining_life) == pytest.approx((9998, 9998))
 
 
 async def test_commission_with_more_worked_hours_sets_the_printer_hours(db_session, printer_factory):
@@ -47,9 +47,9 @@ async def test_commission_with_more_worked_hours_sets_the_printer_hours(db_sessi
     await db_session.refresh(printer)
     assert await _total_hours(printer) == pytest.approx(3600)
     assert printer.print_hours_offset == pytest.approx(3598)
-    assert row.runtime_anchor == 2 * HOUR
+    assert row.anchor == 2.0
     assert row.hours_at == pytest.approx(3600)
-    assert (row.residual_value, row.remaining_hours) == pytest.approx((6400, 6400))
+    assert (row.residual_value, row.remaining_life) == pytest.approx((6400, 6400))
 
 
 async def test_worked_hours_below_the_counter_are_refused(db_session, printer_factory):
@@ -72,7 +72,7 @@ async def test_worked_hours_default_to_the_printer_hours(db_session, printer_fac
     printer = await _printer(printer_factory, db_session, runtime_hours=2, offset=3598)
     row = await _commission(db_session, printer)
     assert row.hours_at == pytest.approx(3600)
-    assert row.remaining_hours == pytest.approx(6400)
+    assert row.remaining_life == pytest.approx(6400)
     await db_session.refresh(printer)
     assert printer.print_hours_offset == pytest.approx(3598)
 
@@ -88,7 +88,7 @@ async def test_a_printer_is_commissioned_once(db_session, printer_factory):
 async def test_worked_beyond_life_commissions_fully_depreciated(db_session, printer_factory):
     printer = await _printer(printer_factory, db_session)
     row = await _commission(db_session, printer, worked_hours=12000, paid_price=3000)
-    assert (row.residual_value, row.remaining_hours) == (0, 0)
+    assert (row.residual_value, row.remaining_life) == (0, 0)
     assert row.paid_price == 3000
 
 
@@ -110,14 +110,14 @@ async def test_revalue_writes_a_new_anchor(db_session, printer_factory):
         db_session, printer, residual_value=5000, remaining_hours=2000, note="new hotend", performer=NOBODY
     )
     await db_session.commit()
-    assert (row.kind, row.runtime_anchor, row.residual_value, row.remaining_hours, row.note) == (
+    assert (row.kind, row.anchor, row.residual_value, row.remaining_life, row.note) == (
         "revaluation",
-        10 * HOUR,
+        10.0,
         5000,
         2000,
         "new hotend",
     )
-    assert (row.new_price, row.full_life_hours) == (None, None)
+    assert (row.new_price, row.full_life) == (None, None)
     assert [v.id for v in await printer_depreciation.valuations(db_session, printer.id)][-1] == row.id
 
 
@@ -182,7 +182,7 @@ async def test_forget_printer_removes_its_valuations(db_session, printer_factory
     await _commission(db_session, other)
     await printer_depreciation.forget_printer(db_session, printer.id)
     await db_session.commit()
-    left = (await db_session.execute(select(PrinterValuation.printer_id))).scalars().all()
+    left = (await db_session.execute(select(AssetValuation.printer_id))).scalars().all()
     assert left == [other.id]
 
 
@@ -203,5 +203,5 @@ async def test_the_worked_hours_are_set_from_the_counter_read_under_the_lock(db_
     row = await _commission(db_session, printer, worked_hours=3600)
 
     offset = await db_session.scalar(select(Printer.print_hours_offset).where(Printer.id == printer.id))
-    assert row.runtime_anchor == 3 * HOUR
+    assert row.anchor == 3.0
     assert 3 + offset == pytest.approx(3600)

@@ -314,8 +314,18 @@ def canonical_check_cases():
         ),
         "ck_aq_unsent_return_ordinal": ({"ordinal": 0}, {"ordinal": 1}),
         "ck_energy_price_history_source": ({"source": "unknown"}, {"source": "manual"}),
-        # m317: a printer valuation is a commissioning or a revaluation.
-        "ck_printer_valuations_kind": ({"kind": "bad"}, {"kind": "commission"}),
+        # m317/m318: a valuation belongs to a printer or to a stock instance, never both or neither.
+        "ck_asset_valuations_subject": (
+            {"printer_id": None, "instance_id": None},
+            {"printer_id": 1, "instance_id": None},
+        ),
+        "ck_asset_valuations_kind": ({"kind": "bad"}, {"kind": "commission"}),
+        "ck_asset_valuations_basis": ({"basis": "bad"}, {"basis": "hours"}),
+        # m318: what a print wore of an accessory or a part, and a part's price waiting on a carrier.
+        "ck_print_wear_rows_basis": ({"basis": "bad"}, {"basis": "grams"}),
+        "ck_print_wear_rows_amount": ({"amount": -1}, {"amount": None}),
+        "ck_pending_carrier_prices_state": ({"state": "bad"}, {"state": "pending"}),
+        "ck_pending_carrier_prices_amount": ({"amount": 0}, {"amount": 1}),
         "ck_stock_items_reserved_le_on_hand": ({"reserved": 1, "on_hand": 0}, {"reserved": 0, "on_hand": 0}),
         "ck_ha_history_one_owner": (
             {"printer_sensor_id": None, "location_sensor_id": None},

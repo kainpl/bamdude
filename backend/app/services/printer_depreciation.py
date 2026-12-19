@@ -31,8 +31,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
+from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.printer import Printer
-from backend.app.models.printer_valuation import PrinterValuation
 from backend.app.services.maintenance_reset import Performer
 from backend.app.services.wear_cost import PRECISION, _positive
 
@@ -97,8 +97,8 @@ def commissioning_values(
 def standing_at(valuation, runtime_seconds: int) -> Standing:
     """The rate of ``valuation`` and what is left of it at ``runtime_seconds``."""
     residual = _number(valuation.residual_value)
-    remaining = _number(valuation.remaining_hours)
-    hours_since = max(0.0, (runtime_seconds - valuation.runtime_anchor) / _HOUR)
+    remaining = _number(valuation.remaining_life)
+    hours_since = max(0.0, runtime_seconds / _HOUR - valuation.anchor)
     rate = residual / remaining if remaining > 0 else 0.0
     # A valuation worth nothing (a gift, a price paid of 0) has no value to spread: it reads as
     # fully depreciated, so the rate without depreciation applies, never a silent rate of 0.
@@ -142,34 +142,35 @@ async def _lock_printer(db: AsyncSession, printer_id: int) -> tuple[int, float]:
     return int(row.runtime_seconds or 0), float(row.print_hours_offset or 0.0)
 
 
-async def valuations(db: AsyncSession, printer_id: int) -> list[PrinterValuation]:
+async def valuations(db: AsyncSession, printer_id: int) -> list[AssetValuation]:
     """The printer's valuations, oldest anchor first (the order :func:`charge` reads them in)."""
     return list(
         (
             await db.execute(
-                select(PrinterValuation)
-                .where(PrinterValuation.printer_id == printer_id)
-                .order_by(PrinterValuation.runtime_anchor, PrinterValuation.id)
+                select(AssetValuation)
+                .where(AssetValuation.printer_id == printer_id)
+                .order_by(AssetValuation.anchor, AssetValuation.id)
             )
         ).scalars()
     )
 
 
-async def _latest(db: AsyncSession, printer_id: int) -> PrinterValuation | None:
+async def _latest(db: AsyncSession, printer_id: int) -> AssetValuation | None:
     return await db.scalar(
-        select(PrinterValuation)
-        .where(PrinterValuation.printer_id == printer_id)
-        .order_by(PrinterValuation.id.desc())
+        select(AssetValuation)
+        .where(AssetValuation.printer_id == printer_id)
+        .order_by(AssetValuation.id.desc())
         .limit(1)
     )
 
 
-def _row(printer_id: int, kind: str, runtime: int, hours: float, performer: Performer, **values) -> PrinterValuation:
-    return PrinterValuation(
+def _row(printer_id: int, kind: str, runtime: int, hours: float, performer: Performer, **values) -> AssetValuation:
+    return AssetValuation(
         printer_id=printer_id,
         kind=kind,
         recorded_at=datetime.now(timezone.utc).replace(tzinfo=None),
-        runtime_anchor=runtime,
+        basis="hours",
+        anchor=runtime / _HOUR,
         hours_at=round(hours, 2),
         created_by_user_id=performer.user_id,
         created_by_name=performer.name,
@@ -187,7 +188,7 @@ async def commission(
     paid_price: float | None,
     note: str | None,
     performer: Performer,
-) -> PrinterValuation:
+) -> AssetValuation:
     """Commission ``printer``. ``worked_hours`` None = the printer's hours now; a larger number sets
     them (through ``printer_hours``, the offset's one writer); a smaller one than BamDude counted is
     refused. Flushes; the caller commits."""
@@ -220,10 +221,11 @@ async def commission(
         worked,
         performer,
         new_price=float(new_price),
-        full_life_hours=float(full_life_hours),
+        full_life=float(full_life_hours),
+        worked=round(worked, 2),
         paid_price=None if paid_price is None else float(paid_price),
         residual_value=residual,
-        remaining_hours=remaining,
+        remaining_life=remaining,
         note=note,
     )
     db.add(row)
@@ -239,7 +241,7 @@ async def revalue(
     remaining_hours: float,
     note: str | None,
     performer: Performer,
-) -> PrinterValuation:
+) -> AssetValuation:
     """A new valuation of a commissioned ``printer`` from now on. Flushes; the caller commits."""
     runtime, offset = await _lock_printer(db, printer.id)
     if await _latest(db, printer.id) is None:
@@ -256,7 +258,7 @@ async def revalue(
         runtime / _HOUR + offset,
         performer,
         residual_value=residual,
-        remaining_hours=remaining,
+        remaining_life=remaining,
         note=note,
     )
     db.add(row)
@@ -271,19 +273,19 @@ async def delete_latest(db: AsyncSession, printer: Printer, valuation_id: int) -
     latest = await _latest(db, printer.id)
     if latest is None or latest.id != valuation_id:
         raise DepreciationRefusal(409, "not_latest_valuation", "Only the printer's latest valuation can be deleted.")
-    await db.execute(delete(PrinterValuation).where(PrinterValuation.id == latest.id))
+    await db.execute(delete(AssetValuation).where(AssetValuation.id == latest.id))
     await db.flush()
 
 
 async def forget_printer(db: AsyncSession, printer_id: int) -> None:
     """A deleted printer's valuations go with it (SQLite keeps foreign keys off)."""
-    await db.execute(delete(PrinterValuation).where(PrinterValuation.printer_id == printer_id))
+    await db.execute(delete(AssetValuation).where(AssetValuation.printer_id == printer_id))
 
 
 def charge(valuations: Sequence, *, runtime_start: int, runtime_end: int, flat_rate) -> Charge | None:
     """What the counter hours from ``runtime_start`` to ``runtime_end`` cost.
 
-    ``valuations`` sorted by ``runtime_anchor``. The interval is split at every anchor inside it;
+    ``valuations`` sorted by ``anchor``. The interval is split at every anchor inside it;
     each piece is charged by the valuation in effect at its start, up to that valuation's life left,
     and the rest at ``flat_rate``. None when the interval has no positive length, or when nothing
     could be charged (no valuation in effect and the flat rate is off) -- never a zero that would
@@ -291,28 +293,30 @@ def charge(valuations: Sequence, *, runtime_start: int, runtime_end: int, flat_r
     """
     if runtime_end <= runtime_start:
         return None
+    # Anchors are hours of the counter (``runtime_seconds / 3600``); the interval is read the same way.
+    start_hours, end_hours = runtime_start / _HOUR, runtime_end / _HOUR
     current = None
     bounds = []
     for valuation in valuations:
-        if valuation.runtime_anchor <= runtime_start:
+        if valuation.anchor <= start_hours:
             current = valuation
-        elif valuation.runtime_anchor < runtime_end:
+        elif valuation.anchor < end_hours:
             bounds.append(valuation)
     segments = []
-    cursor = runtime_start
+    cursor = start_hours
     for valuation in bounds:
-        segments.append((cursor, valuation.runtime_anchor, current))
-        cursor, current = valuation.runtime_anchor, valuation
-    segments.append((cursor, runtime_end, current))
+        segments.append((cursor, valuation.anchor, current))
+        cursor, current = valuation.anchor, valuation
+    segments.append((cursor, end_hours, current))
 
     flat_hours = 0.0
     depreciation = depreciation_hours = None
     for start, end, valuation in segments:
-        hours = (end - start) / _HOUR
+        hours = end - start
         if valuation is None:
             flat_hours += hours
             continue
-        standing = standing_at(valuation, start)
+        standing = standing_at(valuation, start * _HOUR)
         charged = min(hours, standing.remaining_hours_now)
         if charged > 0:
             depreciation = (depreciation or 0.0) + charged * standing.rate

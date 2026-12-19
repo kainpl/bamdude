@@ -39,6 +39,7 @@ from backend.app.core import printer_scope
 from backend.app.core.database import take_write_lock
 from backend.app.models.downtime import DowntimeRecord
 from backend.app.models.finished_stock import utcnow
+from backend.app.models.pending_carrier_price import PendingCarrierPrice
 from backend.app.models.printer import Printer
 from backend.app.models.spare_parts import SparePartGroup, SparePartItem
 from backend.app.models.spare_parts_stock import (
@@ -1409,6 +1410,13 @@ async def forget_printer(db: AsyncSession, printer_id: int, *, at: datetime, per
     await db.execute(update(SparePartAct).where(SparePartAct.printer_id == printer_id).values(printer_id=None))
     await db.execute(
         update(SparePartInstallation).where(SparePartInstallation.printer_id == printer_id).values(printer_id=None)
+    )
+    # Where a line's money went, and a part's price waiting on the printer (m318), keep their story.
+    await db.execute(
+        update(SparePartActLine).where(SparePartActLine.value_printer_id == printer_id).values(value_printer_id=None)
+    )
+    await db.execute(
+        update(PendingCarrierPrice).where(PendingCarrierPrice.printer_id == printer_id).values(printer_id=None)
     )
     await db.flush()
 

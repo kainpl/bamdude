@@ -12,10 +12,10 @@ from sqlalchemy import select
 
 from backend.app import main
 from backend.app.models.archive import PrintArchive
+from backend.app.models.asset_valuation import AssetValuation
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
 from backend.app.models.printer_queue import PrinterQueue
-from backend.app.models.printer_valuation import PrinterValuation
 from backend.app.services import printer_depreciation
 from backend.app.services.archive import ArchiveService
 from backend.app.services.maintenance_reset import NOBODY
@@ -270,14 +270,15 @@ async def test_a_commissioned_printer_charges_depreciation(make_rig):
     archive_id, _ = await _a_run(rig)
     async with rig.db() as db:
         db.add(
-            PrinterValuation(
+            AssetValuation(
                 printer_id=rig.printer_id,
                 kind="commission",
                 recorded_at=datetime(2026, 1, 1),
-                runtime_anchor=0,
+                basis="hours",
+                anchor=0,
                 hours_at=0,
                 residual_value=7200,
-                remaining_hours=1000,  # 7.2 per hour: a thousand seconds is 2.0
+                remaining_life=1000,  # 7.2 per hour: a thousand seconds is 2.0
             )
         )
         await db.commit()

@@ -149,6 +149,9 @@ class Printer(Base):
     # Wear cost per printing hour (m246). NULL or 0 = off. Applies to prints that end after it
     # was set; a stamped print keeps the rate it was charged at (``print_archives.wear_rate``).
     wear_cost_per_hour: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The end-of-life level of its valuation last announced (m318): ``soon`` / ``due``; NULL = none.
+    # Written only by ``services/life_reminders.py``.
+    life_notice: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # Place in the order AutoQueue jobs pick printers when ``model_dispatch_order`` is
     # ``priority`` (m271, upstream #2915): lowest first, NULL last, ties by id. Read for
     # routing only by ``services/printer_pick_order.py``.

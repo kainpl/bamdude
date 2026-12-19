@@ -12,7 +12,7 @@ Written only by ``services/spare_parts_stock.py``; the item's counters (``stock_
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -82,6 +82,17 @@ class SparePartInstance(Base):
     """One unit of an installable item (``SI-0007``); no batch — installed before tracking."""
 
     __tablename__ = "spare_part_instances"
+    __table_args__ = (
+        # An accessory's serial names one live instance; a retired one frees it (a warranty
+        # repair may bring the same unit back) -- m318.
+        Index(
+            "ux_spare_part_instances_serial",
+            "serial",
+            unique=True,
+            sqlite_where=text("serial IS NOT NULL AND state <> 'retired'"),
+            postgresql_where=text("serial IS NOT NULL AND state <> 'retired'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("spare_part_items.id"), nullable=False, index=True)
@@ -93,6 +104,18 @@ class SparePartInstance(Base):
     #: Hours the part had before BamDude tracked it.
     prior_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    # m318 (spec equipment-wear-depreciation). The serial of an accessory, normalised
+    # (``utils/accessory_serial.normalise_serial``); whether a printer's module report ever named
+    # it -- only then do reports install and remove it.
+    serial: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    serial_reported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    #: Its price went to a carrier's value: it never gets a money valuation of its own.
+    price_to_carrier: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    #: Usage it had when its group got a basis (or a commission said it had more), in ``usage_basis``.
+    usage_seed: Mapped[float | None] = mapped_column(Float, nullable=True)
+    usage_basis: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    #: The end-of-life level last announced: ``soon`` / ``due``; NULL = none.
+    life_notice: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class SparePartInstallation(Base):
@@ -107,6 +130,7 @@ class SparePartInstallation(Base):
             sqlite_where=text("removed_at IS NULL"),
             postgresql_where=text("removed_at IS NULL"),
         ),
+        Index("ix_spare_part_installations_carrier", "carrier_instance_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -133,6 +157,15 @@ class SparePartInstallation(Base):
     replaced_installation_id: Mapped[int | None] = mapped_column(
         ForeignKey("spare_part_installations.id"), nullable=True
     )
+    # m318. A part installed in an accessory names it here instead of a printer: it moves with
+    # the accessory, and its printer is wherever the accessory stands.
+    carrier_instance_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_instances.id"), nullable=True)
+    #: An AMS's unit number on its printer (normalised as the version cache: A2L's Lite is 16).
+    ams_unit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The nozzle a part is on: ``extruder:<n>`` or ``rack:<n>``; NULL = the whole printer.
+    nozzle: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: This printer's module report named the instance while it stood here.
+    reported_here: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
 
 
 class SparePartActLine(Base):
@@ -151,3 +184,13 @@ class SparePartActLine(Base):
     quantity: Mapped[float] = mapped_column(Float, nullable=False)
     #: The signed change of the stock's value; NULL when no value moved.
     amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # m318. Where this line's money went, written once with the line: a new instance's price on
+    # its first install, a retired instance's remainder. ``value_state``: ``added`` (to the
+    # receiver's value), ``pending`` (waits on a carrier without life), ``loss`` (signed: a
+    # reversal's negative line lowers it), ``removed`` (a reversal took it off the receiver).
+    value_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    value_printer_id: Mapped[int | None] = mapped_column(ForeignKey("printers.id", ondelete="SET NULL"), nullable=True)
+    value_instance_id: Mapped[int | None] = mapped_column(ForeignKey("spare_part_instances.id"), nullable=True)
+    #: A retirement's usage counter, in the group's basis (the item's learned life reads it).
+    usage_at: Mapped[float | None] = mapped_column(Float, nullable=True)

@@ -19,6 +19,15 @@ class V:
     remaining_hours: float
     hours_at: float = 0.0
 
+    # The stored row reads its anchor in counter hours and its life as ``remaining_life`` (m318).
+    @property
+    def anchor(self) -> float:
+        return self.runtime_anchor / 3600
+
+    @property
+    def remaining_life(self) -> float:
+        return self.remaining_hours
+
 
 def test_new_printer_rate_is_price_over_life():
     assert commissioning_values(new_price=10000, full_life_hours=10000, worked_hours=0, paid_price=None) == (

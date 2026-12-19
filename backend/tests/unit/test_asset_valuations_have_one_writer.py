@@ -1,4 +1,4 @@
-"""A printer's valuations have one writer (``services/printer_depreciation.py``).
+"""Valuations of printers, accessories and parts have one writer (``services/printer_depreciation.py``).
 
 The residual value is read from the newest valuation and the hour counter. A second writer -- a
 route that edited a row, an import that inserted one -- would re-cost the life of a printer behind
@@ -12,9 +12,9 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / "app"
 WRITER = APP / "services" / "printer_depreciation.py"
-MODEL = "PrinterValuation"
+MODEL = "AssetValuation"
 #: Names no other table uses: an assignment to one of them can only be a valuation's.
-COLUMNS = {"residual_value", "remaining_hours", "runtime_anchor", "full_life_hours"}
+COLUMNS = {"residual_value", "remaining_life", "full_life", "worked"}
 _STATEMENTS = {"insert", "update", "delete"}
 
 
@@ -71,11 +71,11 @@ def test_the_depreciation_service_is_seen_as_a_writer():
 def test_the_scan_sees_a_writer_when_there_is_one():
     source = "\n".join(
         [
-            "PrinterValuation(printer_id=1)",
-            "await db.execute(insert(PrinterValuation).values(kind='x'))",
-            "await db.execute(delete(models.PrinterValuation))",
+            "AssetValuation(printer_id=1)",
+            "await db.execute(insert(AssetValuation).values(kind='x'))",
+            "await db.execute(delete(models.AssetValuation))",
             "row.residual_value = 3",
-            "setattr(row, 'remaining_hours', 1)",
+            "setattr(row, 'remaining_life', 1)",
         ]
     )
     assert sorted(set(_writes(ast.parse(source)))) == [1, 2, 3, 4, 5]

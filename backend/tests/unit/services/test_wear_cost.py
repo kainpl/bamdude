@@ -29,6 +29,15 @@ class _Valuation:
     remaining_hours: float
     hours_at: float = 0.0
 
+    # The stored row reads its anchor in counter hours and its life as ``remaining_life`` (m318).
+    @property
+    def anchor(self) -> float:
+        return self.runtime_anchor / 3600
+
+    @property
+    def remaining_life(self) -> float:
+        return self.remaining_hours
+
 
 class _Result:
     def __init__(self, row=None, rows=()):
@@ -49,7 +58,7 @@ class _Db:
         self.reads: list[str] = []
 
     async def execute(self, statement):
-        if "printer_valuations" in str(statement):
+        if "asset_valuations" in str(statement):
             self.reads.append("valuations")
             return _Result(rows=self.valuations)
         self.reads.append("printer")

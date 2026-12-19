@@ -5,7 +5,7 @@ import json
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.app.migrations import helpers, m317_printer_depreciation as m317
+from backend.app.migrations import m317_printer_depreciation as m317
 
 
 def test_the_migration_declares_its_version_and_name():
@@ -18,8 +18,7 @@ async def _columns(conn, table: str) -> dict[str, tuple[str, int]]:
     return {r[1]: (r[2].upper(), r[3]) for r in rows}
 
 
-async def test_upgrade_and_seed_are_safe_to_run_twice(tmp_path, monkeypatch):
-    monkeypatch.setattr(helpers, "is_sqlite", lambda: True, raising=False)
+async def test_upgrade_and_seed_are_safe_to_run_twice(tmp_path):
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'm317.db'}")
     async with engine.begin() as conn:

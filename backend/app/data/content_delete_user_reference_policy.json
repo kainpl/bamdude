@@ -335,8 +335,8 @@
     "ondelete": "SET NULL",
     "policy": "library_file_photos.detach_user: retain photos and uploaded_by_name snapshot, detach uploaded_by_id; if file itself is purged, rows/bytes follow forget_files root-commit policy instead"
   },
-  "printer_valuations.created_by_user_id": {
-    "table": "printer_valuations",
+  "asset_valuations.created_by_user_id": {
+    "table": "asset_valuations",
     "column": "created_by_user_id",
     "nullable": true,
     "target": "users.id",
