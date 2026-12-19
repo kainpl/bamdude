@@ -1627,6 +1627,15 @@ async def _sweep_printer_prints(
     except Exception:  # noqa: BLE001 — the connect path survives it; the next connect looks again
         logger.exception("reconcile: missed prints not counted for printer %d", printer_id)
 
+    # The same for the wear rows of the accessories and parts (spec equipment-wear §5): a stamped
+    # print whose rows a previous process did not write gets them here, by what its archive stored.
+    try:
+        from backend.app.services import printer_counters, wear_cost
+
+        await wear_cost.write_missed_rows(printer_id, ended_before=printer_counters.process_started_at())
+    except Exception:  # noqa: BLE001 — the connect path survives it; the next connect looks again
+        logger.exception("reconcile: missed wear rows not written for printer %d", printer_id)
+
     # Energy for a print that ended while we were down. Spawned rather than
     # awaited, and only after the commit: the reading is a live round-trip to
     # the plug (a Zigbee radio read takes seconds) and this runs on the connect

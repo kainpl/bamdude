@@ -11753,6 +11753,38 @@ async def _on_print_complete_impl(
     except Exception as e:
         logger.warning("Printer %s counters: archive %s not counted: %s", printer_id, archive_id, e)
 
+    # The wear of the accessories and parts the print used, where its weight is final -- beside the
+    # counters, not through them (spec equipment-wear §5). By what this completion captured: the
+    # command's mapping, the printer's own at the end, a stopped print's grams. One that fails here
+    # is written by the next connect's sweep (``write_missed_rows``).
+    try:
+        from backend.app.models.archive import PrintArchive
+        from backend.app.services import print_feeds, wear_cost as _wear_rows
+
+        async with async_session() as db:
+            wear_archive = await db.get(PrintArchive, archive_id)
+            if wear_archive is not None and wear_archive.wear_stamped and not wear_archive.wear_rows_done:
+                feeds = await print_feeds.feeds_at_completion(
+                    db,
+                    wear_archive,
+                    command_mapping=stored_ams_mapping,
+                    live_mapping=print_feeds.live_slot_trays(
+                        spoolman_closing.live_raw if spoolman_closing else None, printer_id, printer_manager
+                    ),
+                    stopped_slot_grams=stopped_slot_grams,
+                    printer_manager=printer_manager,
+                )
+                await _wear_rows.write_rows(
+                    db,
+                    archive_id,
+                    printer_id=printer_id,
+                    feeds=feeds,
+                    record_holds=lambda: printer_manager.life_holds(printer_id, data.get("_bamdude_printer_life")),
+                )
+                await db.commit()
+    except Exception as e:
+        logger.warning("Printer %s wear rows: archive %s not written: %s", printer_id, archive_id, e)
+
     # Run slow operations as background tasks to avoid blocking the event loop
     # These operations can take 5-10+ seconds and would freeze the UI if awaited
 

@@ -35,11 +35,15 @@ the rate without depreciation.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
 
 #: Decimals kept on a stored figure. A short print at a small rate is a fraction of a
 #: cent; two decimals would round it to nothing before the order's total adds it up.
@@ -309,3 +313,310 @@ def carry_restored(archive, bundle: dict) -> bool:
     archive.wear_depreciation = None if depreciation is None else round(depreciation, PRECISION)
     archive.wear_depreciation_hours = hours["wear_depreciation_hours"]
     return True
+
+
+# -- the accessories' and parts' rows (spec equipment-wear §5) ------------------------------
+
+
+@dataclass(frozen=True)
+class _Used:
+    """One object a print used: its installation, its instance, item and group, and its share of the grams."""
+
+    installation: object
+    instance: object
+    item: object
+    group: object
+    grams_share: float
+
+
+def _use_share(share: float | None) -> float | None:
+    """What a share says of use: None (nothing known) is the whole print; 0 is not used."""
+    if share is None:
+        return 1.0
+    return share if share > 0 else None
+
+
+async def _standing_installations(db, printer_id: int, started_at, carriers: list[int] | None = None) -> list:
+    """The installations that stood at ``started_at`` on the printer (``carriers`` None) or in those
+    accessories, with their instance, item and group; an installation a reversal closed never stood."""
+    from sqlalchemy import or_
+
+    from backend.app.models.spare_parts import SparePartGroup, SparePartItem
+    from backend.app.models.spare_parts_stock import SparePartInstallation, SparePartInstance
+
+    where = [
+        SparePartInstallation.installed_at <= started_at,
+        or_(SparePartInstallation.removed_at.is_(None), SparePartInstallation.removed_at > started_at),
+        or_(SparePartInstallation.removal_code.is_(None), SparePartInstallation.removal_code != "reversed"),
+    ]
+    if carriers is None:
+        where += [SparePartInstallation.printer_id == printer_id, SparePartInstallation.carrier_instance_id.is_(None)]
+    else:
+        if not carriers:
+            return []
+        where.append(SparePartInstallation.carrier_instance_id.in_(carriers))
+    return (
+        await db.execute(
+            select(SparePartInstallation, SparePartInstance, SparePartItem, SparePartGroup)
+            .join(SparePartInstance, SparePartInstance.id == SparePartInstallation.instance_id)
+            .join(SparePartItem, SparePartItem.id == SparePartInstance.item_id)
+            .join(SparePartGroup, SparePartGroup.id == SparePartItem.group_id)
+            .where(*where)
+            .order_by(SparePartInstallation.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+
+
+def _nozzle_use(installation, feeds) -> float | None:
+    from backend.app.services.print_feeds import nozzle_share
+
+    if not installation.nozzle:
+        return 1.0
+    return _use_share(nozzle_share(feeds, installation.nozzle))
+
+
+async def _used_objects(db, archive, feeds) -> list[_Used]:
+    """What the print used, by the rules of spec §5: an AMS whose unit the plan fed from (an unknown
+    unit -- every AMS slot; no plan -- every AMS); another accessory every print; a part with a named
+    nozzle the prints of that nozzle; any other part every print; a part in an accessory only when
+    the accessory was used -- in an AMS, at its AMS's share of the grams."""
+    from backend.app.services.print_feeds import ams_unit_share
+
+    used: list[_Used] = []
+    accessories: dict[int, float] = {}
+    for installation, instance, item, group in await _standing_installations(
+        db, archive.printer_id, archive.started_at
+    ):
+        if group.kind == "ams":
+            share = _use_share(ams_unit_share(feeds, installation.ams_unit))
+        elif group.kind == "accessory":
+            share = 1.0
+        else:
+            share = _nozzle_use(installation, feeds)
+        if share is None:
+            continue
+        if group.kind in ("ams", "accessory"):
+            accessories[instance.id] = share if group.kind == "ams" else 1.0
+        used.append(_Used(installation, instance, item, group, share))
+    for installation, instance, item, group in await _standing_installations(
+        db, archive.printer_id, archive.started_at, carriers=sorted(accessories)
+    ):
+        share = _nozzle_use(installation, feeds)
+        if share is None:
+            continue
+        used.append(_Used(installation, instance, item, group, share * accessories[installation.carrier_instance_id]))
+    return used
+
+
+def _grams_weight(archive, with_grams: bool) -> float | None:
+    """The print's own weight for its gram rows; None when it has none to give.
+
+    Unknown at this moment, or a stop the printer's counters passed over (its weight is the plate's
+    estimate, not what it used): no gram rows at all, never written later.
+    """
+    if not with_grams:
+        return None
+    grams = archive.filament_used_grams
+    if grams is None or isinstance(grams, bool):
+        return None
+    if archive.printer_counted and archive.printer_counted_grams is None:
+        return None
+    return max(0.0, float(grams))
+
+
+async def _money(db, instance, basis: str, units: float, usage: float) -> tuple[float | None, float | None, int | None]:
+    """``(amount, rate, valuation_id)`` of ``units`` at the instance's valuation in effect.
+
+    No valuation (in this basis) -> no money; an instance retired by now -> no money (its remainder
+    went with it); fully depreciated -> a known 0; else ``units x rate``, at most the residual.
+    """
+    from backend.app.services import asset_valuations
+
+    if instance.state == "retired":
+        return None, None, None
+    latest = await asset_valuations._latest(db, asset_valuations.Subject.instance(instance.id))
+    if latest is None or latest.basis != basis:
+        return None, None, None
+    standing = asset_valuations.standing_at(latest, usage)
+    if standing.fully_depreciated:
+        return 0.0, standing.rate, latest.id
+    amount = min(round(units * standing.rate, PRECISION), round(standing.residual_now, PRECISION))
+    return amount, standing.rate, latest.id
+
+
+async def _lock_rows(db, printer_id: int, instance_ids: list[int]) -> None:
+    """The printer, then the instances ascending -- the stock's order -- before any counter is read."""
+    from backend.app.core.database import take_write_lock
+    from backend.app.models.printer import Printer
+    from backend.app.models.spare_parts_stock import SparePartInstance
+
+    await take_write_lock(db, Printer.__table__, printer_id)
+    await db.execute(select(Printer.id).where(Printer.id == printer_id).with_for_update())
+    for instance_id in sorted(instance_ids):
+        await db.execute(select(SparePartInstance.id).where(SparePartInstance.id == instance_id).with_for_update())
+
+
+async def _mark_rows_done(db, archive_id: int) -> bool:
+    """Take the archive's rows mark; True when this call took it (a second writer takes nothing)."""
+    from sqlalchemy import update
+
+    from backend.app.models.archive import PrintArchive
+
+    taken = await db.execute(
+        update(PrintArchive)
+        .where(PrintArchive.id == archive_id, PrintArchive.wear_rows_done.is_(False))
+        .values(wear_rows_done=True)
+        .execution_options(synchronize_session=False)
+    )
+    return taken.rowcount == 1
+
+
+async def write_rows(
+    db,
+    archive_id: int,
+    *,
+    printer_id: int,
+    feeds,
+    record_holds: Callable[[], bool],
+    with_grams: bool = True,
+) -> int:
+    """Write a print's wear rows for the accessories and parts it used; how many were written.
+
+    Only for a print whose printer stamp recorded a measured end (``wear_stamped``) and whose rows
+    are not written yet (``wear_rows_done``). With «Extended maintenance» off the mark is set with no
+    rows. Locks the printer, then the used instances ascending, and only then reads their counters
+    and valuations; adds the rows' money to ``wear_cost`` (the print's total); sets the mark in the
+    same transaction. ``record_holds`` is asked after the reads, right before the writes. Flushes,
+    never commits. ``with_grams`` False writes no gram rows (the sweep, for a print not completed).
+    """
+    from backend.app.models.archive import PrintArchive
+    from backend.app.models.print_wear_row import PrintWearRow
+    from backend.app.services import downtime_records
+    from backend.app.services.asset_usage import usage_of
+    from backend.app.services.entity_codes import code_for
+    from backend.app.services.spare_parts_catalog import item_labels
+
+    def load():
+        return db.scalar(
+            select(PrintArchive).where(PrintArchive.id == archive_id).execution_options(populate_existing=True)
+        )
+
+    archive = await load()
+    if archive is None or archive.printer_id != printer_id or not archive.wear_stamped or archive.wear_rows_done:
+        return 0
+    if not await downtime_records.is_enabled(db):
+        if record_holds():
+            await _mark_rows_done(db, archive_id)
+            await db.flush()
+        return 0
+    if not isinstance(archive.started_at, datetime):
+        if record_holds():
+            await _mark_rows_done(db, archive_id)
+            await db.flush()
+        return 0
+
+    used = await _used_objects(db, archive, feeds)
+    await _lock_rows(db, printer_id, [entry.instance.id for entry in used])
+    archive = await load()
+    if archive is None or archive.wear_rows_done:
+        return 0
+    used = await _used_objects(db, archive, feeds)
+    counters = await usage_of(db, [entry.instance.id for entry in used])
+    names = await item_labels(db, sorted({entry.item.id for entry in used}))
+    weight = _grams_weight(archive, with_grams)
+
+    rows: list[PrintWearRow] = []
+    for entry in used:
+        basis = entry.group.wear_basis
+        if basis == "hours":
+            units = archive.wear_hours
+        elif basis == "prints":
+            units = 1.0
+        elif basis == "grams":
+            units = None if weight is None else round(weight * entry.grams_share, PRECISION)
+        else:
+            continue  # a group without a basis keeps no counter
+        if units is None:
+            continue
+        amount, rate, valuation_id = await _money(
+            db, entry.instance, basis, float(units), counters.get(entry.instance.id, 0.0)
+        )
+        rows.append(
+            PrintWearRow(
+                archive_id=archive_id,
+                instance_id=entry.instance.id,
+                subject_code=code_for("spare_part_instance", entry.instance.id),
+                subject_name=names.get(entry.item.id, (entry.group.name, ""))[0][:255],
+                subject_serial=entry.instance.serial,
+                basis=basis,
+                units=float(units),
+                amount=amount,
+                rate=rate,
+                valuation_id=valuation_id if amount is not None else None,
+                restored=False,
+            )
+        )
+    if not record_holds():
+        return 0
+    if not await _mark_rows_done(db, archive_id):
+        return 0
+    db.add_all(rows)
+    money = [row.amount for row in rows if row.amount is not None]
+    if money:
+        archive.wear_cost = round((archive.wear_cost or 0.0) + sum(money), PRECISION)
+    archive.wear_rows_done = True
+    await db.flush()
+    return len(rows)
+
+
+async def write_missed_rows(printer_id: int, *, ended_before: datetime) -> int:
+    """Write the rows of the printer's stamped prints whose rows were not written; how many prints.
+
+    Runs when the printer connects (the reconcile's sweep), beside the counters' sweep, for prints
+    that ended before this process started: no live end of this process can still be writing them.
+    Each print in its own transaction, by what its archive stored alone (``feeds_from_archive``);
+    gram rows only for a completed print. «Extended maintenance» is read now: off, the mark is set
+    with no rows.
+    """
+    from backend.app.core.database import async_session
+    from backend.app.models.archive import PrintArchive
+    from backend.app.services import print_feeds
+
+    async with async_session() as db:
+        missed = (
+            await db.execute(
+                select(PrintArchive.id, PrintArchive.status)
+                .where(
+                    PrintArchive.printer_id == printer_id,
+                    PrintArchive.wear_stamped.is_(True),
+                    PrintArchive.wear_rows_done.is_(False),
+                    PrintArchive.completed_at.is_not(None),
+                    PrintArchive.completed_at < ended_before.replace(tzinfo=None),
+                )
+                .order_by(PrintArchive.id)
+            )
+        ).all()
+    taken = 0
+    for archive_id, status in missed:
+        try:
+            async with async_session() as db:
+                archive = await db.get(PrintArchive, archive_id)
+                if archive is None:
+                    continue
+                feeds = await print_feeds.feeds_from_archive(db, archive)
+                written = await write_rows(
+                    db,
+                    archive_id,
+                    printer_id=printer_id,
+                    feeds=feeds,
+                    record_holds=lambda: True,
+                    with_grams=status == "completed",
+                )
+                await db.commit()
+            taken += int(written > 0)
+        except Exception:
+            logger.exception("Printer %s wear rows: missed archive %s not written", printer_id, archive_id)
+    if taken:
+        logger.info("Printer %s wear rows: %d print(s) whose rows were not written taken in", printer_id, taken)
+    return taken
