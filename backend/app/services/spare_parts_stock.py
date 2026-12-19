@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -51,7 +52,8 @@ from backend.app.models.spare_parts_stock import (
 )
 from backend.app.services.entity_codes import code_for
 from backend.app.services.maintenance_reset import Performer
-from backend.app.services.spare_parts_catalog import ItemView, item_views, list_items
+from backend.app.services.spare_parts_catalog import ACCESSORY_KINDS, ItemView, item_views, list_items
+from backend.app.utils.accessory_serial import normalise_serial
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +100,13 @@ class ActResult:
 
 @dataclass(frozen=True)
 class ReceiptLine:
+    """One item received. An accessory's line may name ``serials``, one per unit, in the order
+    its instances are made; units past the list have none."""
+
     item_id: int
     quantity: float
     unit_price: float
+    serials: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -394,6 +400,43 @@ def _item_or_404(items: dict[int, SparePartItem], item_id: int) -> SparePartItem
 # -- receipt --------------------------------------------------------------------------
 
 
+async def resolve_pending(
+    db: AsyncSession,
+    price: PendingCarrierPrice,
+    state: Literal["added", "discarded", "reversed"],
+    *,
+    performer: Performer,
+) -> None:
+    """A part's price that waited on a carrier without life is settled: added to the carrier's
+    value (by the valuation writer, in the carrier's commission or revaluation), discarded by a
+    person (it stays in the repair costs), or reversed with its act. Flushes; the caller commits."""
+    price.state = state
+    price.resolved_at = utcnow()
+    price.resolved_by_name = performer.name
+    await db.flush()
+
+
+async def _refuse_taken_serials(db: AsyncSession, serials: list[str], *, except_ids: Iterable[int] = ()) -> None:
+    """A serial names one instance that is not retired: twice in ``serials``, or already on a live
+    instance other than ``except_ids``, is refused (a retired one frees it -- a warranty repair may
+    bring the same unit back)."""
+    if not serials:
+        return
+    if len(set(serials)) != len(serials):
+        raise StockRefusal(409, "serial_taken", "This serial is already on another part")
+    taken = await db.scalar(
+        select(
+            exists().where(
+                SparePartInstance.serial.in_(serials),
+                SparePartInstance.state != "retired",
+                SparePartInstance.id.notin_(list(except_ids)),
+            )
+        )
+    )
+    if taken:
+        raise StockRefusal(409, "serial_taken", "This serial is already on another part")
+
+
 async def receive(
     db: AsyncSession,
     lines: list[ReceiptLine],
@@ -418,22 +461,28 @@ async def receive(
             raise StockRefusal(422, None, "A quantity must be more than zero")
         if price < 0:
             raise StockRefusal(422, None, "A unit price cannot be negative")
-        checked.append((line.item_id, _q(quantity), _money(price)))
+        serials = [normalise_serial(serial) for serial in line.serials]
+        if len(serials) > quantity:
+            raise StockRefusal(422, "serials_count", "A receipt line names more serials than units")
+        checked.append((line.item_id, _q(quantity), _money(price), [s for s in serials if s is not None]))
 
     await _serialise(db)
-    items, _batches, _instances = await _lock(db, [item_id for item_id, _q_, _p in checked])
+    items, _batches, _instances = await _lock(db, [item_id for item_id, _q_, _p, _s in checked])
     groups = await _groups_of(db, items.values())
-    for item_id, quantity, _price in checked:
+    for item_id, quantity, _price, serials in checked:
         item = _item_or_404(items, item_id)
         group = groups[item.group_id]
         if item.is_archived or group.is_archived:
             raise StockRefusal(422, "item_archived", "This spare part is archived")
         if group.installable and not _whole(quantity):
             raise StockRefusal(422, "whole_units", "An installable part is counted in whole units")
+        if serials and group.kind not in ACCESSORY_KINDS:
+            raise StockRefusal(422, "serial_not_accessory", "Only an accessory carries a serial")
+    await _refuse_taken_serials(db, [serial for *_rest, serials in checked for serial in serials])
 
     received_at = occurred_at or now
     act = await _act(db, "receipt", performer=performer, occurred_at=received_at, supplier=supplier, note=note)
-    for item_id, quantity, price in checked:
+    for item_id, quantity, price, serials in checked:
         batch = SparePartBatch(
             item_id=item_id,
             act_id=act.id,
@@ -445,8 +494,13 @@ async def receive(
         db.add(batch)
         await db.flush()
         if groups[items[item_id].group_id].installable:
+            names = iter(serials)
             for _ in range(int(round(quantity))):
-                db.add(SparePartInstance(item_id=item_id, batch_id=batch.id, state="new", created_at=now))
+                db.add(
+                    SparePartInstance(
+                        item_id=item_id, batch_id=batch.id, state="new", serial=next(names, None), created_at=now
+                    )
+                )
         _line(db, act, item_id, quantity=quantity, amount=quantity * price, condition="new", batch_id=batch.id)
     low = await _recount(db, items)
     return ActResult([act], low)
@@ -777,6 +831,25 @@ class _ReversalPlan:
     moved_to: SparePartInstallation | None = None
 
 
+async def _refuse_revived_serials(db: AsyncSession, instance_ids: Iterable[int | None]) -> None:
+    """A reversal that brings a retired instance back is refused while its serial is on another
+    live instance (a new receipt took it since)."""
+    ids = [instance_id for instance_id in instance_ids if instance_id is not None]
+    if not ids:
+        return
+    revived = (
+        await db.execute(
+            select(SparePartInstance.id, SparePartInstance.serial).where(
+                SparePartInstance.id.in_(ids),
+                SparePartInstance.state == "retired",
+                SparePartInstance.serial.is_not(None),
+            )
+        )
+    ).all()
+    for instance_id, serial in revived:
+        await _refuse_taken_serials(db, [serial], except_ids=[instance_id])
+
+
 async def _reversal_plan(db: AsyncSession, act: SparePartAct) -> _ReversalPlan:
     """The act's reversal, or the refusal it meets: the one rule :func:`reverse` writes by and
     :func:`act_detail` shows (``reversible``)."""
@@ -826,6 +899,7 @@ async def _reversal_plan(db: AsyncSession, act: SparePartAct) -> _ReversalPlan:
                 "Part of what this act brought in has been used since; correct it with a new act",
                 used=used or float(len(moved)),
             )
+    await _refuse_revived_serials(db, [line.instance_id for line in lines if line.batch_id not in brought])
     plan = _ReversalPlan(
         lines=lines,
         brought=brought,
@@ -891,6 +965,7 @@ async def _reversal_plan(db: AsyncSession, act: SparePartAct) -> _ReversalPlan:
         )
     if moved_to is not None and moved_to.printer_id is not None:
         plan.printer_ids.add(moved_to.printer_id)
+    await _refuse_revived_serials(db, [replaced.instance_id])
     plan.replaced = replaced
     plan.replaced_line = replaced_line
     plan.moved_to = moved_to
@@ -1168,32 +1243,105 @@ async def _oldest_new_instance(db: AsyncSession, item_id: int) -> SparePartInsta
     ).scalar_one_or_none()
 
 
+_NOZZLE = re.compile(r"(extruder|rack):\d{1,3}")
+
+
+def _nozzle(value: str | None) -> str | None:
+    """A nozzle named as ``extruder:<n>`` (a side) or ``rack:<n>`` (a rack position)."""
+    tidy = _text(value)
+    if tidy is None:
+        return None
+    if not _NOZZLE.fullmatch(tidy):
+        raise StockRefusal(422, "nozzle_invalid", "Name the nozzle as a side or a rack position")
+    return tidy
+
+
+async def carrier_printer(db: AsyncSession, installation: SparePartInstallation) -> int | None:
+    """The printer an installation stands on now: its own, or for a part in an accessory, the
+    printer that accessory stands on (None while the accessory is on the shelf)."""
+    if installation.carrier_instance_id is None:
+        return installation.printer_id
+    carrier = await db.scalar(
+        select(SparePartInstallation).where(
+            SparePartInstallation.instance_id == installation.carrier_instance_id,
+            SparePartInstallation.removed_at.is_(None),
+        )
+    )
+    return None if carrier is None else await carrier_printer(db, carrier)
+
+
+async def _carrier(
+    db: AsyncSession, carrier_instance_id: int, scope: printer_scope.Scope
+) -> tuple[SparePartInstance, int | None]:
+    """The accessory a part goes into, and the printer it stands on now."""
+    carrier = await db.get(SparePartInstance, carrier_instance_id)
+    if carrier is None:
+        raise StockRefusal(404, None, "Spare part not found")
+    group = await db.scalar(
+        select(SparePartGroup)
+        .join(SparePartItem, SparePartItem.group_id == SparePartGroup.id)
+        .where(SparePartItem.id == carrier.item_id)
+    )
+    if group.kind not in ACCESSORY_KINDS:
+        raise StockRefusal(422, "carrier_not_accessory", "A part goes into an accessory, not into another part")
+    current = await db.scalar(
+        select(SparePartInstallation).where(
+            SparePartInstallation.instance_id == carrier.id, SparePartInstallation.removed_at.is_(None)
+        )
+    )
+    printer_id = None if current is None else await carrier_printer(db, current)
+    if not printer_scope.allows(scope, printer_id):
+        raise StockRefusal(404, None, "Spare part not found")
+    return carrier, printer_id
+
+
 async def install(
     db: AsyncSession,
     *,
-    printer_id: int,
+    printer_id: int | None,
     item_id: int,
     instance_id: int | None,
     place: str | None,
     downtime_record_id: int | None,
     performer: Performer,
     replace: tuple[int, Destination] | None = None,
+    carrier_instance_id: int | None = None,
+    ams_unit: int | None = None,
+    nozzle: str | None = None,
+    scope: printer_scope.Scope = None,
 ) -> ActResult:
-    """An installable part onto a printer: a new one oldest batch first (its price leaves the
-    stock now, once), or a used one by name (no cost). ``replace`` removes a part of the same
-    group on this printer in the same transaction and sends it to its destination; the new
-    installation names the one it replaced, so a reversal of the install puts that part back."""
+    """An installable part onto a printer, or a part into an accessory (``carrier_instance_id``,
+    whose printer it then follows): a new one oldest batch first (its price leaves the stock now,
+    once), a new accessory with a serial by name, with its own batch's price, or a used one by
+    name (no cost). ``replace`` removes a part of the same group at the same carrier in the same
+    transaction and sends it to its destination; the new installation names the one it replaced,
+    so a reversal of the install puts that part back. An AMS may name its ``ams_unit`` on the
+    printer, a part on a printer its ``nozzle``. ``scope``: the caller's printers, asked of the
+    accessory's printer (None: everyone's)."""
+    if (printer_id is None) == (carrier_instance_id is None):
+        raise StockRefusal(422, "install_target", "Install the part on a printer or into an accessory")
     await _serialise(db)
-    printer = await db.get(Printer, printer_id)
-    if printer is None:
-        raise StockRefusal(404, None, "Printer not found")
-    await _record_printer(db, downtime_record_id, printer_id)
+    carrier_printer_id = None
+    if carrier_instance_id is not None:
+        _carrier_row, carrier_printer_id = await _carrier(db, carrier_instance_id, scope)
+        if nozzle is not None:
+            raise StockRefusal(422, "nozzle_invalid", "A nozzle is named only for a part on a printer")
+    else:
+        if await db.get(Printer, printer_id) is None:
+            raise StockRefusal(404, None, "Printer not found")
+    nozzle = _nozzle(nozzle)
+    act_printer_id = printer_id if printer_id is not None else carrier_printer_id
+    await _record_printer(db, downtime_record_id, act_printer_id)
     item = await db.get(SparePartItem, item_id)
     if item is None:
         raise StockRefusal(404, None, "Spare part not found")
     group = await db.get(SparePartGroup, item.group_id)
     if not group.installable:
         raise StockRefusal(422, "not_installable", "This part is not installed on a printer; write it off")
+    if carrier_instance_id is not None and group.kind != "part":
+        raise StockRefusal(422, "carrier_takes_parts", "Only a part goes into an accessory")
+    if ams_unit is not None and group.kind != "ams":
+        raise StockRefusal(422, "ams_unit_not_ams", "Only an AMS has a unit number")
 
     replaced: SparePartInstallation | None = None
     replaced_instance: SparePartInstance | None = None
@@ -1201,14 +1349,15 @@ async def install(
         replaced = await _current_of(db, replace[0])
         replaced_instance = await db.get(SparePartInstance, replaced.instance_id)
         replaced_item = await db.get(SparePartItem, replaced_instance.item_id)
-        if replaced.printer_id != printer_id or replaced_item.group_id != item.group_id:
+        same_place = (replaced.printer_id, replaced.carrier_instance_id) == (printer_id, carrier_instance_id)
+        if not same_place or replaced_item.group_id != item.group_id:
             raise StockRefusal(422, "replace_mismatch", "Only a part of the same kind on this printer can be replaced")
         await _check_destination(db, replace[1], replaced)
 
     # The printers, then items; the item lock holds every other writer of it, so the oldest new
-    # part read under it stays the oldest. Then the batch, then the instances.
+    # part read under it stays the oldest. Then the batch, then the instances (the carrier among them).
     moved_to = replace[1].printer_id if replace is not None and replace[1].kind == "printer" else None
-    await _lock_printers(db, [printer_id, moved_to])
+    await _lock_printers(db, [act_printer_id, moved_to])
     item_ids = [item_id] + ([replaced_instance.item_id] if replaced_instance is not None else [])
     items = await _locked(db, SparePartItem, sorted(set(item_ids)))
     if instance_id is None:
@@ -1227,16 +1376,24 @@ async def install(
         chosen = await db.get(SparePartInstance, instance_id)
         if chosen is None or chosen.item_id != item_id:
             raise StockRefusal(422, None, "This part is not of the chosen item")
-        if chosen.state == "new":
+        if chosen.state == "new" and chosen.serial is None:
+            # The FIFO exception (spec equipment-wear §8): a unit with a serial is the one named.
             raise StockRefusal(422, "new_by_fifo", "A new part is taken oldest first; do not name it")
     batches = await _locked(db, SparePartBatch, [chosen.batch_id] if chosen.batch_id is not None else [])
     instance_ids = [instance_id] + ([replaced_instance.id] if replaced_instance is not None else [])
+    if carrier_instance_id is not None:
+        instance_ids.append(carrier_instance_id)
     instances = await _locked(db, SparePartInstance, sorted(set(instance_ids)))
     chosen = instances[instance_id]
     if chosen.state == "installed":
         raise StockRefusal(409, "instance_installed", "This part is on a printer; remove it first")
     if chosen.state not in ("new", "used"):
         raise StockRefusal(409, "instance_gone", "This part is no longer in stock")
+    if carrier_instance_id is not None:
+        if carrier_instance_id == instance_id:
+            raise StockRefusal(422, "carrier_takes_parts", "Only a part goes into an accessory")
+        if instances[carrier_instance_id].state == "retired":
+            raise StockRefusal(409, "instance_gone", "This part is no longer in stock")
 
     acts = []
     if replaced is not None:
@@ -1252,7 +1409,9 @@ async def install(
                 removal_code="replaced",
             )
         )
-    act = await _act(db, "install", performer=performer, printer_id=printer_id, downtime_record_id=downtime_record_id)
+    act = await _act(
+        db, "install", performer=performer, printer_id=act_printer_id, downtime_record_id=downtime_record_id
+    )
     if chosen.state == "new":
         batch = batches[chosen.batch_id]
         batch.quantity_remaining = _q(batch.quantity_remaining - 1)
@@ -1274,13 +1433,17 @@ async def install(
         SparePartInstallation(
             instance_id=chosen.id,
             printer_id=printer_id,
-            printer_name=act.printer_name,
+            printer_name=act.printer_name if printer_id is not None else "",
             place=_place(place),
             installed_at=act.occurred_at,
+            # A part in an accessory has no printer hours of its own: its counter is its rows.
             hours_at_install=await _hours(db, printer_id),
             install_act_id=act.id,
             downtime_record_id=downtime_record_id,
             replaced_installation_id=replaced.id if replaced is not None else None,
+            carrier_instance_id=carrier_instance_id,
+            ams_unit=ams_unit,
+            nozzle=nozzle,
         )
     )
     await db.flush()
@@ -1300,9 +1463,12 @@ async def install_before_tracking(
     place: str | None,
     label: str | None,
     performer: Performer,
+    serial: str | None = None,
 ) -> ActResult:
     """A part that was on the printer before BamDude tracked it: no batch, no price. No moment
-    (``installed_at`` None) is today — the server's now, so a client clock ahead is no refusal."""
+    (``installed_at`` None) is today — the server's now, so a client clock ahead is no refusal.
+    An accessory may name its ``serial``."""
+    serial = normalise_serial(serial)
     await _serialise(db)
     printer = await db.get(Printer, printer_id)
     if printer is None:
@@ -1313,6 +1479,10 @@ async def install_before_tracking(
     group = await db.get(SparePartGroup, item.group_id)
     if not group.installable:
         raise StockRefusal(422, "not_installable", "This part is not installed on a printer; write it off")
+    if serial is not None:
+        if group.kind not in ACCESSORY_KINDS:
+            raise StockRefusal(422, "serial_not_accessory", "Only an accessory carries a serial")
+        await _refuse_taken_serials(db, [serial])
     now = utcnow()
     installed_at = _naive(installed_at) or now
     if installed_at > now:
@@ -1325,7 +1495,13 @@ async def install_before_tracking(
         raise StockRefusal(422, None, "Hours cannot be negative")
     act = await _act(db, "before_tracking", performer=performer, printer_id=printer_id, occurred_at=installed_at)
     instance = SparePartInstance(
-        item_id=item_id, batch_id=None, state="installed", label=_label(label), prior_hours=prior, created_at=now
+        item_id=item_id,
+        batch_id=None,
+        state="installed",
+        label=_label(label),
+        serial=serial,
+        prior_hours=prior,
+        created_at=now,
     )
     db.add(instance)
     await db.flush()
@@ -2038,6 +2214,8 @@ class InstallationView:
     hours_total: float
     #: the place matches the one asked about — the install form's «replaced» mark
     same_place: bool
+    #: an accessory's serial (m318)
+    serial: str | None = None
 
 
 def _place_key(value: str | None) -> str:
@@ -2108,6 +2286,7 @@ async def installations(
             hours_here=round(_span(row, printer_hours), 2),
             hours_total=totals.get(row.instance_id, 0.0),
             same_place=bool(wanted) and _place_key(row.place) == wanted,
+            serial=instances[row.instance_id].serial,
         )
         for row in rows
     ]

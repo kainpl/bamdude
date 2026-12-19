@@ -26,8 +26,8 @@ class SparePartGroup(Base):
     unit: Mapped[str] = mapped_column(String(16), nullable=False, default="pcs", server_default="pcs")
     #: A part that is installed in a printer and wears (a hotend), not only consumed (a screw).
     installable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
-    # m318 (spec equipment-wear-depreciation). ``part`` / ``accessory`` -- an accessory is one
-    # unit per instance, installable, and may carry parts; ``wear_basis`` -- what its life is
+    # m318 (spec equipment-wear-depreciation). ``part`` / ``accessory`` / ``ams`` -- an accessory
+    # (an AMS is one that feeds filament) is one unit per instance, installable, and may carry parts; ``wear_basis`` -- what its life is
     # counted in (``hours`` / ``prints`` / ``grams``), NULL = no life.
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="part", server_default="part")
     wear_basis: Mapped[str | None] = mapped_column(String(8), nullable=True)

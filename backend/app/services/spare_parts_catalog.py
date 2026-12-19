@@ -34,7 +34,10 @@ from backend.app.utils.printer_models import normalize_model_name
 #: At most this many characteristics in a group — keeps an identity inside its column.
 MAX_CHARACTERISTICS = 10
 #: What a group is (m318): a part, or an accessory -- one unit per instance, which may carry parts.
-GROUP_KINDS = ("part", "accessory")
+GROUP_KINDS = ("part", "accessory", "ams")
+#: The kinds that are accessories: an AMS (AMS, AMS 2 Pro, HT, Lite) is an accessory that feeds
+#: filament, so its installation may name its unit on the printer (spec equipment-wear §3).
+ACCESSORY_KINDS = ("accessory", "ams")
 #: What a group's life is counted in (m318); None = no life.
 WEAR_BASES = ("hours", "prints", "grams")
 _SEPARATOR = "\x1f"
@@ -165,7 +168,7 @@ async def _refuse_characteristic_name(
 
 def _kind(kind: str) -> str:
     if kind not in GROUP_KINDS:
-        raise CatalogRefusal(422, None, "A spare-part group is a part or an accessory")
+        raise CatalogRefusal(422, None, "A spare-part group is a part, an accessory or an AMS")
     return kind
 
 
@@ -197,7 +200,7 @@ async def create_group(
         name=tidy,
         name_key=name_key(tidy),
         unit=_collapse(unit) or "pcs",
-        installable=installable or kind == "accessory",
+        installable=installable or kind in ACCESSORY_KINDS,
         kind=kind,
         wear_basis=wear_basis,
     )
@@ -227,7 +230,7 @@ async def edit_group(
 ) -> SparePartGroup:
     if kind is not UNSET:
         group.kind = _kind(kind)
-    if group.kind == "accessory":
+    if group.kind in ACCESSORY_KINDS:
         # An accessory is one unit per instance, installed on a printer.
         installable = True
     if name is not UNSET:

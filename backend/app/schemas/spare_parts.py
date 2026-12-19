@@ -11,7 +11,7 @@ from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 #: One characteristic's value; short enough that an item's identity fits its column.
 Value = Annotated[str, StringConstraints(max_length=60)]
 #: What a group is, and what its life is counted in (m318).
-GroupKind = Literal["part", "accessory"]
+GroupKind = Literal["part", "accessory", "ams"]
 WearBasis = Literal["hours", "prints", "grams"]
 
 

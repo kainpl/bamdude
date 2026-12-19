@@ -17,7 +17,7 @@ The printer's depreciation of m317 becomes one model for a printer, an accessory
   to spread it over: it waits there until the carrier is commissioned or revalued, is reversed with
   its install, or is discarded by a person.
 
-New columns: a group's ``kind`` (part / accessory) and ``wear_basis`` (hours / prints / grams, NULL =
+New columns: a group's ``kind`` (part / accessory / ams) and ``wear_basis`` (hours / prints / grams, NULL =
 no life); an item's ``life_units`` and ``depreciate_separately``; an instance's ``serial`` (unique
 among the instances not retired), whether a printer ever reported it, whether its price went to a
 carrier, its usage seed and the basis it belongs to, and the reminder level last announced; an

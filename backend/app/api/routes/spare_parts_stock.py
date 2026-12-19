@@ -160,6 +160,10 @@ def _installation_out(view: InstallationView) -> dict:
         "hours_here": view.hours_here,
         "hours_total": view.hours_total,
         "same_place": view.same_place,
+        "serial": view.serial,
+        "carrier_instance_id": row.carrier_instance_id,
+        "ams_unit": row.ams_unit,
+        "nozzle": row.nozzle,
     }
 
 
@@ -330,7 +334,7 @@ async def receive(
         db,
         stock.receive(
             db,
-            [ReceiptLine(line.item_id, line.quantity, line.unit_price) for line in data.lines],
+            [ReceiptLine(line.item_id, line.quantity, line.unit_price, tuple(line.serials)) for line in data.lines],
             performer=await _performer(request, db, current_user),
             occurred_at=data.occurred_at,
             supplier=data.supplier,
@@ -470,6 +474,10 @@ async def install(
             downtime_record_id=data.downtime_record_id,
             performer=await _performer(request, db, current_user),
             replace=replace,
+            carrier_instance_id=data.carrier_instance_id,
+            ams_unit=data.ams_unit,
+            nozzle=data.nozzle,
+            scope=_scope(request),
         ),
     )
 
@@ -494,6 +502,7 @@ async def install_before_tracking(
             place=data.place,
             label=data.label,
             performer=await _performer(request, db, current_user),
+            serial=data.serial,
         ),
     )
 

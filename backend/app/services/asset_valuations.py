@@ -335,20 +335,15 @@ async def _carried_pending(db: AsyncSession, subject: Subject) -> list[PendingCa
     )
 
 
-def _resolve(price: PendingCarrierPrice, state: str, performer: Performer) -> None:
-    price.state = state
-    price.resolved_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    price.resolved_by_name = performer.name
-
-
 async def _take_carried_pending(db: AsyncSession, subject: Subject, performer: Performer) -> None:
     """A carrier that now has life takes the part prices that waited on it, as additions."""
     if not await has_life(db, subject):
         return
+    from backend.app.services.spare_parts_stock import resolve_pending
+
     for price in await _carried_pending(db, subject):
         await _add(db, subject, amount=price.amount, act_line_id=price.act_line_id, performer=performer)
-        _resolve(price, "added", performer)
-    await db.flush()
+        await resolve_pending(db, price, "added", performer=performer)
 
 
 async def _refuse_instance_money(db: AsyncSession, instance_id: int, *, discard_pending: bool, performer) -> None:
@@ -368,8 +363,10 @@ async def _refuse_instance_money(db: AsyncSession, instance_id: int, *, discard_
             "price_pending_on_carrier",
             "This part's price is waiting to be added to what it is installed on. Discard it to value the part.",
         )
+    from backend.app.services.spare_parts_stock import resolve_pending
+
     for price in waiting:
-        _resolve(price, "discarded", performer)
+        await resolve_pending(db, price, "discarded", performer=performer)
 
 
 async def commission(

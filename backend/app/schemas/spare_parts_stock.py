@@ -18,6 +18,8 @@ class ReceiptLineIn(BaseModel):
     item_id: int
     quantity: float = Field(gt=0, le=1_000_000)
     unit_price: float = Field(ge=0, le=1_000_000_000)
+    #: An accessory's serials, one per unit (m318).
+    serials: list[str] = Field(default_factory=list, max_length=_INSTANCES)
 
 
 class ReceiptIn(BaseModel):
@@ -82,14 +84,20 @@ class ReplaceIn(BaseModel):
 
 
 class InstallIn(BaseModel):
-    """A part onto a printer: a new one oldest first (no ``instance_id``), a used one by id."""
+    """A part onto a printer or into an accessory (``carrier_instance_id``): a new one oldest
+    first (no ``instance_id``), a new accessory with a serial or a used part by id."""
 
-    printer_id: int
+    printer_id: int | None = None
+    carrier_instance_id: int | None = None
     item_id: int
     instance_id: int | None = None
     place: str | None = Field(default=None, max_length=120)
     downtime_record_id: int | None = None
     replace: ReplaceIn | None = None
+    #: An AMS's unit on the printer (m318).
+    ams_unit: int | None = Field(default=None, ge=0, le=255)
+    #: ``extruder:<n>`` or ``rack:<n>`` (m318).
+    nozzle: str | None = Field(default=None, max_length=16)
 
 
 class RemoveIn(BaseModel):
@@ -108,6 +116,8 @@ class BeforeTrackingIn(BaseModel):
     prior_hours: float = Field(default=0, ge=0, le=1_000_000)
     place: str | None = Field(default=None, max_length=120)
     label: str | None = Field(default=None, max_length=64)
+    #: An accessory's serial (m318).
+    serial: str | None = Field(default=None, max_length=64)
 
 
 class SparePartInstanceUpdate(IgnoresNullForRequiredColumns):

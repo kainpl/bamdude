@@ -3,8 +3,9 @@
 Batches, instances, installations, acts and their lines are built there and nowhere else, and
 nothing else writes what moves the stock: a batch's remainder, an instance's state, an
 installation's removal or the item's stock counters -- nor, since m318, an instance's counter seed
-and serial, an accessory's place for its parts, or where an act line's money went. The routes, the record's page and a
-printer's deletion only call it.
+and serial, an accessory's place for its parts, where an act line's money went, or a part's price
+waiting on a carrier. The routes, the record's page, a printer's deletion and the valuation writer
+only call it.
 """
 
 from __future__ import annotations
@@ -36,10 +37,20 @@ FIELDS = {
     "value_printer_id",
     "value_instance_id",
     "usage_at",
+    # A part's price waiting on a carrier: made and settled here (the valuation writer asks).
+    "resolved_at",
+    "resolved_by_name",
 }
-BUILT = {"SparePartAct", "SparePartBatch", "SparePartInstance", "SparePartInstallation", "SparePartActLine"}
+BUILT = {
+    "SparePartAct",
+    "SparePartBatch",
+    "SparePartInstance",
+    "SparePartInstallation",
+    "SparePartActLine",
+    "PendingCarrierPrice",
+}
 #: A module writing ``state`` or ``removed_at`` of something else is no offence unless it knows the stock.
-STOCK_NAMES = ("SparePart", "spare_part", "stock_new", "stock_used", "low_notified")
+STOCK_NAMES = ("SparePart", "spare_part", "PendingCarrierPrice", "stock_new", "stock_used", "low_notified")
 
 
 def _name(node) -> str | None:
