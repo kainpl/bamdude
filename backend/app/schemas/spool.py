@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.schemas.archive import PaginationMeta
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
+from backend.app.services.table_export import TableExportOptions
 
 
 def naive_utc(value: datetime | None) -> datetime | None:
@@ -492,3 +493,28 @@ class SpoolAssignmentResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class SpoolExportRequest(TableExportOptions):
+    """A spool export: the inventory list's filters, then the file's format.
+
+    The fields are ``GET /inventory/spools``' filter parameters under the same
+    names (``inventory_service.build_spool_filters``), so the export holds what
+    the table shows — every matching spool, never one page of them.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    archived: Literal["active", "archived"] = "active"
+    usage: Literal["used", "new", "lowstock"] | None = None
+    material: str | None = None
+    brand: str | None = None
+    colors: list[str] = Field(default_factory=list)
+    color_rgbas: list[str] = Field(default_factory=list)
+    category: str | None = None
+    material_number: str | None = None
+    catalog_id: int | None = None
+    location_id: str | None = Field(None, pattern=r"^(__none__|\d+)$")
+    stock: Literal["stock", "configured"] | None = None
+    assigned: Literal["assigned", "unassigned"] | None = None
+    q: str | None = None

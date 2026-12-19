@@ -17,8 +17,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.api.routes._table_export_grant import (
+    canonical_query,
+    check_bound,
+    export_grant_requirements,
+    mint_export_link,
+)
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
-from backend.app.core.auth import RequireAnyPermission, RequirePermission, require_permission
+from backend.app.api.routes.media_downloads import NativeDownloadFailure
+from backend.app.core.auth import (
+    RequireAnyPermission,
+    RequirePermission,
+    require_media_download_grant,
+    require_permission,
+)
 from backend.app.core.catalog_defaults import DEFAULT_SPOOL_CATALOG, default_colors
 from backend.app.core.config import APP_VERSION
 from backend.app.core.database import get_db
@@ -57,6 +69,7 @@ from backend.app.schemas.spool import (
     SpoolBulkIds,
     SpoolBulkUpdate,
     SpoolCreate,
+    SpoolExportRequest,
     SpoolKProfileBase,
     SpoolKProfileResponse,
     SpoolListItem,
@@ -75,7 +88,13 @@ from backend.app.schemas.spool_usage import (
     SpoolUsageSpoolRef,
     SpoolUsageTotals,
 )
-from backend.app.services import archive_listing, forecast_engine, inventory_service, spool_usage_service
+from backend.app.services import (
+    archive_listing,
+    forecast_engine,
+    inventory_service,
+    spool_usage_service,
+    table_export,
+)
 from backend.app.services.ams_slot_presence import firmware_says_empty, spool_present
 from backend.app.services.filament_needs import Needs
 from backend.app.services.location_service import (
@@ -95,7 +114,7 @@ from backend.app.services.spool_csv import (
     hold_spool_numbers,
     parse_and_validate,
     persist_import,
-    serialize,
+    write_spool_export,
 )
 from backend.app.services.spool_label_identity import (
     LABEL_KEY_PATTERN,
@@ -2047,62 +2066,61 @@ _CSV_UPLOAD_CHUNK_BYTES = 64 * 1024
 
 
 @router.get("/spools/export")
-async def export_spools_csv(
-    delimiter: Literal["comma", "semicolon", "tab"] = Query("comma"),
-    decimal: Literal["dot", "comma"] = Query("dot"),
-    encoding: Literal["utf-8", "utf-8-bom"] = Query("utf-8"),
-    archived: Literal["active", "archived"] = Query("active"),
-    usage: Literal["used", "new", "lowstock"] | None = Query(None),
-    material: str | None = Query(None),
-    brand: str | None = Query(None),
-    colors: list[str] = Query(default_factory=list),
-    color_rgbas: list[str] = Query(default_factory=list),
-    category: str | None = Query(None),
-    material_number: str | None = Query(None),
-    catalog_id: int | None = Query(None),
-    location_id: str | None = Query(None, pattern=_LOCATION_ID_PATTERN),
-    stock: Literal["stock", "configured"] | None = Query(None),
-    assigned: Literal["assigned", "unassigned"] | None = Query(None),
-    q: str | None = Query(None),
+async def export_spools(
+    req: Annotated[SpoolExportRequest, Query()],
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.INVENTORY_READ),
 ):
-    """Export every spool matching the inventory-list filters as CSV.
+    """Every spool matching the inventory-list filters, as CSV or Excel.
 
-    The locale knobs exist because a spreadsheet is usually the next stop:
-    a European locale wants ``;`` cells and ``,`` decimals to see columns and
-    numbers, and Windows Excel needs the BOM to read UTF-8 at all. Pagination
-    is intentionally absent: an export is the complete matching set, never
-    merely the page currently visible in the table.
+    The CSV is the importer's round-trip format; its locale knobs exist because
+    a spreadsheet is usually the next stop (a European locale wants ``;`` cells
+    and ``,`` decimals, Windows Excel needs the BOM to read UTF-8). Pagination
+    is intentionally absent: an export is the complete matching set. A browser
+    saves the file by a one-time link instead (``POST /inventory/spools/export/link``).
     """
-    from datetime import datetime, timezone
+    path, filename = await write_spool_export(db, req)
+    return table_export.file_response(path, filename, req.format)
 
-    filters = await inventory_service.build_spool_filters(
-        db,
-        archived=archived,
-        usage=usage,
-        material=material,
-        brand=brand,
-        colors=colors or None,
-        color_rgbas=color_rgbas or None,
-        category=category,
-        material_number=material_number,
-        catalog_id=catalog_id,
-        location_id=location_id,
-        stock=stock,
-        assigned=assigned,
-        q=q,
+
+@router.post("/spools/export/link")
+async def spool_export_link(
+    request: Request,
+    req: SpoolExportRequest,
+    _: User | None = RequirePermission(Permission.INVENTORY_READ),
+):
+    """A one-time URL the browser saves the export by — a browser session only (403 for an API key)."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return await mint_export_link(
+        request,
+        kind="spool",
+        door="/inventory/spools/export/dl",
+        filename=f"bamdude_inventory_{stamp}.{req.format}",
+        params=req.model_dump(),
+        required_permissions=(Permission.INVENTORY_READ.value,),
     )
-    spools = await inventory_service.list_spools(db, filters=filters)
-    content = serialize(spools, delimiter=delimiter, decimal=decimal, bom=encoding == "utf-8-bom")
-    # Date-stamp the filename so repeat exports don't overwrite each other in
-    # the browser's default download folder.
-    filename = f"bamdude_inventory_{datetime.now(timezone.utc).strftime('%Y%m%d')}.csv"
-    return Response(
-        content=content,
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+
+
+@router.get("/spools/export/dl/{grant}/{filename}")
+async def spool_export_download(
+    grant: str,
+    filename: str,
+    req: Annotated[SpoolExportRequest, Query()],
+    redeemed: str | None = Depends(
+        require_media_download_grant(
+            export_grant_requirements("spool", (Permission.INVENTORY_READ.value,)), NativeDownloadFailure
+        )
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    """The browser's native download of a spool export. One use; the grant names its parameters.
+
+    The grant is the credential: it asks the person it names for
+    ``inventory:read`` now, so a right lost since the link was made refuses it.
+    """
+    check_bound(redeemed, "spool", canonical_query(req.model_dump()))
+    path, _name = await write_spool_export(db, req)
+    return table_export.file_response(path, filename, req.format)
 
 
 @router.post("/spools/import", response_model=ImportPreview | ImportResult)

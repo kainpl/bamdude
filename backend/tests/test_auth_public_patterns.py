@@ -156,6 +156,11 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
         "a browser's native download of an archive export: a navigation carries no header; "
         "the grant is one use and bound to the export's parameters",
     ),
+    "/api/v1/inventory/spools/export/dl/{grant}/{filename}": (
+        "download-grant",
+        "a browser's native download of a spool export: a navigation carries no header; "
+        "the grant is one use and bound to the export's parameters",
+    ),
     "/api/v1/notifications/photos/{filename}": (
         "anonymous",
         "a notification's short-lived photo copy; the 192-bit file name is the credential",
