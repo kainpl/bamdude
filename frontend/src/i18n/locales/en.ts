@@ -11881,6 +11881,8 @@ export default {
         worker_restarting: 'The preview worker is restarting automatically.',
         circuit_open: 'Repeated worker failures; automatic restart is temporarily delayed.',
         ownership_uncertain: 'A preview process could not be confirmed stopped; restart is disabled.',
+        broker_restarting: 'The worker broker is restarting; the preview service starts again with it.',
+        broker_restart_blocked: 'After the broker was lost, the old preview processes could not be proven ended – restart BamDude.',
       },
       scope: 'Generates model previews. Printing and existing thumbnails are unaffected.',
       manualRecovery: 'Stop BamDude and verify that all preview processes have exited before following the recovery guide. Do not delete the runtime marker blindly.',
@@ -11929,8 +11931,13 @@ export default {
     workerBroker: {
       title: 'Worker broker',
       states: { ready: 'Available', unavailable: 'Unavailable' },
-      scope: 'The local message broker shared by the preview, 3MF analysis, assembly, library file and part thumbnail workers. If it is lost, they stay unavailable until BamDude restarts.',
+      scope: 'The local message broker shared by the preview, 3MF analysis, assembly, library file and part thumbnail workers. If it is lost, BamDude restarts it and the services with it.',
       reason: 'Status reason',
+      restarts: 'Restarts since BamDude started',
+      nextAttempt: 'Next attempt',
+      pausedUntil: 'Paused until',
+      blocked: 'Stopped until BamDude restarts',
+      blockedBroker: 'BamDude could not prove the old broker ended, so it does not start a new one – restart BamDude.',
     },
     assemblyWorker: {
       title: 'Assembly worker',
@@ -11967,6 +11974,8 @@ export default {
         stopped: 'The worker is stopped: BamDude is shutting down, or a backup was restored – restart BamDude to resume rendering.',
         startup_failed: 'The worker failed to start. It is tried again on its own.',
         broker_disconnected: 'The worker lost the local service broker. It is restarted on its own.',
+        broker_restarting: 'The worker broker is restarting; the worker starts again with it.',
+        broker_restart_blocked: 'After the broker was lost, the old render processes could not be proven ended, so the worker stays stopped – restart BamDude.',
         worker_restarting: 'The worker is restarting after a failure.',
         circuit_open: 'The worker failed several times in a row, so it pauses before trying again on its own.',
         staging_full: 'Results of earlier renders are still waiting to be cleaned up; new renders start once they are.',
@@ -15333,7 +15342,9 @@ export default {
         plug_meter_stalled: 'Plug energy counter stalled',
         credentials_reissue_required: "Integration credentials need reissuing",
         external_app_message: 'Message from an external app',
-        vp_upload_not_queued: 'Upload through a virtual printer not queued'
+        vp_upload_not_queued: 'Upload through a virtual printer not queued',
+        worker_services_blocked: 'Worker service stopped until restart',
+        worker_broker_recovery_required: 'Worker broker needs recovery'
       }
     },
     // User email notification preferences

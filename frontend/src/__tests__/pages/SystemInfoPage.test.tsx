@@ -259,10 +259,48 @@ describe('SystemInfoPage', () => {
     const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
     expect(within(broker).getByText('Unavailable')).toBeInTheDocument();
     expect(within(broker).getByText('disconnected')).toBeInTheDocument();
-    expect(within(broker).getByText(/stay unavailable until BamDude restarts/)).toBeInTheDocument();
+    expect(within(broker).getByText(/BamDude restarts it and the services with it/)).toBeInTheDocument();
     const assembly = screen.getByText('Assembly worker').closest('div')!.parentElement!;
     expect(within(assembly).getByText('not_started')).toBeInTheDocument();
     expect(screen.getByText('broker_disconnected')).toBeInTheDocument();
+  });
+
+  it('renders broker restarts, next attempt and blocked members', async () => {
+    const next = '2026-12-19T10:00:00+00:00';
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: {
+        state: 'unavailable', reason: 'restarting', restarts: 2, last_lost_at: null, blocked: ['assembly'],
+        attempt: 1, next_attempt_at: next, waiting_for: null,
+      },
+    } as never);
+    render(<SystemInfoPage />);
+    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    expect(within(broker).getByText('restarting')).toBeInTheDocument();
+    expect(within(broker).getByText(/Restarts since BamDude started: 2/)).toBeInTheDocument();
+    expect(within(broker).getByText(new RegExp(`Next attempt: ${new Date(next).toLocaleTimeString()}`))).toBeInTheDocument();
+    expect(within(broker).getByText(/Stopped until BamDude restarts/)).toBeInTheDocument();
+    expect(within(broker).getByText('assembly')).toBeInTheDocument();
+  });
+
+  it('a paused broker shows when it tries again, a blocked broker says so', async () => {
+    const until = '2026-12-19T10:10:00+00:00';
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: { state: 'unavailable', reason: 'restart_paused', restarts: 0, blocked: [], until },
+    } as never);
+    const view = render(<SystemInfoPage />);
+    const paused = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    expect(within(paused).getByText(new RegExp(`Paused until: ${new Date(until).toLocaleTimeString()}`))).toBeInTheDocument();
+    expect(within(paused).queryByText(/Stopped until BamDude restarts/)).not.toBeInTheDocument();
+    view.unmount();
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo,
+      worker_broker: { state: 'unavailable', reason: 'restart_blocked', restarts: 1, blocked: [], blocked_by: 'broker' },
+    } as never);
+    render(<SystemInfoPage />);
+    const blocked = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    expect(within(blocked).getByText(/could not prove the old broker ended/)).toBeInTheDocument();
   });
 
   it('a ready broker shows no reason line', async () => {
@@ -387,7 +425,7 @@ describe('SystemInfoPage', () => {
     const reasons = [
       'ownership_uncertain', 'stopped', 'not_started', 'starting', 'startup_failed', 'broker_disconnected',
       'worker_restarting', 'circuit_open', 'staging_full', 'runtime_missing', 'runtime_provisioning', 'runtime_failed',
-      'bundle_mismatch', 'no_runtime',
+      'bundle_mismatch', 'no_runtime', 'broker_restarting', 'broker_restart_blocked',
     ];
     for (const lng of ['en', 'uk']) {
       for (const reason of reasons) {

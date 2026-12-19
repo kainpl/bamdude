@@ -84,3 +84,44 @@ async def test_a_hard_stopped_owner_takes_its_broker_along_and_the_next_start_re
             owner.kill()
         if child is not None and _alive(child):
             subprocess.run(["taskkill", "/F", "/PID", str(child)], capture_output=True, check=False)
+
+
+@pytest.mark.parametrize(
+    "listener, code, tail",
+    [
+        (None, 1, "stay unavailable until BamDude restarts"),
+        (lambda server: True, 1, "BamDude stops the worker services and restarts them with a new broker"),
+        (lambda server: True, None, "BamDude restarts the worker services once it has exited"),
+        (lambda server: False, 1, "stay unavailable until BamDude restarts"),
+    ],
+)
+async def test_loss_line_says_what_happens_next(tmp_path, monkeypatch, caplog, listener, code, tail):
+    """Worker group spec §4: the lost-broker line says whether the group restarts the services, and when."""
+    from types import SimpleNamespace
+
+    from backend.app.services import local_worker_broker
+
+    monkeypatch.setattr(local_worker_broker, "_EXIT_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(local_worker_broker, "_loss_listener", listener)
+    broker = LocalWorkerBroker(tmp_path)
+    broker.server = SimpleNamespace(pid=77, returncode=code, log_path="nats.log")
+    with caplog.at_level("WARNING", logger=local_worker_broker.__name__):
+        await broker._closed()
+    line = caplog.records[-1].getMessage()
+    assert line.startswith("Local worker broker lost: nats-server pid=77 ")
+    assert tail in line and line.endswith("nats-server log: nats.log")
+    assert broker.token not in line
+
+
+async def test_our_own_stop_never_reaches_the_listener(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.app.services import local_worker_broker
+
+    heard = []
+    monkeypatch.setattr(local_worker_broker, "_loss_listener", heard.append)
+    broker = LocalWorkerBroker(tmp_path)
+    broker.server = SimpleNamespace(pid=77, returncode=0, log_path="nats.log")
+    broker.stopping = True
+    await broker._closed()
+    assert heard == []

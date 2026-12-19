@@ -25,6 +25,8 @@ class PreviewHealth(BaseModel):
             "worker_restarting",
             "circuit_open",
             "ownership_uncertain",
+            "broker_restarting",
+            "broker_restart_blocked",
         ]
         | None
     ) = None

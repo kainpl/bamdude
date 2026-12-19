@@ -6,6 +6,7 @@ import asyncio
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from backend.app.services.preview_artifacts import disk
@@ -114,11 +115,24 @@ class LocalWorkerBroker:
                 ended = "has an exit status that was not read before BamDude stopped it"
             else:
                 ended = "is still running"
+        listener = _loss_listener
+        supervised = False
+        if listener is not None and not self.stopping:
+            try:
+                supervised = bool(listener(server))
+            except Exception:
+                logger.exception("Local worker broker loss could not be handed to the worker group")
+        if not supervised:
+            then = "the worker services that lost their connection to it stay unavailable until BamDude restarts"
+        elif status is not None:
+            then = "BamDude stops the worker services and restarts them with a new broker"
+        else:
+            then = "BamDude restarts the worker services once it has exited"
         logger.warning(
-            "Local worker broker lost: nats-server pid=%s %s; the worker services that lost their connection to it "
-            "stay unavailable until BamDude restarts; nats-server log: %s",
+            "Local worker broker lost: nats-server pid=%s %s; %s; nats-server log: %s",
             pid,
             ended,
+            then,
             server.log_path,
         )
 
@@ -146,9 +160,17 @@ class LocalWorkerBroker:
 
 
 _owner: LocalWorkerBroker | None = None
+#: Told of a loss (``listener(server) -> supervised``) by the broker's close callback: the worker group's
+#: supervision, set once a broker it started is up. Never called for our own stop.
+_loss_listener: Callable[[object], bool] | None = None
 #: Why the last start published no owner (``startup_failed`` / ``recovery_required``); ``None`` before the first
 #: start and after one that succeeded.
 _start_failure: str | None = None
+
+
+def set_loss_listener(listener: Callable[[object], bool] | None) -> None:
+    global _loss_listener
+    _loss_listener = listener
 
 
 def get_local_worker_broker() -> LocalWorkerBroker | None:
@@ -183,8 +205,15 @@ async def start_local_worker_broker(base: Path) -> LocalWorkerBroker:
     return owner
 
 
-async def stop_local_worker_broker() -> None:
+async def stop_local_worker_broker() -> bool:
+    """Stop the broker; True when its stop did not fail (an exit before the stop is caught inside and is proven)."""
     global _owner
     owner, _owner = _owner, None
-    if owner:
+    if owner is None:
+        return True
+    try:
         await owner.stop()
+    except Exception:
+        logger.warning("Local worker broker stop failed; its end is not proven", exc_info=True)
+        return False
+    return True

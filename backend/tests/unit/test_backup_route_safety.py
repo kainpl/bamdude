@@ -347,6 +347,7 @@ async def test_part_render_refusal_keeps_vps_retired_until_restart(tmp_path, mon
         monkeypatch.setattr(owner, "quiesce_for_restore", AsyncMock(return_value=True))
     render_stop = AsyncMock(return_value=False)
     monkeypatch.setattr(part_render_scheduler, "stop_part_render_scheduler", render_stop)
+    monkeypatch.setattr(part_render_scheduler, "scheduler", Mock(name="the running scheduler"))
     prepare, apply = Mock(), Mock()
     monkeypatch.setattr(FileRestore, "prepare", prepare)
     monkeypatch.setattr(FileRestore, "apply", apply)
@@ -587,3 +588,82 @@ async def test_cancel_after_sqlite_commit_keeps_matching_new_files(tmp_path, mon
     assert (live / ".mfa_encryption_key").read_bytes() == b"backup-key"
     assert (live / "archive/restored.3mf").read_bytes() == b"restored-model"
     assert not list(live.rglob(".bamdude-restore-*"))
+
+
+def _restore_reaches_the_workers(tmp_path, monkeypatch):
+    """Every owner before the worker group answers quiet at once."""
+    from backend.app.core.auth_runtime import auth_runtime
+    from backend.app.services import library_scan, virtual_printer
+    from backend.app.services.backup_files import FileRestore
+    from backend.app.services.credential_rollout import credential_rollout
+    from backend.app.services.farm_startup_guard import farm_startup_guard
+    from backend.app.services.git_backup import git_backup_service
+    from backend.app.services.slice_dispatch import slice_dispatch
+    from backend.app.services.virtual_printer.manager import VirtualPrinterManager
+
+    monkeypatch.setattr(virtual_printer, "virtual_printer_manager", VirtualPrinterManager())
+    monkeypatch.setattr(farm_startup_guard, "active", False)
+    for owner in (git_backup_service, slice_dispatch, library_scan, credential_rollout, auth_runtime):
+        monkeypatch.setattr(owner, "quiesce_for_restore", AsyncMock(return_value=True))
+    monkeypatch.setattr(FileRestore, "prepare", Mock())
+    monkeypatch.setattr(FileRestore, "apply", Mock())
+
+
+async def test_restore_closes_the_worker_group_before_assembly_is_read(tmp_path, monkeypatch):
+    """Worker group spec §3: the group is closed right after admission closes, before the first member is read,
+    so no restart cycle can start a member beside the restore."""
+    from backend.app.services import worker_group
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    _restore_reaches_the_workers(tmp_path, monkeypatch)
+    order = []
+
+    async def close(cause, *, within):
+        order.append(("close", cause, within))
+        return True
+
+    def assembly_quiesced():
+        order.append(("assembly",))
+        return False
+
+    monkeypatch.setattr(worker_group.group, "close", close)
+    monkeypatch.setattr(assembly_runtime, "assembly_quiesced", assembly_quiesced)
+    with pytest.raises(HTTPException) as refused:
+        await route.restore_backup(file=upload(tmp_path), db=AsyncMock(), _=None)
+    assert refused.value.status_code == 409
+    assert order == [("close", "restore", 60), ("assembly",)]
+
+
+async def test_restore_refuses_409_while_the_cycle_holds(tmp_path, monkeypatch):
+    from backend.app.services import worker_group
+    from backend.app.services.assembly import runtime as assembly_runtime
+
+    _restore_reaches_the_workers(tmp_path, monkeypatch)
+    monkeypatch.setattr(worker_group.group, "close", AsyncMock(return_value=False))
+    read = Mock(return_value=True)
+    monkeypatch.setattr(assembly_runtime, "assembly_quiesced", read)
+    with pytest.raises(HTTPException) as refused:
+        await route.restore_backup(file=upload(tmp_path), db=AsyncMock(), _=None)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == "Worker services are restarting; try the restore again in a minute"
+    read.assert_not_called()
+
+
+async def test_restore_stops_part_render_and_previews_through_the_group(monkeypatch):
+    from backend.app.services import library_preview, library_preview_jobs, worker_group
+
+    calls = []
+
+    async def stop_member(name, cause, *, within=None):
+        calls.append((name, cause, within))
+        return True
+
+    monkeypatch.setattr(worker_group.group, "stop_member", stop_member)
+    monkeypatch.setattr(library_preview, "publication", library_preview.PublicationGate())
+    await route._quiesce_part_render()
+    assert await library_preview_jobs.quiesce_library_previews_for_restore(drain_seconds=30) is True
+    assert calls == [
+        ("part_render", "restore", None),
+        ("library_preview_jobs", "restore", 30),
+        ("preview", "restore", 30),
+    ]

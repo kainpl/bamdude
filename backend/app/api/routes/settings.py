@@ -1671,9 +1671,9 @@ async def restore_backup(
 async def _quiesce_part_render() -> None:
     """Spec §9.6 and consilium E3-R4: the part render queue is stopped and its last attempt proven over, or the
     restore ends here -- before library preview/storage work and database replacement."""
-    from backend.app.services import part_render_scheduler
+    from backend.app.services import worker_group
 
-    if not await part_render_scheduler.stop_part_render_scheduler("restore"):
+    if not await worker_group.group.stop_member("part_render", "restore"):
         raise HTTPException(
             409,
             "The part thumbnail worker could not prove its last attempt ended. Restart BamDude, then restore.",
@@ -1921,6 +1921,12 @@ async def _restore_backup(
                 spoolman_delete_runtime.close_admission()
                 git_backup_service.close_admission()
                 label_sender.close_admission()
+                # Worker group spec §3: no restart cycle may start a worker beside the restore. Closed before the
+                # first worker is read; a cycle still stopping or starting past a minute refuses the restore.
+                from backend.app.services import worker_group
+
+                if not await worker_group.group.close("restore", within=60):
+                    raise HTTPException(409, "Worker services are restarting; try the restore again in a minute")
                 farm_startup_guard.hold("restore")
                 from backend.app.services.farm_startup_guard import notify_change
 

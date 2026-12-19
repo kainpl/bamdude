@@ -18929,7 +18929,8 @@ export interface DbHealth {
 export interface PreviewHealth {
   state: 'ready' | 'starting' | 'recovering' | 'unavailable';
   reason: 'not_started' | 'starting' | 'stopped' | 'startup_failed' | 'recovery_required'
-    | 'broker_disconnected' | 'worker_restarting' | 'circuit_open' | 'ownership_uncertain' | null;
+    | 'broker_disconnected' | 'worker_restarting' | 'circuit_open' | 'ownership_uncertain'
+    | 'broker_restarting' | 'broker_restart_blocked' | null;
   error_type: string | null;
   runtime_dir: string | null;
   recovery_required: boolean;
@@ -18964,7 +18965,19 @@ export interface SystemInfo {
   preview?: PreviewHealth;
   step_preview?: StepPreviewState;
   /** The local broker the workers below share; `reason` is a raw code (`disconnected`, `startup_failed`, …). */
-  worker_broker?: { state: 'ready' | 'unavailable'; reason: string | null };
+  /** The broker and the worker group's supervision of it (worker group spec §4). */
+  worker_broker?: {
+    state: 'ready' | 'unavailable';
+    reason: string | null;
+    restarts?: number;
+    last_lost_at?: string | null;
+    blocked?: string[];
+    attempt?: number;
+    next_attempt_at?: string | null;
+    waiting_for?: string | null;
+    until?: string | null;
+    blocked_by?: string | null;
+  };
   analysis_worker?: { state: 'ready' | 'unavailable'; reason: string | null };
   assembly_worker?: { state: 'ready' | 'unavailable'; reason: string | null };
   library_file_worker?: { state: 'ready' | 'unavailable'; reason: string | null };

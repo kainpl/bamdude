@@ -588,12 +588,24 @@ async def start_analysis_runtime(base: Path):
         _started_once = True
 
 
-async def stop_analysis_runtime():
+async def stop_analysis_runtime() -> bool:
+    """Stop the service; True when its worker's end is proven (no uncertain child, no held slot). Only a proven stop
+    clears ``runtime``: an unproven one stays, so every reader sees the real state (worker group spec §1)."""
     global runtime, _start_expected
     _start_expected = False  # a stopping process waits for nothing
-    if runtime:
-        await runtime.stop()
+    stopping = runtime
+    if stopping is None:
+        return True
+    try:
+        await stopping.stop()
+    except Exception:
+        logger.warning("3MF analysis service stop failed; its ownership stays unproven", exc_info=True)
+        return False
+    if stopping.uncertain or stopping.slot.locked():
+        return False
+    if runtime is stopping:
         runtime = None
+    return True
 
 
 async def analyze_3mf(path: Path, plate_id: int | None):

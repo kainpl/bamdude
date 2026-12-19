@@ -1831,6 +1831,7 @@
   "While a print is accounted in Spoolman, the Spoolman address or database cannot be changed. Try again after the print finishes": "Поки друк веде облік у Spoolman, адресу чи базу Spoolman змінити не можна. Спробуйте після завершення друку",
   "Whole-order access required": "Потрібен доступ до всього замовлення",
   "WLED returned HTTP {}": "WLED відповів HTTP {}",
+  "Worker services are restarting; try the restore again in a minute": "Служби воркерів перезапускаються; спробуйте відновлення ще раз за хвилину",
   "Write-off not found": "Акт списання не знайдено",
   "wrong tape loaded": "заправлено не ту стрічку",
   "You already have downloads waiting": "У вас уже є завантаження в черзі",

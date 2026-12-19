@@ -29,6 +29,7 @@ async def main(out_dir: Path) -> dict:
     from backend.app.services import library_preview
     from backend.app.services.library_preview import Source
     from backend.app.services.library_view_mesh import ViewMesh, identity_for
+    from backend.app.services.local_worker_broker import start_local_worker_broker, stop_local_worker_broker
     from backend.app.services.preview_runtime import start_preview_runtime, stop_preview_runtime
 
     report: dict = {}
@@ -53,6 +54,7 @@ async def main(out_dir: Path) -> dict:
         backup, _ = await create_backup_zip(out_dir)  # the library as it is: one STEP, no picture
         (library / "after-backup.bin").write_bytes(b"old")  # the restore must take this away
 
+        await start_local_worker_broker(Path(settings.base_dir))  # the worker group starts it before preview
         await start_preview_runtime(Path(settings.base_dir), Path(os.environ["BAMDUDE_STEP_TEST_APP_DIR"]))
         attaching, release = asyncio.Event(), asyncio.Event()
         real = library_preview.attach_result
@@ -106,6 +108,7 @@ async def main(out_dir: Path) -> dict:
         return report
     finally:
         await stop_preview_runtime()
+        await stop_local_worker_broker()
         await database.engine.dispose()
 
 

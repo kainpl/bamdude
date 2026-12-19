@@ -14618,32 +14618,12 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start Cloud Link: %s", e)
 
-    from backend.app.services.preview_runtime import start_preview_runtime, stop_preview_runtime_within
+    from backend.app.services.library_file_runtime import quiesce_upload_writes_at_shutdown
+    from backend.app.services.worker_group import group as worker_group
 
-    await start_preview_runtime(Path(app_settings.base_dir), Path(app_settings.app_dir))
-    from backend.app.services.library_preview_jobs import start_library_preview_jobs, stop_library_preview_jobs_within
-
-    start_library_preview_jobs()  # volatile: nothing from an earlier process is replayed
-    from backend.app.services.analysis_runtime import start_analysis_runtime, stop_analysis_runtime
-    from backend.app.services.local_worker_broker import stop_local_worker_broker
-
-    await start_analysis_runtime(Path(app_settings.base_dir))
-    from backend.app.services.assembly.runtime import start_assembly_runtime, stop_assembly_runtime
-
-    try:
-        await start_assembly_runtime(Path(app_settings.base_dir))
-    except Exception:
-        logging.getLogger(__name__).exception("Assembly service unavailable at startup")
-    from backend.app.services.library_file_runtime import start_library_file_runtime, stop_library_file_runtime
-
-    try:
-        await start_library_file_runtime(Path(app_settings.base_dir))
-    except Exception:
-        logging.getLogger(__name__).exception("Library file service unavailable at startup")
-    else:
-        from backend.app.services.queue_sources import wake_describer
-
-        wake_describer()  # its first pass ran before the service was up
+    # Every worker on the shared broker, the broker first and part renders last: one protocol for all of them
+    # (services/worker_group.py). A member that fails to start shows its reason; the rest start.
+    await worker_group.start(Path(app_settings.base_dir), Path(app_settings.app_dir), first=True)
     from backend.app.services.printer_file_lanes import printer_file_runtime
 
     # Only lifespan startup reopens printer file admission (a refused restore drain
@@ -14698,12 +14678,6 @@ async def _application_lifespan(app: FastAPI):
             )
     except Exception:
         logging.getLogger(__name__).exception("Timelapse edit jobs could not be reset at startup")
-    from backend.app.services.part_render_scheduler import start_part_render, stop_part_render
-
-    try:
-        await start_part_render(Path(app_settings.base_dir), Path(app_settings.app_dir))
-    except Exception:
-        logging.getLogger(__name__).exception("Part render service unavailable at startup")
     # What a killed process left of a streamed model import (its own old ``.part`` files only).
     try:
         from backend.app.services import model_import
@@ -14717,6 +14691,9 @@ async def _application_lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    # Worker group spec §3: nothing restarts from here on; a cycle still running past 10 s goes on owned.
+    if not await worker_group.close("shutdown", within=10):
+        logging.getLogger(__name__).warning("Worker group restart cycle was still running at shutdown")
     from backend.app.services.auto_queue_return_runtime import auto_queue_return_runtime
 
     auto_queue_return_runtime.close_admission()
@@ -14738,7 +14715,8 @@ async def _application_lifespan(app: FastAPI):
 
     await drain_runtime_operations(timeout=10)
     revoke_print_effects(printer_manager)
-    await stop_part_render()  # its attempt ends with its proof before any worker or the broker goes
+    # its attempt ends with its proof before any worker or the broker goes
+    await worker_group.stop_member("part_render", "shutdown")
     from backend.app.services import part_images
 
     await part_images.shutdown()  # events and photo removals already started finish, or are cancelled
@@ -14752,9 +14730,10 @@ async def _application_lifespan(app: FastAPI):
 
     await label_gate.shutdown()  # the label workers: queued draws dropped, a running one ends by itself
     # jobs before the runtime their attempts run on; bounded, so a job stuck on a hung share cannot hold shutdown
-    if not await stop_library_preview_jobs_within("shutdown", 10):
+    if not await worker_group.stop_member("library_preview_jobs", "shutdown", within=10):
         logging.getLogger(__name__).warning("Library preview jobs did not prove their end at shutdown")
-    if not await stop_preview_runtime_within(10):  # the same stop a refused restore left running, if any
+    # the same stop a refused restore left running, if any
+    if not await worker_group.stop_member("preview", "shutdown", within=10):
         logging.getLogger(__name__).warning("Preview runtime did not prove its end at shutdown")
     await ws_manager.shutdown()
     # Cloud Link first: it holds a socket and describes this farm, so it should
@@ -14947,10 +14926,12 @@ async def _application_lifespan(app: FastAPI):
             "Archive video operations did not end before shutdown; admission stays closed"
         )
     printer_manager.disconnect_all()
-    await stop_library_file_runtime()
-    await stop_assembly_runtime()
-    await stop_analysis_runtime()
-    await stop_local_worker_broker()
+    # Raw upload writes are shutdown's own step, never a member stop's: a member that answered already must not
+    # skip the wait for them.
+    await quiesce_upload_writes_at_shutdown()
+    # the rest of the group in the stop order; never halts on an unproven answer, the broker always stops, and a
+    # member that answered (or ran out of its bound) above is not waited for again
+    await worker_group.stop("shutdown")
     await close_spoolman_client()
 
     # Stop all virtual printer services

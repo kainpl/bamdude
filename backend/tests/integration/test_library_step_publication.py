@@ -664,6 +664,13 @@ async def test_a_job_stuck_on_a_hung_share_makes_the_quiesce_unproven_not_endles
         return True
 
     monkeypatch.setattr(jobs_module, "stop_library_preview_jobs", stuck)
+    from types import SimpleNamespace
+
+    async def stopped(cause="shutdown"):
+        return True
+
+    # a running service for the group to stop; the isolation fixture stops it again at teardown
+    monkeypatch.setattr(jobs_module, "jobs", SimpleNamespace(stop=stopped))
     started = _time.monotonic()
     try:
         assert await jobs_module.quiesce_library_previews_for_restore(drain_seconds=0.3) is False
@@ -724,7 +731,7 @@ async def test_a_restore_answers_in_budget_while_the_real_runtime_is_stuck_in_a_
         assert quiet.result() is False
         assert runtime.slot.locked()  # the unproven reader keeps its slot
         assert r.runtime is runtime  # no replacement while the old one lives
-        assert await r.stop_preview_runtime_within(0.1) is False  # the same stop, not a second one
+        assert await _group_stop_preview(0.1) is False  # the same stop, not a second one
         assert len([t for t in asyncio.all_tasks() if t.get_name() == "preview-runtime-stop"]) == 1
     finally:
         release.set()
@@ -776,7 +783,7 @@ async def test_a_second_restore_still_refuses_a_runtime_whose_end_was_never_prov
     assert await jobs_module.quiesce_library_previews_for_restore(drain_seconds=1) is False
     assert rt.uncertain
     assert await jobs_module.quiesce_library_previews_for_restore(drain_seconds=1) is False
-    assert await r.stop_preview_runtime_within(1) is False
+    assert await _group_stop_preview(1) is False
     assert await r.stop_preview_runtime() is False
     assert r.runtime is rt and r.get_preview_health().reason == "ownership_uncertain"
     with pytest.raises(RuntimeError):
@@ -839,11 +846,11 @@ async def test_every_caller_of_the_one_stop_hears_its_one_answer_and_keeps_heari
     monkeypatch.setattr(rt, "stop", stop)
     waiting = [
         asyncio.create_task(r.stop_preview_runtime()),
-        asyncio.create_task(r.stop_preview_runtime_within(30)),
+        asyncio.create_task(_group_stop_preview(30)),
         asyncio.create_task(jobs_module.quiesce_library_previews_for_restore(drain_seconds=30)),
     ]
     await asyncio.sleep(0.05)
-    assert await r.stop_preview_runtime_within(0.05) is False  # an impatient caller: no proof yet, the stop goes on
+    assert await _group_stop_preview(0.05) is False  # an impatient caller: no proof yet, the stop goes on
     ended.set()
     assert await asyncio.gather(*waiting) == [proven, proven, proven]
     assert await r.stop_preview_runtime() is proven
@@ -1148,3 +1155,10 @@ async def test_a_restore_closing_the_gate_during_a_pause_lets_the_waiting_public
     await copying
     await waiter
     assert gate.acquire() is None  # its hand-off is revoked: nothing reaches its attach
+
+
+def _group_stop_preview(seconds):
+    """The restore's bounded stop of the preview runtime, through the worker group (worker group spec §3)."""
+    from backend.app.services import worker_group
+
+    return worker_group.group.stop_member("preview", "restore", within=seconds)

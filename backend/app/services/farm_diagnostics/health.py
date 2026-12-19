@@ -31,7 +31,35 @@ _REASONS = {
     "runtime_missing",
     "broker_unavailable",
     "transport_unavailable",
+    # the worker group (worker group spec §4): a member held by the restart cycle or blocked by an unproven stop
+    "broker_restarting",
+    "broker_restart_blocked",
+    "broker_disconnected",
+    # part render's Node
+    "runtime_failed",
+    "runtime_provisioning",
+    # the broker's own supervision
+    "restarting",
+    "restart_paused",
+    "restart_blocked",
+    "disconnected",
 }
+#: Read from the cache alone: MCP never opens a manifest or probes a runtime.
+_HEALTH_ARGUMENTS = {"part_render": {"cached_only": True}}
+_RESTART_BAMDUDE = NextStep(
+    action_kind="open_ui",
+    explanation="Restart BamDude; the Information page shows which service stopped.",
+    ui_link="/system",
+)
+#: A broker refused with RecoveryRequired: a restart alone meets the same refusal (review r1, M2).
+_RECOVER_BROKER = NextStep(
+    action_kind="open_ui",
+    explanation=(
+        "Stop BamDude, check that no earlier copy or its worker processes still run, then follow the local "
+        "worker broker recovery guide linked from the Information page; a restart alone meets the same refusal."
+    ),
+    ui_link="/system",
+)
 
 
 class ComponentHealth(EmptyInput):
@@ -54,26 +82,71 @@ def safe_health(value) -> ComponentHealth:
     return ComponentHealth(state=state, reason=reason, coverage=Coverage(complete=not missing, missing=missing))
 
 
+class BrokerComponentHealth(ComponentHealth):
+    """The broker with its supervision: how often the group restarted, and which members wait for a restart of
+    BamDude. ``None`` when the answer could not be read -- unknown, never zero."""
+
+    restarts: int | None = None
+    blocked: list[str] | None = None
+
+
+def safe_broker_health(value, members) -> BrokerComponentHealth:
+    raw = value.model_dump() if hasattr(value, "model_dump") else value
+    base = safe_health(raw)
+    restarts, blocked = raw.get("restarts"), raw.get("blocked")
+    readable = (
+        type(restarts) is int
+        and restarts >= 0
+        and isinstance(blocked, list)
+        and all(isinstance(name, str) and name in members for name in blocked)
+    )
+    missing = list(base.coverage.missing)
+    if not readable:
+        missing.append("broker_supervision_unreadable")
+    return BrokerComponentHealth(
+        state=base.state,
+        reason=base.reason,
+        restarts=restarts if readable else None,
+        blocked=sorted(blocked) if readable else None,
+        coverage=Coverage(complete=not missing, missing=missing),
+    )
+
+
+def _needs_restart(name: str, component: ComponentHealth) -> bool:
+    return isinstance(component, BrokerComponentHealth) and (
+        component.reason in {"restart_blocked", "recovery_required"} or bool(component.blocked)
+    )
+
+
+def _component_readers():
+    """Every member of the worker group with a health of its own, in start order, then the camera: a new member
+    shows here by itself (worker group spec §4)."""
+    from backend.app.services import worker_group
+    from backend.app.services.camera_runtime import camera_runtime_health
+
+    group, members = worker_group.group, worker_group.MEMBERS
+    for name in worker_group.START_ORDER:
+        if members[name].health is None:
+            continue
+        arguments = _HEALTH_ARGUMENTS.get(name, {})
+
+        def read(name=name, arguments=arguments):
+            raw = group.member_health(name, **arguments)
+            return safe_broker_health(raw, members) if name == "broker" else safe_health(raw)
+
+        yield name, read
+    yield "camera", lambda: safe_health(camera_runtime_health())
+
+
 async def system_health(access, args, request_id):
     from backend.app.core.database import get_pool_status
-    from backend.app.services.analysis_runtime import get_analysis_health
-    from backend.app.services.camera_runtime import camera_runtime_health
-    from backend.app.services.library_file_runtime import get_library_file_health
-    from backend.app.services.part_render_runtime import get_part_render_health
-    from backend.app.services.preview_runtime import get_preview_health
 
     require(access, "bamdude_get_system_health")
     started = datetime.now(timezone.utc)
     components, evidence, findings = {}, [], []
-    for name, read in (
-        ("preview", get_preview_health),
-        ("analysis", get_analysis_health),
-        ("library_file", get_library_file_health),
-        ("part_render", lambda: get_part_render_health(cached_only=True)),
-        ("camera", camera_runtime_health),
-    ):
+    for name, read in _component_readers():
         try:
-            component = safe_health(read())
+            component = read()
         except Exception:
             component = ComponentHealth(
                 state="unknown",
@@ -90,16 +163,26 @@ async def system_health(access, args, request_id):
                 coverage=component.coverage,
             )
         )
-        if component.state in {"unavailable", "stopped", "unknown"}:
+        restart = _needs_restart(name, component)
+        if component.state in {"unavailable", "stopped", "unknown"} or restart:
+            explanation = f"{name} worker reports {component.state}."
+            if restart and component.blocked:
+                explanation += " Stopped until BamDude restarts: " + ", ".join(component.blocked) + "."
             findings.append(
                 Finding(
                     code="worker_unavailable",
                     severity="warning",
                     certainty="insufficient_evidence" if component.state == "unknown" else "observed",
                     evidence_ids=[eid],
-                    explanation=f"{name} worker reports {component.state}.",
+                    explanation=explanation,
                     next_steps=[
-                        NextStep(action_kind="open_ui", explanation="Review local service status.", ui_link="/system")
+                        _RECOVER_BROKER
+                        if restart and component.reason == "recovery_required"
+                        else _RESTART_BAMDUDE
+                        if restart
+                        else NextStep(
+                            action_kind="open_ui", explanation="Review local service status.", ui_link="/system"
+                        )
                     ],
                 )
             )

@@ -630,8 +630,10 @@ async def test_a_hung_cleanup_answers_a_restore_in_time_and_a_later_stop_proves_
     try:
         await _until(lambda: services and services[0].stop_entered.is_set())
         started = time.monotonic()
-        assert await r.stop_preview_runtime_within(0.2) is False
-        assert await r.stop_preview_runtime_within(0.2) is False
+        from backend.app.services import worker_group
+
+        assert await worker_group.group.stop_member("preview", "restore", within=0.2) is False
+        assert await worker_group.group.stop_member("preview", "restore", within=0.2) is False
         assert time.monotonic() - started < 3  # in time, though the cleanup still runs
         assert len([t for t in asyncio.all_tasks() if t.get_name() == "preview-runtime-stop"]) == 1
         assert r.runtime is rt and rt.staging.exists()

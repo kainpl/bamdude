@@ -729,6 +729,35 @@ export function SystemInfoPage() {
             {t('system.workerBroker.reason')}: <code>{systemInfo.worker_broker.reason}</code>
           </p>
         )}
+        {systemInfo.worker_broker?.restarts !== undefined && (
+          <p className="text-sm text-bambu-gray mt-2">
+            {t('system.workerBroker.restarts')}: {systemInfo.worker_broker.restarts}
+          </p>
+        )}
+        {systemInfo.worker_broker?.reason === 'restarting' && systemInfo.worker_broker.next_attempt_at && (
+          <p className="text-sm text-bambu-gray mt-2">
+            {t('system.workerBroker.nextAttempt')}: {new Date(systemInfo.worker_broker.next_attempt_at).toLocaleTimeString()}
+          </p>
+        )}
+        {systemInfo.worker_broker?.reason === 'restart_paused' && systemInfo.worker_broker.until && (
+          <p className="text-sm text-bambu-gray mt-2">
+            {t('system.workerBroker.pausedUntil')}: {new Date(systemInfo.worker_broker.until).toLocaleTimeString()}
+          </p>
+        )}
+        {systemInfo.worker_broker?.reason === 'restart_blocked' && (
+          <p className="text-sm text-yellow-400 mt-2">{t('system.workerBroker.blockedBroker')}</p>
+        )}
+        {(systemInfo.worker_broker?.blocked?.length ?? 0) > 0 && (
+          <p className="text-sm text-yellow-400 mt-2">
+            {t('system.workerBroker.blocked')}:{' '}
+            {systemInfo.worker_broker!.blocked!.map((name, index) => (
+              <span key={name}>
+                {index > 0 && ', '}
+                <code>{name}</code>
+              </span>
+            ))}
+          </p>
+        )}
       </Section>
 
       <Section title={t('system.analysisWorker.title')} icon={Activity}>

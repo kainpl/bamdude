@@ -32,7 +32,6 @@ from backend.app.services.farm_startup_guard import farm_startup_guard
 from backend.app.services.log_health import ScanResult, scan_logs
 from backend.app.services.log_reader import collect_sensitive_strings
 from backend.app.services.preview_artifacts import disk
-from backend.app.services.preview_runtime import get_preview_health
 from backend.app.services.printer_manager import printer_manager
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -663,12 +662,10 @@ async def get_system_info(
         db_version_row = await db.execute(sa_text("SELECT sqlite_version()"))
     db_version = db_version_row.scalar() or ""
 
-    from backend.app.services.analysis_runtime import get_analysis_health
-    from backend.app.services.assembly.runtime import get_assembly_health
+    from backend.app.services import worker_group
     from backend.app.services.camera_runtime import camera_runtime_health
-    from backend.app.services.library_file_runtime import get_library_file_health
-    from backend.app.services.local_worker_broker import get_local_worker_broker_health
-    from backend.app.services.part_render_runtime import get_part_render_health
+
+    workers = worker_group.group  # every worker's field through the registry (worker group spec §4)
 
     return {
         "app": {
@@ -680,13 +677,13 @@ async def get_system_info(
             "uptime_formatted": format_uptime(app_uptime_seconds) if app_uptime_seconds is not None else None,
         },
         "farm_startup": farm_startup_guard.status(),
-        "preview": get_preview_health().model_dump(),
+        "preview": workers.member_health("preview").model_dump(),
         "step_preview": await step_preview_state(),
-        "worker_broker": get_local_worker_broker_health(),
-        "analysis_worker": get_analysis_health(),
-        "assembly_worker": get_assembly_health(),
-        "library_file_worker": get_library_file_health(),
-        "part_render_worker": get_part_render_health(),
+        "worker_broker": workers.member_health("broker"),
+        "analysis_worker": workers.member_health("analysis"),
+        "assembly_worker": workers.member_health("assembly"),
+        "library_file_worker": workers.member_health("library_file"),
+        "part_render_worker": workers.member_health("part_render"),
         "camera_worker": camera_runtime_health(),
         "database": {
             "engine": engine_name,

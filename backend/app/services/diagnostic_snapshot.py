@@ -186,17 +186,15 @@ async def collect_diagnostic_snapshot(
         "log_health": log_health if not isinstance(log_health, BaseException) else {"error": str(log_health)},
     }
     try:
-        from backend.app.services.analysis_runtime import get_analysis_health
+        from backend.app.services import worker_group
         from backend.app.services.print_file_analysis import get_print_file_analysis_diagnostics
         from backend.app.services.printer_manager import printer_manager
         from backend.app.services.usage_projection import get_usage_projection_diagnostics
 
         snapshot["usage_projection"] = get_usage_projection_diagnostics()
         snapshot["print_file_analysis"] = get_print_file_analysis_diagnostics(printer_manager)
-        snapshot["analysis_worker"] = get_analysis_health()
-        from backend.app.services.assembly.runtime import get_assembly_health
-
-        snapshot["assembly_worker"] = get_assembly_health()
+        snapshot["analysis_worker"] = worker_group.group.member_health("analysis")
+        snapshot["assembly_worker"] = worker_group.group.member_health("assembly")
     except Exception as e:
         # A support bundle must remain usable if a future telemetry refactor
         # breaks; unlike the live parser, this is read-only bookkeeping.

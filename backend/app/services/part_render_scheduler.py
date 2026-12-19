@@ -22,7 +22,6 @@ from backend.app.services.part_render_protocol import PLATE_SECONDS, TRANSIENT
 from backend.app.services.part_render_runtime import (
     get_part_render_runtime,
     start_part_render_runtime,
-    stop_part_render_runtime,
 )
 from backend.app.services.part_render_types import AttemptResult, Mode, RenderTask, RuntimeUnavailable
 from backend.app.services.preview_artifacts import owned
@@ -226,7 +225,7 @@ class PartRenderScheduler:
 scheduler: PartRenderScheduler | None = None
 
 
-async def start_part_render(base: Path, app_dir: Path) -> None:
+async def start_part_render(base: Path, app_dir: Path, *, provision: bool) -> None:
     global scheduler
     from backend.app.core import database
 
@@ -234,28 +233,28 @@ async def start_part_render(base: Path, app_dir: Path) -> None:
     scheduler = PartRenderScheduler(runtime, database.async_session, settings.part_renders_dir)
     scheduler.start_in_background()
     # the process's start, once (startup-provisioning spec P1, P5): a native install without its Node installs it;
-    # after the scheduler, so nothing this asks can keep the queue from starting (final review M4)
-    runtime.start_provisioning()
+    # after the scheduler, so nothing this asks can keep the queue from starting (final review M4). A restart of
+    # the worker group asks it again only when the previous runtime's install did not finish (worker group §1).
+    if provision:
+        runtime.start_provisioning()
 
 
 async def stop_part_render_scheduler(reason: str) -> bool:
     """True when nothing of the queue may still run. A scheduler that never started has nothing in flight,
     but its runtime must still have COMPLETED its proof of earlier runs -- a start that failed before or
     during it proves nothing (consilium E3-I-R2)."""
+    global scheduler
     if scheduler is None:
         current = get_part_render_runtime()
         if current is None:
             return True
         await current.stop()  # its monitor's proof is joined here too (consilium UL-I-R1)
         return current.earlier_proven and not current.uncertain
-    return await scheduler.stop(reason)
-
-
-async def stop_part_render() -> None:
-    """Lifespan shutdown, fail-soft: the scheduler first (its attempt ends with its proof, or the stop logs that
-    it could not), the runtime after it."""
-    await stop_part_render_scheduler("shutdown")
-    await stop_part_render_runtime()
+    stopping = scheduler
+    proven = await stopping.stop(reason)
+    if proven and scheduler is stopping:
+        scheduler = None  # only a proven stop clears it: an unproven one keeps answering False (worker group §1)
+    return proven
 
 
 def poke() -> None:

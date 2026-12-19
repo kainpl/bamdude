@@ -115,17 +115,18 @@ async def test_lifespan_shutdown_completes_cleanly_when_upload_outlives_drain(
     monkeypatch.setattr(library_file_runtime, "upload_writes", owner)
     quiesce = owner.quiesce
 
-    async def short_drain():
+    async def short_drain(seconds=30.0):
         return await quiesce(0.01)
 
     monkeypatch.setattr(owner, "quiesce", short_drain)
-    worker = SimpleNamespace(stop=AsyncMock())
+    worker = SimpleNamespace(stop=AsyncMock(), uncertain=False)
     monkeypatch.setattr(library_file_runtime, "runtime", worker if runtime_present else None)
     later_steps = []
 
     @asynccontextmanager
     async def application_services(app):
         yield
+        await library_file_runtime.quiesce_upload_writes_at_shutdown()
         await library_file_runtime.stop_library_file_runtime()
         later_steps.append("remaining shutdown, including database stop")
 
