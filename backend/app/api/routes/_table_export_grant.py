@@ -17,17 +17,25 @@ the person the grant names — never from the request, which carries nothing.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
-from typing import Any
+import logging
+import types
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, TypeVar, Union, get_args, get_origin
 from urllib.parse import quote, urlencode
 
 from fastapi import HTTPException, Request
+from pydantic import BaseModel, ValidationError
 
 from backend.app.api.routes.media_downloads import NativeDownloadFailure
 from backend.app.core.auth import MEDIA_DOWNLOAD_GRANT_SECONDS, create_media_download_grant, live_capture
 from backend.app.core.config import settings
 
 _NOT_FOUND = "Download not found"
+
+logger = logging.getLogger(__name__)
+
+Model = TypeVar("Model", bound=BaseModel)
+Result = TypeVar("Result")
 
 
 def canonical_query(params: Mapping[str, Any]) -> str:
@@ -94,3 +102,41 @@ def check_bound(redeemed: str | None, kind: str, query: str) -> None:
 def grant_user_id(request: Request) -> int:
     """The person whose session minted the spent grant."""
     return live_capture(request).user_id
+
+
+def _is_list(annotation: Any) -> bool:
+    if get_origin(annotation) is list:
+        return True
+    if get_origin(annotation) in (Union, types.UnionType):
+        return any(_is_list(arg) for arg in get_args(annotation))
+    return False
+
+
+def download_query(model: type[Model], request: Request) -> Model:
+    """The download door's parameters, read by the door itself.
+
+    The browser saves whatever the door answers, so a query that does not
+    parse (a hand-edited URL) is a failed download, ``download-failed.txt`` —
+    never the app's JSON 422 written to disk as a spreadsheet.
+    """
+    params = request.query_params
+    data: dict[str, Any] = {}
+    for name, field in model.model_fields.items():
+        key = field.alias or name
+        if key in params:
+            data[name] = params.getlist(key) if _is_list(field.annotation) else params[key]
+    try:
+        return model.model_validate(data)
+    except ValidationError:
+        raise NativeDownloadFailure(404, _NOT_FOUND) from None
+
+
+async def made_or_failed(make: Callable[[], Awaitable[Result]], kind: str) -> Result:
+    """Make the file; whatever goes wrong before its first byte is a failed download, not a bare 500."""
+    try:
+        return await make()
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("The %s export could not be made", kind)
+        raise NativeDownloadFailure(500, "The export could not be made") from None

@@ -20,7 +20,9 @@ from sqlalchemy.orm import selectinload
 from backend.app.api.routes._table_export_grant import (
     canonical_query,
     check_bound,
+    download_query,
     export_grant_requirements,
+    made_or_failed,
     mint_export_link,
 )
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
@@ -2103,9 +2105,9 @@ async def spool_export_link(
 
 @router.get("/spools/export/dl/{grant}/{filename}")
 async def spool_export_download(
+    request: Request,
     grant: str,
     filename: str,
-    req: Annotated[SpoolExportRequest, Query()],
     redeemed: str | None = Depends(
         require_media_download_grant(
             export_grant_requirements("spool", (Permission.INVENTORY_READ.value,)), NativeDownloadFailure
@@ -2118,8 +2120,9 @@ async def spool_export_download(
     The grant is the credential: it asks the person it names for
     ``inventory:read`` now, so a right lost since the link was made refuses it.
     """
+    req = download_query(SpoolExportRequest, request)
     check_bound(redeemed, "spool", canonical_query(req.model_dump()))
-    path, _name = await write_spool_export(db, req)
+    path, _name = await made_or_failed(lambda: write_spool_export(db, req), "spool")
     return table_export.file_response(path, filename, req.format)
 
 

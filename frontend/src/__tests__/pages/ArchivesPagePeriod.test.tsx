@@ -144,6 +144,23 @@ describe('archive period', () => {
     await waitFor(() => expect(aggregateQuery?.get('date_from')).toBe(dateFrom));
   });
 
+  it('keeps the calendar and its period button when the period holds no prints', async () => {
+    render(<ArchivesPage />);
+    await screen.findByText('Benchy');
+    await userEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+    server.use(
+      http.get('/api/v1/archives/', () =>
+        HttpResponse.json({ data: [], meta: { current_page: 1, per_page: 24, total: 0, last_page: 1 } }),
+      ),
+    );
+
+    await choose('Today');
+
+    await waitFor(() => expect(screen.getByText('Prints in the period')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Today/ })).toBeInTheDocument();
+    expect(screen.queryByText(/No archives match/)).not.toBeInTheDocument();
+  });
+
   it('exports what the list shows – its filters, period and order', async () => {
     const { dateFrom, dateTo } = computeDateRange('last-7');
     render(<ArchivesPage />);

@@ -65,4 +65,18 @@ describe('TableExportModal', () => {
       expect(createLink).toHaveBeenCalledWith({ format: 'csv', encoding: 'utf-8', delimiter: 'semicolon', decimal: 'comma' }),
     );
   });
+
+  it('takes only the values it knows from a remembered choice', async () => {
+    localStorage.setItem(
+      'bamdude-csv-export-options',
+      JSON.stringify({ format: 'pdf', encoding: 'latin-1', delimiter: 'pipe', decimal: 'comma', extra: 1 }),
+    );
+    const { createLink } = open();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() =>
+      expect(createLink).toHaveBeenCalledWith({ format: 'csv', encoding: 'utf-8', delimiter: 'comma', decimal: 'comma' }),
+    );
+  });
 });

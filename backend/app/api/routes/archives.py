@@ -18,8 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api.routes._table_export_grant import (
     canonical_query,
     check_bound,
+    download_query,
     export_grant_requirements,
     grant_user_id,
+    made_or_failed,
     mint_export_link,
 )
 from backend.app.api.routes._workshop_rights import ensure_may_file, ensure_may_file_future
@@ -1035,7 +1037,6 @@ async def archive_export_download(
     request: Request,
     grant: str,
     filename: str,
-    req: Annotated[ArchiveExportDownload, Query()],
     redeemed: str | None = Depends(
         require_media_download_grant(export_grant_requirements("archive", ()), NativeDownloadFailure)
     ),
@@ -1047,6 +1048,7 @@ async def archive_export_download(
     and printer scope are read now, from the person the grant names: a right
     lost since the link was made narrows the file or refuses it, never widens it.
     """
+    req = download_query(ArchiveExportDownload, request)
     check_bound(redeemed, "archive", canonical_query(req.model_dump()))
     user = await db.get(User, grant_user_id(request))
     if user is None:
@@ -1055,8 +1057,11 @@ async def archive_export_download(
     scope = await user_scope(db, user)
     if req.printer_id and scope is not None and req.printer_id not in scope:
         raise NativeDownloadFailure(404, "Printer not found")
-    path, _name = await write_archive_export(
-        db, req, visible_to_user_id=visible_to_user_id, printer_scope=scope, tz=zone_named(req.tz)
+    path, _name = await made_or_failed(
+        lambda: write_archive_export(
+            db, req, visible_to_user_id=visible_to_user_id, printer_scope=scope, tz=zone_named(req.tz)
+        ),
+        "archive",
     )
     return table_export.file_response(path, filename, req.format)
 

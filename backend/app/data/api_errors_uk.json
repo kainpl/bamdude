@@ -1365,6 +1365,7 @@
   "The edited video is already being saved and cannot be cancelled": "Відредаговане відео вже зберігається, скасувати його не можна",
   "The electricity price is read from Home Assistant and cannot be set by hand. Switch the price source to a fixed price to enter it.": "Ціну електроенергії зчитує Home Assistant, вручну її задати не можна. Щоб увести ціну, перемкніть джерело на фіксовану ціну.",
   "The entry was cancelled before it was published.": "Запис скасовано до того, як його поставлено в чергу.",
+  "The export could not be made": "Не вдалося створити файл експорту",
   "The external spool holder has no RFID reader": "Зовнішній тримач котушки не має зчитувача RFID",
   "The extruder selected for calibration does not exist on this printer.": "Екструдера, обраного для калібрування, на цьому принтері немає.",
   "The filament change can be retried only after it stopped with an error": "Зміну філамента можна повторити лише після зупинки з помилкою",

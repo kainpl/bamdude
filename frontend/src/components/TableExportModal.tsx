@@ -13,10 +13,26 @@ const OPTIONS_KEY = 'bamdude-csv-export-options';
 
 const DEFAULTS: TableExportOptions = { format: 'csv', encoding: 'utf-8', delimiter: 'comma', decimal: 'dot' };
 
+const ALLOWED: { [K in keyof TableExportOptions]: readonly TableExportOptions[K][] } = {
+  format: ['csv', 'xlsx'],
+  encoding: ['utf-8', 'utf-8-bom'],
+  delimiter: ['comma', 'semicolon', 'tab'],
+  decimal: ['dot', 'comma'],
+};
+
+function pick<K extends keyof TableExportOptions>(stored: Record<string, unknown>, key: K): TableExportOptions[K] {
+  const value = ALLOWED[key].find((v) => v === stored[key]);
+  return value ?? DEFAULTS[key];
+}
+
+/** The remembered choice, value by value: one this dialog does not offer is its default. */
 function loadOptions(): TableExportOptions {
   try {
-    const stored = localStorage.getItem(OPTIONS_KEY);
-    if (stored) return { ...DEFAULTS, ...(JSON.parse(stored) as Partial<TableExportOptions>) };
+    const stored: unknown = JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? 'null');
+    if (stored && typeof stored === 'object') {
+      const s = stored as Record<string, unknown>;
+      return { format: pick(s, 'format'), encoding: pick(s, 'encoding'), delimiter: pick(s, 'delimiter'), decimal: pick(s, 'decimal') };
+    }
   } catch { /* an unreadable entry is no choice */ }
   return DEFAULTS;
 }

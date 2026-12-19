@@ -3848,18 +3848,9 @@ export function ArchivesPage() {
       {/* Archives */}
       {isLoading ? (
         <LoadingBlock label={t('archives.loadingArchives')} className="py-12 text-bambu-gray" />
-      ) : archives?.length === 0 ? (
-        <Card>
-          <CardContent className="text-center py-12">
-            <p className="text-bambu-gray">
-              {hasTopFilters ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
-            </p>
-            <p className="text-sm text-bambu-gray mt-2">
-              {t('archives.page.archivesAutoCreated')}
-            </p>
-          </CardContent>
-        </Card>
       ) : viewMode === 'calendar' ? (
+        // Before the empty list: the calendar draws its own days and carries the
+        // period button, which an empty period must not take away.
         <Card className="p-4">
           <div className="flex justify-end mb-3">
             <PeriodPicker value={period} onChange={setPeriod} />
@@ -3870,6 +3861,17 @@ export function ArchivesPage() {
             dateFrom={calendarDateFrom}
             dateTo={calendarDateTo}
           />
+        </Card>
+      ) : archives?.length === 0 ? (
+        <Card>
+          <CardContent className="text-center py-12">
+            <p className="text-bambu-gray">
+              {hasTopFilters ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
+            </p>
+            <p className="text-sm text-bambu-gray mt-2">
+              {t('archives.page.archivesAutoCreated')}
+            </p>
+          </CardContent>
         </Card>
       ) : viewMode === 'grid' ? (
         <>

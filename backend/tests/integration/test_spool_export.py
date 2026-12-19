@@ -124,6 +124,29 @@ async def test_spool_dl_refuses_edited_query(async_client, spools):
     assert "download-failed.txt" in response.headers["content-disposition"]
 
 
+async def test_spool_dl_answers_a_malformed_query_as_a_failed_download(async_client, spools):
+    url = await _link(async_client, {"material": "PLA"})
+    async with _bare_client() as browser:
+        response = await browser.get(url.replace("format=csv", "format=pdf"))
+    assert response.status_code == 404
+    assert "download-failed.txt" in response.headers["content-disposition"]
+
+
+async def test_spool_dl_answers_a_failure_while_writing_as_a_failed_download(async_client, spools, monkeypatch):
+    url = await _link(async_client, {"material": "PLA"})
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr("backend.app.api.routes.inventory.write_spool_export", broken)
+    async with _bare_client() as browser:
+        response = await browser.get(url)
+
+    assert response.status_code == 500
+    assert "download-failed.txt" in response.headers["content-disposition"]
+    assert "database" not in response.text
+
+
 async def test_spool_dl_refuses_after_inventory_read_lost(async_client, db_session, spools):
     await _user(db_session, "taras", ["inventory:read"])
     url = await _link(async_client, {}, headers=await _jwt("taras"))

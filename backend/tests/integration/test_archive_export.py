@@ -203,6 +203,36 @@ async def test_dl_refuses_edited_query(async_client, farm, edit):
     assert "download-failed.txt" in response.headers["content-disposition"]
 
 
+@pytest.mark.parametrize("edit", [("date_from", "x"), ("format", "pdf")])
+async def test_dl_answers_a_malformed_query_as_a_failed_download(async_client, farm, edit):
+    """The browser saves whatever comes back: a refusal is download-failed.txt, never JSON in a .csv."""
+    url = await _link(async_client, {"fields": "id"}, headers=ZONE)
+    key, value = edit
+    base, _, query = url.partition("?")
+    kept = [part for part in query.split("&") if not part.startswith(f"{key}=")]
+
+    async with _bare_client() as browser:
+        response = await browser.get(f"{base}?{'&'.join([*kept, f'{key}={value}'])}")
+
+    assert response.status_code == 404
+    assert "download-failed.txt" in response.headers["content-disposition"]
+
+
+async def test_dl_answers_a_failure_while_writing_as_a_failed_download(async_client, farm, monkeypatch):
+    url = await _link(async_client, {"fields": "id"}, headers=ZONE)
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr("backend.app.api.routes.archives.write_archive_export", broken)
+    async with _bare_client() as browser:
+        response = await browser.get(url)
+
+    assert response.status_code == 500
+    assert "download-failed.txt" in response.headers["content-disposition"]
+    assert "database" not in response.text
+
+
 async def test_dl_cuts_days_in_the_link_zone(async_client, printer_factory, archive_factory, monkeypatch):
     """Kyiv in December is UTC+2: 1 December there runs from 22:00 UTC on 30 November."""
     monkeypatch.setattr(timezones, "server_timezone", lambda: timezone.utc)
