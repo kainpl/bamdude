@@ -57,8 +57,9 @@ _RECONSTRUCTED_START = "started_at_reconstructed"
 LEGACY_START_KEY = "wear_started_before_counter"
 
 #: The archive's wear keys a Git backup carries and :func:`carry_restored` reads (a backup made
-#: before m318 has no ``wear_printer_cost``).
+#: before m318 has no ``wear_printer_cost`` and no ``wear_stamped``).
 RESTORED_KEYS = (
+    "wear_stamped",
     "wear_cost",
     "wear_printer_cost",
     "wear_rate",
@@ -263,7 +264,8 @@ def carry_restored(archive, bundle: dict) -> bool:
     total with no printer part (only rows charged) is whole, and so are hours alone. The bundle is
     refused whole when a figure is not a finite number >= 0, a printer part lacks its rate or
     depreciation part or exceeds the total, a rate given is not > 0, the depreciation part is
-    negative or above the printer part, or an hours value is not a finite number >= 0.
+    negative or above the printer part, or an hours value is not a finite number >= 0. A bundle
+    with no figure and no hours carries only its ``wear_stamped`` mark, when it is True.
     """
     if archive.wear_stamped or archive.wear_cost is not None:
         return False
@@ -304,6 +306,9 @@ def carry_restored(archive, bundle: dict) -> bool:
         if not ok:
             return False
     if total is None and hours["wear_hours"] is None:
+        if bundle.get("wear_stamped") is True:
+            archive.wear_stamped = True  # a measured end that charged nothing
+            return True
         return False  # nothing recorded: no stamp to carry
     archive.wear_stamped = True
     archive.wear_cost = None if total is None else round(total, PRECISION)
@@ -313,6 +318,129 @@ def carry_restored(archive, bundle: dict) -> bool:
     archive.wear_depreciation = None if depreciation is None else round(depreciation, PRECISION)
     archive.wear_depreciation_hours = hours["wear_depreciation_hours"]
     return True
+
+
+# -- a Git backup's rows (spec equipment-wear §5, «Git-бекап і відновлення») ------------------
+
+#: The bases a restored row may name.
+_ROW_BASES = ("hours", "prints", "grams")
+
+
+async def backup_rows(db, archive_ids: list[int]) -> dict[int, list[dict]]:
+    """Each archive's wear rows as a Git backup carries them, oldest first. Reads only."""
+    from sqlalchemy import select
+
+    from backend.app.models.print_wear_row import PrintWearRow
+
+    rows: dict[int, list[dict]] = {}
+    if not archive_ids:
+        return rows
+    found = await db.execute(
+        select(PrintWearRow).where(PrintWearRow.archive_id.in_(archive_ids)).order_by(PrintWearRow.id)
+    )
+    for row in found.scalars():
+        rows.setdefault(row.archive_id, []).append(
+            {
+                "instance_id": row.instance_id,
+                "subject_code": row.subject_code,
+                "subject_name": row.subject_name,
+                "subject_serial": row.subject_serial,
+                "basis": row.basis,
+                "units": row.units,
+                "amount": row.amount,
+                "rate": row.rate,
+            }
+        )
+    return rows
+
+
+def mark_history(archive) -> None:
+    """An archive a Git restore brings back is history: its rows are whatever the backup carried,
+    and the missed-end sweep never writes rows of its own over it."""
+    archive.wear_rows_done = True
+
+
+def _text(value, limit: int, *, required: bool) -> str | None | bool:
+    """A restored row's text field: the string within ``limit``, None when allowed, else False."""
+    if value is None:
+        return False if required else None
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        return False
+    return value
+
+
+def _restored_row(entry) -> dict | None:
+    """One backup row checked whole, or None: a row with a field out of shape is left out."""
+    if not isinstance(entry, dict) or entry.get("basis") not in _ROW_BASES:
+        return None
+    code = _text(entry.get("subject_code"), 32, required=True)
+    name = _text(entry.get("subject_name"), 255, required=True)
+    serial = _text(entry.get("subject_serial"), 64, required=False)
+    if code is False or name is False or serial is False:
+        return None
+    units = _finite(entry.get("units"), minimum=0, strict=False)
+    if units is None:
+        return None
+    money = {}
+    for key in ("amount", "rate"):
+        value = entry.get(key)
+        money[key] = None if value is None else _finite(value, minimum=0, strict=False)
+        if value is not None and money[key] is None:
+            return None
+    instance_id = entry.get("instance_id")
+    if instance_id is not None and (not isinstance(instance_id, int) or isinstance(instance_id, bool)):
+        return None
+    return {
+        "instance_id": instance_id,
+        "subject_code": code,
+        "subject_name": name,
+        "subject_serial": serial,
+        "basis": entry["basis"],
+        "units": units,
+        "amount": money["amount"],
+        "rate": money["rate"],
+    }
+
+
+async def carry_restored_rows(db, archive_id: int, entries) -> int:
+    """Write a backup's wear rows onto ``archive_id`` as history; how many were written.
+
+    Only where :func:`carry_restored` carried the archive's total, and never beside rows the
+    archive has: the rows come back ``restored`` (no counter reads them), and name their instance
+    only when it is still the same one -- its serial, or for a row without one its code on an
+    instance without a serial; otherwise the row keeps its snapshot and names none. A row out of
+    shape is left out. Never commits."""
+    from sqlalchemy import select
+
+    from backend.app.models.print_wear_row import PrintWearRow
+    from backend.app.models.spare_parts_stock import SparePartInstance
+    from backend.app.services.entity_codes import code_for
+
+    if not isinstance(entries, list) or not entries:
+        return 0
+    if await db.scalar(select(PrintWearRow.id).where(PrintWearRow.archive_id == archive_id).limit(1)) is not None:
+        return 0
+    rows = [row for row in map(_restored_row, entries) if row is not None]
+    named = {row["instance_id"] for row in rows if row["instance_id"] is not None}
+    instances = {}
+    if named:
+        found = await db.execute(
+            select(SparePartInstance.id, SparePartInstance.serial).where(SparePartInstance.id.in_(named))
+        )
+        instances = dict(found.all())
+    for row in rows:
+        instance_id = row["instance_id"]
+        if instance_id is not None:
+            same = instance_id in instances and (
+                instances[instance_id] == row["subject_serial"]
+                if row["subject_serial"] is not None
+                else instances[instance_id] is None
+                and code_for("spare_part_instance", instance_id) == row["subject_code"]
+            )
+            if not same:
+                row["instance_id"] = None
+        db.add(PrintWearRow(archive_id=archive_id, restored=True, **row))
+    return len(rows)
 
 
 # -- the accessories' and parts' rows (spec equipment-wear §5) ------------------------------
