@@ -41,6 +41,7 @@ export function BeforeTrackingModal({
   const [prior, setPrior] = useState('0');
   const [place, setPlace] = useState('');
   const [label, setLabel] = useState('');
+  const [serial, setSerial] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const save = useMutation({
@@ -53,6 +54,8 @@ export function BeforeTrackingModal({
         prior_hours: Number(prior) || 0,
         place: place.trim() || null,
         label: label.trim() || null,
+        // An accessory is known by its serial: the printer reports it.
+        serial: item!.kind !== 'part' ? serial.trim() || null : null,
       }),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
@@ -110,6 +113,12 @@ export function BeforeTrackingModal({
             <label htmlFor="before-tracking-label" className={LABEL}>{t('spareParts.itemPage.label')}</label>
             <input id="before-tracking-label" type="text" maxLength={64} value={label} onChange={(e) => setLabel(e.target.value)} className={DOWNTIME_FIELD} />
           </div>
+          {item && item.kind !== 'part' && (
+            <div className="space-y-1">
+              <label htmlFor="before-tracking-serial" className={LABEL}>{t('spareParts.beforeTracking.serial')}</label>
+              <input id="before-tracking-serial" type="text" maxLength={64} value={serial} onChange={(e) => setSerial(e.target.value)} className={DOWNTIME_FIELD} />
+            </div>
+          )}
         </div>
         {error && (
           <p role="alert" className="text-sm text-red-400">

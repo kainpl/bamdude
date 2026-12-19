@@ -17,7 +17,7 @@ import type { SparePartItem, SparePartStockRow } from '../../../api/client';
 const grease: SparePartItem = {
   id: 6, group_id: 2, group_name: 'Lubricant', unit: 'ml', installable: false, name: 'Lubricant Super Lube',
   manufacturer: 'Super Lube', values: [], models: [], universal: true, compatible: true, part_number: null,
-  purchase_url: null, shelf_location: null, min_quantity: null, note: null, is_archived: false,
+  purchase_url: null, shelf_location: null, min_quantity: null, note: null, is_archived: false, kind: 'part', wear_basis: null, life_units: null, depreciate_separately: false,
 };
 const nozzle: SparePartItem = {
   ...grease, id: 5, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: 'Nozzle Bambu 0.4',

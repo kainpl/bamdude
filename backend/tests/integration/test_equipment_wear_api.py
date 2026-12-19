@@ -319,3 +319,45 @@ async def test_the_archive_answers_its_wear_rows(async_client, on, db_session, p
 
     assert (answered["wear_cost"], answered["wear_printer_cost"]) == (3.0, 2.0)
     assert [(row["subject_code"], row["amount"]) for row in answered["wear_rows"]] == [("SI-0001", 1.0)]
+
+
+async def test_the_parts_in_an_accessory_are_listed_by_their_carrier(async_client, on, printer_factory, farm):
+    filters = await _item(async_client, "Filter", kind="accessory", basis="prints")
+    cassette = await _item(async_client, "Cassette", basis="prints")
+    await _receive(async_client, filters["id"], 0)
+    await _receive(async_client, cassette["id"], 0)
+    await _install(async_client, filters["id"], farm["b"].id)
+    carrier = await _instance_of(async_client, farm["b"].id, filters["id"])
+    put = await async_client.post(
+        f"{API}/installations", json={"printer_id": None, "carrier_instance_id": carrier, "item_id": cassette["id"]}
+    )
+    assert put.status_code == 200, put.text
+
+    listed = await async_client.get(f"{API}/installations?carrier_instance_id={carrier}")
+    foreign = await async_client.get(f"{API}/installations?carrier_instance_id={carrier}", headers=farm["alice"])
+
+    assert [(row["item"]["id"], row["carrier_instance_id"]) for row in listed.json()] == [(cassette["id"], carrier)]
+    assert foreign.status_code == 404  # the accessory stands on a printer outside her scope
+
+
+async def test_a_part_in_an_accessory_is_shown_where_its_accessory_stands(async_client, on, printer_factory, farm):
+    """The item page names the accessory a part is in and the printer it stands on — inside the
+    scope; outside it, neither (a part bound to no printer is not everyone's to place)."""
+    filters = await _item(async_client, "Filter", kind="accessory", basis="prints")
+    cassette = await _item(async_client, "Cassette", basis="prints")
+    await _receive(async_client, filters["id"], 0)
+    await _receive(async_client, cassette["id"], 0)
+    await _install(async_client, filters["id"], farm["b"].id)
+    carrier = await _instance_of(async_client, farm["b"].id, filters["id"])
+    put = await async_client.post(
+        f"{API}/installations", json={"printer_id": None, "carrier_instance_id": carrier, "item_id": cassette["id"]}
+    )
+    assert put.status_code == 200, put.text
+
+    mine = (await async_client.get(f"{API}/items/{cassette['id']}/stock")).json()["instances"]
+    hers = (await async_client.get(f"{API}/items/{cassette['id']}/stock", headers=farm["alice"])).json()["instances"]
+
+    assert [(row["carrier_code"], row["printer_id"], row["printer_name"]) for row in mine] == [
+        (f"SI-{carrier:04d}", farm["b"].id, farm["b"].name)
+    ]
+    assert [(row["carrier_code"], row["printer_id"], row["installation_id"]) for row in hers] == [(None, None, None)]

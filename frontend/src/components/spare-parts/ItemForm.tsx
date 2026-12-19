@@ -6,7 +6,9 @@
  * names («0,4» is «0.4») and the form opens that one, saying so, or adds a new
  * one and opens it. Everything else (the models it fits, part number, link,
  * shelf, minimum, note, archive) is edited on the item; an edit that would
- * turn it into another existing item is refused and offers that item.
+ * turn it into another existing item is refused and offers that item. In a
+ * group that counts a life, the item has its life in that basis and may be
+ * depreciated separately.
  */
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -225,8 +227,11 @@ function EditFields({ item, group, onReplaced }: { item: SparePartItem; group: S
   const [shelf, setShelf] = useState(item.shelf_location ?? '');
   const [min, setMin] = useState(item.min_quantity == null ? '' : String(item.min_quantity));
   const [note, setNote] = useState(item.note ?? '');
+  const [life, setLife] = useState(item.life_units == null ? '' : String(item.life_units));
+  const [separately, setSeparately] = useState(item.depreciate_separately);
   const [error, setError] = useState<string | null>(null);
   const [otherId, setOtherId] = useState<number | null>(null);
+  const basis = group?.wear_basis ?? null;
 
   const changes: SparePartItemUpdate = {};
   if (manufacturer !== item.manufacturer) changes.manufacturer = manufacturer;
@@ -243,6 +248,9 @@ function EditFields({ item, group, onReplaced }: { item: SparePartItem; group: S
   const minValue = min.trim() === '' ? null : Number(min);
   if (minValue !== item.min_quantity) changes.min_quantity = minValue;
   if ((note.trim() || null) !== item.note) changes.note = note.trim() || null;
+  const lifeValue = life.trim() === '' ? null : Number(life);
+  if (basis !== null && lifeValue !== item.life_units) changes.life_units = lifeValue;
+  if (basis !== null && separately !== item.depreciate_separately) changes.depreciate_separately = separately;
   const changed = Object.keys(changes).length > 0;
 
   const save = useMutation({
@@ -269,6 +277,7 @@ function EditFields({ item, group, onReplaced }: { item: SparePartItem; group: S
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (minValue !== null && (!Number.isFinite(minValue) || minValue < 0)) return;
+    if (lifeValue !== null && (!Number.isFinite(lifeValue) || lifeValue <= 0)) return;
     save.mutate(changes);
   };
 
@@ -302,7 +311,42 @@ function EditFields({ item, group, onReplaced }: { item: SparePartItem; group: S
           <label htmlFor="spare-part-min" className={LABEL}>{t('spareParts.item.min')}</label>
           <input id="spare-part-min" type="number" min={0} step="any" value={min} disabled={!canManage} onChange={(e) => setMin(e.target.value)} className={DOWNTIME_FIELD} />
         </div>
+        {basis !== null && (
+          <div className="space-y-1">
+            <label htmlFor="spare-part-life" className={LABEL}>
+              {t('spareParts.item.life', { unit: t(`spareParts.valuation.units.${basis}`) })}
+            </label>
+            <input
+              id="spare-part-life"
+              type="number"
+              min={0}
+              step="any"
+              value={life}
+              disabled={!canManage}
+              aria-describedby="spare-part-life-hint"
+              onChange={(e) => setLife(e.target.value)}
+              className={DOWNTIME_FIELD}
+            />
+            <p id="spare-part-life-hint" className="text-xs text-bambu-gray">{t('spareParts.item.lifeHint')}</p>
+          </div>
+        )}
       </div>
+      {basis !== null && (
+        <div className="space-y-0.5">
+          <label className="flex items-start gap-2 text-sm text-white">
+            <input
+              type="checkbox"
+              checked={separately}
+              disabled={!canManage}
+              aria-describedby="spare-part-separately-hint"
+              onChange={(e) => setSeparately(e.target.checked)}
+              className="mt-0.5 accent-bambu-green"
+            />
+            {t('spareParts.item.separately')}
+          </label>
+          <p id="spare-part-separately-hint" className="pl-6 text-xs text-bambu-gray">{t('spareParts.item.separatelyHint')}</p>
+        </div>
+      )}
       <div className="space-y-1">
         <label htmlFor="spare-part-note" className={LABEL}>{t('spareParts.item.note')}</label>
         <textarea id="spare-part-note" rows={2} maxLength={4000} value={note} disabled={!canManage} onChange={(e) => setNote(e.target.value)} className={DOWNTIME_FIELD} />

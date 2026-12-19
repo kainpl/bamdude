@@ -2,7 +2,8 @@
  * Where a part taken off a printer goes — chosen by the person, never assumed: back to the stock
  * as used (with its shelf place), onto another printer (which, and where on it), or retired. No
  * option starts chosen. The reason is the caller's field: a removal always says why, a replaced
- * part only when it is retired.
+ * part only when it is retired. A retired part's remainder goes to its carrier unless the person
+ * writes it off as a loss — for a part that failed through no customer's doing.
  */
 import { comparePrinterNames } from '../../utils/printerLabel';
 import { useQuery } from '@tanstack/react-query';
@@ -60,6 +61,23 @@ export function DestinationFields({
             onChange={(e) => set({ shelf: e.target.value })}
             className={DOWNTIME_FIELD}
           />
+        </div>
+      )}
+      {value.kind === 'retired' && (
+        <div className="space-y-0.5">
+          <label className="flex items-start gap-2 text-sm text-white">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-bambu-green"
+              checked={value.asLoss}
+              aria-describedby={`${idPrefix}-as-loss-hint`}
+              onChange={(e) => set({ asLoss: e.target.checked })}
+            />
+            {t('spareParts.destination.asLoss')}
+          </label>
+          <p id={`${idPrefix}-as-loss-hint`} className="pl-6 text-xs text-bambu-gray">
+            {t('spareParts.destination.asLossHint')}
+          </p>
         </div>
       )}
       {value.kind === 'printer' && (

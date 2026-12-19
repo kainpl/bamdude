@@ -2182,10 +2182,16 @@ async def item_stock(db: AsyncSession, item: SparePartItem, scope: printer_scope
         ).scalars()
     )
     current = await _current_installations(db, [instance.id for instance in instances])
+    # A part in an accessory stands where its accessory stands: its own installation names no printer.
+    carriers = await _current_installations(
+        db, sorted({row.carrier_instance_id for row in current.values() if row.carrier_instance_id is not None})
+    )
     shown = []
     for instance in instances:
         installation = current.get(instance.id)
-        visible = installation is not None and printer_scope.allows(scope, installation.printer_id)
+        carrier_id = installation.carrier_instance_id if installation is not None else None
+        placed = carriers.get(carrier_id) if carrier_id is not None else installation
+        visible = placed is not None and printer_scope.allows(scope, placed.printer_id)
         shown.append(
             {
                 "id": instance.id,
@@ -2195,10 +2201,14 @@ async def item_stock(db: AsyncSession, item: SparePartItem, scope: printer_scope
                 "shelf_location": instance.shelf_location,
                 "prior_hours": instance.prior_hours,
                 "batch_id": instance.batch_id,
+                "serial": instance.serial,
+                # Its price went to what it was installed on: it never takes a valuation of its own.
+                "price_to_carrier": bool(instance.price_to_carrier),
                 "installation_id": installation.id if visible else None,
-                "printer_id": installation.printer_id if visible else None,
-                "printer_name": (installation.printer_name if visible else None),
+                "printer_id": placed.printer_id if visible else None,
+                "printer_name": (placed.printer_name if visible else None),
                 "place": installation.place if visible else None,
+                "carrier_code": code_for("spare_part_instance", carrier_id) if visible and carrier_id else None,
             }
         )
     hours = await instance_hours(db, [instance["id"] for instance in shown])
@@ -2805,9 +2815,13 @@ async def installations(
     current: bool = True,
     group_id: int | None = None,
     place: str | None = None,
+    carrier_instance_id: int | None = None,
 ) -> list[InstallationView]:
-    """Installations inside the scope (a deleted printer's only without one), newest first."""
+    """Installations inside the scope (a deleted printer's only without one), newest first;
+    ``carrier_instance_id``: the parts in that accessory."""
     query = select(SparePartInstallation)
+    if carrier_instance_id is not None:
+        query = query.where(SparePartInstallation.carrier_instance_id == carrier_instance_id)
     narrowed = printer_scope.where_strict(scope, SparePartInstallation.printer_id)
     if narrowed is not None:
         query = query.where(narrowed)

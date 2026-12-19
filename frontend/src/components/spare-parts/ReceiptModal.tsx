@@ -3,6 +3,8 @@
  * note; rows of an item (picked from the catalog, or found-or-added there), a quantity — whole
  * for a part installed in a printer — and a unit price, which is required and may be 0. The form
  * shows each row's quantity × price; the receipt's total is the server's, said after saving.
+ * An accessory's row takes its serials, one per unit, and says when its price will go into the
+ * printer it is installed on (it is not depreciated separately).
  */
 import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +28,20 @@ interface Row {
   item: SparePartItem | null;
   quantity: string;
   price: string;
+  /** An accessory's serials as typed: commas or new lines between them. */
+  serials: string;
+}
+
+/** The serials typed in a row, in order, empty ones dropped. */
+function serialsOf(row: Row): string[] {
+  return row.serials
+    .split(/[,\n]/)
+    .map((serial) => serial.trim())
+    .filter(Boolean);
+}
+
+function isAccessory(item: SparePartItem | null): boolean {
+  return item != null && item.kind !== 'part';
 }
 
 /** What is wrong with a row, as the form says it — or null when it can be sent. */
@@ -34,13 +50,23 @@ function rowProblem(row: Row): string | null {
   const quantity = Number(row.quantity);
   if (!row.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0) return 'quantityAboveZero';
   if (row.item.installable && !Number.isInteger(quantity)) return 'wholeUnits';
+  if (isAccessory(row.item) && serialsOf(row).length > quantity) return 'tooManySerials';
   if (!row.price.trim()) return 'priceRequired';
   const price = Number(row.price);
   if (!Number.isFinite(price) || price < 0) return 'priceNotNegative';
   return null;
 }
 
-export function ReceiptModal({ groups, onClose }: { groups: SparePartGroup[]; onClose: () => void }) {
+export function ReceiptModal({
+  groups,
+  onClose,
+  initialSerial,
+}: {
+  groups: SparePartGroup[];
+  onClose: () => void;
+  /** A serial a printer reported that the stock lacks: the first row starts with it. */
+  initialSerial?: string;
+}) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -49,7 +75,7 @@ export function ReceiptModal({ groups, onClose }: { groups: SparePartGroup[]; on
   const [day, setDay] = useState(todayValue());
   const [supplier, setSupplier] = useState('');
   const [note, setNote] = useState('');
-  const [rows, setRows] = useState<Row[]>([{ key: 0, item: null, quantity: '1', price: '' }]);
+  const [rows, setRows] = useState<Row[]>([{ key: 0, item: null, quantity: '1', price: '', serials: initialSerial ?? '' }]);
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,7 +88,12 @@ export function ReceiptModal({ groups, onClose }: { groups: SparePartGroup[]; on
         occurred_at: dayMoment(day),
         supplier: supplier.trim() || null,
         note: note.trim() || null,
-        lines: rows.map((row) => ({ item_id: row.item!.id, quantity: Number(row.quantity), unit_price: Number(row.price) })),
+        lines: rows.map((row) => ({
+          item_id: row.item!.id,
+          quantity: Number(row.quantity),
+          unit_price: Number(row.price),
+          ...(isAccessory(row.item) ? { serials: serialsOf(row) } : {}),
+        })),
       }),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ['spare-parts'] });
@@ -161,6 +192,31 @@ export function ReceiptModal({ groups, onClose }: { groups: SparePartGroup[]; on
                     {rowTotal !== null ? formatMoney(rowTotal, settings?.currency) : '–'}
                   </p>
                 </div>
+                {isAccessory(row.item) && (
+                  <div className="space-y-1">
+                    <label htmlFor={`receipt-serials-${row.key}`} className={LABEL}>{t('spareParts.receipt.serials')}</label>
+                    <textarea
+                      id={`receipt-serials-${row.key}`}
+                      rows={2}
+                      value={row.serials}
+                      aria-describedby={`receipt-serials-hint-${row.key}`}
+                      onChange={(e) => change(row.key, { serials: e.target.value })}
+                      className={DOWNTIME_FIELD}
+                    />
+                    <p id={`receipt-serials-hint-${row.key}`} className="text-xs text-bambu-gray">
+                      {t('spareParts.receipt.serialsHint')}
+                    </p>
+                  </div>
+                )}
+                {isAccessory(row.item) && !row.item!.depreciate_separately && (
+                  <p
+                    role="status"
+                    data-testid={`receipt-not-separate-${index}`}
+                    className="text-sm text-amber-700 dark:text-amber-300"
+                  >
+                    {t('spareParts.receipt.notSeparate', { name: row.item!.name })}
+                  </p>
+                )}
               </li>
             );
           })}
@@ -171,7 +227,7 @@ export function ReceiptModal({ groups, onClose }: { groups: SparePartGroup[]; on
           variant="secondary"
           onClick={() => {
             const key = nextKey.current++;
-            setRows((list) => [...list, { key, item: null, quantity: '1', price: '' }]);
+            setRows((list) => [...list, { key, item: null, quantity: '1', price: '', serials: '' }]);
           }}
         >
           <Plus className="w-4 h-4" />

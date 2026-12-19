@@ -98,6 +98,7 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
       <ArchiveWearFact
         key="wear"
         archive={archive}
+        archiveId={archive.id}
         currency={currency}
         className="flex items-center gap-1"
         iconClassName="w-2.5 h-2.5"

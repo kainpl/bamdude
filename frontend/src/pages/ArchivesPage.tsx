@@ -1142,7 +1142,7 @@ function ArchiveCard({
                 </div>
               )}
               <ArchiveEnergyFact archive={archive} currency={currency} className="flex items-center gap-1.5" iconClassName="w-3 h-3" />
-              <ArchiveWearFact archive={archive} currency={currency} className="flex items-center gap-1.5" iconClassName="w-3 h-3" />
+              <ArchiveWearFact archive={archive} archiveId={archive.id} currency={currency} className="flex items-center gap-1.5" iconClassName="w-3 h-3" />
             </div>
           )}
           {(archive.layer_height || archive.total_layers) && (

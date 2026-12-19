@@ -471,19 +471,27 @@ async def list_installations(
     current: bool = Query(default=True),
     group_id: int | None = Query(default=None),
     place: str | None = Query(default=None, max_length=120),
+    carrier_instance_id: int | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.SPARE_PARTS_READ),
 ):
     """Parts on printers (``current``) or their whole history, newest first, inside the scope.
-    ``place`` marks the rows at that place (``same_place``) — the install form's «replaced»."""
+    ``place`` marks the rows at that place (``same_place``) — the install form's «replaced».
+    ``carrier_instance_id``: the parts in that accessory, which has no printer column of its
+    own — asked of the accessory's printer as an instance is."""
+    scope = _scope(request)
+    if carrier_instance_id is not None:
+        await _visible_instance(db, request, carrier_instance_id)
+        scope = None
     views = await stock.installations(
         db,
-        scope=_scope(request),
+        scope=scope,
         printer_id=printer_id,
         instance_id=instance_id,
         current=current,
         group_id=group_id,
         place=place,
+        carrier_instance_id=carrier_instance_id,
     )
     return [_installation_out(view) for view in views]
 

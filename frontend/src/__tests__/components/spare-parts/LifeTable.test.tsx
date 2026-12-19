@@ -15,7 +15,7 @@ import type { SparePartGroup, SparePartItem, SparePartLifeRow } from '../../../a
 const base: SparePartItem = {
   id: 0, group_id: 1, group_name: 'Nozzle', unit: 'pcs', installable: true, name: '', manufacturer: 'Bambu',
   values: [], models: [], universal: true, compatible: true, part_number: null, purchase_url: null,
-  shelf_location: null, min_quantity: null, note: null, is_archived: false,
+  shelf_location: null, min_quantity: null, note: null, is_archived: false, kind: 'part', wear_basis: null, life_units: null, depreciate_separately: false,
 };
 
 function life(id: number, name: string, extra: Partial<SparePartLifeRow>): SparePartLifeRow {
@@ -23,7 +23,7 @@ function life(id: number, name: string, extra: Partial<SparePartLifeRow>): Spare
 }
 
 function group(id: number, name: string, installable: boolean): SparePartGroup {
-  return { id, name, unit: 'pcs', installable, is_archived: false, item_count: 1, characteristics: [] };
+  return { id, name, unit: 'pcs', installable, is_archived: false, kind: 'part', wear_basis: null, item_count: 1, characteristics: [] };
 }
 
 let urls: URL[];

@@ -10,7 +10,7 @@ import { useState, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Check, PackageMinus, Pencil, X } from 'lucide-react';
+import { ArrowLeft, Check, Landmark, PackageMinus, Pencil, X } from 'lucide-react';
 import { api, type SparePartInstance } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -19,6 +19,8 @@ import { formatMoney } from '../utils/currency';
 import { formatDateOnly } from '../utils/date';
 import { Button } from '../components/Button';
 import { Card, CardContent } from '../components/Card';
+import { Modal } from '../components/Modal';
+import { ValuationSection } from '../components/ValuationSection';
 import { ActModal } from '../components/spare-parts/ActModal';
 import { ActsJournal } from '../components/spare-parts/ActsJournal';
 import { PartHistoryModal } from '../components/spare-parts/PartHistoryModal';
@@ -119,12 +121,14 @@ export function SparePartItemPage() {
   const id = Number(itemId);
   const { hasPermission } = useAuth();
   const canWrite = hasPermission('spare_parts:update');
+  const canValue = hasPermission('spare_parts:manage');
   const { data: settings } = useUiPreferences();
   const currency = settings?.currency;
   const dateFormat = settings?.date_format || 'system';
   const [writingOff, setWritingOff] = useState(false);
   const [openAct, setOpenAct] = useState<number | null>(null);
   const [history, setHistory] = useState<SparePartInstance | null>(null);
+  const [valuing, setValuing] = useState<SparePartInstance | null>(null);
 
   const { data: stock, isLoading, isError } = useQuery({
     queryKey: ['spare-parts', 'item-stock', id],
@@ -266,6 +270,19 @@ export function SparePartItemPage() {
                           >
                             {instance.code}
                           </button>
+                          {instance.serial && <span className="ml-2 text-xs text-bambu-gray">{instance.serial}</span>}
+                          {/* A part is valued only where its group counts a life. */}
+                          {canValue && item.wear_basis != null && (
+                            <button
+                              type="button"
+                              onClick={() => setValuing(instance)}
+                              aria-label={t('spareParts.itemPage.valuationOf', { code: instance.code })}
+                              data-hint={t('spareParts.itemPage.valuationOf', { code: instance.code })}
+                              className="ml-2 inline-flex rounded p-1 align-middle text-bambu-gray transition-colors hover:bg-bambu-dark-tertiary hover:text-white"
+                            >
+                              <Landmark className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </td>
                         <td className={CELL}>
                           <LabelCell instance={instance} canEdit={canWrite} />
@@ -277,7 +294,15 @@ export function SparePartItemPage() {
                         <td className={`${CELL} text-bambu-gray`}>
                           {instance.state === 'installed'
                             ? instance.printer_name
-                              ? [instance.printer_name, instance.place].filter(Boolean).join(' · ')
+                              ? [
+                                  instance.printer_name,
+                                  instance.carrier_code
+                                    ? t('spareParts.itemPage.inAccessory', { code: instance.carrier_code })
+                                    : null,
+                                  instance.place,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
                               : t('spareParts.itemPage.onAnotherPrinter')
                             : instance.shelf_location ?? item.shelf_location ?? '–'}
                         </td>
@@ -298,6 +323,16 @@ export function SparePartItemPage() {
       </section>
 
       {writingOff && <WriteOffModal stock={stock} onClose={() => setWritingOff(false)} />}
+      {valuing && (
+        <Modal
+          title={t('spareParts.itemPage.valuationOf', { code: valuing.code })}
+          icon={<Landmark className="w-5 h-5 text-bambu-green" />}
+          onClose={() => setValuing(null)}
+          size="2xl"
+        >
+          <ValuationSection subject={{ kind: 'instance', id: valuing.id }} currency={currency ?? ''} />
+        </Modal>
+      )}
       {openAct !== null && <ActModal key={openAct} actId={openAct} onClose={() => setOpenAct(null)} />}
       {history && <PartHistoryModal instance={history} onClose={() => setHistory(null)} />}
     </div>

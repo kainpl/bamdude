@@ -9,9 +9,11 @@ export interface DestinationDraft {
   printerId: string;
   place: string;
   shelf: string;
+  /** Retired: its remainder written off as a loss rather than to its carrier. Never assumed. */
+  asLoss: boolean;
 }
 
-export const EMPTY_DESTINATION: DestinationDraft = { kind: null, printerId: '', place: '', shelf: '' };
+export const EMPTY_DESTINATION: DestinationDraft = { kind: null, printerId: '', place: '', shelf: '', asLoss: false };
 
 /** What is missing before a destination can be sent, as a locale key — or null. */
 export function destinationProblem(draft: DestinationDraft): string | null {
@@ -27,5 +29,6 @@ export function destinationOut(draft: DestinationDraft, reason: string): SparePa
     place: draft.kind === 'printer' ? draft.place.trim() || null : null,
     shelf_location: draft.kind === 'stock' ? draft.shelf.trim() || null : null,
     reason: reason.trim() || null,
+    as_loss: draft.kind === 'retired' && draft.asLoss,
   };
 }
