@@ -2753,7 +2753,7 @@ export default {
       select: 'Select'
     },
     calendar: {
-      totalPrints: 'Prints (30 days)',
+      totalPrints: 'Prints in the period',
       successful: 'Successful',
       failed: 'Failed',
       noPrints: 'No prints on this day',

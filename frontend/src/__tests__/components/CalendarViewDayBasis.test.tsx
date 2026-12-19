@@ -10,7 +10,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { fireEvent, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { render, getByHint } from '../utils';
+import { screen } from '@testing-library/react';
+import { render, getByHint, queryByHint } from '../utils';
 import { server } from '../mocks/server';
 import { CalendarView } from '../../components/CalendarView';
 import type { AggregateBucket } from '../../api/client';
@@ -53,5 +54,20 @@ describe('CalendarView – the day of a print', () => {
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0].searchParams.get('date_from')).toBe(today);
     expect(asked[0].searchParams.get('date_to')).toBe(today);
+  });
+});
+
+describe('CalendarView – the days it draws', () => {
+  it('draws the period it is given, day by day, and counts it', () => {
+    const buckets: AggregateBucket[] = [{ at: '2026-03-04', started: metrics(2, 2, 0), ended: metrics(2, 2, 0) }];
+    render(<CalendarView buckets={buckets} dateFrom="2026-03-02" dateTo="2026-03-08" />);
+
+    for (const day of ['2026-03-02', '2026-03-03', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08']) {
+      expect(getByHint(day)).toBeInTheDocument();
+    }
+    expect(getByHint('2026-03-04: 2 (✓2 ✗0)')).toBeInTheDocument();
+    expect(queryByHint('2026-03-01')).toBeNull();
+    expect(queryByHint('2026-03-09')).toBeNull();
+    expect(screen.getByText('Prints in the period')).toBeInTheDocument();
   });
 });

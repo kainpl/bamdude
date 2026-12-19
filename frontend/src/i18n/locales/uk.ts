@@ -2783,7 +2783,7 @@ export default {
       select: 'Вибрати'
     },
     calendar: {
-      totalPrints: 'Друки (30 днів)',
+      totalPrints: 'Друків за період',
       successful: 'Успішні',
       failed: 'Невдалі',
       noPrints: 'Друків за цей день немає',

@@ -110,10 +110,9 @@ import { BatchTagModal } from '../components/BatchTagModal';
 import { BatchAssignOrderModal } from '../components/projects/BatchAssignOrderModal';
 import { CalendarView } from '../components/CalendarView';
 import { TableExportModal } from '../components/TableExportModal';
-import { computeDateRange, localToday } from '../utils/statsDateRange';
 import { PeriodPicker } from '../components/PeriodPicker';
 import { usePeriodState } from '../hooks/usePeriodState';
-import { periodRange, type PeriodState } from '../utils/period';
+import { calendarRange, periodRange, type PeriodState } from '../utils/period';
 import { ListViewToggle } from '../components/ListViewToggle';
 import { usePersistedState, parseArchivesView, type ArchivesView } from '../hooks/usePersistedState';
 import { QRCodeModal } from '../components/QRCodeModal';
@@ -3162,12 +3161,11 @@ export function ArchivesPage() {
     staleTime: 60_000,
   });
 
-  // Calendar: the chosen period, or the last 30 days when it is All Time
+  // Calendar: the chosen period – the last 30 days on All Time, at most a year
   // (separate lightweight query). LOCAL days — the server cuts them in this
   // browser's zone, so a UTC date left today's cell empty for the first hours
   // after midnight east of UTC.
-  const calendarDateFrom = periodDays.dateFrom ?? computeDateRange('last-30').dateFrom;
-  const calendarDateTo = periodDays.dateFrom ? (periodDays.dateTo ?? localToday()) : localToday();
+  const { dateFrom: calendarDateFrom, dateTo: calendarDateTo } = calendarRange(periodDays);
 
   const { data: calendarAggregate } = useQuery({
     queryKey: ['archives-calendar', calendarDateFrom, calendarDateTo],
@@ -3869,6 +3867,8 @@ export function ArchivesPage() {
           <CalendarView
             buckets={calendarAggregate?.buckets || []}
             printerMap={printerMap}
+            dateFrom={calendarDateFrom}
+            dateTo={calendarDateTo}
           />
         </Card>
       ) : viewMode === 'grid' ? (

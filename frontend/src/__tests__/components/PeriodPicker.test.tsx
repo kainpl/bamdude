@@ -13,7 +13,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../utils';
 import { PeriodPicker } from '../../components/PeriodPicker';
-import { periodRange, type PeriodState } from '../../utils/period';
+import { calendarRange, periodRange, type PeriodState } from '../../utils/period';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -61,5 +61,30 @@ describe('PeriodPicker', () => {
 
   it('reads All Time as no dates at all', () => {
     expect(periodRange({ preset: 'all-time' })).toEqual({ dateFrom: undefined, dateTo: undefined });
+  });
+});
+
+describe('calendarRange', () => {
+  it('is the period when it has one', () => {
+    expect(calendarRange({ dateFrom: '2026-03-02', dateTo: '2026-03-08' }, '2026-12-19')).toEqual({
+      dateFrom: '2026-03-02',
+      dateTo: '2026-03-08',
+    });
+  });
+
+  it('is the last 30 days without one', () => {
+    expect(calendarRange({}, '2026-03-10')).toEqual({ dateFrom: '2026-02-09', dateTo: '2026-03-10' });
+  });
+
+  it('runs to today when the period has no end, and back 30 days when it has no start', () => {
+    expect(calendarRange({ dateFrom: '2026-12-01' }, '2026-12-19')).toEqual({ dateFrom: '2026-12-01', dateTo: '2026-12-19' });
+    expect(calendarRange({ dateTo: '2026-03-10' }, '2026-12-19')).toEqual({ dateFrom: '2026-02-09', dateTo: '2026-03-10' });
+  });
+
+  it('keeps at most a year of days – the last 366', () => {
+    expect(calendarRange({ dateFrom: '2020-01-01', dateTo: '2026-12-19' }, '2026-12-19')).toEqual({
+      dateFrom: '2025-12-19',
+      dateTo: '2026-12-19',
+    });
   });
 });
