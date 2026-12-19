@@ -10291,6 +10291,32 @@ function spoolListSearchParams(params: SpoolListParams): URLSearchParams {
   return qs;
 }
 
+/**
+ * The archive list's filters and sort as query parameters — what the list shows,
+ * without its paging. The export asks for exactly these, so the file holds
+ * what the list holds.
+ */
+export function archiveFilterSearchParams(params: ArchiveListParams): URLSearchParams {
+  const qs = new URLSearchParams();
+  if (params.printer_id) qs.set('printer_id', String(params.printer_id));
+  if (params.project_id) qs.set('project_id', String(params.project_id));
+  if (params.library_file_id) qs.set('library_file_id', String(params.library_file_id));
+  if (params.date_from) qs.set('date_from', params.date_from);
+  if (params.date_to) qs.set('date_to', params.date_to);
+  if (params.search) qs.set('search', params.search);
+  if (params.collection) qs.set('collection', params.collection);
+  if (params.material) qs.set('material', params.material);
+  if (params.colors) qs.set('colors', params.colors);
+  if (params.color_mode && params.color_mode !== 'or') qs.set('color_mode', params.color_mode);
+  if (params.favorites_only) qs.set('favorites_only', 'true');
+  if (params.hide_failed) qs.set('hide_failed', 'true');
+  if (params.hide_duplicates) qs.set('hide_duplicates', 'true');
+  if (params.tag) qs.set('tag', params.tag);
+  if (params.outcome) qs.set('outcome', params.outcome);
+  if (params.sort_by) qs.set('sort_by', params.sort_by);
+  return qs;
+}
+
 /** The filter-only subset for GET /inventory/spools/ids — same predicates as
  *  the paged list, no paging/sort (the endpoint takes none). */
 function spoolFilterSearchParams(params: SpoolListParams): URLSearchParams {
@@ -13931,26 +13957,10 @@ export const api = {
 
   // Archives
   getArchives: (params: ArchiveListParams = {}) => {
-    const qs = new URLSearchParams();
+    const qs = archiveFilterSearchParams(params);
     if (params.all) qs.set('all', 'true');
     if (params.page && !params.all) qs.set('page', String(params.page));
     if (params.per_page && !params.all) qs.set('per_page', String(params.per_page));
-    if (params.printer_id) qs.set('printer_id', String(params.printer_id));
-    if (params.project_id) qs.set('project_id', String(params.project_id));
-    if (params.library_file_id) qs.set('library_file_id', String(params.library_file_id));
-    if (params.date_from) qs.set('date_from', params.date_from);
-    if (params.date_to) qs.set('date_to', params.date_to);
-    if (params.search) qs.set('search', params.search);
-    if (params.collection) qs.set('collection', params.collection);
-    if (params.material) qs.set('material', params.material);
-    if (params.colors) qs.set('colors', params.colors);
-    if (params.color_mode && params.color_mode !== 'or') qs.set('color_mode', params.color_mode);
-    if (params.favorites_only) qs.set('favorites_only', 'true');
-    if (params.hide_failed) qs.set('hide_failed', 'true');
-    if (params.hide_duplicates) qs.set('hide_duplicates', 'true');
-    if (params.tag) qs.set('tag', params.tag);
-    if (params.outcome) qs.set('outcome', params.outcome);
-    if (params.sort_by) qs.set('sort_by', params.sort_by);
     return request<PaginatedArchiveResponse>(`/archives/?${qs}`);
   },
   getArchiveFilterOptions: () => request<ArchiveFilterOptions>('/archives/filter-options'),

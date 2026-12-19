@@ -5,7 +5,7 @@ import { hasWearFact } from '../utils/archiveWear';
 import { hasEnergyFact } from '../utils/archiveEnergy';
 import { preheatNoteText } from '../utils/queuePreheat';
 import { RecoveryEndTime } from '../components/RecoveryEndTime';
-import { useState, useRef, useEffect, useCallback, useId, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -110,6 +110,9 @@ import { BatchTagModal } from '../components/BatchTagModal';
 import { BatchAssignOrderModal } from '../components/projects/BatchAssignOrderModal';
 import { CalendarView } from '../components/CalendarView';
 import { computeDateRange, localToday } from '../utils/statsDateRange';
+import { PeriodPicker } from '../components/PeriodPicker';
+import { usePeriodState } from '../hooks/usePeriodState';
+import { periodRange, type PeriodState } from '../utils/period';
 import { ListViewToggle } from '../components/ListViewToggle';
 import { usePersistedState, parseArchivesView, type ArchivesView } from '../hooks/usePersistedState';
 import { QRCodeModal } from '../components/QRCodeModal';
@@ -2999,6 +3002,13 @@ export function ArchivesPage() {
   const [collection, setCollection] = useState<Collection>(() =>
     (localStorage.getItem('archiveCollection') as Collection) || 'all'
   );
+  // The date period, as Stats has it; applied with the collection (both hold).
+  const [period, setPeriodState] = usePeriodState('archivePeriod');
+  const setPeriod = (next: PeriodState) => {
+    setPeriodState(next);
+    setPage(1);
+  };
+  const periodDays = periodRange(period);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
@@ -3044,6 +3054,8 @@ export function ArchivesPage() {
     all: perPage === -1 ? true : undefined,
     printer_id: filterPrinter || undefined,
     library_file_id: filterLibraryFile || undefined,
+    date_from: periodDays.dateFrom,
+    date_to: periodDays.dateTo,
     search: debouncedSearch || undefined,
     collection: collection !== 'all' ? collection : undefined,
     material: filterMaterial || undefined,
@@ -3150,11 +3162,12 @@ export function ArchivesPage() {
     staleTime: 60_000,
   });
 
-  // Calendar: fetch last 30 days (separate lightweight query). LOCAL days — the
-  // server cuts them in this browser's zone, so a UTC date left today's cell
-  // empty for the first hours after midnight east of UTC.
-  const calendarDateFrom = useMemo(() => computeDateRange('last-30').dateFrom, []);
-  const calendarDateTo = useMemo(() => localToday(), []);
+  // Calendar: the chosen period, or the last 30 days when it is All Time
+  // (separate lightweight query). LOCAL days — the server cuts them in this
+  // browser's zone, so a UTC date left today's cell empty for the first hours
+  // after midnight east of UTC.
+  const calendarDateFrom = periodDays.dateFrom ?? computeDateRange('last-30').dateFrom;
+  const calendarDateTo = periodDays.dateFrom ? (periodDays.dateTo ?? localToday()) : localToday();
 
   const { data: calendarAggregate } = useQuery({
     queryKey: ['archives-calendar', calendarDateFrom, calendarDateTo],
@@ -3379,10 +3392,11 @@ export function ArchivesPage() {
     setFilterTag(null);
     clearLibraryFileFilter();
     setFilterUnchecked(false);
+    setPeriodState({ preset: 'all-time' });
     setPage(1);
   };
 
-  const hasTopFilters = search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag;
+  const hasTopFilters = period.preset !== 'all-time' || search || filterPrinter || filterLibraryFile || filterMaterial || filterFavorites || hideFailed || hideDuplicates || filterUnchecked || filterTag;
 
   // Keyboard shortcuts. Archive uploads were removed in 0.4.2 (Audit-1):
   // archives are now strictly the print history of record — drag-drop +
@@ -3652,17 +3666,21 @@ export function ArchivesPage() {
       {/* Filters (hidden in log/calendar views) */}
       {(viewMode === 'grid' || viewMode === 'list') && (
         <div className="flex flex-col gap-2 mb-4 p-3 bg-bambu-dark-secondary rounded-lg border border-bambu-dark-tertiary">
-          {/* Search - full width */}
-          <div className="w-full relative h-9">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder={t('archives.searchPlaceholder')}
-              className="w-full h-9 pl-10 pr-4 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:border-bambu-green focus:outline-none"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+          {/* Search across the row, the period at its end. Not in the
+              scrolling row below: an overflow box would clip the popover. */}
+          <div className="flex items-center gap-2 w-full">
+            <div className="flex-1 min-w-0 relative h-9">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder={t('archives.searchPlaceholder')}
+                className="w-full h-9 pl-10 pr-4 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm placeholder:text-bambu-gray/50 focus:border-bambu-green focus:outline-none"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <PeriodPicker value={period} onChange={setPeriod} />
           </div>
           {/* Filters - horizontal scroll on mobile */}
           <div className="flex gap-2 md:gap-3 overflow-x-auto pb-1 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 md:flex-wrap scrollbar-hide w-full">
@@ -3910,7 +3928,7 @@ export function ArchivesPage() {
         <Card>
           <CardContent className="text-center py-12">
             <p className="text-bambu-gray">
-              {search ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
+              {hasTopFilters ? t('archives.noArchivesSearch') : t('archives.noArchivesYet')}
             </p>
             <p className="text-sm text-bambu-gray mt-2">
               {t('archives.page.archivesAutoCreated')}
@@ -3919,6 +3937,9 @@ export function ArchivesPage() {
         </Card>
       ) : viewMode === 'calendar' ? (
         <Card className="p-4">
+          <div className="flex justify-end mb-3">
+            <PeriodPicker value={period} onChange={setPeriod} />
+          </div>
           <CalendarView
             buckets={calendarAggregate?.buckets || []}
             printerMap={printerMap}

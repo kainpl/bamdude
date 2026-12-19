@@ -886,6 +886,19 @@ export default {
   // Common
   common: {
     showPassword: 'Show password',
+    period: {
+      'today': 'Today',
+      'this-week': 'This Week',
+      'this-month': 'This Month',
+      'last-7': 'Last 7 Days',
+      'last-30': 'Last 30 Days',
+      'last-90': 'Last 90 Days',
+      'this-year': 'This Year',
+      'all-time': 'All Time',
+      'custom': 'Custom Range',
+      from: 'From',
+      to: 'To'
+    },
     filterHint: {
       status: 'Filter by status',
       location: 'Filter by location',
@@ -3509,19 +3522,6 @@ export default {
       hide: 'Hide widget',
       hiddenList: 'Hidden widgets (click to show):',
       allHidden: 'All widgets are hidden.'
-    },
-    timeframe: {
-      'today': 'Today',
-      'this-week': 'This Week',
-      'this-month': 'This Month',
-      'last-7': 'Last 7 Days',
-      'last-30': 'Last 30 Days',
-      'last-90': 'Last 90 Days',
-      'this-year': 'This Year',
-      'all-time': 'All Time',
-      'custom': 'Custom Range',
-      from: 'From',
-      to: 'To'
     }
   },
 
