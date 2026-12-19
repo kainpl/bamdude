@@ -86,18 +86,29 @@ async def test_mcp_broker_component_carries_restarts_and_blocked(members):
     assert steps, "a blocked member is a finding on the broker that sends the reader to the Information page"
 
 
-@pytest.mark.parametrize("reason", ["restart_blocked", "recovery_required"])
-async def test_mcp_broker_that_needs_a_restart_says_so(members, reason):
-    group = worker_group.group
-    group.broker_blocked = reason == "restart_blocked"
-    group.recovery_required = reason == "recovery_required"
+def broker_steps(result):
+    return [
+        step for finding in result.findings if finding.evidence_ids == ["worker:broker"] for step in finding.next_steps
+    ]
+
+
+async def test_mcp_broker_that_needs_a_restart_says_so(members):
+    worker_group.group.broker_blocked = True
     result, found = await components()
-    assert found["broker"]["reason"] == reason
+    assert found["broker"]["reason"] == "restart_blocked"
     assert any(
-        step.ui_link == "/system" and step.explanation.startswith("Restart BamDude")
-        for finding in result.findings
-        for step in finding.next_steps
+        step.ui_link == "/system" and step.explanation.startswith("Restart BamDude") for step in broker_steps(result)
     )
+
+
+async def test_mcp_broker_that_needs_recovery_sends_to_the_guide_not_a_restart(members):
+    """A restart alone meets the same refusal: the step is the recovery guide (review r1, M2)."""
+    worker_group.group.recovery_required = True
+    result, found = await components()
+    assert found["broker"]["reason"] == "recovery_required"
+    steps = broker_steps(result)
+    assert steps and all(not step.explanation.startswith("Restart BamDude") for step in steps)
+    assert any(step.ui_link == "/system" and "recovery guide" in step.explanation for step in steps)
 
 
 @pytest.mark.parametrize(

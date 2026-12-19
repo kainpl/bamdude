@@ -653,18 +653,18 @@ class WorkerGroup:
         The broker's answer carries the supervision state (``restarts``, ``last_lost_at``, ``blocked`` always; the
         cycle's state over its ``state``/``reason``). Another member keeps its own shape -- a ``PreviewHealth`` or
         a dict -- and only ``state``/``reason`` change while the cycle holds it stopped (``broker_restarting``) or an
-        unproven stop blocked it (``broker_restart_blocked``). After :meth:`close` there is no overlay."""
+        unproven stop -- its own or the broker's -- blocked it (``broker_restart_blocked``). :meth:`close` takes the
+        ``broker_restarting`` overlay away; a block stays until BamDude restarts."""
         member = MEMBERS[name]
         if member.health is None:
             raise ValueError(f"worker group member {name} has no health of its own ({member.shared_field_reason})")
         raw = member.health(**kwargs)
         if name == "broker":
             return self._broker_health(raw)
-        if self.closed:
-            return raw
-        if name in self.blocked:
+        # an unproven broker stop blocks the whole group (spec §2); close() takes only broker_restarting away (§3)
+        if name in self.blocked or self.broker_blocked:
             reason = "broker_restart_blocked"
-        elif name in self._overlaid:
+        elif name in self._overlaid and not self.closed:
             reason = "broker_restarting"
         else:
             return raw

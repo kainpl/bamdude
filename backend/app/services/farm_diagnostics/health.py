@@ -51,6 +51,15 @@ _RESTART_BAMDUDE = NextStep(
     explanation="Restart BamDude; the Information page shows which service stopped.",
     ui_link="/system",
 )
+#: A broker refused with RecoveryRequired: a restart alone meets the same refusal (review r1, M2).
+_RECOVER_BROKER = NextStep(
+    action_kind="open_ui",
+    explanation=(
+        "Stop BamDude, check that no earlier copy or its worker processes still run, then follow the local "
+        "worker broker recovery guide linked from the Information page; a restart alone meets the same refusal."
+    ),
+    ui_link="/system",
+)
 
 
 class ComponentHealth(EmptyInput):
@@ -167,7 +176,9 @@ async def system_health(access, args, request_id):
                     evidence_ids=[eid],
                     explanation=explanation,
                     next_steps=[
-                        _RESTART_BAMDUDE
+                        _RECOVER_BROKER
+                        if restart and component.reason == "recovery_required"
+                        else _RESTART_BAMDUDE
                         if restart
                         else NextStep(
                             action_kind="open_ui", explanation="Review local service status.", ui_link="/system"

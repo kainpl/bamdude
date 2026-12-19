@@ -8,6 +8,7 @@ report. Each check takes the app root as a parameter, so the mutation tests run 
 from __future__ import annotations
 
 import ast
+import importlib.util
 import shutil
 from pathlib import Path
 
@@ -73,15 +74,27 @@ def _where(app: Path, path: Path, node: ast.AST) -> str:
     return f"{path.relative_to(app.parent).as_posix()}:{node.lineno}"
 
 
-def _imports(tree: ast.AST):
+def _package(module: str, path: Path) -> str:
+    """The package a relative import in ``module`` resolves against."""
+    return module if path.name == "__init__.py" else module.rpartition(".")[0]
+
+
+def _imports(tree: ast.AST, package: str):
+    """Every name a module imports, relative imports resolved against its ``package``."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node, alias.name
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node, node.module
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+            elif node.module:
+                base = node.module
+            else:
+                continue
+            yield node, base
             for alias in node.names:
-                yield node, f"{node.module}.{alias.name}"
+                yield node, f"{base}.{alias.name}"
 
 
 def broker_importers_outside(app: Path) -> list[str]:
@@ -90,7 +103,7 @@ def broker_importers_outside(app: Path) -> list[str]:
     for module, path, tree in _modules(app):
         if module in members:
             continue
-        for node, name in _imports(tree):
+        for node, name in _imports(tree, _package(module, path)):
             if name == BROKER or name.startswith(BROKER + "."):
                 found.append(f"{_where(app, path, node)} imports the worker broker but is no worker group member")
                 break
@@ -103,7 +116,7 @@ def nats_importers_outside(app: Path) -> list[str]:
     for module, path, tree in _modules(app):
         if module in members or module in EXCEPTIONS:
             continue
-        for node, name in _imports(tree):
+        for node, name in _imports(tree, _package(module, path)):
             if name == "nats" or name.startswith("nats."):
                 found.append(f"{_where(app, path, node)} imports nats but is no worker group member or exception")
                 break
@@ -275,6 +288,17 @@ def test_mutation_new_broker_importer_turns_red(copy):
     (copy / "services" / "rogue_worker.py").write_text(
         "from backend.app.services.local_worker_broker import get_local_worker_broker\n", encoding="utf-8"
     )
+    assert broker_importers_outside(copy) == [
+        "app/services/rogue_worker.py:1 imports the worker broker but is no worker group member"
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from .local_worker_broker import get_local_worker_broker\n", "from . import local_worker_broker\n"],
+)
+def test_mutation_relative_broker_importer_turns_red(copy, source):
+    (copy / "services" / "rogue_worker.py").write_text(source, encoding="utf-8")
     assert broker_importers_outside(copy) == [
         "app/services/rogue_worker.py:1 imports the worker broker but is no worker group member"
     ]

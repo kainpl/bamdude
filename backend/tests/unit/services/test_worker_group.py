@@ -664,7 +664,24 @@ async def test_overlay_is_gone_after_close(group, fakes):
     worker_group.MEMBERS["assembly"] = replace_health(worker_group.MEMBERS["assembly"], raw)
     await group.close("test", within=1)
     assert group.member_health("analysis") == raw
-    assert group.member_health("assembly") == raw
+    # only broker_restarting goes with close() (spec §3); a blocked member stays blocked until BamDude restarts
+    assert group.member_health("assembly") == {"state": "unavailable", "reason": "broker_restart_blocked"}
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_every_member_reads_blocked_when_the_brokers_stop_is_unproven(group, fakes, closed):
+    """An unproven broker stop blocks the whole group (spec §2): no member reads not_started (review r1, M3)."""
+    raw = {"state": "unavailable", "reason": "not_started"}
+    for name in START_ORDER[1:]:
+        if worker_group.MEMBERS[name].health is not None and name != "preview":
+            worker_group.MEMBERS[name] = replace_health(worker_group.MEMBERS[name], raw)
+    group.broker_blocked = True
+    if closed:
+        await group.close("test", within=1)
+    for name in START_ORDER[1:]:
+        if worker_group.MEMBERS[name].health is None or name == "preview":
+            continue
+        assert group.member_health(name) == {"state": "unavailable", "reason": "broker_restart_blocked"}, name
 
 
 async def test_member_health_passes_its_arguments(group, fakes):
