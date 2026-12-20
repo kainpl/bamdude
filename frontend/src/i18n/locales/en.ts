@@ -3194,6 +3194,9 @@ export default {
     cancelling: 'Cancelling…',
     stopFromPrinter: 'Command sent – stop the print from the printer card',
     awaitingPrinter: 'Awaiting printer…',
+    messages: {
+      fileOnPrinter: 'File already on the printer – no upload needed',
+    },
     status: {
       dispatched: 'Dispatched',
       processing: 'Processing',

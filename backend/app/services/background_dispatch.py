@@ -301,6 +301,9 @@ SEND_SENT = "sent"  # queued for publish locally — not yet a print
 SEND_ACCEPTED = "accepted"  # the printer was seen running it
 
 #: The printer's answer to a published start (``_await_print_response``, D-R4). Only the first is a print.
+#: A dispatch message the interface says in its reader's language (``ActiveDispatchState.message_code``).
+MESSAGE_FILE_ON_PRINTER = "file_on_printer"
+
 RESPONSE_ACCEPTED = "accepted"
 #: (a) no Phase A, no active state, the file name unchanged: nothing says the command arrived.
 RESPONSE_NO_ACKNOWLEDGEMENT = "no_acknowledgement"
@@ -1430,6 +1433,9 @@ class ActiveDispatchState:
     job: PrintDispatchJob
     message: str
     phase: str = "preparing"
+    #: The message's code, for a message the interface says in its reader's language (``MESSAGE_*``); the
+    #: English ``message`` stays beside it for every other reader.
+    message_code: str | None = None
     upload_bytes: int | None = None
     upload_total_bytes: int | None = None
 
@@ -2486,12 +2492,15 @@ class BackgroundDispatchService:
             )
             return None
 
-    async def _set_active_message(self, job: PrintDispatchJob, message: str, *, phase: str = "preparing"):
+    async def _set_active_message(
+        self, job: PrintDispatchJob, message: str, *, phase: str = "preparing", code: str | None = None
+    ):
         async with self._lock:
             active = self._active_jobs.get(job.id)
             if not active:
                 return
             active.message = message
+            active.message_code = code
             active.phase = phase
             # New phase → previous upload progress is no longer relevant.
             # Without this the toast keeps rendering a 100% progress bar
@@ -2511,6 +2520,7 @@ class BackgroundDispatchService:
                     "printer_id": active.job.printer_id,
                     "printer_name": active.job.printer_name,
                     "message": message,
+                    "message_code": code,
                 }
             )
         await ws_manager.broadcast({"type": "background_dispatch", "data": payload})
@@ -2534,6 +2544,7 @@ class BackgroundDispatchService:
                     "printer_id": active.job.printer_id,
                     "printer_name": active.job.printer_name,
                     "message": active.message,
+                    "message_code": active.message_code,
                 }
             )
         await ws_manager.broadcast({"type": "background_dispatch", "data": payload})
@@ -2644,6 +2655,7 @@ class BackgroundDispatchService:
                     "printer_id": active.job.printer_id,
                     "printer_name": active.job.printer_name,
                     "message": active.message,
+                    "message_code": active.message_code,
                     # Cancel belongs to the dispatch; once the start command has gone it is a print.
                     "cancellable": not _published(active.job),
                     "upload_bytes": active.upload_bytes,
@@ -3358,7 +3370,9 @@ class BackgroundDispatchService:
 
             try:
                 if reused:
-                    await self._set_active_message(job, f"File already on {printer_name} – no upload needed")
+                    await self._set_active_message(
+                        job, f"File already on {printer_name} – no upload needed", code=MESSAGE_FILE_ON_PRINTER
+                    )
                 else:
                     await self._set_active_message(
                         job, f"Uploading {archive_filename} to {printer_name}...", phase="uploading"
@@ -4497,7 +4511,9 @@ class BackgroundDispatchService:
 
             try:
                 if reused:
-                    await self._set_active_message(job, f"File already on {printer_name} – no upload needed")
+                    await self._set_active_message(
+                        job, f"File already on {printer_name} – no upload needed", code=MESSAGE_FILE_ON_PRINTER
+                    )
                 else:
                     await self._set_active_message(
                         job, f"Uploading {library_filename} to {printer_name}...", phase="uploading"
