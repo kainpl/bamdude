@@ -49,7 +49,13 @@ def test_every_destructive_ftp_call_passes_a_may_run():
 def test_every_transport_delete_passes_a_may_run():
     """``transport.delete(path)`` / ``internal.delete(path)`` on a printer file transport."""
     missing = []
-    for rel in ("api/routes/printers.py", "services/timelapse_files.py", "services/background_dispatch.py", "main.py"):
+    for rel in (
+        "api/routes/printers.py",
+        "services/timelapse_files.py",
+        "services/background_dispatch.py",
+        "services/printer_file_reuse.py",
+        "main.py",
+    ):
         tree = ast.parse((APP / rel).read_text(encoding="utf-8"))
         for name, call in _calls(tree):
             if name != "delete" or not isinstance(call.func, ast.Attribute):
@@ -98,6 +104,7 @@ def test_the_dispatcher_deletes_and_uploads_only_through_its_file_gate():
         assert "await file_gate.wait_until_observed()" in text, runner
         assert "file_gate.raise_if_refused()" in text, runner
         uploads = 0
+        reuse_steps = 0
         for name, call in _calls(body):
             if name in {"delete_file_async", "_cleanup_sd_card_file"}:
                 gate = next(ast.unparse(k.value) for k in call.keywords if k.arg == "may_run")
@@ -105,6 +112,11 @@ def test_the_dispatcher_deletes_and_uploads_only_through_its_file_gate():
             if name == "_clear_remote_name":
                 gate = next(ast.unparse(k.value) for k in call.keywords if k.arg == "gate")
                 assert gate == "file_gate", f"{runner}:{call.lineno}"
+            if name == "_reuse_printer_file":
+                # The reuse step's RENAME and its settle in the runner's exit ask the same gate (reprint spec §5).
+                gate = next(ast.unparse(k.value) for k in call.keywords if k.arg == "file_gate")
+                assert gate == "file_gate", f"{runner}:{call.lineno}"
+                reuse_steps += 1
             # transport.upload(...), upload_file_async(...) and the retry loop around it
             is_upload = name in {"upload", "upload_file_async"} or (
                 name == "with_ftp_retry" and "upload_file_async" in ast.unparse(call.args[0])
@@ -116,6 +128,7 @@ def test_the_dispatcher_deletes_and_uploads_only_through_its_file_gate():
                 if name == "with_ftp_retry":
                     assert ast.unparse(call.args[0]) == "file_gate.unless_refused(upload_file_async)"
         assert uploads == 3, f"{runner}: expected the three upload forms, found {uploads}"
+        assert reuse_steps == 1, f"{runner}: the reuse step runs once, before the clear"
 
     for name, call in _calls(_function(tree, "_resolve_rack")):
         if name == "_cleanup_sd_card_file":

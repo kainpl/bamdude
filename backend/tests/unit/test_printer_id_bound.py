@@ -55,6 +55,7 @@ ADDED_AFTER_PID: set[tuple[str, str]] = {
     ("asset_valuations", "printer_id"),
     ("pending_carrier_prices", "printer_id"),  # a part's price waiting on a printer (m318)
     ("spare_part_act_lines", "value_printer_id"),  # the printer a stock act's money went to (m318)
+    ("printer_file_records", "printer_id"),  # our files on a printer's storage (m319)
 }
 
 
@@ -73,11 +74,11 @@ def test_the_registry_names_every_model_column_that_references_a_printer_or_its_
         for fk in table.foreign_keys
         if fk.column.table.name in ("printers", "printer_queues") and fk.column.name == "id"
     }
-    # 43 on printers.id (group_printers since m270, maintenance_history since m274, downtime_records
+    # 44 on printers.id (group_printers since m270, maintenance_history since m274, downtime_records
     # since m287, spare_part_acts + spare_part_installations since m288, downtime_waits since m290,
     # external_input_settings since m307, asset_valuations since m317/m318, pending_carrier_prices and
-    # spare_part_act_lines.value_printer_id since m318), 2 on printer_queues.id
-    assert len(referencing) == 45
+    # spare_part_act_lines.value_printer_id since m318, printer_file_records since m319), 2 on printer_queues.id
+    assert len(referencing) == 46
     current = {(c.table, c.column) for c in CARRIERS if c.kind == "int" and c.removed is None}
     assert current - WITHOUT_FK - PRIMARY_KEYS == referencing - ADDED_AFTER_PID
 

@@ -86,10 +86,12 @@ def observe(printer_id: int):
 
 
 def _expected_archive(printer_id: int, path: str) -> int | None:
-    """The archive of the dispatch that registered this file as its next print, if any."""
+    """The archive of the dispatch that registered this file as its next print, or reserved its name, if any."""
     from backend.app.main import expected_print_archive  # noqa: PLC0415 — main owns the registry
+    from backend.app.services.printer_file_reuse import reserved_archive  # noqa: PLC0415
 
-    return expected_print_archive(printer_id, path)
+    expected = expected_print_archive(printer_id, path)
+    return expected if expected is not None else reserved_archive(printer_id, path)
 
 
 async def release_own_unacknowledged(
@@ -140,9 +142,11 @@ async def release_own_unacknowledged(
 
 
 def _printer_expects_a_print(printer_id: int) -> bool:
+    """A dispatch registered its next print, or reserved a name for its reuse step (reprint spec §5.2)."""
     from backend.app.main import printer_has_expected_print  # noqa: PLC0415 — main owns the registry
+    from backend.app.services.printer_file_reuse import has_reservation  # noqa: PLC0415
 
-    return printer_has_expected_print(printer_id)
+    return printer_has_expected_print(printer_id) or has_reservation(printer_id)
 
 
 _ARCHIVE_MEMBER = re.compile(r"(^|/)metadata/plate_\d+\.gcode$")

@@ -1399,6 +1399,12 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
                     record = "operator_interrupted_print" if close_print else "operator_interrupted_dispatch"
                     extra[record]["action_id"] = nonce
                     archive.extra_data = extra
+                if payload["action"] == "close_interrupted_attempt":
+                    # A person closed the attempt: the end of its run on the printer is proven, and its file there
+                    # is settled like any finished print's (reprint spec §7 (c)). A closed print proves nothing.
+                    from backend.app.services import printer_file_reuse
+
+                    await printer_file_reuse.note_person_closed(db, archive.id, archive.recovery_identity)
             elif plan["archive"]:
                 archive.completed_at = plan["archive"]["completed_at"]
                 extra = plan["archive"]["extra_data"]

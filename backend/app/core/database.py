@@ -475,6 +475,7 @@ def import_all_models() -> None:
         print_usage_event,
         print_wear_row,
         printer,
+        printer_file_record,
         printer_ha_sensor,
         printer_location,
         printer_queue,

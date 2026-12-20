@@ -39,6 +39,8 @@ interface DispatchToastJob {
   printerName: string;
   status: DispatchJobStatus;
   message?: string;
+  /** A message the backend names by its code, said here in the reader's language (``backgroundDispatch.messages``). */
+  messageCode?: string;
   /** False once the start command has gone: from then on it is a print, stopped from the printer card. */
   cancellable?: boolean;
   uploadBytes?: number;
@@ -232,6 +234,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         printer_name?: string;
         source_name?: string;
         message?: string;
+        message_code?: string;
         cancellable?: boolean;
         upload_bytes?: number;
         upload_total_bytes?: number;
@@ -242,6 +245,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         printer_name?: string;
         source_name?: string;
         message?: string;
+        message_code?: string;
         cancellable?: boolean;
         upload_bytes?: number;
         upload_total_bytes?: number;
@@ -253,6 +257,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         source_name?: string;
         printer_name?: string;
         message?: string;
+        message_code?: string;
       };
     }
 
@@ -377,6 +382,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               printerName: job.printer_name || t('backgroundDispatch.unknownPrinter'),
               status: 'processing',
               message: job.message,
+              messageCode: job.message_code,
               cancellable: job.cancellable !== false,
               uploadBytes: job.upload_bytes,
               uploadTotalBytes: job.upload_total_bytes,
@@ -402,6 +408,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               sourceName,
               printerName,
               message: detail.recent_event.message,
+              messageCode: detail.recent_event.message_code,
             });
           }
 
@@ -411,6 +418,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               sourceName: activeJob.sourceName,
               printerName: activeJob.printerName,
               message: activeJob.message,
+              messageCode: activeJob.messageCode,
               cancellable: activeJob.cancellable,
               uploadBytes: activeJob.uploadBytes,
               uploadTotalBytes: activeJob.uploadTotalBytes,
@@ -682,11 +690,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                             <div className="text-[11px] text-bambu-gray truncate" data-hint={job.printerName}>
                               {job.printerName}
                             </div>
-                            {job.message && (
-                              <div className="text-[11px] text-bambu-gray truncate" data-hint={job.message}>
-                                {job.message}
-                              </div>
-                            )}
+                            {(() => {
+                              const text = job.messageCode === 'file_on_printer'
+                                ? t('backgroundDispatch.messages.fileOnPrinter')
+                                : job.message;
+                              return text ? (
+                                <div className="text-[11px] text-bambu-gray truncate" data-hint={text}>
+                                  {text}
+                                </div>
+                              ) : null;
+                            })()}
                             {job.status === 'processing' && job.cancellable === false && (
                               <div className="text-[11px] text-bambu-gray">
                                 {t('backgroundDispatch.stopFromPrinter')}

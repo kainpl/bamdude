@@ -2106,6 +2106,62 @@
     },
     {
       "site": [
+        "services/printer_file_reuse.py::_delete",
+        ".delete",
+        "target"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_delete removes one file of ours from the printer's card through the target's FTP calls (the dispatcher's own FTP names for a dispatch) with the file guard's may_run, for delete_owned and a repair's /cache copy; it deletes no database row"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::_delete",
+        "target.transport.delete",
+        "Subscript(value=Name(id='entry', ctx=Load()), slice=Constant(value='path'), ctx=Load())"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_delete removes one file of ours from the printer (the card over FTP, internal storage by the path its own listing reports) through the file guard's may_run, for delete_owned and a repair's /cache copy; it deletes no database row"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::_move_row",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_move_row puts a printer_file_records row onto the path its file was just moved to or found under, and in the same transaction removes the row an older file left under that path (it names a file no longer there); the records' one writer"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::clear_in_prepared_copy",
+        "raw SQL",
+        "DELETE FROM printer_file_records"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::clear_in_prepared_copy empties printer_file_records in the restore's prepared SQLite copy, before it replaces the database or is loaded into PostgreSQL (a backup knows nothing of what lies on the printers now); called only by the restore route"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::drop",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::drop removes a printer_file_records row once its file is gone from the printer, a compare-and-set on its expected state under the printer's move lock, in a short transaction of its own; the records' one writer"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::forget_printer",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::forget_printer removes a deleted printer's printer_file_records rows in the printer delete's transaction (SQLite keeps FK actions off); the records' one writer, called only by the printer delete route"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::write_upload_obligation",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::write_upload_obligation replaces the printer_file_records rows whose path or moving_to is the path about to be uploaded (their file was just removed by the same dispatch), under the printer's move lock, before the STOR; the records' one writer"
+    },
+    {
+      "site": [
         "services/printer_queues.py::_detach_queue_children",
         "sqlalchemy.delete",
         "backend.app.models.print_queue.PrintQueueItem"

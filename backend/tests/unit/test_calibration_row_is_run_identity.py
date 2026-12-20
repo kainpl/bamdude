@@ -55,6 +55,9 @@ TRASH = "the trash holds only rows a person deleted, and the delete door refuses
 NO_ORDER = "orders and the AutoQueue: a calibration print belongs to no order and never comes from the AutoQueue"
 SUPPORT = "the support bundle keeps calibration rows (owner's decision, spec r4)"
 PRUNE = "the calibration 3MF prune: it reads calibration rows by design"
+LIST = (
+    "the archive list and its export: filtered by services/archive_list_query.archive_list_where, which asks the rule"
+)
 
 ALLOWED: dict[str, str] = {
     # api/routes
@@ -98,6 +101,7 @@ ALLOWED: dict[str, str] = {
     "services/archive.py::ArchiveService.archive_print": FILES,
     "services/archive.py::ArchiveService._attach_3mf_to_archive_locked": FILES,
     "services/archive.py::ArchiveService.get_archive": GATED,
+    "services/archive.py::ArchiveService.list_archives": LIST,
     "services/archive.py::ArchiveService._delete_archive_locked": FILES,
     "services/archive.py::ArchiveService._delete_archive_locked.remove": FILES,
     "services/archive.py::ArchiveService.cleanup_archive_removal": FILES,
@@ -172,6 +176,7 @@ ALLOWED: dict[str, str] = {
     "services/print_state_recovery_store.py::read_facts": RUN,
     "services/print_state_recovery_store.py::list_issues_page": RUN,
     "services/printer_file_guard.py::release_own_unacknowledged": RUN,
+    "services/printer_file_reuse.py::_own_archive": RUN,
     "services/printer_manager.py::PrinterManager.arm_awaiting_plate_clear": RUN,
     "services/queue_batch.py::direct_print_capture_plan": RUN,
     "services/queue_batch.py::claim_printer_for_direct_print": RUN,
@@ -189,6 +194,7 @@ ALLOWED: dict[str, str] = {
     "services/auto_queue_return.py::return_ready": NO_ORDER,
     "services/auto_queue_unsent_return.py::_build_return": NO_ORDER,
     "services/connector_submissions.py::observations": NO_ORDER,
+    "services/export.py::write_archive_export": LIST,
     "services/filament_intake.py::item_source": QUEUE,
     "services/filament_intake.py::_legacy_swap_fact": QUEUE,
     "services/filament_needs.py::queued_needs_of": QUEUE,

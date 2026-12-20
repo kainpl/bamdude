@@ -138,5 +138,5 @@ def test_both_dispatch_runners_stop_retrying_and_report_a_cancel_as_a_cancel():
         assert "stop_retrying=lambda: self._is_cancel_requested(job.id)" in source, runner.__name__
         failed = source.index("raise UploadFailed(str(exc) or _upload_failure_message")
         assert "self._raise_if_cancel_requested(job)" in source[failed - 400 : failed], runner.__name__
-        not_uploaded = source.index("if not uploaded:\n                    raise UploadFailed")
+        not_uploaded = source.index("if not uploaded:\n                        raise UploadFailed")
         assert "self._raise_if_cancel_requested(job)" in source[not_uploaded - 700 : not_uploaded], runner.__name__

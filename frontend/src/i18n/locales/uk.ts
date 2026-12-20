@@ -3247,6 +3247,9 @@ export default {
     cancelling: 'Скасування\u2026',
     stopFromPrinter: 'Команду надіслано – зупиніть друк із картки принтера',
     awaitingPrinter: 'Очікування принтера\u2026',
+    messages: {
+      fileOnPrinter: 'Файл уже на принтері – без заливки',
+    },
     status: {
       dispatched: 'Відправлено',
       processing: 'Обробляється',

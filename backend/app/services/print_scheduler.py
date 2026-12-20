@@ -613,7 +613,7 @@ class PrintScheduler:
 
     async def run(self):
         """Main loop - check queue every interval."""
-        from backend.app.services import downtime_triggers
+        from backend.app.services import downtime_triggers, printer_file_reuse
 
         self._running = True
         logger.info("Print scheduler started")
@@ -630,6 +630,12 @@ class PrintScheduler:
                 await downtime_triggers.plate_pass()
             except Exception as e:
                 logger.error("Plate waits error: %s", e)
+            # Our files on the printers (reprint spec §8): one cheap read, then a background sweep per printer
+            # with work -- never waited for, one loop serves the whole farm.
+            try:
+                await printer_file_reuse.schedule_sweeps()
+            except Exception as e:
+                logger.error("Printer file sweeps error: %s", e)
 
             # Re-check quickly after a productive pass so a draining batch doesn't
             # stall behind the idle interval; otherwise sleep normally (#2555).

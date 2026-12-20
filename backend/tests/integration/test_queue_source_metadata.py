@@ -284,11 +284,11 @@ def test_the_library_file_service_getter_says_it_is_not_up():
 
 
 def test_the_describer_is_woken_once_the_library_file_service_is_up():
-    """The describer's first pass runs at start, before the library file service; the lifespan wakes
-    it again right after the service starts."""
-    source = (Path(__file__).resolve().parents[2] / "app" / "main.py").read_text(encoding="utf-8")
-    start = source.index("await start_library_file_runtime(")
-    wake = source.find("wake_describer()", start)
+    """The describer's first pass runs at start, before the library file service; the worker group's
+    start of that service wakes it again right after the service is up (services/worker_group.py)."""
+    source = (Path(__file__).resolve().parents[2] / "app" / "services" / "worker_group.py").read_text(encoding="utf-8")
+    start = source.index("await library_file_runtime.start_library_file_runtime(")
+    wake = source.find("queue_sources.wake_describer()", start)
     assert wake != -1 and wake - start < 600, "wake_describer() must follow start_library_file_runtime()"
 
 
