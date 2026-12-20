@@ -1054,5 +1054,13 @@
     "target": "printers.id",
     "ondelete": "SET NULL",
     "policy": "Retain the stock act's line under the act's kept printer name; the printer delete detaches where its money went explicitly (spare_parts_stock.forget_printer) - SQLite keeps FK actions off"
+  },
+  "printer_file_records.printer_id": {
+    "table": "printer_file_records",
+    "column": "printer_id",
+    "nullable": false,
+    "target": "printers.id",
+    "ondelete": null,
+    "policy": "Runtime record of our file on that printer's storage; the printer delete removes its rows explicitly (printer_file_reuse.forget_printer) - SQLite keeps FK actions off"
   }
 }

@@ -234,5 +234,9 @@
   "print_wear_rows.valuation_id": {
     "policy": "the valuation a wear row was charged by, kept for its story; a deleted latest valuation leaves the number behind, never read as authority",
     "nullable": true
+  },
+  "printer_file_records.archive_id": {
+    "policy": "preserve audit hint with its existing immutable identity/scope; never re-authorize or relink a reused numeric id",
+    "nullable": true
   }
 }

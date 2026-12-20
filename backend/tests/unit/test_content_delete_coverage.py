@@ -70,7 +70,7 @@ def test_all_43_user_edges_keep_the_reviewed_literal_policy():
     assert len(actual) == 43
 
 
-def test_all_132_parent_fk_edges_and_secondaries_have_a_literal_disposition():
+def test_all_133_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     import_all_models()
     policy = json.loads((APP / "data/content_delete_fk_reference_policy.json").read_text(encoding="utf-8"))
     parents = {
@@ -97,8 +97,9 @@ def test_all_132_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     # m288: spare_part_acts.printer_id + created_by_user_id, spare_part_installations.printer_id;
     # m290: downtime_waits.printer_id + archive_id; m307: external_input_settings.printer_id;
     # m317: printer_valuations.printer_id + created_by_user_id (asset_valuations since m318);
-    # m318: print_wear_rows.archive_id, pending_carrier_prices.printer_id, spare_part_act_lines.value_printer_id
-    assert len(actual) == 132
+    # m318: print_wear_rows.archive_id, pending_carrier_prices.printer_id, spare_part_act_lines.value_printer_id;
+    # m319: printer_file_records.printer_id
+    assert len(actual) == 133
     assert all(row["policy"] for row in policy.values())
 
 

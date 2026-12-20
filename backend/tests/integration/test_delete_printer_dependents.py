@@ -319,12 +319,15 @@ def test_every_fk_to_printers_is_accounted_for():
     # A printer's valuations go through ``asset_valuations.forget_printer`` (their one writer) —
     # ``test_printer_depreciation_api.py::test_deleting_a_printer_removes_its_valuations``. Their column
     # is nullable since m318 (an instance's valuation has no printer), so the loop no longer needs it.
+    # Our files on a printer's storage go through ``printer_file_reuse.forget_printer`` (their one writer) —
+    # ``test_printer_file_records_lifecycle.py::test_deleting_a_printer_removes_its_records``.
     by_owning_service = {
         "printer_tag_links",
         "drying_schedules",
         "scheduled_dryings",
         "group_printers",
         "asset_valuations",
+        "printer_file_records",
     }
 
     unhandled = set()
