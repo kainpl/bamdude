@@ -14,9 +14,15 @@ from sqlalchemy import select
 
 from backend.app.core import database
 from backend.app.models.archive import PrintArchive
+from backend.app.models.printer import Printer
 from backend.app.models.printer_file_record import PrinterFileRecord
-from backend.app.services import dispatch_phase, printer_file_reuse as reuse
-from backend.app.services.background_dispatch import UploadFailed
+from backend.app.services import dispatch_phase, printer_file_guard, printer_file_reuse as reuse
+from backend.app.services.background_dispatch import (
+    RESPONSE_STALLED,
+    DispatchNotStarted,
+    PrintCommandRejectedError,
+    UploadFailed,
+)
 from backend.app.services.filament_routing import RoutingDeferred
 from backend.app.services.printer_file_reuse import PARKED, STARTED
 from backend.tests.integration.printer_file_doubles import NOW, FakeCard
@@ -57,13 +63,15 @@ def seed(monkeypatch, card, *, where="cache", size=None, archive_id=None, before
             rid, expect={}, state=state, proof_size=100, proof_mtime=NOW, proof_mtime_quality="year_inferred"
         )
         card.put(path, size=size or 100)
-        seen.update(record_id=rid, name=name, content_hash=content_hash)
+        seen.update(record_id=rid, name=name, content_hash=content_hash, printer_id=target.printer_id)
         if before is not None:
             before(target, name)
         result = await real(target, name=name, content_hash=content_hash, **kw)
         seen["taken"] = result
         if after is not None:
             after()
+        if seen.get("after_async") is not None:
+            await seen["after_async"]()
         return result
 
     monkeypatch.setattr(reuse, "take_for_dispatch", seeded)
@@ -194,6 +202,45 @@ async def test_unacknowledged_start_leaves_the_file(db_session, test_engine, tmp
     [record] = await _records()
     assert record.state == STARTED and not record.path.startswith("/cache/")
     assert record.path in card.files
+    assert not record.proof_void  # silence is no verdict on the bytes: the printer may still start them
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [RESPONSE_STALLED, PrintCommandRejectedError("the printer refused the command")],
+    ids=["stalled", "rejected"],
+)
+async def test_bytes_the_printer_refused_to_start_are_never_reused(
+    db_session, test_engine, tmp_path, monkeypatch, printer_factory, answer
+):
+    """Review: a reused file the printer will not start is uploaded afresh next time, not taken again."""
+    card = FakeCard()
+    seen = seed(monkeypatch, card)
+    with pytest.raises((DispatchNotStarted, PrintCommandRejectedError)):
+        await go(db_session, test_engine, tmp_path, monkeypatch, printer_factory, card=card, response=answer)
+    record = await reuse.load(seen["record_id"])
+    assert record.proof_void is True
+
+
+async def test_an_upload_the_guard_refused_leaves_no_obligation(
+    db_session, test_engine, tmp_path, monkeypatch, printer_factory
+):
+    """Review: a STOR the guard refused wrote nothing; the file under the name is someone else's to keep."""
+    card = FakeCard()
+    real = reuse.write_upload_obligation
+
+    async def then_a_foreign_start(printer_id, storage, path, **kw):
+        rid = await real(printer_id, storage, path, **kw)
+        card.put(path, size=7)  # a same-named print started from the screen while we waited
+        reuse.reserve(printer_id, path.lstrip("/"), 999)
+        return rid
+
+    monkeypatch.setattr(reuse, "write_upload_obligation", then_a_foreign_start)
+    with pytest.raises(UploadFailed):
+        await go(db_session, test_engine, tmp_path, monkeypatch, printer_factory, card=card)
+    assert await _records() == []
+    [foreign] = [path for path in card.files if not path.startswith("/cache/")]
+    assert card.files[foreign]["size"] == 7  # the same-named print's file stays, and no record names it
 
 
 async def test_take_in_place_when_the_previous_cleanup_lags(
@@ -201,9 +248,31 @@ async def test_take_in_place_when_the_previous_cleanup_lags(
 ):
     card = FakeCard()
     seen = seed(monkeypatch, card, where="root", archive_id=4242)
+    previous: dict = {}
+
+    async def previous_cleanup():
+        # N's cleanup comes now, while N+1 holds the name: it writes nothing and moves nothing.
+        root = reuse.root_path(seen["name"])
+        async with database.async_session() as s:
+            printer = await s.get(Printer, seen["printer_id"])
+        previous["outcome"] = await reuse.settle_after_print(
+            printer,
+            seen["record_id"],
+            archive_id=4242,
+            archive_identity="id-old",
+            gate=lambda path: printer_file_guard.may_delete(seen["printer_id"], path),
+            delete_mode=True,
+            timeout=1,
+        )
+        previous["refusal"] = printer_file_guard.file_refusal(seen["printer_id"], root)
+
+    seen["after_async"] = previous_cleanup
     ran = await go(db_session, test_engine, tmp_path, monkeypatch, printer_factory, card=card)
     assert seen["taken"] == seen["record_id"]
     assert ran["upload"].await_count == 0 and not card.renames()
+    assert previous["outcome"] == "not_ours"
+    assert previous["refusal"] is not None  # its RENAME or delete of the root file is refused
+    assert not card.renames() and f"/{seen['name']}" in card.files
     [record] = await _records()
     assert record.archive_id == ran["job"].execution_archive_id
     async with database.async_session() as s:

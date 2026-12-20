@@ -55,6 +55,13 @@ def cache_path(name: str) -> str:
     return CACHE_PREFIX + name.lstrip("/").rsplit("/", 1)[-1]
 
 
+def stored_time(value):
+    """A listed time as the table keeps it: naive UTC (the tunnel lists an aware instant, the card a wall time)."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
 def proof_holds(record, entry: dict | None) -> bool:
     """Whether the listing ``entry`` still shows the bytes our upload left (spec §2)."""
     if entry is None or record.proof_void or record.proof_size is None or record.proof_mtime is None:
@@ -64,7 +71,7 @@ def proof_holds(record, entry: dict | None) -> bool:
     return (
         entry.get("size") == record.proof_size
         and entry.get("mtime_quality") == record.proof_mtime_quality
-        and entry.get("mtime") == record.proof_mtime
+        and stored_time(entry.get("mtime")) == stored_time(record.proof_mtime)
     )
 
 
@@ -147,6 +154,8 @@ def end_is_proven(record) -> bool:
 _reservations: dict[int, dict[str, int]] = {}
 #: printer id -> the lock of every write that moves a file or writes its obligation (spec §2).
 _locks: dict[int, asyncio.Lock] = {}
+#: printer id -> how many movers are waiting for that lock (a try never queues behind one).
+_waiting: dict[int, int] = {}
 #: printer id -> the live background sweep of that printer (spec §8).
 _idle_tasks: dict[int, asyncio.Task] = {}
 
@@ -202,19 +211,25 @@ async def printer_lock(printer_id: int, *, timeout: float | None) -> AsyncIterat
     """Hold the printer's move lock; yields whether it was taken (``None`` waits, ``0`` only tries)."""
     lock = _locks.setdefault(printer_id, asyncio.Lock())
     acquired = False
-    if timeout is None:
-        await lock.acquire()
-        acquired = True
-    elif timeout <= 0:
-        if not lock.locked():
+    if timeout is not None and timeout <= 0:
+        # Only a try: a waiter just woken by a release has not run yet, and ``acquire`` would queue behind it.
+        if not lock.locked() and not _waiting.get(printer_id):
             await lock.acquire()
             acquired = True
     else:
+        _waiting[printer_id] = _waiting.get(printer_id, 0) + 1
         try:
-            await asyncio.wait_for(lock.acquire(), timeout)
+            if timeout is None:
+                await lock.acquire()
+            else:
+                await asyncio.wait_for(lock.acquire(), timeout)
             acquired = True
         except TimeoutError:
             acquired = False
+        finally:
+            _waiting[printer_id] -= 1
+            if not _waiting[printer_id]:
+                del _waiting[printer_id]
     try:
         yield acquired
     finally:
@@ -320,6 +335,18 @@ async def note_observed_start(
         logger.info("Printer file records %s superseded by a start on printer %s", ids, printer_id)
 
 
+async def note_refused_start(record_id: int, archive_id: int | None) -> None:
+    """The printer would not start these bytes: they are never reused (any doubt is an upload, spec §2 goal 4)."""
+    expect = {} if archive_id is None else {"archive_id": archive_id}
+    if await cas(record_id, expect=expect, proof_void=True):
+        logger.info("Record %s: the printer refused to start its file; it is not reused", record_id)
+
+
+async def drop_unwritten(record_id: int) -> bool:
+    """The guard refused our STOR: the file under the name is not ours, and its obligation goes."""
+    return await drop(record_id, expect={"state": STAGED, "proof_size": None})
+
+
 async def note_person_closed(db, archive_id: int, archive_identity: str | None = None) -> None:
     """A person closed this attempt through Info (``close_interrupted_attempt``): its end is proven (§7 (c)).
 
@@ -389,7 +416,7 @@ async def record_upload_proof(record_id: int, entry, local_size: int) -> bool:
             .where(table.c.id == record_id, table.c.proof_size.is_(None), table.c.proof_void.is_(False))
             .values(
                 proof_size=local_size,
-                proof_mtime=entry["mtime"],
+                proof_mtime=stored_time(entry["mtime"]),
                 proof_mtime_quality=entry["mtime_quality"],
                 updated_at=_now(),
             )
@@ -774,8 +801,10 @@ async def repair(target: PrinterFiles, record_id: int, *, gate) -> None:
         await drop(record_id, expect=expect)
         logger.info("Printer %s: record of %s goes, its file is on neither path", target.printer_id, record.path)
         return
-    if decision.delete_cache_copy and cache:
-        await _delete(target, cache, gate)
+    if decision.delete_cache_copy and cache and not await _delete(target, cache, gate):
+        # The copy stays: so does the record of it, and the next repair tries again.
+        logger.info("Printer %s: repair of %s waits, %s was not deleted", target.printer_id, record.path, cache)
+        return
     values = {"moving_to": None}
     if decision.state is not None:
         values["state"] = decision.state
@@ -1015,7 +1044,10 @@ async def upload_obligation(
             from backend.app.services import printer_file_guard
 
             await _repair_paths(
-                target, lambda p: printer_file_guard.may_delete(target.printer_id, p), path, cache_path(name)
+                target,
+                lambda p: printer_file_guard.may_delete(target.printer_id, p, own_archive_id=job_archive_id),
+                path,
+                cache_path(name),
             )
         record_id = await write_upload_obligation(
             target.printer_id,
@@ -1118,7 +1150,25 @@ async def delete_owned(target: PrinterFiles, record_id: int, *, gate) -> bool:
         return False
     await drop(record_id, expect={"path": record.path, "moving_to": None})
     logger.info("Printer %s: deleted %s (archive %s)", target.printer_id, record.path, record.archive_id)
+    if target.storage == EXTERNAL and _is_cache_path(record.path):
+        await _delete_print_parameters(target, record.path, gate)
     return True
+
+
+async def _delete_print_parameters(target: PrinterFiles, path: str, gate) -> None:
+    """The ``.bbl`` a park neutralised beside a parked file goes with it (the dispatcher's own match)."""
+    name = _name(path)
+    base = name[:-4] if name.endswith(".3mf") else name
+    try:
+        entries, answered = await _ftp(target).list_checked(target, "/cache")
+        if not answered:
+            return
+        for entry in entries:
+            fname = entry.get("name", "")
+            if not entry.get("is_directory") and fname.endswith(f"_{base}.bbl"):
+                await _delete(target, CACHE_PREFIX + fname, gate)
+    except Exception as exc:  # noqa: BLE001 -- the next dispatch of the name clears it as before
+        logger.info("Printer %s: the print parameters of %s stay (%s)", target.printer_id, path, exc)
 
 
 async def _settle_unstarted_locked(target: PrinterFiles, record_id: int, gate) -> None:

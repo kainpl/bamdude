@@ -144,6 +144,34 @@ async def test_the_proof_of_end_marks(test_engine, printer_factory):
     assert (await get(own)).person_closed
 
 
+async def test_try_lock_does_not_queue_behind_a_woken_waiter():
+    """Review: just after a release, a waiter is woken but has not run; a try must not join the queue."""
+    import asyncio
+
+    holding, release, tried = asyncio.Event(), asyncio.Event(), []
+
+    async def holder():
+        async with reuse.printer_lock(1, timeout=None):
+            holding.set()
+            await release.wait()
+        start = asyncio.get_running_loop().time()
+        async with reuse.printer_lock(1, timeout=0) as got:
+            tried.append((got, asyncio.get_running_loop().time() - start))
+
+    async def next_mover():
+        async with reuse.printer_lock(1, timeout=None):
+            await asyncio.sleep(0.5)
+
+    first = asyncio.create_task(holder())
+    await holding.wait()
+    second = asyncio.create_task(next_mover())
+    await asyncio.sleep(0.01)
+    release.set()
+    await asyncio.gather(first, second)
+    [(got, waited)] = tried
+    assert got is False and waited < 0.2
+
+
 async def test_try_lock_does_not_wait():
     async with reuse.printer_lock(1, timeout=None):
         async with reuse.printer_lock(1, timeout=0) as got:

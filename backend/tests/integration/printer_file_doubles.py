@@ -4,7 +4,7 @@ Shared by the reprint-from-storage tests: ``FakeCard`` stands in for the FTP wra
 checked listings, RENAME, DELE, STOR), ``FakeTunnel`` for the internal-storage transport.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from backend.app.services.bambu_ftp import DeleteResult
@@ -86,12 +86,16 @@ class FakeCard:
         return True
 
 
+#: The tunnel's listing names an epoch, so its time is aware, as ``printer_files/tunnel.py`` builds it.
+TUNNEL_NOW = NOW.replace(tzinfo=UTC)
+
+
 class FakeTunnel:
     def __init__(self):
         self.files: dict[str, RemoteFile] = {}
         self.deleted: list[str] = []
 
-    def put(self, name, size=100, mtime=NOW, quality="exact"):
+    def put(self, name, size=100, mtime=TUNNEL_NOW, quality="exact"):
         path = f"/userdata/model/history/{name}"
         self.files[name] = RemoteFile(name=name, path=path, size=size, mtime=mtime, mtime_quality=quality)
 

@@ -77,7 +77,7 @@ async def run_reprint(
     ``card`` (``printer_file_doubles.FakeCard``) is the printer's card for every FTP call the
     dispatcher makes; without one the listings are empty and nothing is renamed.
     ``start_returns`` is what ``start_print`` returns (or a callable run as its side effect) and
-    ``response`` the printer's answer to the published start."""
+    ``response`` the printer's answer to the published start (an exception is raised as its answer)."""
     from backend.app.core.config import settings as app_settings
     from backend.app.core.database import async_session as global_session_factory
 
@@ -298,7 +298,13 @@ async def run_reprint(
             new_callable=AsyncMock,
             return_value=(False, 0, 0, 30),
         ),
-        patch.object(service, "_await_print_response", new_callable=AsyncMock, return_value=response),
+        patch.object(
+            service,
+            "_await_print_response",
+            new=AsyncMock(side_effect=response)
+            if isinstance(response, BaseException)
+            else AsyncMock(return_value=response),
+        ),
         patch.object(service, "_set_active_message", new=message_mock),
         patch.object(service, "_set_active_upload_progress", new_callable=AsyncMock),
         patch.object(service, "_run_swap_macro_if_needed", new_callable=AsyncMock),

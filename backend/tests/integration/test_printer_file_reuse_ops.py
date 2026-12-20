@@ -292,6 +292,46 @@ async def test_schedule_sweeps_picks_printers_with_work(card):
     assert await reuse.printers_with_work() == []  # parked, kept on purpose
 
 
+async def test_deleting_a_parked_file_takes_its_print_parameters_file(card):
+    """Review: the .bbl the park neutralised goes with the file, never left behind in /cache."""
+    rid = await parked(card)
+    card.fake.put("/cache/1_Cube.bbl")
+    card.fake.put("/cache/1_Cube2.bbl")  # another file's
+    async with reuse.printer_lock(card.printer.id, timeout=None):
+        assert await reuse.delete_owned(card.target, rid, gate=card.gate)
+    assert set(card.fake.files) == {"/cache/1_Cube2.bbl"}
+
+
+async def test_a_repair_keeps_moving_to_while_the_cache_copy_stays(card):
+    """Review: a /cache copy whose delete did not go through keeps its record, and the next repair retries."""
+    rid = await uploaded(card)
+    await reuse.cas(rid, expect={}, moving_to="/cache/Cube.3mf")
+    card.fake.put("/cache/Cube.3mf")
+    refusing = RefusingGate(card.printer.id, refuse={"/cache/Cube.3mf"})
+    async with reuse.printer_lock(card.printer.id, timeout=None):
+        await reuse.repair(card.target, rid, gate=refusing)
+    record = await reuse.load(rid)
+    assert record.moving_to == "/cache/Cube.3mf" and "/cache/Cube.3mf" in card.fake.files
+    async with reuse.printer_lock(card.printer.id, timeout=None):
+        await reuse.repair(card.target, rid, gate=card.gate)
+    record = await reuse.load(rid)
+    assert (record.path, record.moving_to, record.proof_void) == ("/Cube.3mf", None, True)
+    assert "/cache/Cube.3mf" not in card.fake.files
+
+
+async def test_the_uploads_repair_may_clear_its_own_reserved_name(card):
+    """Review: the obligation's repair asks the guard as the dispatch does -- its own reservation is its own."""
+    rid = await uploaded(card, archive_id=4)
+    await reuse.cas(rid, expect={}, moving_to="/cache/Cube.3mf")
+    card.fake.put("/cache/Cube.3mf")
+    reuse.reserve(card.printer.id, "Cube.3mf", 5)
+    async with reuse.upload_obligation(
+        card.target, name="Cube.3mf", job_archive_id=5, archive_identity="id-5", source_hash=SHA, content_hash=OURS
+    ):
+        pass
+    assert "/cache/Cube.3mf" not in card.fake.files
+
+
 async def test_internal_storage_reuse_in_place(test_engine, printer_factory, idle):
     printer = await printer_factory()
     tunnel = FakeTunnel()

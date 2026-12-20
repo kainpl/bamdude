@@ -687,6 +687,15 @@ def _ends_after_publish(exc: BaseException) -> bool:
     return isinstance(exc, (DispatchNotStarted, PrintCommandRejectedError))
 
 
+def _printer_refused_the_file(exc: BaseException) -> bool:
+    """The printer answered the published start and would not print it; silence (no acknowledgement) is no verdict."""
+    from backend.app.utils.failure_reasons import DISPATCH_NO_ACKNOWLEDGEMENT
+
+    if isinstance(exc, PrintCommandRejectedError):
+        return True
+    return isinstance(exc, DispatchNotStarted) and exc.code != DISPATCH_NO_ACKNOWLEDGEMENT
+
+
 def _mqtt_commands_rejected(status) -> bool:
     """True when the printer is currently reporting that it refused a command.
 
@@ -1302,6 +1311,8 @@ class PrintDispatchJob:
     printer_file_target: Any = None
     #: The upload went out without its record (writing it failed): the file is cleaned up as before.
     uploaded_without_record: bool = False
+    #: The printer's own verdict refused the published start: its bytes are not reused (reprint review).
+    printer_refused_file: bool = False
     # Generated once at the execution boundary and threaded unchanged to the
     # archive intent, run binding and Bambu ``project_file`` payload.
     submission_id: str | None = None
@@ -3410,7 +3421,7 @@ class BackgroundDispatchService:
                     # record, never a shared per-printer one (upstream 70ee5346).
                     upload_report = UploadReport()
                     try:
-                        async with self._uploading(job, remote_filename):
+                        async with self._uploading(job, remote_filename, file_gate):
                             if storage != "external":
                                 uploaded = await transport.upload(
                                     Path(upload_file_path),
@@ -3918,6 +3929,8 @@ class BackgroundDispatchService:
         and the claim as the printer has them, marked ``uncertain`` for the callers.
         """
         message = str(exc) or exc.__class__.__name__
+        if _published(job) and _printer_refused_the_file(exc):
+            job.printer_refused_file = True
         if _published(job) and not _ends_after_publish(exc):
             logger.error("Dispatch %s: outcome unknown after the start was sent: %s", job.id, exc, exc_info=True)
             mark_unobserved(job.execution_archive_id)
@@ -4551,7 +4564,7 @@ class BackgroundDispatchService:
                     # record, never a shared per-printer one (upstream 70ee5346).
                     upload_report = UploadReport()
                     try:
-                        async with self._uploading(job, remote_filename):
+                        async with self._uploading(job, remote_filename, file_gate):
                             if storage != "external":
                                 uploaded = await transport.upload(
                                     Path(upload_file_path),
@@ -5486,11 +5499,12 @@ class BackgroundDispatchService:
         return True
 
     @asynccontextmanager
-    async def _uploading(self, job: PrintDispatchJob, remote_filename: str):
+    async def _uploading(self, job: PrintDispatchJob, remote_filename: str, file_gate: _FileGate):
         """The upload's stretch: the printer's lock and our file's obligation, committed before the STOR.
 
         A record that could not be written does not stop the upload: the file is then cleaned up
-        as before (``uploaded_without_record``).
+        as before (``uploaded_without_record``). A STOR the guard refused wrote nothing: the file
+        under the name is someone else's, and the obligation goes before the lock is let go.
         """
         async with AsyncExitStack() as stack:
             target = job.printer_file_target
@@ -5520,7 +5534,15 @@ class BackgroundDispatchService:
                     job.printer_file_record_id = obligation.record_id
                     job.printer_file_path = obligation.path
             stack.enter_context(printer_manager.transfer_in_progress(job.printer_id))
-            yield
+            try:
+                yield
+            finally:
+                if file_gate.refused is not None and job.printer_file_record_id is not None:
+                    try:
+                        if await printer_file_reuse.drop_unwritten(job.printer_file_record_id):
+                            job.printer_file_record_id = None
+                    except Exception:  # noqa: BLE001 -- the sweep settles a row it finds
+                        logger.warning("Dispatch job %s: the refused upload's record stays", job.id, exc_info=True)
 
     async def _prove_upload(self, job: PrintDispatchJob, upload_file_path, *, printer_ip, access_code, ftp_timeout):
         """The upload's baseline, from the listing right after it (reprint spec §2); a failed listing leaves none."""
@@ -5559,6 +5581,8 @@ class BackgroundDispatchService:
                     await self._cleanup_sd_card_file(
                         target.ip, target.access_code, remote_path, target.model, may_run=file_gate(remote_path)
                     )
+            elif job.printer_refused_file and job.printer_file_record_id is not None:
+                await printer_file_reuse.note_refused_start(job.printer_file_record_id, job.execution_archive_id)
         except Exception:  # noqa: BLE001 -- the sweep settles what this exit could not
             logger.warning("Dispatch job %s: settling %s failed", job.id, remote_filename, exc_info=True)
         finally:
