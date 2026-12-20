@@ -1524,6 +1524,10 @@ async def _delete_printer_queue_rows(printer_id: int, delete_archives: bool, bin
         from backend.app.services.asset_valuations import forget_printer as forget_printer_valuations
 
         await forget_printer_valuations(db, printer_id)
+        # Its file records: the files on the printer are no longer ours to settle (reprint spec §10).
+        from backend.app.services import printer_file_reuse
+
+        await printer_file_reuse.forget_printer(db, printer_id)
         if maintenance_ids:
             await db.execute(sql_delete(PrinterMaintenance).where(PrinterMaintenance.printer_id == printer_id))
 

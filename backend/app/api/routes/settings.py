@@ -1868,6 +1868,10 @@ async def _restore_backup(
         from backend.app.services.failure_detection_restore import turn_off_in_prepared_copy
 
         await _file_work(turn_off_in_prepared_copy, prepared.path)
+        # What lay on the printers when the backup was taken is not what lies there now (reprint spec §10).
+        from backend.app.services.printer_file_reuse import clear_in_prepared_copy
+
+        await _file_work(clear_in_prepared_copy, prepared.path)
         # The Home Assistant prefixes still to sweep are this broker's state, not the backup's (a
         # reset keeps them too): the restored copy takes them, with the pair in use now, so after
         # the restart a restored discovery that is off or elsewhere clears these devices.

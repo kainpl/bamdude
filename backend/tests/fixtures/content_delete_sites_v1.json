@@ -2130,11 +2130,27 @@
     },
     {
       "site": [
+        "services/printer_file_reuse.py::clear_in_prepared_copy",
+        "raw SQL",
+        "DELETE FROM printer_file_records"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::clear_in_prepared_copy empties printer_file_records in the restore's prepared SQLite copy, before it replaces the database or is loaded into PostgreSQL (a backup knows nothing of what lies on the printers now); called only by the restore route"
+    },
+    {
+      "site": [
         "services/printer_file_reuse.py::drop",
         "sqlalchemy.delete",
         "table"
       ],
       "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::drop removes a printer_file_records row once its file is gone from the printer, a compare-and-set on its expected state under the printer's move lock, in a short transaction of its own; the records' one writer"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::forget_printer",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::forget_printer removes a deleted printer's printer_file_records rows in the printer delete's transaction (SQLite keeps FK actions off); the records' one writer, called only by the printer delete route"
     },
     {
       "site": [

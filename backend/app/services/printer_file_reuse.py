@@ -1331,3 +1331,39 @@ async def cancel_sweeps() -> None:
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
     _idle_tasks.clear()
+
+
+# ---------------------------------------------------------------------------
+# The table's life (spec §10): it follows the printer and the database it describes.
+# ---------------------------------------------------------------------------
+
+
+async def forget_printer(db, printer_id: int) -> None:
+    """The printer is deleted: its records go in the delete's transaction (SQLite keeps foreign keys off).
+
+    Its files on the printer stay as they lie; they are no longer ours to settle.
+    """
+    table = _table()
+    await db.execute(delete(table).where(table.c.printer_id == printer_id))
+
+
+def clear_in_prepared_copy(path) -> None:
+    """In the restore's prepared SQLite copy: every record goes (a file in a worker thread, ``_file_work``).
+
+    A backup knows nothing of what lies on the printers now; a record from it would name a file
+    another print may have put there since. A copy from before the table has nothing to clear.
+    """
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'printer_file_records'"
+        ).fetchone()
+        if exists is None:
+            return
+        with conn:
+            conn.execute("DELETE FROM printer_file_records")
+        logger.info("Restore: the printer file records of the restored database are cleared")
+    finally:
+        conn.close()
