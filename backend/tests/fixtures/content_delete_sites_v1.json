@@ -2106,6 +2106,22 @@
     },
     {
       "site": [
+        "services/printer_file_reuse.py::_delete",
+        "target.transport.delete",
+        "Subscript(value=Name(id='entry', ctx=Load()), slice=Constant(value='path'), ctx=Load())"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_delete removes one file of ours from the printer (the card over FTP, internal storage by the path its own listing reports) through the file guard's may_run, for delete_owned and a repair's /cache copy; it deletes no database row"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::_move_row",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_move_row puts a printer_file_records row onto the path its file was just moved to or found under, and in the same transaction removes the row an older file left under that path (it names a file no longer there); the records' one writer"
+    },
+    {
+      "site": [
         "services/printer_file_reuse.py::drop",
         "sqlalchemy.delete",
         "table"

@@ -49,7 +49,13 @@ def test_every_destructive_ftp_call_passes_a_may_run():
 def test_every_transport_delete_passes_a_may_run():
     """``transport.delete(path)`` / ``internal.delete(path)`` on a printer file transport."""
     missing = []
-    for rel in ("api/routes/printers.py", "services/timelapse_files.py", "services/background_dispatch.py", "main.py"):
+    for rel in (
+        "api/routes/printers.py",
+        "services/timelapse_files.py",
+        "services/background_dispatch.py",
+        "services/printer_file_reuse.py",
+        "main.py",
+    ):
         tree = ast.parse((APP / rel).read_text(encoding="utf-8"))
         for name, call in _calls(tree):
             if name != "delete" or not isinstance(call.func, ast.Attribute):
