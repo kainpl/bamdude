@@ -19,6 +19,7 @@ class FakeCard:
         self.unreadable: set[str] = set()
         self.rename_outcome: str | None = None  # None | "error" | "error_after_move"
         self.calls: list[tuple] = []
+        self.contents: dict[str, bytes] = {}
 
     def put(self, path, size=100, mtime=NOW, quality="year_inferred"):
         self.files[path] = {"size": size, "mtime": mtime, "mtime_quality": quality}
@@ -70,6 +71,18 @@ class FakeCard:
         if may_run is not None and not may_run():
             return False
         self.put(remote_path, size=Path(local_path).stat().st_size)
+        return True
+
+    async def download_bytes(self, ip, code, path, *args, **kwargs):
+        self.calls.append(("download", path))
+        return self.contents.get(path)
+
+    async def upload_bytes(self, ip, code, data, path, *args, may_run=None, **kwargs):
+        self.calls.append(("upload", path))
+        if may_run is not None and not may_run():
+            return False
+        self.contents[path] = data
+        self.put(path, size=len(data))
         return True
 
 

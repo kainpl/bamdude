@@ -2107,6 +2107,14 @@
     {
       "site": [
         "services/printer_file_reuse.py::_delete",
+        ".delete",
+        "target"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::_delete removes one file of ours from the printer's card through the target's FTP calls (the dispatcher's own FTP names for a dispatch) with the file guard's may_run, for delete_owned and a repair's /cache copy; it deletes no database row"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::_delete",
         "target.transport.delete",
         "Subscript(value=Name(id='entry', ctx=Load()), slice=Constant(value='path'), ctx=Load())"
       ],

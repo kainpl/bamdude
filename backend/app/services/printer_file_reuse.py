@@ -281,15 +281,17 @@ async def mark_started(
     await db.execute(update(table).where(table.c.id == found.id).values(**values))
 
 
-async def note_live_end(printer_id: int, archive_id: int) -> None:
-    """``on_print_complete`` of this run: its record's end is proven (spec §4, §7 (a))."""
+async def note_live_end(printer_id: int, archive_id: int, archive_identity: str | None = None) -> None:
+    """``on_print_complete`` of this run: its record's end is proven (spec §4, §7 (a)).
+
+    ``archive_identity``, when known, pins the execution: an archive id can be issued again.
+    """
     table = _table()
+    where = [table.c.printer_id == printer_id, table.c.archive_id == archive_id, table.c.state == STARTED]
+    if archive_identity is not None:
+        where.append(table.c.archive_identity == archive_identity)
     async with _session() as db:
-        await db.execute(
-            update(table)
-            .where(table.c.printer_id == printer_id, table.c.archive_id == archive_id, table.c.state == STARTED)
-            .values(state=ENDED, updated_at=_now())
-        )
+        await db.execute(update(table).where(*where).values(state=ENDED, updated_at=_now()))
         await db.commit()
 
 
@@ -1191,6 +1193,35 @@ async def after_print(target: PrinterFiles, record_id: int, *, gate, delete_mode
     if delete_mode:
         return "deleted" if await delete_owned(target, record_id, gate=gate) else "unknown"
     return await park(target, record_id, gate=gate, keep_unproven=True)
+
+
+async def settle_after_print(
+    printer,
+    record_id: int,
+    *,
+    archive_id: int,
+    archive_identity: str | None,
+    gate,
+    delete_mode: bool,
+    timeout: float,
+) -> str | None:
+    """The post-print cleanup's step for its own record (spec §4); ``None`` = the lock did not come in time.
+
+    The record is acted on only while it is still this execution's and its end is proven: a
+    dispatch that took the file while the cleanup waited has made it another run's.
+    """
+    async with printer_lock(printer.id, timeout=timeout) as got:
+        if not got:
+            return None
+        record = await load(record_id)
+        if record is None:
+            return "gone"
+        if record.archive_id != archive_id or record.archive_identity != archive_identity:
+            return "not_ours"
+        if not (record.state in (ENDED, PARKED) or (record.state == STARTED and end_is_proven(record))):
+            return "not_ended"
+        target = PrinterFiles.for_printer(printer, record.storage)
+        return await after_print(target, record_id, gate=gate, delete_mode=delete_mode)
 
 
 async def sweep_printer(printer_id: int) -> None:

@@ -10037,7 +10037,16 @@ async def _on_print_complete_impl(
             # here the step in flight ends by itself, owned to its end, and
             # ``_cleanup_may_run`` starts no further delete, patch or move.
             cleanup_deadline[0] = time.monotonic() + _POST_PRINT_CLEANUP_BUDGET
-            cleanup_result = await _cleanup_printer_after_print()
+            try:
+                cleanup_result = await _cleanup_printer_after_print()
+            finally:
+                # What the cleanup left (out of budget, a lock it did not get) is settled by the printer's sweep.
+                try:
+                    from backend.app.services import printer_file_reuse
+
+                    printer_file_reuse.spawn_sweep(printer_id)
+                except Exception:  # noqa: BLE001 -- the scheduler's tick starts it again
+                    logger.debug("Post-print file sweep of printer %s not started", printer_id, exc_info=True)
             out_of_time = time.monotonic() >= cleanup_deadline[0]
             await _record_terminal_effect_stage(
                 archive_id,
@@ -10080,7 +10089,22 @@ async def _on_print_complete_impl(
                     # selecting the entity, so this keeps working through later
                     # migrations (the seed-column discipline).
                     expected_hashes: set[str] = set()
+                    file_record = None  # our file's record of this execution (services/printer_file_reuse)
+                    file_held = False
                     if archive_id:
+                        try:
+                            from backend.app.services import printer_file_reuse
+
+                            file_record = await printer_file_reuse.record_for_archive(
+                                db, printer_id, archive_id, terminal_archive_identity
+                            )
+                            if file_record is not None:
+                                file_held = await printer_file_reuse.holds(db, printer_id, file_record)
+                        except Exception:  # noqa: BLE001 -- no record: the cleanup does what it did before
+                            logger.warning(
+                                "Post-print cleanup: reading the file record of archive %s failed", archive_id
+                            )
+                            file_record, file_held = None, False
                         archive_row = await db.execute(
                             select(
                                 PrintArchive.filename,
@@ -10122,7 +10146,10 @@ async def _on_print_complete_impl(
                     )
                     from backend.app.utils.filename import derive_remote_filename
 
-                    should_delete = getattr(printer, "cleanup_after_print", True)
+                    delete_mode = getattr(printer, "cleanup_after_print", True)
+                    # A file another job of this printer prints next is parked, not deleted (reprint spec §4): the
+                    # keep-mode path below neutralises its .bbl; the record's own file is settled further down.
+                    should_delete = delete_mode and not file_held
 
                     # ⚠️ Where the file actually is decides how (and whether) to
                     # clean it up. Everything below this point — the /cache sweep,
@@ -10302,7 +10329,7 @@ async def _on_print_complete_impl(
                             # only picked up (slicer or printer screen) whose 3MF was
                             # never recovered: no digest exists, and the name is bound
                             # to the job that has just finished on this machine.
-                            if should_delete and derived_copy_names_wanted:
+                            if delete_mode and derived_copy_names_wanted:
                                 await remove_verified_copies(
                                     entries=[
                                         {
@@ -10338,9 +10365,41 @@ async def _on_print_complete_impl(
                         except Exception:
                             pass  # best-effort
 
+                    # Our own file of this execution goes by its record (reprint spec §4): parked for a job that
+                    # needs it, else as the person's setting says. The candidates below skip its path.
+                    record_path: str | None = None
+                    record_settled = False
+                    if file_record is not None:
+                        from backend.app.services import printer_file_reuse
+
+                        deadline = cleanup_deadline[0]
+                        outcome = await printer_file_reuse.settle_after_print(
+                            printer,
+                            file_record.id,
+                            archive_id=archive_id,
+                            archive_identity=terminal_archive_identity,
+                            gate=_cleanup_gate,
+                            delete_mode=delete_mode,
+                            timeout=_POST_PRINT_CLEANUP_BUDGET if deadline is None else deadline - time.monotonic(),
+                        )
+                        if outcome is None:
+                            logger.info(
+                                "Post-print cleanup on printer %s: the file lock did not come in time", printer_id
+                            )
+                            return False
+                        logger.info("Post-print cleanup on printer %s: %s %s", printer.name, file_record.path, outcome)
+                        if outcome != "not_ours" and file_record.storage == (
+                            INTERNAL if printed_to_internal else "external"
+                        ):
+                            record_path = file_record.path
+                            record_settled = outcome in {"parked", "deleted"}
+                        threemf_candidates = [c for c in threemf_candidates if c != record_path]
+
                     # Handle .3mf - delete or move to /cache/. Try each candidate
                     # (derived-first, subtask fallback) until one hits a real file.
-                    if printed_to_internal:
+                    if record_settled:
+                        pass  # the record's file was the real one; the fallbacks are not probed
+                    elif printed_to_internal:
                         # ⚠️ Only the delete half exists here, and that is not an
                         # omission. "Keep the file" on the card means moving it OUT
                         # of the root, because printers auto-start whatever sits
@@ -10349,7 +10408,7 @@ async def _on_print_complete_impl(
                         # auto-starts from it — so keeping the file means leaving it
                         # exactly where it is. There is no /cache to move it to and
                         # no rename in the tunnel protocol at all.
-                        if should_delete:
+                        if should_delete and threemf_candidates:
                             names = [p.split("/")[-1] for p in threemf_candidates]
                             transport = transport_for(printer, INTERNAL)
                             removed = await delete_internal_by_name(
@@ -10367,13 +10426,15 @@ async def _on_print_complete_impl(
                             )
                     elif should_delete:
                         # Track outcomes across all candidates so the final log line
-                        # reflects what actually happened. A1 / A1 Mini firmware
-                        # auto-cleans the SD card before our cleanup runs, so every
-                        # candidate FTP-DELE returns 550 (NOT_FOUND) — the old code
-                        # burned 3 retries × 2 s per candidate and then WARNed on a
+                        # reflects what actually happened. A 550 (NOT_FOUND) means the
+                        # file is not there under that name — a fallback name that was
+                        # never used, or a file someone removed. The old code burned
+                        # 3 retries × 2 s per candidate on it and then WARNed on a
                         # perfectly successful print (#1721). NOT_FOUND advances to
                         # the next candidate immediately without a warning; only a
                         # real network/auth/transient FAILED still warrants WARNING.
+                        # ⚠️ A1 / A1 mini firmware does not delete the file by itself
+                        # (owner, 2026-12-19): with «delete after print» on, we do.
                         any_deleted = False
                         any_real_failure = False
                         any_not_found = False
@@ -10427,12 +10488,10 @@ async def _on_print_complete_impl(
                                 break  # real file found + removed; don't probe fallbacks
 
                         if not any_deleted and not any_real_failure and any_not_found:
-                            # Every candidate said "not here." The printer firmware
-                            # swept the SD card itself (common on A1) or nothing was
-                            # written — nothing to clean up, no warning.
+                            # Every candidate said "not here": no file under any of
+                            # these names — nothing to clean up, no warning.
                             logger.debug(
-                                "SD card cleanup: nothing to delete on %s — every candidate returned 550 "
-                                "(printer likely self-cleaned)",
+                                "SD card cleanup: nothing to delete on %s — every candidate returned 550 (no such file)",
                                 printer.name,
                             )
                     else:
@@ -10488,7 +10547,7 @@ async def _on_print_complete_impl(
                     # Not an attempt to stop the copies appearing: that is what the
                     # operator asked the printer to do. This is tidying up after
                     # ourselves once the print is over.
-                    if should_delete and derived_copy_names_wanted:
+                    if delete_mode and derived_copy_names_wanted:
                         capability = storage_capability_for(printer.model, printer_manager.get_status(printer_id))
                         if capability["can_browse_internal"] and _cleanup_may_run():
                             try:
@@ -10516,6 +10575,14 @@ async def _on_print_complete_impl(
         except Exception as e:
             logger.warning("SD card file cleanup failed for printer %s: %s", printer_id, e)
 
+    if archive_id:
+        # The live end of this run: its file's record says so before the cleanup reads it (reprint spec §4).
+        try:
+            from backend.app.services import printer_file_reuse
+
+            await printer_file_reuse.note_live_end(printer_id, archive_id, terminal_archive_identity)
+        except Exception:  # noqa: BLE001 -- the reconcile and the sweep prove the end another way
+            logger.warning("Writing the live end of archive %s to its file record failed", archive_id, exc_info=True)
     _spawn_finish_task(_post_print_printer_cleanup(), name=f"post-print-cleanup-{printer_id}")
 
     log_timing("SD card cleanup")
