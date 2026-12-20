@@ -320,12 +320,16 @@ async def note_observed_start(
         logger.info("Printer file records %s superseded by a start on printer %s", ids, printer_id)
 
 
-async def note_person_closed(db, archive_id: int) -> None:
-    """A person closed this attempt through Info (``close_interrupted_attempt``): its end is proven (§7 (c))."""
+async def note_person_closed(db, archive_id: int, archive_identity: str | None = None) -> None:
+    """A person closed this attempt through Info (``close_interrupted_attempt``): its end is proven (§7 (c)).
+
+    In the caller's transaction; ``archive_identity``, when known, pins the execution.
+    """
     table = _table()
-    await db.execute(
-        update(table).where(table.c.archive_id == archive_id).values(person_closed=True, updated_at=_now())
-    )
+    where = [table.c.archive_id == archive_id]
+    if archive_identity is not None:
+        where.append(table.c.archive_identity == archive_identity)
+    await db.execute(update(table).where(*where).values(person_closed=True, updated_at=_now()))
 
 
 async def write_upload_obligation(

@@ -1636,6 +1636,16 @@ async def _sweep_printer_prints(
     except Exception:  # noqa: BLE001 — the connect path survives it; the next connect looks again
         logger.exception("reconcile: missed wear rows not written for printer %d", printer_id)
 
+    # Our files on the printer whose runs a previous process did not settle (reprint spec §7): spawned, never
+    # waited for -- the pass runs on every reconnect, and the sweep only tries the printer's lock.
+    if record_lives():
+        try:
+            from backend.app.services import printer_file_reuse
+
+            printer_file_reuse.spawn_sweep(printer_id)
+        except Exception:  # noqa: BLE001 — the scheduler's tick starts it again
+            logger.exception("reconcile: printer file sweep not started for printer %d", printer_id)
+
     # Energy for a print that ended while we were down. Spawned rather than
     # awaited, and only after the commit: the reading is a live round-trip to
     # the plug (a Zigbee radio read takes seconds) and this runs on the connect

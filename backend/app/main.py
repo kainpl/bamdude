@@ -5890,6 +5890,22 @@ async def on_print_start(printer_id: int, data: dict):
                     _load_objects_from_archive(archive, printer_id, logging.getLogger(__name__), is_retrigger=True)
         logging.getLogger(__name__).info("[CALLBACK] Duplicate print_start for printer %s", printer_id)
         return
+    # An observed start proves the end of the printer's older runs of another file (reprint spec §7 (b)): a
+    # dispatch's prepared binding is no start, a start of the same name is the printer resuming that run, and a
+    # start that names no file marks nothing.
+    try:
+        from backend.app.services import printer_file_reuse
+
+        await printer_file_reuse.note_observed_start(
+            printer_id,
+            archive_id=decision.current_id,
+            gcode_file=data.get("filename"),
+            subtask_name=data.get("subtask_name"),
+        )
+    except Exception:  # noqa: BLE001 -- the reconcile and a person's close prove an end another way
+        logging.getLogger(__name__).warning(
+            "Marking older printer file records of printer %s ended by this start failed", printer_id, exc_info=True
+        )
     effects_started = False
     try:
         actual_id = str(data.get("subtask_id") or "").strip()
@@ -14883,6 +14899,10 @@ async def _application_lifespan(app: FastAPI):
     await asyncio.gather(app.state.print_scheduler_task, app.state.auto_queue_scheduler_task, return_exceptions=True)
     stock_forecast_alerts.stop()
     await background_dispatch.stop()
+    from backend.app.services import printer_file_reuse
+
+    # The printer file sweeps (reprint spec §8): a move cut off here leaves its write-ahead for the next start.
+    await printer_file_reuse.cancel_sweeps()
     from backend.app.services.bug_report_pack import pack_uploader
 
     await pack_uploader.stop()
