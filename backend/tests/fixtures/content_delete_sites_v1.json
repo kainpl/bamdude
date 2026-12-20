@@ -2106,6 +2106,22 @@
     },
     {
       "site": [
+        "services/printer_file_reuse.py::drop",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::drop removes a printer_file_records row once its file is gone from the printer, a compare-and-set on its expected state under the printer's move lock, in a short transaction of its own; the records' one writer"
+    },
+    {
+      "site": [
+        "services/printer_file_reuse.py::write_upload_obligation",
+        "sqlalchemy.delete",
+        "table"
+      ],
+      "owner_policy": "Reprint from printer storage: services/printer_file_reuse.py::write_upload_obligation replaces the printer_file_records rows whose path or moving_to is the path about to be uploaded (their file was just removed by the same dispatch), under the printer's move lock, before the STOR; the records' one writer"
+    },
+    {
+      "site": [
         "services/printer_queues.py::_detach_queue_children",
         "sqlalchemy.delete",
         "backend.app.models.print_queue.PrintQueueItem"

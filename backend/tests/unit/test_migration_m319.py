@@ -56,3 +56,24 @@ async def test_upgrade_creates_the_table_and_replay_is_repeat_safe(tmp_path):
                 await conn.exec_driver_sql(insert)
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_records_id_is_never_issued_again(tmp_path):
+    """A move compares-and-sets by row id: the next file's row must not inherit a deleted one's."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'm319-ids.db'}")
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("CREATE TABLE printers (id INTEGER PRIMARY KEY)")
+            await conn.exec_driver_sql("INSERT INTO printers (id) VALUES (1)")
+            await m319.upgrade(conn)
+            insert = (
+                "INSERT INTO printer_file_records (printer_id, storage, path, state, updated_at) "
+                "VALUES (1, 'external', '/A.3mf', 'staged', '2026-12-20 10:00:00')"
+            )
+            first = (await conn.exec_driver_sql(insert)).lastrowid
+            await conn.exec_driver_sql("DELETE FROM printer_file_records")
+            second = (await conn.exec_driver_sql(insert)).lastrowid
+        assert second > first
+    finally:
+        await engine.dispose()

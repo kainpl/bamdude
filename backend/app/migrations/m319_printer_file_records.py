@@ -22,7 +22,8 @@ name = "printer_file_records"
 
 async def upgrade(conn):
     sqlite = conn.dialect.name == "sqlite"
-    pk = "INTEGER PRIMARY KEY" if sqlite else "SERIAL PRIMARY KEY"
+    # AUTOINCREMENT: a move compares-and-sets by row id, and a reissued id would match the next file's row.
+    pk = "INTEGER PRIMARY KEY AUTOINCREMENT" if sqlite else "SERIAL PRIMARY KEY"
     ts = "DATETIME" if sqlite else "TIMESTAMP"
     false = "0" if sqlite else "FALSE"
 

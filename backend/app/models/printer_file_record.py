@@ -22,6 +22,8 @@ class PrinterFileRecord(Base):
     __table_args__ = (
         UniqueConstraint("printer_id", "storage", "path", name="uq_printer_file_records_path"),
         Index("ix_printer_file_records_printer", "printer_id"),
+        # A move compares-and-sets by row id; a reissued id would match the next file's row.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

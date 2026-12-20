@@ -18,7 +18,15 @@ The ONE writer of ``printer_file_records`` and the one reader of the hold and th
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy import and_, delete, insert, or_, select, update
+
+logger = logging.getLogger(__name__)
 
 #: In the root, the start provably not sent (dispatch phase ``prepared``).
 STAGED = "staged"
@@ -181,3 +189,359 @@ def reserved_archive(printer_id: int, path: str) -> int | None:
 
 def has_reservation(printer_id: int) -> bool:
     return bool(_reservations.get(printer_id))
+
+
+# ---------------------------------------------------------------------------
+# The lock (spec §2): outside the FTP lane, never awaited with a written transaction open. Dispatch
+# steps wait for it, the post-print cleanup within its budget, the passes only try it.
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def printer_lock(printer_id: int, *, timeout: float | None) -> AsyncIterator[bool]:
+    """Hold the printer's move lock; yields whether it was taken (``None`` waits, ``0`` only tries)."""
+    lock = _locks.setdefault(printer_id, asyncio.Lock())
+    acquired = False
+    if timeout is None:
+        await lock.acquire()
+        acquired = True
+    elif timeout <= 0:
+        if not lock.locked():
+            await lock.acquire()
+            acquired = True
+    else:
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout)
+            acquired = True
+        except TimeoutError:
+            acquired = False
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            lock.release()
+
+
+# ---------------------------------------------------------------------------
+# The writers. Events: one statement in the caller's transaction (or a session of their own), no
+# lock -- they always win. Moves: a short committed transaction each, compare-and-set.
+# ---------------------------------------------------------------------------
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _table():
+    from backend.app.models.printer_file_record import PrinterFileRecord
+
+    return PrinterFileRecord.__table__
+
+
+def _session():
+    from backend.app.core import database
+
+    return database.async_session()
+
+
+async def mark_started(
+    db,
+    *,
+    printer_id: int,
+    storage: str,
+    path: str,
+    archive_id: int,
+    archive_identity: str | None,
+    source_hash: str | None,
+    content_hash: str | None,
+) -> None:
+    """In the transaction of the dispatch phase ``sending``: this root file's start may go out now.
+
+    An upsert of the row under ``path`` for this execution; it never refuses the send (spec §2).
+    """
+    table = _table()
+    values = {
+        "state": STARTED,
+        "moving_to": None,
+        "archive_id": archive_id,
+        "archive_identity": archive_identity,
+        "source_hash": source_hash,
+        "content_hash": content_hash,
+        "superseded": False,
+        "person_closed": False,
+        "updated_at": _now(),
+    }
+    where = and_(table.c.printer_id == printer_id, table.c.storage == storage, table.c.path == path)
+    found = (await db.execute(select(table.c.id, table.c.content_hash).where(where))).first()
+    if found is None:
+        await db.execute(insert(table).values(printer_id=printer_id, storage=storage, path=path, **values))
+        return
+    if found.content_hash != content_hash:
+        values["proof_void"] = True
+    await db.execute(update(table).where(table.c.id == found.id).values(**values))
+
+
+async def note_live_end(printer_id: int, archive_id: int) -> None:
+    """``on_print_complete`` of this run: its record's end is proven (spec §4, §7 (a))."""
+    table = _table()
+    async with _session() as db:
+        await db.execute(
+            update(table)
+            .where(table.c.printer_id == printer_id, table.c.archive_id == archive_id, table.c.state == STARTED)
+            .values(state=ENDED, updated_at=_now())
+        )
+        await db.commit()
+
+
+async def note_observed_start(
+    printer_id: int, *, archive_id: int | None, gcode_file: str | None, subtask_name: str | None
+) -> None:
+    """An observed start of another file proves the end of the printer's older started runs (spec §7 (b))."""
+    table = _table()
+    async with _session() as db:
+        started = (
+            await db.execute(select(table).where(table.c.printer_id == printer_id, table.c.state == STARTED))
+        ).all()
+        ids = [
+            row.id
+            for row in started
+            if start_supersedes(row, started_archive_id=archive_id, gcode_file=gcode_file, subtask_name=subtask_name)
+        ]
+        if not ids:
+            return
+        await db.execute(
+            update(table)
+            .where(table.c.id.in_(ids), table.c.state == STARTED)
+            .values(superseded=True, updated_at=_now())
+        )
+        await db.commit()
+        logger.info("Printer file records %s superseded by a start on printer %s", ids, printer_id)
+
+
+async def note_person_closed(db, archive_id: int) -> None:
+    """A person closed this attempt through Info (``close_interrupted_attempt``): its end is proven (§7 (c))."""
+    table = _table()
+    await db.execute(
+        update(table).where(table.c.archive_id == archive_id).values(person_closed=True, updated_at=_now())
+    )
+
+
+async def write_upload_obligation(
+    printer_id: int,
+    storage: str,
+    path: str,
+    *,
+    archive_id: int,
+    archive_identity: str | None,
+    source_hash: str | None,
+    content_hash: str | None,
+) -> int:
+    """Before the STOR: the file about to lie under ``path`` is ours to take away (spec §2).
+
+    Replaces every row of the printer whose ``path`` or ``moving_to`` is this path: the file under it
+    was just removed by this dispatch's ``_clear_remote_name``.
+    """
+    table = _table()
+    async with _session() as db:
+        await db.execute(
+            delete(table).where(
+                table.c.printer_id == printer_id,
+                table.c.storage == storage,
+                or_(table.c.path == path, table.c.moving_to == path),
+            )
+        )
+        result = await db.execute(
+            insert(table).values(
+                printer_id=printer_id,
+                storage=storage,
+                path=path,
+                state=STAGED,
+                archive_id=archive_id,
+                archive_identity=archive_identity,
+                source_hash=source_hash,
+                content_hash=content_hash,
+                proof_void=False,
+                superseded=False,
+                person_closed=False,
+                updated_at=_now(),
+            )
+        )
+        await db.commit()
+        return int(result.inserted_primary_key[0])
+
+
+async def record_upload_proof(record_id: int, entry, local_size: int) -> bool:
+    """The baseline, once: only when the listing shows the size of the file we sent (spec §2)."""
+    if not isinstance(entry, dict) or entry.get("size") != local_size:
+        return False
+    if entry.get("mtime_quality") not in PROOF_QUALITIES or entry.get("mtime") is None:
+        return False
+    table = _table()
+    async with _session() as db:
+        result = await db.execute(
+            update(table)
+            .where(table.c.id == record_id, table.c.proof_size.is_(None), table.c.proof_void.is_(False))
+            .values(
+                proof_size=local_size,
+                proof_mtime=entry["mtime"],
+                proof_mtime_quality=entry["mtime_quality"],
+                updated_at=_now(),
+            )
+        )
+        await db.commit()
+        return result.rowcount == 1
+
+
+def _expectation(table, expect: dict):
+    clauses = []
+    for name, value in expect.items():
+        column = table.c[name]
+        clauses.append(column.is_(None) if value is None else column == value)
+    return clauses
+
+
+async def cas(record_id: int, *, expect: dict, **values) -> bool:
+    """``UPDATE … WHERE id AND <expect>``: true when this writer's expectation still held."""
+    table = _table()
+    async with _session() as db:
+        result = await db.execute(
+            update(table)
+            .where(table.c.id == record_id, *_expectation(table, expect))
+            .values(**values, updated_at=_now())
+        )
+        await db.commit()
+        return result.rowcount == 1
+
+
+async def drop(record_id: int, *, expect: dict | None = None) -> bool:
+    """The record goes with its file."""
+    table = _table()
+    async with _session() as db:
+        result = await db.execute(delete(table).where(table.c.id == record_id, *_expectation(table, expect or {})))
+        await db.commit()
+        return result.rowcount == 1
+
+
+async def load(record_id: int):
+    from backend.app.models.printer_file_record import PrinterFileRecord
+
+    async with _session() as db:
+        return await db.get(PrinterFileRecord, record_id)
+
+
+async def record_for_archive(db, printer_id: int, archive_id: int, archive_identity: str | None):
+    """The record of this execution on this printer, pinned by the archive's ``recovery_identity``."""
+    from backend.app.models.printer_file_record import PrinterFileRecord
+
+    identity = (
+        PrinterFileRecord.archive_identity.is_(None)
+        if archive_identity is None
+        else PrinterFileRecord.archive_identity == archive_identity
+    )
+    return (
+        (
+            await db.execute(
+                select(PrinterFileRecord)
+                .where(
+                    PrinterFileRecord.printer_id == printer_id,
+                    PrinterFileRecord.archive_id == archive_id,
+                    identity,
+                )
+                .order_by(PrinterFileRecord.id.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+
+# ---------------------------------------------------------------------------
+# The hold (spec §3): an advisory over-estimate. A wrong «hold» costs room in /cache, a wrong
+# «release» an ordinary upload.
+# ---------------------------------------------------------------------------
+
+
+async def _own_archive(db, record):
+    """The record's archive when it is still the same execution (an id can be issued again)."""
+    from backend.app.models.archive import PrintArchive
+
+    if record.archive_id is None:
+        return None
+    archive = await db.get(PrintArchive, record.archive_id)
+    if archive is None or getattr(archive, "recovery_identity", None) != record.archive_identity:
+        return None
+    return archive
+
+
+async def holds(db, printer_id: int, record) -> bool:
+    """Whether another job of this printer needs the record's file (spec §3)."""
+    from backend.app.models.auto_queue import AutoQueueItem
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.models.printer import Printer
+    from backend.app.models.printer_queue import PrinterQueue
+    from backend.app.models.queue_source import QueueSource
+    from backend.app.services import order_auto_eject, plate_hold
+    from backend.app.services.print_execution import repeat_refusal_code
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.utils.model_compatibility import model_compatibility
+    from backend.app.utils.printer_models import normalize_model_name
+
+    printer = await db.get(Printer, printer_id)
+    if printer is None:
+        return False
+
+    if record.source_hash:
+        pending_here = await db.scalar(
+            select(PrintQueueItem.id)
+            .join(PrinterQueue, PrintQueueItem.queue_id == PrinterQueue.id)
+            .join(QueueSource, PrintQueueItem.queue_source_id == QueueSource.id)
+            .where(
+                PrinterQueue.printer_id == printer_id,
+                PrintQueueItem.status == "pending",
+                QueueSource.sha256 == record.source_hash,
+            )
+            .limit(1)
+        )
+        if pending_here is not None:
+            return True
+        # The router's own comparison (auto_queue_eligibility.printers_for_item), read as an over-estimate:
+        # only a verdict of «incompatible» lets go of the file.
+        model = printer_manager.effective_model_for(printer_id, printer.model)
+        targets = (
+            await db.execute(
+                select(AutoQueueItem.target_model)
+                .join(QueueSource, AutoQueueItem.queue_source_id == QueueSource.id)
+                .where(AutoQueueItem.status == "pending", QueueSource.sha256 == record.source_hash)
+            )
+        ).scalars()
+        for target in targets:
+            if target is None or model_compatibility(normalize_model_name(target) or target, model) != "incompatible":
+                return True
+
+    archive = await _own_archive(db, record)
+    if archive is None:
+        return False
+    own = (
+        (
+            await db.execute(
+                select(PrintQueueItem)
+                .where(PrintQueueItem.archive_id == archive.id)
+                .order_by(PrintQueueItem.id.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if (
+        own is not None
+        and own.status == "printing"
+        and repeat_refusal_code(own) is None
+        and (printer.require_plate_clear or order_auto_eject.archive_mode(archive))
+    ):
+        return True
+    if printer_manager.is_awaiting_plate_clear(printer_id) is not True:
+        return False
+    waiting = await plate_hold.waiting_row(db, printer_id)
+    return waiting is not None and waiting.archive_id == archive.id and repeat_refusal_code(waiting) is None
