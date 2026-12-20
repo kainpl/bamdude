@@ -1898,9 +1898,15 @@ def is_expected_print_file(printer_id: int, remote_path: str) -> bool:
     ``register_expected_print`` runs before the print command goes out, so at
     the moment cleanup reaches for a file this registry already knows whether
     that name belongs to the NEXT job. Checked per destructive call, not at
-    candidate-list time — the registration can land mid-cleanup.
+    candidate-list time — the registration can land mid-cleanup. A name a
+    dispatch reserved for its reuse step counts too (reprint spec §5.2).
     """
-    return expected_print_archive(printer_id, remote_path) is not None
+    from backend.app.services.printer_file_reuse import reserved_archive
+
+    return (
+        expected_print_archive(printer_id, remote_path) is not None
+        or reserved_archive(printer_id, remote_path) is not None
+    )
 
 
 def expected_print_archive(printer_id: int, remote_path: str) -> int | None:

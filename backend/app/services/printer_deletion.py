@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 #: ⚠️ Only containers keyed by the PRINTER: ``main._print_ams_mappings`` is keyed by archive id, and listing it
 #: here dropped the mapping of whichever archive shared the deleted printer's number.
 _ID_KEYED = (
+    # Reprint from printer storage: a dispatch's reserved names, the per-printer move lock, the sweep.
+    ("backend.app.services.printer_file_reuse", "_reservations"),
+    ("backend.app.services.printer_file_reuse", "_locks"),
+    ("backend.app.services.printer_file_reuse", "_idle_tasks"),
     ("backend.app.services.printer_manager", "printer_manager._awaiting_plate_clear"),
     # N02: a printer's WLED mapping, plate flag and runtime; a dropped runtime's cleanup() cancels its tasks.
     ("backend.app.services.wled", "wled_manager._configs"),

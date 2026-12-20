@@ -17,6 +17,7 @@ The ONE writer of ``printer_file_records`` and the one reader of the hold and th
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 #: In the root, the start provably not sent (dispatch phase ``prepared``).
@@ -123,3 +124,60 @@ def start_supersedes(
 def end_is_proven(record) -> bool:
     """Our live end, a newer start of another file, or a person's Info close (spec §7)."""
     return record.state == ENDED or bool(record.superseded) or bool(record.person_closed)
+
+
+# ---------------------------------------------------------------------------
+# The reservation (spec §5.2): a dispatch's name, from before its search until its ``finally``.
+# The file guard reads it as the next print's file (one file and the bulk card clear alike), the
+# post-print cleanup leaves it alone, and no start is ever adopted from it -- unlike
+# ``main.register_expected_print``, which would act for the whole upload, with its TTL, and be
+# taken by any start of the same name. Keyed by printer id, so a deleted printer's entries go
+# with it (``printer_deletion._ID_KEYED``).
+# ---------------------------------------------------------------------------
+
+#: printer id -> file stem -> the execution archive that reserved it.
+_reservations: dict[int, dict[str, int]] = {}
+#: printer id -> the lock of every write that moves a file or writes its obligation (spec §2).
+_locks: dict[int, asyncio.Lock] = {}
+#: printer id -> the live background sweep of that printer (spec §8).
+_idle_tasks: dict[int, asyncio.Task] = {}
+
+
+def _name_stems(path: str) -> set[str]:
+    from backend.app.services.printer_file_guard import _stems
+
+    return _stems(path)
+
+
+def reserve(printer_id: int, name: str, archive_id: int) -> None:
+    """Reserve ``name`` (root and ``/cache`` alike) for the dispatch of ``archive_id``."""
+    entries = _reservations.setdefault(printer_id, {})
+    for stem in _name_stems(name):
+        entries[stem] = archive_id
+
+
+def release(printer_id: int, name: str, archive_id: int) -> None:
+    """Take back this dispatch's own entries; another dispatch's stay."""
+    entries = _reservations.get(printer_id)
+    if not entries:
+        return
+    for stem in _name_stems(name):
+        if entries.get(stem) == archive_id:
+            del entries[stem]
+    if not entries:
+        _reservations.pop(printer_id, None)
+
+
+def reserved_archive(printer_id: int, path: str) -> int | None:
+    """The archive whose dispatch reserved this file's name, if any."""
+    entries = _reservations.get(printer_id)
+    if not entries:
+        return None
+    for stem in _name_stems(path):
+        if stem in entries:
+            return entries[stem]
+    return None
+
+
+def has_reservation(printer_id: int) -> bool:
+    return bool(_reservations.get(printer_id))
