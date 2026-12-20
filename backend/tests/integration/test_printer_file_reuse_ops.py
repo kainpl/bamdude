@@ -4,7 +4,6 @@ The card is a dict behind the FTP wrappers the service calls; the file guard run
 fresh IDLE observation.
 """
 
-from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -13,82 +12,11 @@ from backend.app import main
 from backend.app.core import database
 from backend.app.models.printer import Printer
 from backend.app.services import bambu_ftp, printer_file_guard as guard, printer_file_reuse as reuse
-from backend.app.services.bambu_ftp import DeleteResult
 from backend.app.services.printer_file_reuse import PARKED, STAGED, STARTED
-from backend.app.services.printer_files.base import RemoteFile
+from backend.tests.integration.printer_file_doubles import FakeCard, FakeTunnel
 
-NOW = datetime(2026, 12, 20, 10, 5)
 OURS = "c" * 64
 SHA = "a" * 64
-
-
-class FakeCard:
-    def __init__(self):
-        self.files: dict[str, dict] = {}
-        self.unreadable: set[str] = set()
-        self.rename_outcome: str | None = None  # None | "error" | "error_after_move"
-        self.calls: list[tuple] = []
-
-    def put(self, path, size=100, mtime=NOW, quality="year_inferred"):
-        self.files[path] = {"size": size, "mtime": mtime, "mtime_quality": quality}
-
-    async def list_checked(self, ip, code, path="/", timeout=30.0, socket_timeout=None, printer_model=None):
-        self.calls.append(("list", path))
-        if path in self.unreadable:
-            return [], False
-        directory = path.rstrip("/") or "/"
-        entries = []
-        for full, entry in self.files.items():
-            parent, name = full.rsplit("/", 1)
-            if (parent or "/") == directory:
-                entries.append({"name": name, "path": full, "is_directory": False, **entry})
-        return entries, True
-
-    async def rename(self, ip, code, src, dst, socket_timeout=None, printer_model=None, *, may_run=None):
-        self.calls.append(("rename", src, dst))
-        if may_run is not None and not may_run():
-            return False
-        if self.rename_outcome == "error":
-            return False
-        if src not in self.files:
-            return None
-        self.files[dst] = self.files.pop(src)
-        return self.rename_outcome != "error_after_move"
-
-    async def delete(self, ip, code, path, socket_timeout=None, printer_model=None, timeout=60.0, *, may_run=None):
-        self.calls.append(("delete", path))
-        if may_run is not None and not may_run():
-            return DeleteResult.FAILED
-        if path not in self.files:
-            return DeleteResult.NOT_FOUND
-        del self.files[path]
-        return DeleteResult.DELETED
-
-    def renames(self):
-        return [c for c in self.calls if c[0] == "rename"]
-
-
-class FakeTunnel:
-    def __init__(self):
-        self.files: dict[str, RemoteFile] = {}
-        self.deleted: list[str] = []
-
-    def put(self, name, size=100, mtime=NOW, quality="exact"):
-        path = f"/userdata/model/history/{name}"
-        self.files[name] = RemoteFile(name=name, path=path, size=size, mtime=mtime, mtime_quality=quality)
-
-    async def list_files(self, path="/"):
-        return list(self.files.values())
-
-    async def delete(self, path, *, may_run=None):
-        if may_run is not None and not may_run():
-            return DeleteResult.FAILED
-        for name, entry in list(self.files.items()):
-            if entry.path == path:
-                del self.files[name]
-                self.deleted.append(path)
-                return DeleteResult.DELETED
-        return DeleteResult.NOT_FOUND
 
 
 class RefusingGate:

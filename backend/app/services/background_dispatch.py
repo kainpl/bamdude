@@ -11,12 +11,13 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import secrets
 import time
 import zipfile
 from collections import deque
 from collections.abc import Callable
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -41,6 +42,7 @@ from backend.app.services import (
     job_lineage,
     preheat as preheat_service,
     printer_file_guard,
+    printer_file_reuse,
 )
 from backend.app.services.archive import ArchiveService
 from backend.app.services.bambu_ftp import (
@@ -50,6 +52,8 @@ from backend.app.services.bambu_ftp import (
     describe_upload_failure,
     get_ftp_retry_settings,
     list_files_async,
+    list_files_checked_async,
+    rename_file_async,
     upload_file_async,
     with_ftp_retry,
 )
@@ -640,6 +644,39 @@ async def _original_identities(db, item) -> tuple[str | None, str | None]:
 def _published(job) -> bool:
     """The start may have reached the printer."""
     return job.send_fact in (SEND_SENT, SEND_ACCEPTED)
+
+
+class _DispatchFtp:
+    """``printer_file_reuse``'s card calls, made through this module's own names (one set for every dispatch call)."""
+
+    async def list_checked(self, target, directory: str):
+        return await list_files_checked_async(
+            target.ip, target.access_code, directory, socket_timeout=target.timeout, printer_model=target.model
+        )
+
+    async def rename(self, target, src: str, dst: str, may_run):
+        return await rename_file_async(
+            target.ip,
+            target.access_code,
+            src,
+            dst,
+            socket_timeout=target.timeout,
+            printer_model=target.model,
+            may_run=may_run,
+        )
+
+    async def delete(self, target, path: str, may_run):
+        return await delete_file_async(
+            target.ip,
+            target.access_code,
+            path,
+            socket_timeout=target.timeout,
+            printer_model=target.model,
+            may_run=may_run,
+        )
+
+
+_DISPATCH_FTP = _DispatchFtp()
 
 
 def _ends_after_publish(exc: BaseException) -> bool:
@@ -1250,6 +1287,18 @@ class PrintDispatchJob:
     original_library_identity: str | None = None
     execution_archive_id: int | None = None
     execution_archive_identity: str | None = None
+    #: The execution archive's ``content_hash`` (the bytes this dispatch sends) and ``source_content_hash``,
+    #: read where the archive is created: the reuse step and its record compare them (reprint spec §5).
+    execution_content_hash: str | None = None
+    execution_source_hash: str | None = None
+    #: Our file on the printer for this attempt (``services/printer_file_reuse``): its record, the path it
+    #: lies under in the root, the medium, and where it is reached.
+    printer_file_record_id: int | None = None
+    printer_file_path: str | None = None
+    printer_file_storage: str | None = None
+    printer_file_target: Any = None
+    #: The upload went out without its record (writing it failed): the file is cleaned up as before.
+    uploaded_without_record: bool = False
     # Generated once at the execution boundary and threaded unchanged to the
     # archive intent, run binding and Bambu ``project_file`` payload.
     submission_id: str | None = None
@@ -3144,6 +3193,8 @@ class BackgroundDispatchService:
                     raise RuntimeError("Failed to create reprint archive")
                 job.execution_archive_id = archive.id
                 job.execution_archive_identity = archive.recovery_identity
+                job.execution_content_hash = archive.content_hash
+                job.execution_source_hash = archive.source_content_hash
                 _unobserved_attempts.discard(archive.id)  # a reused id names this attempt now
                 # The durable half of the send fact, in the transaction that inserts the row (D-R3).
                 job.dispatch_boot_id = dispatch_phase.stamp_prepared(archive)
@@ -3228,17 +3279,31 @@ class BackgroundDispatchService:
                     await printer_file_guard.release_own_unacknowledged(
                         takeover_db, job.printer_id, remote_filename, job.execution_archive_id
                     )
-            await self._clear_remote_name(
-                transport,
-                storage,
-                printer_ip=printer_ip,
-                access_code=printer_access_code,
-                remote_path=remote_path,
+            # Our own file of these bytes may already be on the printer (reprint spec §5): taken, it is not
+            # cleared, swept or uploaded again.
+            reused = await self._reuse_printer_file(
+                job,
+                pins,
+                printer=printer,
+                storage=storage,
+                transport=transport,
                 remote_filename=remote_filename,
+                remote_path=remote_path,
                 ftp_timeout=ftp_timeout,
-                printer_model=printer_model,
-                gate=file_gate,
+                file_gate=file_gate,
             )
+            if not reused:
+                await self._clear_remote_name(
+                    transport,
+                    storage,
+                    printer_ip=printer_ip,
+                    access_code=printer_access_code,
+                    remote_path=remote_path,
+                    remote_filename=remote_filename,
+                    ftp_timeout=ftp_timeout,
+                    printer_model=printer_model,
+                    gate=file_gate,
+                )
 
             # Clean up /cache/ - delete stale .3mf and .bbl files from previous
             # prints. ⚠️ External only: /cache is a directory on the card, and
@@ -3265,7 +3330,8 @@ class BackgroundDispatchService:
                     # which cannot delete one.
                     if f.get("is_directory"):
                         continue
-                    if fname == remote_filename or fname.endswith(f"_{sanitized_base}.bbl"):
+                    # A taken file has just left /cache; the stale .bbl of the name goes either way.
+                    if (fname == remote_filename and not reused) or fname.endswith(f"_{sanitized_base}.bbl"):
                         try:
                             # ⚠️ The answer is read and the file guard asked per file
                             # (G10 B): a print that began while this job waited for the
@@ -3291,95 +3357,107 @@ class BackgroundDispatchService:
             self._raise_if_cancel_requested(job)
 
             try:
-                await self._set_active_message(
-                    job, f"Uploading {archive_filename} to {printer_name}...", phase="uploading"
-                )
-                loop = asyncio.get_running_loop()
-                progress_state = {"last_emit": 0.0, "last_bytes": 0}
-
-                def upload_progress_callback(uploaded: int, total: int):
-                    if self._is_cancel_requested(job.id):
-                        raise DispatchJobCancelled(f"Dispatch job {job.id} cancelled during upload")
-
-                    now = time.monotonic()
-                    should_emit = (
-                        uploaded >= total
-                        or now - progress_state["last_emit"] >= 0.2
-                        or uploaded - progress_state["last_bytes"] >= 256 * 1024
+                if reused:
+                    await self._set_active_message(job, f"File already on {printer_name} – no upload needed")
+                else:
+                    await self._set_active_message(
+                        job, f"Uploading {archive_filename} to {printer_name}...", phase="uploading"
                     )
+                    loop = asyncio.get_running_loop()
+                    progress_state = {"last_emit": 0.0, "last_bytes": 0}
 
-                    if should_emit:
-                        progress_state["last_emit"] = now
-                        progress_state["last_bytes"] = uploaded
-                        loop.call_soon_threadsafe(
-                            lambda u=uploaded, t=total: asyncio.create_task(self._set_active_upload_progress(job, u, t))
+                    def upload_progress_callback(uploaded: int, total: int):
+                        if self._is_cancel_requested(job.id):
+                            raise DispatchJobCancelled(f"Dispatch job {job.id} cancelled during upload")
+
+                        now = time.monotonic()
+                        should_emit = (
+                            uploaded >= total
+                            or now - progress_state["last_emit"] >= 0.2
+                            or uploaded - progress_state["last_bytes"] >= 256 * 1024
                         )
 
-                # ⚠️ The FTP branch is untouched, retry wrapper and all. Routing
-                # it through the transport would have silently dropped the
-                # configured socket timeout and the retry settings on the path
-                # that already works for every printer with a card.
-                # The printer may go quiet on MQTT while it takes the file; that is
-                # not a stale session (spec direct-print-silent-cancel §4.2).
-                # Why the card upload failed, if it does — this operation's own
-                # record, never a shared per-printer one (upstream 70ee5346).
-                upload_report = UploadReport()
-                try:
-                    with printer_manager.transfer_in_progress(job.printer_id):
-                        if storage != "external":
-                            uploaded = await transport.upload(
-                                Path(upload_file_path),
-                                remote_filename,
-                                upload_progress_callback,
-                                may_run=file_gate(remote_path),
+                        if should_emit:
+                            progress_state["last_emit"] = now
+                            progress_state["last_bytes"] = uploaded
+                            loop.call_soon_threadsafe(
+                                lambda u=uploaded, t=total: asyncio.create_task(
+                                    self._set_active_upload_progress(job, u, t)
+                                )
                             )
-                        elif ftp_retry_enabled:
-                            uploaded = await with_ftp_retry(
-                                file_gate.unless_refused(upload_file_async),
-                                printer_ip,
-                                printer_access_code,
-                                upload_file_path,
-                                remote_path,
-                                progress_callback=upload_progress_callback,
-                                socket_timeout=ftp_timeout,
-                                printer_model=printer_model,
-                                max_retries=ftp_retry_count,
-                                retry_delay=ftp_retry_delay,
-                                operation_name=f"Upload for reprint to {printer_name}",
-                                non_retry_exceptions=(DispatchJobCancelled, UploadFailed),
-                                stop_retrying=lambda: self._is_cancel_requested(job.id),
-                                report=upload_report,
-                                may_run=file_gate(remote_path),
-                            )
-                        else:
-                            uploaded = await upload_file_async(
-                                printer_ip,
-                                printer_access_code,
-                                upload_file_path,
-                                remote_path,
-                                progress_callback=upload_progress_callback,
-                                socket_timeout=ftp_timeout,
-                                printer_model=printer_model,
-                                report=upload_report,
-                                may_run=file_gate(remote_path),
-                            )
-                except (DispatchJobCancelled, UploadFailed):
-                    raise
-                except Exception as exc:
-                    # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
+
+                    # ⚠️ The FTP branch is untouched, retry wrapper and all. Routing
+                    # it through the transport would have silently dropped the
+                    # configured socket timeout and the retry settings on the path
+                    # that already works for every printer with a card.
+                    # The printer may go quiet on MQTT while it takes the file; that is
+                    # not a stale session (spec direct-print-silent-cancel §4.2).
+                    # Why the card upload failed, if it does — this operation's own
+                    # record, never a shared per-printer one (upstream 70ee5346).
+                    upload_report = UploadReport()
+                    try:
+                        async with self._uploading(job, remote_filename):
+                            if storage != "external":
+                                uploaded = await transport.upload(
+                                    Path(upload_file_path),
+                                    remote_filename,
+                                    upload_progress_callback,
+                                    may_run=file_gate(remote_path),
+                                )
+                            elif ftp_retry_enabled:
+                                uploaded = await with_ftp_retry(
+                                    file_gate.unless_refused(upload_file_async),
+                                    printer_ip,
+                                    printer_access_code,
+                                    upload_file_path,
+                                    remote_path,
+                                    progress_callback=upload_progress_callback,
+                                    socket_timeout=ftp_timeout,
+                                    printer_model=printer_model,
+                                    max_retries=ftp_retry_count,
+                                    retry_delay=ftp_retry_delay,
+                                    operation_name=f"Upload for reprint to {printer_name}",
+                                    non_retry_exceptions=(DispatchJobCancelled, UploadFailed),
+                                    stop_retrying=lambda: self._is_cancel_requested(job.id),
+                                    report=upload_report,
+                                    may_run=file_gate(remote_path),
+                                )
+                            else:
+                                uploaded = await upload_file_async(
+                                    printer_ip,
+                                    printer_access_code,
+                                    upload_file_path,
+                                    remote_path,
+                                    progress_callback=upload_progress_callback,
+                                    socket_timeout=ftp_timeout,
+                                    printer_model=printer_model,
+                                    report=upload_report,
+                                    may_run=file_gate(remote_path),
+                                )
+                    except (DispatchJobCancelled, UploadFailed):
+                        raise
+                    except Exception as exc:
+                        # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
+                        self._raise_if_cancel_requested(job)
+                        raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
+                    # The gate kept the name — a print began on the printer while this
+                    # upload waited for the file channel: say that, not "upload failed".
+                    file_gate.raise_if_refused()
+
+                    if uploaded:
+                        await self._set_active_upload_progress(job, 1, 1)
+
+                    # An upload that ended without its file while a cancel was asked for was cancelled.
                     self._raise_if_cancel_requested(job)
-                    raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
-                # The gate kept the name — a print began on the printer while this
-                # upload waited for the file channel: say that, not "upload failed".
-                file_gate.raise_if_refused()
-
-                if uploaded:
-                    await self._set_active_upload_progress(job, 1, 1)
-
-                # An upload that ended without its file while a cancel was asked for was cancelled.
-                self._raise_if_cancel_requested(job)
-                if not uploaded:
-                    raise UploadFailed(_upload_failure_message(storage, upload_report))
+                    if not uploaded:
+                        raise UploadFailed(_upload_failure_message(storage, upload_report))
+                    await self._prove_upload(
+                        job,
+                        upload_file_path,
+                        printer_ip=printer_ip,
+                        access_code=printer_access_code,
+                        ftp_timeout=ftp_timeout,
+                    )
                 # The file is on the printer: what follows until the start is preparation.
                 job.stage = STAGE_PREPARING
 
@@ -3597,14 +3675,7 @@ class BackgroundDispatchService:
                 started = await self._send_start(db, job, start_command)
 
                 if not started:
-                    await self._cleanup_sd_card_file(
-                        printer_ip,
-                        printer_access_code,
-                        remote_path,
-                        printer_model,
-                        may_run=file_gate(remote_path),
-                    )
-                    # Nothing was published: a typed refusal, which the deferral path handles.
+                    # The file goes in the runner's exit (``_settle_printer_file``). Nothing was published: a typed refusal, which the deferral path handles.
                     raise StartRefused(printer_manager.start_refusal_reason(job.printer_id))
 
                 # Confirmed send: the entry is now the printer's to resolve.
@@ -3798,6 +3869,19 @@ class BackgroundDispatchService:
             ],
         ):
             raise DispatchPhaseLost("This attempt's archive is no longer the one being started; nothing was sent.")
+        file_path, file_storage = getattr(job, "printer_file_path", None), getattr(job, "printer_file_storage", None)
+        if file_path is not None and file_storage is not None:
+            # The start may go out from here: our file's record says so in the same transaction (reprint spec §2).
+            await printer_file_reuse.mark_started(
+                db,
+                printer_id=job.printer_id,
+                storage=file_storage,
+                path=file_path,
+                archive_id=job.execution_archive_id,
+                archive_identity=job.execution_archive_identity,
+                source_hash=job.execution_source_hash,
+                content_hash=job.execution_content_hash,
+            )
         await db.commit()
         try:
             started = start(routing_guard=guard)
@@ -4253,6 +4337,8 @@ class BackgroundDispatchService:
                     raise RuntimeError("Failed to create archive")
                 job.execution_archive_id = archive.id
                 job.execution_archive_identity = archive.recovery_identity
+                job.execution_content_hash = archive.content_hash
+                job.execution_source_hash = archive.source_content_hash
                 _unobserved_attempts.discard(archive.id)  # a reused id names this attempt now
                 archive_file_path = archive.file_path
                 # The durable half of the send fact, in the transaction that inserts the row (D-R3).
@@ -4332,17 +4418,31 @@ class BackgroundDispatchService:
                     await printer_file_guard.release_own_unacknowledged(
                         takeover_db, job.printer_id, remote_filename, job.execution_archive_id
                     )
-            await self._clear_remote_name(
-                transport,
-                storage,
-                printer_ip=printer_ip,
-                access_code=printer_access_code,
-                remote_path=remote_path,
+            # Our own file of these bytes may already be on the printer (reprint spec §5): taken, it is not
+            # cleared, swept or uploaded again.
+            reused = await self._reuse_printer_file(
+                job,
+                pins,
+                printer=printer,
+                storage=storage,
+                transport=transport,
                 remote_filename=remote_filename,
+                remote_path=remote_path,
                 ftp_timeout=ftp_timeout,
-                printer_model=printer_model,
-                gate=file_gate,
+                file_gate=file_gate,
             )
+            if not reused:
+                await self._clear_remote_name(
+                    transport,
+                    storage,
+                    printer_ip=printer_ip,
+                    access_code=printer_access_code,
+                    remote_path=remote_path,
+                    remote_filename=remote_filename,
+                    ftp_timeout=ftp_timeout,
+                    printer_model=printer_model,
+                    gate=file_gate,
+                )
 
             # Clean up /cache/ - delete stale .3mf and .bbl files from previous
             # prints. ⚠️ External only: /cache is a directory on the card, and
@@ -4369,7 +4469,8 @@ class BackgroundDispatchService:
                     # which cannot delete one.
                     if f.get("is_directory"):
                         continue
-                    if fname == remote_filename or fname.endswith(f"_{sanitized_base}.bbl"):
+                    # A taken file has just left /cache; the stale .bbl of the name goes either way.
+                    if (fname == remote_filename and not reused) or fname.endswith(f"_{sanitized_base}.bbl"):
                         try:
                             # ⚠️ The answer is read and the file guard asked per file
                             # (G10 B): a print that began while this job waited for the
@@ -4395,95 +4496,107 @@ class BackgroundDispatchService:
             self._raise_if_cancel_requested(job)
 
             try:
-                await self._set_active_message(
-                    job, f"Uploading {library_filename} to {printer_name}...", phase="uploading"
-                )
-                loop = asyncio.get_running_loop()
-                progress_state = {"last_emit": 0.0, "last_bytes": 0}
-
-                def upload_progress_callback(uploaded: int, total: int):
-                    if self._is_cancel_requested(job.id):
-                        raise DispatchJobCancelled(f"Dispatch job {job.id} cancelled during upload")
-
-                    now = time.monotonic()
-                    should_emit = (
-                        uploaded >= total
-                        or now - progress_state["last_emit"] >= 0.2
-                        or uploaded - progress_state["last_bytes"] >= 256 * 1024
+                if reused:
+                    await self._set_active_message(job, f"File already on {printer_name} – no upload needed")
+                else:
+                    await self._set_active_message(
+                        job, f"Uploading {library_filename} to {printer_name}...", phase="uploading"
                     )
+                    loop = asyncio.get_running_loop()
+                    progress_state = {"last_emit": 0.0, "last_bytes": 0}
 
-                    if should_emit:
-                        progress_state["last_emit"] = now
-                        progress_state["last_bytes"] = uploaded
-                        loop.call_soon_threadsafe(
-                            lambda u=uploaded, t=total: asyncio.create_task(self._set_active_upload_progress(job, u, t))
+                    def upload_progress_callback(uploaded: int, total: int):
+                        if self._is_cancel_requested(job.id):
+                            raise DispatchJobCancelled(f"Dispatch job {job.id} cancelled during upload")
+
+                        now = time.monotonic()
+                        should_emit = (
+                            uploaded >= total
+                            or now - progress_state["last_emit"] >= 0.2
+                            or uploaded - progress_state["last_bytes"] >= 256 * 1024
                         )
 
-                # ⚠️ The FTP branch is untouched, retry wrapper and all. Routing
-                # it through the transport would have silently dropped the
-                # configured socket timeout and the retry settings on the path
-                # that already works for every printer with a card.
-                # The printer may go quiet on MQTT while it takes the file; that is
-                # not a stale session (spec direct-print-silent-cancel §4.2).
-                # Why the card upload failed, if it does — this operation's own
-                # record, never a shared per-printer one (upstream 70ee5346).
-                upload_report = UploadReport()
-                try:
-                    with printer_manager.transfer_in_progress(job.printer_id):
-                        if storage != "external":
-                            uploaded = await transport.upload(
-                                Path(upload_file_path),
-                                remote_filename,
-                                upload_progress_callback,
-                                may_run=file_gate(remote_path),
+                        if should_emit:
+                            progress_state["last_emit"] = now
+                            progress_state["last_bytes"] = uploaded
+                            loop.call_soon_threadsafe(
+                                lambda u=uploaded, t=total: asyncio.create_task(
+                                    self._set_active_upload_progress(job, u, t)
+                                )
                             )
-                        elif ftp_retry_enabled:
-                            uploaded = await with_ftp_retry(
-                                file_gate.unless_refused(upload_file_async),
-                                printer_ip,
-                                printer_access_code,
-                                upload_file_path,
-                                remote_path,
-                                progress_callback=upload_progress_callback,
-                                socket_timeout=ftp_timeout,
-                                printer_model=printer_model,
-                                max_retries=ftp_retry_count,
-                                retry_delay=ftp_retry_delay,
-                                operation_name=f"Upload for print to {printer_name}",
-                                non_retry_exceptions=(DispatchJobCancelled, UploadFailed),
-                                stop_retrying=lambda: self._is_cancel_requested(job.id),
-                                report=upload_report,
-                                may_run=file_gate(remote_path),
-                            )
-                        else:
-                            uploaded = await upload_file_async(
-                                printer_ip,
-                                printer_access_code,
-                                upload_file_path,
-                                remote_path,
-                                progress_callback=upload_progress_callback,
-                                socket_timeout=ftp_timeout,
-                                printer_model=printer_model,
-                                report=upload_report,
-                                may_run=file_gate(remote_path),
-                            )
-                except (DispatchJobCancelled, UploadFailed):
-                    raise
-                except Exception as exc:
-                    # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
+
+                    # ⚠️ The FTP branch is untouched, retry wrapper and all. Routing
+                    # it through the transport would have silently dropped the
+                    # configured socket timeout and the retry settings on the path
+                    # that already works for every printer with a card.
+                    # The printer may go quiet on MQTT while it takes the file; that is
+                    # not a stale session (spec direct-print-silent-cancel §4.2).
+                    # Why the card upload failed, if it does — this operation's own
+                    # record, never a shared per-printer one (upstream 70ee5346).
+                    upload_report = UploadReport()
+                    try:
+                        async with self._uploading(job, remote_filename):
+                            if storage != "external":
+                                uploaded = await transport.upload(
+                                    Path(upload_file_path),
+                                    remote_filename,
+                                    upload_progress_callback,
+                                    may_run=file_gate(remote_path),
+                                )
+                            elif ftp_retry_enabled:
+                                uploaded = await with_ftp_retry(
+                                    file_gate.unless_refused(upload_file_async),
+                                    printer_ip,
+                                    printer_access_code,
+                                    upload_file_path,
+                                    remote_path,
+                                    progress_callback=upload_progress_callback,
+                                    socket_timeout=ftp_timeout,
+                                    printer_model=printer_model,
+                                    max_retries=ftp_retry_count,
+                                    retry_delay=ftp_retry_delay,
+                                    operation_name=f"Upload for print to {printer_name}",
+                                    non_retry_exceptions=(DispatchJobCancelled, UploadFailed),
+                                    stop_retrying=lambda: self._is_cancel_requested(job.id),
+                                    report=upload_report,
+                                    may_run=file_gate(remote_path),
+                                )
+                            else:
+                                uploaded = await upload_file_async(
+                                    printer_ip,
+                                    printer_access_code,
+                                    upload_file_path,
+                                    remote_path,
+                                    progress_callback=upload_progress_callback,
+                                    socket_timeout=ftp_timeout,
+                                    printer_model=printer_model,
+                                    report=upload_report,
+                                    may_run=file_gate(remote_path),
+                                )
+                    except (DispatchJobCancelled, UploadFailed):
+                        raise
+                    except Exception as exc:
+                        # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
+                        self._raise_if_cancel_requested(job)
+                        raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
+                    # The gate kept the name — a print began on the printer while this
+                    # upload waited for the file channel: say that, not "upload failed".
+                    file_gate.raise_if_refused()
+
+                    if uploaded:
+                        await self._set_active_upload_progress(job, 1, 1)
+
+                    # An upload that ended without its file while a cancel was asked for was cancelled.
                     self._raise_if_cancel_requested(job)
-                    raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
-                # The gate kept the name — a print began on the printer while this
-                # upload waited for the file channel: say that, not "upload failed".
-                file_gate.raise_if_refused()
-
-                if uploaded:
-                    await self._set_active_upload_progress(job, 1, 1)
-
-                # An upload that ended without its file while a cancel was asked for was cancelled.
-                self._raise_if_cancel_requested(job)
-                if not uploaded:
-                    raise UploadFailed(_upload_failure_message(storage, upload_report))
+                    if not uploaded:
+                        raise UploadFailed(_upload_failure_message(storage, upload_report))
+                    await self._prove_upload(
+                        job,
+                        upload_file_path,
+                        printer_ip=printer_ip,
+                        access_code=printer_access_code,
+                        ftp_timeout=ftp_timeout,
+                    )
                 # The file is on the printer: what follows until the start is preparation.
                 job.stage = STAGE_PREPARING
 
@@ -4697,14 +4810,7 @@ class BackgroundDispatchService:
                 started = await self._send_start(db, job, start_command)
 
                 if not started:
-                    await self._cleanup_sd_card_file(
-                        printer_ip,
-                        printer_access_code,
-                        remote_path,
-                        printer_model,
-                        may_run=file_gate(remote_path),
-                    )
-                    # Nothing was published: a typed refusal, which the deferral path handles.
+                    # The file goes in the runner's exit (``_settle_printer_file``). Nothing was published: a typed refusal, which the deferral path handles.
                     raise StartRefused(printer_manager.start_refusal_reason(job.printer_id))
 
                 # Confirmed send: the entry is now the printer's to resolve.
@@ -5293,14 +5399,155 @@ class BackgroundDispatchService:
             live_rack,
         )
         if rack.refusal:
-            await self._cleanup_sd_card_file(
-                printer_ip, access_code, remote_path, printer_model, may_run=self._file_gate(job)(remote_path)
-            )
+            # The uploaded file goes in the runner's exit (``_settle_printer_file``).
             raise PreparationFailed(
                 f"Nozzle rack pick no longer fits the printer: {rack.refusal}. "
                 "Choose another rack position and send the print again."
             )
         return rack
+
+    async def _reuse_printer_file(
+        self,
+        job: PrintDispatchJob,
+        pins: AsyncExitStack,
+        *,
+        printer,
+        storage: str,
+        transport,
+        remote_filename: str,
+        remote_path: str,
+        ftp_timeout,
+        file_gate: _FileGate,
+    ) -> bool:
+        """Reprint spec §5.2-§5.7, the one step both runners take: reserve the name, take our file if it is there.
+
+        The runner's exit settles the file of a start that never went out and gives the name back
+        (``_settle_printer_file``, on ``pins``: it runs after the runner's session has closed, so the
+        printer's lock is never awaited with a transaction open). Any doubt is the ordinary upload.
+        """
+        target = printer_file_reuse.PrinterFiles(
+            printer.id,
+            storage,
+            printer.ip_address,
+            printer.access_code,
+            printer.model,
+            ftp_timeout,
+            transport if storage != "external" else None,
+            _DISPATCH_FTP,
+        )
+        job.printer_file_target = target
+        job.printer_file_storage = storage
+        pins.push_async_callback(self._settle_printer_file, job, remote_filename, remote_path, file_gate)
+        if job.execution_archive_id is None:
+            return False
+        printer_file_reuse.reserve(job.printer_id, remote_filename, job.execution_archive_id)
+        if not job.execution_content_hash:
+            return False
+        try:
+            record_id = await printer_file_reuse.take_for_dispatch(
+                target,
+                name=remote_filename,
+                job_archive_id=job.execution_archive_id,
+                archive_identity=job.execution_archive_identity,
+                source_hash=job.execution_source_hash,
+                content_hash=job.execution_content_hash,
+                gate=file_gate,
+            )
+        except Exception:  # noqa: BLE001 -- a failed reuse step is the ordinary upload
+            logger.warning("Dispatch job %s: reusing %s on the printer failed", job.id, remote_filename, exc_info=True)
+            return False
+        if record_id is None:
+            return False
+        job.printer_file_record_id = record_id
+        job.printer_file_path = printer_file_reuse.root_path(remote_filename)
+        logger.info(
+            "Dispatch job %s: %s is already on printer %s (record %s) – no upload",
+            job.id,
+            remote_filename,
+            job.printer_id,
+            record_id,
+        )
+        return True
+
+    @asynccontextmanager
+    async def _uploading(self, job: PrintDispatchJob, remote_filename: str):
+        """The upload's stretch: the printer's lock and our file's obligation, committed before the STOR.
+
+        A record that could not be written does not stop the upload: the file is then cleaned up
+        as before (``uploaded_without_record``).
+        """
+        async with AsyncExitStack() as stack:
+            target = job.printer_file_target
+            if target is None or job.execution_archive_id is None:
+                job.uploaded_without_record = True
+            else:
+                try:
+                    obligation = await stack.enter_async_context(
+                        printer_file_reuse.upload_obligation(
+                            target,
+                            name=remote_filename,
+                            job_archive_id=job.execution_archive_id,
+                            archive_identity=job.execution_archive_identity,
+                            source_hash=job.execution_source_hash,
+                            content_hash=job.execution_content_hash,
+                        )
+                    )
+                except Exception:  # noqa: BLE001 -- the upload goes on without its record
+                    logger.warning(
+                        "Dispatch job %s: the record of %s could not be written; the file is cleaned up as before",
+                        job.id,
+                        remote_filename,
+                        exc_info=True,
+                    )
+                    job.uploaded_without_record = True
+                else:
+                    job.printer_file_record_id = obligation.record_id
+                    job.printer_file_path = obligation.path
+            stack.enter_context(printer_manager.transfer_in_progress(job.printer_id))
+            yield
+
+    async def _prove_upload(self, job: PrintDispatchJob, upload_file_path, *, printer_ip, access_code, ftp_timeout):
+        """The upload's baseline, from the listing right after it (reprint spec §2); a failed listing leaves none."""
+        if job.printer_file_record_id is None or job.uploaded_without_record:
+            return
+        target = job.printer_file_target
+        try:
+            size = os.path.getsize(upload_file_path)
+            if target.storage == "external":
+                entries = await list_files_async(
+                    printer_ip, access_code, "/", socket_timeout=ftp_timeout, printer_model=target.model
+                )
+                entry = printer_file_reuse.entry_named(entries, job.printer_file_path)
+            else:
+                listed = await printer_file_reuse.list_entry(target, job.printer_file_path)
+                entry = listed if isinstance(listed, dict) else None
+            await printer_file_reuse.record_upload_proof(job.printer_file_record_id, entry, size)
+        except Exception:  # noqa: BLE001 -- no baseline: the file is cleaned up and never reused
+            logger.info("Dispatch job %s: no baseline for %s", job.id, job.printer_file_path, exc_info=True)
+
+    async def _settle_printer_file(
+        self, job: PrintDispatchJob, remote_filename: str, remote_path: str, file_gate: _FileGate
+    ) -> None:
+        """The runner's exit (reprint spec §6): the file of a start that never went out, then the name back."""
+        try:
+            if not _published(job):
+                target = job.printer_file_target
+                if job.printer_file_record_id is not None:
+                    await printer_file_reuse.settle_unstarted(
+                        target,
+                        record_id=job.printer_file_record_id,
+                        archive_id=job.execution_archive_id,
+                        gate=file_gate,
+                    )
+                elif job.uploaded_without_record and target is not None:
+                    await self._cleanup_sd_card_file(
+                        target.ip, target.access_code, remote_path, target.model, may_run=file_gate(remote_path)
+                    )
+        except Exception:  # noqa: BLE001 -- the sweep settles what this exit could not
+            logger.warning("Dispatch job %s: settling %s failed", job.id, remote_filename, exc_info=True)
+        finally:
+            if job.execution_archive_id is not None:
+                printer_file_reuse.release(job.printer_id, remote_filename, job.execution_archive_id)
 
     @staticmethod
     def _file_gate(job: PrintDispatchJob) -> _FileGate:

@@ -572,6 +572,9 @@ class PrinterFiles:
     model: str | None
     timeout: float | None = None
     transport: object | None = None
+    #: The card's FTP calls; ``None`` is ``bambu_ftp``. The dispatcher hands in its own module's
+    #: calls, so everything it sends to a printer goes through one set of names.
+    ftp: object | None = None
 
     @classmethod
     def for_printer(cls, printer, storage: str, *, timeout: float | None = None) -> PrinterFiles:
@@ -610,6 +613,58 @@ def _name(path: str) -> str:
     return path.rstrip("/").rsplit("/", 1)[-1]
 
 
+class BambuFtp:
+    """The card's three FTP calls, looked up in ``bambu_ftp`` when they are made."""
+
+    @staticmethod
+    def _module():
+        from backend.app.services import bambu_ftp
+
+        return bambu_ftp
+
+    async def list_checked(self, target: PrinterFiles, directory: str):
+        return await self._module().list_files_checked_async(
+            target.ip, target.access_code, directory, socket_timeout=target.timeout, printer_model=target.model
+        )
+
+    async def rename(self, target: PrinterFiles, src: str, dst: str, may_run):
+        return await self._module().rename_file_async(
+            target.ip,
+            target.access_code,
+            src,
+            dst,
+            socket_timeout=target.timeout,
+            printer_model=target.model,
+            may_run=may_run,
+        )
+
+    async def delete(self, target: PrinterFiles, path: str, may_run):
+        return await self._module().delete_file_async(
+            target.ip,
+            target.access_code,
+            path,
+            socket_timeout=target.timeout,
+            printer_model=target.model,
+            may_run=may_run,
+        )
+
+
+_BAMBU_FTP = BambuFtp()
+
+
+def _ftp(target: PrinterFiles):
+    return target.ftp if target.ftp is not None else _BAMBU_FTP
+
+
+def entry_named(entries, path: str) -> dict | None:
+    """The file ``path`` names in one directory's listing, or ``None``."""
+    name = _name(path)
+    for entry in entries:
+        if entry.get("name") == name and not entry.get("is_directory"):
+            return entry
+    return None
+
+
 async def list_entry(target: PrinterFiles, path: str) -> dict | None | str:
     """The listed ``{size, mtime, mtime_quality}`` of ``path``, ``None`` when it is not there, or ``UNREADABLE``."""
     name = _name(path)
@@ -624,35 +679,18 @@ async def list_entry(target: PrinterFiles, path: str) -> dict | None | str:
                         "path": entry.path,
                     }
             return None
-        from backend.app.services import bambu_ftp
-
         directory = path.rsplit("/", 1)[0] or "/"
-        entries, answered = await bambu_ftp.list_files_checked_async(
-            target.ip, target.access_code, directory, socket_timeout=target.timeout, printer_model=target.model
-        )
+        entries, answered = await _ftp(target).list_checked(target, directory)
     except Exception as exc:  # noqa: BLE001 -- an unreachable printer is no answer, never a failure of ours
         logger.info("Printer %s: listing for %s failed (%s)", target.printer_id, path, exc)
         return UNREADABLE
     if not answered:
         return UNREADABLE
-    for entry in entries:
-        if entry.get("name") == name and not entry.get("is_directory"):
-            return entry
-    return None
+    return entry_named(entries, path)
 
 
 async def _rename(target: PrinterFiles, src: str, dst: str, gate) -> bool | None:
-    from backend.app.services import bambu_ftp
-
-    return await bambu_ftp.rename_file_async(
-        target.ip,
-        target.access_code,
-        src,
-        dst,
-        socket_timeout=target.timeout,
-        printer_model=target.model,
-        may_run=gate(dst),
-    )
+    return await _ftp(target).rename(target, src, dst, gate(dst))
 
 
 async def _delete(target: PrinterFiles, path: str, gate) -> bool:
@@ -667,16 +705,7 @@ async def _delete(target: PrinterFiles, path: str, gate) -> bool:
             return True
         result = await target.transport.delete(entry["path"], may_run=gate(entry["path"]))
     else:
-        from backend.app.services import bambu_ftp
-
-        result = await bambu_ftp.delete_file_async(
-            target.ip,
-            target.access_code,
-            path,
-            socket_timeout=target.timeout,
-            printer_model=target.model,
-            may_run=gate(path),
-        )
+        result = await _ftp(target).delete(target, path, gate(path))
     return result in (DeleteResult.DELETED, DeleteResult.NOT_FOUND)
 
 
@@ -798,6 +827,16 @@ async def _row_at(printer_id: int, storage: str, path: str):
         )
 
 
+def _could_be_these_bytes(record, content_hash: str) -> bool:
+    """Asked before any listing: a record of other bytes, or with no proof, is never taken."""
+    return (
+        record.content_hash == content_hash
+        and record.proof_size is not None
+        and not record.proof_void
+        and record.moving_to is None
+    )
+
+
 def _for_this_run(job_archive_id: int, archive_identity, source_hash) -> dict:
     return {
         "archive_id": job_archive_id,
@@ -833,6 +872,8 @@ async def take_for_dispatch(
             return None
 
         record = await _row_at(target.printer_id, target.storage, root)
+        if record is not None and not _could_be_these_bytes(record, content_hash):
+            return None  # an upload of other bytes, or of no proof, writes over it
         if record is not None:
             entry = await list_entry(target, root)
             if entry == UNREADABLE:
@@ -864,7 +905,7 @@ async def take_for_dispatch(
                 return None
 
         record = await _row_at(target.printer_id, target.storage, cache)
-        if record is None:
+        if record is None or not _could_be_these_bytes(record, content_hash):
             return None
         entry = await list_entry(target, cache)
         if entry == UNREADABLE:
@@ -916,7 +957,7 @@ async def _return_to_root(target, record, root, cache, this_run, gate) -> int | 
 async def _take_internal(target, root, content_hash, this_run) -> int | None:
     """§5.7: internal storage keeps the file in place; the command names it ``brtc://emmc/<name>``."""
     record = await _row_at(target.printer_id, target.storage, root)
-    if record is None:
+    if record is None or not _could_be_these_bytes(record, content_hash):
         return None
     entry = await list_entry(target, root)
     if entry == UNREADABLE:
@@ -1094,9 +1135,16 @@ async def _settle_unstarted_locked(target: PrinterFiles, record_id: int, gate) -
         await delete_owned(target, record_id, gate=gate)
 
 
-async def settle_unstarted(target: PrinterFiles, *, record_id: int, gate) -> None:
-    """Spec §6: the file of a dispatch whose start was never published -- proven parked, else deleted."""
+async def settle_unstarted(target: PrinterFiles, *, record_id: int, gate, archive_id: int | None = None) -> None:
+    """Spec §6: the file of a dispatch whose start was never published -- proven parked, else deleted.
+
+    ``archive_id``: the dispatch's own execution; a record another execution has taken since is not its to settle.
+    """
     async with printer_lock(target.printer_id, timeout=None):
+        if archive_id is not None:
+            record = await load(record_id)
+            if record is None or record.archive_id != archive_id:
+                return
         await _settle_unstarted_locked(target, record_id, gate)
 
 

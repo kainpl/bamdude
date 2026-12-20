@@ -65,11 +65,19 @@ async def run_reprint(
     cache_files: list[str] | None = None,
     free_after_refusal: bool = False,
     from_library: bool = False,
+    card=None,
+    start_returns=True,
+    response: str = "accepted",
 ) -> dict:
     """Run a reprint or the original library file through the dispatcher with hardware mocked.
 
     Shared with ``test_archive_sourced_dispatch_uses_row_link``: the source may be filed under
-    one order and the job (the claim row the route wrote) under another."""
+    one order and the job (the claim row the route wrote) under another.
+
+    ``card`` (``printer_file_doubles.FakeCard``) is the printer's card for every FTP call the
+    dispatcher makes; without one the listings are empty and nothing is renamed.
+    ``start_returns`` is what ``start_print`` returns (or a callable run as its side effect) and
+    ``response`` the printer's answer to the published start."""
     from backend.app.core.config import settings as app_settings
     from backend.app.core.database import async_session as global_session_factory
 
@@ -229,9 +237,25 @@ async def run_reprint(
 
     delete_mock = AsyncMock(side_effect=_delete)
     upload_mock = AsyncMock(side_effect=_upload)
+    list_mock = AsyncMock(return_value=[{"name": name, "is_directory": False} for name in (cache_files or [])])
+    # The reprint-from-storage calls never reach a real printer: no listing answers, nothing is renamed.
+    list_checked_mock = AsyncMock(return_value=([], False))
+    rename_mock = AsyncMock(return_value=False)
+    if card is not None:
+        delete_mock = AsyncMock(side_effect=card.delete)
+        upload_mock = AsyncMock(side_effect=card.upload)
+        list_mock = AsyncMock(side_effect=card.list_plain)
+        list_checked_mock = AsyncMock(side_effect=card.list_checked)
+        rename_mock = AsyncMock(side_effect=card.rename)
+    start_mock = (
+        MagicMock(side_effect=start_returns) if callable(start_returns) else MagicMock(return_value=start_returns)
+    )
+    message_mock = AsyncMock()
     if doubles is not None:
         # For a caller whose run ends in a refusal and so returns nothing.
-        doubles.update(delete=delete_mock, upload=upload_mock, mqtt=mqtt)
+        doubles.update(
+            delete=delete_mock, upload=upload_mock, mqtt=mqtt, start=start_mock, message=message_mock, service=service
+        )
 
     fake_status = MagicMock()
     fake_status.state = "FINISH"
@@ -256,17 +280,15 @@ async def run_reprint(
             "backend.app.services.background_dispatch.printer_manager.get_status",
             return_value=fake_status,
         ),
-        patch("backend.app.services.background_dispatch.printer_manager.start_print", return_value=True),
+        patch("backend.app.services.background_dispatch.printer_manager.start_print", new=start_mock),
         patch("backend.app.services.background_dispatch.printer_manager.set_current_print_user"),
         patch(
             "backend.app.services.background_dispatch.delete_file_async",
             new=delete_mock,
         ),
-        patch(
-            "backend.app.services.background_dispatch.list_files_async",
-            new_callable=AsyncMock,
-            return_value=[{"name": name, "is_directory": False} for name in (cache_files or [])],
-        ),
+        patch("backend.app.services.background_dispatch.list_files_async", new=list_mock),
+        patch("backend.app.services.background_dispatch.list_files_checked_async", new=list_checked_mock),
+        patch("backend.app.services.background_dispatch.rename_file_async", new=rename_mock),
         patch(
             "backend.app.services.background_dispatch.upload_file_async",
             new=upload_mock,
@@ -276,8 +298,8 @@ async def run_reprint(
             new_callable=AsyncMock,
             return_value=(False, 0, 0, 30),
         ),
-        patch.object(service, "_await_print_response", new_callable=AsyncMock, return_value="accepted"),
-        patch.object(service, "_set_active_message", new_callable=AsyncMock),
+        patch.object(service, "_await_print_response", new_callable=AsyncMock, return_value=response),
+        patch.object(service, "_set_active_message", new=message_mock),
         patch.object(service, "_set_active_upload_progress", new_callable=AsyncMock),
         patch.object(service, "_run_swap_macro_if_needed", new_callable=AsyncMock),
         patch("backend.app.main.register_expected_print", side_effect=_capture_register),
@@ -299,6 +321,8 @@ async def run_reprint(
         "job": job,
         "delete": delete_mock,
         "upload": upload_mock,
+        "start": start_mock,
+        "message": message_mock,
     }
 
 
