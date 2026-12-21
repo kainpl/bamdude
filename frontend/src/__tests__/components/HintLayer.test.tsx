@@ -2,10 +2,12 @@
  * The app's one hover hint: an element's `data-hint` shows in the themed hint
  * after a resting pointer or on keyboard focus, never also as the browser's
  * `title`; a press, Esc, the pointer leaving or the element leaving the page
- * hides it, and its text follows the element's.
+ * hides it, and its text follows the element's. A pointer's hint sits by the
+ * pointer and moves with it (a wide row's centre is far from where one points);
+ * a keyboard's sits under its element.
  */
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { act, screen, waitFor } from '@testing-library/react';
 import { render } from '../utils';
@@ -68,5 +70,51 @@ describe('hint layer', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Expand');
     await user.tab();
     await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  });
+
+  describe('where it shows', () => {
+    // jsdom lays nothing out: a 1600 × 900 viewport, a hint 100 × 20, a row 1600 wide.
+    const ROW = { left: 0, right: 1600, width: 1600, top: 100, bottom: 140, height: 40, x: 0, y: 100, toJSON: () => ({}) };
+    function layOut() {
+      vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1600);
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(900);
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+    const point = (type: string, target: Element, x: number, y: number) =>
+      act(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })); });
+
+    it('puts a pointer’s hint by the pointer and moves it with the pointer', async () => {
+      layOut();
+      render(<button type="button" data-hint="View archive">row</button>);
+      const row = screen.getByText('row');
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(ROW as DOMRect);
+      point('pointerover', row, 1200, 120);
+      const hint = await screen.findByRole('tooltip');
+      // Centred on the pointer, below the cursor – not under the middle of the row (750, 146).
+      await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['1150px', '140px']));
+      point('pointermove', row, 300, 125);
+      await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['250px', '145px']));
+    });
+
+    it('puts a pointer’s hint above the pointer when there is no room below', async () => {
+      layOut();
+      render(<button type="button" data-hint="View archive">row</button>);
+      const row = screen.getByText('row');
+      point('pointerover', row, 400, 885);
+      const hint = await screen.findByRole('tooltip');
+      await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['350px', '859px']));
+    });
+
+    it('keeps a keyboard’s hint under its element', async () => {
+      layOut();
+      const user = userEvent.setup();
+      render(<button type="button" data-hint="View archive">row</button>);
+      vi.spyOn(screen.getByText('row'), 'getBoundingClientRect').mockReturnValue(ROW as DOMRect);
+      await user.tab();
+      const hint = await screen.findByRole('tooltip');
+      await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['750px', '146px']));
+    });
   });
 });
