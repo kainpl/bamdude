@@ -8410,6 +8410,24 @@ export type CalibrationMode = 'off' | 'auto' | 'on';
 export type QueueSourceStorage = 'ready' | 'preparing' | 'legacy' | 'broken' | 'exempt';
 
 // Print Queue types
+/** The tray a mapped slot of a queue row takes, as the printer's feed shows it (null: not known). */
+export interface QueueRowTray {
+  label: string;
+  type: string | null;
+  color: string | null;
+  /** The tray holds a material the file's filament cannot be printed with (routing's rule). */
+  mismatch: boolean;
+  /** The printer reports this tray and it holds nothing. */
+  empty: boolean;
+}
+
+export interface QueueRowFilament {
+  type: string | null;
+  color: string | null;
+  /** Only for a slot the row's mapping sends to a tray. */
+  tray?: QueueRowTray;
+}
+
 export interface PrintQueueItem {
   /** Waiting, and its own copy is not its file's current bytes. */
   on_previous_version?: boolean;
@@ -8517,7 +8535,7 @@ export interface PrintQueueItem {
   filament_type?: string | null;
   filament_color?: string | null;
   /** Each filament the row's plate uses, material and colour together (#3742); null when unknown. */
-  filaments?: { type: string | null; color: string | null }[] | null;
+  filaments?: QueueRowFilament[] | null;
   sliced_for_model?: string | null;
   bed_type?: string | null; // Build plate type for this item/plate (#1281)
   created_by_id?: number | null;

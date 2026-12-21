@@ -3020,6 +3020,10 @@ export default {
     manualStart: 'Waits for a manual start',
     openFile: 'Open the file',
     grams: '{{grams}} g',
+    trayHint: 'Prints from {{tray}}',
+    trayMismatchHint: '{{tray}} holds {{held}} – the file asks for {{wanted}}',
+    trayEmpty: '{{tray}} – empty',
+    trayEmptyHint: '{{tray}} holds no filament',
     status: {
       queued: 'Queued', held: 'On hold', failed: 'Failed', printing: 'Printing', paused: 'Paused', finished: 'Finished',
       skipped: 'Skipped', cancelled: 'Cancelled',

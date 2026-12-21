@@ -479,7 +479,12 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         badge = filament_badge(filaments)
         if badge is not None:
             response.filament_type, response.filament_color = badge
-            response.filaments = filament_pairs(filaments)
+            # A mapped row also names the tray each filament takes, read off the printer's
+            # feed as routing reads it (``queue_times.mapped_tray``).
+            mapping = ams_mapping_parsed if isinstance(ams_mapping_parsed, list) else None
+            printer_id = item.queue.printer_id if item.queue is not None else None
+            feed = printer_manager.get_feed_snapshot(printer_id) if mapping and printer_id else None
+            response.filaments = filament_pairs(filaments, mapping=mapping, snapshot=feed)
     if item.queue and item.queue.printer:
         printer = item.queue.printer
         response.printer_name = printer.name

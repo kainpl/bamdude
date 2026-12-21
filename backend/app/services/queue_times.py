@@ -21,8 +21,10 @@ import defusedxml.ElementTree as ET
 from backend.app.core.config import settings
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
+from backend.app.services.printer_feed_snapshot import PrinterFeedSnapshot
 from backend.app.services.product_composition import plate_filaments
 from backend.app.services.queue_source_descriptor import QueueSourceDescriptor
+from backend.app.utils.filament_types import filament_types_compatible
 from backend.app.utils.threemf_tools import (
     extract_bed_type_from_3mf,
     extract_filament_usage_from_3mf,
@@ -397,12 +399,24 @@ def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None
     return ", ".join(types) or None, ",".join(colors) or None
 
 
-def filament_pairs(filaments: list[dict] | None) -> list[dict] | None:
+def filament_pairs(
+    filaments: list[dict] | None,
+    *,
+    mapping: list | None = None,
+    snapshot: PrinterFeedSnapshot | None = None,
+) -> list[dict] | None:
     """Each filament a plate uses as its material and colour together (upstream #3742).
 
     The badge above lists types and colours apart, each once, so «PLA · Bone White»
     cannot be read back off it. Same filter and order as the badge: positive usage,
     as listed; a pair is listed once. ``None`` when the plate names none in use.
+
+    A row with a mapping (``ams_mapping``: a person's pin, or the plan its dispatch
+    wrote) also names, per mapped slot, the tray it takes — ``tray``, see
+    ``mapped_tray`` — so the row says what it will print from, not only what the
+    file was sliced with (owner, 2026-12-21). Two slots of one filament on two trays
+    are two entries; a slot the mapping leaves out (``-1``, beyond it, no number)
+    has no ``tray`` key at all.
     """
     pairs: list[dict] = []
     for filament in filaments or ():
@@ -413,6 +427,54 @@ def filament_pairs(filaments: list[dict] | None) -> list[dict] | None:
             "type": str(filament.get("type") or "").strip() or None,
             "color": str(filament.get("color") or "").strip() or None,
         }
-        if (pair["type"] or pair["color"]) and pair not in pairs:
+        if not (pair["type"] or pair["color"]):
+            continue
+        tray = mapped_tray(filament.get("slot_id"), pair["type"], mapping, snapshot)
+        if tray is not None:
+            pair["tray"] = tray
+        if pair not in pairs:
             pairs.append(pair)
     return pairs or None
+
+
+def mapped_tray(
+    slot_id: object, slot_type: str | None, mapping: list | None, snapshot: PrinterFeedSnapshot | None
+) -> dict | None:
+    """The tray a mapping sends slicer slot ``slot_id`` (1-based) to, as a queue row shows it.
+
+    ``mapping[slot_id - 1]`` is the slot's global tray (``archive_colors`` reads it the
+    same way); anything but a non-negative number there is no tray. The content is the
+    feed snapshot's — what routing judges, the spool's material and colour — and
+    ``mismatch`` is routing's own predicate (``filament_types_compatible``). A tray the
+    snapshot does not list is ``empty`` only when the printer is heard from and reports
+    that kind of input; otherwise (disconnected, an incomplete report, a direct rack,
+    which leaves out a tray of unknown colour) its content is simply unknown.
+    """
+    from backend.app.services.spool_assignment_notifications import _slot_label_from_global_tray
+
+    if not isinstance(slot_id, int) or isinstance(slot_id, bool) or slot_id < 1 or not isinstance(mapping, list):
+        return None
+    if slot_id > len(mapping):
+        return None
+    tray_id = mapping[slot_id - 1]
+    if not isinstance(tray_id, int) or isinstance(tray_id, bool) or tray_id < 0:
+        return None
+    layout = snapshot.layout if snapshot is not None else None
+    tray = {
+        "label": _slot_label_from_global_tray(tray_id, layout),
+        "type": None,
+        "color": None,
+        "mismatch": False,
+        "empty": False,
+    }
+    if snapshot is None or not snapshot.connected:
+        return tray
+    source = next((s for s in snapshot.sources if s.id == tray_id), None)
+    if source is not None:
+        tray["type"] = (source.reported_material or source.material or "").strip() or None
+        tray["color"] = (source.color or "").strip() or None
+        tray["mismatch"] = bool(slot_type) and not filament_types_compatible(source.material, slot_type)
+        return tray
+    reports = snapshot.external_known if snapshot.layout.is_external(tray_id) else snapshot.ams_known
+    tray["empty"] = reports and not snapshot.incomplete and not snapshot.layout.direct_rack
+    return tray

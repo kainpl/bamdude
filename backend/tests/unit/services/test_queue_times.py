@@ -452,3 +452,97 @@ def test_the_filament_pairs_keep_each_material_with_its_colour():
     ]
     assert queue_times.filament_pairs([{"type": "PLA", "color": "#FFFFFF", "used_g": 0}]) is None
     assert queue_times.filament_pairs(None) is None
+
+
+def a_feed(*sources, connected=True):
+    from backend.app.services.printer_feed_snapshot import PrinterFeedSnapshot
+
+    return PrinterFeedSnapshot(1, "P1S", connected, 1, "r", True, True, True, tuple(sources))
+
+
+def a_tray(tray_id, material, color):
+    from backend.app.services.printer_feed_snapshot import FeedSource
+
+    return FeedSource(id=tray_id, kind="ams", material=material, color=color, reported_material=material)
+
+
+def test_a_mapped_filament_names_the_tray_it_takes():
+    # The owner's report (2026-12-21): a row pinned to the PETG in A2 still read «PETG · Cyan»,
+    # the file's colour, with nothing about the spool it will print from. A mapped slot now
+    # carries its tray: the label people read, what the printer holds there, and whether that
+    # material may stand in for the file's (routing's own predicate).
+    filaments = [
+        {"slot_id": 1, "type": "PETG", "color": "#00FFFF", "used_g": 3.0},
+        {"slot_id": 2, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 3, "type": "PLA", "color": "#000000", "used_g": 1.0},
+        {"slot_id": 4, "type": "PLA", "color": "#FF0000", "used_g": 1.0},
+    ]
+    feed = a_feed(a_tray(1, "PETG", "4A4A4AFF"), a_tray(4, "PETG", "FFFFFFFF"))
+
+    assert queue_times.filament_pairs(filaments, mapping=[1, 4, -1, 2], snapshot=feed) == [
+        {
+            "type": "PETG",
+            "color": "#00FFFF",
+            "tray": {"label": "A2", "type": "PETG", "color": "4A4A4AFF", "mismatch": False, "empty": False},
+        },
+        {
+            "type": "PLA",
+            "color": "#FFFFFF",
+            "tray": {"label": "B1", "type": "PETG", "color": "FFFFFFFF", "mismatch": True, "empty": False},
+        },
+        # -1: the slot is not mapped, so the row names no tray for it.
+        {"type": "PLA", "color": "#000000"},
+        # A2's neighbour A3 holds nothing on a printer that reports its trays.
+        {
+            "type": "PLA",
+            "color": "#FF0000",
+            "tray": {"label": "A3", "type": None, "color": None, "mismatch": False, "empty": True},
+        },
+    ]
+
+
+def test_a_tray_of_a_printer_not_heard_from_is_named_only():
+    # Disconnected, the feed knows nothing: the label is the mapping's, the content unknown, never «empty».
+    filaments = [{"slot_id": 1, "type": "PETG", "color": "#00FFFF", "used_g": 3.0}]
+    for feed in (a_feed(connected=False), None):
+        assert queue_times.filament_pairs(filaments, mapping=[1], snapshot=feed) == [
+            {
+                "type": "PETG",
+                "color": "#00FFFF",
+                "tray": {"label": "A2", "type": None, "color": None, "mismatch": False, "empty": False},
+            }
+        ]
+
+
+def test_two_slots_of_one_filament_on_two_trays_are_two_entries():
+    filaments = [
+        {"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 2, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 3, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+    ]
+    feed = a_feed(a_tray(0, "PLA", "FFFFFFFF"), a_tray(1, "PLA", "FFFFFFFF"))
+    pairs = queue_times.filament_pairs(filaments, mapping=[0, 1, 1], snapshot=feed)
+    assert [pair["tray"]["label"] for pair in pairs] == ["A1", "A2"]
+
+
+def test_no_mapping_or_a_slot_beyond_it_names_no_tray():
+    filaments = [
+        {"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 5, "type": "PETG", "color": "#000000", "used_g": 1.0},
+        {"type": "ABS", "color": "#FF0000", "used_g": 1.0},
+    ]
+    feed = a_feed(a_tray(0, "PLA", "FFFFFFFF"))
+    assert queue_times.filament_pairs(filaments, mapping=None, snapshot=feed) == [
+        {"type": "PLA", "color": "#FFFFFF"},
+        {"type": "PETG", "color": "#000000"},
+        {"type": "ABS", "color": "#FF0000"},
+    ]
+    assert queue_times.filament_pairs(filaments, mapping=[0, "x"], snapshot=feed) == [
+        {
+            "type": "PLA",
+            "color": "#FFFFFF",
+            "tray": {"label": "A1", "type": "PLA", "color": "FFFFFFFF", "mismatch": False, "empty": False},
+        },
+        {"type": "PETG", "color": "#000000"},
+        {"type": "ABS", "color": "#FF0000"},
+    ]

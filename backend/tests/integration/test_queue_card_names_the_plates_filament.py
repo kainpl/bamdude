@@ -195,3 +195,23 @@ async def test_a_row_naming_no_plate_keeps_the_files_description(
     row = await row_of(async_client, item.id)
     assert (row["filament_type"], row["filament_color"]) == ("PLA", BLACK)
     assert row["filaments"] is None
+
+
+async def test_a_mapped_row_names_the_tray_each_filament_takes(
+    async_client, db_session, tmp_path, printer_factory, monkeypatch
+):
+    # The owner's report (2026-12-21): the row kept saying the file's colour after the
+    # person pinned the slot to a tray. Plate 2 prints slot 1; the pin sends it to the
+    # printer's external spool (254), which holds blue PLA.
+    _unused, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    source = await a_library_file(db_session, tmp_path)
+    item = await a_legacy_row(db_session, queue, library_file_id=source.id, plate_id=2, ams_mapping="[254, -1]")
+
+    row = await row_of(async_client, item.id)
+    assert row["filaments"] == [
+        {
+            "type": "PLA",
+            "color": GREY,
+            "tray": {"label": "Ext-L", "type": "PLA", "color": "0000FF", "mismatch": False, "empty": False},
+        }
+    ]
