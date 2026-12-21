@@ -452,3 +452,202 @@ def test_the_filament_pairs_keep_each_material_with_its_colour():
     ]
     assert queue_times.filament_pairs([{"type": "PLA", "color": "#FFFFFF", "used_g": 0}]) is None
     assert queue_times.filament_pairs(None) is None
+
+
+def a_feed(*sources, connected=True, model="P1S", backup=None, groups=None):
+    from backend.app.services.printer_feed_snapshot import PrinterFeedSnapshot
+
+    return PrinterFeedSnapshot(
+        1,
+        model,
+        connected,
+        1,
+        "r",
+        True,
+        True,
+        True,
+        tuple(sources),
+        backup_enabled=backup,
+        backup_membership=groups or {},
+    )
+
+
+def a_tray(tray_id, material, color):
+    from backend.app.services.printer_feed_snapshot import FeedSource
+
+    return FeedSource(id=tray_id, kind="ams", material=material, color=color, reported_material=material)
+
+
+def a_plan(trays, overrides=(), twins=False):
+    return queue_times.TrayPlan(trays=trays, overrides=tuple(overrides), twins=twins)
+
+
+def a_row(*, routing=None, mapping=None, status="pending", started=False):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        filament_routing=routing,
+        ams_mapping=mapping,
+        use_ams=True,
+        status=status,
+        started_at=datetime(2026, 12, 21) if started else None,
+    )
+
+
+def an_intent(mode, pins=None, overrides=()):
+    from backend.app.services.filament_policy import serialize_policy
+    from backend.app.services.filament_routing import RoutingPolicy
+
+    return serialize_policy(RoutingPolicy(mode=mode, physical_pins=pins or {}, filament_overrides=tuple(overrides)))
+
+
+def a_tray_entry(label, type_=None, color=None, *, mismatch=False, empty=False, backups=(), wanted=None):
+    return {
+        "label": label,
+        "type": type_,
+        "color": color,
+        "mismatch": mismatch,
+        "empty": empty,
+        "backups": list(backups),
+        "wanted": wanted,
+    }
+
+
+def test_only_a_pinned_row_or_a_sent_one_has_trays_to_name():
+    # A row whose routing is automatic keeps the dialog's suggestion in ``ams_mapping``;
+    # the dispatcher plans again at the start, so that array names no tray the row will take.
+    assert queue_times.row_tray_plan(a_row(routing=an_intent("auto"), mapping="[1, 4]")) is None
+    pinned = a_row(routing=an_intent("pinned", {1: {"source_id": 1}, 2: {"source_id": 4}}), mapping="[7, 7]")
+    assert queue_times.row_tray_plan(pinned) == a_plan({1: 1, 2: 4}, twins=True)
+    # A row written before the intent existed: its mapping is its pin (``queue_policy``), no twins.
+    assert queue_times.row_tray_plan(a_row(mapping="[1, -1, 4]")) == a_plan({1: 1, 3: 4})
+    # Sent: the mapping the dispatch recorded is the trays it prints from, whatever the intent.
+    sent = a_row(routing=an_intent("auto"), mapping="[2, 5]", status="printing", started=True)
+    assert queue_times.row_tray_plan(sent) == a_plan({1: 2, 2: 5})
+    # A retried row is pending again: the last run's mapping is no plan of the next one.
+    retried = a_row(routing=an_intent("auto"), mapping="[2, 5]", started=True)
+    assert queue_times.row_tray_plan(retried) is None
+
+
+def test_a_mapped_filament_names_the_tray_it_takes():
+    # The owner's report (2026-12-21): a row pinned to the PETG in A2 still read «PETG · Cyan»,
+    # the file's colour, with nothing about the spool it will print from. A mapped slot now
+    # carries its tray: the label people read, what the printer holds there, and whether that
+    # material may stand in for the file's (routing's own predicate).
+    filaments = [
+        {"slot_id": 1, "type": "PETG", "color": "#00FFFF", "used_g": 3.0},
+        {"slot_id": 2, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 3, "type": "PLA", "color": "#000000", "used_g": 1.0},
+        {"slot_id": 4, "type": "PLA", "color": "#FF0000", "used_g": 1.0},
+    ]
+    feed = a_feed(a_tray(1, "PETG", "4A4A4AFF"), a_tray(4, "PETG", "FFFFFFFF"))
+
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1, 2: 4, 4: 2}), snapshot=feed) == [
+        {"type": "PETG", "color": "#00FFFF", "tray": a_tray_entry("A2", "PETG", "4A4A4AFF")},
+        {
+            "type": "PLA",
+            "color": "#FFFFFF",
+            "tray": a_tray_entry("B1", "PETG", "FFFFFFFF", mismatch=True, wanted="PLA"),
+        },
+        # Not in the plan: the row names no tray for it.
+        {"type": "PLA", "color": "#000000"},
+        # A3 reports no filament on a printer that reports its trays.
+        {"type": "PLA", "color": "#FF0000", "tray": a_tray_entry("A3", empty=True)},
+    ]
+
+
+def test_a_tray_of_a_printer_not_heard_from_is_named_only():
+    # Disconnected, the feed knows nothing: the label is the plan's, the content unknown, never «empty».
+    filaments = [{"slot_id": 1, "type": "PETG", "color": "#00FFFF", "used_g": 3.0}]
+    for feed in (a_feed(connected=False), None):
+        assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}), snapshot=feed) == [
+            {"type": "PETG", "color": "#00FFFF", "tray": a_tray_entry("A2")}
+        ]
+
+
+def test_the_tray_is_judged_against_what_routing_asks_for():
+    # An override asks the channel for another material; a support filament the library
+    # stored by its base type is the support tray's when the tray's own type says so.
+    filaments = [
+        {"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 2, "type": "PLA", "color": "#000000", "used_g": 1.0},
+        {"slot_id": 3, "type": "PLA", "color": "#FF0000", "used_g": 1.0, "tray_info_idx": "GFL99"},
+    ]
+    feed = a_feed(a_tray(0, "PETG", "FFFFFFFF"), a_tray(1, "PLA-S", "000000FF"), a_tray(2, "PLA-S", "FF0000FF"))
+    plan = a_plan({1: 0, 2: 1, 3: 2}, overrides=[{"slot_id": 1, "type": "PETG"}])
+    pairs = queue_times.filament_pairs(filaments, plan=plan, snapshot=feed)
+    # A known ordinary PLA (its family says so) on a support tray is a mismatch.
+    assert [pair["tray"]["mismatch"] for pair in pairs] == [False, False, True]
+    assert pairs[2]["tray"]["wanted"] == "PLA"
+    # The tray is judged against the override's material, and the hint names that one.
+    plan = a_plan({1: 1}, overrides=[{"slot_id": 1, "type": "PETG"}])
+    assert queue_times.filament_pairs(filaments[:1], plan=plan, snapshot=feed)[0]["tray"]["wanted"] == "PETG"
+
+
+def test_an_empty_pinned_tray_names_the_backup_trays_that_may_feed_it():
+    # The pinned tray stays what it is – no filament – and the AMS Backup trays of a
+    # material routing may take are named as possible feeders, never as the choice:
+    # routing also weighs a forced colour, the nozzle and the author's filaments.
+    filaments = [{"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0}]
+    feed = a_feed(
+        a_tray(2, "PLA", "FFFFFFFF"),
+        a_tray(3, "PETG", "FFFFFFFF"),
+        backup=True,
+        groups={1: (1, 2, 3), 2: (1, 2, 3), 3: (1, 2, 3)},
+    )
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}, twins=True), snapshot=feed) == [
+        {"type": "PLA", "color": "#FFFFFF", "tray": a_tray_entry("A2", empty=True, backups=["A3"])}
+    ]
+    # A report the printer has not finished says nothing of the tray, nor of who may feed it.
+    from dataclasses import replace
+
+    partial = replace(feed, incomplete=True)
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}, twins=True), snapshot=partial)[0][
+        "tray"
+    ] == a_tray_entry("A2")
+    # A row without an intent is held to its own tray: routing takes no twin for it.
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}), snapshot=feed)[0]["tray"] == a_tray_entry(
+        "A2", empty=True
+    )
+
+
+def test_a_single_nozzle_printers_external_spool_is_ext():
+    filaments = [{"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0}]
+    feed = a_feed(a_tray(254, "PLA", "FFFFFFFF"), model="P1P")
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 254}), snapshot=feed)[0]["tray"]["label"] == "Ext"
+    dual = a_feed(a_tray(254, "PLA", "FFFFFFFF"), model="H2D")
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 254}), snapshot=dual)[0]["tray"]["label"] == "Ext-L"
+
+
+def test_two_slots_of_one_filament_on_two_trays_are_two_entries():
+    filaments = [
+        {"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 2, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+        {"slot_id": 3, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0},
+    ]
+    feed = a_feed(a_tray(0, "PLA", "FFFFFFFF"), a_tray(1, "PLA", "FFFFFFFF"))
+    pairs = queue_times.filament_pairs(filaments, plan=a_plan({1: 0, 2: 1, 3: 1}), snapshot=feed)
+    assert [pair["tray"]["label"] for pair in pairs] == ["A1", "A2"]
+
+
+def test_no_plan_names_no_tray():
+    filaments = [{"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0}, {"type": "ABS", "used_g": 1.0}]
+    feed = a_feed(a_tray(0, "PLA", "FFFFFFFF"))
+    assert queue_times.filament_pairs(filaments, plan=None, snapshot=feed) == [
+        {"type": "PLA", "color": "#FFFFFF"},
+        {"type": "ABS", "color": None},
+    ]
+
+
+def test_one_listing_reads_a_printers_feed_once(monkeypatch):
+    from backend.app.services.printer_manager import printer_manager
+
+    calls = []
+    monkeypatch.setattr(printer_manager, "get_feed_snapshot", lambda pid: calls.append(pid) or a_feed())
+    queue_times._DISPLAY_FEEDS.clear()
+    for _ in range(5):
+        queue_times.display_feed(7)
+    queue_times.display_feed(8)
+    assert calls == [7, 8]
+    queue_times._DISPLAY_FEEDS.clear()

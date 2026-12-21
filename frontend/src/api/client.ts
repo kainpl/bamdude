@@ -8410,6 +8410,28 @@ export type CalibrationMode = 'off' | 'auto' | 'on';
 export type QueueSourceStorage = 'ready' | 'preparing' | 'legacy' | 'broken' | 'exempt';
 
 // Print Queue types
+/** The tray a queue row's slot takes – pinned, or as sent – as the printer's feed shows it (null: not known). */
+export interface QueueRowTray {
+  label: string;
+  type: string | null;
+  color: string | null;
+  /** The tray holds a material the file's filament cannot be printed with (routing's rule). */
+  mismatch: boolean;
+  /** The printer reports this kind of input and no filament type in this tray. */
+  empty: boolean;
+  /** For such a tray: the AMS Backup trays of a fitting material that may feed it (candidates, not routing's pick). */
+  backups: string[];
+  /** On a mismatch, the material routing asks this filament's channel for (an override's, if one asks). */
+  wanted: string | null;
+}
+
+export interface QueueRowFilament {
+  type: string | null;
+  color: string | null;
+  /** Only for a slot whose tray is decided: a pin, or the dispatch's plan. */
+  tray?: QueueRowTray;
+}
+
 export interface PrintQueueItem {
   /** Waiting, and its own copy is not its file's current bytes. */
   on_previous_version?: boolean;
@@ -8517,7 +8539,7 @@ export interface PrintQueueItem {
   filament_type?: string | null;
   filament_color?: string | null;
   /** Each filament the row's plate uses, material and colour together (#3742); null when unknown. */
-  filaments?: { type: string | null; color: string | null }[] | null;
+  filaments?: QueueRowFilament[] | null;
   sliced_for_model?: string | null;
   bed_type?: string | null; // Build plate type for this item/plate (#1281)
   created_by_id?: number | null;

@@ -9,6 +9,7 @@ file's metadata + plate.
 """
 
 import logging
+import time
 import zipfile
 from collections import OrderedDict
 from pathlib import Path
@@ -21,8 +22,10 @@ import defusedxml.ElementTree as ET
 from backend.app.core.config import settings
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
+from backend.app.services.printer_feed_snapshot import PrinterFeedSnapshot
 from backend.app.services.product_composition import plate_filaments
 from backend.app.services.queue_source_descriptor import QueueSourceDescriptor
+from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type, support_slot_type
 from backend.app.utils.threemf_tools import (
     extract_bed_type_from_3mf,
     extract_filament_usage_from_3mf,
@@ -397,12 +400,94 @@ def filament_badge(filaments: list[dict] | None) -> tuple[str | None, str | None
     return ", ".join(types) or None, ",".join(colors) or None
 
 
-def filament_pairs(filaments: list[dict] | None) -> list[dict] | None:
+class TrayPlan(NamedTuple):
+    """The trays a queue row's slots will take, as far as anything has decided them.
+
+    ``trays``: slicer slot (1-based) → global tray id. ``overrides``: the intent's
+    filament overrides, so a tray is judged against what routing asks the channel
+    for. ``twins``: an empty pinned tray may be fed from its AMS Backup twin, as
+    routing allows for a row with an intent (``filament_routing.backup_twins``).
+    """
+
+    trays: dict[int, int]
+    overrides: tuple[dict, ...] = ()
+    twins: bool = False
+
+
+def _tray_ids(mapping: object) -> dict[int, int]:
+    """``mapping[slot_id - 1]`` is the slot's global tray (``archive_colors`` reads it so)."""
+    if not isinstance(mapping, list):
+        return {}
+    return {
+        slot: tray
+        for slot, tray in enumerate(mapping, 1)
+        if isinstance(tray, int) and not isinstance(tray, bool) and tray >= 0
+    }
+
+
+def row_tray_plan(item) -> TrayPlan | None:
+    """Which trays a queue row's slots take — only where something decided them.
+
+    A row the dispatch has sent (started, no longer pending) prints from the mapping
+    the dispatch recorded. A row still to run takes trays only by a pin
+    (``filament_policy.queue_policy``: the person's, or a row older than the intent,
+    whose mapping is its pin); an automatic row's ``ams_mapping`` is the dialog's
+    suggestion, or the last run's, and the dispatcher plans again at the start, so it
+    names no tray. ``None``: nothing to name.
+    """
+    from backend.app.services.filament_policy import decode, queue_policy
+
+    policy = queue_policy(item)
+    if item.status != "pending" and item.started_at is not None:
+        trays = _tray_ids(decode(item.ams_mapping))
+        return TrayPlan(trays, tuple(policy.filament_overrides)) if trays else None
+    if policy.mode != "pinned" or policy.review_required:
+        return None
+    trays = {
+        slot: pin["source_id"]
+        for slot, pin in policy.physical_pins.items()
+        if isinstance(pin.get("source_id"), int) and pin["source_id"] >= 0
+    }
+    if not trays:
+        return None
+    return TrayPlan(trays, tuple(policy.filament_overrides), twins=item.filament_routing is not None)
+
+
+# One listing asks for many rows of few printers; each mapped row would otherwise rebuild
+# its printer's whole feed snapshot. A second is shorter than any poll and longer than a listing.
+_DISPLAY_FEED_SECONDS = 1.0
+_DISPLAY_FEEDS: dict[int, tuple[float, PrinterFeedSnapshot]] = {}
+
+
+def display_feed(printer_id: int) -> PrinterFeedSnapshot:
+    """The printer's feed snapshot for showing a row's trays, read once per listing."""
+    from backend.app.services.printer_manager import printer_manager
+
+    now = time.monotonic()
+    cached = _DISPLAY_FEEDS.get(printer_id)
+    if cached is not None and now - cached[0] < _DISPLAY_FEED_SECONDS:
+        return cached[1]
+    feed = printer_manager.get_feed_snapshot(printer_id)
+    _DISPLAY_FEEDS[printer_id] = (now, feed)
+    return feed
+
+
+def filament_pairs(
+    filaments: list[dict] | None,
+    *,
+    plan: TrayPlan | None = None,
+    snapshot: PrinterFeedSnapshot | None = None,
+) -> list[dict] | None:
     """Each filament a plate uses as its material and colour together (upstream #3742).
 
     The badge above lists types and colours apart, each once, so «PLA · Bone White»
     cannot be read back off it. Same filter and order as the badge: positive usage,
     as listed; a pair is listed once. ``None`` when the plate names none in use.
+
+    A slot ``plan`` sends to a tray (``row_tray_plan``) also names that tray —
+    ``tray``, see ``mapped_tray`` — so the row says what it will print from, not only
+    what the file was sliced with (owner, 2026-12-21). Two slots of one filament on
+    two trays are two entries; a slot the plan leaves out has no ``tray`` key.
     """
     pairs: list[dict] = []
     for filament in filaments or ():
@@ -413,6 +498,97 @@ def filament_pairs(filaments: list[dict] | None) -> list[dict] | None:
             "type": str(filament.get("type") or "").strip() or None,
             "color": str(filament.get("color") or "").strip() or None,
         }
-        if (pair["type"] or pair["color"]) and pair not in pairs:
+        if not (pair["type"] or pair["color"]):
+            continue
+        tray = mapped_tray(filament, plan, snapshot) if plan is not None else None
+        if tray is not None:
+            pair["tray"] = tray
+        if pair not in pairs:
             pairs.append(pair)
     return pairs or None
+
+
+def _tray_label(tray_id: int, snapshot: PrinterFeedSnapshot | None) -> str:
+    from backend.app.services.spool_assignment_notifications import _slot_label_from_global_tray
+    from backend.app.utils.printer_models import is_dual_nozzle_model, normalize_model_name
+
+    layout = snapshot.layout if snapshot is not None else None
+    if (
+        tray_id in (254, 255)
+        and snapshot is not None
+        and not snapshot.layout.direct_rack
+        and not is_dual_nozzle_model(normalize_model_name(snapshot.model))
+    ):
+        return "Ext"  # one external input: no left or right to name
+    return _slot_label_from_global_tray(tray_id, layout)
+
+
+def _wanted_type(filament: dict, override: dict | None, held: str | None) -> str:
+    """The material routing asks this channel for (``filament_routing.effective_slots``).
+
+    A slot read without its preset id (a library row's stored metadata) cannot tell a
+    support filament from its base; the tray's own type decides then, as
+    ``support_slot_type`` lets a fingerprint do — a mismatch is only claimed when known.
+    """
+    if override and override.get("type"):
+        return routing_filament_type(override["type"], override.get("tray_info_idx"))
+    family = filament.get("tray_info_idx")
+    if family:
+        return routing_filament_type(filament.get("type"), family)
+    return support_slot_type(filament.get("type"), None, fingerprint_type=held)
+
+
+def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | None) -> dict | None:
+    """The tray ``plan`` sends ``filament``'s slot to, as a queue row shows it.
+
+    The content is the feed snapshot's — what routing judges, the spool's material
+    and colour — and ``mismatch`` is routing's own predicate against what it asks the
+    channel for. A tray the snapshot does not list holds no filament the printer
+    reports (``empty``) only when the printer is heard from and reports that kind of
+    input; otherwise (disconnected, an incomplete report, a direct rack, which leaves
+    out a tray of unknown colour) its content is simply unknown. For a tray the
+    printer lists no filament in, ``backups`` names the AMS Backup trays of a material
+    routing may take, when routing may feed this row from one (``plan.twins``) — as
+    candidates only: routing also weighs a forced colour, the nozzle and the author's
+    filaments, so the row never claims which one it takes.
+    ``wanted``: on a mismatch, the material routing asks the channel for.
+    """
+    from backend.app.services.filament_routing import backup_twins
+
+    slot_id = filament.get("slot_id")
+    if not isinstance(slot_id, int) or isinstance(slot_id, bool):
+        return None
+    tray_id = plan.trays.get(slot_id)
+    if tray_id is None:
+        return None
+    tray = {
+        "label": _tray_label(tray_id, snapshot),
+        "type": None,
+        "color": None,
+        "mismatch": False,
+        "empty": False,
+        "backups": [],
+        "wanted": None,
+    }
+    if snapshot is None or not snapshot.connected:
+        return tray
+    override = next((o for o in plan.overrides if o.get("slot_id") == slot_id), None)
+    sources = {s.id: s for s in snapshot.sources}
+    source = sources.get(tray_id)
+    if source is not None:
+        tray["type"] = (source.reported_material or source.material or "").strip() or None
+        tray["color"] = (source.color or "").strip() or None
+        wanted = _wanted_type(filament, override, source.material)
+        tray["mismatch"] = bool(wanted) and not filament_types_compatible(source.material, wanted)
+        if tray["mismatch"]:
+            tray["wanted"] = wanted  # an override's material, not the file's, when one asks
+        return tray
+    reports = snapshot.external_known if snapshot.layout.is_external(tray_id) else snapshot.ams_known
+    tray["empty"] = reports and not snapshot.incomplete and not snapshot.layout.direct_rack
+    if plan.twins and tray["empty"]:
+        tray["backups"] = [
+            _tray_label(twin.id, snapshot)
+            for twin in (sources[t] for t in sorted(backup_twins(tray_id, snapshot)) if t in sources)
+            if filament_types_compatible(twin.material, _wanted_type(filament, override, twin.material))
+        ]
+    return tray

@@ -3020,6 +3020,11 @@ export default {
     manualStart: 'Waits for a manual start',
     openFile: 'Open the file',
     grams: '{{grams}} g',
+    trayHint: 'Prints from {{tray}}',
+    trayMismatchHint: '{{tray}} holds {{held}} – the job asks for {{wanted}}',
+    trayEmpty: '{{tray}} – no filament type',
+    trayEmptyHint: 'The printer reports no filament type in {{tray}}',
+    trayEmptyBackupHint: 'The printer reports no filament type in {{tray}} – AMS Backup may feed from {{backups}}',
     status: {
       queued: 'Queued', held: 'On hold', failed: 'Failed', printing: 'Printing', paused: 'Paused', finished: 'Finished',
       skipped: 'Skipped', cancelled: 'Cancelled',
