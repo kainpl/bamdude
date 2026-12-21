@@ -3073,9 +3073,9 @@ export default {
     grams: '{{grams}} г',
     trayHint: 'Друкує з {{tray}}',
     trayMismatchHint: 'У {{tray}} – {{held}}, а завдання просить {{wanted}}',
-    trayEmpty: '{{tray}} – немає філаменту',
-    trayEmptyHint: 'Принтер не бачить філаменту в {{tray}}',
-    trayBackupHint: '{{pin}} порожній – AMS Backup подає з {{tray}}',
+    trayEmpty: '{{tray}} – тип філаменту не вказано',
+    trayEmptyHint: 'Принтер не повідомляє тип філаменту в {{tray}}',
+    trayEmptyBackupHint: 'Принтер не повідомляє тип філаменту в {{tray}} – AMS Backup може подати з {{backups}}',
     status: {
       queued: 'У черзі', held: 'Затримано', failed: 'Помилка', printing: 'Друкує', paused: 'На паузі', finished: 'Завершено',
       skipped: 'Пропущено', cancelled: 'Скасовано',

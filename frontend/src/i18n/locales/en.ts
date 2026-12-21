@@ -3022,9 +3022,9 @@ export default {
     grams: '{{grams}} g',
     trayHint: 'Prints from {{tray}}',
     trayMismatchHint: '{{tray}} holds {{held}} – the job asks for {{wanted}}',
-    trayEmpty: '{{tray}} – no filament',
-    trayEmptyHint: 'The printer reports no filament in {{tray}}',
-    trayBackupHint: '{{pin}} is empty – AMS Backup feeds from {{tray}}',
+    trayEmpty: '{{tray}} – no filament type',
+    trayEmptyHint: 'The printer reports no filament type in {{tray}}',
+    trayEmptyBackupHint: 'The printer reports no filament type in {{tray}} – AMS Backup may feed from {{backups}}',
     status: {
       queued: 'Queued', held: 'On hold', failed: 'Failed', printing: 'Printing', paused: 'Paused', finished: 'Finished',
       skipped: 'Skipped', cancelled: 'Cancelled',

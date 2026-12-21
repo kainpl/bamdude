@@ -546,8 +546,11 @@ def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | 
     channel for. A tray the snapshot does not list holds no filament the printer
     reports (``empty``) only when the printer is heard from and reports that kind of
     input; otherwise (disconnected, an incomplete report, a direct rack, which leaves
-    out a tray of unknown colour) its content is simply unknown. An empty pinned tray
-    of a row routing may feed from a twin names the twin, ``backup_for`` the pin.
+    out a tray of unknown colour) its content is simply unknown. For a tray the
+    printer lists no filament in, ``backups`` names the AMS Backup trays of a material
+    routing may take, when routing may feed this row from one (``plan.twins``) — as
+    candidates only: routing also weighs a forced colour, the nozzle and the author's
+    filaments, so the row never claims which one it takes.
     ``wanted``: on a mismatch, the material routing asks the channel for.
     """
     from backend.app.services.filament_routing import backup_twins
@@ -564,7 +567,7 @@ def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | 
         "color": None,
         "mismatch": False,
         "empty": False,
-        "backup_for": None,
+        "backups": [],
         "wanted": None,
     }
     if snapshot is None or not snapshot.connected:
@@ -572,15 +575,6 @@ def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | 
     override = next((o for o in plan.overrides if o.get("slot_id") == slot_id), None)
     sources = {s.id: s for s in snapshot.sources}
     source = sources.get(tray_id)
-    if source is None and plan.twins:
-        twins = [sources[t] for t in sorted(backup_twins(tray_id, snapshot)) if t in sources]
-        fitting = [
-            t for t in twins if filament_types_compatible(t.material, _wanted_type(filament, override, t.material))
-        ]
-        if twins:
-            source = (fitting or twins)[0]
-            tray["backup_for"] = tray["label"]
-            tray["label"] = _tray_label(source.id, snapshot)
     if source is not None:
         tray["type"] = (source.reported_material or source.material or "").strip() or None
         tray["color"] = (source.color or "").strip() or None
@@ -591,4 +585,10 @@ def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | 
         return tray
     reports = snapshot.external_known if snapshot.layout.is_external(tray_id) else snapshot.ams_known
     tray["empty"] = reports and not snapshot.incomplete and not snapshot.layout.direct_rack
+    if plan.twins:
+        tray["backups"] = [
+            _tray_label(twin.id, snapshot)
+            for twin in (sources[t] for t in sorted(backup_twins(tray_id, snapshot)) if t in sources)
+            if filament_types_compatible(twin.material, _wanted_type(filament, override, twin.material))
+        ]
     return tray

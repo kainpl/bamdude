@@ -502,14 +502,14 @@ def an_intent(mode, pins=None, overrides=()):
     return serialize_policy(RoutingPolicy(mode=mode, physical_pins=pins or {}, filament_overrides=tuple(overrides)))
 
 
-def a_tray_entry(label, type_=None, color=None, *, mismatch=False, empty=False, backup_for=None, wanted=None):
+def a_tray_entry(label, type_=None, color=None, *, mismatch=False, empty=False, backups=(), wanted=None):
     return {
         "label": label,
         "type": type_,
         "color": color,
         "mismatch": mismatch,
         "empty": empty,
-        "backup_for": backup_for,
+        "backups": list(backups),
         "wanted": wanted,
     }
 
@@ -585,11 +585,19 @@ def test_the_tray_is_judged_against_what_routing_asks_for():
     assert queue_times.filament_pairs(filaments[:1], plan=plan, snapshot=feed)[0]["tray"]["wanted"] == "PETG"
 
 
-def test_an_empty_pinned_tray_names_the_backup_twin_routing_takes():
+def test_an_empty_pinned_tray_names_the_backup_trays_that_may_feed_it():
+    # The pinned tray stays what it is – no filament – and the AMS Backup trays of a
+    # material routing may take are named as possible feeders, never as the choice:
+    # routing also weighs a forced colour, the nozzle and the author's filaments.
     filaments = [{"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_g": 1.0}]
-    feed = a_feed(a_tray(2, "PLA", "FFFFFFFF"), backup=True, groups={1: (1, 2), 2: (1, 2)})
+    feed = a_feed(
+        a_tray(2, "PLA", "FFFFFFFF"),
+        a_tray(3, "PETG", "FFFFFFFF"),
+        backup=True,
+        groups={1: (1, 2, 3), 2: (1, 2, 3), 3: (1, 2, 3)},
+    )
     assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}, twins=True), snapshot=feed) == [
-        {"type": "PLA", "color": "#FFFFFF", "tray": a_tray_entry("A3", "PLA", "FFFFFFFF", backup_for="A2")}
+        {"type": "PLA", "color": "#FFFFFF", "tray": a_tray_entry("A2", empty=True, backups=["A3"])}
     ]
     # A row without an intent is held to its own tray: routing takes no twin for it.
     assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}), snapshot=feed)[0]["tray"] == a_tray_entry(

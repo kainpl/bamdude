@@ -221,7 +221,7 @@ async def test_a_mapped_row_names_the_tray_each_filament_takes(
                 "color": "0000FF",
                 "mismatch": False,
                 "empty": False,
-                "backup_for": None,
+                "backups": [],
                 "wanted": None,
             },
         }

@@ -8417,10 +8417,10 @@ export interface QueueRowTray {
   color: string | null;
   /** The tray holds a material the file's filament cannot be printed with (routing's rule). */
   mismatch: boolean;
-  /** The printer reports this kind of input and no filament in this tray. */
+  /** The printer reports this kind of input and no filament type in this tray. */
   empty: boolean;
-  /** The pinned tray, empty, whose AMS Backup twin this is: routing feeds from the twin. */
-  backup_for: string | null;
+  /** For such a tray: the AMS Backup trays of a fitting material that may feed it (candidates, not routing's pick). */
+  backups: string[];
   /** On a mismatch, the material routing asks this filament's channel for (an override's, if one asks). */
   wanted: string | null;
 }
