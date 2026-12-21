@@ -225,4 +225,15 @@ describe('the breakdown window', () => {
     expect(await within(dialog).findByTestId('wear-row-0')).toHaveTextContent('AMS Bambu');
     expect(within(dialog).getByTestId('cost-total')).toHaveTextContent('$8.00');
   });
+
+  it('keeps its content off the window’s edges', async () => {
+    // The modal shell gives its body no padding of its own: the window asks for it.
+    chip(fields({ cost: 2, total_cost: 2 }));
+
+    await userEvent.click(screen.getByRole('button', { name: /\$2\.00/ }));
+    const dialog = await screen.findByRole('dialog');
+    const table = await within(dialog).findByTestId('cost-total');
+
+    expect(table.closest('.overflow-y-auto')).toHaveClass('p-4');
+  });
 });
