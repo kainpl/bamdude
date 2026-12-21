@@ -143,6 +143,26 @@ describe('QueueNewPage', () => {
     expect(sections.at(-1)?.id).toBe('auto-queue');
   });
 
+  it('says why a printer whose plate changer is empty gets nothing, by printer and in the list (upstream #3575)', async () => {
+    const user = userEvent.setup();
+    // Gamma has nothing queued: without the mark it would read as an idle printer with an empty queue.
+    server.use(http.get('/api/v1/queues/', () => HttpResponse.json([
+      queue(1, 'Alpha'), queue(2, 'Beta'), { ...queue(3, 'Gamma'), plate_changer_empty: true, plate_capacity: 8 },
+    ])));
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    // The list names it above the rows: it has none of its own.
+    expect(screen.getByTestId('queue-plate-changer-holds')).toHaveTextContent('Gamma');
+    expect(screen.getByText('Stopped').parentElement).toHaveTextContent('no plates 1');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const gamma = screen.getByText('Gamma').closest('section')!;
+    expect(within(gamma).getByTestId('queue-plate-changer-pill')).toBeInTheDocument();
+    expect(within(gamma).getByTestId('queue-plate-changer-hold')).toBeInTheDocument();
+    expect(screen.queryByTestId('queue-plate-changer-holds')).not.toBeInTheDocument();
+    const alpha = screen.getByText('Alpha').closest('section')!;
+    expect(within(alpha).queryByTestId('queue-plate-changer-pill')).not.toBeInTheDocument();
+  });
+
   it('shows the slots of the staggered start, per group, while the stagger is on', async () => {
     server.use(http.get('/api/v1/queue/stagger-state', () => HttpResponse.json({
       enabled: true,

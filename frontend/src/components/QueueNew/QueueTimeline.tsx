@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Pencil, Sparkles, XCircle } from 'lucide-react';
+import { Layers, Pencil, Sparkles, SquareStack, XCircle } from 'lucide-react';
 import { api } from '../../api/client';
 import type {
   AutoQueueItem,
@@ -229,12 +229,18 @@ export function QueueTimeline({
                   <div className="sticky left-0 z-10 flex shrink-0 flex-col justify-center border-r border-bambu-dark-tertiary bg-bambu-dark-secondary px-3"
                     style={{ width: LANE_LABEL_WIDTH }}>
                     <span className="truncate text-sm text-white">{queue.printer_name || `#${queue.printer_id}`}</span>
-                    {queue.printer_model && <span className="truncate text-[10px] text-bambu-gray">{queue.printer_model}</span>}
+                    {queue.plate_changer_empty ? (
+                      <span className="flex items-center gap-1 truncate text-[10px] text-red-700 dark:text-red-400"
+                        data-hint={t('queue.plateChanger.note')} data-testid={`timeline-plate-changer-${queue.printer_id}`}>
+                        <SquareStack className="h-2.5 w-2.5 shrink-0" />
+                        {t('printers.plateChanger.empty')}
+                      </span>
+                    ) : queue.printer_model && <span className="truncate text-[10px] text-bambu-gray">{queue.printer_model}</span>}
                   </div>
                   <div className="relative flex-1" style={{ width: trackWidth }}>
                     {bars.length === 0 && timeline && (
-                      <div className="absolute inset-0 flex items-center pl-2 text-[11px] text-bambu-gray/70">
-                        {t('queue.timeline.emptyQueue')}
+                      <div className={`absolute inset-0 flex items-center pl-2 text-[11px] ${queue.plate_changer_empty ? 'text-red-700 dark:text-red-400' : 'text-bambu-gray/70'}`}>
+                        {t(queue.plate_changer_empty ? 'queue.plateChanger.laneWaiting' : 'queue.timeline.emptyQueue')}
                       </div>
                     )}
                     {bars.map((bar) => {

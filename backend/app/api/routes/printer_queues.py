@@ -24,7 +24,7 @@ from backend.app.schemas.printer_queue import (
     QueueStatusSummary,
 )
 from backend.app.schemas.printer_tag import PrinterTagOut
-from backend.app.services import archive_listing
+from backend.app.services import archive_listing, plate_changer
 from backend.app.services.previous_print_gate import (
     acknowledge_newest_failure,
     blocking_failure_queue_ids,
@@ -41,6 +41,8 @@ router = APIRouter(prefix="/queues", tags=["queues"])
 def _to_response(
     queue: PrinterQueue, terminal_counts: dict[str, int], *, previous_print_failed: bool = False
 ) -> PrinterQueueResponse:
+    printer = queue.printer
+    counts_plates = printer is not None and plate_changer.counts(printer)
     return PrinterQueueResponse(
         id=queue.id,
         printer_id=queue.printer_id,
@@ -60,6 +62,9 @@ def _to_response(
         skipped_count=queue.skipped_count,
         total_count=terminal_counts.get("total_count", 0),
         previous_print_failed=previous_print_failed,
+        # The dispatch's own rule, read from the loaded printer row: the queue waits until a person refills it.
+        plate_changer_empty=counts_plates and plate_changer.is_empty(printer),
+        plate_capacity=printer.plate_capacity if counts_plates else None,
         created_at=queue.created_at,
         updated_at=queue.updated_at,
     )

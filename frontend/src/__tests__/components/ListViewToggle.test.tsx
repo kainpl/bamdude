@@ -45,6 +45,19 @@ describe('ListViewToggle', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('shows a count beside a mode, named for a screen reader, and nothing for zero', () => {
+    const { rerender } = render(<ListViewToggle value="cards" onChange={() => {}} options={[
+      options[0], { ...options[1], badge: 3, badgeLabel: 'Table: 3 waiting' },
+    ]} />);
+    expect(screen.getByTestId('view-badge-table')).toHaveTextContent('3');
+    expect(screen.getByRole('button', { name: 'Table: 3 waiting' })).toBeInTheDocument();
+    rerender(<ListViewToggle value="cards" onChange={() => {}} options={[
+      options[0], { ...options[1], badge: 0, badgeLabel: 'Table: 0 waiting' },
+    ]} />);
+    expect(screen.queryByTestId('view-badge-table')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Table' })).toBeInTheDocument();
+  });
+
   it('keeps labels visible in the stacked overflow menu', () => {
     render(<ListViewToggle value="cards" options={options} onChange={() => {}} inMenu />);
     expect(screen.getByRole('group')).toHaveClass('flex-col', 'w-full');

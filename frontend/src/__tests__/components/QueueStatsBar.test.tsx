@@ -42,6 +42,18 @@ describe('QueueStatsBar stopped queues and jobs waiting for a person', () => {
     expect(stopped).toHaveTextContent('error 2 · paused 2');
   });
 
+  it('counts a printer whose plate changer is empty, once, after its own error or pause', async () => {
+    render(<QueueStatsBar unassignedCount={0} belowQueues={[]} autoFailedCount={0} queues={[
+      queue(1, { plate_changer_empty: true }),
+      queue(2, { plate_changer_empty: true, status: 'error' }),
+      queue(3, { plate_changer_empty: true, is_paused: true }),
+      queue(4, {}),
+    ]} />);
+    const stopped = tile('Stopped');
+    expect(stopped).toHaveTextContent('3');
+    expect(stopped).toHaveTextContent('error 1 · paused 1 · no plates 1');
+  });
+
   it('counts the jobs standing below the queues and the AutoQueue failures, by state', async () => {
     const rows = ['failed', 'failed', 'skipped', 'cancelled', 'cancelled', 'cancelled'].map((status) => ({ status }));
     render(<QueueStatsBar unassignedCount={0} autoFailedCount={1} belowQueues={rows} queues={[

@@ -1,21 +1,19 @@
-import { useState } from 'react';
 import type { ComponentType } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { CircleCheck, Loader2, PackagePlus, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
+import { CircleCheck, Loader2, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
 import { api } from '../api/client';
 import type { QueueTodo, QueueTodoEntry, QueueTodoFilament, QueueTodoGroup, QueueTodoJob, QueueTodoKind } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { usePlateDefects } from '../hooks/usePlateDefects';
-import { invalidatePrinterFleet } from '../utils/printerFleetInvalidation';
 import { invalidateQueueViews } from '../utils/queryInvalidation';
 import { formatWeight } from '../utils/weight';
-import { ConfirmModal } from './ConfirmModal';
 import { PlateClearedIcon } from './icons/PlateClearedIcon';
 import { PlateDefectsRow } from './PlateDefectsRow';
+import { PlateRefillButton } from './PlateChangerHold';
 
 const KIND_ICON: Record<QueueTodoKind, ComponentType<{ className?: string }>> = {
   plate_clear: PlateClearedIcon,
@@ -82,48 +80,6 @@ function PlateClearAction({ printerId }: { printerId: number }) {
         {t('queue.clearPlateShort')}
       </button>
     </div>
-  );
-}
-
-/** A plate changer refilled and its bin emptied: the same call, right and question as the printer card's chip. */
-function RefillAction({ printerId, capacity }: { printerId: number; capacity: number | null }) {
-  const { t } = useTranslation();
-  const { hasPermission } = useAuth();
-  const { showToast } = useToast();
-  const queryClient = useQueryClient();
-  const [confirm, setConfirm] = useState(false);
-  const refill = useMutation({
-    mutationFn: () => api.refillPlates(printerId),
-    onSuccess: (updated) => {
-      showToast(t('printers.plateChanger.refilledToast', { capacity: updated.plate_capacity }));
-      void invalidatePrinterFleet(queryClient);
-      invalidateQueueViews(queryClient);
-    },
-    onError: (error: Error) => showToast(error.message || t('printers.plateChanger.refillFailed'), 'error'),
-  });
-  const canRefill = hasPermission('printers:clear_plate');
-  return (
-    <>
-      <button type="button" onClick={() => setConfirm(true)} className={ACTION} disabled={!canRefill || refill.isPending}
-        data-hint={canRefill ? undefined : t('queueTodo.noPlatePermission')} data-testid="todo-refill">
-        {refill.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <PackagePlus className="w-4 h-4" />}
-        {t('printers.plateChanger.refill')}
-      </button>
-      {/* At 0 the queue sends the printer nothing, so the reset never happens on a stray tap. */}
-      {confirm && (
-        <ConfirmModal
-          title={t('printers.plateChanger.refillConfirmTitle')}
-          message={t('printers.plateChanger.refillConfirmMessage', { capacity })}
-          confirmText={t('printers.plateChanger.refill')}
-          variant="warning"
-          onConfirm={() => {
-            refill.mutate();
-            setConfirm(false);
-          }}
-          onCancel={() => setConfirm(false)}
-        />
-      )}
-    </>
   );
 }
 
@@ -206,7 +162,7 @@ function EntryRow({ group, entry, onNavigate, onOpenQueue }: {
   if (entry.kind === 'plate_clear' && group.printer_id != null) {
     action = <PlateClearAction printerId={group.printer_id} />;
   } else if (entry.kind === 'plate_changer_empty' && group.printer_id != null) {
-    action = <RefillAction printerId={group.printer_id} capacity={entry.plate_capacity} />;
+    action = <PlateRefillButton printerId={group.printer_id} capacity={entry.plate_capacity} className={ACTION} testId="todo-refill" />;
   } else if (entry.kind === 'start_staged') {
     action = <StartActions jobs={jobs} />;
   } else if (group.printer_id != null) {

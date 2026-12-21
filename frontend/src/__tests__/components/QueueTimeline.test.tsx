@@ -69,6 +69,17 @@ describe('the queue timeline draws the server forecast', () => {
     expect(toggled).toBe(1);
   });
 
+  it('marks a lane whose plate changer is empty and says why its empty lane waits', async () => {
+    server.use(http.get('/api/v1/queue/timeline', () => HttpResponse.json({ ...served, bars: [], undrawn: [] })));
+    render(
+      <QueueTimeline queues={[{ ...queue, plate_changer_empty: true }]} items={[]} autoItems={[]} autoForecast
+        onToggleAutoForecast={() => {}} timeFormat="24h" onEditItem={() => {}} onCancelItem={() => {}} onCancelBatch={() => {}} />,
+    );
+    const lane = await screen.findByTestId('timeline-lane-3');
+    expect(within(lane).getByTestId('timeline-plate-changer-3')).toHaveTextContent('Plate changer empty');
+    expect(await within(lane).findByText('Queue waits: plate changer empty')).toBeInTheDocument();
+  });
+
   it('asks for the window it shows', async () => {
     const user = userEvent.setup();
     render(<Harness />);

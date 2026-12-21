@@ -195,7 +195,10 @@ describe('the Queue page’s «To do» view', () => {
     render(<QueueNewPage />);
 
     await user.click(await screen.findByRole('button', { name: 'Timeline' }));
-    await user.click(screen.getByRole('button', { name: 'To do' }));
+    // The view's button counts what it lists, as the navigation's «To do» does.
+    const todoButton = await screen.findByRole('button', { name: `To do: ${TODO.count}` });
+    expect(screen.getByTestId('view-badge-todo')).toHaveTextContent(String(TODO.count));
+    await user.click(todoButton);
 
     expect(await screen.findByTestId('queue-todo-list')).toBeInTheDocument();
     expect(window.location.search).toContain('view=todo');

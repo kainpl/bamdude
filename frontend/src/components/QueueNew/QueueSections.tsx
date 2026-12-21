@@ -17,6 +17,7 @@ import { queueResumePayload } from '../../utils/queueStatus';
 import { CopyQueueModal } from '../CopyQueueModal';
 import { LibraryPickerModal } from '../LibraryPickerModal';
 import { PreviousFailureHold } from '../PreviousFailureHold';
+import { PlateChangerHold, PlateChangerPill } from '../PlateChangerHold';
 import { QueueSequencer, type SequencedFile } from '../QueueSequencer';
 import { entryStatus, freeInSeconds, ISSUE_STATUSES, totalGrams, type IssueStatus, type Section } from './model';
 
@@ -161,7 +162,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
   );
 
   const empty = section.finished.length + section.active.length + section.failed.length + section.rows.length === 0;
-  const hasBody = !collapsed && (!empty || !!queue.previous_print_failed || queue.completed_count > 0);
+  const hasBody = !collapsed && (!empty || !!queue.previous_print_failed || !!queue.plate_changer_empty || queue.completed_count > 0);
 
   return (
     <section className={conveyor ? 'relative rounded-md border border-bambu-dark-tertiary bg-bambu-dark-secondary' : FRAME} data-live-status-printer-id={queue.printer_id} {...drop.handlers}>
@@ -178,6 +179,7 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
         {(!conveyor || !collapsed) && <SectionFigures section={section} now={now} />}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <StatusBadge status={queue.status} />
+          {queue.plate_changer_empty && <PlateChangerPill />}
           {queue.is_paused && (
             <span className="flex items-center gap-1 rounded bg-yellow-400/20 px-1.5 py-0.5 text-[10px] leading-tight text-yellow-700 dark:text-yellow-400">
               <Pause className="h-2.5 w-2.5" />
@@ -211,8 +213,10 @@ export function PrinterSection({ section, queue, status, now, collapsed, onToggl
         </div>
       </div>
       {conveyor && collapsed && queue.previous_print_failed && <PreviousFailureHold queue={queue} />}
+      {conveyor && collapsed && <PlateChangerHold queue={queue} />}
       {hasBody && <div className="space-y-2 p-2">
         <PreviousFailureHold queue={queue} />
+        <PlateChangerHold queue={queue} />
         {children}
         {!empty || queue.completed_count > 0 ? (
           <Link to={`/archives?printer=${queue.printer_id}`} data-hint={t('queueCard.footer.viewArchivesTitle')}
