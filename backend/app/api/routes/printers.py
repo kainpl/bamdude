@@ -777,7 +777,8 @@ async def update_printer(
     # The plate changer's capacity and count (upstream #3575): written by their one writer, not the loop below.
     from backend.app.services import plate_changer
 
-    plates_before = (printer.plate_capacity, printer.plates_remaining)
+    # Swap mode too: switching it decides whether the changer counts, so the queue page's empty mark moves with it.
+    plates_before = (printer.plate_capacity, printer.plates_remaining, printer.swap_mode_enabled)
     try:
         plates_reset, plates_clamp = plate_changer.apply_edit(printer, update_data)
     except ValueError as exc:
@@ -815,7 +816,7 @@ async def update_printer(
     await db.refresh(printer)
     if plates_reset:
         plate_changer.after_reset(printer_id)
-    if (printer.plate_capacity, printer.plates_remaining) != plates_before:
+    if (printer.plate_capacity, printer.plates_remaining, printer.swap_mode_enabled) != plates_before:
         await plate_changer.broadcast(printer_id, printer.plates_remaining, printer.plate_capacity)
 
     # A live view keeps the upstream it was opened on; a camera that changed must not go on being served

@@ -103,7 +103,7 @@ export function PlateChangerHolds({ queues }: { queues: readonly PrinterQueue[] 
     <div className="p-3 rounded-lg border border-red-400/30 bg-red-500/5 space-y-2 text-xs" data-testid="queue-plate-changer-holds">
       <p className="flex items-start gap-2 text-red-700 dark:text-red-400">
         <SquareStack className="w-4 h-4 flex-shrink-0 mt-0.5" />
-        <span>{t('queue.plateChanger.listNote', { count: empty.length })}</span>
+        <span>{t('queue.plateChanger.listNote')}</span>
       </p>
       <ul className="flex flex-wrap gap-2 pl-6">
         {empty.map((queue) => (

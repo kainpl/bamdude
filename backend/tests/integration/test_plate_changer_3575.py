@@ -265,10 +265,23 @@ class TestTheQueuePageSeesTheChanger:
     async def test_a_refill_clears_the_mark(self, async_client, db_session, printer_factory, pushed):
         printer = await _swap_printer(printer_factory, capacity=5, remaining=0)
         await self._queue(db_session, printer)
+        assert (await async_client.get(f"/api/v1/queues/{printer.id}")).json()["plate_changer_empty"] is True
 
         assert (await async_client.post(f"/api/v1/printers/{printer.id}/refill-plates")).status_code == 200
 
         assert (await async_client.get(f"/api/v1/queues/{printer.id}")).json()["plate_changer_empty"] is False
+
+    @pytest.mark.parametrize("swap", [False, True])
+    async def test_switching_swap_mode_tells_the_open_pages(
+        self, async_client, db_session, printer_factory, pushed, swap
+    ):
+        """Swap mode decides whether the changer counts, so the queue page's mark moves with it at once."""
+        printer = await _swap_printer(printer_factory, capacity=5, remaining=0, swap=not swap)
+
+        response = await async_client.patch(f"/api/v1/printers/{printer.id}", json={"swap_mode_enabled": swap})
+
+        assert response.status_code == 200, response.text
+        pushed.assert_awaited_once_with(printer.id, 0, 5)
 
 
 class TestTheEdit:

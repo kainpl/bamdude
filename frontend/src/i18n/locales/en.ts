@@ -2917,7 +2917,7 @@ export default {
     // A swap printer whose plate changer is empty: its queue waits (upstream #3575).
     plateChanger: {
       note: 'The plate changer is empty: this printer’s queue waits and AutoQueue gives it no work until the changer is refilled, its bin emptied and the count reset.',
-      listNote: 'Plate changer empty – these printers get no work from their queues or AutoQueue until it is refilled:',
+      listNote: 'Plate changer empty – no work from the queues or AutoQueue until it is refilled:',
       laneWaiting: 'Queue waits: plate changer empty',
     },
     repeatPrint: 'Repeat print',
