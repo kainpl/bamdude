@@ -277,6 +277,10 @@ class ArchiveResponse(BaseModel):
     energy_coverage: float | None = None
     # meter_stalled for an estimate; why for an unavailable figure.
     energy_reason: str | None = None
+    # The one figure the archive shows: filament + energy + wear, the parts that are known; None when
+    # none is, never 0. ``total_cost_is_estimate``: it is not exact yet («≈») – see services/archive_total_cost.
+    total_cost: float | None = None
+    total_cost_is_estimate: bool = False
 
     # Swap mode. ``swap_compatible`` keeps its old meaning; ``swap_compatibility_known``
     # says whether that False is a declaration or the unknown's (spec r4 §9). Both

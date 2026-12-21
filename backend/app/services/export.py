@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.models.archive import PrintArchive
 from backend.app.services.archive_list_query import archive_list_order, archive_list_where
+from backend.app.services.archive_total_cost import total_cost
 from backend.app.services.table_export import TableWriter
 from backend.app.utils.spreadsheet import csv_literal
 
@@ -46,6 +47,9 @@ class ExportService:
         "nozzle_temperature",
         "total_layers",
         "cost",
+        "energy_cost",
+        "wear_cost",
+        "total_cost",
         "designer",
         "tags",
         "notes",
@@ -73,6 +77,9 @@ class ExportService:
         "nozzle_temperature": "Nozzle Temp (°C)",
         "total_layers": "Total Layers",
         "cost": "Cost",
+        "energy_cost": "Energy Cost",
+        "wear_cost": "Wear Cost",
+        "total_cost": "Total Cost",
         "designer": "Designer",
         "tags": "Tags",
         "notes": "Notes",
@@ -175,6 +182,9 @@ class ExportService:
         for field in fields:
             if field == "project_name":
                 value = archive.project.name if archive.project else None
+            elif field == "total_cost":
+                # The figure the archive shows; ``cost`` stays the filament (spec archive-total-cost).
+                value = total_cost(archive.cost, archive.energy_cost, archive.wear_cost)
             elif field in ("started_at", "completed_at", "created_at"):
                 value = getattr(archive, field)
                 if value:

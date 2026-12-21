@@ -1,8 +1,5 @@
 import { AutoEjectBadge } from '../components/AutoEjectBadge';
-import { ArchiveEnergyFact } from '../components/ArchiveEnergy';
-import { ArchiveWearFact } from '../components/ArchiveWear';
-import { hasWearFact } from '../utils/archiveWear';
-import { hasEnergyFact } from '../utils/archiveEnergy';
+import { ArchiveCostTotal } from '../components/ArchiveCost';
 import { preheatNoteText } from '../utils/queuePreheat';
 import { RecoveryEndTime } from '../components/RecoveryEndTime';
 import { useState, useRef, useEffect, useCallback, useId } from 'react';
@@ -14,7 +11,6 @@ import {
   Trash2,
   Clock,
   Package,
-  Coins,
   Layers,
   Search,
   Filter,
@@ -78,7 +74,7 @@ import { openInSlicer, type SlicerType } from '../utils/slicer';
 import { printerLabel, comparePrinterLike } from '../utils/printerLabel';
 import { getArchiveStatusBadge } from '../utils/archiveStatus';
 import { ArchiveOutcomeBadge } from '../components/ArchiveOutcomeBadge';
-import { ArchiveCostFigure, ArchiveFactsLine } from '../components/ArchiveFactsLine';
+import { ArchiveFactsLine } from '../components/ArchiveFactsLine';
 import { useMarkOutcomeChecked } from '../hooks/useMarkOutcomeChecked';
 import { failureText } from '../utils/failureText';
 import { formatDateTime, formatDateOnly, type TimeFormat, type DateFormat, formatDuration } from '../utils/date';
@@ -1136,18 +1132,8 @@ function ArchiveCard({
               {archive.filament_used_grams.toFixed(1)}g
             </div>
           )}
-          {(archive.cost != null || hasEnergyFact(archive) || hasWearFact(archive)) && (
-            <div className="flex items-center gap-3 text-bambu-gray">
-              {archive.cost != null && (
-                <div className="flex items-center gap-1.5">
-                  <Coins className="w-3 h-3" />
-                  <ArchiveCostFigure archive={archive} currency={currency} />
-                </div>
-              )}
-              <ArchiveEnergyFact archive={archive} currency={currency} className="flex items-center gap-1.5" iconClassName="w-3 h-3" />
-              <ArchiveWearFact archive={archive} archiveId={archive.id} currency={currency} className="flex items-center gap-1.5" iconClassName="w-3 h-3" />
-            </div>
-          )}
+          {/* What the print cost: one figure that opens filament, energy and wear (spec archive-total-cost). */}
+          <ArchiveCostTotal archive={archive} currency={currency} className="flex items-center gap-1.5 text-bambu-gray" iconClassName="w-3 h-3" />
           {(archive.layer_height || archive.total_layers) && (
             <div className="flex items-center gap-1.5 text-bambu-gray">
               <Layers className="w-3 h-3" />

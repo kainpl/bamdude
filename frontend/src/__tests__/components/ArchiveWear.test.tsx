@@ -1,13 +1,13 @@
 /**
  * A print's wear says what it is made of (spec printer-depreciation): the printer's own counter
  * hours, charged as depreciation, at the rate without depreciation, or both. A print stamped
- * before the counter was kept (no `wear_hours`) keeps the hint it always had.
+ * before the counter was kept (no `wear_hours`) keeps the words it always had. The words stand
+ * beside the wear figure in the print's cost breakdown (spec archive-total-cost).
  */
 import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
 
-import { render } from '../utils';
-import { ArchiveWearFact } from '../../components/ArchiveWear';
+import i18n from '../../i18n';
+import { wearHint } from '../../utils/archiveWear';
 import type { ArchiveWearFields } from '../../utils/archiveWear';
 
 const fact = (fields: Partial<ArchiveWearFields>): ArchiveWearFields => ({
@@ -19,12 +19,9 @@ const fact = (fields: Partial<ArchiveWearFields>): ArchiveWearFields => ({
   ...fields,
 });
 
-function hintOf(archive: ArchiveWearFields): string {
-  render(<ArchiveWearFact archive={archive} currency="$" className="fact" iconClassName="icon" />);
-  return screen.getByText(/\$/).getAttribute('data-hint') ?? '';
-}
+const hintOf = (archive: ArchiveWearFields) => wearHint(archive, '$', i18n.t);
 
-describe('ArchiveWearFact', () => {
+describe('wearHint', () => {
   it('names a print charged by depreciation alone', () => {
     const hint = hintOf(fact({ wear_cost: 2, wear_hours: 2, wear_depreciation: 2, wear_depreciation_hours: 2 }));
 
@@ -62,31 +59,13 @@ describe('ArchiveWearFact', () => {
     expect(hint).not.toMatch(/depreciation \$/i);
   });
 
-  it('keeps the old hint for a print stamped before the counter was kept', () => {
+  it('keeps the old words for a print stamped before the counter was kept', () => {
     expect(hintOf(fact({ wear_cost: 1.25, wear_rate: 2 }))).toBe(
       'Printer wear charged to this print, at $2.00 per printing hour',
     );
   });
 
-  it('opens the rows of a print that wore accessories but was charged nothing', () => {
-    render(
-      <ArchiveWearFact
-        archive={{ ...fact({}), wear_rows_count: 2 }}
-        archiveId={7}
-        currency="$"
-        className="fact"
-        iconClassName="icon"
-      />,
-    );
-    const chip = screen.getByRole('button');
-    expect(chip).toHaveTextContent('–');
-    expect(chip.getAttribute('data-hint')).toBe('Nothing was charged for wear · What the print wore');
-  });
-
-  it('shows nothing for a print without a figure', () => {
-    const { container } = render(
-      <ArchiveWearFact archive={fact({})} currency="$" className="fact" iconClassName="icon" />,
-    );
-    expect(container).toBeEmptyDOMElement();
+  it('says nothing was charged for a print with no wear figure', () => {
+    expect(hintOf(fact({}))).toBe('Nothing was charged for wear');
   });
 });

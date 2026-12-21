@@ -30,6 +30,7 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart, ProductPlate
+from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
@@ -608,6 +609,32 @@ async def test_the_full_print_figure_is_named_only_where_usage_was_not_measured(
     for name, expected in (("unmeasured", True), ("measured", False), ("done", False)):
         detail = (await async_client.get(f"/api/v1/archives/{ids[name]}")).json()
         assert detail["cost_is_full_print"] is expected, name
+
+
+async def test_every_archive_answer_names_the_full_print_figure(
+    async_client, db_session, archive_factory, printer_factory
+):
+    # The search, an edit, the favourite mark and an order's prints answer through the same
+    # serializer as the list: a full-plate figure is named there too, and so is the total's «≈».
+    # («Checked» is only for a completed print, which never keeps a full-plate figure.)
+    printer = await printer_factory()
+    order = Project(name="Full figure order", status="active")
+    db_session.add(order)
+    await db_session.flush()
+    archive = await archive_factory(printer.id, print_name="unmeasured", status="failed", cost=4.5, project_id=order.id)
+    await db_session.commit()
+    url = f"/api/v1/archives/{archive.id}"
+
+    answers = {
+        "search": (await async_client.get("/api/v1/archives/search?q=unmeasured")).json()[0],
+        "patch": (await async_client.patch(url, json={"notes": "checked"})).json(),
+        "favorite": (await async_client.post(f"{url}/favorite")).json(),
+        "order": (await async_client.get(f"/api/v1/projects/{order.id}/archives")).json()[0],
+    }
+
+    for door, answer in answers.items():
+        assert answer["cost_is_full_print"] is True, door
+        assert answer["total_cost_is_estimate"] is True, door
 
 
 # --- the auto-queue door asks the reprint right too ------------------------------------------------------

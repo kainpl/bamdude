@@ -125,10 +125,13 @@ describe('ArchivesPage', () => {
   });
 
   describe('archive info', () => {
-    it('marks the cost of a print still running as an estimate, and no other', async () => {
+    it('shows one cost per print, the server’s total, marked when the server says it is not exact', async () => {
       const priced = [
-        { ...mockArchives[0], status: 'printing', cost: 12.5, cost_is_estimate: true },
-        { ...mockArchives[1], cost: 20, cost_is_estimate: false },
+        {
+          ...mockArchives[0], status: 'printing', cost: 12.5, cost_is_estimate: true, energy_cost: 1, energy_kwh: 0.5,
+          energy_status: 'measured', total_cost: 13.5, total_cost_is_estimate: true,
+        },
+        { ...mockArchives[1], cost: 20, cost_is_estimate: false, wear_cost: 2, total_cost: 22, total_cost_is_estimate: false },
       ];
       server.use(
         http.get('/api/v1/archives/', () =>
@@ -137,14 +140,14 @@ describe('ArchivesPage', () => {
       );
       render(<ArchivesPage />);
 
-      const estimate = await screen.findByText(/~.*12\.50/);
-      expect(estimate).toHaveAttribute(
-        'data-hint',
-        'Estimate at the default filament price. The cost is taken from the spools when the print ends.',
-      );
-      const final = screen.getByText(/20\.00/);
-      expect(final.textContent).not.toContain('~');
-      expect(final).not.toHaveAttribute('data-hint');
+      const estimate = await screen.findByText(/≈ .*13\.50/);
+      expect(estimate.closest('[data-hint]')?.getAttribute('data-hint')).toMatch(/estimate or still unknown/);
+      const final = screen.getByText(/22\.00/);
+      expect(final.textContent).not.toContain('≈');
+      expect(final.closest('[data-hint]')?.getAttribute('data-hint')).toMatch(/^What the print cost: filament, energy and wear/);
+      // The parts are not shown beside the total: they open from it.
+      expect(screen.queryByText(/12\.50/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/20\.00/)).not.toBeInTheDocument();
     });
 
     it('shows print time', async () => {

@@ -24,6 +24,7 @@ from backend.app.models.spool_usage_history import SpoolUsageHistory
 from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
 from backend.app.models.user import User
 from backend.app.services import spoolman_usage_history
+from backend.app.services.archive_total_cost import total_cost
 from backend.app.services.entity_codes import code_for
 from backend.app.services.farm_diagnostics import paging
 from backend.app.services.farm_diagnostics.access import DiagnosticError
@@ -64,11 +65,6 @@ def file_key(archive) -> str | None:
         return f"lib:{archive.library_file_id}"
     digest = archive.source_content_hash or archive.content_hash
     return f"hash:{digest}" if digest else None
-
-
-def known_sum(*values):
-    known = [value for value in values if value is not None]
-    return sum(known) if known else None
 
 
 def print_row(archive, *, printer_name, order, customer, product_id, user_name) -> dict:
@@ -113,7 +109,8 @@ def print_row(archive, *, printer_name, order, customer, product_id, user_name) 
             "kind": provenance.get("kind") if isinstance(provenance, dict) else None,
         },
         "wear_cost": archive.wear_cost,
-        "total_cost": known_sum(archive.cost, archive.energy_cost, archive.wear_cost),
+        # The archive card's own sum (``archive_total_cost``): the same figure, rounded the same way.
+        "total_cost": total_cost(archive.cost, archive.energy_cost, archive.wear_cost),
         "defective": archive.defective_count,
     }
 

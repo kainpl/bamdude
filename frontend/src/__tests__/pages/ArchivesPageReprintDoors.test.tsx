@@ -5,8 +5,8 @@
  *   (`plate_index`), not the first plate of its file.
  * - Scheduling an archive is a reprint of it: beside `queue:create` it needs the
  *   reprint right for that archive, as the server asks.
- * - A print that did not finish and was never measured says its cost is one
- *   full print's.
+ * - A print that did not finish and was never measured shows its cost as not
+ *   exact («≈», the server's mark); the breakdown names the full print's figure.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -66,8 +66,12 @@ const archive = (id: number, name: string, createdById: number | null, extra: Re
 const ARCHIVES = [
   archive(1, 'Mine', 5, { plate_index: 3 }),
   archive(2, 'Theirs', 8, { plate_index: 2 }),
-  archive(3, 'Unmeasured', 5, { status: 'failed', cost: 4.5, cost_is_full_print: true }),
-  archive(4, 'Measured', 5, { status: 'failed', cost: 1.25, cost_is_full_print: false }),
+  archive(3, 'Unmeasured', 5, {
+    status: 'failed', cost: 4.5, cost_is_full_print: true, total_cost: 4.5, total_cost_is_estimate: true,
+  }),
+  archive(4, 'Measured', 5, {
+    status: 'failed', cost: 1.25, cost_is_full_print: false, total_cost: 1.25, total_cost_is_estimate: false,
+  }),
 ];
 
 function cardOf(id: number): HTMLElement {
@@ -132,13 +136,13 @@ describe('ArchivesPage – print work from an archive', () => {
     expect(item).toHaveAttribute('data-hint', 'You do not have permission to reprint this archive');
   });
 
-  it('an unmeasured failed print says its cost is one full print’s', async () => {
+  it('an unmeasured failed print shows its cost as not exact', async () => {
     render(<ArchivesPage />);
     await waitFor(() => expect(cardOf(4)).not.toBeNull());
 
-    const hint = /cost of one full print/i;
-    expect(getByHint(hint, cardOf(3))).toHaveTextContent('4.50');
+    const hint = /estimate or still unknown/i;
+    expect(getByHint(hint, cardOf(3))).toHaveTextContent('≈ $4.50');
     expect(queryByHint(hint, cardOf(4))).toBeNull();
-    expect(within(cardOf(4)).getByText(/1\.25/)).toBeInTheDocument();
+    expect(within(cardOf(4)).getByText(/1\.25/).textContent).not.toContain('≈');
   });
 });

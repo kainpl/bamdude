@@ -26,6 +26,7 @@ from backend.app.core.timezones import day_bounds
 from backend.app.models.archive import PrintArchive
 from backend.app.models.printer import Printer
 from backend.app.services import archive_listing
+from backend.app.services.archive_total_cost import TOTAL_COST_SQL
 
 # What the list's «Failed» collection shows and «Hide failed» hides: every print
 # that ended without succeeding — the set the frontend's ``isFailureStatus``
@@ -39,9 +40,12 @@ LIST_FAILURE_STATUSES = ("failed", "aborted", "cancelled", "stopped")
 # ⚠️ ``actual_time_seconds``, not ``print_time_seconds``: the first is what the
 # print really took, the second is the slicer's estimate. Sorting a farm's
 # history by "longest print" should answer with reality.
+#
+# «cost» is the print's whole known cost — the one figure the list shows
+# (``archive_total_cost``), not the filament column alone.
 _MEASURED_SORTS: dict[str, tuple[object, str]] = {
-    "cost-desc": (PrintArchive.cost, "desc"),
-    "cost-asc": (PrintArchive.cost, "asc"),
+    "cost-desc": (TOTAL_COST_SQL, "desc"),
+    "cost-asc": (TOTAL_COST_SQL, "asc"),
     "energy-desc": (PrintArchive.energy_kwh, "desc"),
     "energy-asc": (PrintArchive.energy_kwh, "asc"),
     "filament-desc": (PrintArchive.filament_used_grams, "desc"),
