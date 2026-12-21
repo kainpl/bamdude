@@ -8,12 +8,15 @@
  *
  * Every `<Modal>` that is not a lightbox passes one of these:
  * 1. `bodyClassName` pads horizontally (`p-*` / `px-*`);
- * 2. its first child element pads horizontally, or is a `CardContent` /
- *    `CardHeader` (which do);
+ * 2. its first child is a `div` / `form` / `section` that always renders and
+ *    pads horizontally, or a `CardContent` / `CardHeader` (which do) — not a
+ *    field (an `<input className="px-3">` pads its own text, not the dialog),
+ *    not a branch of a condition (it may not be the one shown);
  * 3. the line above says where its padding lives instead —
  *    `// modal-body: panes` (or `{/* modal-body: panes *\/}`): `panes` (its own
- *    columns pad themselves), `table` (padded cells), `layout` (a padded block
- *    after an overlay or a nested dialog), `card` (a card on a transparent panel).
+ *    columns pad themselves), `table` (padded cells), `layout` (every branch
+ *    or block pads itself – a loading state and its content, a block after an
+ *    overlay or a nested dialog), `card` (a card on a transparent panel).
  */
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -21,7 +24,9 @@ import { join, relative, sep } from 'node:path';
 
 const SRC = join(process.cwd(), 'src');
 const MARKER = /(\/\/|\{\/\*)\s*modal-body:\s*(panes|table|layout|card)\b/;
-const PADS = /(?:^|[\s"'`{])(?:[a-z]+:)?(?:p|px)-(?:\d|\[)/;
+/** Horizontal padding on every screen: `p-4`, `px-6`, `p-[10px]` — not `p-0`, not only `sm:p-4`. */
+const PADS = /(?:^|[\s"'`{])(?:p|px)-(?:[1-9]|\[)/;
+const BLOCKS = new Set(['div', 'form', 'section']);
 const PADDED_COMPONENTS = new Set(['CardContent', 'CardHeader']);
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -80,10 +85,12 @@ function unpaddedDialogs(): string[] {
       if (PADS.test(body)) continue;
       const inner = src.slice(end, src.indexOf('</Modal>', end));
       const first = /<([A-Za-z][\w.]*)/.exec(inner);
-      if (first) {
+      // Only JSX comments may stand before it: a `{cond && (` or `{a ? (` is a branch.
+      const unconditional = first && inner.slice(0, first.index).replace(/\{\/\*[\s\S]*?\*\/\}/g, '').trim() === '';
+      if (first && unconditional) {
         if (PADDED_COMPONENTS.has(first[1])) continue;
         const firstTag = inner.slice(first.index, tagEnd(inner, first.index));
-        if (PADS.test(className(firstTag))) continue;
+        if (BLOCKS.has(first[1]) && PADS.test(className(firstTag))) continue;
       }
       offenders.push(`${rel}:${line}`);
     }

@@ -355,7 +355,7 @@ export function SparePartItemPage() {
           onClose={() => setValuing(null)}
           size="2xl"
         >
-          <ValuationSection subject={{ kind: 'instance', id: valuing.id }} currency={currency ?? ''} />
+          <ValuationSection subject={{ kind: 'instance', id: valuing.id }} currency={currency ?? ''} standalone />
         </Modal>
       )}
       {openAct !== null && <ActModal key={openAct} actId={openAct} onClose={() => setOpenAct(null)} />}

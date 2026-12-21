@@ -127,6 +127,7 @@ export function PlanFromFilesModal({ fileIds, onClose }: PlanFromFilesModalProps
   const fileName = (id: number) => preview.data?.files.find((f) => f.id === id)?.filename ?? `#${id}`;
 
   return (
+    // modal-body: layout
     <Modal
       onClose={close}
       labelledBy={headingId}

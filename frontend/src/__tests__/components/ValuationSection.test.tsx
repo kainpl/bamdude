@@ -177,6 +177,19 @@ describe('ValuationSection – a printer', () => {
     expect(preview).not.toHaveTextContent('$500.00');
   });
 
+  it('draws its top rule inside a form, and none as a dialog’s whole body', async () => {
+    // In a dialog the header already sets it off: a second rule below it stood 16 px lower.
+    const { container, unmount } = render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" />);
+    await screen.findByRole('button', { name: 'Commission' });
+    expect(container.firstElementChild).toHaveClass('border-t');
+    unmount();
+
+    const alone = render(<ValuationSection subject={{ kind: 'printer', id: 7 }} currency="$" standalone />);
+    await screen.findByRole('button', { name: 'Commission' });
+    expect(alone.container.firstElementChild).not.toHaveClass('border-t');
+    expect(alone.container.firstElementChild).not.toHaveClass('pt-4');
+  });
+
   it('never lets Enter in its fields submit the printer form around it', async () => {
     let submitted = 0;
     render(

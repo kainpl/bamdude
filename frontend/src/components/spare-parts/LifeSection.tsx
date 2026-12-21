@@ -154,7 +154,7 @@ export function LifeSection() {
           onClose={() => setValuing(null)}
           size="2xl"
         >
-          <ValuationSection subject={valuing.subject} currency={settings?.currency ?? ''} />
+          <ValuationSection subject={valuing.subject} currency={settings?.currency ?? ''} standalone />
         </Modal>
       )}
     </Card>

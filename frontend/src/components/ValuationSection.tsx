@@ -180,7 +180,17 @@ function useTexts(subject: ValuationSubject, basis: WearBasis | null): Texts {
   return (key, vars) => t(`spareParts.valuation.${key}`, { ...(vars ?? {}), unit, unitOne });
 }
 
-export function ValuationSection({ subject, currency }: { subject: ValuationSubject; currency: string }) {
+/** `standalone`: the section is a dialog's whole body, so it draws no top rule of its own – the
+ *  dialog's header already sets it off (inside a form or a page it follows other content). */
+export function ValuationSection({
+  subject,
+  currency,
+  standalone = false,
+}: {
+  subject: ValuationSubject;
+  currency: string;
+  standalone?: boolean;
+}) {
   const calls = endpoints(subject);
   const queryClient = useQueryClient();
   const { data, isError } = useQuery({ queryKey: calls.queryKey, queryFn: calls.load });
@@ -198,7 +208,7 @@ export function ValuationSection({ subject, currency }: { subject: ValuationSubj
     // The section may sit inside an edit form: Enter in its fields must not save (and close)
     // that form with the commissioning unsent.
     <div
-      className="space-y-3 border-t border-bambu-dark-tertiary pt-4"
+      className={standalone ? 'space-y-3' : 'space-y-3 border-t border-bambu-dark-tertiary pt-4'}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
       }}

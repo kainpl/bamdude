@@ -1262,6 +1262,7 @@ export function SpoolFormModal({
   const isPending = createMutation.isPending || bulkCreateMutation.isPending || updateMutation.isPending || deleteTagMutation.isPending || unassignMutation.isPending;
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       labelledBy={headingId}

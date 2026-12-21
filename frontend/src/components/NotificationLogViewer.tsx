@@ -83,6 +83,7 @@ export function NotificationLogViewer({ onClose }: NotificationLogViewerProps) {
   };
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       title={t('notifications.notificationLog')}
