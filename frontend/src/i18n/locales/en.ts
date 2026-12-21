@@ -2914,6 +2914,12 @@ export default {
       acknowledged: 'Failure acknowledged',
       nothingToAcknowledge: 'No failure was holding jobs on this printer',
     },
+    // A swap printer whose plate changer is empty: its queue waits (upstream #3575).
+    plateChanger: {
+      note: 'The plate changer is empty: this printer’s queue waits and AutoQueue gives it no work until the changer is refilled, its bin emptied and the count reset.',
+      listNote: 'Plate changer empty – these printers get no work from their queues or AutoQueue until it is refilled:',
+      laneWaiting: 'Queue waits: plate changer empty',
+    },
     repeatPrint: 'Repeat print',
     clearPlateShort: 'Clear plate',
     repeatPrintSuccess: 'Printing it again',
@@ -2949,13 +2955,14 @@ export default {
         failed: 'failed {{count}}',
         cancelled: 'cancelled {{count}}',
         skipped: 'skipped {{count}}',
+        noPlates: 'no plates {{count}}',
       },
       about: {
         printing: 'Printers whose queue is running a job right now.',
         pending: 'Jobs waiting in the printers’ own queues. The AutoQueue’s jobs are counted on their own tile.',
         awaitingRouting: 'AutoQueue jobs not yet dealt to a printer.',
         estimatedRemaining: 'When the last printer is free, by the server’s forecast: the prints running now, the printers’ queued jobs and the AutoQueue’s jobs dealt to them, one after another. A job without a time estimate adds nothing; the line below counts them.',
-        stopped: 'Printer queues that start no next job until someone presses Resume: halted by an error (a failed print or a failed send to the printer) or paused (by an operator or by the farm itself). A paused print does not count: its queue is still printing.',
+        stopped: 'Printer queues that start no next job until someone presses Resume: halted by an error (a failed print or a failed send to the printer) or paused (by an operator or by the farm itself). A printer whose plate changer is empty counts too: nothing goes to it until the changer is refilled. A paused print does not count: its queue is still printing.',
         attention: 'Jobs waiting for a person: the failed, cancelled and skipped jobs below the printers’ queues, and the AutoQueue’s failed jobs. Each stays until it is retried, returned to the queue or removed.',
       },
     },

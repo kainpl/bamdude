@@ -25,6 +25,7 @@ import { QueueTimeline } from '../components/QueueNew/QueueTimeline';
 import { StaggerBanner } from '../components/Queue/StaggerBanner';
 import { ListViewToggle } from '../components/ListViewToggle';
 import { QueueTodoList } from '../components/QueueTodoList';
+import { PlateChangerHolds } from '../components/PlateChangerHold';
 import { useQueueTodo } from '../hooks/useQueueTodo';
 
 import { OpenMonitorButton } from '../features/monitor/OpenMonitorButton';
@@ -740,7 +741,10 @@ export function QueueNewPage() {
           </button>
           {/* The app's one view switch, as on the Printers page. */}
           <ListViewToggle value={view} onChange={changeView}
-            options={VIEWS.map(({ id, icon, label }) => ({ value: id, icon, label: t(label) }))} />
+            options={VIEWS.map(({ id, icon, label }) => id === 'todo'
+              // What the waiting queues need a person for, counted as the view lists it.
+              ? { value: id, icon, label: t(label), badge: shownTodo?.count ?? 0, badgeLabel: t('queueTodo.badgeLabel', { count: shownTodo?.count ?? 0 }) }
+              : { value: id, icon, label: t(label) })} />
           <OpenMonitorButton view="queues" sort={view === 'printer' ? prefs.printerSort : undefined} />
           </div>
         </div>
@@ -857,6 +861,9 @@ export function QueueNewPage() {
             {nothingFound && filteredQueues.length > 0 && (
               <p className="py-4 text-center text-sm text-bambu-gray" data-testid="queue-no-jobs-match">{t('queueNew.search.noJobs')}</p>
             )}
+
+            {/* A printer stands in the list only by its jobs: one waiting for plates with nothing queued is named here. */}
+            {view === 'list' && <PlateChangerHolds queues={filteredQueues} />}
 
             {view === 'list' && totalRows === 0 && activeCount === 0 && model.failed.length === 0 && model.finished.length === 0 ? (
               !filtersActive && <p className="py-12 text-center text-bambu-gray">{t('queueNew.empty')}</p>

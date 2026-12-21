@@ -66,6 +66,9 @@ export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailed
     // itself). The rule of the card's own badge (``effective_queue_state``): an error first, then any pause.
     const error = queues?.filter(q => q.status === 'error').length ?? 0;
     const paused = queues?.filter(q => q.status !== 'error' && (q.is_paused || q.status === 'paused')).length ?? 0;
+    // A printer whose plate changer is empty takes no next job either, until someone refills it — counted once, after
+    // an error or a pause of its own.
+    const noPlates = queues?.filter(q => q.plate_changer_empty && q.status !== 'error' && !q.is_paused && q.status !== 'paused').length ?? 0;
     // Waiting for a person: the jobs standing below the queues and the AutoQueue's failed ones — unknown until both
     // are read, never a partial count.
     const below = (status: string) => belowQueues?.filter(row => row.status === status).length ?? 0;
@@ -73,11 +76,11 @@ export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailed
     const failed = below('failed') + (autoFailedCount ?? 0);
     const cancelled = below('cancelled');
     const skipped = below('skipped');
-    return { printing, pending, error, paused, known, failed, cancelled, skipped };
+    return { printing, pending, error, paused, noPlates, known, failed, cancelled, skipped };
   }, [queues, belowQueues, autoFailedCount]);
   const split = (parts: [string, number][]) =>
     parts.filter(([, count]) => count > 0).map(([key, count]) => t(`queue.stats.split.${key}`, { count })).join(' · ') || undefined;
-  const stopped = stats.error + stats.paused;
+  const stopped = stats.error + stats.paused + stats.noPlates;
   const attention = stats.failed + stats.cancelled + stats.skipped;
 
   const tiles: Tile[] = [
@@ -129,8 +132,8 @@ export function QueueStatsBar({ queues, unassignedCount, belowQueues, autoFailed
       icon: OctagonPause,
       label: t('queue.stats.stopped'),
       value: stopped,
-      tone: stats.error > 0 ? 'text-red-400' : stats.paused > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
-      hint: split([['error', stats.error], ['paused', stats.paused]]),
+      tone: stats.error + stats.noPlates > 0 ? 'text-red-400' : stats.paused > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-bambu-gray',
+      hint: split([['error', stats.error], ['paused', stats.paused], ['noPlates', stats.noPlates]]),
       about: t('queue.stats.about.stopped'),
     },
     {

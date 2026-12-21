@@ -8956,6 +8956,14 @@ export interface PrinterQueue {
    * Absent from an older server.
    */
   previous_print_failed?: boolean;
+  /**
+   * The printer's plate changer has no plate left, or a count the server could not book (upstream #3575): its own
+   * queue waits and AutoQueue passes it over until a person refills it. The dispatch's own rule. Absent from an
+   * older server.
+   */
+  plate_changer_empty?: boolean;
+  /** The changer's capacity while the printer counts plates, else null: what a refill resets the count to. */
+  plate_capacity?: number | null;
   created_at: string;
   updated_at: string;
 }

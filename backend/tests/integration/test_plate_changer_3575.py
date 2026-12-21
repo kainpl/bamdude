@@ -229,6 +229,48 @@ class TestTheRefill:
         assert (await async_client.post("/api/v1/printers/987654/refill-plates")).status_code == 404
 
 
+class TestTheQueuePageSeesTheChanger:
+    """The queue page says why an empty queue gets nothing: the printer queue carries the dispatch's own rule."""
+
+    @staticmethod
+    async def _queue(db_session, printer):
+        db_session.add(PrinterQueue(id=printer.id, printer_id=printer.id))
+        await db_session.commit()
+
+    @pytest.mark.parametrize(
+        ("swap", "capacity", "remaining", "unknown", "empty", "shown_capacity"),
+        [
+            (True, 5, 0, False, True, 5),
+            (True, 5, None, False, True, 5),
+            (True, 5, 3, True, True, 5),
+            (True, 5, 3, False, False, 5),
+            (False, 5, 0, False, False, None),
+            (True, None, 0, False, False, None),
+        ],
+    )
+    async def test_the_list_and_one_queue_carry_the_changer(
+        self, async_client, db_session, printer_factory, swap, capacity, remaining, unknown, empty, shown_capacity
+    ):
+        printer = await _swap_printer(printer_factory, capacity=capacity, remaining=remaining, swap=swap)
+        await self._queue(db_session, printer)
+        if unknown:
+            plate_changer._count_unknown.add(printer.id)
+
+        listed = next(q for q in (await async_client.get("/api/v1/queues/")).json() if q["printer_id"] == printer.id)
+        one = (await async_client.get(f"/api/v1/queues/{printer.id}")).json()
+
+        for body in (listed, one):
+            assert (body["plate_changer_empty"], body["plate_capacity"]) == (empty, shown_capacity)
+
+    async def test_a_refill_clears_the_mark(self, async_client, db_session, printer_factory, pushed):
+        printer = await _swap_printer(printer_factory, capacity=5, remaining=0)
+        await self._queue(db_session, printer)
+
+        assert (await async_client.post(f"/api/v1/printers/{printer.id}/refill-plates")).status_code == 200
+
+        assert (await async_client.get(f"/api/v1/queues/{printer.id}")).json()["plate_changer_empty"] is False
+
+
 class TestTheEdit:
     async def _patch(self, client, printer_id, body):
         return await client.patch(f"/api/v1/printers/{printer_id}", json=body)

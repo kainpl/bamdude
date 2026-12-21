@@ -50,6 +50,12 @@ class PrinterQueueResponse(BaseModel):
     #: successful previous print" waits for this printer (AutoQueue routes it elsewhere or holds it). A later
     #: success, a Retry of the failure or ``POST /queues/{id}/acknowledge-failure`` clears it.
     previous_print_failed: bool = False
+    #: The printer's plate changer has no plate left, or a count nobody knows (``plate_changer.is_empty``): its own
+    #: queue waits, AutoQueue passes it over, until a person refills the changer (upstream #3575).
+    plate_changer_empty: bool = False
+    #: The changer's capacity while the printer counts plates (Swap mode with a capacity), else null: what a refill
+    #: resets the count to.
+    plate_capacity: int | None = None
     created_at: datetime
     updated_at: datetime
 
