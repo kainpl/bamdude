@@ -56,6 +56,17 @@ class TestSortingByWhatItConsumed:
         assert await _names(db_session, "cost-desc") == ["dear", "cheap"]
         assert await _names(db_session, "cost-asc") == ["cheap", "dear"]
 
+    async def test_cost_sorts_by_the_whole_known_total(self, db_session):
+        """The list shows one figure, filament + energy + wear as far as known, and sorts by it
+        (spec archive-total-cost): a print dear in electricity or wear outranks one dear in filament."""
+        await _archive(db_session, name="filament_only", cost=5.0)
+        await _archive(db_session, name="energy_heavy", cost=1.0, energy_cost=9.0)
+        await _archive(db_session, name="wear_only", wear_cost=6.0)
+        await _archive(db_session, name="no_money")
+
+        assert await _names(db_session, "cost-desc") == ["energy_heavy", "wear_only", "filament_only", "no_money"]
+        assert await _names(db_session, "cost-asc") == ["filament_only", "wear_only", "energy_heavy", "no_money"]
+
     async def test_energy(self, db_session):
         await _archive(db_session, name="light", energy_kwh=0.2)
         await _archive(db_session, name="heavy", energy_kwh=2.5)

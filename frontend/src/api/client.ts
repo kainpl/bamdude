@@ -2461,6 +2461,12 @@ export interface Archive {
   energy_coverage?: number | null;
   /** `meter_stalled` for an estimate; why, for an unavailable figure. */
   energy_reason?: string | null;
+  /** The one figure the archive shows: filament + energy + wear, the parts that are known — the
+   *  server's sum, which its «cost» sort orders by too; null when no part is, never a zero. */
+  total_cost?: number | null;
+  /** The total is not exact yet («≈»): the print runs, its filament is the whole plate's, or its
+   *  energy is estimated, approximate or unknown. */
+  total_cost_is_estimate?: boolean;
   swap_compatible: boolean;
   /** Is `swap_compatible` a declaration, or the unknown's False? Decode both with `decodeSwapFact`. */
   swap_compatibility_known: boolean;

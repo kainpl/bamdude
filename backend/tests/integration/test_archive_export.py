@@ -161,6 +161,25 @@ async def test_export_honours_the_csv_locale(async_client, farm):
     assert rows[1][1] == "7,0"
 
 
+async def test_default_export_carries_the_parts_and_the_total_beside_cost(
+    async_client, printer_factory, archive_factory
+):
+    """«Cost» keeps its meaning (the filament); the energy, the wear and the total the archive shows
+    follow it (spec archive-total-cost)."""
+    printer = await printer_factory(name="Alpha")
+    await archive_factory(printer.id, print_name="Lamp", cost=2.5, energy_cost=0.5, wear_cost=0.25)
+    await archive_factory(printer.id, print_name="Unpriced", cost=None)
+
+    response = await async_client.get("/api/v1/archives/export", params={"format": "csv", "sort_by": "cost-desc"})
+    assert response.status_code == 200, response.text
+    header, *rows = list(csv.reader(StringIO(response.content.decode("utf-8"))))
+
+    at = header.index("Cost")
+    assert header[at : at + 4] == ["Cost", "Energy Cost", "Wear Cost", "Total Cost"]
+    assert rows[0][at : at + 4] == ["2.5", "0.5", "0.25", "3.25"]
+    assert rows[1][at : at + 4] == ["", "", "", ""]
+
+
 async def _link(client, params=None, headers=None) -> str:
     response = await client.post("/api/v1/archives/export/link", json=params or {}, headers=headers)
     assert response.status_code == 200, response.text

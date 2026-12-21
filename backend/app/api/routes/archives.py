@@ -72,6 +72,7 @@ from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRef
 from backend.app.services import (
     archive_listing,
     archive_outcome,
+    archive_total_cost,
     meter_watch,
     part_stock,
     swap_compatibility,
@@ -237,6 +238,8 @@ def archive_to_response(
     wear_rows_count: int | None = None,
 ) -> dict:
     """Convert archive model to response dict with computed fields."""
+    energy_fields = meter_watch.energy_wire_fields(archive.extra_data, archive.energy_kwh)
+    total = archive_total_cost.total_cost(archive.cost, archive.energy_cost, archive.wear_cost)
     data = {
         "cost_is_full_print": cost_is_full_print,
         "stock_not_followed": stock_not_followed,
@@ -320,7 +323,16 @@ def archive_to_response(
         ),
         "energy_kwh": archive.energy_kwh,
         "energy_cost": archive.energy_cost,
-        **meter_watch.energy_wire_fields(archive.extra_data, archive.energy_kwh),
+        **energy_fields,
+        # The one figure the archive shows — what of filament, energy and wear is known — and whether
+        # it is exact; both from ``archive_total_cost``, which the «cost» sort orders by too.
+        "total_cost": total,
+        "total_cost_is_estimate": archive_total_cost.total_cost_is_estimate(
+            total=total,
+            status=archive.status,
+            cost_is_full_print=cost_is_full_print,
+            energy_status=energy_fields["energy_status"],
+        ),
         "outcome_checked_at": archive.outcome_checked_at,
         "outcome_unchecked": archive_outcome.is_unchecked(archive),
         "wear_cost": archive.wear_cost,

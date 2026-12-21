@@ -2,24 +2,9 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Layers, PackageX, Printer } from 'lucide-react';
 import type { Archive } from '../api/client';
-import { hasEnergyFact } from '../utils/archiveEnergy';
-import { hasWearFact } from '../utils/archiveWear';
-import { ArchiveEnergyFact } from './ArchiveEnergy';
-import { ArchiveWearFact } from './ArchiveWear';
+import { hasCostFact } from '../utils/archiveCost';
+import { ArchiveCostTotal } from './ArchiveCost';
 import { SkipObjectsIcon } from './SkipObjectsModal';
-
-/** The archive's filament cost. While the print runs it is the start
- *  placeholder (grams at the default price), marked `~` and explained; the
- *  figure itself is the server's, never recomputed here. */
-export function ArchiveCostFigure({ archive, currency }: { archive: Archive; currency: string }) {
-  const { t } = useTranslation();
-  if (archive.cost == null) return null;
-  const amount = `${currency}${archive.cost.toFixed(2)}`;
-  // A print that did not finish and was never measured keeps one full print's figure.
-  if (archive.cost_is_full_print) return <span data-hint={t('archives.costFullPrint')}>{amount}</span>;
-  if (!archive.cost_is_estimate) return <span>{amount}</span>;
-  return <span data-hint={t('archives.costEstimate')}>~{amount}</span>;
-}
 
 /**
  * Facts about the file itself, dot-separated under its name. This is
@@ -31,7 +16,8 @@ export function ArchiveCostFigure({ archive, currency }: { archive: Archive; cur
  * `·` spans: with six optional items the separators are where that
  * pattern goes wrong, and a stray leading dot is the usual symptom.
  * Weight and cost carry no icon because `g` and the currency symbol
- * already identify them; layers and objects are bare numbers, so
+ * already identify them (the cost is the print's whole one, filament,
+ * energy and wear, that opens its parts – see `ArchiveCost`); layers and objects are bare numbers, so
  * they keep theirs and put the spelled-out label in the tooltip.
  *
  * One line for every place that shows a print's facts — the archive's list row and the queue's finished
@@ -75,35 +61,9 @@ export function ArchiveFactsLine({ archive, currency, onOpenObjects }: {
   if (archive.filament_used_grams) {
     facts.push(<span key="grams">{archive.filament_used_grams.toFixed(1)}g</span>);
   }
-  if (archive.cost != null) {
-    facts.push(<ArchiveCostFigure key="cost" archive={archive} currency={currency} />);
-  }
-  // Energy sits beside filament cost, as it does on the card. The
-  // bolt is what keeps them apart: the filament figure carries no
-  // icon, so two bare amounts in a row would read as one number split
-  // in half.
-  if (hasEnergyFact(archive)) {
-    facts.push(
-      <ArchiveEnergyFact
-        key="energy"
-        archive={archive}
-        currency={currency}
-        className="flex items-center gap-1"
-        iconClassName="w-2.5 h-2.5"
-      />,
-    );
-  }
-  if (hasWearFact(archive)) {
-    facts.push(
-      <ArchiveWearFact
-        key="wear"
-        archive={archive}
-        archiveId={archive.id}
-        currency={currency}
-        className="flex items-center gap-1"
-        iconClassName="w-2.5 h-2.5"
-      />,
-    );
+  // What the print cost, as one figure that opens its parts (spec archive-total-cost).
+  if (hasCostFact(archive)) {
+    facts.push(<ArchiveCostTotal key="cost" archive={archive} currency={currency} className="flex items-center gap-1" />);
   }
   if (archive.total_layers) {
     const label = archive.total_layers === 1
