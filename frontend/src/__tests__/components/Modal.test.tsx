@@ -68,6 +68,57 @@ describe('Modal', () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
+  it('a file dropped inside never reaches the drop handler of the card that opened it', () => {
+    // The printer card takes a dropped file to schedule it, and some thirty dialogs open from it
+    // (an upload's own drop zone among them): the file went to both.
+    const card = { enter: vi.fn(), over: vi.fn(), leave: vi.fn(), drop: vi.fn() };
+    render(
+      <div onDragEnter={card.enter} onDragOver={card.over} onDragLeave={card.leave} onDrop={card.drop}>
+        <Modal onClose={vi.fn()} title="Upload">
+          <p>drop zone</p>
+        </Modal>
+      </div>,
+    );
+    const zone = screen.getByText('drop zone');
+    const files = { dataTransfer: { types: ['Files'], files: [] } };
+
+    fireEvent.dragEnter(zone, files);
+    // A file the dialog itself does not take is still not opened by the browser in place of the
+    // app: the app-wide guard on `window` no longer sees the event, so the shell does its part.
+    expect(fireEvent.dragOver(zone, files)).toBe(false);
+    fireEvent.dragLeave(zone, files);
+    expect(fireEvent.drop(zone, files)).toBe(false);
+
+    expect(card.enter).not.toHaveBeenCalled();
+    expect(card.over).not.toHaveBeenCalled();
+    expect(card.leave).not.toHaveBeenCalled();
+    expect(card.drop).not.toHaveBeenCalled();
+  });
+
+  it('a text drag inside keeps the browser’s own drop', () => {
+    render(
+      <Modal onClose={vi.fn()} title="Notes">
+        <p>field</p>
+      </Modal>,
+    );
+
+    expect(fireEvent.dragOver(screen.getByText('field'), { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(true);
+  });
+
+  it('lightbox: a file dropped inside never reaches the opener either', () => {
+    const drop = vi.fn();
+    render(
+      <div onDrop={drop}>
+        <Modal onClose={vi.fn()} variant="lightbox" ariaLabel="Photo">
+          <p>picture</p>
+        </Modal>
+      </div>,
+    );
+
+    expect(fireEvent.drop(screen.getByText('picture'), { dataTransfer: { types: ['Files'], files: [] } })).toBe(false);
+    expect(drop).not.toHaveBeenCalled();
+  });
+
   it('lightbox: a right-click inside never reaches the opener either', () => {
     const cardMenu = vi.fn();
     render(

@@ -34,7 +34,7 @@ export function BulkCauseModal({ recordIds, onClose, onDone }: Props) {
   });
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={t('downtime.bulk.title')}
       icon={<Tags className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

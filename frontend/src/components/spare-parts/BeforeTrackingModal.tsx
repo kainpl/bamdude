@@ -90,7 +90,7 @@ export function BeforeTrackingModal({
   };
 
   return (
-    <Modal title={t('spareParts.beforeTracking.title')} icon={<History className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="lg">
+    <Modal bodyClassName="p-4" title={t('spareParts.beforeTracking.title')} icon={<History className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="lg">
       <form className="space-y-4" onSubmit={submit} noValidate>
         <p className="text-sm text-bambu-gray">{t('spareParts.beforeTracking.hint')}</p>
         <ItemPicker printerModel={printerModel} chosen={item} onChoose={setItem} disabled={save.isPending} />

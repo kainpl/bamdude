@@ -257,7 +257,7 @@ export function InstallModal({
   };
 
   return (
-    <Modal title={t('spareParts.install.title')} icon={<Wrench className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="2xl">
+    <Modal bodyClassName="p-4" title={t('spareParts.install.title')} icon={<Wrench className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="2xl">
       <form className="space-y-4" onSubmit={submit} noValidate>
         <ItemPicker printerModel={printerModel} chosen={item} onChoose={choose} disabled={save.isPending} />
 

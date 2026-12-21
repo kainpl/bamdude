@@ -119,6 +119,7 @@ function PrinterFileViewerModal({ printerId, filePath, filename, onClose }: Prin
     : plates.find((plate) => plate.index === selectedPlateId) ?? null;
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       labelledBy={headingId}

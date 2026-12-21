@@ -35,7 +35,7 @@ export function WaitEditModal({ wait, onClose }: Props) {
   });
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={t('downtime.waits.editTitle', { printer: wait.printer_name })}
       icon={<Hourglass className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

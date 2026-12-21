@@ -84,7 +84,7 @@ export function ManualRecordModal({ printers, initial, onClose, onCreated, onAlr
   const sorted = [...printers].filter((p) => !p.archived).sort((a, b) => comparePrinterNames(a.name, b.name));
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={t('downtime.manual.title')}
       icon={<FilePlus className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

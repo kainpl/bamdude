@@ -190,7 +190,7 @@ export function GroupEditor({ group = null, onClose }: Props) {
     setDrafts((list) => list.map((d, i) => (i === index ? { ...d, ...patch } : d)));
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={group ? t('spareParts.group.titleEdit') : t('spareParts.group.titleNew')}
       icon={<Boxes className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

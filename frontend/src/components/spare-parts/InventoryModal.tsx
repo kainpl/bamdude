@@ -138,7 +138,7 @@ export function InventoryModal({ rows, onClose }: { rows: SparePartStockRow[]; o
   };
 
   return (
-    <Modal title={t('spareParts.inventory.title')} icon={<ClipboardCheck className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="3xl">
+    <Modal bodyClassName="p-4" title={t('spareParts.inventory.title')} icon={<ClipboardCheck className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="3xl">
       <form className="space-y-4" onSubmit={submit} noValidate>
         {changed.length > 0 && (
           <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">

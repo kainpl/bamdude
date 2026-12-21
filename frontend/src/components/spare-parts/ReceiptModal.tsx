@@ -118,7 +118,7 @@ export function ReceiptModal({
   };
 
   return (
-    <Modal title={t('spareParts.receipt.title')} icon={<PackagePlus className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="3xl">
+    <Modal bodyClassName="p-4" title={t('spareParts.receipt.title')} icon={<PackagePlus className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="3xl">
       <form className="space-y-4" onSubmit={submit} noValidate>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_1fr]">
           <div className="space-y-1">

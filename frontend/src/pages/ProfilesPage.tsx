@@ -764,6 +764,7 @@ function TemplatesModal({
   }, [deleteConfirmId, editingId]);
 
   return (
+    // modal-body: layout
     <Modal
       onClose={onClose}
       title={t('profiles.templates.title')}
@@ -1717,6 +1718,7 @@ function CreatePresetModal({
   }, [basePresetDetail]);
 
   return (
+    // modal-body: layout
     <Modal
       onClose={onClose}
       labelledBy={headingId}

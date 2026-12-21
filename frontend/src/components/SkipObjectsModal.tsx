@@ -87,6 +87,7 @@ export function SkipObjectsModal({ printerId, isOpen, onClose, archiveId }: Skip
 
   return (
     <>
+      {/* modal-body: panes */}
       <Modal
         onClose={onClose}
         title={t('printers.skipObjects.title')}

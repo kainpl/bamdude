@@ -120,6 +120,7 @@ export function PlateObjectsPreviewModal({
 
   return (
     <>
+      {/* modal-body: panes */}
       <Modal
         onClose={onClose}
         labelledBy={headingId}

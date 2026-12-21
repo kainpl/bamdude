@@ -252,6 +252,7 @@ export function GitRestoreModal({ onClose }: GitRestoreModalProps) {
 
   return (
     <>
+      {/* modal-body: layout */}
       <Modal
         onClose={closeModal}
         closeDisabled={isRestoring}

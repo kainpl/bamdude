@@ -132,6 +132,7 @@ export function LocationsModal({ open, onClose, onPickLocation, startCreating = 
 
   return (
     <>
+      {/* modal-body: table */}
       <Modal
         onClose={closeLocations}
         labelledBy={modalTitleId}

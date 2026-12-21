@@ -349,13 +349,13 @@ export function SparePartItemPage() {
 
       {writingOff && <WriteOffModal stock={stock} onClose={() => setWritingOff(false)} />}
       {valuing && (
-        <Modal
+        <Modal bodyClassName="p-4"
           title={t('spareParts.itemPage.valuationOf', { code: valuing.code })}
           icon={<Landmark className="w-5 h-5 text-bambu-green" />}
           onClose={() => setValuing(null)}
           size="2xl"
         >
-          <ValuationSection subject={{ kind: 'instance', id: valuing.id }} currency={currency ?? ''} />
+          <ValuationSection subject={{ kind: 'instance', id: valuing.id }} currency={currency ?? ''} standalone />
         </Modal>
       )}
       {openAct !== null && <ActModal key={openAct} actId={openAct} onClose={() => setOpenAct(null)} />}

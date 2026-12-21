@@ -137,6 +137,7 @@ export function AMSSettingsModal({ isOpen, onClose, printerId }: Props) {
   };
 
   return (
+    // modal-body: layout
     <Modal onClose={onClose} title={t('amsSettings.title')} size="md">
       {isLoading || !s || !supports ? (
         <div className="p-4 space-y-3">

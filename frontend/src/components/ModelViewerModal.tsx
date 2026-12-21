@@ -498,6 +498,7 @@ export function ModelViewerModal({ archiveId, libraryFileId, title, fileType, ar
   };
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       labelledBy={headingId}
