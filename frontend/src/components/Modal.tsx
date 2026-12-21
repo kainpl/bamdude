@@ -158,6 +158,8 @@ export function Modal({
       e.stopPropagation();
       if (e.target === e.currentTarget && !closeDisabled) onClose();
     };
+    // Bubbling only: the browser's own menu stays (no preventDefault).
+    const stopContextMenu = (e: MouseEvent<HTMLDivElement>) => e.stopPropagation();
     // The ground is both the overlay and the dialog, so it carries both refs.
     const groundRef = (el: HTMLDivElement | null) => {
       overlayRef.current = el;
@@ -173,6 +175,7 @@ export function Modal({
         style={{ zIndex }}
         className="fixed inset-0 flex items-center justify-center bg-black/90 backdrop-blur-sm outline-none"
         onClick={onGroundClick}
+        onContextMenu={stopContextMenu}
       >
         {body}
       </div>,
@@ -183,7 +186,10 @@ export function Modal({
   const showHeader = title !== undefined || header !== undefined || !hideClose;
   const labelled = labelledBy ?? (title !== undefined ? titleId : undefined);
   // React events bubble through the React tree even out of a portal, and
-  // modals are opened from clickable cards — nothing inside may reach them.
+  // modals are opened from clickable cards — nothing inside may reach them:
+  // neither a click nor a right-click, which would open the card's own context
+  // menu over the dialog instead of the browser's (copy the selected text).
+  // Propagation only — the browser's menu itself is never prevented.
   const stopClick = (e: MouseEvent<HTMLDivElement>) => e.stopPropagation();
 
   return createPortal(
@@ -192,6 +198,7 @@ export function Modal({
       style={visibleArea ? { zIndex, top: visibleArea.top, bottom: 'auto', height: visibleArea.height } : { zIndex }}
       className={`fixed inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm ${size === 'full' ? '' : 'p-4 pb-[max(1rem,env(safe-area-inset-bottom))]'}`}
       onClick={stopClick}
+      onContextMenu={stopClick}
     >
       <div
         ref={focusRef}

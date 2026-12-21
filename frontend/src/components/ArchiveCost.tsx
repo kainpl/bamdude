@@ -76,7 +76,7 @@ function ArchiveCostModal({ archiveId, currency, onClose }: { archiveId: number;
   const { t } = useTranslation();
   const { data } = useQuery({ queryKey: ['archive-detail', archiveId], queryFn: () => api.getArchive(archiveId) });
   return (
-    <Modal title={t('archives.cost.title')} icon={<Coins className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="lg">
+    <Modal title={t('archives.cost.title')} icon={<Coins className="w-5 h-5 text-bambu-green" />} onClose={onClose} size="lg" bodyClassName="p-4">
       {data ? (
         <ArchiveCostBreakdown archive={data} currency={currency} />
       ) : (

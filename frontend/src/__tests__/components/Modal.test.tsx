@@ -49,6 +49,40 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('a right-click inside never reaches the context menu of the card that opened it', () => {
+    // React events bubble out of a portal through the React tree: the archive card's own menu
+    // would open over the dialog and take the browser's (copy the selected text) away.
+    const cardMenu = vi.fn();
+    render(
+      <div onContextMenu={cardMenu}>
+        <Modal onClose={vi.fn()} title="Cost">
+          <p>selectable text</p>
+        </Modal>
+      </div>,
+    );
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    screen.getByText('selectable text').dispatchEvent(event);
+
+    expect(cardMenu).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('lightbox: a right-click inside never reaches the opener either', () => {
+    const cardMenu = vi.fn();
+    render(
+      <div onContextMenu={cardMenu}>
+        <Modal onClose={vi.fn()} variant="lightbox" ariaLabel="Photo">
+          <p>picture</p>
+        </Modal>
+      </div>,
+    );
+
+    fireEvent.contextMenu(screen.getByText('picture'));
+
+    expect(cardMenu).not.toHaveBeenCalled();
+  });
+
   it('a click on the backdrop does NOT call onClose', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
