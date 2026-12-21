@@ -549,7 +549,7 @@ export default {
     "jobEtaShort": "Print",
     "queueEtaShort": "Queue",
     "title": "Status monitor",
-    "open": "Open monitor",
+    "open": "Monitor",
     "printers": "Printers",
     "queue": "Queue",
     "tv": "TV",

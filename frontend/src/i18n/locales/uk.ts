@@ -561,7 +561,7 @@ export default {
     "jobEtaShort": "Друк",
     "queueEtaShort": "Черга",
     "title": "Монітор стану",
-    "open": "Відкрити монітор",
+    "open": "Монітор",
     "printers": "Принтери",
     "queue": "Черга",
     "tv": "ТВ",
