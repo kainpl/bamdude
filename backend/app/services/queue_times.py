@@ -585,7 +585,7 @@ def mapped_tray(filament: dict, plan: TrayPlan, snapshot: PrinterFeedSnapshot | 
         return tray
     reports = snapshot.external_known if snapshot.layout.is_external(tray_id) else snapshot.ams_known
     tray["empty"] = reports and not snapshot.incomplete and not snapshot.layout.direct_rack
-    if plan.twins:
+    if plan.twins and tray["empty"]:
         tray["backups"] = [
             _tray_label(twin.id, snapshot)
             for twin in (sources[t] for t in sorted(backup_twins(tray_id, snapshot)) if t in sources)

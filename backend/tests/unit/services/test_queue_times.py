@@ -599,6 +599,13 @@ def test_an_empty_pinned_tray_names_the_backup_trays_that_may_feed_it():
     assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}, twins=True), snapshot=feed) == [
         {"type": "PLA", "color": "#FFFFFF", "tray": a_tray_entry("A2", empty=True, backups=["A3"])}
     ]
+    # A report the printer has not finished says nothing of the tray, nor of who may feed it.
+    from dataclasses import replace
+
+    partial = replace(feed, incomplete=True)
+    assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}, twins=True), snapshot=partial)[0][
+        "tray"
+    ] == a_tray_entry("A2")
     # A row without an intent is held to its own tray: routing takes no twin for it.
     assert queue_times.filament_pairs(filaments, plan=a_plan({1: 1}), snapshot=feed)[0]["tray"] == a_tray_entry(
         "A2", empty=True
