@@ -74,12 +74,14 @@ def clean_state():
     """The capture state and the plate cache are module-level; nothing may travel between tests."""
     queue_sources._reset_state()
     queue_times._PLATE_META_CACHE.clear()
+    queue_times._DISPLAY_FEEDS.clear()
     yield
     deadline = time.monotonic() + 10
     while queue_sources.active_captures() and time.monotonic() < deadline:  # pragma: no cover - drain
         time.sleep(0.01)
     queue_sources._reset_state()
     queue_times._PLATE_META_CACHE.clear()
+    queue_times._DISPLAY_FEEDS.clear()
 
 
 @pytest.fixture
@@ -205,6 +207,7 @@ async def test_a_mapped_row_names_the_tray_each_filament_takes(
     # printer's external spool (254), which holds blue PLA.
     _unused, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
     source = await a_library_file(db_session, tmp_path)
+    # A row written before the routing intent: its mapping is its pin.
     item = await a_legacy_row(db_session, queue, library_file_id=source.id, plate_id=2, ams_mapping="[254, -1]")
 
     row = await row_of(async_client, item.id)
@@ -212,6 +215,34 @@ async def test_a_mapped_row_names_the_tray_each_filament_takes(
         {
             "type": "PLA",
             "color": GREY,
-            "tray": {"label": "Ext-L", "type": "PLA", "color": "0000FF", "mismatch": False, "empty": False},
+            "tray": {
+                "label": "Ext",
+                "type": "PLA",
+                "color": "0000FF",
+                "mismatch": False,
+                "empty": False,
+                "backup_for": None,
+                "wanted": None,
+            },
         }
     ]
+
+
+async def test_an_automatic_row_names_no_tray(async_client, db_session, tmp_path, printer_factory, monkeypatch):
+    # Its ``ams_mapping`` is the dialog's suggestion; the dispatcher plans again at the start.
+    from backend.app.services.filament_policy import serialize_policy
+    from backend.app.services.filament_routing import RoutingPolicy
+
+    _unused, _printer, queue, _mqtt = await setup_source(db_session, tmp_path, printer_factory, monkeypatch)
+    source = await a_library_file(db_session, tmp_path)
+    item = await a_legacy_row(
+        db_session,
+        queue,
+        library_file_id=source.id,
+        plate_id=2,
+        ams_mapping="[254, -1]",
+        filament_routing=serialize_policy(RoutingPolicy(mode="auto")),
+    )
+
+    row = await row_of(async_client, item.id)
+    assert row["filaments"] == [{"type": "PLA", "color": GREY}]

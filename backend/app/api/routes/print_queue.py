@@ -80,12 +80,14 @@ from backend.app.services.queue_source_capture import refusal, reusing_sources, 
 from backend.app.services.queue_source_descriptor import source_storage_state
 from backend.app.services.queue_sources import QueueSourceError
 from backend.app.services.queue_times import (
+    display_feed,
     filament_badge,
     filament_pairs,
     filaments_for_row,
     plate_metadata_cached,
     plate_metadata_for_row,
     plate_picture_for_row,
+    row_tray_plan,
 )
 from backend.app.services.source_io import SourceUnavailable
 from backend.app.services.version_lag import fresh_shares, on_previous_version
@@ -479,12 +481,12 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         badge = filament_badge(filaments)
         if badge is not None:
             response.filament_type, response.filament_color = badge
-            # A mapped row also names the tray each filament takes, read off the printer's
-            # feed as routing reads it (``queue_times.mapped_tray``).
-            mapping = ams_mapping_parsed if isinstance(ams_mapping_parsed, list) else None
+            # A row whose trays are decided (a pin, or the dispatch's plan) also names the tray
+            # each filament takes, read off the printer's feed as routing reads it (``queue_times``).
+            plan = row_tray_plan(item)
             printer_id = item.queue.printer_id if item.queue is not None else None
-            feed = printer_manager.get_feed_snapshot(printer_id) if mapping and printer_id else None
-            response.filaments = filament_pairs(filaments, mapping=mapping, snapshot=feed)
+            feed = display_feed(printer_id) if plan is not None and printer_id else None
+            response.filaments = filament_pairs(filaments, plan=plan, snapshot=feed)
     if item.queue and item.queue.printer:
         printer = item.queue.printer
         response.printer_name = printer.name

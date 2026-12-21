@@ -3072,9 +3072,10 @@ export default {
     openFile: 'Відкрити файл',
     grams: '{{grams}} г',
     trayHint: 'Друкує з {{tray}}',
-    trayMismatchHint: 'У {{tray}} – {{held}}, а файл просить {{wanted}}',
-    trayEmpty: '{{tray}} – порожній',
-    trayEmptyHint: 'У {{tray}} немає філаменту',
+    trayMismatchHint: 'У {{tray}} – {{held}}, а завдання просить {{wanted}}',
+    trayEmpty: '{{tray}} – немає філаменту',
+    trayEmptyHint: 'Принтер не бачить філаменту в {{tray}}',
+    trayBackupHint: '{{pin}} порожній – AMS Backup подає з {{tray}}',
     status: {
       queued: 'У черзі', held: 'Затримано', failed: 'Помилка', printing: 'Друкує', paused: 'На паузі', finished: 'Завершено',
       skipped: 'Пропущено', cancelled: 'Скасовано',

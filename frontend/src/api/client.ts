@@ -8410,21 +8410,25 @@ export type CalibrationMode = 'off' | 'auto' | 'on';
 export type QueueSourceStorage = 'ready' | 'preparing' | 'legacy' | 'broken' | 'exempt';
 
 // Print Queue types
-/** The tray a mapped slot of a queue row takes, as the printer's feed shows it (null: not known). */
+/** The tray a queue row's slot takes – pinned, or as sent – as the printer's feed shows it (null: not known). */
 export interface QueueRowTray {
   label: string;
   type: string | null;
   color: string | null;
   /** The tray holds a material the file's filament cannot be printed with (routing's rule). */
   mismatch: boolean;
-  /** The printer reports this tray and it holds nothing. */
+  /** The printer reports this kind of input and no filament in this tray. */
   empty: boolean;
+  /** The pinned tray, empty, whose AMS Backup twin this is: routing feeds from the twin. */
+  backup_for: string | null;
+  /** On a mismatch, the material routing asks this filament's channel for (an override's, if one asks). */
+  wanted: string | null;
 }
 
 export interface QueueRowFilament {
   type: string | null;
   color: string | null;
-  /** Only for a slot the row's mapping sends to a tray. */
+  /** Only for a slot whose tray is decided: a pin, or the dispatch's plan. */
   tray?: QueueRowTray;
 }
 

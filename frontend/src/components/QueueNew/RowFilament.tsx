@@ -16,7 +16,8 @@ function Dot({ hex }: { hex: string }) {
 /**
  * One filament of a queue row's plate: «PLA · Bone White» (#3742), and for a mapped
  * slot the tray it takes – «PETG · Cyan → PETG · Asphalt (A2)» – amber when that
- * tray holds a material the file's cannot be printed with, or nothing.
+ * tray holds a material the file's cannot be printed with, or the printer reports no
+ * filament there. A pinned tray that ran empty shows the AMS Backup twin it feeds from.
  */
 export function RowFilament({ filament }: { filament: QueueRowFilament }) {
   const { t } = useTranslation();
@@ -30,8 +31,10 @@ export function RowFilament({ filament }: { filament: QueueRowFilament }) {
     const hint = tray.empty
       ? t('queueNew.trayEmptyHint', { tray: tray.label })
       : tray.mismatch
-        ? t('queueNew.trayMismatchHint', { tray: tray.label, held: tray.type ?? '', wanted: filament.type ?? '' })
-        : t('queueNew.trayHint', { tray: tray.label });
+        ? t('queueNew.trayMismatchHint', { tray: tray.label, held: tray.type ?? '', wanted: tray.wanted ?? filament.type ?? '' })
+        : tray.backup_for
+          ? t('queueNew.trayBackupHint', { tray: tray.label, pin: tray.backup_for })
+          : t('queueNew.trayHint', { tray: tray.label });
     const text = tray.empty
       ? t('queueNew.trayEmpty', { tray: tray.label })
       : held.label

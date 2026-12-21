@@ -5,7 +5,8 @@
  * slot to the PETG in A2: nothing said what the printer would actually print from.
  * A mapped filament now reads «file → tray»: the tray's own material and colour and
  * its label, amber when the tray holds a material the file's cannot be printed with
- * or holds nothing.
+ * or the printer reports no filament there; a pinned tray that ran empty names the
+ * AMS Backup twin routing feeds from instead.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -21,6 +22,8 @@ const tray = (over: Partial<NonNullable<Parameters<typeof RowFilament>[0]['filam
   color: '4A4A4AFF',
   mismatch: false,
   empty: false,
+  backup_for: null,
+  wanted: null,
   ...over,
 });
 
@@ -41,15 +44,21 @@ describe('RowFilament', () => {
   });
 
   it('marks a tray whose material the file cannot be printed with', () => {
-    render(<RowFilament filament={{ type: 'PLA', color: '#FFFFFF', tray: tray({ mismatch: true }) }} />);
-    const mark = getByHint('A2 holds PETG – the file asks for PLA');
+    render(<RowFilament filament={{ type: 'PLA', color: '#FFFFFF', tray: tray({ mismatch: true, wanted: 'PLA' }) }} />);
+    const mark = getByHint('A2 holds PETG – the job asks for PLA');
     expect(mark.className).toMatch(/amber/);
   });
 
-  it('marks an empty tray', () => {
+  it('marks a tray the printer reports no filament in', () => {
     render(<RowFilament filament={{ ...FILE, tray: tray({ type: null, color: null, empty: true }) }} />);
-    expect(screen.getByText('A2 – empty')).toBeInTheDocument();
-    expect(getByHint('A2 holds no filament').className).toMatch(/amber/);
+    expect(screen.getByText('A2 – no filament')).toBeInTheDocument();
+    expect(getByHint('The printer reports no filament in A2').className).toMatch(/amber/);
+  });
+
+  it('names the backup twin that feeds an empty pinned tray', () => {
+    render(<RowFilament filament={{ ...FILE, tray: tray({ label: 'A3', backup_for: 'A2' }) }} />);
+    expect(screen.getByText(`PETG · ${getColorName('#4A4A4A', 'PETG')} (A3)`)).toBeInTheDocument();
+    expect(getByHint('A2 is empty – AMS Backup feeds from A3').className).not.toMatch(/amber/);
   });
 
   it('names only the tray of a printer not heard from', () => {
