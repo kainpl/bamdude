@@ -182,7 +182,7 @@ async def _standing(db: AsyncSession, instance_ids: list[int]) -> dict[int, int 
 
 
 async def _instance_rows(
-    db: AsyncSession, scope: printer_scope.Scope, pending: dict, *, printer_id=None
+    db: AsyncSession, scope: printer_scope.Scope, pending: dict, *, printer_id=None, archived=frozenset()
 ) -> list[LifeRow]:
     from backend.app.services import asset_usage, spare_parts_catalog
     from backend.app.services.entity_codes import code_for
@@ -208,6 +208,7 @@ async def _instance_rows(
         entry
         for entry in found
         if printer_scope.allows(scope, standing[entry[0].id])
+        and standing[entry[0].id] not in archived
         and (printer_id is None or standing[entry[0].id] == printer_id)
     ]
     if not found:
@@ -257,7 +258,8 @@ async def _instance_rows(
 
 async def rows(db: AsyncSession, scope: printer_scope.Scope) -> list[LifeRow]:
     """Every printer in ``scope`` with a valuation (or a price waiting on it), then every accessory
-    and part on a printer in ``scope`` or on the shelf -- with extended maintenance on."""
+    and part on a printer in ``scope`` or on the shelf -- with extended maintenance on. An archived
+    printer is left out, and so is what stands on it: it is retired from the farm."""
     from backend.app.services import downtime_records
 
     printers = list(
@@ -269,10 +271,11 @@ async def rows(db: AsyncSession, scope: printer_scope.Scope) -> list[LifeRow]:
             )
         ).scalars()
     )
+    archived = frozenset(printer.id for printer in printers if printer.archived)
     pending = await _pending(db)
-    out = await _printer_rows(db, printers, pending)
+    out = await _printer_rows(db, [printer for printer in printers if not printer.archived], pending)
     if await downtime_records.is_enabled(db):
-        out += await _instance_rows(db, scope, pending)
+        out += await _instance_rows(db, scope, pending, archived=archived)
     return out
 
 

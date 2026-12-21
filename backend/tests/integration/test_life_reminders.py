@@ -246,6 +246,25 @@ async def test_the_rows_keep_to_the_callers_printers(db_session, printer_factory
     assert Subject.printer(mine.id) in subjects and Subject.printer(theirs.id) not in subjects
 
 
+async def test_an_archived_printer_and_what_stands_on_it_are_left_out(db_session, printer_factory):
+    """«Service life» lists the farm's working equipment: an archived printer is retired, and so are
+    the accessories and parts on it; a part on the shelf still shows."""
+    kept = await _commissioned_printer(db_session, printer_factory)
+    retired = await _commissioned_printer(db_session, printer_factory)
+    on_kept = await _installed(db_session, await _item(db_session, "Nozzle", kind="part", basis="prints"), kept.id)
+    on_retired = await _installed(
+        db_session, await _item(db_session, "Hotend", kind="part", basis="prints"), retired.id
+    )
+    await db_session.execute(update(Printer).where(Printer.id == retired.id).values(archived=True))
+    await db_session.commit()
+
+    subjects = {row.subject for row in await life_reminders.rows(db_session, None)}
+
+    assert {Subject.printer(kept.id), Subject.instance(on_kept)} <= subjects
+    assert Subject.printer(retired.id) not in subjects
+    assert Subject.instance(on_retired) not in subjects
+
+
 async def test_a_pending_price_is_one_inbox_notice(db_session, printer_factory, monkeypatch):
     monkeypatch.setattr(notification_module, "_internal_templates_ready", True)
     from backend.app.services.locale_updater import _update_notification_templates
