@@ -3008,7 +3008,7 @@ async def list_project_archives(
     archives = result.scalars().all()
 
     # Import the response converter from archives module
-    from backend.app.api.routes.archives import archive_to_response
+    from backend.app.api.routes.archives import _unmeasured_unfinished, archive_to_response
 
     reads_all, reads_own = await _owner_reads(creds, _archives_read_all, _archives_read_own)
     from backend.app.core.auth import acting_user
@@ -3018,10 +3018,11 @@ async def list_project_archives(
     def visible(archive: PrintArchive) -> bool:
         return reads_all or (reads_own and actor is not None and archive.created_by_id == actor.id)
 
+    full_figures = await _unmeasured_unfinished(db, [archive for archive in archives if visible(archive)])
     out = []
     for archive in archives:
         row = (
-            archive_to_response(archive)
+            archive_to_response(archive, cost_is_full_print=archive.id in full_figures)
             if visible(archive)
             else {key: getattr(archive, key, None) for key in _ARCHIVE_SUMMARY} | {"restricted": True}
         )

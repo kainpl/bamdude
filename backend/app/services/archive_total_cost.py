@@ -7,7 +7,8 @@ the SQL expression the sort runs, so what a person sees and the order the list t
 ⚠️ **A missing part is left out, never read as zero and never a reason to show nothing.** No part at
 all is no total (``None``, never 0) and sorts last. Whether the figure is exact is said by
 ``total_cost_is_estimate`` from what the parts ARE, never read off the number: a running print, a
-filament figure of the whole plate, an estimated, approximate or unknown energy. A part that will
+filament figure of the whole plate, an estimated, approximate or unknown energy, a wear whose
+accessory and part rows are not written yet. A part that will
 never come — a printer with no plug has no energy, one with no valuation no wear — marks nothing.
 
 The statistics' «costliest print» record adds the same three columns for its own ranking.
@@ -30,12 +31,21 @@ def total_cost(cost: float | None, energy_cost: float | None, wear_cost: float |
 
 
 def total_cost_is_estimate(
-    *, total: float | None, status: str | None, cost_is_full_print: bool, energy_status: str | None
+    *,
+    total: float | None,
+    status: str | None,
+    cost_is_full_print: bool,
+    energy_status: str | None,
+    wear_pending: bool,
 ) -> bool:
-    """Whether the total is not yet, or not exactly, what the print cost («≈»)."""
+    """Whether the total is not yet, or not exactly, what the print cost («≈»).
+
+    ``wear_pending``: the printer's wear is stamped but the accessories' and parts' rows are not
+    written yet (``wear_stamped`` and not ``wear_rows_done``), so the wear will still grow.
+    """
     if total is None:
         return False
-    return status == "printing" or cost_is_full_print or energy_status in _INEXACT_ENERGY
+    return status == "printing" or cost_is_full_print or energy_status in _INEXACT_ENERGY or wear_pending
 
 
 #: The total for the list's sort, in SQL: NULL when no part is known, so it sorts with the empties.

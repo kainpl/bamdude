@@ -3,29 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Coins } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { api, type Archive } from '../api/client';
+import { api } from '../api/client';
 import { hasCostFact, type ArchiveCostBreakdownFields, type ArchiveCostFields } from '../utils/archiveCost';
 import type { ArchiveEnergyFields } from '../utils/archiveEnergy';
 import { wearHint } from '../utils/archiveWear';
 import { formatMoney } from '../utils/currency';
 import { ArchiveWearBreakdown } from './ArchiveWear';
 import { Modal } from './Modal';
-
-/** The archive's filament cost. While the print runs it is the start
- *  placeholder (grams at the default price), marked `~` and explained; the
- *  figure itself is the server's, never recomputed here. */
-export function ArchiveCostFigure({ archive, currency }: {
-  archive: Pick<Archive, 'cost'> & Partial<Pick<Archive, 'cost_is_estimate' | 'cost_is_full_print'>>;
-  currency: string;
-}) {
-  const { t } = useTranslation();
-  if (archive.cost == null) return null;
-  const amount = `${currency}${archive.cost.toFixed(2)}`;
-  // A print that did not finish and was never measured keeps one full print's figure.
-  if (archive.cost_is_full_print) return <span data-hint={t('archives.costFullPrint')}>{amount}</span>;
-  if (!archive.cost_is_estimate) return <span>{amount}</span>;
-  return <span data-hint={t('archives.costEstimate')}>~{amount}</span>;
-}
 
 const KNOWN_ENERGY_REASONS = new Set([
   'insufficient_history',
@@ -58,14 +42,20 @@ export function ArchiveCostTotal({
   const [open, setOpen] = useState(false);
   if (!hasCostFact(archive)) return null;
   const estimate = archive.total_cost != null && archive.total_cost_is_estimate;
+  // Nothing known but an energy that was not read: the «–» says so, in the energy line's warning.
+  const energyUnknown = archive.total_cost == null && archive.energy_status === 'unavailable';
   const figure =
     archive.total_cost == null ? t('archives.cost.none') : `${estimate ? '≈ ' : ''}${formatMoney(archive.total_cost, currency)}`;
-  const hint = estimate ? t('archives.cost.estimateHint') : t('archives.cost.hint');
+  const hint = energyUnknown
+    ? t('archives.cost.energyUnknownHint')
+    : estimate
+      ? t('archives.cost.estimateHint')
+      : t('archives.cost.hint');
   return (
     <>
       <button
         type="button"
-        className={`${className} hover:text-white`}
+        className={`${className} ${energyUnknown ? 'text-status-warning' : ''} hover:text-white`}
         data-hint={`${hint} · ${t('archives.cost.open')}`}
         onClick={(event) => {
           // The chip sits in a card and a row that open their own things on a click.
@@ -141,6 +131,8 @@ function PartRow({ testId, label, note, children, warn = false }: {
 export function ArchiveCostBreakdown({ archive, currency }: { archive: ArchiveCostBreakdownFields; currency: string }) {
   const { t } = useTranslation();
   const none = t('archives.cost.none');
+  // A running print's start placeholder or one full print of the plate: «≈» as every other row,
+  // and said once, in the row's note.
   const filamentNote = archive.cost == null
     ? null
     : archive.cost_is_full_print
@@ -148,6 +140,8 @@ export function ArchiveCostBreakdown({ archive, currency }: { archive: ArchiveCo
       : archive.cost_is_estimate
         ? t('archives.costEstimate')
         : null;
+  const filamentAmount =
+    archive.cost == null ? none : `${filamentNote ? '≈ ' : ''}${formatMoney(archive.cost, currency)}`;
   const energy = energyPart(archive, currency, t);
   const wearRows = archive.wear_rows ?? [];
   const hasWear = archive.wear_cost != null || wearRows.length > 0;
@@ -157,7 +151,7 @@ export function ArchiveCostBreakdown({ archive, currency }: { archive: ArchiveCo
       <table className="w-full text-sm">
         <tbody>
           <PartRow testId="cost-filament" label={t('archives.cost.filament')} note={filamentNote}>
-            {archive.cost == null ? none : <ArchiveCostFigure archive={archive} currency={currency} />}
+            {filamentAmount}
           </PartRow>
           <PartRow testId="cost-energy" label={t('archives.cost.energy')} note={energy.note} warn={energy.warn}>
             {energy.amount}

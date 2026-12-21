@@ -332,6 +332,7 @@ def archive_to_response(
             status=archive.status,
             cost_is_full_print=cost_is_full_print,
             energy_status=energy_fields["energy_status"],
+            wear_pending=bool(archive.wear_stamped) and not archive.wear_rows_done,
         ),
         "outcome_checked_at": archive.outcome_checked_at,
         "outcome_unchecked": archive_outcome.is_unchecked(archive),
@@ -823,7 +824,8 @@ async def search_archives(
         query = query.limit(limit).offset(offset)
         result = await db.execute(query)
         archives = result.scalars().all()
-        return [archive_to_response(a) for a in archives]
+        full_figures = await _unmeasured_unfinished(db, archives)
+        return [archive_to_response(a, cost_is_full_print=a.id in full_figures) for a in archives]
 
     if not matched_ids:
         return []
@@ -859,7 +861,8 @@ async def search_archives(
     ordered_archives = [archives_dict[id] for id in matched_ids if id in archives_dict]
     paginated = ordered_archives[offset : offset + limit]
 
-    return [archive_to_response(a) for a in paginated]
+    full_figures = await _unmeasured_unfinished(db, paginated)
+    return [archive_to_response(a, cost_is_full_print=a.id in full_figures) for a in paginated]
 
 
 @router.get("/cleanup/status")
@@ -1859,7 +1862,11 @@ async def _update_archive_locked(
     )
     archive = result.scalar_one_or_none()
 
-    return archive_to_response(archive, stock_not_followed=stock_not_followed)
+    return archive_to_response(
+        archive,
+        stock_not_followed=stock_not_followed,
+        cost_is_full_print=bool(await _unmeasured_unfinished(db, [archive])),
+    )
 
 
 _archives_read_all = require_permission(Permission.ARCHIVES_READ_ALL)
@@ -2041,7 +2048,8 @@ async def toggle_favorite(
         .options(selectinload(PrintArchive.project), selectinload(PrintArchive.created_by))
         .where(PrintArchive.id == archive_id)
     )
-    return archive_to_response(result.scalar_one())
+    archive = result.scalar_one()
+    return archive_to_response(archive, cost_is_full_print=bool(await _unmeasured_unfinished(db, [archive])))
 
 
 @router.post("/{archive_id}/retry-download")

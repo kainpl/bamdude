@@ -66,16 +66,23 @@ describe('ArchiveCostTotal', () => {
     expect(screen.getByRole('button')).toHaveTextContent('$9.00');
   });
 
-  it('opens an unknown energy with nothing else known, as «–»', () => {
+  it('opens an unknown energy with nothing else known, as «–» that says so', () => {
     chip(fields({ energy_status: 'unavailable', energy_reason: 'end_not_read' }));
 
-    expect(screen.getByRole('button')).toHaveTextContent(/^–$/);
+    const button = screen.getByRole('button');
+    expect(button).toHaveTextContent(/^–$/);
+    expect(button.getAttribute('data-hint')).toBe(
+      'Nothing is known of what this print cost yet: its energy was not read · Open the breakdown',
+    );
+    expect(button.className).toMatch(/text-status-warning/);
   });
 
   it('opens wear rows that were charged nothing, as «–»', () => {
     chip(fields({ wear_rows_count: 2 }));
 
-    expect(screen.getByRole('button')).toHaveTextContent(/^–$/);
+    const button = screen.getByRole('button');
+    expect(button).toHaveTextContent(/^–$/);
+    expect(button.className).not.toMatch(/text-status-warning/);
   });
 
   it('shows nothing for a print without any money', () => {
@@ -125,8 +132,11 @@ describe('ArchiveCostBreakdown', () => {
   it('says which part of an estimated total is the estimate', () => {
     breakdown(fields({ cost: 2, cost_is_estimate: true, total_cost: 2, total_cost_is_estimate: true }));
 
-    expect(screen.getByTestId('cost-filament')).toHaveTextContent('~$2.00');
+    // The same «≈» as every other row, and the explanation once: the row's note, not a hint too.
+    expect(screen.getByTestId('cost-filament')).toHaveTextContent('≈ $2.00');
+    expect(screen.getByTestId('cost-filament')).not.toHaveTextContent('~');
     expect(screen.getByTestId('cost-filament')).toHaveTextContent(/default filament price/);
+    expect(screen.getByTestId('cost-filament').querySelector('[data-hint]')).toBeNull();
     expect(screen.getByTestId('cost-total')).toHaveTextContent('≈ $2.00');
     expect(screen.getByTestId('cost-total-note')).toHaveTextContent(/estimate or still unknown/);
   });
@@ -135,6 +145,8 @@ describe('ArchiveCostBreakdown', () => {
     breakdown(fields({ cost: 2, cost_is_full_print: true, total_cost: 2, total_cost_is_estimate: true }));
 
     expect(screen.getByTestId('cost-filament')).toHaveTextContent(/did not finish/);
+    expect(screen.getByTestId('cost-filament')).toHaveTextContent('≈ $2.00');
+    expect(screen.getByTestId('cost-filament').querySelector('[data-hint]')).toBeNull();
   });
 
   it('marks an estimate and names how much of the print the history covered', () => {

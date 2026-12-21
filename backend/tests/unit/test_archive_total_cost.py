@@ -56,7 +56,13 @@ def test_the_total_is_rounded_to_cents():
 
 
 def _estimate(**kwargs) -> bool:
-    args = {"total": 3.0, "status": "completed", "cost_is_full_print": False, "energy_status": "measured"}
+    args = {
+        "total": 3.0,
+        "status": "completed",
+        "cost_is_full_print": False,
+        "energy_status": "measured",
+        "wear_pending": False,
+    }
     return total_cost_is_estimate(**{**args, **kwargs})
 
 
@@ -80,6 +86,12 @@ def test_an_inexact_or_unknown_energy_is_an_estimate(status):
 def test_no_energy_at_all_is_no_reason_for_the_mark():
     # A printer without a plug: there is no part to wait for.
     assert _estimate(energy_status=None) is False
+
+
+def test_wear_still_being_written_is_an_estimate():
+    # After a measured end the printer's share is stamped and the accessories' and parts' rows
+    # follow: until they are written the wear (and so the total) is not what the print will cost.
+    assert _estimate(wear_pending=True) is True
 
 
 def test_no_total_carries_no_mark():
@@ -115,6 +127,24 @@ def test_the_answer_marks_an_unavailable_energy():
 
     assert data["total_cost"] == pytest.approx(2.0)
     assert data["total_cost_is_estimate"] is True
+
+
+def test_the_answer_marks_wear_whose_rows_are_not_written_yet():
+    pending = archive_to_response(_archive(cost=2.0, wear_cost=0.5, wear_stamped=True, wear_rows_done=False))
+    written = archive_to_response(_archive(cost=2.0, wear_cost=0.75, wear_stamped=True, wear_rows_done=True))
+
+    assert pending["total_cost_is_estimate"] is True
+    assert written["total_cost_is_estimate"] is False
+
+
+def test_mcp_print_rows_carry_the_screens_total():
+    # MCP reports reuse the screens' arithmetic: the same rounded sum, never a float of its own.
+    from backend.app.services.mcp_reads.prints import print_row
+
+    archive = _archive(cost=0.1, energy_cost=0.2, wear_cost=0.004)
+    row = print_row(archive, printer_name=None, order=None, customer=None, product_id=None, user_name=None)
+
+    assert row["total_cost"] == archive_to_response(archive)["total_cost"] == 0.3
 
 
 def test_the_answer_without_any_money_has_no_total():
