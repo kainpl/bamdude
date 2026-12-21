@@ -34,6 +34,8 @@ export function HintLayer() {
     // Where the pointer last was, and a pending move of a shown hint (one per frame).
     let pointer: HintPoint | null = null;
     let frame: number | undefined;
+    // Whether the hint shown (or pending) is the pointer's, which a scroll takes away.
+    let byPointer = false;
 
     const hide = () => {
       window.clearTimeout(timer);
@@ -62,6 +64,7 @@ export function HintLayer() {
       if (anchor === current) return;
       hide();
       current = anchor;
+      byPointer = delay > 0;
       // A pointer's hint opens where the pointer rests by then.
       if (anchor) timer = window.setTimeout(() => open(anchor, pointer), delay);
     };
@@ -96,6 +99,15 @@ export function HintLayer() {
       if (hintAnchor(event.target) === current) { current = null; hide(); }
     };
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(); };
+    // The page scrolling under a resting pointer brings another element beneath it; the hint
+    // would go on naming the one it opened on. Like a press, it stays away until the pointer
+    // moves to another element. A keyboard's hint follows its element instead (AnchoredHint);
+    // a box scrolling elsewhere (a live log) moves nothing under the pointer.
+    const scroll = (event: Event) => {
+      const box = event.target;
+      if (!byPointer || !current) return;
+      if (box === document || box === window || (box instanceof Node && box.contains(current))) hide();
+    };
 
     document.addEventListener('pointerover', over);
     document.addEventListener('pointerout', out);
@@ -106,6 +118,8 @@ export function HintLayer() {
     document.addEventListener('focusin', focus);
     document.addEventListener('focusout', blur);
     document.addEventListener('keydown', key);
+    // `capture`: a scroll box's scroll does not bubble.
+    window.addEventListener('scroll', scroll, true);
     return () => {
       hide();
       document.removeEventListener('pointerover', over);
@@ -117,6 +131,7 @@ export function HintLayer() {
       document.removeEventListener('focusin', focus);
       document.removeEventListener('focusout', blur);
       document.removeEventListener('keydown', key);
+      window.removeEventListener('scroll', scroll, true);
     };
   }, []);
 

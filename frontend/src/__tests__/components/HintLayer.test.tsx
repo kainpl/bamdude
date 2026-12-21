@@ -107,6 +107,30 @@ describe('hint layer', () => {
       await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['350px', '859px']));
     });
 
+    it('opens where the pointer rests, not where it came in', async () => {
+      layOut();
+      render(<button type="button" data-hint="View archive">row</button>);
+      const row = screen.getByText('row');
+      point('pointerover', row, 1200, 120);
+      point('pointermove', row, 500, 130);
+      const hint = await screen.findByRole('tooltip');
+      await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['450px', '150px']));
+    });
+
+    it('goes away when the page scrolls under a pointer’s hint', async () => {
+      // The rows slide under a resting pointer: the hint would go on naming the row it opened on.
+      layOut();
+      render(<div><div data-testid="log" /><button type="button" data-hint="View archive">row</button></div>);
+      point('pointerover', screen.getByText('row'), 1200, 120);
+      await screen.findByRole('tooltip');
+      // A box scrolling elsewhere moves nothing under the pointer.
+      act(() => { screen.getByTestId('log').dispatchEvent(new Event('scroll')); });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.getByRole('tooltip')).toBeInTheDocument();
+      act(() => { document.dispatchEvent(new Event('scroll')); });
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    });
+
     it('keeps a keyboard’s hint under its element', async () => {
       layOut();
       const user = userEvent.setup();
@@ -115,6 +139,10 @@ describe('hint layer', () => {
       await user.tab();
       const hint = await screen.findByRole('tooltip');
       await waitFor(() => expect([hint.style.left, hint.style.top]).toEqual(['750px', '146px']));
+      // A pointer passing by neither moves it nor hides it.
+      point('pointermove', document.body, 300, 125);
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      expect([hint.style.left, hint.style.top]).toEqual(['750px', '146px']);
     });
   });
 });
