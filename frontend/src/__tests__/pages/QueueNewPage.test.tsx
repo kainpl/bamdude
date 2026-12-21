@@ -186,7 +186,7 @@ describe('QueueNewPage', () => {
       return null;
     });
     render(<QueueNewPage />);
-    await user.click(await screen.findByRole('button', { name: 'Open monitor' }));
+    await user.click(await screen.findByRole('button', { name: 'Monitor' }));
     expect(opened).toHaveLength(1);
     expect(opened[0]).toContain('queues');
     open.mockRestore();
