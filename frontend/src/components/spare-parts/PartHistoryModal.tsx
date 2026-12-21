@@ -32,7 +32,7 @@ export function PartHistoryModal({ instance, onClose }: { instance: { id: number
       .join(' · ') || '–';
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={t('spareParts.history.title', { code: instance.code })}
       icon={<History className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

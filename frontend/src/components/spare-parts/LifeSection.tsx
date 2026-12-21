@@ -148,7 +148,7 @@ export function LifeSection() {
         )}
       </CardContent>
       {valuing && (
-        <Modal
+        <Modal bodyClassName="p-4"
           title={t('spareParts.lifeSection.valueTitle', { label: valuing.label })}
           icon={<Landmark className="w-5 h-5 text-bambu-green" />}
           onClose={() => setValuing(null)}

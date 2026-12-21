@@ -24,7 +24,7 @@ export function ClearHistoryModal({ printerName, busy = false, onConfirm, onCanc
   const valid = Number.isInteger(parsed) && parsed >= MIN_DAYS && parsed <= MAX_DAYS;
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       onClose={onCancel}
       title={t('maintenance.clearHistory.title')}
       icon={<Trash2 className="h-5 w-5 text-red-400" />}

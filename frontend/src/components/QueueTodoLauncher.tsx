@@ -44,7 +44,7 @@ export function QueueTodoLauncher({ className = '', padding = 'p-2' }: { classNa
         </span>
       </button>
       {open && (
-        <Modal title={t('queueTodo.title')} icon={<ListChecks className="w-5 h-5 text-yellow-500" />}
+        <Modal bodyClassName="p-4" title={t('queueTodo.title')} icon={<ListChecks className="w-5 h-5 text-yellow-500" />}
           onClose={() => setOpen(false)} size="lg">
           <QueueTodoList todo={data} onNavigate={() => setOpen(false)} />
         </Modal>

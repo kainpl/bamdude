@@ -30,7 +30,7 @@
  * scanner cannot see a template string; `8xl` needs `--container-8xl` in
  * `index.css`.
  */
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -56,6 +56,29 @@ export const MODAL_SIZE_CLASS: Record<ModalSize, string> = {
 };
 
 type VisibleArea = { top: number; height: number };
+
+/**
+ * A drag inside a dialog stays in the dialog. React events bubble out of the
+ * portal through the React tree, and the printer card that schedules a dropped
+ * file hosts some thirty dialogs – an upload's own drop zone among them. A drop
+ * zone inside the dialog runs first (it is deeper); the opener never sees it.
+ * Stopping the event here also stops the native one at `body`, before the
+ * app-wide guard on `window` (`Layout`) that keeps a dropped file from opening
+ * in the browser in place of the app – so the shell does that guard's part for
+ * a file drag. Other drags (text into a field) keep the browser's own drop.
+ */
+const keepDragInside = {
+  onDragEnter: (e: DragEvent<HTMLDivElement>) => e.stopPropagation(),
+  onDragLeave: (e: DragEvent<HTMLDivElement>) => e.stopPropagation(),
+  onDragOver: (e: DragEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+  },
+  onDrop: (e: DragEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+  },
+};
 
 function readVisibleArea(): VisibleArea | null {
   const viewport = typeof window === 'undefined' ? undefined : window.visualViewport;
@@ -176,6 +199,7 @@ export function Modal({
         className="fixed inset-0 flex items-center justify-center bg-black/90 backdrop-blur-sm outline-none"
         onClick={onGroundClick}
         onContextMenu={stopContextMenu}
+        {...keepDragInside}
       >
         {body}
       </div>,
@@ -199,6 +223,7 @@ export function Modal({
       className={`fixed inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm ${size === 'full' ? '' : 'p-4 pb-[max(1rem,env(safe-area-inset-bottom))]'}`}
       onClick={stopClick}
       onContextMenu={stopClick}
+      {...keepDragInside}
     >
       <div
         ref={focusRef}

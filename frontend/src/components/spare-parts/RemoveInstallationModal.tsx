@@ -61,7 +61,7 @@ export function RemoveInstallationModal({
 
   const label = [installation.instance_code, installation.label].filter(Boolean).join(' · ');
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={t('spareParts.remove.title', { name: installation.item.name })}
       icon={<Wrench className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

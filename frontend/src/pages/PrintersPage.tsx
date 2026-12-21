@@ -12361,6 +12361,7 @@ export function PrintersPage() {
         const expandedPrinter = sortedPrinters.find((p) => p.id === expandedPrinterId);
         if (!expandedPrinter) return null;
         return (
+          // modal-body: card
           <Modal
             onClose={() => setExpandedPrinterId(null)}
             hideClose

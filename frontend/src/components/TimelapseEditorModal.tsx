@@ -281,6 +281,7 @@ export function TimelapseEditorModal({
   const errorCode = job?.error ?? '';
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       labelledBy={headingId}

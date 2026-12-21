@@ -50,7 +50,7 @@ export function CausePicker({ title, scope, intro, currentId = null, busy = fals
   const groups = groupCauses(causes ?? [], currentId);
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={title}
       icon={<Tag className="w-5 h-5 text-bambu-green" />}
       onClose={onDismiss}

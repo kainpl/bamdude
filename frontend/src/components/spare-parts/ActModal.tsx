@@ -63,7 +63,7 @@ export function ActModal({ actId, onClose }: { actId: number; onClose: () => voi
   const canReverse = !!act && hasPermission('spare_parts:manage') && act.reversible;
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={act ? `${act.code} · ${actKindLabel(act, t)}` : t('spareParts.act.title')}
       icon={<FileText className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

@@ -143,6 +143,7 @@ export function LibraryPickerModal({
   const count = picked.size;
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onCancel}
       labelledBy={headingId}

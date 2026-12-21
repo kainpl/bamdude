@@ -18,7 +18,7 @@ interface DownloadCloseChoiceProps {
 export function DownloadCloseChoice({ onKeep, onCancelDownload, onStay }: DownloadCloseChoiceProps) {
   const { t } = useTranslation();
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       onClose={onStay}
       title={t('downloads.close.title')}
       size="sm"

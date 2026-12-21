@@ -320,7 +320,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### Frontend · [full text](docs/development/invariants/frontend.md)
 
-- **Modals close only by their buttons or Esc — never on a click outside.** Every modal renders through `components/Modal.tsx`; `modalShellOwnership.test.ts` fails any other overlay. Vault: `inv-modals-close-only-by-buttons-or-esc`.
+- **Modals close only by their buttons or Esc — never on a click outside.** Every modal renders through `components/Modal.tsx`; `modalShellOwnership.test.ts` fails any other overlay. Nothing inside reaches its opener (click, right-click, drag stop at the overlay); its body is padded or says where its padding lives (`modalBodyPadding.test.ts`). Vault: `inv-modals-close-only-by-buttons-or-esc`.
 - **`<main>` is no scroll box; a page-level `sticky` sits below the header through `--app-top`** (`stickyBelowHeader.test.ts`). Vault: `inv-main-is-no-scroll-box`.
 - **A hover hint is the app's own: `data-hint`, never a native `title`** (`components/HintLayer.tsx`, mounted once at the root). Only `<option>` and `<iframe>` keep `title`; an icon-only control keeps an `aria-label`; tests use `getByHint` / `findByHint`. Guard: `hoverHintOwnership.test.ts`. Vault: `inv-hover-hint-is-the-apps-own`.
 - **The bundle parses on Safari 16.0.** No regex lookbehind or class static block; `check:baseline` ends every build. Vault: `inv-bundle-parses-on-safari-16`.

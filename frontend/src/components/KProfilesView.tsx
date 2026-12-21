@@ -455,6 +455,7 @@ function KProfileModal({
 
   return (
     <>
+      {/* modal-body: layout */}
       <Modal
         onClose={onClose}
         title={profile ? t('kProfiles.modal.editTitle') : t('kProfiles.modal.addTitle')}

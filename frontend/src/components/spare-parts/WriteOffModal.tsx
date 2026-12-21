@@ -106,7 +106,7 @@ export function WriteOffModal({
   };
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={stock ? t('spareParts.writeOff.title', { name: stock.item.name }) : t('spareParts.writeOff.titleRepair')}
       icon={<PackageMinus className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

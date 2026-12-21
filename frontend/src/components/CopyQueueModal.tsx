@@ -147,6 +147,7 @@ export function CopyQueueModal({ source, items, onCancel, onConfirm }: CopyQueue
   const canCopy = pickedItems.size > 0 && validTargetIds.length > 0;
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onCancel}
       labelledBy={headingId}

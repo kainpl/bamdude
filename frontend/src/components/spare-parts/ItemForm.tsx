@@ -415,7 +415,7 @@ export function ItemForm({ groups, item = null, initialGroupId = null, onClose, 
   };
 
   return (
-    <Modal
+    <Modal bodyClassName="p-4"
       title={current ? t('spareParts.item.titleEdit') : t('spareParts.item.titleNew')}
       icon={<PackagePlus className="w-5 h-5 text-bambu-green" />}
       onClose={onClose}

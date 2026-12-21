@@ -392,6 +392,7 @@ export function BulkEditSpoolsModal({ isOpen, spools, allSpools, catalogEntries,
   const spoolLabel = (s: InventorySpool) => formatSpoolDisplayName(s, spoolDisplayTemplate) || `#${s.id}`;
 
   return (
+    // modal-body: panes
     <Modal
       onClose={onClose}
       labelledBy={headingId}
