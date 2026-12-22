@@ -161,7 +161,11 @@ export function PrinterInfoModal({ printer, status, totalPrintHours, onClose }: 
             ? 'bg-bambu-green/20 text-bambu-green'
             : 'bg-bambu-dark-tertiary text-bambu-gray'
         }`}>
-          {status.sdcard ? t('printers.inserted') : t('printers.notInserted')}
+          {status.sdcard
+            ? t('printers.inserted')
+            : status.storage_capability?.reason === 'card_unusable'
+              ? t('printers.sdFault')
+              : t('printers.notInserted')}
         </span>
       ),
     });

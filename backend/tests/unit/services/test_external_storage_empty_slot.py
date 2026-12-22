@@ -77,3 +77,29 @@ class TestItStillDefersWhereItShould:
         toggle cannot be switched on at all, so the empty-slot message can never
         promise a fix that inserting a card does not deliver."""
         assert _status(_state(store_to_sdcard=False)) == "fail"
+
+
+class TestAPrinterThatPrintsFromInternalStorage:
+    """An empty slot is no fault where the print goes to internal storage: "insert a card" was wrong advice."""
+
+    @staticmethod
+    def _internal(**kw):
+        return _state(sdcard_state=0, print_option_support={"print_with_emmc": True}, **kw)
+
+    def test_whichever_way_the_option_is_set(self):
+        for toggle in (True, False, None):
+            state = self._internal(store_to_sdcard=toggle)
+            assert _status(state, _printer("X2D")) == "skip"
+            assert _params(state, _printer("X2D")) == {"reason": "internal_storage"}
+
+    def test_a_printer_that_may_not_print_without_a_card_still_fails(self):
+        refused = _state(sdcard_state=0, print_option_support={"print_with_emmc": False})
+        assert _status(refused, _printer("X2D")) == "fail"
+        assert _params(refused, _printer("X2D")) == {"reason": "no_card"}
+
+    def test_a_card_in_the_slot_is_judged_by_the_option_as_before(self):
+        carded = _state(store_to_sdcard=False, print_option_support={"print_with_emmc": True})
+        assert _params(carded, _printer("X2D")) != {"reason": "internal_storage"}
+
+    def test_silence_is_not_an_empty_slot(self):
+        assert _status(self._internal(sdcard_state_seen=False), _printer("X2D")) == "pass"

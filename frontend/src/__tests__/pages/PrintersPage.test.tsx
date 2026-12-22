@@ -1078,6 +1078,52 @@ describe('PrintersPage', () => {
     });
   });
 
+  describe('SD card badge', () => {
+    const storage = (over: object) => ({
+      storages: ['external', 'internal'], can_browse_internal: true, card_state: 0,
+      default_storage: 'internal', print_target: null, reason: null, ...over,
+    });
+
+    const showStatus = async (sdcard: boolean, storageCapability: object) => {
+      const status = { ...mockPrinterStatus, sdcard, storage_capability: storageCapability };
+      server.use(
+        http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ camera_view_mode: 'embedded' })),
+        http.get('/api/v1/printers/', () => HttpResponse.json([mockPrinters[0]])),
+        http.get('/api/v1/printers/:id/status', () => HttpResponse.json(status)),
+        http.get('/api/v1/printers/status/batch', () => HttpResponse.json({ 1: status })),
+      );
+      render(<PrintersPage />);
+      // The status has arrived once the camera control is live.
+      await enabledCameraControl('Open camera overlay');
+    };
+
+    it('says a print needs a card even on a printer that has internal storage', async () => {
+      await showStatus(false, storage({ reason: 'no_card_no_internal' }));
+
+      expect(screen.getByText('No SD')).toBeInTheDocument();
+      expect(getByHint(/does not accept a print without one/)).toBeInTheDocument();
+    });
+
+    it('names a damaged card as a fault, not as a missing one', async () => {
+      await showStatus(false, storage({ card_state: 2, reason: 'card_unusable' }));
+
+      expect(screen.getByText('SD fault')).toBeInTheDocument();
+      expect(screen.queryByText('No SD')).not.toBeInTheDocument();
+    });
+
+    it('stays silent where the print goes to internal storage', async () => {
+      await showStatus(false, storage({ print_target: 'internal' }));
+
+      expect(screen.queryByText('No SD')).not.toBeInTheDocument();
+    });
+
+    it('stays silent until the printer has reported its card', async () => {
+      await showStatus(false, storage({ can_browse_internal: false, print_target: 'external', default_storage: 'external' }));
+
+      expect(screen.queryByText('No SD')).not.toBeInTheDocument();
+    });
+  });
+
   describe('temperature display', () => {
     it('shows nozzle temperature', async () => {
       render(<PrintersPage />);

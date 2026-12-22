@@ -236,6 +236,23 @@ class TestABroadcastIsSentWhenOnlyAPushedFieldMoves:
 
         assert self._key(state) != before
 
+    def test_the_first_report_of_an_empty_slot(self):
+        """0 is NO_SDCARD and the default: only ``sdcard_state_seen`` moves, and the card's badge with it."""
+        state = _ams_state()
+        state.sdcard_state, state.sdcard_state_seen = 0, False
+        before = self._key(state)
+        state.sdcard_state_seen = True
+
+        assert self._key(state) != before
+
+    def test_the_storage_bits_arriving_on_their_own(self):
+        for bit in ("print_with_emmc", "model_internal_storage"):
+            state = _ams_state()
+            before = self._key(state)
+            state.print_option_support[bit] = True
+
+            assert self._key(state) != before, bit
+
 
 class TestThePushedFieldsReachTheBrowser:
     """The live projection passes a finite field list; a pushed field outside it never arrives."""

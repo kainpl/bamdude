@@ -11,6 +11,7 @@ from backend.app.utils.timelapse import SDCARD_NONE, SDCARD_NORMAL
 class _State:
     def __init__(self, card: int, internal: bool):
         self.sdcard_state = card
+        self.sdcard_state_seen = True
         self.print_option_support = {"model_internal_storage": internal, "print_with_emmc": internal}
 
 
@@ -49,6 +50,13 @@ def test_a_disconnected_printer_still_answers_external():
     assert _resolve_storage(None, "X2D", None) == "external"
 
 
+def test_a_printer_that_just_reconnected_answers_external_too():
+    """Connected, and silent about its card: the same "nothing reported" as above."""
+    from backend.app.services.bambu_mqtt import PrinterState
+
+    assert _resolve_storage(None, "X2D", PrinterState(connected=True)) == "external"
+
+
 def test_the_catalogue_type_defaults_to_models_and_accepts_timelapses():
     from backend.app.api.routes.printers import _resolve_file_type
 
@@ -74,7 +82,7 @@ def test_the_status_projection_carries_the_storage_capability():
     from backend.app.services.printer_manager import printer_state_to_dict
 
     state = PrinterState()
-    state.sdcard_state = SDCARD_NONE
+    state.sdcard_state, state.sdcard_state_seen = SDCARD_NONE, True
     state.print_option_support = {"model_internal_storage": True, "print_with_emmc": True}
 
     payload = printer_state_to_dict(state, model="X2D")
