@@ -4910,26 +4910,28 @@ const PrinterCard = memo(function PrinterCard({
                   {t('printers.firmwareBlocked.badge')}
                 </span>
               )}
-              {/* SD card missing indicator — shown only when the printer is online
-                  AND reports no SD card. Heartbeat flap from upstream's #899/#0D7C0D40
+              {/* SD card indicator — shown only when the printer is online and a
+                  print cannot be sent to it because of its card. Heartbeat flap from upstream's #899/#0D7C0D40
                   series can't happen here because our permissive sdcard parser
                   reads the top-level field only (it doesn't derive from
                   home_flag bits 8-9, which is what flipped on heartbeats). */}
-              {/* ⚠️ Not shown on a machine that has somewhere else to put the
-                  file. On X2D and the H2 family a missing card is not a fault
-                  and not something to fix — the print goes to internal storage
-                  instead, and the old badge sent operators looking for a
-                  problem that was not there. */}
-              {status?.connected
-                && status?.sdcard === false
-                && !status?.storage_capability?.can_browse_internal && (
+              {/* ⚠️ The dispatcher's own verdict, not "has internal storage":
+                  a machine that prints from internal storage has nothing to
+                  fix, and one that merely HAS such storage may still refuse a
+                  print without a card – the person learned it only from the
+                  refusal. Nothing reported yet is no verdict and no badge. */}
+              {status?.connected && status.storage_capability?.print_target === null && (
                 <button
                   onClick={() => setShowPrinterInfo(true)}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-status-warning/20 text-status-warning cursor-pointer hover:opacity-80 transition-opacity"
-                  data-hint={t('printers.sdCardMissing')}
+                  data-hint={
+                    status.storage_capability.reason === 'card_unusable'
+                      ? t('printers.sdCardUnusable')
+                      : t('printers.sdCardMissing')
+                  }
                 >
                   <HardDrive className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)]" />
-                  {t('printers.noSd')}
+                  {status.storage_capability.reason === 'card_unusable' ? t('printers.sdFault') : t('printers.noSd')}
                 </button>
               )}
               {/* Enclosure door badge — rendered only for printers with a

@@ -149,6 +149,20 @@ describe('ConnectionDiagnosticModal', () => {
     spy.mockRestore();
   });
 
+  it('says there is nothing to fix where the printer prints from internal storage', async () => {
+    const spy = vi.spyOn(api, 'diagnosePrinter').mockResolvedValue({
+      ...PROBLEM_RESULT,
+      checks: [{ id: 'external_storage', status: 'skip', params: { reason: 'internal_storage' } }],
+    });
+
+    renderModal({ printerId: 1, printerName: 'Test X2D', onClose: vi.fn() });
+
+    expect(await screen.findByText(/prints from its internal storage/i)).toBeInTheDocument();
+    expect(screen.queryByText(/insert a card/i)).not.toBeInTheDocument();
+
+    spy.mockRestore();
+  });
+
   it('falls back to the plain skip text when the check carries no reason', async () => {
     const spy = vi.spyOn(api, 'diagnosePrinter').mockResolvedValue({
       ...PROBLEM_RESULT,

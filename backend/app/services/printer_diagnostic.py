@@ -29,6 +29,7 @@ from backend.app.services.network_utils import find_local_ipv4_network
 from backend.app.services.printer_manager import printer_manager
 from backend.app.utils.printer_configs import has_remote_storage_toggle
 from backend.app.utils.printer_models import has_external_storage
+from backend.app.utils.printer_storage import INTERNAL, card_was_reported, storage_capability_for
 
 logger = logging.getLogger(__name__)
 
@@ -448,6 +449,11 @@ def _external_storage_check(state, printer) -> DiagnosticCheck:
     store_to_sdcard = getattr(state, "store_to_sdcard", None) if state else None
     if not model_has_slot or state is None or not state.connected:
         return DiagnosticCheck(id="external_storage", status="skip")
+    elif card_was_reported(state) and storage_capability_for(model, state)["print_target"] == INTERNAL:
+        # No card, and the printer prints from its internal storage: the option
+        # is about the card, so whichever way it is set there is nothing to fix.
+        # "Insert a card" was advice for a fault this printer does not have.
+        return DiagnosticCheck(id="external_storage", status="skip", params={"reason": "internal_storage"})
     elif (
         store_to_sdcard is True
         and getattr(state, "sdcard_state_seen", False)

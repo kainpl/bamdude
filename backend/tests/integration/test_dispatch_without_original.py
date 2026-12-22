@@ -243,6 +243,7 @@ def dispatch_mocks(monkeypatch, factory, *, upload=None):
     monkeypatch.setattr(ps, "async_session", factory)
     monkeypatch.setattr(bd, "async_session", factory)
     monkeypatch.setattr(bd, "resolve_dispatch_storage", lambda *_: ("external", None))
+    monkeypatch.setattr(bd, "_wait_for_storage_report", AsyncMock())  # this printer reports no card
     monkeypatch.setattr(bd, "upload_file_async", upload or AsyncMock(return_value=True))
     monkeypatch.setattr(bd, "delete_file_async", AsyncMock(return_value=True))
     monkeypatch.setattr(bd, "list_files_async", AsyncMock(return_value=[]))

@@ -96,19 +96,75 @@ def _may_print_without_a_card(sup: dict, model: str | None) -> bool:
     return sup.get("print_with_emmc") is True
 
 
+def card_was_reported(state: object) -> bool:
+    """Has this connection said anything about the card yet.
+
+    ⚠️ ``sdcard_state`` defaults to 0, which is also ``NO_SDCARD``, and a new
+    client starts from a fresh state that already reads ``connected`` (a client
+    that reconnects by itself forgets the flag in ``_on_connect``) – so without ``sdcard_state_seen`` a printer that has not spoken yet looks like a
+    printer with an empty slot.
+    """
+    return state is not None and bool(getattr(state, "sdcard_state_seen", False))
+
+
+def dispatch_report_is_complete(model: str | None, state: object) -> bool:
+    """Has the printer said everything :func:`storage_capability_for` decides a print by.
+
+    The card alone settles it, except an EMPTY slot on a model that may print
+    without one: there the live ``fun2`` bit 0 grants or refuses, and until it
+    arrives its absence is silence, not a "no".
+    """
+    if not card_was_reported(state):
+        return False
+    if int(getattr(state, "sdcard_state", SDCARD_NONE) or 0) != SDCARD_NONE:
+        return True
+    if not _model_allows_printing_without_a_card(model):
+        return True
+    sup = getattr(state, "print_option_support", None) or {}
+    return isinstance(sup.get("print_with_emmc"), bool)
+
+
+def describe_storage_report(model: str | None, state: object) -> str:
+    """What the decision was made from, for the log line of a refusal.
+
+    Bits the printer never sent read ``not reported`` – the difference between
+    "it said no" and "it said nothing" is what a refusal is diagnosed by.
+    """
+    card = int(getattr(state, "sdcard_state", SDCARD_NONE) or 0)
+    names = {
+        SDCARD_NONE: "none",
+        SDCARD_NORMAL: "normal",
+        SDCARD_ABNORMAL: "abnormal",
+        SDCARD_READONLY: "read-only",
+    }
+    sup = getattr(state, "print_option_support", None) or {}
+
+    def bit(name: str) -> str:
+        value = sup.get(name)
+        return str(value).lower() if isinstance(value, bool) else "not reported"
+
+    return (
+        f"model={model or 'unknown'}, "
+        f"card={names.get(card, card) if card_was_reported(state) else 'not reported'}, "
+        f"print without a card (fun2 bit 0)={bit('print_with_emmc')}, "
+        f"internal storage (fun2 bit 17)={bit('model_internal_storage')}, "
+        f"model config allows printing without a card={str(_model_allows_printing_without_a_card(model)).lower()}"
+    )
+
+
 def storage_capability_for(model: str | None, state: object) -> dict:
     """Everything the browser and the dispatcher need, answered once."""
     sup = getattr(state, "print_option_support", None) or {}
     card_state = int(getattr(state, "sdcard_state", SDCARD_NONE) or 0)
     can_browse_internal = _may_browse_internal(sup, model)
 
-    # ⚠️ "Nothing reported" is not "no card". With no live state at all,
-    # ``card_state`` is 0 because the printer has never spoken, and reading that
-    # as an empty slot would route a print into internal storage on a machine
-    # holding a card. Both answers below depend on this, and they must agree:
+    # ⚠️ "Nothing reported" is not "no card". With no live state at all, or right
+    # after a reconnect, ``card_state`` is 0 because the printer has not spoken,
+    # and reading that as an empty slot refused prints on machines holding a
+    # card – or would route one into internal storage. Both answers below depend on this, and they must agree:
     # a ``default_storage`` of external beside a ``print_target`` of internal
     # would be two answers to one question.
-    card_state_is_known = state is not None
+    card_state_is_known = card_was_reported(state)
 
     if not card_state_is_known or card_state == SDCARD_NORMAL:
         print_target, reason = EXTERNAL, None
