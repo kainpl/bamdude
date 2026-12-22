@@ -1720,9 +1720,10 @@ async def load_events(db: AsyncSession, printer_id: int, archive_id: int) -> lis
 
 async def reel_run_out(db: AsyncSession, printer_id: int) -> int | None:
     """The built-in inventory's spool that ran out in the pause the running print stands in: the last
-    runout since the print last resumed, a switch to the backup slot aside. None when none was journaled
-    or its spool is not known (Spoolman's reels among them)."""
-    from backend.app.models.print_usage_event import EVENT_RESUME, EVENT_RUNOUT, KIND_AUTOSWITCH
+    runout since the print last resumed, a switch to the backup slot and a replacement a person declared
+    (that reel is not empty) aside. None when none was journaled or its spool is not known (Spoolman's reels
+    among them)."""
+    from backend.app.models.print_usage_event import EVENT_RESUME, EVENT_RUNOUT, KIND_AUTOSWITCH, KIND_MANUAL
 
     archive_id = await active_archive_id(db, printer_id)
     if archive_id is None:
@@ -1730,7 +1731,7 @@ async def reel_run_out(db: AsyncSession, printer_id: int) -> int | None:
     for event in reversed(await load_events(db, printer_id, archive_id)):
         if event.event == EVENT_RESUME:
             return None
-        if event.event == EVENT_RUNOUT and event.kind != KIND_AUTOSWITCH:
+        if event.event == EVENT_RUNOUT and event.kind not in (KIND_AUTOSWITCH, KIND_MANUAL):
             return event.spool_id
     return None
 

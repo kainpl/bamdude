@@ -322,6 +322,7 @@ class TestAPrintPausedForFilament:
         for event, kind, spool_id in (
             ("runout", "pause", spool.id),
             ("runout", "autoswitch", backup.id),
+            ("runout", "manual", backup.id),
             ("pause", None, None),
         ):
             db_session.add(

@@ -60,6 +60,8 @@ def _status(*codes, state="PAUSE", connected=True, reason=None):
         (_status("0700200000030002", reason="user"), []),
         (_status("03008001", reason="user"), []),
         (_status("0700200000020001", reason="ai_spaghetti"), []),
+        # The same detection met already standing after a restart: no reason on the state yet.
+        (_status("0700200000020001", "03008003"), []),
         (_status(), []),
         (None, []),
     ],

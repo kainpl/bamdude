@@ -838,7 +838,7 @@ async def queue_todo(
     power_failed = sorted(print_scheduler.power_on_failed_printers() & printer_names.keys())
 
     # A print paused for filament needs a person whether or not anything waits behind it. An own-only reader
-    # is told of their own print, or of one their own job waits behind.
+    # is told of their own print, or of one a job they may see waits behind.
     own_only = user is not None and not can_read_all
     paused: dict[int, PausedForFilament] = {}
     runouts = {pid: downtime_waits.standing_runout_codes(printer_manager.get_status(pid)) for pid in printer_names}
