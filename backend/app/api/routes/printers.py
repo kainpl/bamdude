@@ -345,8 +345,10 @@ async def create_printer(
 
     queue = await ensure_printer_queue(db, printer.id)
     queue.auto_distribute_eligible = takes_auto_queue
-    await db.commit()
+    # Read back before the commit: a read after it would hold a transaction open across the connect below.
+    await db.flush()
     await db.refresh(printer)
+    await db.commit()
 
     # WLED (N02): the new printer's mapping and its own plate flag (A1), before its first status push.
     wled_manager.configure_printer(printer.id, printer.wled_config)

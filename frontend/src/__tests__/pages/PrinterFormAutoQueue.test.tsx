@@ -47,7 +47,28 @@ describe('the printer form’s AutoQueue checkbox', () => {
     expect(onAdd.mock.calls[0][0].auto_distribute_eligible).toBe(false);
   });
 
-  it('writes the change on the queue, before the printer is saved', async () => {
+  it('lets AutoQueue in only once the printer is saved', async () => {
+    const calls = serve(false);
+    render(<EditPrinterModal printer={printer} onClose={() => {}} />);
+    await userEvent.click(await screen.findByLabelText(LABEL));
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(calls.map((call) => call.to)).toEqual(['printer', 'queue']));
+    expect(calls[1].body).toEqual({ auto_distribute_eligible: true });
+  });
+
+  it('keeps AutoQueue out when the printer is refused, and the form stays open', async () => {
+    const calls = serve(false);
+    const onClose = vi.fn();
+    server.use(http.patch('/api/v1/printers/78', () => HttpResponse.json({ detail: 'Printer is busy' }, { status: 409 })));
+    render(<EditPrinterModal printer={printer} onClose={onClose} />);
+    await userEvent.click(await screen.findByLabelText(LABEL));
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Printer is busy')).toBeInTheDocument();
+    expect(calls).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('takes the printer out of AutoQueue before it is saved', async () => {
     const calls = serve(true);
     render(<EditPrinterModal printer={printer} onClose={() => {}} />);
     await userEvent.click(await screen.findByLabelText(LABEL));

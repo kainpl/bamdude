@@ -10388,12 +10388,15 @@ export function EditPrinterModal({
   const saveInProgress = useRef(false);
   const updateMutation = useMutation({
     mutationFn: async (data: Partial<PrinterCreate>) => {
-      // The queue first: a printer taken out of AutoQueue and switched on by one save gets no job in between.
-      if (queue && takesAutoQueue !== null && takesAutoQueue !== queue.auto_distribute_eligible) {
-        await api.updateQueue(queue.id, { auto_distribute_eligible: takesAutoQueue });
+      // Out of AutoQueue before the printer is saved, into it only after: never placed on with the old settings.
+      const saveQueue = async (takes: boolean) => {
+        if (!queue || takesAutoQueue !== takes) return;
+        await api.updateQueue(queue.id, { auto_distribute_eligible: takes });
         invalidateQueueViews(queryClient);
-      }
-      return api.updatePrinter(printer.id, data);
+      };
+      await saveQueue(false);
+      await api.updatePrinter(printer.id, data);
+      await saveQueue(true);
     },
     onSuccess: () => {
       void invalidatePrinterFleet(queryClient);
