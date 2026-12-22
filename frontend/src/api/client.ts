@@ -8990,6 +8990,7 @@ export interface QueueIssuesPage {
 
 /** What the waiting queues need a person for (upstream #3615, G02 N15): `GET /queue/todo`. */
 export type QueueTodoKind =
+  | 'filament_runout'
   | 'plate_clear'
   | 'plate_changer_empty'
   | 'load_filament'
@@ -9028,7 +9029,7 @@ export interface QueueTodoEntry {
   filaments: QueueTodoFilament[];
   /** Where loading `filaments` lets an AutoQueue job start. */
   printers: { id: number; name: string }[];
-  /** sensor_interlock: the sensors holding the printer. */
+  /** sensor_interlock: the sensors holding the printer; filament_runout: the printer's own message. */
   detail: string | null;
   /** plate_changer_empty: the count a refill resets the changer to. */
   plate_capacity: number | null;

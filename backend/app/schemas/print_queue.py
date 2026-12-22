@@ -538,6 +538,7 @@ class QueueTodoPrinter(BaseModel):
 
 class QueueTodoEntry(BaseModel):
     kind: Literal[
+        "filament_runout",
         "plate_clear",
         "plate_changer_empty",
         "load_filament",
@@ -545,12 +546,14 @@ class QueueTodoEntry(BaseModel):
         "sensor_interlock",
         "power_on_failed",
     ]
+    # filament_runout: the paused print, or the jobs behind it; empty when neither is there to name.
     jobs: list[QueueTodoJob]
     # What a load_filament entry waits for: filaments to load, or spools that are too short.
+    # filament_runout: the reel that ran out, when it is known.
     filaments: list[QueueTodoFilament] = []
     # Printers where loading ``filaments`` lets an AutoQueue job start; empty for other kinds.
     printers: list[QueueTodoPrinter] = []
-    # sensor_interlock: the sensors holding the printer.
+    # sensor_interlock: the sensors holding the printer. filament_runout: the printer's own message.
     detail: str | None = None
     # plate_changer_empty: the count a refill resets the plate changer to (G02 N14).
     plate_capacity: int | None = None

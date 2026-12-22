@@ -66,6 +66,24 @@ describe('QueueTodoList', () => {
     expect(within(auto).getByTestId('todo-short')).toHaveTextContent('Not enough PETG: A2 has 12g, the job needs 40g');
   });
 
+  it('shows a print paused for filament with the printer’s message, the reel and the print', () => {
+    render(<QueueTodoList todo={{ count: 1, groups: [{ ...TODO.groups[0], entries: [entry('filament_runout', {
+      detail: 'AMS A Slot 3 filament has run out.', filaments: [filament()],
+    })] }] }} />);
+    expect(screen.getByText('Print paused – filament needed')).toBeInTheDocument();
+    expect(screen.getByText('AMS A Slot 3 filament has run out.')).toBeInTheDocument();
+    expect(getByHint('Red')).toBeInTheDocument();
+    expect(getByHint('bracket.3mf')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open printer' })).toHaveAttribute('href', '/#printer-3');
+  });
+
+  it('shows a paused print it cannot name with no job line', () => {
+    render(<QueueTodoList todo={{ count: 1, groups: [{ ...TODO.groups[0], entries: [entry('filament_runout', { jobs: [] })] }] }} />);
+    expect(screen.getByText('Print paused – filament needed')).toBeInTheDocument();
+    expect(screen.queryByText('bracket.3mf')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-hint=""]')).toBeNull();
+  });
+
   it('starts a staged printer row by its own call, and an AutoQueue job by «Assign now»', async () => {
     const user = userEvent.setup();
     const started: string[] = [];

@@ -681,8 +681,8 @@ async def queue_todo(
 ):
     """What the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15).
 
-    The printers' live state -- a plate to clear, an empty plate changer, a sensor interlock, a printer the
-    queue switched on that did not connect -- each with the waiting jobs that could go there; and the jobs'
+    The printers' live state -- a print paused for filament, with that print; a plate to clear, an empty plate
+    changer, a sensor interlock, a printer the queue switched on that did not connect -- each with the waiting jobs that could go there; and the jobs'
     own -- the filament the last scheduler pass found missing or short (structured, never read back from the
     waiting text), and the jobs staged for a manual start. A printer queue's rows are its printer's; an
     AutoQueue job is «Any <model>» until it is placed. Read by the caller's printer scope (N62) and, for an
@@ -690,14 +690,24 @@ async def queue_todo(
     key restricted to printers never sees them -- the farm-wide AutoQueue is closed to it (``api_key_scope``).
     """
     from backend.app.core.permissions import Permission as P
+    from backend.app.i18n import api_errors
     from backend.app.models.auto_queue import AutoQueueItem
     from backend.app.models.library import LibraryFile
-    from backend.app.services import plate_changer
+    from backend.app.models.spool import Spool
+    from backend.app.services import downtime_waits, hms_catalogue, plate_changer, print_usage_journal
     from backend.app.services.auto_queue_eligibility import printers_for_item
     from backend.app.services.auto_queue_scheduler import auto_queue_scheduler
     from backend.app.services.ha_sensor_manager import ha_sensor_manager
     from backend.app.services.print_scheduler import scheduler as print_scheduler
-    from backend.app.services.queue_todo import AUTO_QUEUE, PRINTER_QUEUE, TodoJob, build_todo
+    from backend.app.services.queue_todo import (
+        AUTO_QUEUE,
+        PRINTER_QUEUE,
+        PausedForFilament,
+        TodoFilament,
+        TodoJob,
+        build_todo,
+        normalize_hex,
+    )
     from backend.app.utils.printer_models import normalize_model_name
 
     user, can_read_all = auth_result
@@ -737,13 +747,9 @@ async def queue_todo(
 
     update_all = P.QUEUE_UPDATE_ALL.value in granted
     update_own = P.QUEUE_UPDATE_OWN.value in granted and user is not None
-    jobs: list[TodoJob] = []
-    holds: dict[tuple[str, int], list] = {}
-    for row in rows:
-        # A printer's queue is the printer_queues row with the printer's own id.
-        if row.queue_id not in printer_names:
-            continue
-        job = TodoJob(
+
+    def printer_job(row: PrintQueueItem, *, can_start: bool) -> TodoJob:
+        return TodoJob(
             queue=PRINTER_QUEUE,
             id=row.id,
             name=_todo_job_name(row),
@@ -754,10 +760,18 @@ async def queue_todo(
             location_id=None,
             location_label=None,
             manual_start=bool(row.manual_start),
-            # As POST /queue/{id}/start reads it: anyone's with update_all, one's own (or an ownerless row) with
-            # update_own.
-            can_start=update_all or (update_own and row.created_by_id in (None, user.id)),
+            can_start=can_start,
         )
+
+    jobs: list[TodoJob] = []
+    holds: dict[tuple[str, int], list] = {}
+    for row in rows:
+        # A printer's queue is the printer_queues row with the printer's own id.
+        if row.queue_id not in printer_names:
+            continue
+        # As POST /queue/{id}/start reads it: anyone's with update_all, one's own (or an ownerless row) with
+        # update_own.
+        job = printer_job(row, can_start=update_all or (update_own and row.created_by_id in (None, user.id)))
         jobs.append(job)
         holds[job.key] = print_scheduler.todo_holds(row)
 
@@ -823,7 +837,44 @@ async def queue_todo(
     }
     power_failed = sorted(print_scheduler.power_on_failed_printers() & printer_names.keys())
 
-    return build_todo(jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty)
+    # A print paused for filament needs a person whether or not anything waits behind it. An own-only reader
+    # is told of their own print, or of one their own job waits behind.
+    own_only = user is not None and not can_read_all
+    paused: dict[int, PausedForFilament] = {}
+    runouts = {pid: downtime_waits.standing_runout_codes(printer_manager.get_status(pid)) for pid in printer_names}
+    if paused_ids := [pid for pid, codes in runouts.items() if codes]:
+        printing_query = (
+            select(PrintQueueItem)
+            .options(*name_options)
+            .where(PrintQueueItem.status == "printing", PrintQueueItem.queue_id.in_(paused_ids))
+            .order_by(PrintQueueItem.id)
+        )
+        if own_only:
+            printing_query = printing_query.where(PrintQueueItem.created_by_id == user.id)
+        printing = {row.queue_id: row for row in (await db.execute(printing_query)).scalars().all()}
+        language = api_errors.refusal_language()
+        for pid in paused_ids:
+            row = printing.get(pid)
+            if own_only and row is None and not any(pid in job.printer_ids for job in jobs):
+                continue
+            device = hms_catalogue.device_of(pid)
+            spool_id = await print_usage_journal.reel_run_out(db, pid)
+            spool = await db.get(Spool, spool_id) if spool_id is not None else None
+            paused[pid] = PausedForFilament(
+                job=printer_job(row, can_start=False) if row is not None else None,
+                detail=next(filter(None, (hms_catalogue.describe(device, c, c, language) for c in runouts[pid])), None),
+                filaments=()
+                if spool is None
+                else (
+                    TodoFilament(
+                        type=" ".join(filter(None, (spool.material, spool.subtype))),
+                        color=normalize_hex(spool.rgba),
+                        color_name=spool.color_name or "",
+                    ),
+                ),
+            )
+
+    return build_todo(jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty, paused)
 
 
 @router.get("/leftovers", response_model=QueueLeftoversResponse)
