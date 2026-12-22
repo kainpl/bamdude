@@ -29,13 +29,13 @@ from backend.app.services.print_scheduler import PrintScheduler
 class TestEverySiteSaysWhy:
     def test_no_printer_is_taken_out_of_the_pass_without_a_reason(self):
         # One add, inside mark_busy; every site goes through it.
-        source = inspect.getsource(PrintScheduler.check_queue)
+        source = inspect.getsource(PrintScheduler._queue_pass)
         assert len(re.findall(r"busy_printers\.add\(", source)) == 1
         helper = source[source.index("def mark_busy") :]
         assert helper.index("busy_printers.add(") < helper.index("\n\n")
 
     def test_the_reasons_are_the_closed_set(self):
-        source = inspect.getsource(PrintScheduler.check_queue)
+        source = inspect.getsource(PrintScheduler._queue_pass)
         reasons = set(re.findall(r'mark_busy\([^,]+,\s*"([a-z_]+)"\)', source))
         # The seed (active claims) is labelled before the loop runs.
         assert 'busy_reasons[claimed_printer_id] = "claimed"' in source

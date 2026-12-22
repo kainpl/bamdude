@@ -21,7 +21,7 @@ from backend.app.services.rebalance_replay import (
     replay,
     router_key,
 )
-from backend.app.services.stagger_groups import StaggerGroupResolver, StaggerSplit
+from backend.app.services.stagger_groups import LoadFacts, StaggerGroupResolver, StaggerSplit
 from backend.tests.unit.services._replay_reference import reference_replay
 
 
@@ -45,13 +45,13 @@ def _free(pid, ready=True, **kw):
     return Lane(pid, ready=ready, **kw)
 
 
-def _one_bucket(concurrent=1, interval=600, wait_for_bed=False, live=None):
+def _one_bucket(concurrent=1, interval=600, live=None, waiting=None, resolver=None):
     return StaggerPolicy(
         concurrent=concurrent,
         interval_seconds=interval,
-        wait_for_bed=wait_for_bed,
-        resolver=StaggerGroupResolver.global_only(),
+        resolver=resolver or StaggerGroupResolver.global_only(),
         live=dict(live or {}),
+        waiting=dict(waiting or {}),
     )
 
 
@@ -243,11 +243,11 @@ def test_a_running_print_opens_no_window_and_a_live_slot_holds_one():
     assert result.finish == {1: 500}
 
 
-def test_wait_for_bed_and_a_printers_own_interval():
-    """With wait-for-bed the window covers the preparation; a printer's own interval overrides."""
+def test_the_window_covers_the_preparation_and_a_printers_own_interval():
+    """The window covers the preparation; a printer's own interval overrides."""
     lanes = [_free(1, interval=1000), _free(2)]
     jobs = [_job(1, 1, position=1, prep=50), _job(2, 2, position=2, prep=50)]
-    result = replay(lanes, jobs, stagger=_one_bucket(wait_for_bed=True))
+    result = replay(lanes, jobs, stagger=_one_bucket())
     # job 1 on printer 1 opens [0, 50 + 1000); job 2 waits until 1050, ends 1050 + 50 + 100
     assert result.finish == {1: 150, 2: 1200}
 
@@ -263,7 +263,7 @@ def test_separate_stagger_groups_do_not_wait_for_each_other():
         parent_by_location={},
         location_names={},
     )
-    stagger = StaggerPolicy(concurrent=1, interval_seconds=600, wait_for_bed=False, resolver=resolver)
+    stagger = StaggerPolicy(concurrent=1, interval_seconds=600, resolver=resolver)
     result = replay([_free(1), _free(2)], [_job(1, 1, position=1), _job(2, 2, position=2)], stagger=stagger)
     assert result.finish == {1: 100, 2: 100}
     result = replay([_free(1), _free(3)], [_job(1, 1, position=1), _job(2, 3, position=2)], stagger=stagger)
@@ -348,6 +348,27 @@ def test_the_budget_is_a_refusal_never_a_partial_answer():
 # ---------- the fast replay against the reference, and its parts against the whole ----------
 
 
+def _random_resolver(rng, pids, *, light):
+    """The whole farm, or two phases with a printer in one, in both or -- untagged -- in every one."""
+    return _groups(
+        {pid: rng.choice([(), (10,), (20,), (10, 20)]) for pid in pids} if rng.random() < 0.6 else None,
+        {} if light else {pid: rng.randint(1, 9) for pid in pids},
+        limits={10: rng.randint(1, 12)} if rng.random() < 0.3 else None,
+    )
+
+
+def _groups(tags=None, loads=None, limits=None):
+    return StaggerGroupResolver(
+        StaggerSplit(by_tags=tags is not None, tag_ids=frozenset({10, 20} if tags else ()), tag_limits=limits or {}),
+        tags_by_printer={pid: frozenset(own) for pid, own in (tags or {}).items()},
+        tag_names={10: "A", 20: "B"},
+        location_by_printer={},
+        parent_by_location={},
+        location_names={},
+        load_facts={pid: LoadFacts(None, load) for pid, load in (loads or {}).items()},
+    )
+
+
 def _random_farm(rng):
     lanes = []
     for pid in range(1, rng.randint(1, 5) + 1):
@@ -391,11 +412,15 @@ def _random_farm(rng):
         )
     stagger = None
     if rng.random() < 0.5:
+        light = rng.random() < 0.3  # every load 1, as on a farm that never set any
+        pids = [lane.printer_id for lane in lanes]
+        numbered = rng.sample([*pids, 8], rng.randint(0, len(pids)))
         stagger = _one_bucket(
-            concurrent=rng.randint(1, 2),
+            concurrent=rng.randint(1, 2) if light else rng.randint(1, 12),
             interval=rng.choice([60, 200]),
-            wait_for_bed=rng.random() < 0.5,
-            live={9: rng.choice([0, 80])} if rng.random() < 0.3 else None,
+            live={pid: rng.choice([0, 80, 130]) for pid in [9, *pids] if rng.random() < 0.2},
+            waiting={pid: order for order, pid in enumerate(numbered, 3)},
+            resolver=_random_resolver(rng, [*pids, 8, 9], light=light),
         )
     return lanes, jobs, stagger
 
@@ -628,3 +653,57 @@ def test_a_queued_rows_preparation_is_no_print_time():
     result = replay(lanes, [_job(1, 1, 2)], order="fewest_hours")
     assert result.routed_at[1] == 4200
     assert result.lane_of[1] == 2
+
+
+# ---------- the staggered start's loads and waiting order (spec stagger-printer-load §3) ----------
+
+
+def test_the_replay_starts_in_the_schedulers_order():
+    """Limit 6: the heavy printer (4) has waited longest, so what the light beds free is kept for it."""
+    lanes = [Lane(pid, held=(Held(1000),)) for pid in (7, 8, 20)]
+    stagger = _one_bucket(
+        concurrent=6,
+        interval=300,
+        live={pid: 100 * pid for pid in range(1, 7)},
+        waiting={20: 1},
+        resolver=_groups(loads={20: 4}),
+    )
+    result = replay(lanes, [], stagger=stagger, record=True)
+    assert [(span.printer_id, span.start) for span in result.spans] == [(20, 400), (7, 500), (8, 600)]
+
+
+def test_a_due_row_goes_first_after_the_wait():
+    """The lane stands for room until 200; the row anchored to 100 is ahead of the one it asked with."""
+    lane = Lane(1, held=(Held(30, not_before=100, ref=1), Held(50, ref=2)))
+    result = replay([lane], [], stagger=_one_bucket(live={9: 200}), record=True)
+    assert [(span.ref, span.start) for span in result.spans] == [(1, 200), (2, 230)]
+
+
+def test_a_row_that_may_not_start_here_gives_the_place_back():
+    """A forbidden row falls due while its lane stands: the lane is held for good, its number is not."""
+    held = Lane(1, held=(Held(30, not_before=100, blocked=True), Held(50)))
+    stagger = _one_bucket(live={9: 200}, waiting={1: 1})
+    result = replay([held, Lane(2, held=(Held(40, ref=2),))], [], stagger=stagger, record=True)
+    assert [(span.printer_id, span.start) for span in result.spans] == [(2, 200)]
+
+
+def test_a_lane_that_turns_uncertain_while_waiting_taints_its_groups():
+    """Untagged, printer 1 waits for phase A and keeps a place in phase B. When a neighbour in A turns
+    unknown, so does it, and with it everybody in B behind its place -- they used to be called exact."""
+    resolver = _groups({3: (10,), 4: (20,), 9: (10,)})
+    lanes = [
+        Lane(1, held=(Held(100, ref=1),)),
+        # Its print has no estimate; another row follows it, so its next start is anybody's guess.
+        Lane(3, held=(Held(20, started=True), Held(None, ref=3), Held(10))),
+        Lane(4, held=(Held(100, started=True), Held(50, ref=4))),
+    ]
+    stagger = _one_bucket(interval=60, live={9: 20}, waiting={1: 1}, resolver=resolver)
+    known = replay([lanes[0], lanes[2]], [], stagger=stagger, record=True)
+    assert all(span.exact for span in known.spans)
+    doubtful = replay(
+        [lanes[0], replace(lanes[1], held=(Held(None, started=True), Held(10))), lanes[2]],
+        [],
+        stagger=stagger,
+        record=True,
+    )
+    assert [span.exact for span in doubtful.spans if span.printer_id == 4 and not span.started] == [False]

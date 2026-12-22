@@ -594,6 +594,7 @@ class TestAnAttemptThatSentNothingGatesNothing:
                 job_name_short="job",
                 swap_events=[],
                 claim_started_at=item.started_at,
+                stagger_attempt="attempt",
             )
 
     @pytest.mark.asyncio
@@ -605,7 +606,9 @@ class TestAnAttemptThatSentNothingGatesNothing:
         """... and a start that went nowhere gives its stagger slot back at once (G03 E-10)."""
         printer, queue = await _printer_with_queue(db_session, printer_factory)
         item = await self._claimed(db_session, queue)
-        scheduler._register_stagger_start(printer.id, 600)
+        scheduler.stagger.prepare(printer.id, "attempt", 600)
+        if gates:
+            scheduler.stagger.commanded(printer.id, "attempt", 600)
 
         with patch("backend.app.services.print_scheduler.ws_manager.send_stagger_changed", AsyncMock()):
             await self._finalize(scheduler, printer, item, send_fact=send_fact)
@@ -614,7 +617,7 @@ class TestAnAttemptThatSentNothingGatesNothing:
         assert row.status == "failed"
         assert row.gate_acknowledged is (not gates)
         assert await scheduler.previous_print_succeeded(db_session, printer.id) is (not gates)
-        holds_slot = any(slot.printer_id == printer.id for slot in scheduler._stagger_slots)
+        holds_slot = any(slot.printer_id == printer.id for slot in scheduler.stagger.slots)
         assert holds_slot is gates, (
             "a start that may have reached the printer keeps its slot; one that did not frees it"
         )

@@ -469,8 +469,13 @@ async def test_the_running_head_is_marked_started(db_session, farm):
 
 
 @pytest.mark.asyncio
-async def test_the_snapshot_reads_the_stagger_policy(db_session, farm):
+async def test_the_snapshot_reads_the_stagger_policy(db_session, farm, monkeypatch):
+    from backend.app.services.print_scheduler import scheduler
+    from backend.app.services.stagger_gate import StaggerGate
+
+    monkeypatch.setattr(scheduler, "stagger", StaggerGate())
     p1, p2, _x1 = farm["printers"]
+    scheduler.stagger.numbers.update({("direct", p1.id): 4, ("queue", p2.id): 5})
     assert (await farm_forecast.load_snapshot(db_session, NOW)).stagger is None
     for key, value in (
         ("stagger_enabled", "true"),
@@ -484,7 +489,8 @@ async def test_the_snapshot_reads_the_stagger_policy(db_session, farm):
     snapshot = await farm_forecast.load_snapshot(db_session, NOW)
     policy = snapshot.stagger
     assert policy is not None
-    assert (policy.concurrent, policy.interval_seconds, policy.wait_for_bed, policy.live) == (3, 240, False, {})
+    assert (policy.concurrent, policy.interval_seconds, policy.live) == (3, 240, {})
+    assert policy.waiting == {p2.id: 5}  # a direct print that waits is not in the forecast
     assert policy.resolver.groups_for(p1.id) == {(None, None)}
     machines = {m.printer_id: m for m in snapshot.printers}
     assert machines[p1.id].stagger_interval_seconds == 120 and machines[p2.id].stagger_interval_seconds is None

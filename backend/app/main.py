@@ -2074,11 +2074,7 @@ async def maybe_register_external_stagger(printer_id: int) -> None:
             return  # already at target, or no target set — no heating spike
         from backend.app.services.print_scheduler import scheduler as print_scheduler
 
-        async with async_session() as db:
-            enabled, _, interval, _ = await print_scheduler._get_stagger_settings(db)
-        if not enabled:
-            return
-        print_scheduler._register_stagger_start(printer_id, interval)
+        await print_scheduler.stagger_observed(printer_id)
     except Exception as e:
         logging.getLogger(__name__).debug("External stagger registration failed for printer %s: %s", printer_id, e)
 

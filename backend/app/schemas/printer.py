@@ -233,6 +233,8 @@ class PrinterCreate(PrinterBase):
     # namespace is written whole or not at all (then the column default).
     ams_policies: AmsPoliciesPatch | None = None
     wled_config: WLEDConfig | None = None
+    # Its load in the staggered-start groups; empty = the model's number, else the default.
+    stagger_load: int | None = Field(default=None, ge=1, le=100_000)
 
 
 class PlateDetectionROI(BaseModel):
@@ -285,6 +287,8 @@ class PrinterUpdate(IgnoresNullForRequiredColumns):
     plate_detection_roi: PlateDetectionROI | None = None
     plate_detection_polygon: PlatePolygon | None = None
     stagger_interval_minutes: int | None = None
+    # A nullable column: an explicit null goes back to the model's number.
+    stagger_load: int | None = Field(default=None, ge=1, le=100_000)
     swap_mode_enabled: bool | None = None
     swap_profile: str | None = None
     require_plate_clear: bool | None = None
@@ -327,6 +331,8 @@ class PrinterResponse(PrinterBase):
     archived: bool = False
     # Not in PrinterBase: set in Edit Printer only, as upstream (#2915).
     dispatch_priority: int | None = None
+    # Unbounded on the way out: one bad stored number must not break GET /printers.
+    stagger_load: int | None = None
     # The stored shape (N02): one bad stored URL cannot break GET /printers, and a stored login is masked.
     wled_config: WLEDStoredConfig | None = None
     # The persisted intent, not the live handler — which is what the support

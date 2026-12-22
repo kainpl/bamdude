@@ -7,7 +7,6 @@ re-sort. A difference between the two is a bug in the fast one's bookkeeping.
 
 from math import inf
 
-from backend.app.services.farm_forecast import _admit
 from backend.app.services.rebalance_replay import Replay, _order_seconds, jumps, router_key
 
 
@@ -25,6 +24,9 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
     tainted: dict = {}
     group_taint: dict = {}
     windows = {pid: float(end) for pid, end in stagger.live.items()} if stagger else {}
+    numbers = dict(stagger.waiting) if stagger else {}  # printer → its place in the line; the smaller goes first
+    standing = set()  # who asked and found no room
+    given = [max(numbers.values(), default=0)]
     peers = {}
     if stagger is not None:
         for lane in lanes:
@@ -41,7 +43,24 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
     events = []  # (t, phase, pid)
 
     def taint(pid, at):
-        tainted[pid] = min(tainted.get(pid, inf), at)
+        if at >= tainted.get(pid, inf):
+            return
+        tainted[pid] = at
+        if pid in standing:
+            for other in peers.get(pid, ()):
+                taint(other, at)
+
+    def room(pid, t):
+        """In every group: what heats + the places of those who have waited longer + its own load <= the limit."""
+        resolver = stagger.resolver
+        for group in resolver.groups_for(pid):
+            cap = resolver.cap_for(group, stagger.concurrent)
+            heat = {p for p, end in windows.items() if p != pid and end > t}
+            ahead = {p for p, number in numbers.items() if p != pid and number < numbers[pid]}
+            taken = sum(min(resolver.load_for(p), cap) for p in heat | ahead if group in resolver.groups_for(p))
+            if taken + min(resolver.load_for(pid), cap) > cap:
+                return False
+        return True
 
     def freeze(pid, at):
         taint(pid, at)
@@ -85,12 +104,19 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
             initially_free.add(pid)
             events.append((0.0, 0, pid))
 
+    if stagger is not None:  # a number whose printer cannot ask now is no place in the line
+        for pid in list(numbers):
+            lane = by_pid.get(pid)
+            first = queue[pid][0] if lane is not None and queue[pid] else None
+            if not first or first["started"] or first["blocked"] or lane.waiting or lane.stuck or lane.hold_unknown:
+                del numbers[pid]
+
     def is_ready(pid, t):
         if t == 0.0 and pid in initially_free:
             return by_pid[pid].ready
         return ready_at.get(pid, inf) <= t
 
-    def start(pid, t):
+    def start(pid, t, has_room=False):
         lane = by_pid[pid]
         if not queue[pid]:
             return
@@ -101,13 +127,18 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
             freeze(pid, t)
             return
         if not run["started"] and stagger is not None:
-            admit = _admit(t, lane, windows, stagger)
-            if admit > t:
-                events.append((admit, 1, pid))
+            if pid not in numbers:
+                given[0] += 1
+                numbers[pid] = given[0]
+            if not has_room and not room(pid, t):
+                standing.add(pid)
+                if tainted.get(pid, inf) <= t:
+                    for other in peers.get(pid, ()):
+                        taint(other, t)
                 return
-            windows[pid] = (
-                t + (run["prep"] if stagger.wait_for_bed else 0.0) + (lane.interval or stagger.interval_seconds)
-            )
+            del numbers[pid]
+            standing.discard(pid)
+            windows[pid] = t + run["prep"] + (lane.interval or stagger.interval_seconds)
         queue[pid].pop(0)
         doubtful = tainted.get(pid, inf) <= t
         if doubtful and not run["started"]:
@@ -133,8 +164,12 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
             ready_at[pid] = inf if lane.hold_unknown else ready
             events.append((finish, 0, pid))
 
-    while events:
-        t = min(e[0] for e in events)
+    now = 0.0
+    while events or standing:
+        moments = [e[0] for e in events]
+        if standing:
+            moments += [end for end in windows.values() if end > now]
+        t = now = min(moments)
         frees = sorted(e for e in events if e[0] == t and e[1] == 0)
         for e in frees:
             events.remove(e)
@@ -185,6 +220,8 @@ def reference_replay(lanes, jobs, *, sjf=False, stagger=None, operator_hours=Non
                     for other in pending:
                         if jumps(job, by_id[other], peer_jumped=jumped[other]):
                             jumped[other] = True
+        while admitted := [pid for pid in sorted(standing, key=numbers.get) if room(pid, t)]:
+            start(admitted[0], t, has_room=True)
         starts = sorted(e for e in events if e[0] == t and e[1] == 1)
         for e in starts:
             events.remove(e)

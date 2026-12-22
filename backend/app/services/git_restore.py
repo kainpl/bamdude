@@ -463,6 +463,8 @@ _RESTORABLE_SETTING_KEYS = frozenset(
         "stagger_group_location_ids",
         "stagger_tag_limits",
         "stagger_location_limits",
+        "stagger_default_load",
+        "stagger_model_loads",
         "per_printer_mapping_expanded",
         "date_format",
         "time_format",

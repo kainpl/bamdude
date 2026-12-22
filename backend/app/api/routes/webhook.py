@@ -77,8 +77,8 @@ async def webhook_start_print(
     Requires 'can_control_printer' permission.
 
     The call is the operator's "go" for a job waiting on a manual start, and nothing more: a paused
-    queue, a plate nobody confirmed as cleared and a job scheduled for later hold it exactly as they
-    hold the queue's own start. The answer says whether the print was started.
+    queue, a plate nobody confirmed as cleared, a job scheduled for later and a staggered start with no
+    room hold it exactly as they hold the queue's own start. The answer says whether the print was started.
     """
     await check_webhook_permission(db, api_key, "control_printer")
     await check_printer_access(db, api_key, printer_id)
@@ -130,10 +130,13 @@ async def webhook_start_print(
 
     item_id = queue_item.id
     try:
-        started = await print_scheduler._start_print(db, queue_item)
+        started, no_room = await print_scheduler.start_on_request(db, queue_item)
     except Exception as e:
         logger.error("Failed to start print for queue item %s: %s", item_id, e)
         raise HTTPException(status_code=500, detail=str(e))
+
+    if no_room:
+        raise HTTPException(status_code=409, detail=f"The print was not started: {no_room}")
 
     if not started:
         # The start path refused and wrote why on the row (a wait reason, or the failure).

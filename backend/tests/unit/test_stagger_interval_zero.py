@@ -52,18 +52,18 @@ async def test_the_scheduler_reads_zero_as_zero_not_as_the_default(monkeypatch, 
 async def test_a_zero_interval_slot_frees_on_the_next_pass(monkeypatch):
     """With no delay the slot must not linger: it holds only until the cleanup
     runs, so the cap is the only thing still limiting starts."""
-    from backend.app.services import print_scheduler as ps
+    from backend.app.services import stagger_gate
 
     scheduler = PrintScheduler()
-    scheduler._register_stagger_start(7, 0)
-    assert len(scheduler._stagger_slots) == 1
+    scheduler.stagger.observed(7, 0)
+    assert len(scheduler.stagger.slots) == 1
 
     # No live state for the printer: the branch that decides on elapsed time.
-    monkeypatch.setattr(ps.printer_manager, "get_status", lambda _pid: None)
-    scheduler._cleanup_stagger_slots(wait_for_bed=False)
-    assert scheduler._stagger_slots == []
+    monkeypatch.setattr(stagger_gate.printer_manager, "get_status", lambda _pid: None)
+    scheduler.stagger.refresh(wait_for_bed=False)
+    assert scheduler.stagger.slots == []
 
     # The same slot with a real interval is still held.
-    scheduler._register_stagger_start(7, 300)
-    scheduler._cleanup_stagger_slots(wait_for_bed=False)
-    assert len(scheduler._stagger_slots) == 1
+    scheduler.stagger.observed(7, 300)
+    scheduler.stagger.refresh(wait_for_bed=False)
+    assert len(scheduler.stagger.slots) == 1

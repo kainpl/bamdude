@@ -18,21 +18,30 @@ Rules (spec decisions 3, 5, 6):
   location, the location itself included.
 - Two axes on → the Cartesian product.
 
-Loaded once per scheduler tick — zero queries while no axis is active — and
-never stored on a slot: a tag pinned while a printer heats counts on the next
-tick.
+It also says what a printer adds to those groups while it heats:
+``load_for(printer_id)`` — its own ``stagger_load``, else its model's number,
+else the default. A number nobody can read is the WHOLE group, never 1: what we
+do not know, we count in full.
+
+Loaded once per scheduler tick and never stored on a slot: a tag pinned, or a
+load changed, while a printer heats counts on the next tick.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import product
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.utils.printer_models import model_key
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +54,29 @@ SETTING_BY_LOCATION = "stagger_split_by_location"
 SETTING_LOCATION_IDS = "stagger_group_location_ids"
 SETTING_TAG_LIMITS = "stagger_tag_limits"
 SETTING_LOCATION_LIMITS = "stagger_location_limits"
+SETTING_DEFAULT_LOAD = "stagger_default_load"
+SETTING_MODEL_LOADS = "stagger_model_loads"
+
+#: The largest load and the largest limit.
+MAX_LOAD = 100_000
+#: What a load nobody can read weighs: every limit is smaller, so such a printer heats alone.
+WHOLE_GROUP = sys.maxsize
+
+_model_key = lru_cache(maxsize=256)(model_key)
+
+
+@lru_cache(maxsize=256)
+def _warn_once(message: str) -> None:
+    """These rows are read on every scheduler tick; a bad one is said once."""
+    logger.warning("%s", message)
+
+
+class LoadFacts(NamedTuple):
+    """What one printer's load is worked out from."""
+
+    model: str | None
+    own: int | None
+    archived: bool = False
 
 
 def parse_id_list(raw: str | None) -> frozenset[int]:
@@ -90,9 +122,51 @@ def parse_limit_map(raw: str | None) -> dict[int, int]:
     return limits
 
 
+def _load(value: object) -> int | None:
+    """A readable load, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_LOAD else None
+
+
+def parse_default_load(raw: str | None) -> int:
+    """The default load; a missing row is 1, an unreadable one the whole group."""
+    if not raw or raw == "None":
+        return 1
+    try:
+        load = _load(int(raw))
+    except ValueError:
+        load = None
+    if load is None:
+        _warn_once(f"Staggered start: the default load is unreadable, such printers heat alone: {raw!r}")
+        return WHOLE_GROUP
+    return load
+
+
+def parse_model_loads(raw: str | None) -> dict[str, int] | None:
+    """``{"H2D": 4}`` keyed by ``model_key``; an unreadable number is the whole group, an unreadable
+    object None -- then nobody knows any model's load. Two spellings of one model: the heavier."""
+    if not raw or raw == "None":
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        _warn_once(f"Staggered start: the models' loads are unreadable, such printers heat alone: {raw!r}")
+        return None
+    loads: dict[str, int] = {}
+    for model, value in parsed.items():
+        load = _load(value)
+        if load is None:
+            _warn_once(f"Staggered start: the load of {model!r} is unreadable, it heats alone: {value!r}")
+            load = WHOLE_GROUP
+        key = _model_key(model)
+        loads[key] = max(load, loads.get(key, 0))
+    return loads
+
+
 @dataclass(frozen=True)
 class StaggerSplit:
-    """The six settings, parsed. ``active`` is what the scheduler branches on."""
+    """The eight settings, parsed. ``active`` is what the scheduler branches on."""
 
     by_tags: bool = False
     tag_ids: frozenset[int] = frozenset()
@@ -103,6 +177,9 @@ class StaggerSplit:
     # split, and a frozen dataclass only fails on hash, not on construction.
     tag_limits: Mapping[int, int] = field(default_factory=dict)
     location_limits: Mapping[int, int] = field(default_factory=dict)
+    # What a printer adds to its groups: ``model_key`` → load, None when the row is unreadable.
+    default_load: int = 1
+    model_loads: Mapping[str, int] | None = field(default_factory=dict)
 
     @property
     def tags_active(self) -> bool:
@@ -118,10 +195,10 @@ class StaggerSplit:
 
     @classmethod
     async def from_settings(cls, db: AsyncSession) -> StaggerSplit:
-        """The six rows in ONE round-trip.
+        """The eight rows in ONE round-trip.
 
         This runs on every scheduler tick, so the keys are read with a single
-        ``IN`` query rather than six separate ``get_setting`` calls. A key with
+        ``IN`` query rather than eight separate ``get_setting`` calls. A key with
         no row reads as None — exactly what ``get_setting`` returned for it — so
         the parsing below is unchanged.
         """
@@ -140,6 +217,8 @@ class StaggerSplit:
                         SETTING_LOCATION_IDS,
                         SETTING_TAG_LIMITS,
                         SETTING_LOCATION_LIMITS,
+                        SETTING_DEFAULT_LOAD,
+                        SETTING_MODEL_LOADS,
                     ]
                 )
             )
@@ -153,6 +232,8 @@ class StaggerSplit:
             location_ids=parse_id_list(values.get(SETTING_LOCATION_IDS)),
             tag_limits=parse_limit_map(values.get(SETTING_TAG_LIMITS)),
             location_limits=parse_limit_map(values.get(SETTING_LOCATION_LIMITS)),
+            default_load=parse_default_load(values.get(SETTING_DEFAULT_LOAD)),
+            model_loads=parse_model_loads(values.get(SETTING_MODEL_LOADS)),
         )
 
 
@@ -169,8 +250,10 @@ class StaggerGroupResolver:
         location_by_printer: dict[int, int | None],
         parent_by_location: dict[int, int | None],
         location_names: dict[int, str],
+        load_facts: Mapping[int, LoadFacts] | None = None,
     ) -> None:
         self.split = split
+        self._load_facts = load_facts or {}
         # Only ids that still exist: a deleted tag left in Settings is nobody's group.
         self._tag_ids: frozenset[int] = (
             frozenset(t for t in split.tag_ids if t in tag_names) if split.tags_active else frozenset()
@@ -189,7 +272,7 @@ class StaggerGroupResolver:
 
     @classmethod
     def global_only(cls) -> StaggerGroupResolver:
-        """One bucket for everyone — what an inactive split, or a disabled stagger, means."""
+        """One bucket for everyone, each weighing one — what a disabled stagger means."""
         return cls(
             StaggerSplit(),
             tags_by_printer={},
@@ -201,13 +284,21 @@ class StaggerGroupResolver:
 
     @classmethod
     async def load(cls, db: AsyncSession, split: StaggerSplit) -> StaggerGroupResolver:
-        if not split.active:
-            return cls.global_only()
+        from backend.app.models.printer import Printer
+
+        load_facts: dict[int, LoadFacts] = {}
+        location_by_printer: dict[int, int | None] = {}
+        for printer_id, model, own, archived, location_id in (
+            await db.execute(
+                select(Printer.id, Printer.model, Printer.stagger_load, Printer.archived, Printer.location_id)
+            )
+        ).all():
+            load_facts[printer_id] = LoadFacts(model, own, bool(archived))
+            location_by_printer[printer_id] = location_id
 
         tags_by_printer: dict[int, set[int]] = {}
         tag_names: dict[int, str] = {}
         tag_colors: dict[int, str | None] = {}
-        location_by_printer: dict[int, int | None] = {}
         parent_by_location: dict[int, int | None] = {}
         location_names: dict[int, str] = {}
 
@@ -231,7 +322,6 @@ class StaggerGroupResolver:
                 tags_by_printer.setdefault(printer_id, set()).add(tag_id)
 
         if split.location_active:
-            from backend.app.models.printer import Printer
             from backend.app.models.printer_location import PrinterLocation
 
             for loc_id, parent_id, name in (
@@ -239,8 +329,6 @@ class StaggerGroupResolver:
             ).all():
                 parent_by_location[loc_id] = parent_id
                 location_names[loc_id] = name
-            for printer_id, location_id in (await db.execute(select(Printer.id, Printer.location_id))).all():
-                location_by_printer[printer_id] = location_id
 
         return cls(
             split,
@@ -250,6 +338,7 @@ class StaggerGroupResolver:
             location_by_printer=location_by_printer,
             parent_by_location=parent_by_location,
             location_names=location_names,
+            load_facts=load_facts,
         )
 
     # ── what is in effect ─────────────────────────────────────────────────
@@ -319,6 +408,26 @@ class StaggerGroupResolver:
     def color_for(self, key: GroupKey) -> str | None:
         """The colour of the group's tag, for the banner. A location-only group has none."""
         return self._tag_colors.get(key[0]) if key[0] is not None else None
+
+    def load_for(self, printer_id: int) -> int:
+        """What the printer adds to each of its groups while it heats: its own number, its model's, the default."""
+        facts = self._load_facts.get(printer_id)
+        if facts is not None and facts.own is not None:
+            own = _load(facts.own)
+            if own is None:
+                _warn_once(
+                    f"Staggered start: printer {printer_id} has an unreadable load, it heats alone: {facts.own!r}"
+                )
+            return own or WHOLE_GROUP
+        if self.split.model_loads is None:
+            return WHOLE_GROUP
+        key = _model_key(facts.model) if facts is not None and facts.model else ""
+        return self.split.model_loads.get(key, self.split.default_load)
+
+    @property
+    def loads_uneven(self) -> bool:
+        """Whether some printer of the farm weighs other than 1 -- the limit then counts loads, not printers."""
+        return any(self.load_for(p) != 1 for p, facts in self._load_facts.items() if not facts.archived)
 
     def cap_for(self, key: GroupKey, global_cap: int) -> int:
         """Each active axis overrides the default; their intersection takes the minimum.

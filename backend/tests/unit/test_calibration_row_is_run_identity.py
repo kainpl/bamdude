@@ -172,7 +172,7 @@ ALLOWED: dict[str, str] = {
     "services/print_scheduler.py::PrintScheduler._cancel_item": RUN,
     "services/print_scheduler.py::PrintScheduler._fail_attempt": RUN,
     "services/print_scheduler.py::PrintScheduler._start_print": RUN,
-    "services/print_scheduler.py::PrintScheduler._dispatch_and_finalize": RUN,
+    "services/print_scheduler.py::PrintScheduler._dispatch_queued_attempt": RUN,
     "services/print_state_recovery_store.py::read_facts": RUN,
     "services/print_state_recovery_store.py::list_issues_page": RUN,
     "services/printer_file_guard.py::release_own_unacknowledged": RUN,

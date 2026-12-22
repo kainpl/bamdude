@@ -537,11 +537,11 @@ class AppSettings(BaseModel):
     )
     stagger_concurrent: int = Field(default=2, description="Default simultaneous heating limit; groups may override it")
     stagger_interval_minutes: int = Field(
-        default=5, description="Wait time (minutes) after a slot frees before next start"
+        default=5, description="How long (minutes) a slot is still held after the bed is hot, or after the start"
     )
     stagger_wait_for_bed: bool = Field(
         default=True,
-        description="Slot frees when bed reaches target temp (±1°C). When off, frees immediately after start.",
+        description="The interval begins when the bed reaches its target temp (±1°C). When off, with the start.",
     )
     stagger_strict_for_direct_dispatch: bool = Field(
         default=False,
@@ -591,6 +591,14 @@ class AppSettings(BaseModel):
     stagger_tag_limits: str = Field(default="{}", description="JSON object: printer tag id → max concurrent starts")
     stagger_location_limits: str = Field(
         default="{}", description="JSON object: printer location id → max concurrent starts"
+    )
+
+    # What a printer adds to its groups while it heats (services/stagger_groups.load_for): its own
+    # ``printers.stagger_load``, else its model's number here, else the default. The units are the
+    # operator's -- points or watts -- and the limits are in the same ones.
+    stagger_default_load: int = Field(default=1, description="Load of a printer whose model has no number of its own")
+    stagger_model_loads: str = Field(
+        default="{}", description="JSON object: printer model → its load in a staggered-start group"
     )
 
     # Print modal settings
@@ -1148,7 +1156,7 @@ class AppSettingsUpdate(BaseModel):
     zigbee_sensor_stale_multiplier: str | None = None
     zigbee_sensor_poll_seconds: str | None = None
     stagger_enabled: bool | None = None
-    stagger_concurrent: int | None = None
+    stagger_concurrent: int | None = Field(default=None, ge=1, le=100_000)
     stagger_interval_minutes: int | None = None
     stagger_wait_for_bed: bool | None = None
     stagger_strict_for_direct_dispatch: bool | None = None
@@ -1164,6 +1172,8 @@ class AppSettingsUpdate(BaseModel):
     stagger_group_location_ids: str | None = None
     stagger_tag_limits: str | None = None
     stagger_location_limits: str | None = None
+    stagger_default_load: int | None = Field(default=None, ge=1, le=100_000)
+    stagger_model_loads: str | None = None
     per_printer_mapping_expanded: bool | None = None
     date_format: str | None = None
     order_progress_view: Literal["classic", "stacked", "separate", "both"] | None = None
@@ -1414,8 +1424,42 @@ class AppSettingsUpdate(BaseModel):
             except (TypeError, ValueError):
                 continue
             if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+                if value > 100_000:
+                    raise ValueError("A staggered-start limit can be at most 100000.")
                 kept[ident] = value
         return json.dumps({str(k): kept[k] for k in sorted(kept)})
+
+    @field_validator("stagger_model_loads")
+    @classmethod
+    def validate_stagger_model_loads(cls, v: str | None) -> str | None:
+        """A JSON object of printer model → load, keyed by the model's canonical name.
+
+        Strict where the limits above are lenient: a number that quietly went missing would make a
+        big printer light.
+        """
+        if v is None:
+            return v
+        from backend.app.utils.printer_models import model_key, normalize_model_name
+
+        try:
+            parsed = json.loads(v or "{}")
+        except json.JSONDecodeError:
+            raise ValueError("Printer loads must be a JSON object of model: load.")
+        if not isinstance(parsed, dict):
+            raise ValueError("Printer loads must be a JSON object of model: load.")
+        kept: dict[str, int] = {}
+        seen: set[str] = set()
+        for raw, value in parsed.items():
+            key = model_key(raw)
+            if not key:
+                raise ValueError("A printer load needs a model.")
+            if key in seen:
+                raise ValueError("A printer model can have only one load.")
+            if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 100_000:
+                raise ValueError("A printer load must be a whole number from 1 to 100000.")
+            seen.add(key)
+            kept[normalize_model_name(raw) or raw] = value
+        return json.dumps(dict(sorted(kept.items())), ensure_ascii=False)
 
     @field_validator("obico_snapshot_base_url")
     @classmethod

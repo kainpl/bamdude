@@ -513,7 +513,7 @@ async def test_staged_row_from_database_only_taints_peers_if_its_queue_can_start
     source_lane = queue_rebalance._lane(machines[other.id])
     assert source_lane.has_staged_rows
     lanes = [queue_rebalance._lane(machine) for machine in machines.values()]
-    stagger = farm_forecast.StaggerPolicy(1, 60, False, StaggerGroupResolver.global_only())
+    stagger = farm_forecast.StaggerPolicy(1, 60, StaggerGroupResolver.global_only())
     job = Job(job_id=41, group="P1S", position=1, seconds=20, fits=((receiver.id, True, 0),))
     result = replay(lanes, [job], stagger=stagger)
     assert result.lane_of == {41: receiver.id}
@@ -544,7 +544,7 @@ async def test_staged_row_from_database_only_taints_peers_if_its_queue_can_start
             home_id: queue_rebalance.Machine(home_id, "p2s", False, held=(Held(30, started=True),)),
         },
         fits=Fits(),
-        stagger=farm_forecast.StaggerPolicy(1, 60, False, separate_home),
+        stagger=farm_forecast.StaggerPolicy(1, 60, separate_home),
     )
     plan = queue_rebalance.plan_moves(
         [queue_rebalance.MovableItem(41, 7, "p2s", 1, 20)],

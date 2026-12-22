@@ -592,6 +592,7 @@ def _parse_stored(key: str, value: str):
         "ftp_timeout",
         "mqtt_port",
         "stagger_concurrent",
+        "stagger_default_load",
         "stagger_interval_minutes",
         "forecast_global_lead_time_days",
         "auto_drying_sustained_minutes",

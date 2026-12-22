@@ -4,8 +4,8 @@ The rebalancer compares two futures of one farm: a job left where it is, and the
 replaced by another plate's prints. Both are this one function over plain values: the printers
 ("lanes") with what they already hold, every job the router can see, and the farm's time rules
 read from ``farm_forecast`` — the preparation before a start, the plate service after a print
-(with the operator's hours), and the staggered start (its own ``_admit``, asked in wall-clock
-order as it requires). Nothing here reads the database, a printer or the clock.
+(with the operator's hours), and the staggered start (the scheduler's own ledger over simulated
+time, ``stagger_ledger.SimulatedStagger``: loads fill a group and who waits longest goes first). Nothing here reads the database, a printer or the clock.
 
 **The router, replayed.** A printer that frees is routable at that moment (the queue counts it
 busy only while it holds a running print or a queued row), so routing happens in waves at the
@@ -23,7 +23,8 @@ fits no free printer does not block the next one. With SJF a placement marks its
 estimate, a printer held with no forecast release (an HA interlock; a busy claim with no timed
 print), make a lane's future unknown from that moment ("tainted"). A job routed while a lane it
 could print on is tainted might have gone there; a job that starts on a tainted lane starts at
-an unknown time; with stagger on, an unknown start makes its groups' later starts unknown; with
+an unknown time; with stagger on, an unknown start makes its groups' later starts unknown, and so does
+one that only stands in line for room, because others wait behind its place; with
 SJF, an uncertain job makes its model group's later order unknown. Every such job ends
 ``unknown`` — never at 0, never "nowhere". A job that fits no printer at all is simply never
 routed: there is no home for it under the policy that decided its fits.
@@ -42,13 +43,13 @@ from math import inf, nextafter
 from typing import TYPE_CHECKING
 
 from backend.app.services.auto_queue_return_policy import returned_printer_rank
-from backend.app.services.farm_forecast import _admit
 from backend.app.services.printer_occupancy import placement_rank
 from backend.app.services.printer_pick_order import DEFAULT as DEFAULT_ORDER, PickFacts, advanced, pick_key
 
 if TYPE_CHECKING:
     from backend.app.services.farm_forecast import StaggerPolicy
     from backend.app.services.forecast_operator_hours import OperatorHours
+    from backend.app.services.stagger_ledger import SimulatedStagger
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,12 @@ class _Run:
     ref: int | None = None
 
 
+def _asks_now(runs: deque[_Run]) -> bool:
+    """Whether the lane's first due row is one that asks for a staggered start at once."""
+    due = next((run for run in runs if run.not_before <= 0), None)
+    return due is not None and not due.started and not due.blocked
+
+
 def replay(
     lanes: list[Lane] | tuple[Lane, ...],
     jobs: list[Job] | tuple[Job, ...],
@@ -321,7 +328,7 @@ def replay(
             peers[lane.printer_id] = frozenset(
                 pid for pid, theirs in groups.items() if pid != lane.printer_id and mine & theirs
             )
-    windows: dict[int, float] = {pid: float(end) for pid, end in stagger.live.items()} if stagger else {}
+    gate: SimulatedStagger | None = None  # opened below, once the lanes say whose live number counts
 
     queue: dict[int, deque[_Run]] = {lane.printer_id: deque() for lane in lanes}
     ready_at: dict[int, float] = {}
@@ -336,11 +343,16 @@ def replay(
             raise ReplayBudget()
 
     def taint(pid: int, at: float) -> None:
-        if at < tainted.get(pid, inf):
-            tainted[pid] = at
-            for c in lane_classes.get(pid, ()):
-                if at < class_taint[c]:
-                    class_taint[c] = at
+        reached = [pid]
+        while reached:
+            pid = reached.pop()
+            if at < tainted.get(pid, inf):
+                tainted[pid] = at
+                for c in lane_classes.get(pid, ()):
+                    if at < class_taint[c]:
+                        class_taint[c] = at
+                if gate is not None and gate.stands(pid):
+                    reached.extend(peers[pid])  # it holds a place in its groups, now for an unknown time
 
     def taint_groups(pid: int, at: float) -> None:
         for other in peers.get(pid, ()):
@@ -417,6 +429,15 @@ def replay(
                 freeze(pid, 0.0)
             else:
                 schedule_start(pid, max(lane.waiting, min(h.not_before for h in held)))
+
+    if stagger is not None:
+        gate = stagger.simulate(
+            {
+                lane.printer_id
+                for lane in lanes
+                if lane.waiting <= 0 and not lane.stuck and not lane.hold_unknown and _asks_now(queue[lane.printer_id])
+            }
+        )
 
     # Releasing a staged row can take a shared stagger slot before another
     # printer starts, even for jobs placed in the known first routing wave.
@@ -511,7 +532,19 @@ def replay(
             )
             assign(best, choice, t)
 
-    def start(pid: int, t: float) -> None:
+    def is_doubtful(pid: int, t: float, run: _Run) -> bool:
+        return tainted.get(pid, inf) <= t or (not run.started and pid in staged_peers)
+
+    def ask(question, *args):
+        """One question to the gate, charged by how many starts it had to look at."""
+        before = gate.asked
+        answer = question(*args)
+        spend(gate.asked - before)
+        return answer
+
+    def start(pid: int, t: float, *, has_room: bool = False) -> None:
+        """The lane's next start is due at ``t`` -- or, with ``has_room``, its turn in the line came. The row
+        is chosen here either way: one that fell due while the lane stood goes first."""
         lane = by_pid[pid]
         if not queue[pid]:
             return
@@ -527,18 +560,20 @@ def replay(
             return
         free.discard(pid)
         if not run.started and (lane.stuck or run.blocked):
+            if gate is not None:
+                gate.drop(pid)
             return  # starts nothing, for good: the printer stays held, with no window
         if not run.started and lane.hold_unknown:
             freeze(pid, t)  # held with no forecast release: when it starts nobody knows
             return
-        if not run.started and stagger is not None:
-            admit = _admit(t, lane, windows, stagger)
-            if admit > t:
-                schedule_start(pid, admit)
+        doubtful = is_doubtful(pid, t, run)
+        if not run.started and gate is not None:
+            if not has_room and not ask(gate.arrive, t, pid):
+                if doubtful:
+                    taint_groups(pid, t)
                 return
-            windows[pid] = t + (run.prep if stagger.wait_for_bed else 0.0) + (lane.interval or stagger.interval_seconds)
+            gate.start(t, pid, stagger.window(run.prep, lane.interval or stagger.interval_seconds))
         del queue[pid][position]
-        doubtful = tainted.get(pid, inf) <= t or (not run.started and pid in staged_peers)
         if doubtful and not run.started:
             taint_groups(pid, t)
         if run.seconds is None:
@@ -575,8 +610,11 @@ def replay(
             heapq.heappush(heap, (finish, 0, pid))
 
     watching = None if watch is None else frozenset(watch)
-    while heap:
-        t = heap[0][0]
+    while True:
+        window_end = gate.next_end() if gate is not None else None
+        if not heap and window_end is None:
+            break
+        t = heap[0][0] if window_end is None or (heap and heap[0][0] <= window_end) else window_end
         if horizon is not None and t > horizon:
             out.cut = True
             break
@@ -591,6 +629,9 @@ def replay(
             free.add(pid)
         if free:
             wave(t)
+        if gate is not None:
+            while (longest := ask(gate.ready, t)) is not None:
+                start(longest, t, has_room=True)
         while heap and heap[0][0] == t and heap[0][1] == 1:
             _, _, pid = heapq.heappop(heap)
             spend()

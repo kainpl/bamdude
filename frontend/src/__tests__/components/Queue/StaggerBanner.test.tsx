@@ -78,6 +78,44 @@ describe('StaggerBanner', () => {
     expect((dots[0] as HTMLElement).style.backgroundColor).toBe('rgb(245, 158, 11)');
   });
 
+  const weighs = (load: number, over: Record<string, unknown> = {}) => ({ ...slot(1, 'P1'), load, ...over });
+  const uneven = (group: Record<string, unknown>) => http.get('/api/v1/queue/stagger-state', () => HttpResponse.json({
+    enabled: true, concurrent: 6, interval_minutes: 5, wait_for_bed: true, split: { by_tags: false, by_location: false }, loads_uneven: true,
+    groups: [{ tag_id: null, location_id: null, label: null, color: null, cap: 6, next_free_in_seconds: null, waiting: [], ...group }],
+  }));
+
+  it('speaks of loads once they differ: no slots, each printer with its number and who waits', async () => {
+    server.use(uneven({
+      occupied: 3, free_slots: 3, next_free_in_seconds: 90, slots: [weighs(3)],
+      waiting: [{ printer_id: 4, printer_name: 'H2D-1', load: 4, order: 1 }, { printer_id: 6, printer_name: 'A1-2', load: 1, order: 2 }],
+    }));
+    render(<StaggerBanner />);
+    const line = await screen.findByText('Stagger: 3/6');
+    // Three are free, yet the first in the line needs four: the countdown is its.
+    expect(screen.getByText('· next start in 1m 30s')).toBeInTheDocument();
+    const hint = line.closest('div')!.getAttribute('data-hint')!;
+    expect(hint).toContain('P1 (3): heating bed, 1m 30s');
+    expect(hint).toContain('waiting: H2D-1 (4), A1-2 (1)');
+  });
+
+  it('says nothing heats instead of free slots', async () => {
+    server.use(uneven({ occupied: 0, free_slots: 6, slots: [] }));
+    render(<StaggerBanner />);
+    expect((await screen.findByText('Stagger: 0/6')).closest('div')).toHaveAttribute('data-hint', 'Nothing is heating');
+  });
+
+  it('names who waits without numbers while every load is 1', async () => {
+    server.use(http.get('/api/v1/queue/stagger-state', () => HttpResponse.json({
+      enabled: true, concurrent: 1, interval_minutes: 5, wait_for_bed: true, split: { by_tags: false, by_location: false }, loads_uneven: false,
+      groups: [{ tag_id: null, location_id: null, label: null, color: null, cap: 1, occupied: 1, free_slots: 0, next_free_in_seconds: 90,
+        slots: [weighs(1)], waiting: [{ printer_id: 4, printer_name: 'P2', load: 1, order: 1 }] }],
+    })));
+    render(<StaggerBanner />);
+    const hint = (await screen.findByText('Stagger: 1/1 slots occupied')).closest('div')!.getAttribute('data-hint')!;
+    expect(hint).toContain('P1: heating bed, 1m 30s');
+    expect(hint).toContain('waiting: P2');
+  });
+
   it('renders nothing while disabled', async () => {
     let served = false;
     server.use(http.get('/api/v1/queue/stagger-state', () => {
