@@ -43,8 +43,8 @@ class PrinterFileRecord(Base):
     # The printer's naive wall clock, as the listing reports it.
     proof_mtime: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     proof_mtime_quality: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    proof_void: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    superseded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    person_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    proof_void: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    superseded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    person_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     # Naive UTC.
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

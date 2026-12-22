@@ -63,6 +63,9 @@ MEDIA_ROUTES = frozenset(
         "/media-downloads/{grant}/{filename}",
         "/printers/{printer_id}/files/download-jobs/{job_id}/artifact",
         "/archives/{archive_id}/media-download-jobs/{job_id}/artifact",
+        # A table export by its one-time link: sent under the session, like a download job.
+        "/archives/export/dl/{grant}/{filename}",
+        "/inventory/spools/export/dl/{grant}/{filename}",
         "/products/{product_id}/attachment-image/{filename}",
         "/products/{product_id}/cover-image",
         "/projects/{project_id}/cover-image",
@@ -372,12 +375,18 @@ class OwnedMediaResponse(Response):
         # FastAPI may attach dependency BackgroundTasks after an endpoint has
         # returned an explicit OwnedMediaResponse.
         self.payload.background = self.background
-        descriptor = await _descriptor(self.request)
-        if self.lease_seconds is not None:
-            # Capture once at this stream's admission. Coordinator refreshes
-            # can renew freshness, never this independent absolute deadline.
-            descriptor = replace(descriptor, expires=min(descriptor.expires, time.monotonic() + self.lease_seconds))
-        handle = live_authority.register(descriptor)
+        try:
+            descriptor = await _descriptor(self.request)
+            if self.lease_seconds is not None:
+                # Capture once at this stream's admission. Coordinator refreshes
+                # can renew freshness, never this independent absolute deadline.
+                descriptor = replace(descriptor, expires=min(descriptor.expires, time.monotonic() + self.lease_seconds))
+            handle = live_authority.register(descriptor)
+        except BaseException:
+            # No viewer owns the file yet: give its promised read back here.
+            if isinstance(self.payload, _OwnedFileBody) and self.payload.lease is not None:
+                self.payload.lease.release()
+            raise
         viewer = MediaViewer(handle)
         viewer.outer_task = scope.setdefault("state", {}).get("live_media_outer_task")
         scope.setdefault("state", {})["live_media_viewer"] = viewer

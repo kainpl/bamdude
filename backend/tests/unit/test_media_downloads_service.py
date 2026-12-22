@@ -671,6 +671,12 @@ class TestGrantInLogs:
 
         line = f"refused GET /api/v1/media-downloads/{self.MARKER}/My%20files.zip (401)"
         assert self.MARKER not in redact_log_credentials(line)
+        # A table export's one-time link carries the same credential.
+        for door in ("archives", "inventory/spools"):
+            line = f"refused GET /api/v1/{door}/export/dl/{self.MARKER}/table.csv?fields=id (401)"
+            assert mask_download_grants(line) == (
+                f"refused GET /api/v1/{door}/export/dl/[grant]/table.csv?fields=id (401)"
+            )
         assert mask_download_grants("GET /api/v1/archives/1/media-download-jobs") == (
             "GET /api/v1/archives/1/media-download-jobs"
         )

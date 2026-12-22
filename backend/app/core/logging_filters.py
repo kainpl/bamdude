@@ -169,17 +169,18 @@ def _unescape_log_text(text: str) -> str:
     return decoded
 
 
-_DOWNLOAD_GRANT = re.compile(r"(/media-downloads/)[A-Za-z0-9_-]+")
+_DOWNLOAD_GRANT = re.compile(r"(/(?:media-downloads|export/dl)/)[A-Za-z0-9_-]+")
 
 
 def mask_download_grants(text: str) -> str:
-    """Mask the one-time grant in a native-download path (G10 D): ``/media-downloads/<grant>/<name>``.
+    """Mask the one-time grant in a native-download path (G10 D): ``/media-downloads/<grant>/<name>``,
+    and a table export's ``…/export/dl/<grant>/<name>``.
 
     The path IS the credential there. Every line that can carry a request path —
     the access line, the slow-request line, an error naming the URL — goes
     through this, on every handler, whatever the logging configuration.
     """
-    if "/media-downloads/" not in text:
+    if "/media-downloads/" not in text and "/export/dl/" not in text:
         return text
     return _DOWNLOAD_GRANT.sub(lambda found: found.group(1) + "[grant]", text)
 

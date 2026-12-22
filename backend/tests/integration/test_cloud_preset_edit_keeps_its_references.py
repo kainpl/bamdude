@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -647,7 +648,8 @@ async def test_a_create_moves_only_what_a_proven_loss_names(async_client, db_ses
     if which == "expired":
         token = cloud_preset_refs.lost_token(credential, "filament", OLD)
         clock = cloud_preset_refs.time.monotonic() + cloud_preset_refs.LOST_TOKEN_SECONDS + 1
-        monkeypatch.setattr(cloud_preset_refs.time, "monotonic", lambda: clock)
+        # The module's own name only: a frozen ``time.monotonic`` stops the event loop's timers too.
+        monkeypatch.setattr(cloud_preset_refs, "time", SimpleNamespace(monotonic=lambda: clock))
     elif which == "old-process":
         token = cloud_preset_refs.lost_token(credential, "filament", OLD)
         monkeypatch.setattr(cloud_preset_refs, "_TOKEN_KEY", b"a key another process drew")
