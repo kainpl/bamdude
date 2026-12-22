@@ -96,14 +96,17 @@ def test_a_slow_answer_keeps_the_place(scheduler, farm, wait_for_bed, interval):
 
 @BOTH_MODES
 @pytest.mark.parametrize("echo", [3, 30, None], ids=["echo-at-3s", "echo-at-30s", "no-echo"])
-@pytest.mark.parametrize("starts", [170, 200, 210])
-async def test_a_late_start_never_finds_its_place_given_away(scheduler, farm, monkeypatch, wait_for_bed, echo, starts):
+@pytest.mark.parametrize("starts", [100, 170, 200, 210])
+@pytest.mark.parametrize("interval", [60, 180, INTERVAL])
+async def test_a_late_start_never_finds_its_place_given_away(
+    scheduler, farm, monkeypatch, wait_for_bed, echo, starts, interval
+):
     """The real wait for the answer: it may give up at 90 or 183 s, before a slow H2D Pro leaves FINISH."""
     from backend.app.services import background_dispatch as bd
 
     farm.show(1, "FINISH")
     gate = scheduler.stagger
-    gate.commanded(1, "a", INTERVAL)
+    gate.commanded(1, "a", interval)
     sent = farm.now
 
     def step(seconds: float) -> None:
@@ -134,11 +137,11 @@ async def test_a_late_start_never_finds_its_place_given_away(scheduler, farm, mo
 
     answer = await bd.BackgroundDispatchService._await_print_response(1, "P", "FINISH", pre_subtask_id="old")
     if answer == bd.RESPONSE_ACCEPTED:
-        gate.answered(1, "a", INTERVAL)
+        gate.answered(1, "a", interval)
     gate.end("a")
-    step(max(0, sent + starts - farm.now))
-    gate.observed(1, INTERVAL)  # the printer reports its print, whoever still waits for it
-    step(INTERVAL - 5)
+    step(max(0, sent + starts + 20 - farm.now))  # 20 s of PREPARE, which nobody reports to the gate
+    gate.observed(1, interval)  # RUNNING: the printer reports its print, whoever still waits for it
+    step(interval - 5)
 
 
 @BOTH_MODES

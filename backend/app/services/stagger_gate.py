@@ -234,8 +234,10 @@ class StaggerGate:
         live = state.state if state else None
         if live in _ACTIVE_STATES:
             # From here on its state describes THIS print, so a terminal
-            # state below really does mean the slot's work is over.
-            slot.saw_active = True
+            # state below really does mean the slot's work is over. The clock starts here too: our
+            # wait for the answer may have ended long ago, and nobody reports PREPARE to the gate.
+            if not slot.saw_active:
+                slot.saw_active, slot.started_at = True, now
         over = slot.saw_active and state is not None and live not in _ACTIVE_STATES
         if slot.attempt in self._unanswered and not over:
             # The start is on its way and may begin to heat at any moment. ``answered`` starts the
