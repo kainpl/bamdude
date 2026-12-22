@@ -6,6 +6,7 @@ hand the finished file out; the browser saves it itself, by a one-time link
 bound to the export's parameters (``canonical_query``).
 """
 
+import asyncio
 import csv
 from datetime import timezone
 from decimal import Decimal
@@ -96,7 +97,17 @@ async def test_discard_and_response_remove_the_file():
     )
     assert response.headers["cache-control"] == "no-store"
     assert "out.xlsx" in response.headers["content-disposition"]
-    await response.background()
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def gone(message):
+        if message["type"] == "http.response.body":
+            raise OSError("the client went away")
+
+    scope = {"type": "http", "method": "GET", "headers": []}
+    with pytest.raises(OSError, match="went away"):
+        await response(scope, receive, gone)
     assert not path.exists()
 
 

@@ -135,7 +135,10 @@ jobs:
           # length is the app's responsibility (RFC 7518 §3.2), enforced in
           # core/auth.py:_get_jwt_secret (issue #10). No fix release planned; mirrors the
           # suppression already in security.yml so both audits agree.
-          pip-audit --desc on --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183
+          # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): a crash in Pillow's ImageMath on an integer
+          # division of INT32_MIN by -1. BamDude never calls ImageMath, and no Pillow release
+          # carries the fix yet (13.0.0 is the newest) — remove --ignore-vuln once one does.
+          pip-audit --desc on --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940
 
   backend-tests:
     name: Backend Tests (${{ matrix.group }})

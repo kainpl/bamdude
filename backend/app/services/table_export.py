@@ -6,7 +6,7 @@ One mechanism for every list export:
   open, into ``DATA_DIR/table-exports/<uuid>.<csv|xlsx>`` — never a whole file
   held in memory, and no database session in the response body (the request's
   transaction ends before its response, ``get_db``);
-* the finished file goes out as a ``FileResponse`` and a background task
+* the finished file goes out whole as a ``WholeFileResponse`` whose lease
   deletes it once it is sent or the client went away; a start clears what an
   earlier run left (``clean_scratch``);
 * the browser saves it itself, by a one-time link bound to the export's
@@ -29,9 +29,9 @@ from typing import Any, Literal
 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from starlette.background import BackgroundTask
 
 from backend.app.core.config import settings
+from backend.app.services.live_media import WholeFileResponse
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.spreadsheet import csv_literal
 
@@ -193,26 +193,30 @@ class TableWriter:
         _remove(self.path)
 
 
-class _ScratchFileResponse(FileResponse):
-    """A ``FileResponse`` whose file goes however the sending ends.
+class _ScratchLease:
+    """The one read of a scratch file: over, however the sending ended, the file goes.
 
-    Starlette runs a background task only after a response was sent whole; a
-    client that went away mid-download would leave the file behind until the
-    next start. The ``finally`` takes it then too.
+    Released once the file is closed, by the header door's own response and by
+    the live-media body the one-time link is sent through alike. A background
+    task would not do: Starlette runs one only after a response was sent whole,
+    and before the live-media body closes the file.
     """
 
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            _remove(Path(self.path))
+    def __init__(self, path: Path):
+        self._path = path
+
+    def start(self) -> bool:
+        return True
+
+    def release(self) -> None:
+        _remove(self._path)
 
 
 def file_response(path: Path, filename: str, fmt: str) -> FileResponse:
     """The finished file, removed from the scratch folder once the response is over."""
-    return _ScratchFileResponse(
+    return WholeFileResponse(
         path,
         media_type=XLSX_MEDIA_TYPE if fmt == "xlsx" else _CSV_MEDIA_TYPE,
         headers={"Content-Disposition": build_content_disposition(filename), "Cache-Control": "no-store"},
-        background=BackgroundTask(_remove, path),
+        lease=_ScratchLease(path),
     )

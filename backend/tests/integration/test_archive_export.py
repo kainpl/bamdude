@@ -8,6 +8,7 @@ export's parameters). The door with no gate reads who may see what again from
 the person the grant names.
 """
 
+import asyncio
 import csv
 import dataclasses
 from datetime import datetime, timedelta, timezone
@@ -202,6 +203,53 @@ async def test_link_then_dl_gives_the_file(async_client, farm, _scratch):
     assert again.status_code in (401, 404)
     assert "download-failed.txt" in again.headers["content-disposition"]
     assert not _scratch.exists() or list(_scratch.iterdir()) == []
+
+
+async def test_a_client_that_leaves_mid_download_leaves_no_file(async_client, farm, _scratch):
+    """The link's door sends through the live-media body, which closes the file and then drops it."""
+    from backend.app.main import app
+
+    url = await _link(async_client, {"fields": "id", "printer_id": farm["a"].id})
+    path, _, query = url.partition("?")
+    sending, left = asyncio.Event(), asyncio.Event()
+    requested = False
+
+    async def receive():
+        nonlocal requested
+        if not requested:
+            requested = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            assert message["status"] == 200, message
+        elif not sending.is_set():
+            assert len(list(_scratch.iterdir())) == 1
+            sending.set()
+            await asyncio.Event().wait()  # a client that reads nothing more
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": query.encode(),
+        "root_path": "",
+        "headers": [(b"host", b"test")],
+        "client": ("127.0.0.1", 5123),
+        "server": ("test", 80),
+    }
+    download = asyncio.create_task(app(scope, receive, send))
+    await asyncio.wait_for(sending.wait(), 20)
+    left.set()
+    await asyncio.wait([download], timeout=20)
+    assert download.done()
+    assert list(_scratch.iterdir()) == []
 
 
 @pytest.mark.parametrize(
