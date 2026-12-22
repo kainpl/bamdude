@@ -199,6 +199,49 @@ def resolve_dispatch_storage(model: str | None, state) -> tuple[str | None, str 
     return capability["print_target"], capability["reason"]
 
 
+async def _wait_for_storage_report(printer_id: int, model: str | None, raise_if_cancelled: Callable[[], None]) -> None:
+    """Wait, bounded, until the printer has said what the medium is decided by.
+
+    A new connection – the dispatch's own session check may be the one that made
+    it – has said nothing about the card yet, and the decision used to be taken
+    from that silence: a printer with a card in was refused for having none. Grants nothing itself:
+    what is still unknown when the wait ends is answered by
+    :func:`resolve_dispatch_storage`.
+    """
+    from backend.app.utils.printer_storage import dispatch_report_is_complete
+
+    deadline = time.monotonic() + _FileGate.OBSERVE_TIMEOUT
+    while True:
+        raise_if_cancelled()
+        state = printer_manager.get_status(printer_id)
+        # No session at all is not a printer about to report; the caller's own checks answer for it.
+        if state is None or dispatch_report_is_complete(model, state) or time.monotonic() >= deadline:
+            return
+        await asyncio.sleep(_FileGate._OBSERVE_POLL)
+
+
+async def _choose_dispatch_storage(
+    job: PrintDispatchJob, printer_name: str, model: str | None, raise_if_cancelled: Callable[[], None]
+) -> str:
+    """The medium this job is sent to, or the refusal – with what the printer had reported in the log."""
+    from backend.app.utils.printer_storage import describe_storage_report
+
+    await _wait_for_storage_report(job.printer_id, model, raise_if_cancelled)
+    state = printer_manager.get_status(job.printer_id)
+    storage, refusal = resolve_dispatch_storage(model, state)
+    if storage is None:
+        logger.warning(
+            "Dispatch job %s refused on printer %s (%s): %s – %s",
+            job.id,
+            job.printer_id,
+            printer_name,
+            refusal,
+            describe_storage_report(model, state),
+        )
+        raise PrinterUnavailable(_dispatch_refusal_message(refusal))
+    return storage
+
+
 async def delete_internal_by_name(
     transport,
     *names: str,
@@ -3295,9 +3338,9 @@ class BackgroundDispatchService:
             # Which medium this print goes to. Decided once, here, and carried
             # all the way to start_print — the choice of medium and the URL
             # scheme are one decision, not two.
-            storage, refusal = resolve_dispatch_storage(printer_model, printer_manager.get_status(job.printer_id))
-            if storage is None:
-                raise PrinterUnavailable(_dispatch_refusal_message(refusal))
+            storage = await _choose_dispatch_storage(
+                job, printer_name, printer_model, partial(self._raise_if_cancel_requested, job)
+            )
             transport = transport_for(printer, storage)
 
             ftp_retry_enabled, ftp_retry_count, ftp_retry_delay, ftp_timeout = await get_ftp_retry_settings()
@@ -4428,9 +4471,9 @@ class BackgroundDispatchService:
             # Which medium this print goes to. Decided once, here, and carried
             # all the way to start_print — the choice of medium and the URL
             # scheme are one decision, not two.
-            storage, refusal = resolve_dispatch_storage(printer_model, printer_manager.get_status(job.printer_id))
-            if storage is None:
-                raise PrinterUnavailable(_dispatch_refusal_message(refusal))
+            storage = await _choose_dispatch_storage(
+                job, printer_name, printer_model, partial(self._raise_if_cancel_requested, job)
+            )
             transport = transport_for(printer, storage)
 
             ftp_retry_enabled, ftp_retry_count, ftp_retry_delay, ftp_timeout = await get_ftp_retry_settings()

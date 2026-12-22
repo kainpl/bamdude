@@ -3078,6 +3078,11 @@ def _printer_status_effect_key(state: PrinterState) -> str:
         # Whether a timelapse is possible changes when a card is pulled or
         # fills up — moments nothing else in this key notices.
         f"{state.sdcard_state}:{state.has_timelapse_kit}:{sorted(state.timelapse_storage.items())}:"
+        # What the card's storage verdict is made of besides the card itself. The
+        # first report of an EMPTY slot changes no value above (0 is the default
+        # too), and the ``fun2`` bits may arrive in a frame of their own.
+        f"{state.sdcard_state_seen}:{state.print_option_support.get('print_with_emmc')}:"
+        f"{state.print_option_support.get('model_internal_storage')}:"
         # Pushed since the status shapers were made to agree, and each moves
         # exactly when nothing else here does: a nozzle swapped on an idle
         # printer, a macro the server started or finished, developer mode

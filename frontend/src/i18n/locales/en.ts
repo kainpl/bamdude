@@ -157,6 +157,7 @@ export default {
     jobCount_one: '{{count}} job',
     jobCount_other: '{{count}} jobs',
     kind: {
+      filamentRunout: 'Print paused – filament needed',
       plateClear: 'Confirm the plate is clear',
       plateChangerEmpty: 'Plate changer empty',
       loadFilament: 'Load filament',
@@ -1613,7 +1614,9 @@ export default {
     inserted: 'Inserted',
     notInserted: 'Not inserted',
     noSd: 'No SD',
-    sdCardMissing: 'No SD card detected. This printer needs one to accept a print – insert a card, or switch "Store sent files" off.',
+    sdCardMissing: 'No SD card detected, and the printer does not accept a print without one – insert a card.',
+    sdFault: 'SD fault',
+    sdCardUnusable: 'The SD card is unreadable or write-protected, so the printer does not accept a print. Reformat it (FAT32/exFAT) or replace it.',
     door: {
       open: 'Enclosure door open',
       closed: 'Enclosure door closed'
@@ -12340,6 +12343,7 @@ export default {
         fail: 'The printer reports this option is off. Enable "Store sent files on external storage" – on newer firmware (P2S 01.02 / Bambu Studio 2.6+) the toggle lives on the printer\'s Print Settings; on older versions it\'s in Bambu Studio / OrcaSlicer\'s Device tab. Without it, every archived print is missing its thumbnail and slicer metadata.',
         skip: 'Not checked – needs a live MQTT connection. On older slicers where this setting lives only in the slicer the printer never reports it, so this check will pass even when the option is off – verify install step 4 manually.',
         fail_no_card: 'The option is on, but there is no usable card in the slot – so the printer has nowhere to put the file it was told to keep. Insert a card (or one that is not write-protected or faulty). Until then every archived print is missing its thumbnail and slicer metadata, and turning the option on again will not help.',
+        skip_internal_storage: 'No card is inserted, and this printer prints from its internal storage – there is nothing to fix here. The option is about a card.',
         skip_unsupported_model: 'This printer has an SD card slot but no reachable way to turn the option on – it never reports support for it, so Bambu Studio / OrcaSlicer don\'t show the toggle, and P1-series printers have no screen to set it from either. Nothing to fix here; archived prints may lack thumbnails and slicer metadata until Bambu Lab adds firmware support.',
       },
       printer_publishing: {

@@ -30,6 +30,7 @@ def _state(card: int, *, emmc: bool = True, internal: bool = True):
         (),
         {
             "sdcard_state": card,
+            "sdcard_state_seen": True,
             "print_option_support": {"print_with_emmc": emmc, "model_internal_storage": internal},
         },
     )()
@@ -220,3 +221,108 @@ def test_the_upload_failure_message_only_mentions_a_card_where_one_was_used():
     internal = _upload_failure_message("internal")
     assert "card" not in internal.lower()
     assert "internal storage" in internal.lower()
+
+
+class TestTheChoiceWaitsForThePrinterToSpeak:
+    """A dispatch right after a reconnect was decided from a state nobody had filled in yet."""
+
+    @pytest.fixture
+    def farm(self, monkeypatch):
+        """``script(state, poll)`` plays the printer: it is called at every look the wait takes."""
+        from backend.app.services import background_dispatch as bd
+        from backend.app.services.bambu_mqtt import PrinterState
+
+        monkeypatch.setattr(bd._FileGate, "OBSERVE_TIMEOUT", 0.05)
+        monkeypatch.setattr(bd._FileGate, "_OBSERVE_POLL", 0.001)
+        state, looks = PrinterState(connected=True), []
+
+        def play(script):
+            def get_status(_printer_id):
+                looks.append(1)
+                script(state, len(looks))
+                return state
+
+            monkeypatch.setattr(bd.printer_manager, "get_status", get_status)
+            return looks
+
+        return play
+
+    @staticmethod
+    async def _choose(model, raise_if_cancelled=lambda: None):
+        from types import SimpleNamespace
+
+        from backend.app.services.background_dispatch import _choose_dispatch_storage
+
+        return await _choose_dispatch_storage(SimpleNamespace(id=7, printer_id=3), "Shelf", model, raise_if_cancelled)
+
+    async def test_a_card_reported_a_moment_later_is_used(self, farm):
+        def script(state, look):
+            if look == 3:
+                state.sdcard_state, state.sdcard_state_seen = SDCARD_NORMAL, True
+
+        looks = farm(script)
+        assert await self._choose("P1S") == "external"
+        assert len(looks) == 4  # three looks of the wait, one to decide by
+
+    async def test_an_empty_slot_waits_for_the_permission_to_print_without_a_card(self, farm):
+        def script(state, look):
+            state.sdcard_state_seen = True
+            if look == 3:
+                state.print_option_support["print_with_emmc"] = True
+
+        farm(script)
+        assert await self._choose("X2D") == "internal"
+
+    async def test_a_model_that_needs_a_card_is_refused_at_once(self, farm, caplog):
+        from backend.app.services.background_dispatch import PrinterUnavailable
+
+        def script(state, _look):
+            state.sdcard_state_seen = True
+
+        looks = farm(script)
+        with caplog.at_level("WARNING"), pytest.raises(PrinterUnavailable, match="needs an SD card"):
+            await self._choose("P1S")
+        assert len(looks) == 2
+
+        line = next(r.getMessage() for r in caplog.records if "refused on printer" in r.getMessage())
+        assert "job 7" in line and "printer 3 (Shelf)" in line and "no_card_no_internal" in line
+        assert "model=P1S" in line and "card=none" in line and "bit 0)=not reported" in line
+
+    async def test_a_permission_that_never_comes_is_still_a_refusal(self, farm, caplog):
+        from backend.app.services.background_dispatch import PrinterUnavailable
+
+        def script(state, _look):
+            state.sdcard_state_seen = True
+
+        farm(script)
+        with caplog.at_level("WARNING"), pytest.raises(PrinterUnavailable):
+            await self._choose("X2D")
+        assert "bit 0)=not reported" in caplog.text
+
+    async def test_a_printer_that_never_speaks_is_not_called_cardless(self, farm):
+        """The file gate after this one refuses a printer whose state is unknown, in its own words."""
+        farm(lambda _state, _look: None)
+        assert await self._choose("P1S") == "external"
+
+    async def test_a_cancel_during_the_wait_ends_as_a_cancel(self, farm):
+        """Not as the refusal the wait would have ended with."""
+        from backend.app.services.background_dispatch import DispatchJobCancelled
+
+        def script(state, _look):
+            state.sdcard_state_seen = True  # an empty slot; the permission never comes
+
+        looks = farm(script)
+
+        def raise_if_cancelled():
+            if len(looks) == 2:
+                raise DispatchJobCancelled("cancelled")
+
+        with pytest.raises(DispatchJobCancelled):
+            await self._choose("X2D", raise_if_cancelled)
+
+    async def test_no_session_is_not_waited_for(self, monkeypatch):
+        from backend.app.services import background_dispatch as bd
+
+        monkeypatch.setattr(bd.printer_manager, "get_status", lambda _printer_id: None)
+        monkeypatch.setattr(bd.asyncio, "sleep", None)  # any wait would raise
+        assert await self._choose("X2D") == "external"

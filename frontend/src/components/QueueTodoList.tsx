@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { CircleCheck, Loader2, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
+import { CircleCheck, CirclePause, Loader2, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
 import { api } from '../api/client';
 import type { QueueTodo, QueueTodoEntry, QueueTodoFilament, QueueTodoGroup, QueueTodoJob, QueueTodoKind } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,6 +16,7 @@ import { PlateDefectsRow } from './PlateDefectsRow';
 import { PlateRefillButton } from './PlateChangerHold';
 
 const KIND_ICON: Record<QueueTodoKind, ComponentType<{ className?: string }>> = {
+  filament_runout: CirclePause,
   plate_clear: PlateClearedIcon,
   plate_changer_empty: SquareStack,
   load_filament: Palette,
@@ -25,6 +26,7 @@ const KIND_ICON: Record<QueueTodoKind, ComponentType<{ className?: string }>> = 
 };
 
 const KIND_TEXT_KEY: Record<QueueTodoKind, string> = {
+  filament_runout: 'queueTodo.kind.filamentRunout',
   plate_clear: 'queueTodo.kind.plateClear',
   plate_changer_empty: 'queueTodo.kind.plateChangerEmpty',
   load_filament: 'queueTodo.kind.loadFilament',
@@ -205,17 +207,19 @@ function EntryRow({ group, entry, onNavigate, onOpenQueue }: {
             t(shortOnly ? 'queueTodo.kind.replaceSpool' : KIND_TEXT_KEY[entry.kind])
           )}
         </div>
-        {entry.kind === 'sensor_interlock' && entry.detail && (
-          <div className="text-xs text-bambu-gray-light">{entry.detail}</div>
+        {(entry.kind === 'sensor_interlock' || entry.kind === 'filament_runout') && entry.detail && (
+          <div className="text-xs text-bambu-gray-light break-words">{entry.detail}</div>
         )}
-        {entry.kind === 'load_filament' && (
+        {entry.filaments.length > 0 && (
           <ul className="flex flex-wrap gap-x-3 gap-y-1">
             {entry.filaments.map((f, i) => <FilamentLine key={i} filament={f} />)}
           </ul>
         )}
-        <div className="text-xs text-bambu-gray truncate max-w-full" data-hint={jobs.map((j) => j.name).join(', ')}>
-          {jobLabel}
-        </div>
+        {jobs.length > 0 && (
+          <div className="text-xs text-bambu-gray truncate max-w-full" data-hint={jobs.map((j) => j.name).join(', ')}>
+            {jobLabel}
+          </div>
+        )}
         {action}
       </div>
     </li>
@@ -230,7 +234,7 @@ interface QueueTodoListProps {
   onOpenQueue?: () => void;
 }
 
-/** Everything the waiting queues need a person for, grouped by printer (upstream #3615, G02 N15). Nothing when empty. */
+/** Everything the queues need a person for, the paused prints that wait for filament included, grouped by printer (upstream #3615, G02 N15). Nothing when empty. */
 export function QueueTodoList({ todo, onNavigate, onOpenQueue }: QueueTodoListProps) {
   const { t } = useTranslation();
   if (!todo || todo.count === 0 || todo.groups.length === 0) return null;

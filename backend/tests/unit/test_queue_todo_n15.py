@@ -19,6 +19,7 @@ from backend.app.services.queue_todo import (
     AUTO_QUEUE,
     PRINTER_QUEUE,
     FilamentHold,
+    PausedForFilament,
     ShortTray,
     TodoFilament,
     TodoJob,
@@ -338,3 +339,36 @@ class TestAutoQueueHolds:
         scheduler._todo_holds[item.id] = (router_row_revision(item), (FilamentHold(7, (RED,)),))
         scheduler.stop()
         assert scheduler.todo_holds(item) == []
+
+
+class TestAPrintPausedForFilament:
+    def test_it_is_listed_first_with_its_own_print(self):
+        paused = {2: PausedForFilament(pinned(9, 2, name="Stopped"), "AMS A Slot 3 filament has run out.", (RED,))}
+        todo = build_todo(
+            [pinned(1, 1), pinned(2, 2)], {1: "A", 2: "B"}, {}, [1, 2], {}, [], paused_for_filament=paused
+        )
+
+        assert [g["printer_name"] for g in todo["groups"]] == ["B", "A"]
+        assert kinds(todo["groups"][0]) == ["filament_runout", "plate_clear"]
+        entry = todo["groups"][0]["entries"][0]
+        assert job_ids(entry) == [(PRINTER_QUEUE, 9)]
+        assert entry["detail"] == "AMS A Slot 3 filament has run out."
+        assert [(f["type"], f["color"]) for f in entry["filaments"]] == [("PLA", "#FF0000")]
+        assert todo["count"] == 3
+
+    def test_with_nothing_waiting_it_is_still_listed(self):
+        todo = build_todo([], {1: "A"}, {}, [], {}, [], paused_for_filament={1: PausedForFilament()})
+
+        (entry,) = todo["groups"][0]["entries"]
+        assert (entry["kind"], entry["jobs"], entry["filaments"], todo["count"]) == ("filament_runout", [], [], 1)
+
+    def test_without_a_row_it_names_the_jobs_behind_it(self):
+        todo = build_todo(
+            [pinned(1, 1), pinned(2, 2), auto(3, {1, 2})],
+            {1: "A", 2: "B"}, {}, [], {}, [], paused_for_filament={1: PausedForFilament()},
+        )  # fmt: skip
+
+        assert job_ids(todo["groups"][0]["entries"][0]) == [(PRINTER_QUEUE, 1), (AUTO_QUEUE, 3)]
+
+    def test_a_printer_the_reader_does_not_see_is_not_named(self):
+        assert build_todo([], {1: "A"}, {}, [], {}, [], paused_for_filament={7: PausedForFilament()})["groups"] == []

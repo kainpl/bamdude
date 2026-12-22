@@ -818,7 +818,7 @@ export function useWebSocket() {
         // Refresh printer status so the new pause_* fields land in the UI
         // without waiting for the next polling tick.
         if (message.printer_id !== undefined) {
-          debouncedInvalidate(['printerStatus', message.printer_id]);
+          debouncedInvalidate(['printerStatus', message.printer_id], 'queue-todo');
         }
         break;
       }
@@ -837,7 +837,7 @@ export function useWebSocket() {
           : `${remSec}s`;
         showToast(t('printers.toast.printResumedEvent', { printer: printerName, duration: pausedFor }), 'success');
         if (message.printer_id !== undefined) {
-          debouncedInvalidate(['printerStatus', message.printer_id]);
+          debouncedInvalidate(['printerStatus', message.printer_id], 'queue-todo');
         }
         break;
       }

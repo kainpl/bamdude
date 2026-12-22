@@ -8,9 +8,11 @@ maps from the pause classifier's key, keeping its code.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
-from backend.app.services.downtime_waits import pause_reason
+from backend.app.services.downtime_waits import pause_reason, standing_runout_codes
 
 
 @pytest.mark.parametrize(
@@ -36,3 +38,33 @@ from backend.app.services.downtime_waits import pause_reason
 )
 def test_pause_reason_cases(reason_code, hms_code, full_codes, expected):
     assert pause_reason(reason_code, hms_code, full_codes) == expected
+
+
+def _status(*codes, state="PAUSE", connected=True, reason=None):
+    errors = [SimpleNamespace(full_code=code, short_code=f"{code[:4]}_{code[-4:]}") for code in codes]
+    return SimpleNamespace(state=state, connected=connected, pause_reason=reason, hms_errors=errors)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (_status("0700200000020001"), ["0700200000020001"]),
+        (_status("07008011", reason="hms_other"), ["07008011"]),
+        (_status("0300800F", "03008004", reason="door_open"), ["03008004"]),
+        # The code that names the slot comes before the one that only says filament ran out.
+        (_status("03008004", "0700220000020001", reason="filament_runout"), ["0700220000020001", "03008004"]),
+        # The code outlives the pause: a printer that prints again, or is offline, waits for nobody.
+        (_status("0700200000020001", state="RUNNING"), []),
+        (_status("0700200000020001", connected=False), []),
+        # The AMS switched to its backup slot; a person's pause; the printer's own detection.
+        (_status("0700200000030002", reason="user"), []),
+        (_status("03008001", reason="user"), []),
+        (_status("0700200000020001", reason="ai_spaghetti"), []),
+        # The same detection met already standing after a restart: no reason on the state yet.
+        (_status("0700200000020001", "03008003"), []),
+        (_status(), []),
+        (None, []),
+    ],
+)
+def test_the_runout_a_paused_printer_stands_on(status, expected):
+    assert standing_runout_codes(status) == expected

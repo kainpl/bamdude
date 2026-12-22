@@ -136,6 +136,7 @@ async def test_late_refusal_restores_source_and_does_not_count_a_print(
     monkeypatch.setattr(bd, "async_session", factory)
     monkeypatch.setattr("backend.app.services.print_scheduler.async_session", factory)
     monkeypatch.setattr(bd, "resolve_dispatch_storage", lambda *_: ("external", None))
+    monkeypatch.setattr(bd, "_wait_for_storage_report", AsyncMock())  # this printer reports no card
     monkeypatch.setattr(bd, "delete_file_async", AsyncMock(return_value=True))
     monkeypatch.setattr(bd, "list_files_async", AsyncMock(return_value=[]))
     monkeypatch.setattr(bd, "get_ftp_retry_settings", AsyncMock(return_value=(False, 0, 0, 30)))

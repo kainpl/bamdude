@@ -1,10 +1,10 @@
 """The queue's «To do» list: what each waiting job needs a person for (upstream #3615, G02 N15).
 
-Two sources, neither parsed from ``waiting_reason`` text: the printers' live state (a plate to clear, an
-empty plate changer, a sensor interlock, a failed power-on) and the jobs' own state (staged for a manual
-start, plus the structured filament holds the two schedulers record beside the words they write). The jobs
-come from both queues: a printer queue's rows belong to their printer, an AutoQueue job to «Any <model>»
-until it is placed. This module holds the shared records and the pure part of the list; the route gathers
+Two sources, neither parsed from ``waiting_reason`` text: the printers' live state (a print paused for
+filament, a plate to clear, an empty plate changer, a sensor interlock, a failed power-on) and the jobs' own
+state (staged for a manual start, plus the structured filament holds the two schedulers record beside the
+words they write). The jobs come from both queues: a printer queue's rows belong to their printer, an
+AutoQueue job to «Any <model>» until it is placed. This module holds the shared records and the pure part of the list; the route gathers
 the inputs.
 """
 
@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 
 from backend.app.services import filament_first
 
+KIND_FILAMENT_RUNOUT = "filament_runout"
 KIND_PLATE_CLEAR = "plate_clear"
 KIND_PLATE_CHANGER_EMPTY = "plate_changer_empty"
 KIND_SENSOR_INTERLOCK = "sensor_interlock"
@@ -22,9 +23,10 @@ KIND_POWER_ON_FAILED = "power_on_failed"
 KIND_LOAD_FILAMENT = "load_filament"
 KIND_START_STAGED = "start_staged"
 
-# Order of the entries inside one group: what keeps the printer from taking any job first, then the
-# filament, then the jobs that only wait for a start.
+# Order of the entries inside one group: a print stopped halfway, then what keeps the printer from taking any
+# job, then the filament, then the jobs that only wait for a start.
 _KIND_ORDER = (
+    KIND_FILAMENT_RUNOUT,
     KIND_PLATE_CLEAR,
     KIND_PLATE_CHANGER_EMPTY,
     KIND_SENSOR_INTERLOCK,
@@ -84,6 +86,17 @@ class FilamentHold:
 
     printer_id: int | None
     filaments: tuple[TodoFilament, ...]
+
+
+@dataclass(frozen=True)
+class PausedForFilament:
+    """A print that stands paused for filament. ``job`` is its queue row -- None for a print BamDude did not
+    send, or one the caller may not see. ``detail`` is the printer's own message, ``filaments`` the reel that
+    ran out, where the usage journal knows it."""
+
+    job: TodoJob | None = None
+    detail: str | None = None
+    filaments: tuple[TodoFilament, ...] = ()
 
 
 def normalize_hex(value: object) -> str:
@@ -201,13 +214,17 @@ def build_todo(
     interlock: Mapping[int, str],
     power_failed_ids: Iterable[int],
     plate_changer_empty: Mapping[int, int | None] | None = None,
+    paused_for_filament: Mapping[int, PausedForFilament] | None = None,
 ) -> dict:
     """The response of ``GET /queue/todo``.
 
     ``jobs`` are the visible pending jobs in queue order (the printer queues' rows, then the AutoQueue's);
     ``printers`` maps the visible printer ids to their names; ``holds`` maps a job's key to its filament
     holds. Printer entries need a waiting job that could go to that printer. ``plate_changer_empty`` maps the
-    printers whose plate changer has no plate left to their capacity (G02 N14).
+    printers whose plate changer has no plate left to their capacity (G02 N14). ``paused_for_filament`` are the
+    printers whose print stands paused for filament: listed with that print, or with the jobs behind it when
+    there is no row to name, and -- unlike the other printer entries -- with nothing waiting too: the print
+    itself does. Their groups come first.
     """
     groups: dict[tuple, _Group] = {}
     index_of = {job.key: i for i, job in enumerate(jobs)}
@@ -254,6 +271,22 @@ def build_todo(
                     "can_start": kind == KIND_START_STAGED and job.can_start,
                 }
             )
+
+    for pid, paused in (paused_for_filament or {}).items():
+        if pid not in printers:
+            continue
+        entry = {
+            "kind": KIND_FILAMENT_RUNOUT,
+            "jobs": [],
+            "detail": paused.detail,
+            "printers": [],
+            "plate_capacity": None,
+            "_filaments": paused.filaments,
+        }
+        group = group_for(pid, None, -1)
+        group.entries[(KIND_FILAMENT_RUNOUT, ())] = entry
+        for job in [paused.job] if paused.job else [job for job in jobs if pid in job.printer_ids]:
+            add(group, KIND_FILAMENT_RUNOUT, (), job)
 
     # Printer-state entries, one per printer, listing the jobs that could go there.
     printer_kinds: list[tuple[str, int, str | None]] = []
