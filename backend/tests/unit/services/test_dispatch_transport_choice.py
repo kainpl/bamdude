@@ -248,12 +248,12 @@ class TestTheChoiceWaitsForThePrinterToSpeak:
         return play
 
     @staticmethod
-    async def _choose(model):
+    async def _choose(model, raise_if_cancelled=lambda: None):
         from types import SimpleNamespace
 
         from backend.app.services.background_dispatch import _choose_dispatch_storage
 
-        return await _choose_dispatch_storage(SimpleNamespace(id=7, printer_id=3), "Shelf", model)
+        return await _choose_dispatch_storage(SimpleNamespace(id=7, printer_id=3), "Shelf", model, raise_if_cancelled)
 
     async def test_a_card_reported_a_moment_later_is_used(self, farm):
         def script(state, look):
@@ -303,6 +303,22 @@ class TestTheChoiceWaitsForThePrinterToSpeak:
         """The file gate after this one refuses a printer whose state is unknown, in its own words."""
         farm(lambda _state, _look: None)
         assert await self._choose("P1S") == "external"
+
+    async def test_a_cancel_during_the_wait_ends_as_a_cancel(self, farm):
+        """Not as the refusal the wait would have ended with."""
+        from backend.app.services.background_dispatch import DispatchJobCancelled
+
+        def script(state, _look):
+            state.sdcard_state_seen = True  # an empty slot; the permission never comes
+
+        looks = farm(script)
+
+        def raise_if_cancelled():
+            if len(looks) == 2:
+                raise DispatchJobCancelled("cancelled")
+
+        with pytest.raises(DispatchJobCancelled):
+            await self._choose("X2D", raise_if_cancelled)
 
     async def test_no_session_is_not_waited_for(self, monkeypatch):
         from backend.app.services import background_dispatch as bd

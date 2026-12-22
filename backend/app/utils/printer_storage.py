@@ -99,9 +99,9 @@ def _may_print_without_a_card(sup: dict, model: str | None) -> bool:
 def card_was_reported(state: object) -> bool:
     """Has this connection said anything about the card yet.
 
-    ⚠️ ``sdcard_state`` defaults to 0, which is also ``NO_SDCARD``, and every
-    reconnect starts from a fresh state that already reads ``connected`` – so
-    without ``sdcard_state_seen`` a printer that has not spoken yet looks like a
+    ⚠️ ``sdcard_state`` defaults to 0, which is also ``NO_SDCARD``, and a new
+    client starts from a fresh state that already reads ``connected`` (a client
+    that reconnects by itself forgets the flag in ``_on_connect``) – so without ``sdcard_state_seen`` a printer that has not spoken yet looks like a
     printer with an empty slot.
     """
     return state is not None and bool(getattr(state, "sdcard_state_seen", False))

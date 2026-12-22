@@ -3742,6 +3742,7 @@ class BambuMQTTClient:
                     if self._observation_gap is None:
                         self._observation_gap = (self._journal_generation, self.state.subtask_id or None)
             self.state.ipcam_dev = None  # this connection has not said yet whether there is a camera
+            self.state.sdcard_state_seen = False  # nor whether a card is in: it may have been swapped meanwhile
             self.builtin_camera_skip_logged = False
             self.state.connected = True
             self._heard_after_power_cut()  # its broker answered

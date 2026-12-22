@@ -4,9 +4,11 @@ The table is BambuStudio's own gate (SelectMachine.cpp:4059-4068), including
 the row that looks like a bug and is not.
 """
 
+from unittest.mock import MagicMock
+
 import pytest
 
-from backend.app.services.bambu_mqtt import PrinterState
+from backend.app.services.bambu_mqtt import BambuMQTTClient, PrinterState
 from backend.app.utils.printer_storage import (
     describe_storage_report,
     dispatch_report_is_complete,
@@ -218,3 +220,17 @@ def test_the_log_line_tells_a_no_from_a_silence():
     assert "allows printing without a card=true" in line
     assert "allows printing without a card=false" in describe_storage_report("P1S", said_no)
     assert describe_storage_report(None, None).startswith("model=unknown, card=not reported")
+
+
+def test_a_client_that_reconnects_by_itself_forgets_the_card_it_heard_of():
+    """The same client and state live on through paho's own reconnect, and a card may have been put in meanwhile."""
+    client = BambuMQTTClient("192.0.2.1", "SERIAL", "code")
+    client._client = MagicMock()
+    client._client.subscribe.return_value = (0, 1)
+    client.state.sdcard_state_seen = True  # an empty slot, before the link dropped
+    assert storage_capability_for("P1S", client.state)["reason"] == "no_card_no_internal"
+
+    client._on_connect(client._client, None, None, 0)
+
+    assert dispatch_report_is_complete("P1S", client.state) is False
+    assert storage_capability_for("P1S", client.state)["print_target"] == "external"
