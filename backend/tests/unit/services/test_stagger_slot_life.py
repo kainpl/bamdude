@@ -158,6 +158,14 @@ def test_a_start_nobody_answered_gives_its_place_back_once_we_stop_waiting(sched
     assert _holders(scheduler, wait_for_bed) == [1]
 
 
+def test_a_place_seen_on_the_printer_counts_from_then_though_no_pass_looks(scheduler, farm):
+    """A crash-start pause holds the farm for 20 minutes: the interval does not begin at its release."""
+    farm.show(1, "RUNNING", bed=60, target=60)
+    scheduler.stagger.observed(1, INTERVAL)
+    farm.now += 1200
+    assert _holders(scheduler, False) == []
+
+
 def test_only_its_own_preheat_is_told_apart(scheduler, farm):
     """The stage tells the gate by the attempt its job carries."""
     scheduler.stagger.prepare(1, "a", INTERVAL)

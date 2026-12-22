@@ -180,6 +180,7 @@ class StaggerGate:
         slot = next((s for s in self.slots if s.printer_id == printer_id), None)
         attempt = slot.attempt if slot is not None and slot.commanded else None
         self._take(printer_id, interval_seconds, attempt=attempt, commanded=True)
+        self.slots[-1].saw_active = True  # it is running now: its clock does not wait for a pass to look
 
     def end(self, attempt: str) -> bool:
         """The attempt is over. True when that gave a place back: its command never went out."""
