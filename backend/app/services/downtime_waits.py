@@ -122,6 +122,23 @@ def pause_reason(reason_code: str, hms_code: str | None, full_codes: Sequence[st
     return _FROM_PAUSE.get(reason_code, "unknown"), hms_code
 
 
+def standing_runout_codes(status: object | None) -> list[str]:
+    """The runout codes a printer paused for filament holds now; empty when it does not stand paused for
+    filament: not connected, not in PAUSE, or :func:`pause_reason` names no runout among its codes. The long
+    ``hms`` codes come first: they name the slot, ``print_error`` only says that filament ran out. Asks the
+    printer's live state only, so it answers with the waits' journal off too; a pause met already standing
+    (a restart, a new connection) has no reason yet and is classified from its codes, as the waits do."""
+    from backend.app.services.hms_errors import classify_pause_reason
+
+    if status is None or not getattr(status, "connected", False) or getattr(status, "state", None) != "PAUSE":
+        return []
+    errors = list(getattr(status, "hms_errors", None) or [])
+    codes = [error.full_code or error.short_code.replace("_", "") for error in errors]
+    reason = getattr(status, "pause_reason", None) or classify_pause_reason([e.short_code for e in errors])[0]
+    runouts = [code for code in codes if pause_reason(reason, None, [code]) == ("filament_runout", code)]
+    return sorted(runouts, key=len, reverse=True)
+
+
 def code_and_text(
     printer_id: int, code: str | None, own_code: str | None, own_label: str
 ) -> tuple[str | None, str | None]:

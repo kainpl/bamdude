@@ -159,6 +159,7 @@ export default {
     jobCount_many: '{{count}} завдань',
     jobCount_other: '{{count}} завдання',
     kind: {
+      filamentRunout: 'Друк на паузі – потрібен філамент',
       plateClear: 'Підтвердьте, що стіл чистий',
       plateChangerEmpty: 'Змінювач пластин порожній',
       loadFilament: 'Завантажте філамент',

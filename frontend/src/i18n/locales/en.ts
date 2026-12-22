@@ -157,6 +157,7 @@ export default {
     jobCount_one: '{{count}} job',
     jobCount_other: '{{count}} jobs',
     kind: {
+      filamentRunout: 'Print paused – filament needed',
       plateClear: 'Confirm the plate is clear',
       plateChangerEmpty: 'Plate changer empty',
       loadFilament: 'Load filament',
