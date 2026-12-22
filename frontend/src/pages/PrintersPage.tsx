@@ -10396,13 +10396,12 @@ export function EditPrinterModal({
       };
       await saveQueue(false);
       await api.updatePrinter(printer.id, data);
-      await saveQueue(true);
-    },
-    onSuccess: () => {
+      // Saved from here on, whatever becomes of the queue below.
       void invalidatePrinterFleet(queryClient);
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
-      onClose();
+      await saveQueue(true);
     },
+    onSuccess: onClose,
     onError: (error: Error) => showToast(error.message || t('printers.toast.failedToUpdate'), 'error'),
     onSettled: () => { saveInProgress.current = false; },
   });

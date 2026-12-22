@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useQuery } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { AddPrinterModal, EditPrinterModal } from '../../pages/PrintersPage';
-import type { Printer } from '../../api/client';
+import { api, type Printer } from '../../api/client';
 
 // Whether AutoQueue may place jobs on the printer: sent with a new printer, written on the queue of an existing one.
 const LABEL = 'Takes AutoQueue jobs';
@@ -13,6 +14,12 @@ const printer = {
   id: 78, name: 'Synthetic B', model: 'H2D', nozzle_count: 2, is_active: true, tags: [], tag_ids: [],
   serial_number: 'SYNTHETIC78', ip_address: '192.0.2.78',
 } as unknown as Printer;
+
+/** The page behind the form, reading the farm's printers. */
+function Fleet() {
+  useQuery({ queryKey: ['printers'], queryFn: () => api.getPrinters() });
+  return null;
+}
 
 function serve(eligible = true) {
   const calls: { to: string; body: Record<string, unknown> }[] = [];
@@ -65,6 +72,23 @@ describe('the printer form’s AutoQueue checkbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByText('Printer is busy')).toBeInTheDocument();
     expect(calls).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('reads the saved printer again even when the queue is refused after it', async () => {
+    serve(false);
+    const onClose = vi.fn();
+    let reads = 0;
+    server.use(
+      http.get('/api/v1/printers/', () => { reads += 1; return HttpResponse.json([printer]); }),
+      http.patch('/api/v1/queues/78', () => HttpResponse.json({ detail: 'Queue refused' }, { status: 403 })),
+    );
+    render(<><Fleet /><EditPrinterModal printer={printer} onClose={onClose} /></>);
+    await waitFor(() => expect(reads).toBe(1));
+    await userEvent.click(await screen.findByLabelText(LABEL));
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Queue refused')).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBe(2));
     expect(onClose).not.toHaveBeenCalled();
   });
 

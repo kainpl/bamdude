@@ -189,16 +189,26 @@ async def msg_access_code(message: Message, state: FSMContext, **kwargs) -> None
         f"{escape_md(t(lang, NS, 'printer_add.takes_auto_queue_hint'))}"
     )
 
-    await message.answer(text, reply_markup=_confirm_keyboard(lang, True))
+    sent = await message.answer(text, reply_markup=_confirm_keyboard(lang, True))
+    await state.update_data(confirm_message_id=sent.message_id)
+
+
+def _is_asked_here(callback: CallbackQuery, data: dict) -> bool:
+    """Whether the tapped message is the one that asks now: an abandoned dialog's buttons still work, and they
+    show another printer than the one the state holds."""
+    return data.get("confirm_message_id") == callback.message.message_id
 
 
 @router.callback_query(AddPrinterState.confirming, F.data == "printer_add:auto_queue")
 async def cb_toggle_auto_queue(callback: CallbackQuery, state: FSMContext, **kwargs) -> None:
     """Switch whether AutoQueue may place jobs on the printer being added."""
     lang = await get_language()
-    takes_auto_queue = not (await state.get_data())["takes_auto_queue"]
-    await state.update_data(takes_auto_queue=takes_auto_queue)
+    data = await state.get_data()
     await callback.answer()
+    if not _is_asked_here(callback, data):
+        return
+    takes_auto_queue = not data["takes_auto_queue"]
+    await state.update_data(takes_auto_queue=takes_auto_queue)
     await callback.message.edit_reply_markup(reply_markup=_confirm_keyboard(lang, takes_auto_queue))
 
 
@@ -207,6 +217,9 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: Telegr
     """Create the printer."""
     lang = await get_language()
     data = await state.get_data()
+    if not _is_asked_here(callback, data):
+        await callback.answer(t(lang, NS, "printer_add.failed"), show_alert=True)
+        return
     await state.clear()
 
     from sqlalchemy import select
