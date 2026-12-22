@@ -104,6 +104,37 @@ class TestPrintersAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    @pytest.mark.parametrize(("sent", "stored"), [({}, True), ({"auto_distribute_eligible": False}, False)])
+    async def test_a_new_printer_is_kept_out_of_autoqueue_before_it_connects(
+        self, async_client: AsyncClient, db_session, sent, stored
+    ):
+        """The answer of the Add form is on the queue by the time the printer connects, so the router has no
+        moment to place a job on it."""
+        from sqlalchemy import select
+
+        from backend.app.models.printer_queue import PrinterQueue
+
+        seen = []
+
+        async def connect(printer, *_args, **_kwargs):
+            seen.append(
+                await db_session.scalar(
+                    select(PrinterQueue.auto_distribute_eligible).where(PrinterQueue.printer_id == printer.id)
+                )
+            )
+            return True
+
+        data = {"name": "New", "serial_number": "00M09A222222222", "ip_address": "192.0.2.7", "access_code": "12345678"}
+        with _orig_patch("backend.app.api.routes.printers.printer_manager.connect_printer", new=connect):
+            response = await async_client.post("/api/v1/printers/", json={**data, **sent})
+
+        assert response.status_code == 200, response.text
+        assert seen == [stored]
+        (queue,) = (await async_client.get("/api/v1/queues/")).json()
+        assert queue["auto_distribute_eligible"] is stored
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_create_printer_with_hostname(self, async_client: AsyncClient):
         """Verify printer can be created with a hostname instead of IP address."""
         data = {

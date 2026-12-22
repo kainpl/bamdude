@@ -1,0 +1,67 @@
+import { describe, it, expect, vi } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { render } from '../utils';
+import { server } from '../mocks/server';
+import { AddPrinterModal, EditPrinterModal } from '../../pages/PrintersPage';
+import type { Printer } from '../../api/client';
+
+// Whether AutoQueue may place jobs on the printer: sent with a new printer, written on the queue of an existing one.
+const LABEL = 'Takes AutoQueue jobs';
+const printer = {
+  id: 78, name: 'Synthetic B', model: 'H2D', nozzle_count: 2, is_active: true, tags: [], tag_ids: [],
+  serial_number: 'SYNTHETIC78', ip_address: '192.0.2.78',
+} as unknown as Printer;
+
+function serve(eligible = true) {
+  const calls: { to: string; body: Record<string, unknown> }[] = [];
+  const record = (to: string) => async ({ request }: { request: Request }) => {
+    calls.push({ to, body: (await request.json()) as Record<string, unknown> });
+    return HttpResponse.json({});
+  };
+  server.use(
+    http.get('/api/v1/settings/', () => HttpResponse.json({})),
+    http.get('/api/v1/macros/swap-profiles', () => HttpResponse.json([])),
+    http.post('/api/v1/printers/diagnostic', () => HttpResponse.json({ checks: [] })),
+    http.get('/api/v1/inventory/spools/auto-stock-groups', () => HttpResponse.json([])),
+    http.get('/api/v1/queues/', () => HttpResponse.json([{ id: 78, printer_id: 78, auto_distribute_eligible: eligible }])),
+    http.patch('/api/v1/queues/78', record('queue')),
+    http.patch('/api/v1/printers/78', record('printer')),
+  );
+  return calls;
+}
+
+describe('the printer form’s AutoQueue checkbox', () => {
+  it('sends a new printer with the answer, on by default', async () => {
+    serve();
+    const onAdd = vi.fn();
+    render(<AddPrinterModal onClose={() => {}} onAdd={onAdd} existingSerials={[]} />);
+    const box = await screen.findByLabelText(LABEL);
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    const fields = document.querySelectorAll<HTMLInputElement>('form input[required]');
+    for (const field of fields) await userEvent.type(field, field.pattern ? '192.0.2.9' : 'SYN00009');
+    await userEvent.click(screen.getByRole('button', { name: 'Add Printer' }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalled());
+    expect(onAdd.mock.calls[0][0].auto_distribute_eligible).toBe(false);
+  });
+
+  it('writes the change on the queue, before the printer is saved', async () => {
+    const calls = serve(true);
+    render(<EditPrinterModal printer={printer} onClose={() => {}} />);
+    await userEvent.click(await screen.findByLabelText(LABEL));
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(calls.map((call) => call.to)).toEqual(['queue', 'printer']));
+    expect(calls[0].body).toEqual({ auto_distribute_eligible: false });
+    expect(calls[1].body).not.toHaveProperty('auto_distribute_eligible');
+  });
+
+  it('shows the saved answer and leaves the queue alone when it was not changed', async () => {
+    const calls = serve(false);
+    render(<EditPrinterModal printer={printer} onClose={() => {}} />);
+    expect(await screen.findByLabelText(LABEL)).not.toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(calls.map((call) => call.to)).toEqual(['printer']));
+  });
+});

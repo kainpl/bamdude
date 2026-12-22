@@ -1942,6 +1942,8 @@ export default {
       swapMode: 'Swap Mode',
       swapModeHint: 'Automated plate swapper (swap-systems.com)',
       swapProfile: 'Swap profile',
+      takesAutoQueue: 'Takes AutoQueue jobs',
+      takesAutoQueueHint: 'Off: AutoQueue places no jobs on this printer. Its own queue works as usual.',
       requirePlateClear: 'Require plate-clear confirmation',
       requirePlateClearHint: 'Queue waits for user to confirm plate is cleared before starting next print',
       plateCapacityLabel: 'Plate changer capacity',

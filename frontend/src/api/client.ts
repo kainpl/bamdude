@@ -2130,6 +2130,8 @@ export interface PrinterCreate {
   swap_mode_enabled?: boolean;
   swap_profile?: string | null;
   require_plate_clear?: boolean;
+  /** Create only: whether AutoQueue may place jobs on the printer. Later it is the queue's (`updateQueue`). */
+  auto_distribute_eligible?: boolean;
   plate_capacity?: number | null;
   plates_remaining?: number | null;
   plate_changer_show_count?: boolean;

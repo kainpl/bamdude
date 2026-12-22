@@ -1970,6 +1970,8 @@ export default {
       swapMode: 'Swap Mode',
       swapModeHint: 'Автоматична зміна столів (swap-systems.com)',
       swapProfile: 'Профіль swap-режиму',
+      takesAutoQueue: 'Приймає завдання з авточерги',
+      takesAutoQueueHint: 'Вимкнено: авточерга не ставить завдань на цей принтер. Його власна черга працює як завжди.',
       requirePlateClear: 'Підтвердження очищення столу',
       requirePlateClearHint: 'Черга чекатиме підтвердження що стіл очищено перед наступним друком',
       plateCapacityLabel: 'Місткість змінювача пластин',
