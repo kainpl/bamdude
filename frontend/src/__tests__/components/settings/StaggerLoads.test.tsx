@@ -8,7 +8,7 @@ import { http, HttpResponse } from 'msw';
 import { render } from '../../utils';
 import { server } from '../../mocks/server';
 import { StaggerLoads } from '../../../components/settings/StaggerLoads';
-import { inheritedLoad, loadsUneven, parseModelLoads, setModelLoad } from '../../../components/settings/staggerLoadRules';
+import { dropUntouchedLoads, inheritedLoad, loadsUneven, parseModelLoads, setModelLoad } from '../../../components/settings/staggerLoadRules';
 import type { Printer } from '../../../api/client';
 
 let nextId = 1;
@@ -50,6 +50,18 @@ describe('the stored loads', () => {
     expect(inheritedLoad('H2D', '{"H2D":4}', 2)).toBe(4);
     expect(inheritedLoad('A1', '{"H2D":4}', 2)).toBe(2);
     expect(inheritedLoad('H2D', '{"H2D":"x"}', 2)).toBeNull();
+  });
+
+  it('is not sent with a save of something else', () => {
+    const stored = { stagger_default_load: 0, stagger_model_loads: '{"H2D":"four"}' };
+    const sent = (now: Partial<typeof stored>) => {
+      const payload = { pause_warning_minutes: 7, ...stored, ...now };
+      dropUntouchedLoads(payload, stored);
+      return payload;
+    };
+    expect(sent({})).toEqual({ pause_warning_minutes: 7 });
+    expect(sent({ stagger_default_load: 2 })).toEqual({ pause_warning_minutes: 7, stagger_default_load: 2 });
+    expect(sent({ stagger_model_loads: '{"H2D":4}' })).toEqual({ pause_warning_minutes: 7, stagger_model_loads: '{"H2D":4}' });
   });
 
   it('counts loads only once some printer weighs other than 1', () => {
@@ -105,6 +117,15 @@ describe('StaggerLoads', () => {
     expect(screen.getByText(/could not be read/)).toBeInTheDocument();
     await open();
     expect(screen.getByLabelText('Load of H2D')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('marks a default that cannot be a load, and what inherits it', async () => {
+    render(<Block printers={some(1, 'A1')} draft={{ stagger_default_load: 0 }} />);
+    expect(screen.getByText(/could not be read/)).toBeInTheDocument();
+    await open();
+    expect(screen.getByLabelText('Default for the other models')).toHaveAttribute('aria-invalid', 'true');
+    expect(within(row('A1')).getAllByRole('cell').at(-1)).toHaveTextContent('1');
+    expect(screen.queryByText(/restrains nothing/)).not.toBeInTheDocument();
   });
 
   it('warns when a model is heavier than a group’s limit', async () => {

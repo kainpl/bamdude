@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -61,6 +62,28 @@ async def test_the_webhook_asks_for_room(async_client, db_session, printer_facto
     started = await _call(async_client, "POST", f"/printer/{printer.id}/start", key)
     assert started.status_code == 200, started.text
     assert gate.numbers == {}
+
+
+async def test_the_webhook_is_not_refused_by_a_place_that_is_over(
+    async_client, db_session, printer_factory, monkeypatch, gate, start
+):
+    printer, other = await printer_factory(), await printer_factory()
+    await _queue(db_session, printer.id)
+    await _pending(db_session, printer.id)
+    await _limit_of_one(db_session)
+    _printer_reports(monkeypatch, "IDLE")
+    monkeypatch.setattr(
+        "backend.app.services.stagger_gate.printer_manager",
+        SimpleNamespace(get_status=lambda _p: SimpleNamespace(state="IDLE", temperatures={})),
+    )
+    gate.commanded(other.id, "other", 300)
+    gate.slots[0].saw_active = True  # it printed, and stands idle again
+    gate.end("other")
+
+    started = await _call(
+        async_client, "POST", f"/printer/{printer.id}/start", await _key(async_client, can_control_printer=True)
+    )
+    assert started.status_code == 200, started.text
 
 
 async def test_the_state_hides_waiting_printers_out_of_scope(async_client, db_session, printer_factory, gate):

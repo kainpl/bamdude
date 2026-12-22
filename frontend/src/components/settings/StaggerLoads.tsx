@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { api, type Printer } from '../../api/client';
 import { NumberInput } from '../NumberInput';
-import { loadRows, loadWarnings, loadsUneven, MAX_LOAD, setModelLoad, type StaggerLoadSettings } from './staggerLoadRules';
+import { inheritedLoad, loadRows, loadWarnings, loadsUneven, MAX_LOAD, setModelLoad, type StaggerLoadSettings } from './staggerLoadRules';
 
 interface Props {
   /** The farm's printers that are not archived. */
@@ -35,7 +35,8 @@ export function StaggerLoads({ printers, settings, onChange }: Props) {
   const rows = loadRows(printers, settings.stagger_model_loads, defaultLoad);
   // An unreadable load holds the whole group.
   const atOnce = (load: number | null) => (load === null ? 1 : Math.max(1, Math.floor(limit / load)));
-  const unreadable = rows.some((row) => row.load === null);
+  const defaultUnreadable = inheritedLoad(null, '{}', defaultLoad) === null;
+  const unreadable = defaultUnreadable || rows.some((row) => row.load === null);
   const own = printers.filter((printer) => printer.stagger_load != null);
   const groupsKnown = (!byTags || !!tags.data) && (!byLocation || !!places.data);
   const warnings = groupsKnown ? loadWarnings(printers, settings, tags.data?.tags ?? [], places.data?.locations ?? []) : [];
@@ -80,10 +81,10 @@ export function StaggerLoads({ printers, settings, onChange }: Props) {
               <tr>
                 <td className="py-1" colSpan={2}>{t('settings.staggerLoads.default')}</td>
                 <td className="py-1 px-2 text-center">
-                  <NumberInput integer min={1} max={MAX_LOAD} fallback={1} value={defaultLoad} aria-label={t('settings.staggerLoads.default')}
-                    onChange={(value) => onChange('stagger_default_load', value)} className={`${FIELD} border-bambu-dark-tertiary`} />
+                  <NumberInput integer min={1} max={MAX_LOAD} fallback={1} value={defaultLoad} aria-label={t('settings.staggerLoads.default')} aria-invalid={defaultUnreadable}
+                    onChange={(value) => onChange('stagger_default_load', value)} className={`${FIELD} ${defaultUnreadable ? 'border-red-500' : 'border-bambu-dark-tertiary'}`} />
                 </td>
-                <td className="py-1 text-right tabular-nums">{atOnce(defaultLoad)}</td>
+                <td className="py-1 text-right tabular-nums">{atOnce(defaultUnreadable ? null : defaultLoad)}</td>
               </tr>
             </tbody>
           </table>

@@ -17,7 +17,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from backend.app.services.background_dispatch import BackgroundDispatchService, PrintDispatchJob
+from backend.app.services.background_dispatch import (
+    BackgroundDispatchService,
+    DispatchJobCancelled,
+    PrintDispatchJob,
+)
 
 REASON = "Stagger cap reached – wait for a free slot or disable stagger_strict_for_direct_dispatch"
 
@@ -166,6 +170,27 @@ async def test_with_room_a_direct_print_proceeds(service, job_factory, patches):
     assert patches.acquire.await_args.args == (job.printer_id, job.stagger_attempt)
     service._run_reprint_archive.assert_awaited_once_with(job)
     _assert_nothing_was_refused(service, patches, job)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_reaches_a_direct_print_that_waits_for_room(service, job_factory, patches):
+    """The wait ends when somebody cancels THIS job, and nothing is uploaded."""
+    job = job_factory()
+    asked = []
+
+    async def wait(_printer_id, _attempt, *, cancelled):
+        asked.append(cancelled())
+        service._cancel_requested_job_ids.add(job.id)
+        asked.append(cancelled())
+        return False
+
+    patches.acquire.side_effect = wait
+
+    with pytest.raises(DispatchJobCancelled):
+        await service._process_job(job)
+
+    assert asked == [False, True]
+    service._run_reprint_archive.assert_not_awaited()
 
 
 @pytest.mark.asyncio

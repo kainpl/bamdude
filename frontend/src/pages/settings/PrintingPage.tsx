@@ -211,9 +211,7 @@ export function PrintingPage() {
   // field has to say so, or the same number reads as a very different promise.
   const staggerSplitOn = !!(localSettings?.stagger_split_by_tags || localSettings?.stagger_split_by_location);
   // Likewise once some printer weighs other than 1: the number is then a sum of loads, not a count of printers.
-  const staggerLimitText = `settings.stagger${
-    loadsUneven(printers ?? [], localSettings?.stagger_model_loads, localSettings?.stagger_default_load ?? 1) ? 'LoadLimit' : 'Concurrent'
-  }${staggerSplitOn ? 'PerGroup' : ''}`;
+  const staggerByLoad = loadsUneven(printers ?? [], localSettings?.stagger_model_loads, localSettings?.stagger_default_load ?? 1);
 
   return (
     <>
@@ -628,11 +626,16 @@ export function PrintingPage() {
                   <>
                     <div className="flex items-center justify-between">
                       <div>
-                        <label className="block text-sm text-white">
-                          {t(staggerLimitText)}
+                        <label htmlFor="stagger-limit" className="block text-sm text-white">
+                          {/* The keys stand whole: the settings search reads them from here. */}
+                          {t(staggerByLoad
+                            ? (staggerSplitOn ? 'settings.staggerLoadLimitPerGroup' : 'settings.staggerLoadLimit')
+                            : (staggerSplitOn ? 'settings.staggerConcurrentPerGroup' : 'settings.staggerConcurrent'))}
                         </label>
                         <p className="text-xs text-bambu-gray mt-0.5">
-                          {t(`${staggerLimitText}Description`)}
+                          {t(staggerByLoad
+                            ? (staggerSplitOn ? 'settings.staggerLoadLimitPerGroupDescription' : 'settings.staggerLoadLimitDescription')
+                            : (staggerSplitOn ? 'settings.staggerConcurrentPerGroupDescription' : 'settings.staggerConcurrentDescription'))}
                         </p>
                       </div>
                       <NumberInput
@@ -643,7 +646,7 @@ export function PrintingPage() {
                         onChange={(v) => updateSetting('stagger_concurrent', v)}
                         integer
                         fallback={2}
-                        aria-label={t(staggerLimitText)}
+                        id="stagger-limit"
                         className="w-28 px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none text-center"
                       />
                     </div>

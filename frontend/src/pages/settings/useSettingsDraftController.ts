@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ADMIN_SETTING_FIELDS } from '../../lib/adminSettings';
 import { adoptUntouchedServerChanges } from '../../utils/settingsReconcile';
+import { dropUntouchedLoads } from '../../components/settings/staggerLoadRules';
 import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInvalidation';
 
 export function useSettingsDraftController() {
@@ -446,6 +447,7 @@ export function useSettingsDraftController() {
       // With a Home Assistant sensor as its source the price is the server's last reading:
       // sending the page's copy back would be a manual price, which the server refuses.
       if (settingsToSave.energy_price_source === 'homeassistant') delete settingsToSave.energy_cost_per_kwh;
+      dropUntouchedLoads(settingsToSave, baseline);
       updateMutation.mutate(settingsToSave);
     }, 500);
 

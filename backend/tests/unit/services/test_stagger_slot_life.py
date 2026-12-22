@@ -64,33 +64,57 @@ def test_a_long_upload_keeps_the_place(scheduler, farm, wait_for_bed):
 
 
 @BOTH_MODES
-def test_a_slow_answer_keeps_the_place(scheduler, farm, wait_for_bed):
-    """Four minutes of upload, then an H2D Pro that leaves FINISH 200 s after its command."""
+@pytest.mark.parametrize("interval", [0, 60, INTERVAL])
+def test_a_slow_answer_keeps_the_place(scheduler, farm, wait_for_bed, interval):
+    """Four minutes of upload, then an H2D Pro that leaves FINISH 250 s after its command."""
     farm.show(1, "FINISH")
     gate = scheduler.stagger
-    gate.prepare(1, "a", INTERVAL)
+
+    def nobody_else():
+        gate.refresh(wait_for_bed)
+        assert gate.peek(2, StaggerGroupResolver.global_only(), 1), (
+            f"printer 2 got the place at {farm.now - 1000:.0f} s"
+        )
+
+    gate.prepare(1, "a", interval)
     farm.now += 240
-    gate.commanded(1, "a", INTERVAL)
-    for _ in range(170):
+    gate.commanded(1, "a", interval)
+    for _ in range(250):
         farm.now += 1
-        assert _holders(scheduler, wait_for_bed) == [1]
-    farm.now += 30  # past the settle window: the place may go out ...
+        nobody_else()
+        assert gate.heats(gate.slots[0], wait_for_bed)
+        assert gate.seconds_to_free(gate.slots[0], wait_for_bed) == interval
     farm.show(1, "PREPARE", bed=30, target=60)
-    gate.refresh(wait_for_bed)
-    gate.answered(1, "a", INTERVAL)
-    for _ in range(INTERVAL - 1):  # ... but the heating it now begins is counted in full
+    farm.now += 2  # it runs, and our wait has not looked yet
+    nobody_else()
+    gate.answered(1, "a", interval)
+    gate.end("a")
+    for _ in range(interval - 1):  # the heating it now begins is counted in full
         farm.now += 1
-        assert _holders(scheduler, wait_for_bed) == [1]
+        nobody_else()
 
 
-def test_the_place_that_went_out_before_the_answer_is_taken_again(scheduler, farm):
+@BOTH_MODES
+def test_a_start_nobody_answered_gives_its_place_back_once_we_stop_waiting(scheduler, farm, wait_for_bed):
     farm.show(1, "FINISH")
-    scheduler.stagger.commanded(1, "a", INTERVAL)
-    farm.now += 200
-    assert _holders(scheduler, True) == []
-    farm.show(1, "PREPARE", bed=30, target=60)
-    scheduler.stagger.answered(1, "a", INTERVAL)
-    assert _holders(scheduler, True) == [1]
+    gate = scheduler.stagger
+    gate.commanded(1, "a", INTERVAL)
+    farm.now += 270
+    assert _holders(scheduler, wait_for_bed) == [1]
+    assert gate.end("a") is False
+    assert _holders(scheduler, wait_for_bed) == []
+    farm.show(1, "PREPARE", bed=30, target=60)  # it starts after all, seen on the printer itself
+    gate.observed(1, INTERVAL)
+    assert _holders(scheduler, wait_for_bed) == [1]
+
+
+def test_only_its_own_preheat_is_told_apart(scheduler, farm):
+    """The stage tells the gate by the attempt its job carries."""
+    scheduler.stagger.prepare(1, "a", INTERVAL)
+    scheduler.stagger.preheating("b")
+    assert scheduler.stagger.slots[0].preheating_since is None
+    scheduler.stagger.preheating("a")
+    assert scheduler.stagger.slots[0].preheating_since == farm.now
 
 
 @BOTH_MODES

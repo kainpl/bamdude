@@ -83,6 +83,8 @@ class StaggerGate:
         self.slots: list[StaggerSlot] = []
         #: The attempts that warmed their bed themselves, by printer: they take no second place.
         self._warmed: dict[str, int] = {}
+        #: The attempts whose start command is out and whose printer has not answered yet.
+        self._unanswered: set[str] = set()
         #: Who waits for room, or was just given it; the smaller number has waited longer.
         self.numbers: dict[NumberKey, int] = {}
         self._next_number = count(1)
@@ -142,8 +144,8 @@ class StaggerGate:
 
     def prepare(self, printer_id: int, attempt: str, interval_seconds: int) -> None:
         """Leave was given: the attempt holds the printer's place from here, and the printer waits no more."""
-        self.drop(("queue", printer_id))
-        self.drop(("direct", printer_id))
+        for key in [key for key in self.numbers if key[1] == printer_id]:
+            self.drop(key)
         self._take(printer_id, interval_seconds, attempt=attempt, commanded=False)
 
     def preheating(self, attempt: str) -> None:
@@ -153,7 +155,8 @@ class StaggerGate:
             slot.preheating_since = time.monotonic()
 
     def commanded(self, printer_id: int, attempt: str, interval_seconds: int) -> None:
-        """The start command is out: the bed heats from now."""
+        """The start command is out: the bed heats from now, or once the printer gets to it."""
+        self._unanswered.add(attempt)
         slot = self._slot_of(attempt)
         if slot is not None:
             self._read_bed(slot)
@@ -165,6 +168,7 @@ class StaggerGate:
 
     def answered(self, printer_id: int, attempt: str, interval_seconds: int) -> None:
         """The printer shows the print running -- up to minutes after the command."""
+        self._unanswered.discard(attempt)
         if attempt not in self._warmed:
             self._take(printer_id, interval_seconds, attempt=attempt, commanded=True)
 
@@ -180,6 +184,7 @@ class StaggerGate:
     def end(self, attempt: str) -> bool:
         """The attempt is over. True when that gave a place back: its command never went out."""
         self._warmed.pop(attempt, None)
+        self._unanswered.discard(attempt)
         slot = self._slot_of(attempt)
         if slot is None or slot.commanded:
             return False
@@ -231,7 +236,12 @@ class StaggerGate:
             # From here on its state describes THIS print, so a terminal
             # state below really does mean the slot's work is over.
             slot.saw_active = True
-        elif state:
+        over = slot.saw_active and state is not None and live not in _ACTIVE_STATES
+        if slot.attempt in self._unanswered and not over:
+            # The start is on its way and may begin to heat at any moment -- an H2D Pro takes up to
+            # 210 s. ``answered`` starts the clock, and ``end`` always closes the wait.
+            return True
+        if state and live not in _ACTIVE_STATES:
             # ⚠️ A printer that has been told to start but has not yet still reports the PREVIOUS
             # print's terminal state -- FINISH, or IDLE on some firmware. Releasing the slot on that
             # reading is how eleven beds came on at once on a farm configured for two: every acquire
@@ -250,7 +260,9 @@ class StaggerGate:
         return now - slot.started_at < slot.interval_seconds
 
     def heats(self, slot: StaggerSlot, wait_for_bed: bool) -> bool:
-        """Whether the place's interval has not begun: the start is prepared, or the bed warms."""
+        """Whether the place's interval has not begun: the start is prepared or not answered yet, or the bed warms."""
+        if slot.attempt in self._unanswered and not slot.warm:
+            return True
         return slot.temp_reached_at is None and (wait_for_bed or not slot.commanded)
 
     def seconds_to_free(self, slot: StaggerSlot, wait_for_bed: bool) -> int:

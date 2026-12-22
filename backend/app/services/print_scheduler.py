@@ -517,10 +517,6 @@ class PrintScheduler:
         self._auto_dry_above: dict[tuple[int, int], dict[str, float]] = {}
         # Staggered start: rolling slots for electrical load management
         self.stagger = StaggerGate()
-        # Serialises check+register in ``acquire_stagger_slot`` so multiple
-        # parallel direct-print tasks can't all see "slot free" and over-
-        # allocate. Queue path pre-registers under check_queue's serial loop
-        # so it doesn't depend on this lock.
         # Defensive in-memory dispatch hold (#1157 ported from upstream v0.2.4b1):
         # a printer that just received a project_file command must not get a
         # second dispatch until either it transitions out of pre_state OR the
@@ -1993,23 +1989,25 @@ class PrintScheduler:
     async def start_on_request(self, db: AsyncSession, item: PrintQueueItem) -> tuple[bool, str | None]:
         """Start a queue's row for somebody who asks now and does not wait (the webhook).
 
-        ``(started, why there is no room)``. It stands in line where the printer's queue stands; when the
-        queue has no number, a refusal leaves none behind.
+        ``(started, why there is no room)``. It stands in line where the printer's queue stands, under a
+        number of its own: a queue pass that ends while this start checks its printer and file drops the
+        queue's (a manual row never asks), and must not give the room away. A refusal leaves none behind.
         """
         enabled, concurrent, _, wait_for_bed = await self._get_stagger_settings(db)
         if not enabled:
             return await self._start_print(db, item), None
         resolver = await self._load_stagger_resolver(db)
         await self._refresh_stagger_slots(wait_for_bed)
-        key = ("queue", item.queue_id)
-        waited_already = key in self.stagger.numbers
+        key = (f"request-{uuid.uuid4().hex}", item.queue_id)
+        in_line = self.stagger.numbers.get(("queue", item.queue_id))
+        if in_line is not None:
+            self.stagger.numbers[key] = in_line
         try:
             if full := self.stagger.ask(key, resolver, concurrent):
                 return False, self._stagger_reason(key, full, resolver, concurrent)
             return await self._start_print(db, item), None
         finally:
-            if not waited_already:
-                self.stagger.drop(key)
+            self.stagger.drop(key)
 
     def _stagger_reason(
         self, key: NumberKey, full: list[GroupKey], resolver: StaggerGroupResolver, concurrent: int

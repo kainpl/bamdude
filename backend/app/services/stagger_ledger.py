@@ -19,7 +19,7 @@ from typing import Protocol
 
 from backend.app.services.stagger_groups import GroupKey
 
-#: Who holds a waiting number: ("queue" | "direct", printer id).
+#: Who holds a waiting number: (its door, printer id). The doors: "queue", "direct", and one per webhook start.
 NumberKey = tuple[str, int]
 
 

@@ -3,7 +3,7 @@
  * The backend's rule (services/stagger_groups.load_for): the printer's own number, else its model's, else the default.
  */
 
-import type { AppSettings, Printer, PrinterLocationListItem, PrinterTag } from '../../api/client';
+import type { AppSettings, AppSettingsUpdate, Printer, PrinterLocationListItem, PrinterTag } from '../../api/client';
 import { normalizeModelName } from '../../utils/printer';
 import { parseIdList, parseLimitMap } from './staggerGroupIds';
 
@@ -45,7 +45,13 @@ export function inheritedLoad(model: string | null | undefined, raw: string | nu
   const loads = parseModelLoads(raw);
   if (!loads) return null;
   const key = modelKey(model);
-  return key in loads ? loads[key] : defaultLoad;
+  return key in loads ? loads[key] : readable(defaultLoad) ? defaultLoad : null;
+}
+
+/** Leaves the loads out of a save that did not touch them: a stored one nobody can read must not refuse every other setting. */
+export function dropUntouchedLoads(payload: AppSettingsUpdate, stored: Partial<AppSettings>): void {
+  if (payload.stagger_default_load === stored.stagger_default_load) delete payload.stagger_default_load;
+  if (payload.stagger_model_loads === stored.stagger_model_loads) delete payload.stagger_model_loads;
 }
 
 const loadOf = (printer: Printer, raw: string | undefined, defaultLoad: number) =>

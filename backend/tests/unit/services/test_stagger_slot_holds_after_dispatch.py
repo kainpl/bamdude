@@ -108,6 +108,7 @@ class TestTheSlotStillEndsWhenItShould:
     def test_a_dispatch_that_never_starts_cannot_hold_a_slot_for_ever(self, scheduler):
         """Bounded, or one wedged printer parks a slot until a restart."""
         scheduler.stagger.commanded(1, "attempt-1", 120)
+        scheduler.stagger.end("attempt-1")  # nobody waits for its answer any more
         scheduler.stagger.slots[0].started_at = time.monotonic() - SETTLE_SECONDS - 1
 
         _cleanup(scheduler, {1: "FINISH"})
@@ -140,6 +141,7 @@ class TestTheSlotStillEndsWhenItShould:
 
     def test_idle_past_the_dispatch_grace_period_releases_its_slot(self, scheduler):
         scheduler.stagger.commanded(1, "attempt-1", 120)
+        scheduler.stagger.end("attempt-1")  # nobody waits for its answer any more
         scheduler.stagger.slots[0].started_at = time.monotonic() - SETTLE_SECONDS - 1
 
         _cleanup(scheduler, {1: "IDLE"})
@@ -159,6 +161,7 @@ class TestTheSlotStillEndsWhenItShould:
 async def test_an_empty_queue_releases_an_expired_idle_stagger_slot(scheduler):
     """The final job must not leave the cap occupied after it returns to IDLE."""
     scheduler.stagger.commanded(1, "attempt-1", 0)
+    scheduler.stagger.end("attempt-1")  # nobody waits for its answer any more
     scheduler.stagger.slots[0].started_at = time.monotonic() - SETTLE_SECONDS - 1
 
     pending_result = MagicMock()
@@ -192,6 +195,7 @@ async def test_an_empty_queue_releases_an_expired_idle_stagger_slot(scheduler):
 @pytest.mark.asyncio
 async def test_snapshot_releases_an_expired_idle_stagger_slot(scheduler):
     scheduler.stagger.commanded(1, "attempt-1", 0)
+    scheduler.stagger.end("attempt-1")  # nobody waits for its answer any more
     scheduler.stagger.slots[0].started_at = time.monotonic() - SETTLE_SECONDS - 1
 
     with (
@@ -226,6 +230,7 @@ async def test_an_attempt_that_sent_nothing_gives_its_place_back_and_says_so(sch
 @pytest.mark.asyncio
 async def test_expired_stagger_slot_broadcasts_capacity_change(scheduler):
     scheduler.stagger.commanded(1, "attempt-1", 0)
+    scheduler.stagger.end("attempt-1")  # nobody waits for its answer any more
     scheduler.stagger.slots[0].started_at = time.monotonic() - SETTLE_SECONDS - 1
     broadcast = AsyncMock()
 

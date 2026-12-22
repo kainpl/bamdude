@@ -226,6 +226,51 @@ async def test_a_start_that_was_refused_keeps_nothing(farm):
     assert first not in farm.waiting
 
 
+@pytest.mark.parametrize("in_line", [False, True], ids=["manual-row-only", "queue-in-line"])
+async def test_a_start_on_request_keeps_its_room_while_a_pass_runs(farm, db_session, monkeypatch, in_line):
+    """The webhook was given room; until its start takes the place, a pass gives it to nobody else."""
+    await farm.limit(1, {})
+    asked = await farm.printer(jobs=0)
+    item = await db_session.get(PrintQueueItem, await farm.job(asked, manual_start=True))
+    other = await farm.printer()
+    if in_line:
+        farm.scheduler.stagger.numbers[("queue", asked)] = 0  # it has waited longest
+    start = farm.scheduler._start_print
+
+    async def slow_start(db, row, **kwargs):
+        monkeypatch.setattr(farm.scheduler, "_start_print", start)
+        assert await farm.run() == []  # the pass ends while this start still checks its printer and file
+        return await start(db, row, **kwargs)
+
+    monkeypatch.setattr(farm.scheduler, "_start_print", slow_start)
+    assert await farm.scheduler.start_on_request(db_session, item) == (True, None)
+    assert [s.printer_id for s in farm.scheduler.stagger.slots] == [asked]
+    assert farm.waiting == {other}
+
+
+async def test_two_requests_for_one_printer_do_not_drop_each_others_room(farm, db_session, monkeypatch):
+    await farm.limit(1, {})
+    asked = await farm.printer(jobs=0)
+    item = await db_session.get(PrintQueueItem, await farm.job(asked, manual_start=True))
+    other = await farm.printer()
+    start = farm.scheduler._start_print
+
+    async def refused(_db, _row, **_):
+        return False
+
+    async def slow_start(db, row, **kwargs):
+        monkeypatch.setattr(farm.scheduler, "_start_print", refused)
+        assert await farm.scheduler.start_on_request(db_session, item) == (False, None)
+        monkeypatch.setattr(farm.scheduler, "_start_print", start)
+        resolver = await farm.scheduler._load_stagger_resolver(db_session)
+        assert farm.scheduler.stagger.peek(other, resolver, 1)
+        return await start(db, row, **kwargs)
+
+    monkeypatch.setattr(farm.scheduler, "_start_print", slow_start)
+    assert await farm.scheduler.start_on_request(db_session, item) == (True, None)
+    assert farm.waiting == set()
+
+
 async def test_a_crashed_pass_keeps_the_numbers(farm, monkeypatch):
     await farm.limit(1, {})
     first, second = await farm.printer(), await farm.printer()
