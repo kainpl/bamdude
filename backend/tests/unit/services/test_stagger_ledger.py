@@ -192,3 +192,58 @@ def test_the_oldest_always_gets_its_turn():
                 seen &= heating
                 assert seen, f"printer {oldest} is held by those who started after it"
             before = {p: seen for p, seen in before.items() if p in waiting}
+
+
+def test_the_running_sums_equal_the_plain_count():
+    """What heats + the places of those ahead + the own load, each printer once -- against sets, over random farms."""
+    rng = random.Random(17)
+    for _ in range(400):
+        pids = list(range(1, rng.randint(3, 8)))
+        resolver = _FakeResolver(
+            groups={pid: frozenset(rng.sample([(1, None), (2, None), (3, None)], rng.randint(1, 3))) for pid in pids},
+            loads={pid: rng.randint(1, 7) for pid in pids},
+        )
+        cap = rng.randint(1, 12)
+        ledger = StaggerLedger(resolver, cap)
+        heating, numbers = set(), {}
+        for step in range(25):
+            pid, key = rng.choice(pids), (rng.choice(["queue", "direct"]), rng.choice(pids))
+            action = rng.randrange(4)
+            if action == 0:
+                ledger.occupy(pid)
+                heating.add(pid)
+            elif action == 1:
+                ledger.vacate(pid)
+                heating.discard(pid)
+            elif action == 2:
+                ledger.wait(key, step)
+                numbers[key] = step
+            else:
+                ledger.unwait(key)
+                numbers.pop(key, None)
+            asker, order = rng.choice(pids), rng.choice([None, rng.randint(0, 25)])
+            full = set()
+            for group in resolver.groups_for(asker):
+                ahead = {p for (_door, p), number in numbers.items() if order is None or number < order}
+                taken = sum(
+                    min(resolver.load_for(p), cap)
+                    for p in (heating | ahead) - {asker}
+                    if group in resolver.groups_for(p)
+                )
+                if taken + min(resolver.load_for(asker), cap) > cap:
+                    full.add(group)
+            assert set(ledger.room(asker, order)) == full
+
+
+class _FakeResolver:
+    def __init__(self, groups, loads):
+        self.groups, self.loads = groups, loads
+
+    def groups_for(self, printer_id):
+        return self.groups[printer_id]
+
+    def cap_for(self, key, global_cap):
+        return global_cap
+
+    def load_for(self, printer_id):
+        return self.loads[printer_id]

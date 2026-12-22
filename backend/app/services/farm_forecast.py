@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
@@ -45,6 +46,7 @@ from backend.app.services.printer_manager import printer_manager
 from backend.app.services.printer_occupancy import row_holds_printer, scheduled_for_later
 from backend.app.services.queue_times import print_time_for_row
 from backend.app.services.stagger_groups import StaggerGroupResolver
+from backend.app.services.stagger_ledger import SimulatedStagger
 from backend.app.utils.model_compatibility import model_compatibility
 from backend.app.utils.printer_models import normalize_model_name
 
@@ -117,16 +119,34 @@ class MachineState:
 class StaggerPolicy:
     """The scheduler's own answers, read once per request (spec §4, §6): the cap
     and interval it gates with, the resolver that names every printer's groups,
-    and the slots it holds RIGHT NOW. Nothing here is a second implementation of
-    the gate — the walk asks the resolver the same two questions the scheduler
-    asks (``groups_for``, ``cap_for``)."""
+    and the slots and waiting numbers it holds RIGHT NOW. Nothing here is a second
+    implementation of the gate — the walk asks the scheduler's own ledger, over
+    simulated time (``stagger_ledger.SimulatedStagger``)."""
 
     concurrent: int
     interval_seconds: int
-    wait_for_bed: bool
     resolver: StaggerGroupResolver
     #: printer_id → seconds until its LIVE slot frees — the ledger's seed.
     live: dict[int, int] = field(default_factory=dict)
+    #: printer_id → its queue's live number: who has waited longer goes first. A direct print that
+    #: waits is not in the forecast, so its number is left out.
+    waiting: dict[int, int] = field(default_factory=dict)
+
+    @staticmethod
+    def window(prep: float, interval: float) -> float:
+        """How long a start keeps its place: a live slot holds through the preparation, and its
+        interval begins with the heating — with the bed wait and without it."""
+        return prep + interval
+
+    def simulate(self, waiting_starts: Collection[int]) -> SimulatedStagger:
+        """The walk's gate from now on. Of the live numbers only those of ``waiting_starts`` stay:
+        printers whose start can ask for room right now."""
+        return SimulatedStagger(
+            self.resolver,
+            max(1, self.concurrent),
+            {pid: float(end) for pid, end in self.live.items()},
+            {pid: order for pid, order in self.waiting.items() if pid in waiting_starts},
+        )
 
 
 @dataclass
@@ -341,51 +361,25 @@ def _earliest(machines: list[_Machine], key: str | None, *, allow_compatible: bo
     return min(candidates, key=rank)
 
 
-def _admit(t: float, machine: _Machine, windows: dict[int, float], stagger: StaggerPolicy) -> float:
-    """The earliest moment at or after ``t`` when every group ``machine`` heats
-    in has a free slot — the scheduler's ``_can_start_staggered``, asked of a
-    ledger instead of the live slot list (spec §5.2).
-
-    ``windows`` maps a printer to the END of its current window; a window is
-    occupying at ``t`` while its end is later than ``t``. The machine's own
-    entry is excluded — a printer never blocks itself. A full group frees when
-    enough of its windows have ended: the (occupancy − cap + 1)-th earliest end.
-    Every recorded window began no later than ``t`` (the walk commits in
-    non-decreasing time), so occupancy only falls as ``t`` grows.
-    """
-    resolver = stagger.resolver
-    while True:
-        blocked_until = t
-        for group in resolver.groups_for(machine.printer_id):
-            ends = sorted(
-                end
-                for pid, end in windows.items()
-                if pid != machine.printer_id and end > t and group in resolver.groups_for(pid)
-            )
-            cap = max(1, resolver.cap_for(group, stagger.concurrent))
-            if len(ends) >= cap:
-                blocked_until = max(blocked_until, ends[len(ends) - cap])
-        if blocked_until <= t:
-            return t
-        t = blocked_until
-
-
 def _sequence(state: _State) -> None:
     """Phase 2 (spec §5.2): walk every machine's timeline in wall-clock order and
     stamp each print's ``finish``, each machine's ``free_at`` and every order's
     finish.
 
     A heap of ``(ready_at, printer_id)`` pops the earliest ready machine; a start
-    the stagger holds back is pushed again at the moment it may go, so commits
-    happen in non-decreasing time — exactly the scheduler's «admit at this
-    instant». The running head finishes after its remaining seconds and opens no
+    the stagger holds back leaves the heap and stands in the gate's line, and goes
+    when a window's end gives the longest waiter room — the scheduler's order. The running head finishes after its remaining seconds and opens no
     window; every other print pays its preparation first and, with stagger on,
     takes its machine's window. After a print the machine is ready once the plate
     gap has passed; after the head, no earlier than what already holds it.
     """
     stagger = state.stagger
-    windows: dict[int, float] = {pid: float(end) for pid, end in stagger.live.items()} if stagger else {}
     by_id = {m.printer_id: m for m in state.machines}
+    gate = None
+    if stagger is not None:
+        gate = stagger.simulate(
+            {m.printer_id for m in state.machines if m.timeline and not m.timeline[0].started and m.waiting <= 0}
+        )
     cursor: dict[int, int] = {m.printer_id: 0 for m in state.machines}
     heap: list[tuple[float, int]] = []
     for m in state.machines:
@@ -394,20 +388,13 @@ def _sequence(state: _State) -> None:
             continue
         heapq.heappush(heap, (0.0 if m.timeline[0].started else m.waiting, m.printer_id))
     order_finish: dict[int, float] = {}
-    while heap:
-        t, pid = heapq.heappop(heap)
+
+    def begin(t: float, pid: int) -> None:
         m = by_id[pid]
         p = m.timeline[cursor[pid]]
-        if p.started:
-            p.finish = t + p.seconds
-        else:
-            if stagger is not None:
-                admit = _admit(t, m, windows, stagger)
-                if admit > t:
-                    heapq.heappush(heap, (admit, pid))
-                    continue
-                windows[pid] = t + (p.prep if stagger.wait_for_bed else 0.0) + m.interval
-            p.finish = t + p.prep + p.seconds
+        if gate is not None and not p.started:
+            gate.start(t, pid, stagger.window(p.prep, m.interval))
+        p.finish = t + p.seconds + (0.0 if p.started else p.prep)
         _bump(order_finish, p.order_id, p.finish)
         cursor[pid] += 1
         gap = 0.0 if p.auto_eject else m.gap
@@ -422,6 +409,18 @@ def _sequence(state: _State) -> None:
             heapq.heappush(heap, (ready, pid))
         else:
             m.free_at = ready
+
+    while True:
+        end = gate.next_end() if gate is not None else None
+        if end is not None and (not heap or end <= heap[0][0]):
+            while (longest := gate.ready(end)) is not None:
+                begin(end, longest)
+            continue
+        if not heap:
+            break
+        t, pid = heapq.heappop(heap)
+        if gate is None or by_id[pid].timeline[cursor[pid]].started or gate.arrive(t, pid):
+            begin(t, pid)
     state.order_finish = order_finish
 
 
@@ -926,9 +925,9 @@ async def _load_stagger(db: AsyncSession) -> StaggerPolicy | None:
     return StaggerPolicy(
         concurrent=max(1, int(snap["concurrent"])),
         interval_seconds=int(snap["interval_minutes"]) * 60,
-        wait_for_bed=bool(snap["wait_for_bed"]),
         resolver=resolver,
         live=live,
+        waiting={pid: order for (door, pid), order in scheduler.stagger.numbers.items() if door == "queue"},
     )
 
 

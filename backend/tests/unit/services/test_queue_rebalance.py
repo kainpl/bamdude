@@ -514,9 +514,7 @@ def test_a_staggered_start_dates_the_second_target_print():
     """T-A11: two 100 s target prints on two ready X1C, one start per 600 s window for the
     whole farm: the second starts at 600 s and ends at 700 s, which loses to a home that
     ends at 260 s (a running print opens no window, the home's own start at 160 s does)."""
-    stagger = StaggerPolicy(
-        concurrent=1, interval_seconds=600, wait_for_bed=False, resolver=StaggerGroupResolver.global_only()
-    )
+    stagger = StaggerPolicy(concurrent=1, interval_seconds=600, resolver=StaggerGroupResolver.global_only())
     farm = _farm((1, "p2s", False, 160), (2, "x1c", True, 0), (3, "x1c", True, 0))
     farm.stagger = stagger
     plan = plan_moves([_item(1, 10, "p2s", 2, seconds=100)], {10: [_opt(110, "x1c", 1, seconds=100)]}, farm)
@@ -527,9 +525,7 @@ def test_a_staggered_start_dates_the_second_target_print():
 def _budget_farm(budget):
     """Four 100 s P2S jobs behind a home free in 60 s; two ready X1C with a 200 s plate, one
     start per 60 s window: two moves, rejected trials between them, and a spent pool."""
-    stagger = StaggerPolicy(
-        concurrent=1, interval_seconds=60, wait_for_bed=False, resolver=StaggerGroupResolver.global_only()
-    )
+    stagger = StaggerPolicy(concurrent=1, interval_seconds=60, resolver=StaggerGroupResolver.global_only())
     farm = _farm((1, "p2s", False, 60), (2, "x1c", True, 0), (3, "x1c", True, 0))
     farm.stagger = stagger
     farm.budget = budget
@@ -721,7 +717,6 @@ def _random_case(seed):
         else StaggerPolicy(
             concurrent=rng.randint(1, 2),
             interval_seconds=rng.choice([100, 300, 600]),
-            wait_for_bed=rng.random() < 0.3,
             resolver=StaggerGroupResolver.global_only(),
         ),
     )
@@ -793,9 +788,7 @@ def test_taking_the_original_off_its_home_frees_a_start_window_the_target_waited
     from the target's baseline clock (U done at 600, + 300 = 900 > 800) would have thrown the
     move away; the bound from now (300) does not."""
     farm = _farm((1, "p2s", False, 100), (2, "x1c", True, 0))
-    farm.stagger = StaggerPolicy(
-        concurrent=1, interval_seconds=500, wait_for_bed=False, resolver=StaggerGroupResolver.global_only()
-    )
+    farm.stagger = StaggerPolicy(concurrent=1, interval_seconds=500, resolver=StaggerGroupResolver.global_only())
     farm.tail = (MovableItem(50, None, "x1c", 0, seconds=600, position=2, group="X1C"),)
     candidate = MovableItem(1, 10, "p2s", 1, seconds=300, position=1, group="P2S")
     plan = plan_moves([candidate], {10: [_opt(110, "x1c", 1, seconds=300)]}, farm)
@@ -896,9 +889,7 @@ def test_a_queue_that_starts_nothing_is_no_home_and_no_receiver_and_poisons_noth
     there and never frees — not a home with a date, not a receiver, and no reason to doubt the
     rest of the farm. A printer held with no known release that looks ready is no receiver
     either: the moved print goes to the X1C whose start is known."""
-    stagger = StaggerPolicy(
-        concurrent=2, interval_seconds=60, wait_for_bed=False, resolver=StaggerGroupResolver.global_only()
-    )
+    stagger = StaggerPolicy(concurrent=2, interval_seconds=60, resolver=StaggerGroupResolver.global_only())
     farm = _farm((2, "p2s", False, 600), (3, "p2s", False, 900), (5, "x1c", True, 0))
     farm.machines[1] = Machine(1, "p2s", False, dispatchable=False)
     farm.machines[4] = Machine(4, "x1c", True, hold_unknown=True)
@@ -976,9 +967,14 @@ def test_rebalance_refuses_a_move_when_a_manual_release_can_take_its_stagger_slo
     )
     staged = Machine(1, "x1c", True, has_staged_rows=True)
     farm = FarmView(
-        machines={1: staged, 2: Machine(2, "p1s", True), 3: Machine(3, "p2s", False, held=(Held(30, started=True),))},
+        # Printer 2 asks for its place at 5: whoever is released before that stands ahead of it.
+        machines={
+            1: staged,
+            2: Machine(2, "p1s", True, waiting=5),
+            3: Machine(3, "p2s", False, held=(Held(30, started=True),)),
+        },
         fits=_Fits(home={(41, 1): Fit("no"), (41, 2): Fit("no")}),
-        stagger=StaggerPolicy(1, 60, False, resolver, live={4: 10}),
+        stagger=StaggerPolicy(1, 60, resolver, live={4: 10}),
     )
     items = [_item(41, 7, "p2s", 1, 20)]
     alternatives = {7: [_opt(5, "p1s", 1, 20)]}
@@ -992,6 +988,10 @@ def test_rebalance_refuses_a_move_when_a_manual_release_can_take_its_stagger_slo
     assert len(control.moves) == 1 and control.moves[0].finish == 30
     assert not delayed.moves and delayed.skipped == [(41, "no_faster_model")]
     assert not actual.moves and actual.skipped == [(41, "forecast_incomplete")]
+    # Released once printer 2 stands in line, it goes behind it and delays nothing.
+    behind = replace(unstaged, held=(Held(15, not_before=6),))
+    [move] = plan_moves(items, alternatives, replace(farm, machines={**farm.machines, 1: behind})).moves
+    assert move.finish == 30
 
 
 def test_a_move_lands_on_the_printer_the_order_names():

@@ -1635,13 +1635,14 @@ async def _pass_context(
 
 
 class _PassGroups:
-    """A stagger resolver asked once per printer for the whole pass: every replay and every
-    ``_admit`` asks it again on each start, and its answers cannot change within a pass."""
+    """A stagger resolver asked once per printer for the whole pass: every replay
+    counts with it anew, and its answers cannot change within a pass."""
 
     def __init__(self, resolver):
         self._resolver = resolver
         self._groups: dict[int, frozenset] = {}
         self._caps: dict[tuple, int] = {}
+        self._loads: dict[int, int] = {}
 
     def groups_for(self, printer_id: int) -> frozenset:
         found = self._groups.get(printer_id)
@@ -1653,6 +1654,12 @@ class _PassGroups:
         found = self._caps.get((key, global_cap))
         if found is None:
             found = self._caps[(key, global_cap)] = self._resolver.cap_for(key, global_cap)
+        return found
+
+    def load_for(self, printer_id: int) -> int:
+        found = self._loads.get(printer_id)
+        if found is None:
+            found = self._loads[printer_id] = self._resolver.load_for(printer_id)
         return found
 
 

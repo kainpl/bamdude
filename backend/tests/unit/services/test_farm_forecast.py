@@ -7,6 +7,8 @@ used to compute in the browser; these tests pin the rules the spec names.
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from backend.app.services.farm_forecast import (
     FarmSnapshot,
     MachineState,
@@ -19,7 +21,7 @@ from backend.app.services.farm_forecast import (
     simulate_farm,
 )
 from backend.app.services.plan_engine import LinePlan, OrderPlan, PlanAlternative, PlanRow
-from backend.app.services.stagger_groups import StaggerGroupResolver, StaggerSplit
+from backend.app.services.stagger_groups import LoadFacts, StaggerGroupResolver, StaggerSplit
 
 NOW = datetime(2026, 9, 6, 12, 0, 0)
 H = 3600
@@ -38,13 +40,13 @@ def _machine(pid, model="P1S", running=0, queued=(), accepts=True, gap=0.0, wait
     )
 
 
-def _stagger(concurrent=1, interval=300, wait_for_bed=False, resolver=None, live=None):
+def _stagger(concurrent=1, interval=300, resolver=None, live=None, waiting=None):
     return StaggerPolicy(
         concurrent=concurrent,
         interval_seconds=interval,
-        wait_for_bed=wait_for_bed,
         resolver=resolver or StaggerGroupResolver.global_only(),
         live=dict(live or {}),
+        waiting=dict(waiting or {}),
     )
 
 
@@ -406,13 +408,12 @@ def test_a_printer_never_blocks_itself():
     assert _one(snap, _plan(7, [(100, 2, 60, "P1S", [])])).now_seconds == 120
 
 
-def test_wait_for_bed_holds_the_slot_through_prep():
+def test_a_place_is_held_through_the_preparation():
+    """With the bed wait and without it: the live gate keeps the slot while the file uploads."""
     printers = [_machine(1), _machine(2)]
     plan = _plan(7, [(100, 2, H, "P1S", [])])
-    held = FarmSnapshot(printers=printers, staged=[], prep_seconds=600, stagger=_stagger(1, 300, wait_for_bed=True))
+    held = FarmSnapshot(printers=printers, staged=[], prep_seconds=600, stagger=_stagger(1, 300))
     assert _one(held, plan).now_seconds == H + 1500
-    freed = FarmSnapshot(printers=printers, staged=[], prep_seconds=600, stagger=_stagger(1, 300, wait_for_bed=False))
-    assert _one(freed, plan).now_seconds == H + 900
 
 
 def test_a_printers_own_interval_beats_the_farm_default():
@@ -433,3 +434,81 @@ def test_the_routing_clock_is_the_sequenced_finish():
     printers = [_machine(1, queued=[(None, H)]), _machine(2, queued=[(None, H)])]
     state = _initial_state(FarmSnapshot(printers=printers, staged=[], stagger=_stagger(concurrent=1, interval=300)))
     assert [m.free_at for m in state.machines] == [H, H + 300]
+
+
+# ---------- loads and the waiting order (spec stagger-printer-load §3) ----------
+
+
+def _loads(loads):
+    return StaggerGroupResolver(
+        StaggerSplit(),
+        tags_by_printer={},
+        tag_names={},
+        location_by_printer={},
+        parent_by_location={},
+        location_names={},
+        load_facts={pid: LoadFacts(None, load) for pid, load in loads.items()},
+    )
+
+
+def _ends(snapshot):
+    """Printer → the finish of each of its prints, after the walk."""
+    return {m.printer_id: [p.finish for p in m.timeline] for m in _initial_state(snapshot).machines}
+
+
+def test_the_window_is_preparation_plus_interval():
+    printers = [_machine(1, queued=[(None, H, 240)]), _machine(2, queued=[(None, H, 240)])]
+    snap = FarmSnapshot(printers=printers, staged=[], stagger=_stagger(concurrent=1, interval=300))
+    assert _ends(snap) == {1: [H + 240], 2: [540 + 240 + H]}
+
+
+def test_three_waiting_for_one_place_end():
+    """The larger printer id has waited longest: a walk that only comes back «when a window ends» loops for ever."""
+    printers = [_machine(i, queued=[(None, H)]) for i in (1, 2, 3)]
+    stagger = _stagger(concurrent=1, interval=300, live={9: 100}, waiting={3: 1, 2: 2, 1: 3})
+    assert _ends(FarmSnapshot(printers=printers, staged=[], stagger=stagger)) == {
+        3: [100 + H],
+        2: [400 + H],
+        1: [700 + H],
+    }
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [
+        [],  # its printer left the snapshot
+        [("held", {"waiting": 600})],  # a plate to clear first
+        [("running", {"running": 2 * H})],
+        [("empty", {})],
+    ],
+    ids=["gone", "held", "running", "empty"],
+)
+def test_a_number_without_a_start_blocks_nobody(holder):
+    printers = [_machine(1, queued=[(None, H)])]
+    for kind, fields in holder:
+        printers.append(_machine(2, queued=[] if kind == "empty" else [(None, H)], **fields))
+    stagger = _stagger(concurrent=1, interval=300, waiting={2: 1})
+    assert _ends(FarmSnapshot(printers=printers, staged=[], stagger=stagger))[1] == [H]
+
+
+def test_the_forecast_starts_in_the_schedulers_order():
+    """Limit 6, an H2D (4) waits while light printers heat: what they free is kept until it fits
+    (``test_stagger_pass.test_a_heavy_printer_starts_under_a_stream_of_light_ones``)."""
+    heavy = 20
+    printers = [_machine(i, queued=[(None, H)]) for i in range(7, 12)] + [_machine(heavy, queued=[(None, H)])]
+    stagger = _stagger(
+        concurrent=6,
+        interval=300,
+        resolver=_loads({heavy: 4}),
+        live={i: 100 * i for i in range(1, 7)},  # one light bed gets warm every 100 s
+        waiting={heavy: 1},
+    )
+    starts = {pid: ends[0] - H for pid, ends in _ends(FarmSnapshot(printers, [], stagger=stagger)).items()}
+    # Four beds must be warm for the heavy one; the two units left after 500 and 600 go to the next in line.
+    assert starts == {heavy: 400, 7: 500, 8: 600, 9: 700, 10: 700, 11: 700}
+
+
+def test_live_slots_of_running_prints_still_count():
+    printers = [_machine(1, running=H), _machine(2, queued=[(None, H)])]
+    stagger = _stagger(concurrent=1, interval=300, live={1: 250})
+    assert _ends(FarmSnapshot(printers=printers, staged=[], stagger=stagger))[2] == [250 + H]
