@@ -387,6 +387,13 @@ def _bind_conflict(printer_id: int) -> RoutingDeferred:
 STAGE_PREPARING = "preparing"
 
 
+async def _stagger_started(job: PrintDispatchJob, *, answered: bool = False) -> None:
+    """The start command went out, or the printer shows it running: the attempt's stagger clock begins anew."""
+    from backend.app.services.print_scheduler import scheduler as print_scheduler
+
+    await print_scheduler.stagger_commanded(job.printer_id, job.stagger_attempt, answered=answered)
+
+
 async def _keep_preheat_note(db, archive_id: int, note: dict | None) -> None:
     """The print's archive keeps a preheat that ran out of time (upstream #3839, m311), in the dispatch's
     transaction, which commits it. Upstream keeps it on the queue job, whose row goes with its success here."""
@@ -1340,6 +1347,8 @@ class PrintDispatchJob:
     #: connect, the bind and the start: a deleted printer's job never acts for the printer created with its id
     #: (spec gh109-o1 r2 R1). Never re-read from the manager later -- that would be the next record's.
     printer_life: int | None = None
+    #: Whose staggered-start place this is (``services/stagger_gate``): one attempt, one place.
+    stagger_attempt: str = field(default_factory=lambda: secrets.token_hex(16))
 
     def __post_init__(self) -> None:
         if self.printer_life is None:
@@ -1801,6 +1810,7 @@ class BackgroundDispatchService:
         project_id: int | None = None,
         project_line_id: int | None = None,
         queue_item_id: int,
+        stagger_attempt: str | None = None,
     ) -> dict[str, Any]:
         """Run a dispatch inline (bypass queue) on behalf of the scheduler.
 
@@ -1843,6 +1853,8 @@ class BackgroundDispatchService:
                 awaited_by_scheduler=True,
                 attribution=attribution,
             )
+            if stagger_attempt is not None:
+                job.stagger_attempt = stagger_attempt
             self._next_job_id += 1
             self._active_jobs[job.id] = ActiveDispatchState(job=job, message=f"Queue dispatch to {printer_name}...")
             payload = self._build_state_payload_unlocked(
@@ -2445,6 +2457,9 @@ class BackgroundDispatchService:
             # the runner already told the operator.
             await report_failure_if_unwatched(job)
         finally:
+            from backend.app.services.print_scheduler import scheduler as print_scheduler
+
+            await print_scheduler.end_stagger_attempt(job.stagger_attempt)
             job.completion_event.set()
             self._job_event.set()
 
@@ -2701,7 +2716,7 @@ class BackgroundDispatchService:
         # Strict mode (opt-in): a DIRECT print whose printer's stagger group has
         # no free slot is refused here, before it would otherwise wait for one.
         # Queue-originated jobs are never refused — the queue waits by design and
-        # pre-registered its slot in ``_start_print``. Decided before the acquire
+        # took its place in ``_start_print``. Decided before the acquire
         # below on purpose: after it the print has already waited and holds a
         # slot, so a check there could only fire on a race (which is what the
         # two old in-runner blocks did).
@@ -2711,11 +2726,12 @@ class BackgroundDispatchService:
             )
             return
 
-        # Stagger gate: applies to both direct prints (cold acquire — polls
-        # until a slot frees) and queue dispatch (slot was pre-registered
-        # synchronously by ``print_scheduler._start_print``, so this returns
-        # immediately).
-        await print_scheduler.acquire_stagger_slot(job.printer_id)
+        # Stagger gate: a direct print waits here for its place, a cancel ends the
+        # wait. A queued job already holds one, taken by the pass that started it.
+        if not job.awaited_by_scheduler and not await print_scheduler.acquire_stagger_slot(
+            job.printer_id, job.stagger_attempt, cancelled=lambda: self._is_cancel_requested(job.id)
+        ):
+            self._raise_if_cancel_requested(job)
 
         if job.kind == "reprint_archive":
             await self._run_reprint_archive(job)
@@ -2989,6 +3005,13 @@ class BackgroundDispatchService:
             await self._mark_job_finished(job, failed=not_started, message=reason["message"], deferred=True)
             if not_started:
                 await announce_not_started(job, reason["message"])
+
+    async def _preheating(self, job: PrintDispatchJob) -> None:
+        """The preheat stage has set the bed: this attempt's own heating, for the stagger gate too."""
+        from backend.app.services.print_scheduler import scheduler as print_scheduler
+
+        print_scheduler.stagger.preheating(job.stagger_attempt)
+        await self._set_active_message(job, "Preheating...", phase="heating")
 
     async def _strict_stagger_refuses(self, printer_id: int) -> bool:
         """Strict mode on AND this printer's group(s) have no free slot right now.
@@ -3537,7 +3560,7 @@ class BackgroundDispatchService:
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
-                    on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    on_heating=lambda: self._preheating(job),
                     queue_item_id=job.queue_item_id,
                     owner_id=job.requested_by_user_id,
                 )
@@ -3705,6 +3728,8 @@ class BackgroundDispatchService:
 
                 # Confirmed send: the entry is now the printer's to resolve.
                 _unconfirmed_expected_print = None
+                # Before any bookkeeping that can fail: the bed heats from here.
+                await _stagger_started(job)
                 # The print owns the heaters from here; preheat must not
                 # undo its own work on the way out.
                 preheat_service.clear_pin(job.printer_id)
@@ -3755,6 +3780,7 @@ class BackgroundDispatchService:
                         pre_gcode_file=pre_gcode_file,
                         pre_fault_codes=pre_fault_codes,
                     )
+                    await _stagger_started(job, answered=True)
 
                 # Register in-memory swap config for on_print_complete's fast
                 # path. Persistence to archive.extra_data (restart recovery)
@@ -3769,19 +3795,6 @@ class BackgroundDispatchService:
                 await self._secondary(
                     db, job, "the macro selection", lambda: register_macro_selection(job.printer_id, options)
                 )
-
-                # Register stagger slot so subsequent queue-driven
-                # dispatches respect the grid-load cap.  Uses system-wide
-                # default interval; per-printer override is queue-only.
-                try:
-                    from backend.app.services.print_scheduler import scheduler as print_scheduler
-
-                    async with async_session() as _sdb:
-                        _stagger_enabled, _, _stagger_interval, _ = await print_scheduler._get_stagger_settings(_sdb)
-                    if _stagger_enabled:
-                        print_scheduler._register_stagger_start(job.printer_id, _stagger_interval)
-                except Exception as _e:
-                    logger.debug("Stagger registration for direct dispatch failed: %s", _e)
 
                 if job.requested_by_user_id and job.requested_by_username:
                     await self._secondary(
@@ -4678,7 +4691,7 @@ class BackgroundDispatchService:
                     archive,
                     options=job.options,
                     cancel_check=lambda: self._raise_if_cancel_requested(job),
-                    on_heating=lambda: self._set_active_message(job, "Preheating...", phase="heating"),
+                    on_heating=lambda: self._preheating(job),
                     queue_item_id=job.queue_item_id,
                     owner_id=job.requested_by_user_id,
                 )
@@ -4844,6 +4857,8 @@ class BackgroundDispatchService:
 
                 # Confirmed send: the entry is now the printer's to resolve.
                 _unconfirmed_expected_print = None
+                # Before any bookkeeping that can fail: the bed heats from here.
+                await _stagger_started(job)
                 # The print owns the heaters from here; preheat must not
                 # undo its own work on the way out.
                 preheat_service.clear_pin(job.printer_id)
@@ -4870,19 +4885,6 @@ class BackgroundDispatchService:
                 await self._secondary(
                     db, job, "the macro selection", lambda: register_macro_selection(job.printer_id, options)
                 )
-
-                # Register stagger slot so subsequent queue-driven
-                # dispatches respect the grid-load cap.  Uses system-wide
-                # default interval; per-printer override is queue-only.
-                try:
-                    from backend.app.services.print_scheduler import scheduler as print_scheduler
-
-                    async with async_session() as _sdb:
-                        _stagger_enabled, _, _stagger_interval, _ = await print_scheduler._get_stagger_settings(_sdb)
-                    if _stagger_enabled:
-                        print_scheduler._register_stagger_start(job.printer_id, _stagger_interval)
-                except Exception as _e:
-                    logger.debug("Stagger registration for direct dispatch failed: %s", _e)
 
                 # See _run_reprint_archive for rationale (#1042/#1134). A
                 # negative verdict raises ``DispatchNotStarted``, which the
@@ -4913,6 +4915,7 @@ class BackgroundDispatchService:
                         pre_gcode_file=pre_gcode_file,
                         pre_fault_codes=pre_fault_codes,
                     )
+                    await _stagger_started(job, answered=True)
 
                 # Register the requesting user so per-user stats filter sees
                 # this print and the post-print notification has a recipient.

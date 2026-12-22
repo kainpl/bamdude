@@ -39,7 +39,7 @@ def dispatched_options(spawned) -> dict | None:
     """The ``options`` the pass handed to its dispatch, read off the spawned coroutine before it runs."""
     for coroutine in spawned:
         if "_dispatch_and_finalize" in getattr(coroutine, "__qualname__", ""):
-            return coroutine.cr_frame.f_locals["options"]
+            return coroutine.cr_frame.f_locals["facts"]["options"]
     return None
 
 
@@ -187,7 +187,7 @@ async def test_the_dispatch_is_built_from_the_claimed_row_not_the_tick_s_copy(db
     assert options["layer_inspect"] == bool(row.layer_inspect) and options["layer_inspect"] is not True
     assert options["bed_levelling"] != "on" or row.bed_levelling_mode == "on"
     coroutine = next(c for c in job.spawned if "_dispatch_and_finalize" in c.__qualname__)
-    assert coroutine.cr_frame.f_locals["requested_by_user_id"] == row.created_by_id
+    assert coroutine.cr_frame.f_locals["facts"]["requested_by_user_id"] == row.created_by_id
     await drain(job.spawned)
 
 
