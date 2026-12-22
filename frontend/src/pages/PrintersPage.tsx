@@ -291,6 +291,7 @@ import { groupByLocation } from '../utils/locationGroups';
 import { groupByTag } from '../utils/tagGroups';
 import { TagFilterMenu } from '../components/printers/TagFilterMenu';
 import { parseIdList } from '../components/settings/staggerGroupIds';
+import { StaggerLoadField } from '../components/StaggerLoadField';
 import { LocationConditions } from '../components/zigbee/LocationConditions';
 import { LocationCameras } from '../components/LocationCameras';
 import { openCameraWindow, printerSource } from '../utils/cameraSource';
@@ -9382,6 +9383,7 @@ export function AddPrinterModal({
     mqtt_connection_timeout: 0,
     wear_cost_per_hour: null as number | null,
     stagger_interval_minutes: 0,
+    stagger_load: null as number | null,
     swap_mode_enabled: false,
     swap_profile: null,
     require_plate_clear: true,
@@ -9879,6 +9881,7 @@ export function AddPrinterModal({
                   <span className="text-xs text-bambu-gray">{t('printers.modal.staggerIntervalHint')}</span>
                 </div>
               </div>
+              <StaggerLoadField model={form.model} value={form.stagger_load} onChange={(v) => setForm({ ...form, stagger_load: v })} />
               {(() => {
                 const modelProfiles = (swapProfiles ?? []).filter((p) =>
                   form.model ? p.models.includes(form.model) : false
@@ -10322,6 +10325,7 @@ export function EditPrinterModal({
     wear_cost_per_hour: (printer.wear_cost_per_hour ?? null) as number | null,
     dispatch_priority: (printer.dispatch_priority ?? null) as number | null,
     stagger_interval_minutes: printer.stagger_interval_minutes ?? 0,
+    stagger_load: (printer.stagger_load ?? null) as number | null,
     swap_mode_enabled: printer.swap_mode_enabled ?? false,
     swap_profile: (printer.swap_profile ?? null) as string | null,
     require_plate_clear: printer.require_plate_clear ?? true,
@@ -10372,6 +10376,8 @@ export function EditPrinterModal({
       dispatch_priority:
         form.dispatch_priority === null ? null : Math.max(0, Math.round(form.dispatch_priority) || 0),
       stagger_interval_minutes: form.stagger_interval_minutes,
+      // An emptied field is sent as null: the printer weighs what its model does.
+      stagger_load: form.stagger_load,
       swap_mode_enabled: form.swap_mode_enabled,
       swap_profile: form.swap_mode_enabled ? form.swap_profile : null,
       require_plate_clear: form.swap_mode_enabled ? false : form.require_plate_clear,
@@ -10634,6 +10640,7 @@ export function EditPrinterModal({
                   <span className="text-xs text-bambu-gray">{t('printers.modal.staggerIntervalHint')}</span>
                 </div>
               </div>
+              <StaggerLoadField model={form.model} value={form.stagger_load} onChange={(v) => setForm({ ...form, stagger_load: v })} />
               <div className="border-t border-bambu-dark-tertiary pt-3">
                 <div className="text-sm text-white mb-1">{t('printers.modal.amsCompat.title')}</div>
                 <p className="text-xs text-bambu-gray mb-2">{t('printers.modal.amsCompat.warning')}</p>

@@ -163,7 +163,7 @@ describe('per-group limits in the pickers', () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
     const field = (await screen.findByLabelText('Limit for Phase 1')) as HTMLInputElement;
-    expect(field.max).toBe('');
+    expect(field.max).toBe('100000');
     await userEvent.clear(field);
     await userEvent.type(field, '9');
     expect(onChange).toHaveBeenCalledWith('stagger_tag_limits', '{"1":9}');
@@ -171,6 +171,16 @@ describe('per-group limits in the pickers', () => {
     await userEvent.clear(field);
     expect(onChange).toHaveBeenLastCalledWith('stagger_tag_limits', '{}');
     expect(field.placeholder).toBe('3');
+  });
+
+  it('takes a limit in amperes or watts, up to 100000', async () => {
+    server.use(http.get('/api/v1/printer-tags', () => HttpResponse.json({ tags })), noLocations);
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    const field = await screen.findByLabelText('Limit for Phase 1');
+    await userEvent.clear(field);
+    await userEvent.type(field, '1000001');
+    expect(onChange).toHaveBeenLastCalledWith('stagger_tag_limits', '{"1":100000}');
   });
 
   it('writes the location limit under its own key and clears it on unpick', async () => {

@@ -18,6 +18,8 @@ import { useState, useEffect, useId } from 'react';
 import { PrintOptionsPreferencesPanel } from '../../components/settings/PrintOptionsPreferencesPanel';
 import { ArchivedPrintersPanel } from '../../components/settings/ArchivedPrintersPanel';
 import { StaggerGroupPickers } from '../../components/settings/StaggerGroupPickers';
+import { StaggerLoads } from '../../components/settings/StaggerLoads';
+import { loadsUneven, MAX_LOAD } from '../../components/settings/staggerLoadRules';
 import { PrinterLocationsCard } from '../../components/settings/PrinterLocationsCard';
 import { PrinterTagsCard } from '../../components/settings/PrinterTagsCard';
 import { PreheatFilamentTargetsEditor } from '../../components/PreheatFilamentTargetsEditor';
@@ -208,6 +210,10 @@ export function PrintingPage() {
   // With a split on, the concurrent cap is per group, not farm-wide — so the
   // field has to say so, or the same number reads as a very different promise.
   const staggerSplitOn = !!(localSettings?.stagger_split_by_tags || localSettings?.stagger_split_by_location);
+  // Likewise once some printer weighs other than 1: the number is then a sum of loads, not a count of printers.
+  const staggerLimitText = `settings.stagger${
+    loadsUneven(printers ?? [], localSettings?.stagger_model_loads, localSettings?.stagger_default_load ?? 1) ? 'LoadLimit' : 'Concurrent'
+  }${staggerSplitOn ? 'PerGroup' : ''}`;
 
   return (
     <>
@@ -623,21 +629,22 @@ export function PrintingPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <label className="block text-sm text-white">
-                          {t(staggerSplitOn ? 'settings.staggerConcurrentPerGroup' : 'settings.staggerConcurrent')}
+                          {t(staggerLimitText)}
                         </label>
                         <p className="text-xs text-bambu-gray mt-0.5">
-                          {t(staggerSplitOn ? 'settings.staggerConcurrentPerGroupDescription' : 'settings.staggerConcurrentDescription')}
+                          {t(`${staggerLimitText}Description`)}
                         </p>
                       </div>
                       <NumberInput
                         min={1}
-                        max={50}
+                        max={MAX_LOAD}
                         step="1"
                         value={localSettings.stagger_concurrent ?? 2}
                         onChange={(v) => updateSetting('stagger_concurrent', v)}
                         integer
                         fallback={2}
-                        className="w-20 px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none text-center"
+                        aria-label={t(staggerLimitText)}
+                        className="w-28 px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none text-center"
                       />
                     </div>
                     <div className="flex items-center justify-between">
@@ -715,6 +722,7 @@ export function PrintingPage() {
                       globalCap={localSettings.stagger_concurrent ?? 2}
                       onChange={(key, value) => updateSetting(key, value)}
                     />
+                    <StaggerLoads printers={printers ?? []} settings={localSettings} onChange={(key, value) => updateSetting(key, value)} />
                   </>
                 )}
               </div>

@@ -1250,6 +1250,8 @@ export interface Printer {
   plate_detection_roi?: PlateDetectionROI;
   plate_detection_polygon?: PlatePoint[] | null;  // ROI for plate detection
   stagger_interval_minutes: number;  // Per-printer stagger interval override (0 = system default)
+  /** Its own load in the staggered-start groups; null = its model's number, else the default. */
+  stagger_load: number | null;
   swap_mode_enabled: boolean;  // Automatic plate swapper (models with a swap profile)
   swap_profile: string | null;  // Active swap-mode variant (see /macros/swap-profiles)
   require_plate_clear: boolean;  // Require plate-clear confirmation before next queued print
@@ -2123,6 +2125,8 @@ export interface PrinterCreate {
   plate_detection_roi?: PlateDetectionROI;
   plate_detection_polygon?: PlatePoint[] | null;
   stagger_interval_minutes?: number;
+  /** null clears it: the printer weighs what its model does. */
+  stagger_load?: number | null;
   swap_mode_enabled?: boolean;
   swap_profile?: string | null;
   require_plate_clear?: boolean;
@@ -6093,6 +6097,9 @@ export interface AppSettings {
   stagger_split_by_location: boolean;
   stagger_group_location_ids: string;
   stagger_location_limits: string;
+  /** What a printer adds to its groups while it heats: its own `stagger_load`, its model's number here (JSON object), the default. */
+  stagger_default_load: number;
+  stagger_model_loads: string;
   // LDAP authentication
   ldap_enabled: boolean;
   ldap_server_url: string;
@@ -8561,6 +8568,16 @@ export interface StaggerSlotInfo {
   interval_seconds: number;
   /** No picked tag / location — counts in every group, because its phase is unknown. */
   wildcard: boolean;
+  /** What it adds to THIS group while it heats, cut to the group's cap. */
+  load: number;
+}
+
+/** A printer standing in line for room; the smaller `order` goes first, in every group alike. */
+export interface StaggerWaiting {
+  printer_id: number;
+  printer_name: string;
+  load: number;
+  order: number;
 }
 
 export interface StaggerGroup {
@@ -8576,6 +8593,8 @@ export interface StaggerGroup {
   free_slots: number;
   next_free_in_seconds: number | null;
   slots: StaggerSlotInfo[];
+  /** Longest first, narrowed to the printers this reader may see. */
+  waiting: StaggerWaiting[];
 }
 
 export interface StaggerState {
@@ -8584,6 +8603,8 @@ export interface StaggerState {
   interval_minutes: number;
   wait_for_bed: boolean;
   split: { by_tags: boolean; by_location: boolean };
+  /** Some printer weighs other than 1: `cap` and `occupied` are then loads, not a count of printers. */
+  loads_uneven: boolean;
   groups: StaggerGroup[];
 }
 

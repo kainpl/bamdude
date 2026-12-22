@@ -211,7 +211,7 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
         keywords: 'gcode injection start end snippet',
       }),
       section('printing', 'card-queue', 'settings.queueAndScheduling', {
-        keywords: 'queue scheduling staggered batch delay start group plate clear confirm auto queue printer order any model print hours idle priority eta forecast operator absence',
+        keywords: 'queue scheduling staggered batch delay start group load power phase plate clear confirm auto queue printer order any model print hours idle priority eta forecast operator absence',
       }),
       section('printing', 'card-preheat', 'settings.preheatTitle', {
         keywords: 'preheat heat soak chamber temperature',

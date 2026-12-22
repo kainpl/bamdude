@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { byLocationName } from '../../utils/locationOrder';
 import { parseIdList, parseLimitMap, setLimit, toggleId } from './staggerGroupIds';
+import { MAX_LOAD } from './staggerLoadRules';
 
 interface Props {
   byTags: boolean;
@@ -65,14 +66,15 @@ function LimitField({ name, value, globalCap, onChange }: LimitFieldProps) {
     <input
       type="number"
       min={1}
+      max={MAX_LOAD}
       inputMode="numeric"
       aria-label={t('settings.staggerGroupLimitFor', { name })}
       placeholder={String(globalCap)}
       value={value ?? ''}
       onChange={(e) =>
-        onChange(e.target.value === '' ? null : Math.max(1, parseInt(e.target.value, 10) || 1))
+        onChange(e.target.value === '' ? null : Math.min(MAX_LOAD, Math.max(1, parseInt(e.target.value, 10) || 1)))
       }
-      className="w-14 ml-1 px-1.5 py-0.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-white text-xs text-center focus:border-bambu-green focus:outline-none"
+      className="w-20 ml-1 px-1.5 py-0.5 bg-bambu-dark border border-bambu-dark-tertiary rounded text-white text-xs text-center focus:border-bambu-green focus:outline-none"
     />
   );
 }

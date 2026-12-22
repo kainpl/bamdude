@@ -260,6 +260,8 @@ export function useSettingsDraftController() {
       (baseline.stagger_split_by_location ?? false) !== (localSettings.stagger_split_by_location ?? false) ||
       (baseline.stagger_group_location_ids ?? '[]') !== (localSettings.stagger_group_location_ids ?? '[]') ||
       (baseline.stagger_location_limits ?? '{}') !== (localSettings.stagger_location_limits ?? '{}') ||
+      (baseline.stagger_default_load ?? 1) !== (localSettings.stagger_default_load ?? 1) ||
+      (baseline.stagger_model_loads ?? '{}') !== (localSettings.stagger_model_loads ?? '{}') ||
       (baseline.preheat_enabled ?? false) !== (localSettings.preheat_enabled ?? false) ||
       (baseline.preheat_filament_targets ?? '') !== (localSettings.preheat_filament_targets ?? '') ||
       (baseline.preheat_max_wait_seconds ?? 900) !== (localSettings.preheat_max_wait_seconds ?? 900) ||
@@ -391,6 +393,8 @@ export function useSettingsDraftController() {
         stagger_split_by_location: localSettings.stagger_split_by_location,
         stagger_group_location_ids: localSettings.stagger_group_location_ids,
         stagger_location_limits: localSettings.stagger_location_limits,
+        stagger_default_load: localSettings.stagger_default_load,
+        stagger_model_loads: localSettings.stagger_model_loads,
         forecast_upload_seconds: localSettings.forecast_upload_seconds,
         forecast_plate_clear_minutes: localSettings.forecast_plate_clear_minutes,
         forecast_operator_absence_enabled: localSettings.forecast_operator_absence_enabled,
