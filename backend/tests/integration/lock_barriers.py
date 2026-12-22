@@ -61,6 +61,15 @@ class Hold:
     release: asyncio.Event = field(default_factory=asyncio.Event)
     count: int = 0
     trail: list[str] = field(default_factory=list)
+    #: The PostgreSQL backend the session's transaction runs on NOW. An operation that ends its
+    #: transaction gives its connection back and may go on with another one – the pool may have
+    #: handed the old one to the watcher itself.
+    pid: int | None = None
+
+    def follow(self, _session, _transaction, connection) -> None:
+        server_pid = getattr(connection.connection.driver_connection, "get_server_pid", None)
+        if server_pid is not None:  # PostgreSQL; SQLite has no backends
+            self.pid = server_pid()
 
 
 class Barriers:
@@ -74,6 +83,7 @@ class Barriers:
         names = (on,) if isinstance(on, str) else on
         hold = Hold(after=after, on=frozenset(names) if names else None)
         self._holds[id(db)] = hold
+        event.listen(db.sync_session, "after_begin", hold.follow)
         return hold
 
     def trail(self, db) -> list[str]:
@@ -141,11 +151,13 @@ async def backend_state(engine, pid: int) -> dict:
 async def first_of(hold: Hold, engine, pid_future: asyncio.Future, *, timeout: float = 15.0) -> str:
     """``"barrier"`` when B stopped at its barrier, ``"waiting"`` when PostgreSQL
     shows it waiting on a lock — whichever comes first. Never waits for a barrier
-    B cannot reach."""
+    B cannot reach. ``pid_future`` says B has begun; from then on its hold names its
+    backend, whichever connection it goes on with."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    pid = await asyncio.wait_for(pid_future, timeout=timeout)
+    first_pid = await asyncio.wait_for(pid_future, timeout=timeout)
     while True:
+        pid = hold.pid or first_pid
         if hold.reached.is_set():
             return "barrier"
         if await waiting_on_lock(engine, pid):
