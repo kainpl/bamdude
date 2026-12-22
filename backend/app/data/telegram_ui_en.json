@@ -331,7 +331,9 @@
     "failed": "Failed to add printer",
     "duplicate_serial": "Printer with this serial already exists",
     "ip_invalid": "Invalid IP address (e.g. 192.168.1.100)",
-    "access_code_invalid": "Access code must be 1-20 characters"
+    "access_code_invalid": "Access code must be 1-20 characters",
+    "takes_auto_queue": "Takes AutoQueue jobs",
+    "takes_auto_queue_hint": "Tap «Takes AutoQueue jobs» to switch it off or on. Off: AutoQueue places no jobs on this printer. Its own queue works as usual."
   },
   "auth": {
     "registered": "Chat registered. Ask admin to activate and assign a role in Settings.",
