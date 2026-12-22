@@ -246,6 +246,26 @@ describe('SettingsPage', () => {
     expect(saved.at(-1)?.secret_actions ?? {}).not.toHaveProperty('ha_token');
   });
 
+  it('saves another setting past a stored printer load nobody can read', async () => {
+    const saved: Record<string, unknown>[] = [];
+    const initial = { ...mockSettings, external_url: window.location.origin, stagger_default_load: 0, stagger_model_loads: '{"H2D":"four"}' };
+    server.use(
+      http.get('/api/v1/settings/', () => HttpResponse.json(initial)),
+      http.put('/api/v1/settings/', async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>;
+        saved.push(body);
+        return HttpResponse.json({ ...initial, ...body });
+      }),
+    );
+    render(<SettingsPage />);
+    await act(() => new Promise(resolve => setTimeout(resolve, 150)));
+    const label = await screen.findByText('Date Format');
+    fireEvent.change(label.parentElement!.querySelector('select')!, { target: { value: 'iso' } });
+    await waitFor(() => expect(saved.at(-1)?.date_format).toBe('iso'), { timeout: 5000 });
+    expect(saved.at(-1)).not.toHaveProperty('stagger_default_load');
+    expect(saved.at(-1)).not.toHaveProperty('stagger_model_loads');
+  });
+
   it('keeps HA test drafts unsaved beyond debounce and saves the pair only with Save connection', async () => {
     const saved: Record<string, unknown>[] = [];
     const probes: Record<string, unknown>[] = [];

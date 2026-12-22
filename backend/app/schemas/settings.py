@@ -537,11 +537,11 @@ class AppSettings(BaseModel):
     )
     stagger_concurrent: int = Field(default=2, description="Default simultaneous heating limit; groups may override it")
     stagger_interval_minutes: int = Field(
-        default=5, description="Wait time (minutes) after a slot frees before next start"
+        default=5, description="How long (minutes) a slot is still held after the bed is hot, or after the start"
     )
     stagger_wait_for_bed: bool = Field(
         default=True,
-        description="Slot frees when bed reaches target temp (±1°C). When off, frees immediately after start.",
+        description="The interval begins when the bed reaches its target temp (±1°C). When off, with the start.",
     )
     stagger_strict_for_direct_dispatch: bool = Field(
         default=False,

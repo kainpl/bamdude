@@ -34,12 +34,12 @@ from backend.app.services.stagger_ledger import NumberKey, Resolver, StaggerLedg
 
 logger = logging.getLogger(__name__)
 
-# How long a place is held for a printer that has been told to start but has not shown the print
-# yet. It covers the gap in which its reported state still belongs to the PREVIOUS print, and it
-# matches ``PrintScheduler._dispatch_max_hold`` so the two bounds expire together: past it, a printer
-# that never started is not going to, and a place held for ever would stop the farm just as surely
-# as releasing one too early overloads it.
-SETTLE_SECONDS = 180.0
+# How long after its command a place is held for a printer that has not shown the print yet, though
+# nobody waits for its answer any more. Its reported state still belongs to the PREVIOUS print, and
+# the runner may give up first: 90 s without an echo, 180 s past one -- while an H2D Pro leaves FINISH
+# up to 210 s after the command. So this is longer than the slowest known start; and bounded, for a
+# place held for ever would stop the farm just as surely as releasing one too early overloads it.
+SETTLE_SECONDS = 240.0
 #: A bed target set a moment ago may not be on the printer's status yet; a «warm» bed read before
 #: this has passed can be the previous print's.
 _TARGET_ECHO_SECONDS = 10.0
@@ -238,8 +238,8 @@ class StaggerGate:
             slot.saw_active = True
         over = slot.saw_active and state is not None and live not in _ACTIVE_STATES
         if slot.attempt in self._unanswered and not over:
-            # The start is on its way and may begin to heat at any moment -- an H2D Pro takes up to
-            # 210 s. ``answered`` starts the clock, and ``end`` always closes the wait.
+            # The start is on its way and may begin to heat at any moment. ``answered`` starts the
+            # clock, ``end`` always closes the wait, and past it ``SETTLE_SECONDS`` decides.
             return True
         if state and live not in _ACTIVE_STATES:
             # ⚠️ A printer that has been told to start but has not yet still reports the PREVIOUS

@@ -95,6 +95,53 @@ def test_a_slow_answer_keeps_the_place(scheduler, farm, wait_for_bed, interval):
 
 
 @BOTH_MODES
+@pytest.mark.parametrize("echo", [3, 30, None], ids=["echo-at-3s", "echo-at-30s", "no-echo"])
+@pytest.mark.parametrize("starts", [170, 200, 210])
+async def test_a_late_start_never_finds_its_place_given_away(scheduler, farm, monkeypatch, wait_for_bed, echo, starts):
+    """The real wait for the answer: it may give up at 90 or 183 s, before a slow H2D Pro leaves FINISH."""
+    from backend.app.services import background_dispatch as bd
+
+    farm.show(1, "FINISH")
+    gate = scheduler.stagger
+    gate.commanded(1, "a", INTERVAL)
+    sent = farm.now
+
+    def step(seconds: float) -> None:
+        for _ in range(int(seconds)):
+            farm.now += 1
+            if farm.now - sent >= starts:
+                farm.show(1, "PREPARE", bed=30, target=60)
+            gate.refresh(wait_for_bed)
+            assert gate.peek(2, StaggerGroupResolver.global_only(), 1), (
+                f"free {farm.now - sent:.0f} s after the command"
+            )
+
+    async def sleep(seconds):
+        step(seconds)
+
+    def status(_printer_id):
+        now = farm.now - sent
+        return SimpleNamespace(
+            state="PREPARE" if now >= starts else "FINISH",
+            subtask_id="new" if echo is not None and now >= echo else "old",
+            gcode_file=None,
+            hms_errors=[],
+        )
+
+    monkeypatch.setattr(bd, "time", SimpleNamespace(monotonic=lambda: farm.now))
+    monkeypatch.setattr(bd, "asyncio", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(bd, "printer_manager", SimpleNamespace(get_status=status, get_client=lambda _p: None))
+
+    answer = await bd.BackgroundDispatchService._await_print_response(1, "P", "FINISH", pre_subtask_id="old")
+    if answer == bd.RESPONSE_ACCEPTED:
+        gate.answered(1, "a", INTERVAL)
+    gate.end("a")
+    step(max(0, sent + starts - farm.now))
+    gate.observed(1, INTERVAL)  # the printer reports its print, whoever still waits for it
+    step(INTERVAL - 5)
+
+
+@BOTH_MODES
 def test_a_start_nobody_answered_gives_its_place_back_once_we_stop_waiting(scheduler, farm, wait_for_bed):
     farm.show(1, "FINISH")
     gate = scheduler.stagger
