@@ -77,7 +77,7 @@ class TestTheIncident:
         started = []
         for printer_id in range(1, 12):
             _cleanup(scheduler, states)  # every acquire re-runs this
-            if scheduler._can_start_staggered(2):
+            if not scheduler.stagger.peek(printer_id, StaggerGroupResolver.global_only(), 2):
                 scheduler.stagger.commanded(printer_id, f"attempt-{printer_id}", 120)
                 started.append(printer_id)
 

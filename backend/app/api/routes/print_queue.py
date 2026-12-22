@@ -513,13 +513,14 @@ async def get_stagger_state(
     """Current stagger slot occupancy for the UI diagnostic banner.
 
     N62: a group's counts stay whole — they decide when the caller's own prints may start — but
-    the slots it names are of the printers the caller reaches."""
+    the printers it names, heating or waiting, are the ones the caller reaches."""
     from backend.app.core.printer_scope import in_request_scope
     from backend.app.services.print_scheduler import scheduler as print_scheduler
 
     state = await print_scheduler.get_stagger_state_snapshot(db)
     for group in state.get("groups", []):
-        group["slots"] = [slot for slot in group["slots"] if in_request_scope(request, slot["printer_id"])]
+        for named in ("slots", "waiting"):
+            group[named] = [entry for entry in group[named] if in_request_scope(request, entry["printer_id"])]
     return state
 
 

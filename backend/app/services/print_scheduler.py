@@ -102,6 +102,7 @@ from backend.app.services.source_io import SOURCE_FAILURES, SourceUnavailable, r
 from backend.app.services.spoolman_weights import spool_net_weight
 from backend.app.services.stagger_gate import StaggerGate, StaggerSlot
 from backend.app.services.stagger_groups import GroupKey, StaggerGroupResolver, StaggerSplit
+from backend.app.services.stagger_ledger import NumberKey
 from backend.app.utils import failure_reasons
 from backend.app.utils.ams_drying import is_countdown_parked, only_parked_timers, running_dry_minutes
 from backend.app.utils.filament_types import canonical_filament_type
@@ -520,7 +521,6 @@ class PrintScheduler:
         # parallel direct-print tasks can't all see "slot free" and over-
         # allocate. Queue path pre-registers under check_queue's serial loop
         # so it doesn't depend on this lock.
-        self._stagger_acquire_lock = asyncio.Lock()
         # Defensive in-memory dispatch hold (#1157 ported from upstream v0.2.4b1):
         # a printer that just received a project_file command must not get a
         # second dispatch until either it transitions out of pre_state OR the
@@ -629,7 +629,21 @@ class PrintScheduler:
 
         Returns True if this pass dispatched at least one item, so the caller can
         loop again quickly instead of sleeping the full interval (#2555).
+
+        Every pass that returns, an early one included, drops the staggered-start numbers of the printers
+        that did not ask for room in it: a number of a deleted row would hold a place on an empty farm for
+        ever. A pass that raised has not looked at everybody and touches none.
         """
+        numbers = dict(self.stagger.numbers)
+        asked: set[int] = set()
+        dispatched = await self._queue_pass(asked)
+        self.stagger.finish_pass(asked)
+        if self.stagger.numbers != numbers:
+            await self._announce_stagger()
+        return dispatched
+
+    async def _queue_pass(self, asked: set[int]) -> bool:
+        """One pass over the pending rows; ``asked`` collects the printers whose row wants a staggered start."""
         from backend.app.services.farm_startup_guard import farm_startup_guard
 
         if not farm_startup_guard.allowed():
@@ -865,7 +879,15 @@ class PrintScheduler:
                 skip_reasons["filament_wait"] = skip_reasons.get("filament_wait", 0) + 1
 
             cooling = self._cooling_item_ids()
+            at_printer: int | None = None
             for item in items:
+                # The rows come queue by queue: a printer whose rows are all judged and none of which asked for
+                # room gives its number up at once, for the printers this pass still has ahead.
+                row_printer = item.queue.printer_id if item.queue else None
+                if at_printer is not None and row_printer != at_printer:
+                    self.stagger.finish_printer(at_printer, at_printer in asked)
+                at_printer = row_printer
+
                 future = scheduled_for_later(item.scheduled_time, datetime.now(timezone.utc))
                 wait_code = item.waiting_reason_code
                 # m170 retained old wait text without assigning it a code.
@@ -1035,7 +1057,11 @@ class PrintScheduler:
                     )
                     reason_code = "dispatch_runtime_conflict"
 
-                if not await self._wait(db, item, reason_code, new_reason):
+                # With nothing against it so far the old reason stays: the checks below write theirs, and the
+                # last of them clears it. Clearing here too would write a waiting row twice in every pass.
+                if (reason_code is not None or not printer_idle) and not await self._wait(
+                    db, item, reason_code, new_reason
+                ):
                     mark_busy(printer_id, "item_changed")
                     continue
 
@@ -1125,20 +1151,6 @@ class PrintScheduler:
                     mark_busy(printer_id, "drying")
                     continue
 
-                # Staggered start: check if we have a free slot
-                if stagger_enabled and not self._can_start_staggered(stagger_concurrent, printer_id, stagger_resolver):
-                    stagger_reason = self._stagger_reason(
-                        stagger_wait_bed, stagger_concurrent, printer_id, stagger_resolver
-                    )
-                    await self._wait(db, item, "stagger", stagger_reason)
-                    skip_reasons["stagger_wait"] = skip_reasons.get("stagger_wait", 0) + 1
-                    continue
-
-                # Clear waiting_reason - printer is ready
-                if not await self._wait(db, item, None, None):
-                    mark_busy(printer_id, "item_changed")
-                    continue
-
                 # The require_previous_success gate (m116). Checked here, at the
                 # last moment before the item is prepared, so it reads the most
                 # recent outcome on this printer rather than one from whenever
@@ -1196,6 +1208,24 @@ class PrintScheduler:
                 # own (post-rebuild D-R5). ``_start_print`` asks preflight again and
                 # hands the plan to that claim as plain values.
 
+                # Staggered start, asked LAST: only a job that can really start takes a number and holds room for
+                # it. Asked earlier, a heavy printer without filament would empty its group, fail on the filament
+                # and begin again -- and its row would say «waiting for room» instead of what it lacks.
+                if stagger_enabled:
+                    asked.add(printer_id)
+                    key = ("queue", printer_id)
+                    if full := self.stagger.ask(key, stagger_resolver, stagger_concurrent):
+                        await self._wait(
+                            db, item, "stagger", self._stagger_reason(key, full, stagger_resolver, stagger_concurrent)
+                        )
+                        skip_reasons["stagger_wait"] = skip_reasons.get("stagger_wait", 0) + 1
+                        continue
+
+                # Clear waiting_reason - printer is ready
+                if not await self._wait(db, item, None, None):
+                    mark_busy(printer_id, "item_changed")
+                    continue
+
                 # Print takes priority — stop a cycle WE armed, now that this
                 # item is definitely going out.
                 #
@@ -1242,10 +1272,14 @@ class PrintScheduler:
                 if not await self._start_print(
                     db, item, basis=bases[item.id], requirements_cache=requirements_cache, storage_epoch=storage_epoch
                 ):
+                    # It was given room and did not start: it waits for no room any more.
+                    asked.discard(printer_id)
                     if item.status != "pending":
                         # A refusal that ended the row itself (its source is gone):
                         # the row behind it is next, as it would have been before.
                         heads_taken.discard(printer_id)
+                    else:
+                        self.stagger.finish_printer(printer_id, False)
                     continue
                 dispatched = True
                 mark_busy(printer_id, "dispatched")
@@ -1738,6 +1772,7 @@ class PrintScheduler:
               "interval_minutes": int,
               "wait_for_bed": bool,
               "split": {"by_tags": bool, "by_location": bool},
+              "loads_uneven": bool,
               "groups": [
                 {"tag_id": int | None, "location_id": int | None,
                  "label": str | None, "color": str | None, "cap": int,
@@ -1748,12 +1783,18 @@ class PrintScheduler:
                     "started_at": float, "temp_reached_at": float | None,
                     "state": "heating" | "interval_wait",
                     "seconds_to_free": int, "interval_seconds": int,
-                    "wildcard": bool},
+                    "wildcard": bool, "load": int},
+                   ...
+                 ],
+                 "waiting": [
+                   {"printer_id": int, "printer_name": str, "load": int, "order": int},
                    ...
                  ]},
                 ...
               ],
             }
+
+        ``cap``, ``occupied`` and ``free_slots`` are loads; with every load 1 they count printers.
         """
         enabled, concurrent, interval_seconds, wait_for_bed = await self._get_stagger_settings(db)
         if enabled:
@@ -1763,12 +1804,16 @@ class PrintScheduler:
             await self._refresh_stagger_slots(wait_for_bed)
         resolver = await self._load_stagger_resolver(db) if enabled else StaggerGroupResolver.global_only()
 
-        def _slot_info(slot: StaggerSlot) -> dict:
-            info = printer_manager.get_printer(slot.printer_id)
-            name = info.name if info else f"Printer #{slot.printer_id}"
+        ledger = self.stagger.ledger(resolver, concurrent)
+
+        def _name(printer_id: int) -> str:
+            info = printer_manager.get_printer(printer_id)
+            return info.name if info else f"Printer #{printer_id}"
+
+        def _slot_info(slot: StaggerSlot, key: GroupKey) -> dict:
             return {
                 "printer_id": slot.printer_id,
-                "printer_name": name,
+                "printer_name": _name(slot.printer_id),
                 "started_at": slot.started_at,
                 "temp_reached_at": slot.temp_reached_at,
                 "state": "heating" if self.stagger.heats(slot, wait_for_bed) else "interval_wait",
@@ -1776,14 +1821,38 @@ class PrintScheduler:
                 "interval_seconds": slot.interval_seconds,
                 # In every group at once — its phase is unknown (spec decision 3).
                 "wildcard": resolver.is_wildcard(slot.printer_id),
+                "load": ledger.load_in(slot.printer_id, key),
             }
+
+        def _waiting(key: GroupKey) -> list[dict]:
+            """Who waits in the group, the longest first; a printer once, by its older number."""
+            first: dict[int, int] = {}
+            for order, (_door, printer_id) in ledger.waiting(key):
+                first.setdefault(printer_id, order)
+            return [
+                {"printer_id": pid, "printer_name": _name(pid), "load": ledger.load_in(pid, key), "order": order}
+                for pid, order in first.items()
+            ]
+
+        def _countdown(members: list[dict], waiting: list[dict], cap: int, occupied: int) -> int | None:
+            """Until the first who waits fits here; with nobody waiting, until a full group's next release."""
+            if not waiting:
+                return min((m["seconds_to_free"] for m in members), default=None) if occupied >= cap else None
+            others = [m for m in members if m["printer_id"] != waiting[0]["printer_id"]]
+            over = sum(m["load"] for m in others) + waiting[0]["load"] - cap
+            for member in sorted(others, key=lambda m: m["seconds_to_free"]):
+                if over <= 0:
+                    break
+                over -= member["load"]
+                if over <= 0:
+                    return member["seconds_to_free"]
+            return None
 
         groups: list[dict] = []
         for key in sorted(resolver.universe, key=lambda k: (resolver.label(k) or "", k[0] or 0, k[1] or 0)):
-            members = [_slot_info(s) for s in self.stagger.slots if key in resolver.groups_for(s.printer_id)]
-            cap = resolver.cap_for(key, concurrent)
-            free_slots = max(0, cap - len(members))
-            times = [m["seconds_to_free"] for m in members]
+            members = [_slot_info(s, key) for s in self.stagger.slots if key in resolver.groups_for(s.printer_id)]
+            waiting = _waiting(key)
+            cap, occupied = ledger.cap(key), ledger.occupied(key)
             groups.append(
                 {
                     "tag_id": key[0],
@@ -1793,10 +1862,11 @@ class PrintScheduler:
                     "color": resolver.color_for(key),
                     # The cap THIS group starts under — the global number unless overridden.
                     "cap": cap,
-                    "occupied": len(members),
-                    "free_slots": free_slots,
-                    "next_free_in_seconds": None if free_slots > 0 or not times else min(times),
+                    "occupied": occupied,
+                    "free_slots": max(0, cap - occupied),
+                    "next_free_in_seconds": _countdown(members, waiting, cap, occupied),
                     "slots": members,
+                    "waiting": waiting,
                 }
             )
 
@@ -1806,6 +1876,7 @@ class PrintScheduler:
             "interval_minutes": interval_seconds // 60,
             "wait_for_bed": wait_for_bed,
             "split": {"by_tags": resolver.tags_split, "by_location": resolver.location_split},
+            "loads_uneven": resolver.loads_uneven,
             "groups": groups,
         }
 
@@ -1838,41 +1909,6 @@ class PrintScheduler:
     async def _load_stagger_resolver(self, db: AsyncSession) -> StaggerGroupResolver:
         """The groups printers heat in, as Settings describe them right now."""
         return await StaggerGroupResolver.load(db, await StaggerSplit.from_settings(db))
-
-    def _occupied(self, group: GroupKey, resolver: StaggerGroupResolver, *, excluding: int | None) -> int:
-        return sum(
-            1 for s in self.stagger.slots if s.printer_id != excluding and group in resolver.groups_for(s.printer_id)
-        )
-
-    def _full_groups(self, concurrent: int, printer_id: int | None, resolver: StaggerGroupResolver) -> list[GroupKey]:
-        """The groups of ``printer_id`` (all groups when None) that have no free slot for it.
-
-        Each group is judged by ITS OWN cap (``resolver.cap_for``): the global
-        number, lowered by a per-tag or per-location override. This is the one
-        comparison site — the queue gate, the strict refusal and the direct-print
-        acquire all come through here, so they cannot disagree.
-        """
-        groups = resolver.groups_for(printer_id) if printer_id is not None else resolver.universe
-        return [
-            g for g in groups if self._occupied(g, resolver, excluding=printer_id) >= resolver.cap_for(g, concurrent)
-        ]
-
-    def _can_start_staggered(
-        self,
-        concurrent: int,
-        printer_id: int | None = None,
-        resolver: StaggerGroupResolver | None = None,
-    ) -> bool:
-        """A free slot in EVERY group this printer heats in.
-
-        With the global resolver and no printer this is ``len(slots) < concurrent``,
-        as it always was. A wildcard printer is in every group, so one full group
-        anywhere holds it back — its phase is unknown. A printer never blocks
-        itself: its own slot is excluded, because the gate replaces it anyway and the strict-mode check runs after the slot was
-        taken (without this, cap 1 refused every direct print).
-        """
-        resolver = resolver or StaggerGroupResolver.global_only()
-        return not self._full_groups(concurrent, printer_id, resolver)
 
     @staticmethod
     def _printer_interval(printer: Printer | None, farm_interval: int) -> int:
@@ -1924,53 +1960,69 @@ class PrintScheduler:
 
         True at once while the staggered start is off. A place the printer still holds is its previous
         print's: the attempt asks for room as anybody (that place not counted) and takes its own. The
-        settings are read on every try, so what the operator changes reaches a print that waits.
+        settings are read on every try, so what the operator changes reaches a print that waits. Its
+        number keeps its turn between the tries and goes with the wait, however that ends.
         False when ``cancelled()`` says so first. A queued job never comes here: ``_start_print``
         takes its place in the pass that starts it.
         """
-        while not cancelled():
-            async with async_session() as db:
-                enabled, concurrent, farm_interval, wait_for_bed = await self._get_stagger_settings(db)
-                if not enabled:
-                    return True
-                interval = self._printer_interval(await self._get_printer(db, printer_id), farm_interval)
-                resolver = await self._load_stagger_resolver(db)
-            async with self._stagger_acquire_lock:
-                # Re-check inside the lock so a parallel acquirer can't slip
-                # past us between the check and the register.
+        key = ("direct", printer_id)
+        waited = False
+        try:
+            while not cancelled():
+                async with async_session() as db:
+                    enabled, concurrent, farm_interval, wait_for_bed = await self._get_stagger_settings(db)
+                    if not enabled:
+                        return True
+                    interval = self._printer_interval(await self._get_printer(db, printer_id), farm_interval)
+                    resolver = await self._load_stagger_resolver(db)
                 await self._refresh_stagger_slots(wait_for_bed)
-                if self._can_start_staggered(concurrent, printer_id, resolver):
+                # The question and the place are one synchronous step: nobody comes between them.
+                if not self.stagger.ask(key, resolver, concurrent):
                     self.stagger.prepare(printer_id, attempt, interval)
                     return True
-            await asyncio.sleep(2.0)
-        return False
+                if not waited:
+                    waited = True
+                    await self._announce_stagger()
+                await asyncio.sleep(2.0)
+            return False
+        finally:
+            self.stagger.drop(key)
+            if waited:
+                await self._announce_stagger()
+
+    async def start_on_request(self, db: AsyncSession, item: PrintQueueItem) -> tuple[bool, str | None]:
+        """Start a queue's row for somebody who asks now and does not wait (the webhook).
+
+        ``(started, why there is no room)``. It stands in line where the printer's queue stands; when the
+        queue has no number, a refusal leaves none behind.
+        """
+        enabled, concurrent, _, wait_for_bed = await self._get_stagger_settings(db)
+        if not enabled:
+            return await self._start_print(db, item), None
+        resolver = await self._load_stagger_resolver(db)
+        await self._refresh_stagger_slots(wait_for_bed)
+        key = ("queue", item.queue_id)
+        waited_already = key in self.stagger.numbers
+        try:
+            if full := self.stagger.ask(key, resolver, concurrent):
+                return False, self._stagger_reason(key, full, resolver, concurrent)
+            return await self._start_print(db, item), None
+        finally:
+            if not waited_already:
+                self.stagger.drop(key)
 
     def _stagger_reason(
-        self,
-        wait_for_bed: bool,
-        concurrent: int | None = None,
-        printer_id: int | None = None,
-        resolver: StaggerGroupResolver | None = None,
+        self, key: NumberKey, full: list[GroupKey], resolver: StaggerGroupResolver, concurrent: int
     ) -> str:
-        """Waiting reason for a stagger-blocked item — naming the full group(s) when there are groups."""
-        resolver = resolver or StaggerGroupResolver.global_only()
-        full = (
-            self._full_groups(concurrent, printer_id, resolver) if concurrent is not None else list(resolver.universe)
-        )
-        labels = sorted(label for label in (resolver.label(g) for g in full) if label)
+        """Why a start waits, naming the group(s) and never a printer: one stored sentence is read by people
+        who may not reach the printers that heat (spec §6). The web says more, from the state it may see."""
+        labels = sorted(label for label in map(resolver.label, full) if label)
         where = f" [{', '.join(labels)}]" if labels else ""
-        if wait_for_bed:
-            heating = []
-            for s in self.stagger.slots:
-                if s.temp_reached_at is None and any(g in resolver.groups_for(s.printer_id) for g in full):
-                    info = printer_manager.get_printer(s.printer_id)
-                    heating.append(info.name if info else f"#{s.printer_id}")
-            if heating:
-                return f"Staggered start{where}: waiting for {', '.join(heating)} to heat up"
-        return f"Staggered start{where}: waiting for interval"
+        held = self.stagger.ledger(resolver, concurrent).held(key[1], self.stagger.numbers.get(key))
+        return f"Staggered start{where}: {'an earlier start goes first' if held else 'waiting for room'}"
 
     async def stagger_blocks(self, printer_id: int) -> bool:
-        """Whether a direct dispatch to ``printer_id`` would exceed the cap right now.
+        """Whether a direct dispatch to ``printer_id`` has no room right now, or only room kept for an earlier start.
 
         For the strict-mode check in ``background_dispatch``: settings, resolver,
         cleanup and count in one call, so the two duplicated blocks there need
@@ -1982,7 +2034,7 @@ class PrintScheduler:
                 return False
             resolver = await self._load_stagger_resolver(db)
         await self._refresh_stagger_slots(wait_for_bed)
-        return not self._can_start_staggered(concurrent, printer_id, resolver)
+        return bool(self.stagger.peek(printer_id, resolver, concurrent))
 
     def _mark_printer_dispatched(
         self,

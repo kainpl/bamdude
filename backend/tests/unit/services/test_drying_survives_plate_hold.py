@@ -294,7 +294,7 @@ class TestQueueDryingBlockFinallyMeansSomething:
     def test_the_hold_is_asked_after_the_idle_gate(self):
         import inspect
 
-        source = inspect.getsource(PrintScheduler.check_queue)
+        source = inspect.getsource(PrintScheduler._queue_pass)
         idle_gate = source.index("if not printer_idle:")
         hold = source.index('"queue_drying_block"')
         dispatch = source.index("await self._start_print(")

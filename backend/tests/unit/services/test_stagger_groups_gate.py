@@ -43,10 +43,19 @@ def scheduler():
     return PrintScheduler()
 
 
+def _room(scheduler, concurrent, printer_id=99, resolver=None) -> bool:
+    return not scheduler.stagger.peek(printer_id, resolver or StaggerGroupResolver.global_only(), concurrent)
+
+
+def _reason(scheduler, printer_id, resolver, concurrent) -> str:
+    key = ("queue", printer_id)
+    return scheduler._stagger_reason(key, scheduler.stagger.ask(key, resolver, concurrent), resolver, concurrent)
+
+
 def _gate(scheduler, resolver, concurrent, printer_ids):
     started = []
     for pid in printer_ids:
-        if scheduler._can_start_staggered(concurrent, pid, resolver):
+        if _room(scheduler, concurrent, pid, resolver):
             scheduler.stagger.observed(pid, 120)
             started.append(pid)
     return started
@@ -59,35 +68,27 @@ class TestPerGroupCap:
     def test_a_free_phase_passes_while_another_is_full(self, scheduler):
         r = _phases()
         _gate(scheduler, r, 1, [1, 4])  # phase 1 full, 4 waits
-        assert scheduler._can_start_staggered(1, 4, r) is False
-        assert scheduler._can_start_staggered(1, 3, r) is True
+        assert _room(scheduler, 1, 4, r) is False
+        assert _room(scheduler, 1, 3, r) is True
 
-    def test_the_reason_names_the_full_phase_and_who_is_heating(self, scheduler):
+    def test_the_reason_names_the_full_phase_and_no_printer(self, scheduler):
         r = _phases()
         _gate(scheduler, r, 1, [1, 2])
-        with patch("backend.app.services.print_scheduler.printer_manager", _FakeManager()):
-            reason = scheduler._stagger_reason(True, 1, 4, r)
-        assert reason == "Staggered start [Фаза 1]: waiting for P1 to heat up"
-
-    def test_the_interval_reason_carries_the_group_too(self, scheduler):
-        r = _phases()
-        _gate(scheduler, r, 1, [1])
-        assert scheduler._stagger_reason(False, 1, 4, r) == "Staggered start [Фаза 1]: waiting for interval"
+        assert _reason(scheduler, 4, r, 1) == "Staggered start [Фаза 1]: waiting for room"
 
 
 class TestWildcard:
     def test_it_waits_while_any_phase_is_full(self, scheduler):
         r = _phases()
         _gate(scheduler, r, 1, [2])  # only phase 2 busy
-        assert scheduler._can_start_staggered(1, 9, r) is False
-        assert scheduler._can_start_staggered(2, 9, r) is True
+        assert _room(scheduler, 1, 9, r) is False
+        assert _room(scheduler, 2, 9, r) is True
 
     def test_its_slot_counts_in_every_phase(self, scheduler):
         r = _phases()
         _gate(scheduler, r, 1, [9])
         assert _gate(scheduler, r, 1, [1, 2, 3]) == []
-        with patch("backend.app.services.print_scheduler.printer_manager", _FakeManager()):
-            assert scheduler._stagger_reason(True, 1, 1, r) == "Staggered start [Фаза 1]: waiting for P9 to heat up"
+        assert _reason(scheduler, 1, r, 1) == "Staggered start [Фаза 1]: waiting for room"
 
 
 def test_the_printers_own_interval_beats_the_farm_default(scheduler):
@@ -100,24 +101,22 @@ class TestSelfAndGlobal:
     def test_a_printer_never_blocks_itself(self, scheduler):
         r = _phases()
         _gate(scheduler, r, 1, [1])
-        assert scheduler._can_start_staggered(1, 1, r) is True  # its own slot, not another's
+        assert _room(scheduler, 1, 1, r) is True  # its own slot, not another's
 
     def test_the_self_exclusion_holds_on_the_global_resolver_too(self, scheduler):
-        """The queue tick asks about a printer; the legacy call shape asks about
-        the farm. Same one slot, opposite answers — and it must stay that way,
+        """The queue tick asks about the printer that holds the slot, and about another
+        one. Same one slot, opposite answers — and it must stay that way,
         or cap 1 refuses the very print that took the slot.
         """
         scheduler.stagger.observed(1, 120)
-        assert scheduler._can_start_staggered(1, 1, StaggerGroupResolver.global_only()) is True
-        assert scheduler._can_start_staggered(1) is False  # no printer named: nobody is excluded
+        assert _room(scheduler, 1, 1, StaggerGroupResolver.global_only()) is True
+        assert _room(scheduler, 1) is False  # another printer's question
 
     def test_the_global_resolver_is_todays_gate(self, scheduler):
         r = StaggerGroupResolver.global_only()
         assert _gate(scheduler, r, 2, [1, 2, 3]) == [1, 2]
-        assert scheduler._can_start_staggered(2) is False  # the legacy call shape still answers
-        with patch("backend.app.services.print_scheduler.printer_manager", _FakeManager()):
-            assert scheduler._stagger_reason(True) == "Staggered start: waiting for P1, P2 to heat up"
-            assert scheduler._stagger_reason(True, 2, 3, r) == "Staggered start: waiting for P1, P2 to heat up"
+        assert _room(scheduler, 2) is False
+        assert _reason(scheduler, 3, r, 2) == "Staggered start: waiting for room"
         assert r.groups_for(3) == {GLOBAL}
 
 

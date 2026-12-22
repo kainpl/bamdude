@@ -14,6 +14,11 @@ at starting one print -- and lives in three parts:
 An attempt that ends before its command gives its place back (``end``), and only its own: one that
 ends late never takes away the place of the attempt that came after it.
 
+Who has no room takes a NUMBER and goes before everybody who asks later (spec §4). A number is given
+on the first question and kept while it is asked again, allowed or refused, until the place is taken:
+so nobody takes room that was given a moment ago and not yet used. A queue's number belongs to the
+printer, not to a row; the pass drops the numbers of the printers that did not ask.
+
 In memory, like the slots always were; a restart begins anew.
 """
 
@@ -21,8 +26,11 @@ from __future__ import annotations
 
 import logging
 import time
+from itertools import count
 
 from backend.app.services.printer_manager import printer_manager
+from backend.app.services.stagger_groups import GroupKey
+from backend.app.services.stagger_ledger import NumberKey, Resolver, StaggerLedger
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +83,45 @@ class StaggerGate:
         self.slots: list[StaggerSlot] = []
         #: The attempts that warmed their bed themselves, by printer: they take no second place.
         self._warmed: dict[str, int] = {}
+        #: Who waits for room, or was just given it; the smaller number has waited longer.
+        self.numbers: dict[NumberKey, int] = {}
+        self._next_number = count(1)
+
+    # ── room ──────────────────────────────────────────────────────────────
+
+    def ledger(self, resolver: Resolver, concurrent: int) -> StaggerLedger:
+        """The count of this moment, built anew: tags, loads and limits may have changed."""
+        ledger = StaggerLedger(resolver, concurrent)
+        for slot in self.slots:
+            ledger.occupy(slot.printer_id)
+        for key, order in self.numbers.items():
+            ledger.wait(key, order)
+        return ledger
+
+    def ask(self, key: NumberKey, resolver: Resolver, concurrent: int) -> list[GroupKey]:
+        """The groups with no room for this start; empty = it may take its place now."""
+        order = self.numbers.get(key)
+        if order is None:
+            order = self.numbers[key] = next(self._next_number)
+        return self.ledger(resolver, concurrent).room(key[1], order)
+
+    def peek(self, printer_id: int, resolver: Resolver, concurrent: int) -> list[GroupKey]:
+        """The same question from somebody who will not wait: no number, behind everybody who has one."""
+        return self.ledger(resolver, concurrent).room(printer_id)
+
+    def drop(self, key: NumberKey) -> bool:
+        return self.numbers.pop(key, None) is not None
+
+    def finish_printer(self, printer_id: int, asked: bool) -> None:
+        """The queue pass is done with a printer's rows; none asked for room -- it waits for something else."""
+        if not asked:
+            self.drop(("queue", printer_id))
+
+    def finish_pass(self, asked: set[int]) -> None:
+        """The queue pass ended: only the printers that asked in it still wait."""
+        for door, printer_id in list(self.numbers):
+            if door == "queue":
+                self.finish_printer(printer_id, printer_id in asked)
 
     # ── an attempt's place ────────────────────────────────────────────────
 
@@ -94,7 +141,9 @@ class StaggerGate:
         )
 
     def prepare(self, printer_id: int, attempt: str, interval_seconds: int) -> None:
-        """Leave was given: the attempt holds the printer's place from here."""
+        """Leave was given: the attempt holds the printer's place from here, and the printer waits no more."""
+        self.drop(("queue", printer_id))
+        self.drop(("direct", printer_id))
         self._take(printer_id, interval_seconds, attempt=attempt, commanded=False)
 
     def preheating(self, attempt: str) -> None:

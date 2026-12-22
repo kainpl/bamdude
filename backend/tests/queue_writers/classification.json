@@ -1450,7 +1450,7 @@
   "r3": "listed",
   "rule": "A3, A4, R11 (voids the proof), R15 (linearisation point) · B1: basis compared under the row lock (lock_judged_row), CAS names the lane, snapshot returned (A5)"
  },
- "backend/app/services/print_scheduler.py::PrintScheduler._dispatch_and_finalize": {
+ "backend/app/services/print_scheduler.py::PrintScheduler._dispatch_queued_attempt": {
   "class": "helper",
   "lock": "helper",
   "owner": "-",
@@ -1528,7 +1528,7 @@
    "print_scheduler.PrintScheduler._fail_attempt"
   ]
  },
- "backend/app/services/print_scheduler.py::PrintScheduler.check_queue": {
+ "backend/app/services/print_scheduler.py::PrintScheduler._queue_pass": {
   "class": "L2b (waiting diagnostics through _wait); its verdicts and the claim in their own lanes (A8)",
   "lock": "L2b",
   "owner": "tick session (diagnostics) + verdict and claim sessions",
