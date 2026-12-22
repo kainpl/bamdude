@@ -24,6 +24,31 @@ class AddPrinterState(StatesGroup):
     confirming = State()
 
 
+def _confirm_keyboard(lang: str, takes_auto_queue: bool) -> InlineKeyboardMarkup:
+    """The last step: whether AutoQueue may place jobs on the printer (the web form's checkbox), add, cancel."""
+    mark = "\u2705" if takes_auto_queue else "\u2b1c"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=f"{mark} {t(lang, NS, 'printer_add.takes_auto_queue')}",
+                    callback_data="printer_add:auto_queue",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"\u2795 {t(lang, NS, 'printer_add.btn_add')}", callback_data="printer_add:confirm"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"\u274c {t(lang, NS, 'printers.btn_cancel')}", callback_data="printer_add:cancel"
+                )
+            ],
+        ]
+    )
+
+
 async def _probe_printer_ip(ip: str) -> dict | None:
     """Probe an IP for a Bambu printer. Returns {serial, name, model} or None."""
 
@@ -150,7 +175,7 @@ async def msg_access_code(message: Message, state: FSMContext, **kwargs) -> None
         await message.answer(escape_md(t(lang, NS, "printer_add.access_code_invalid")))
         return
 
-    await state.update_data(access_code=code)
+    await state.update_data(access_code=code, takes_auto_queue=True)
     await state.set_state(AddPrinterState.confirming)
 
     data = await state.get_data()
@@ -160,26 +185,31 @@ async def msg_access_code(message: Message, state: FSMContext, **kwargs) -> None
         f"{escape_md(t(lang, NS, 'printer_add.field_name'))}: *{escape_md(data['name'])}*\n"
         f"IP: *{escape_md(data['ip_address'])}*\n"
         f"{escape_md(t(lang, NS, 'printers.model'))}: *{escape_md(data.get('model') or '?')}*\n"
-        f"Serial: *{escape_md(data['serial_number'])}*"
+        f"Serial: *{escape_md(data['serial_number'])}*\n\n"
+        f"{escape_md(t(lang, NS, 'printer_add.takes_auto_queue_hint'))}"
     )
 
-    await message.answer(
-        text,
-        reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text=f"\u2705 {t(lang, NS, 'printer_add.btn_add')}", callback_data="printer_add:confirm"
-                    )
-                ],
-                [
-                    InlineKeyboardButton(
-                        text=f"\u274c {t(lang, NS, 'printers.btn_cancel')}", callback_data="printer_add:cancel"
-                    )
-                ],
-            ]
-        ),
-    )
+    sent = await message.answer(text, reply_markup=_confirm_keyboard(lang, True))
+    await state.update_data(confirm_message_id=sent.message_id)
+
+
+def _is_asked_here(callback: CallbackQuery, data: dict) -> bool:
+    """Whether the tapped message is the one that asks now: an abandoned dialog's buttons still work, and they
+    show another printer than the one the state holds."""
+    return data.get("confirm_message_id") == callback.message.message_id
+
+
+@router.callback_query(AddPrinterState.confirming, F.data == "printer_add:auto_queue")
+async def cb_toggle_auto_queue(callback: CallbackQuery, state: FSMContext, **kwargs) -> None:
+    """Switch whether AutoQueue may place jobs on the printer being added."""
+    lang = await get_language()
+    data = await state.get_data()
+    await callback.answer()
+    if not _is_asked_here(callback, data):
+        return
+    takes_auto_queue = not data["takes_auto_queue"]
+    await state.update_data(takes_auto_queue=takes_auto_queue)
+    await callback.message.edit_reply_markup(reply_markup=_confirm_keyboard(lang, takes_auto_queue))
 
 
 @router.callback_query(F.data == "printer_add:confirm")
@@ -187,6 +217,9 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: Telegr
     """Create the printer."""
     lang = await get_language()
     data = await state.get_data()
+    if not _is_asked_here(callback, data):
+        await callback.answer(t(lang, NS, "printer_add.failed"), show_alert=True)
+        return
     await state.clear()
 
     from sqlalchemy import select
@@ -210,15 +243,17 @@ async def cb_confirm(callback: CallbackQuery, state: FSMContext, tg_chat: Telegr
                 model=data.get("model"),
             )
             db.add(printer)
-            await db.commit()
+            await db.flush()
 
             # Every printer has a queue, under its own id. This path never
             # created one, so a printer added from the bot had no claim for
             # its prints, nothing for the completion to close and nothing for
-            # Repeat to re-arm (2026-09-04).
+            # Repeat to re-arm (2026-09-04). In the printer's own transaction: a
+            # printer kept out of AutoQueue is never seen without that.
             from backend.app.services.printer_queues import ensure_printer_queue
 
-            await ensure_printer_queue(db, printer.id)
+            queue = await ensure_printer_queue(db, printer.id)
+            queue.auto_distribute_eligible = data.get("takes_auto_queue", True)
             await db.commit()
 
             # Connect

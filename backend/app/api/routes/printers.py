@@ -297,6 +297,7 @@ async def create_printer(
     resolved_camera = resolve_camera_credentials({}, camera_draft, camera_actions, creating=True)
     data.update({key: value for key, value in resolved_camera.items() if key in CAMERA_SECRET_FIELDS})
     tag_ids = data.pop("tag_ids", [])
+    takes_auto_queue = data.pop("auto_distribute_eligible")
     await _require_known_tags(db, tag_ids)
     # One namespaced JSON object, written whole — the validated policy, not the
     # raw dump (which would carry a ``backup_compatibility: None`` for a create
@@ -336,14 +337,17 @@ async def create_printer(
     db.add(printer)
     await db.flush()
     await replace_links(db, printer.id, tag_ids)
-    await db.commit()
-    await db.refresh(printer)
 
     # Every printer has a queue, under its own id — the same guard the Telegram
-    # add path and startup use, so no path can forget it again.
+    # add path and startup use, so no path can forget it again. In the printer's
+    # own transaction: a printer kept out of AutoQueue is never seen without that.
     from backend.app.services.printer_queues import ensure_printer_queue
 
-    await ensure_printer_queue(db, printer.id)
+    queue = await ensure_printer_queue(db, printer.id)
+    queue.auto_distribute_eligible = takes_auto_queue
+    # Read back before the commit: a read after it would hold a transaction open across the connect below.
+    await db.flush()
+    await db.refresh(printer)
     await db.commit()
 
     # WLED (N02): the new printer's mapping and its own plate flag (A1), before its first status push.

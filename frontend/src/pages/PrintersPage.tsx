@@ -9361,6 +9361,30 @@ function usePrinterPreflight(onPassed: () => void) {
   return { checkingSave, saveWarning, reset, check };
 }
 
+/** Whether AutoQueue may place jobs on the printer. */
+function AutoQueueField({ checked, onChange, disabled }: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      <label className={`flex items-center gap-2 ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+          className="accent-bambu-green w-4 h-4 rounded border-bambu-dark-tertiary bg-bambu-dark text-bambu-green focus:ring-bambu-green"
+        />
+        <span className="text-sm text-white">{t('printers.modal.takesAutoQueue')}</span>
+      </label>
+      <p className="text-xs text-bambu-gray mt-1 ml-6">{t('printers.modal.takesAutoQueueHint')}</p>
+    </div>
+  );
+}
+
 export function AddPrinterModal({
   onClose,
   onAdd,
@@ -9389,6 +9413,7 @@ export function AddPrinterModal({
     swap_mode_enabled: false,
     swap_profile: null,
     require_plate_clear: true,
+    auto_distribute_eligible: true,
   });
 
   // Swap profile catalog for dropdowns in the form.
@@ -9937,6 +9962,8 @@ export function AddPrinterModal({
                   </>
                 );
               })()}
+              <AutoQueueField checked={form.auto_distribute_eligible ?? true}
+                onChange={(auto_distribute_eligible) => setForm({ ...form, auto_distribute_eligible })} />
               {!form.swap_mode_enabled && (
               <div>
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -10349,14 +10376,32 @@ export function EditPrinterModal({
 
   const [showAccessCode, setShowAccessCode] = useState(false);
 
+  // AutoQueue is the printer's queue's own fact, not the printer's: read and written there. Null = untouched.
+  const { hasPermission } = useAuth();
+  const { data: queues } = useQuery({
+    queryKey: ['queues'],
+    queryFn: ({ signal }) => api.getQueues({ signal }),
+  });
+  const queue = queues?.find((q) => q.printer_id === printer.id);
+  const [takesAutoQueue, setTakesAutoQueue] = useState<boolean | null>(null);
+
   const saveInProgress = useRef(false);
   const updateMutation = useMutation({
-    mutationFn: (data: Partial<PrinterCreate>) => api.updatePrinter(printer.id, data),
-    onSuccess: () => {
+    mutationFn: async (data: Partial<PrinterCreate>) => {
+      // Out of AutoQueue before the printer is saved, into it only after: never placed on with the old settings.
+      const saveQueue = async (takes: boolean) => {
+        if (!queue || takesAutoQueue !== takes) return;
+        await api.updateQueue(queue.id, { auto_distribute_eligible: takes });
+        invalidateQueueViews(queryClient);
+      };
+      await saveQueue(false);
+      await api.updatePrinter(printer.id, data);
+      // Saved from here on, whatever becomes of the queue below.
       void invalidatePrinterFleet(queryClient);
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
-      onClose();
+      await saveQueue(true);
     },
+    onSuccess: onClose,
     onError: (error: Error) => showToast(error.message || t('printers.toast.failedToUpdate'), 'error'),
     onSettled: () => { saveInProgress.current = false; },
   });
@@ -10758,6 +10803,10 @@ export function EditPrinterModal({
               })()}
               <AutoStockSpoolFields value={form.auto_stock_spool}
                 onChange={auto_stock_spool => setForm({ ...form, auto_stock_spool })} />
+              {queue && (
+                <AutoQueueField checked={takesAutoQueue ?? queue.auto_distribute_eligible} onChange={setTakesAutoQueue}
+                  disabled={!hasPermission('queue:update_all')} />
+              )}
               {!form.swap_mode_enabled && (
               <div>
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -11327,6 +11376,7 @@ export function PrintersPage() {
     onSuccess: () => {
       void invalidatePrinterFleet(queryClient);
       queryClient.invalidateQueries({ queryKey: ['maintenanceOverview'] });
+      queryClient.invalidateQueries({ queryKey: ['queues'] });
       setShowAddModal(false);
     },
     onError: (error: Error) => showToast(error.message || t('printers.toast.failedToAdd'), 'error'),

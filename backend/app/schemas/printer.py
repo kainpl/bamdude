@@ -235,6 +235,9 @@ class PrinterCreate(PrinterBase):
     wled_config: WLEDConfig | None = None
     # Its load in the staggered-start groups; empty = the model's number, else the default.
     stagger_load: int | None = Field(default=None, ge=1, le=100_000)
+    # Whether AutoQueue may place jobs on it: a fact of the printer's queue, created with the printer, so a
+    # printer added to a running farm need not take work at once. Changed later on the queue (PATCH /queues/{id}).
+    auto_distribute_eligible: bool = True
 
 
 class PlateDetectionROI(BaseModel):
