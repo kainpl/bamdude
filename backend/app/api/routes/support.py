@@ -1357,6 +1357,7 @@ async def _build_support_info(*, print_state_scope=None, include_print_state: bo
                     # per-printer one did not, so a farm that staggers looked
                     # exactly like one that does not.
                     "stagger_interval_minutes": printer.stagger_interval_minutes,
+                    "stagger_load": printer.stagger_load,
                     "mqtt_connected": state.connected if state else False,
                     "state": state.state if state else "unknown",
                     "firmware_version": state.firmware_version if state else None,

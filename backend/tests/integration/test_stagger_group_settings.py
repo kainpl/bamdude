@@ -174,3 +174,27 @@ async def test_the_resolver_loads_its_groups_from_real_rows(async_client, db_ses
     assert resolver.is_wildcard(tagged.id) is False
     assert resolver.universe == {(tag1, parent), (tag2, parent)}  # 9999 is nobody's group
     assert resolver.label((tag1, parent)) == "Фаза 1 · Цех A"
+
+
+async def test_the_loads_round_trip(async_client):
+    before = (await async_client.get("/api/v1/settings/")).json()
+    assert (before["stagger_default_load"], before["stagger_model_loads"]) == (1, "{}")
+    rsp = await async_client.put(
+        "/api/v1/settings/", json={"stagger_default_load": 2, "stagger_model_loads": '{"C12": 3}'}
+    )
+    assert rsp.status_code == 200, rsp.text
+    after = (await async_client.get("/api/v1/settings/")).json()
+    assert (after["stagger_default_load"], after["stagger_model_loads"]) == (2, '{"P1S": 3}')
+    assert (await async_client.put("/api/v1/settings/", json={"stagger_model_loads": '{"P1S": 0}'})).status_code == 422
+
+
+async def test_a_printers_own_load_is_set_cleared_and_bounded(async_client, printer_factory):
+    printer = await printer_factory(model="H2D")
+    url = f"/api/v1/printers/{printer.id}"
+    assert (await async_client.get(url)).json()["stagger_load"] is None
+    for value, stored in ((4, 4), (None, None)):
+        rsp = await async_client.patch(url, json={"stagger_load": value})
+        assert rsp.status_code == 200, rsp.text
+        assert (await async_client.get(url)).json()["stagger_load"] == stored
+    for bad in (0, 100001):
+        assert (await async_client.patch(url, json={"stagger_load": bad})).status_code == 422

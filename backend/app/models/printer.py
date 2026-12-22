@@ -195,6 +195,9 @@ class Printer(Base):
     plate_detection_roi_h: Mapped[float | None] = mapped_column(Float, nullable=True)  # Height %
     # Staggered start: per-printer interval override (0 = use system default)
     stagger_interval_minutes: Mapped[int] = mapped_column(default=0)
+    # What the printer adds to its staggered-start groups while it heats (m320); NULL = the
+    # model's number, else the default. Read only by ``services/stagger_groups.load_for``.
+    stagger_load: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Swap mode: an automatic plate swapper (models with a profile in core/swap_profiles.py)
     swap_mode_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # Active swap-mode variant (catalog key from core/swap_profiles.py).
