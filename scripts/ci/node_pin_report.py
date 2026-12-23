@@ -72,7 +72,7 @@ def issue_body(
             if smoke != "success":
                 lines.append(f"**Smoke: {smoke} — do not merge.**")
             else:
-                lines.append(f"The smoke passed on every platform for `{tested_sha[:12]}`.")
+                lines.append(f"The smoke passed on Linux and Windows for `{tested_sha[:12]}`; macOS was not tested.")
             if not current_sha:
                 lines.append(f"**The branch `{branch}` no longer exists — nothing to merge from it.**")
             elif current_sha != tested_sha:
@@ -83,7 +83,7 @@ def issue_body(
             elif smoke == "success":
                 lines.append(
                     "Accept it on the integrated revision: merge it into the release line -- the branch is named by "
-                    "its versions and may be older than dev -- and run the release manual's macOS acceptance there."
+                    "its versions and may be older than dev. The macOS workflow tests a Mac on request."
                 )
                 # final review M5: the check reads dev, so a pin merged into a feature release line is behind there
                 lines.append("Once merged into the release line, this issue repeats until that line reaches dev.")

@@ -88,6 +88,7 @@ def test_a_green_candidate_that_is_still_the_head_is_offered():
     body = _body()
     assert TESTED[:12] in body and BASE[:12] in body
     assert "Accept it on the integrated revision" in body
+    assert "passed on Linux and Windows" in body and "macOS was not tested" in body
 
 
 def test_a_branch_that_moved_after_the_smoke_is_not_called_tested():

@@ -20,9 +20,10 @@ def _runs(job: dict) -> str:
 
 
 def _rows() -> list[dict]:
-    """Every row: the job every run has, and the rest of macOS (run on the full tier only)."""
+    """Every row: the job every run has, and the macOS jobs (run only when asked)."""
     jobs = _jobs()
-    return [row for name in ("smoke", "smoke-macos") for row in jobs[name]["strategy"]["matrix"]["include"]]
+    names = ("smoke", "smoke-macos", "smoke-macos-full")
+    return [row for name in names for row in jobs[name]["strategy"]["matrix"]["include"]]
 
 
 def test_every_catalog_key_has_exactly_one_row():
@@ -37,20 +38,21 @@ def test_a_row_runs_the_python_its_key_names():
         assert row["key"].endswith(f"-cp{major}{minor}"), row
 
 
-def test_every_run_keeps_apple_silicon_and_the_rest_of_macos_is_the_full_tier_only():
-    """Owner 2026-11-29: each run tests darwin-arm64 at the CI's Python; Intel and 3.13 / 3.14 on the full tier."""
+def test_the_mac_rows_run_only_when_asked_and_do_the_same_work():
+    """Owner 2026-12-23: a caller that says nothing (ci.yml) gets no Mac; macos.yml asks for core or full."""
     jobs = _jobs()
-    core = {row["key"] for row in jobs["smoke"]["strategy"]["matrix"]["include"]}
-    rest = {row["key"] for row in jobs["smoke-macos"]["strategy"]["matrix"]["include"]}
-    assert "darwin-arm64-cp312" in core and not any(k.startswith("darwin-x64") for k in core)
-    assert rest and all(k.startswith("darwin-") for k in rest)
-    assert jobs["smoke-macos"]["if"] == "inputs.macos != 'core'"
-    # One definition of a row's work: the macOS job runs the very steps and environment of the other.
-    assert jobs["smoke-macos"]["steps"] == jobs["smoke"]["steps"] and jobs["smoke-macos"]["env"] == jobs["smoke"]["env"]
-    # A caller that does not say gets every row.
-    assert (
-        yaml.safe_load(SMOKE.read_text(encoding="utf-8"))[True]["workflow_call"]["inputs"]["macos"]["default"] == "full"
-    )
+    keys = {name: [r["key"] for r in jobs[name]["strategy"]["matrix"]["include"]] for name in jobs if name != "armv7"}
+    assert not any(key.startswith("darwin-") for key in keys["smoke"])
+    assert keys["smoke-macos"] == ["darwin-arm64-cp312"]
+    assert keys["smoke-macos-full"] and all(key.startswith("darwin-") for key in keys["smoke-macos-full"])
+    assert jobs["smoke"]["if"] == jobs["armv7"]["if"] == "inputs.macos == 'none'"
+    assert jobs["smoke-macos"]["if"] == "inputs.macos != 'none'"
+    assert jobs["smoke-macos-full"]["if"] == "inputs.macos == 'full'"
+    # One definition of a row's work: the macOS jobs run the very steps and environment of the other.
+    for name in ("smoke-macos", "smoke-macos-full"):
+        assert jobs[name]["steps"] == jobs["smoke"]["steps"] and jobs[name]["env"] == jobs["smoke"]["env"]
+    inputs = yaml.safe_load(SMOKE.read_text(encoding="utf-8"))[True]["workflow_call"]["inputs"]
+    assert inputs["macos"]["default"] == "none"
 
 
 def test_every_row_checks_the_key_it_promises_and_runs_the_lane_strictly():

@@ -1,7 +1,7 @@
 name: Node.js pin
 
 # Weekly: is the pinned Node.js still the newest patch of its lines? If not, re-pin on a chore/node-pin-* branch,
-# prove it on every platform and keep ONE issue while there is something to do (part-render-node-lines-spec D7).
+# prove it on Linux and Windows and keep ONE issue while there is something to do (part-render-node-lines-spec D7).
 # It merges nothing, tags nothing and opens no PR (the repository does not let Actions open one; spec Q1).
 #
 # The job that MAKES the pin installs third-party packages and runs the probe, so it holds a read-only token and no

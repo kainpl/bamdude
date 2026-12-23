@@ -112,7 +112,7 @@ def test_ci_preview_smoke_is_one_shell_command():
 
     import yaml
 
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((ROOT / ".github/workflows/print-analysis-smoke.yml").read_text(encoding="utf-8"))
     step = next(
         step
         for job in workflow["jobs"].values()
