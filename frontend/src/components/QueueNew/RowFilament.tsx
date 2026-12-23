@@ -19,11 +19,12 @@ function Dot({ hex }: { hex: string }) {
  * tray holds a material the job's cannot be printed with, or the printer reports no
  * filament type there – naming, then, the AMS Backup trays that may feed it.
  */
-export function RowFilament({ filament }: { filament: QueueRowFilament }) {
+export function RowFilament({ filament, compact = false }: { filament: QueueRowFilament; compact?: boolean }) {
   const { t } = useTranslation();
   const file = filamentLabel(filament.type, filament.color);
   const tray = filament.tray;
-  if (!file.label) return null;
+  if (!file.label && !compact) return null;
+  if (compact && !tray) return null;
   let trayPart = null;
   if (tray) {
     const held = filamentLabel(tray.type, tray.color);
@@ -36,6 +37,13 @@ export function RowFilament({ filament }: { filament: QueueRowFilament }) {
       : tray.mismatch
         ? t('queueNew.trayMismatchHint', { tray: tray.label, held: tray.type ?? '', wanted: tray.wanted ?? filament.type ?? '' })
         : t('queueNew.trayHint', { tray: tray.label });
+    if (compact) {
+      return warn ? (
+        <span className="shrink-0 font-medium text-amber-700 dark:text-amber-400" data-hint={hint} aria-label={hint}>
+          ⚠ {tray.label}
+        </span>
+      ) : null;
+    }
     const text = tray.empty
       ? t('queueNew.trayEmpty', { tray: tray.label })
       : held.label

@@ -102,6 +102,54 @@ describe('QueueNewPage', () => {
     }
   });
 
+  it('matches the farm clock by printer id and omits uncertain forecasts in Conveyor', async () => {
+    const free = new Date(Date.now() + 5 * 3600_000).toISOString();
+    server.use(
+      http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })),
+      http.get('/api/v1/queue/forecast', () => HttpResponse.json({ printers: [
+        { printer_id: 2, free_at: free, free_seconds: 18_000, unknown_prints: 1 },
+        { printer_id: 1, free_at: free, free_seconds: 18_000, unknown_prints: 0 },
+      ] })),
+    );
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const lanes = await screen.findByTestId('queue-conveyor');
+    const clock = await within(lanes).findByRole('time');
+    expect(clock).toHaveAttribute('datetime', free);
+    expect(clock.closest('[data-testid="conveyor-summary"]')).toHaveTextContent('bracket.3mf');
+  });
+
+  it('keeps a wait, mapped tray warnings and a runout on their own folded printers', async () => {
+    const tray = { label: 'A2', type: 'PLA', mismatch: true, wanted: 'PETG', empty: false };
+    server.use(
+      http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })),
+      http.get('/api/v1/queue/', () => HttpResponse.json([
+        { ...job(101, 1, 1, 'part.3mf'), waiting_reason: 'Load PETG', filaments: [
+          { type: 'PETG', tray }, { type: 'PETG', tray: { ...tray, label: 'A3', empty: true, mismatch: false, backups: ['B1'] } },
+        ] },
+      ])),
+      http.get('/api/v1/queue/todo', () => HttpResponse.json({ count: 1, groups: [
+        { printer_id: 2, entries: [{ kind: 'filament_runout', jobs: [], detail: 'AMS B Slot 3',
+          filaments: [{ type: 'PLA', color_name: 'Red' }] }] },
+      ] })),
+    );
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('part.3mf');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const lanes = await screen.findByTestId('queue-conveyor');
+    const held = within(lanes).getByText('part.3mf', { selector: 'span' }).closest('[data-testid="conveyor-summary"]');
+    expect(held).toHaveTextContent('Load PETG');
+    expect(held).toHaveTextContent('A2');
+    expect(held).toHaveTextContent('A3');
+    expect(held).not.toHaveTextContent('AMS B Slot 3');
+    const paused = (await within(lanes).findByText(/AMS B Slot 3/)).closest('[data-testid="conveyor-summary"]');
+    expect(paused).toHaveTextContent('PLA Red');
+    expect(within(lanes).queryByRole('time')).toBeNull();
+  });
+
   it('keeps quick controls, vertical job details and AutoQueue in Conveyor without changing Classic folds', async () => {
     server.use(http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })));
     const user = userEvent.setup();
