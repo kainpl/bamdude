@@ -1,9 +1,10 @@
-"""Schemas for a person's DrukArmy connection."""
+"""Schemas for a person's DrukArmy connection and the print requests it shows."""
 
 from datetime import datetime
-from typing import Literal
+from enum import StrEnum
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DrukArmyPairing(BaseModel):
@@ -45,3 +46,180 @@ class DrukArmyDisconnectResponse(BaseModel):
 
     success: bool = True
     revoked: bool
+
+
+# --- Print requests ----------------------------------------------------------
+#
+# Everything here is DrukArmy's, read leniently: a field that is missing or of another kind is
+# None or empty. The recipient's address is NOT among the fields, on purpose.
+
+
+class DrukArmySection(StrEnum):
+    ENGINEERING = "engineering"
+    MEDICAL = "medical"
+    MOCKUPS = "mockups"
+    INTERNATIONAL = "international"
+    QUALITY = "quality"
+
+
+class DrukArmySearch(BaseModel):
+    """What to look for. Only these values are ever sent on to DrukArmy."""
+
+    model_config = ConfigDict(frozen=True)
+
+    section: DrukArmySection = DrukArmySection.ENGINEERING
+    page: int = Field(1, ge=1, le=10000)
+    q: str = Field("", max_length=200)
+    # ``progress`` is how many are left to take.
+    sort: Literal["priority", "created_at", "progress", "deadline_date"] = "priority"
+    descending: bool = True
+    # The requests addressed to the person's groups or printers.
+    for_me: bool = False
+    material: list[Annotated[int, Field(ge=0)]] = Field([], max_length=50)
+    printer_type: list[Literal["FDM", "SLA"]] = []
+    difficulty: list[Literal["unknown", "easy", "normal", "hard"]] = []
+    nozzle: list[Literal["0.2", "0.4", "0.6", "0.8"]] = []
+    color: list[
+        Literal[
+            "any",
+            "dark",
+            "light",
+            "white",
+            "black",
+            "transparent",
+            "khaky",
+            "green",
+            "brown",
+            "blue",
+            "light_blue",
+            "red",
+            "yellow",
+            "orange",
+            "purple",
+            "gray",
+            "indesc",
+        ]
+    ] = []
+    region: list[Annotated[str, Field(max_length=100)]] = Field([], max_length=50)
+    quality_passed: bool = False
+    no_post_processing: bool = False
+    size_min: int | None = Field(None, ge=0, le=10000)
+    size_max: int | None = Field(None, ge=0, le=10000)
+
+
+class DrukArmyText(BaseModel):
+    """One text in the languages DrukArmy keeps; the page shows the reader's, or the other."""
+
+    uk: str | None = None
+    en: str | None = None
+
+
+class DrukArmyOption(BaseModel):
+    """What this variant of the product is: "Colour -- black"."""
+
+    name: DrukArmyText
+    value: DrukArmyText
+
+
+class DrukArmyRequest(BaseModel):
+    """A request as the list shows it. Weights are grams of one product, sizes are millimetres."""
+
+    id: int
+    code: str | None = None
+    name: DrukArmyText
+    category: str | None = None
+    # A key for ``GET /drukarmy/pictures/{key}``.
+    picture: str | None = None
+    options: list[DrukArmyOption] = []
+    priority: str | None = None  # low / medium / high / urgent
+    highlight: str | None = None  # normal / green / orange / red
+    difficulty: str | None = None  # unknown / easy / normal / hard
+    for_experienced: bool = False
+    optimized: bool = False
+    has_check_video: bool = False
+    post_processing: bool = False
+    plastic_return: bool = False
+    quantity: int | None = None
+    minimum: int | None = None
+    # Each includes the next: what is shipped was printed, what is printed was reserved.
+    reserved: int = 0
+    printed: int = 0
+    shipped: int = 0
+    deadline: datetime | None = None
+    created_at: datetime | None = None
+    region: str | None = None
+    locality: str | None = None
+    country: str | None = None
+    weight: float | None = None
+    width: int | None = None
+    length: int | None = None
+    height: int | None = None
+    colors: list[str] = []
+    nozzles: list[str] = []
+    materials: list[str] = []
+    supports: bool | None = None
+    # The requester's words, without markup.
+    note: DrukArmyText
+
+
+class DrukArmyRequestPage(BaseModel):
+    items: list[DrukArmyRequest]
+    total: int
+    page: int
+    pages: int
+
+
+class DrukArmyPicture(BaseModel):
+    """Keys for ``GET /drukarmy/pictures/{key}``."""
+
+    small: str
+    large: str
+
+
+class DrukArmyFile(BaseModel):
+    """An instruction, opened from DrukArmy by the person's browser."""
+
+    name: str
+    size: int | None = None
+    url: str
+
+
+class DrukArmyRequestDetail(DrukArmyRequest):
+    """``*_html`` is DrukArmy's markup as it came: the page cleans it before showing it."""
+
+    pictures: list[DrukArmyPicture] = []
+    files: list[DrukArmyFile] = []
+    description_html: DrukArmyText
+    product_html: DrukArmyText
+    contribution_html: DrukArmyText
+    post_processing_html: DrukArmyText
+    variant_html: DrukArmyText
+    supports_weight: float | None = None
+    infill: str | None = None
+    infill_type: str | None = None
+    layer_height: str | None = None
+    walls: str | None = None
+    top_layers: str | None = None
+    bottom_layers: str | None = None
+
+
+class DrukArmyMaterial(BaseModel):
+    id: int
+    name: str
+    count: int | None = None
+
+
+class DrukArmyPrinterType(BaseModel):
+    """``available``: the person has such a printer in their DrukArmy profile."""
+
+    name: str
+    count: int | None = None
+    available: bool
+
+
+class DrukArmyRequestFilters(BaseModel):
+    materials: list[DrukArmyMaterial]
+    printer_types: list[DrukArmyPrinterType]
+    regions: list[str]
+    # Requests in each section; a section without a number is not in it.
+    counts: dict[DrukArmySection, int]

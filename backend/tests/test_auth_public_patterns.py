@@ -140,6 +140,10 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
         "media-token",
         "a Manyfold model's preview for <img>, fetched by model id from the configured instance only",
     ),
+    "/api/v1/drukarmy/pictures/{key}": (
+        "media-token",
+        "a DrukArmy request's picture for <img>, fetched by a key an answer gave, never by an address",
+    ),
     "/api/v1/archives/{archive_id}/photos/{filename}": (
         "media-token",
         "an archive's photos for <img>, like its other pictures (owner, 2026-11-17)",

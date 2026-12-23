@@ -288,7 +288,7 @@ class TestPairing:
         assert started["pairing"]["user_code"] == "ABCD-0001"
         assert started["pairing"]["verification_uri"] == "https://app.drukarmy.org.ua/device?user_code=ABCD-0001"
         assert started["pairing"]["expires_in"] == 900
-        assert fake.scopes == ["user"]
+        assert fake.scopes == ["user read:requests"]
         # A reload, or another page, still shows the code.
         assert await _status(async_client) == started
 

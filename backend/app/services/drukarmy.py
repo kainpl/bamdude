@@ -1,4 +1,4 @@
-"""DrukArmy client: connecting an account and asking whose it is.
+"""DrukArmy client: connecting an account, asking whose it is, reading print requests.
 
 DrukArmy (https://drukarmy.org.ua) is a Ukrainian volunteer 3D-printing community. BamDude is a
 public client of its OAuth 2.0 device authorization grant (RFC 8628): no secret, no redirect URL.
@@ -13,6 +13,10 @@ What this module knows of DrukArmy's rules; what to do about them is
 - The scopes are judged by the first poll, not by the device code request.
 - ``GET /api/verify`` answers 401 for an expired or revoked token and 404 for one it does not
   know: both mean "not with this token".
+- The requests answer 404 for everything they refuse: a token they do not know, a missing scope, an
+  account without a maker role, a request that is gone. ``GET /api/oauth/me`` tells the first two
+  apart: it checks no scope and no role.
+- Pictures and files are presigned storage links, signed anew in every answer, or a redirect to one.
 - Revoking by the refresh token closes the connection for every BamDude that shares it (DrukArmy
   keeps one per application and account); revoking by an access token closes that pair only.
 
@@ -27,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -38,7 +43,8 @@ API_BASE = "https://api.drukarmy.org.ua"
 # BamDude's own public client, registered by DrukArmy. Not a secret: it is shown to anyone who connects.
 CLIENT_ID = "4326d729-09fe-47c4-8661-41cff8ab73ac"
 # Only what BamDude does today: the person reads this on DrukArmy's consent screen.
-SCOPE = "user"
+_REQUESTS_SCOPE = "read:requests"
+SCOPE = f"user {_REQUESTS_SCOPE}"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # DrukArmy's Cloudflare lets a client past its browser check by this name: it must start with "BamDude/".
 USER_AGENT = f"BamDude/{APP_VERSION}"
@@ -55,6 +61,10 @@ _DEFAULT_TOKEN_TTL = 900
 _MAX_SECRET = 255
 _MAX_USER_CODE = 64
 _MAX_URI = 500
+
+MAX_PICTURE_BYTES = 10 * 1024 * 1024
+_MAX_REDIRECTS = 2
+_STORAGE_HOST = ".digitaloceanspaces.com"
 
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
 
@@ -95,6 +105,22 @@ class TokenRejected(DrukArmyError):
     """A resource was asked with an access token DrukArmy does not accept."""
 
 
+class RefusedFor(StrEnum):
+    SCOPE = "scope"  # the connection was made without the right to read requests
+    NO_ACCESS = "no_access"  # the account has no maker role there
+    GONE = "gone"  # this request is not shown to the account, or not any more
+    PRINTER = "user_printer_missing"  # the DrukArmy profile names no printer
+    COUNTRY = "user_country_missing"
+
+
+class RequestsRefused(DrukArmyError):
+    """DrukArmy does not show its requests, with a reason the person can act on."""
+
+    def __init__(self, call: str, reason: RefusedFor):
+        super().__init__(f"{call}: refused ({reason})")
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class Pairing:
     device_code: str = field(repr=False)
@@ -127,14 +153,28 @@ def set_shared_http_client(client: httpx.AsyncClient | None) -> None:
 
 
 # A failure is named by its call, not by the path: the log's redaction takes what follows "token:".
-async def _send(call: str, method: str, path: str, *, form: dict[str, str] | None = None, token: str | None = None):
+async def _send(
+    call: str,
+    method: str,
+    path: str,
+    *,
+    form: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    token: str | None = None,
+) -> httpx.Response:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     client = _shared_http_client or httpx.AsyncClient()
     try:
         return await client.request(
-            method, f"{API_BASE}{path}", data=form, headers=headers, timeout=TIMEOUT, follow_redirects=False
+            method,
+            f"{API_BASE}{path}",
+            data=form,
+            params=params,
+            headers=headers,
+            timeout=TIMEOUT,
+            follow_redirects=False,
         )
     except httpx.HTTPError as e:
         raise DrukArmyError(f"{call}: no answer ({type(e).__name__})") from None
@@ -257,6 +297,120 @@ async def identity(access_token: str) -> Identity:
 
 def _name(value: object) -> str | None:
     return value.strip()[:_MAX_SECRET] or None if isinstance(value, str) else None
+
+
+# --- Print requests ----------------------------------------------------------
+
+
+async def requests_page(access_token: str, params: dict[str, str]) -> dict[str, Any]:
+    return await _read_requests("requests", "/api/requests", access_token, params)
+
+
+async def requests_filters(access_token: str, params: dict[str, str]) -> dict[str, Any]:
+    return await _read_requests("request filters", "/api/requests/available_params/print", access_token, params)
+
+
+async def requests_counts(access_token: str) -> dict[str, Any]:
+    return await _read_requests("request counts", "/api/requests/scope_counts/print", access_token)
+
+
+async def print_request(access_token: str, request_id: int) -> dict[str, Any]:
+    """One request. The answer holds the recipient's ``address``: it must go no further than the caller."""
+    return await _read_requests("request", f"/api/requests/{request_id}", access_token, not_found=RefusedFor.GONE)
+
+
+async def _read_requests(
+    call: str,
+    path: str,
+    access_token: str,
+    params: dict[str, str] | None = None,
+    *,
+    not_found: RefusedFor = RefusedFor.NO_ACCESS,
+) -> dict[str, Any]:
+    resp = await _send(call, "GET", path, params=params, token=access_token)
+    if resp.status_code == 200:
+        body = _body(resp)
+        if not body:
+            raise DrukArmyError(f"{call}: answered with nothing usable")
+        return body
+    if resp.status_code == 401:
+        raise TokenRejected(f"{call}: answered 401")
+    if resp.status_code == 404:
+        raise RequestsRefused(call, not_found if await _may_read_requests(access_token) else RefusedFor.SCOPE)
+    if resp.status_code == 422:
+        for reason in (RefusedFor.PRINTER, RefusedFor.COUNTRY):
+            if reason in _field_codes(resp):
+                raise RequestsRefused(call, reason)
+    raise _failure(call, resp)
+
+
+async def _may_read_requests(access_token: str) -> bool:
+    """Whether a live token holds the scope; TokenRejected for one that is not live."""
+    call = "scope"
+    resp = await _send(call, "GET", "/api/oauth/me", token=access_token)
+    if resp.status_code in (401, 404):
+        raise TokenRejected(f"{call}: answered {resp.status_code}")
+    scope = _body(resp).get("scope")
+    if resp.status_code != 200 or not isinstance(scope, str):
+        raise _failure(call, resp)
+    return _REQUESTS_SCOPE in scope.split()
+
+
+def _field_codes(resp: httpx.Response) -> set[str]:
+    fields = _error(resp).get("fields")
+    entries = [e for value in fields.values() if isinstance(value, list) for e in value] if _is_dict(fields) else []
+    return {e["code"] for e in entries if _is_dict(e) and isinstance(e.get("code"), str)}
+
+
+def _is_dict(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+def is_file_link(url: object) -> bool:
+    """Whether this is DrukArmy's own file: its API or its storage, over https."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and port in (None, 443)
+        and parts.username is None
+        and (host == urlsplit(API_BASE).hostname or host.endswith(_STORAGE_HOST))
+    )
+
+
+async def download_picture(url: str) -> bytes:
+    """A picture by the link an answer gave. No token goes with it, and every redirect is checked."""
+    call = "picture"
+    client = _shared_http_client or httpx.AsyncClient()
+    try:
+        for _ in range(_MAX_REDIRECTS + 1):
+            if not is_file_link(url):
+                raise DrukArmyError(f"{call}: not a DrukArmy address")
+            async with client.stream(
+                "GET", url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, follow_redirects=False
+            ) as resp:
+                if resp.has_redirect_location:
+                    url = str(resp.url.join(resp.headers["Location"]))
+                    continue
+                if resp.status_code != 200:
+                    raise DrukArmyError(f"{call}: answered {resp.status_code}")
+                data = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    data += chunk
+                    if len(data) > MAX_PICTURE_BYTES:
+                        raise DrukArmyError(f"{call}: too large")
+                return bytes(data)
+        raise DrukArmyError(f"{call}: too many redirects")
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise DrukArmyError(f"{call}: no answer ({type(e).__name__})") from None
+    finally:
+        if client is not _shared_http_client:
+            await client.aclose()
 
 
 async def revoke(token: str) -> bool:

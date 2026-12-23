@@ -7,7 +7,7 @@ connection. Each step reads the stored state again under the lock, and no transa
 it waits for the lock or for DrukArmy.
 
 :func:`usable_token` is the only function that sends a refresh token; whatever asks DrukArmy for
-something takes its access token from there. The refresh token is NOT taken out of storage before it
+something does it through :func:`ask`, which takes its access token from there. The refresh token is NOT taken out of storage before it
 is sent (Kotushkin's way): when an answer is lost the token was either used or not, forgetting it
 loses the connection for certain, and sending it again loses it at worst.
 
@@ -28,6 +28,7 @@ import asyncio
 import logging
 import time
 import weakref
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -40,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.user import User
 from backend.app.services import drukarmy
 from backend.app.services.cloud_credentials import CredentialSnapshot, snapshot, write
-from backend.app.services.drukarmy import PairingState
+from backend.app.services.drukarmy import PairingState, RefusedFor
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,31 @@ def _refuse_unconnected(*, ended: bool) -> NoReturn:
     raise _refusal(409, "drukarmy_not_connected", "DrukArmy is not connected. Connect it in Settings.")
 
 
+def _refuse_requests(reason: RefusedFor) -> NoReturn:
+    """DrukArmy answers, and shows no requests: what the person can do about it."""
+    if reason is RefusedFor.SCOPE:
+        raise _refusal(
+            409,
+            "drukarmy_scope_missing",
+            "This DrukArmy connection does not let BamDude read print requests. "
+            "Disconnect the account in Settings and connect it again.",
+        )
+    if reason is RefusedFor.PRINTER:
+        raise _refusal(
+            409, "drukarmy_printer_missing", "DrukArmy shows no print requests until your profile there has a printer."
+        )
+    if reason is RefusedFor.COUNTRY:
+        raise _refusal(
+            409, "drukarmy_country_missing", "DrukArmy shows no print requests until your profile there has a country."
+        )
+    if reason is RefusedFor.GONE:
+        raise _refusal(404, "drukarmy_request_gone", "DrukArmy no longer offers this print request.")
+    raise _refusal(409, "drukarmy_no_access", "DrukArmy shows no print requests to this account: it is not a maker's.")
+
+
 def _fail(e: drukarmy.DrukArmyError, *, repeated: bool = False) -> NoReturn:
+    if isinstance(e, drukarmy.RequestsRefused):
+        _refuse_requests(e.reason)
     if not repeated:
         logger.warning("DrukArmy: %s", e)
     if isinstance(e, drukarmy.ClientRejected):
@@ -384,20 +409,28 @@ async def usable_token(db: AsyncSession, user: User, *, rejected: str | None = N
         return tokens.access
 
 
-async def account(db: AsyncSession, user: User) -> Connection:
-    """Ask DrukArmy who this is; what is stored after the answer."""
+async def ask[T](db: AsyncSession, user: User, call: Callable[[str], Awaitable[T]]) -> tuple[str, T]:
+    """Ask DrukArmy with this person's working token; one it refuses is refreshed once. The token
+    that worked, and the answer. No transaction is open while it asks, and every failure leaves here
+    as a refusal the person can read.
+    """
     token = await usable_token(db, user)
     try:
         try:
-            who = await drukarmy.identity(token)
+            return token, await call(token)
         except drukarmy.TokenRejected:
             token = await usable_token(db, user, rejected=token)
-            who = await drukarmy.identity(token)
+            return token, await call(token)
     except drukarmy.TokenRejected as e:
         logger.warning("DrukArmy: a token just issued is refused: %s", e)
         raise _refusal(502, "drukarmy_refused", "DrukArmy does not let this account in.") from e
     except drukarmy.DrukArmyError as e:
         _fail(e)
+
+
+async def account(db: AsyncSession, user: User) -> Connection:
+    """Ask DrukArmy who this is; what is stored after the answer."""
+    token, who = await ask(db, user, drukarmy.identity)
     await _remember(db, user, token, who)
     return await load(db, user)
 

@@ -1,4 +1,4 @@
-"""DrukArmy routes: a person's own account connection.
+"""DrukArmy routes: a person's own account connection, and the print requests it shows.
 
     GET  /drukarmy/status         what is stored, without asking DrukArmy
     POST /drukarmy/device/start   ask for a code (or return the one being approved)
@@ -6,17 +6,23 @@
     POST /drukarmy/device/cancel  drop the pairing
     GET  /drukarmy/account        ask DrukArmy who this is
     POST /drukarmy/disconnect     forget the connection, then close it at DrukArmy
+    GET  /drukarmy/requests           search the requests open to this person
+    GET  /drukarmy/requests/filters   what a section can be narrowed by, and how many it holds
+    GET  /drukarmy/requests/{id}      one request
+    GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
-The rules are ``services/drukarmy_connection``'s.
+The rules are ``services/drukarmy_connection``'s and ``services/drukarmy_requests``'s.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.auth import RequirePermission
+from backend.app.core.auth import RequirePermission, require_media_permission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.user import User
@@ -24,9 +30,14 @@ from backend.app.schemas.drukarmy import (
     DrukArmyDisconnectResponse,
     DrukArmyPairing,
     DrukArmyPollResponse,
+    DrukArmyRequestDetail,
+    DrukArmyRequestFilters,
+    DrukArmyRequestPage,
+    DrukArmySearch,
+    DrukArmySection,
     DrukArmyStatus,
 )
-from backend.app.services import drukarmy_connection
+from backend.app.services import drukarmy_connection, drukarmy_requests
 from backend.app.services.drukarmy_connection import Connection
 
 router = APIRouter(prefix="/drukarmy", tags=["drukarmy"])
@@ -88,3 +99,49 @@ async def get_account(db: AsyncSession = Depends(get_db), user: User = Depends(_
 async def disconnect(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     """Forget the connection here, then close it at DrukArmy."""
     return DrukArmyDisconnectResponse(revoked=await drukarmy_connection.disconnect(db, user))
+
+
+# --- Print requests ------------------------------------------------------------
+
+
+@router.get("/requests", response_model=DrukArmyRequestPage)
+async def list_requests(
+    wanted: Annotated[DrukArmySearch, Query()], db: AsyncSession = Depends(get_db), user: User = Depends(_person)
+):
+    """The requests DrukArmy offers this person, a page at a time."""
+    return await drukarmy_requests.search(db, user, wanted)
+
+
+@router.get("/requests/filters", response_model=DrukArmyRequestFilters)
+async def request_filters(
+    section: DrukArmySection = DrukArmySection.ENGINEERING,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_person),
+):
+    return await drukarmy_requests.filters(db, user, section)
+
+
+@router.get("/requests/{request_id}", response_model=DrukArmyRequestDetail)
+async def get_request(
+    request_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_person),
+):
+    return await drukarmy_requests.one(db, user, request_id)
+
+
+@router.get("/pictures/{key}")
+async def get_picture(
+    key: Annotated[str, Path(pattern=r"^[0-9a-f]{64}$")],
+    _user: User | None = Depends(require_media_permission(Permission.DRUKARMY_AUTH)),
+):
+    """A request's picture by the key an answer gave: no address from the client is ever fetched.
+
+    What a key names never changes, so the browser keeps it.
+    """
+    data, mime = await drukarmy_requests.picture(key)
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"},
+    )

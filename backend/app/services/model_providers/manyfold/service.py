@@ -60,6 +60,7 @@ from backend.app.services.model_providers.outbound import (
     OutboundRefused,
     PinnedOrigin,
 )
+from backend.app.utils.image_type import image_type
 
 logger = logging.getLogger(__name__)
 
@@ -102,13 +103,6 @@ MAX_QUERY_LENGTH = 200
 _TOKEN_MARGIN_SECONDS = 120
 _REFUSED_FOR_SECONDS = 30.0
 _CAPABLE_FOR_SECONDS = 3600.0
-
-_IMAGE_SIGNATURES = (
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"\xff\xd8\xff", "image/jpeg"),
-    (b"GIF87a", "image/gif"),
-    (b"GIF89a", "image/gif"),
-)
 
 # (base, client id, secret digest) -> (token, monotonic expiry)
 _token_cache: dict[tuple[str, str, str], tuple[str, float]] = {}
@@ -254,15 +248,6 @@ def _id_from(url: Any, pattern: re.Pattern[str]) -> str | None:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
-
-
-def image_type(head: bytes) -> str | None:
-    for signature, mime in _IMAGE_SIGNATURES:
-        if head.startswith(signature):
-            return mime
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp"
-    return None
 
 
 def is_importable_filename(filename: str) -> bool:

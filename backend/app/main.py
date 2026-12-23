@@ -15578,6 +15578,9 @@ PUBLIC_API_PATTERNS: tuple[re.Pattern[str], ...] = (
     # picture is addressed by model id — the request names no address — and is
     # fetched from the configured instance only.
     re.compile(r"^/api/v1/model-sources/manyfold/models/[A-Za-z0-9_-]{1,64}/preview$"),
+    # A DrukArmy request's picture, the same way: named by a key an answer gave, never by an
+    # address, and authenticated by the route's own media-token gate.
+    re.compile(r"^/api/v1/drukarmy/pictures/[0-9a-f]{64}$"),
 )
 
 
