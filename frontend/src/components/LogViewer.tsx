@@ -310,7 +310,7 @@ export function LogViewer({ visible = true }: { visible?: boolean }) {
                           [{log.logger_name}]
                         </span>
                         <span
-                          className={`flex-1 ${levelColors[log.level as LogLevel] || 'text-white/80'} ${
+                          className={`flex-1 ${levelColors[log.level as LogLevel] || 'text-white'} ${
                             !isEntryExpanded && hasMultiLine ? 'truncate' : ''
                           }`}
                         >

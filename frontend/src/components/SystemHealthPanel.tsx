@@ -46,7 +46,7 @@ function FindingCard({ finding }: { finding: LogFinding }) {
       </div>
 
       {fix && (
-        <div className="text-xs text-white/90 bg-bambu-dark-secondary rounded px-3 py-2">
+        <div className="text-xs text-white bg-bambu-dark-secondary rounded px-3 py-2">
           <span className="text-bambu-green font-medium">{t('systemHealth.fixLabel')}</span> {fix}
         </div>
       )}

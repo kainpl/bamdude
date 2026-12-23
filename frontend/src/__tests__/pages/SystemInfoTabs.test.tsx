@@ -181,9 +181,16 @@ describe('the discrepancy panel', () => {
     show('/system?tab=printers&printer_id=3&kind=header&target_id=7');
     await waitFor(() => expect(placed).toEqual(['print-state-3-header-7']));
     const panel = within(document.getElementById('print-state')!);
-    fireEvent.click(panel.getByRole('button', { name: 'Check again' }));
-    await waitFor(() => expect(api.getPrintStateIssues).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(panel.getByRole('button', { name: 'Check again' })).toBeEnabled());
+    // Held back, so that the panel really goes through «reading» and out of it again.
+    let answer = () => {};
+    vi.mocked(api.getPrintStateIssues).mockImplementation(() => new Promise((resolve) => {
+      answer = () => resolve({ ...ISSUES, issues: [stale] } as never);
+    }));
+    const again = panel.getByRole('button', { name: 'Check again' });
+    fireEvent.click(again);
+    await waitFor(() => expect(again).toBeDisabled());
+    answer();
+    await waitFor(() => expect(again).toBeEnabled());
     expect(placed).toHaveLength(1);
   });
 });

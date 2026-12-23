@@ -82,7 +82,7 @@ export function PrintersTable({ info, printers, canDiagnose, loading, failed }: 
               <tr key={row.id} className="border-t border-bambu-dark-tertiary" data-testid="info-printer">
                 <td className="py-1.5 pr-3 font-medium text-white [overflow-wrap:anywhere]">
                   {row.name}
-                  {row.address && <span className="block text-xs font-normal text-bambu-gray sm:hidden">{row.address}</span>}
+                  {row.address && <span className="block whitespace-nowrap text-xs font-normal text-bambu-gray sm:hidden">{row.address}</span>}
                 </td>
                 <td className="hidden py-1.5 pr-3 text-bambu-gray sm:table-cell">{row.model ?? '–'}</td>
                 {printers && <td className="hidden py-1.5 pr-3 text-bambu-gray tabular-nums sm:table-cell">{row.address ?? '–'}</td>}

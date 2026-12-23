@@ -1,4 +1,4 @@
-import { useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export interface WorkshopTabItem<V extends string> {
@@ -80,18 +80,31 @@ export function WorkshopTabs<V extends string>({
   const movable = (v: V) => items.some((item) => item.value === v && !item.disabled);
   const stop = roving && roving.forValue === value && movable(roving.at) ? roving.at : value;
 
-  /** Focus a tab and bring it into the strip's own view — the strip scrolls, the page never does. */
-  const focusTab = (target: V) => {
+  /** Bring a tab into the strip's own view — the strip scrolls, the page never does. */
+  const reveal = (target: V) => {
     const el = tabs.current.get(target);
-    if (!el) return;
-    el.focus({ preventScroll: true });
     const box = scroller.current;
-    if (!box) return;
+    if (!el || !box) return;
     if (el.offsetLeft < box.scrollLeft) box.scrollLeft = el.offsetLeft;
     else if (el.offsetLeft + el.offsetWidth > box.scrollLeft + box.clientWidth) {
       box.scrollLeft = el.offsetLeft + el.offsetWidth - box.clientWidth;
     }
   };
+
+  const focusTab = (target: V) => {
+    tabs.current.get(target)?.focus({ preventScroll: true });
+    reveal(target);
+  };
+
+  // An address may open a tab a phone's strip has no room for, and counts that come later push it out again.
+  // Only then: any other render leaves the strip where the person scrolled it.
+  const revealed = useRef<{ value: V; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const width = scroller.current?.scrollWidth ?? 0;
+    if (revealed.current?.value === value && revealed.current.width === width) return;
+    revealed.current = { value, width };
+    reveal(value);
+  });
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const enabled = items.filter((item) => !item.disabled);
