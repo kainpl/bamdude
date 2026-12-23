@@ -68,10 +68,10 @@ export function useSupportBundle(allowed: boolean) {
     adopt(null);
   };
 
-  /** The failure was read: only it goes, a bundle that is still there stays. */
+  /** The failure was read: a refused start and a bundle that came to nothing go together, one still being built or ready stays. */
   const acknowledge = () => {
-    if (error) setError(null);
-    else dismiss();
+    setError(null);
+    if (!error || lost || (isTerminal(job) && job?.phase !== 'ready')) dismiss();
   };
 
   const building = starting || (job !== null && !lost && !isTerminal(job));

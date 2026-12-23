@@ -376,6 +376,24 @@ describe('the support bundle on the other tabs', () => {
     fireEvent.click(tab(/^Overview/));
     expect(screen.queryByText('The support bundle was not built or not saved')).not.toBeInTheDocument();
   });
+
+  it('one press lets go of a failed bundle and of a refused new start', async () => {
+    vi.spyOn(supportApi, 'createSupportBundleJob')
+      .mockResolvedValueOnce(job({ phase: 'failed', failed: 1 }))
+      .mockRejectedValueOnce(new Error('no space'));
+    show('/system?tab=support');
+    const start = await screen.findByRole('button', { name: 'Download' });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    fireEvent.click(tab(/^Data/));
+    await screen.findByText('The support bundle was not built or not saved');
+    fireEvent.click(tab(/^Support/));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(await screen.findByText('no space')).toBeInTheDocument();
+    fireEvent.click(tab(/^Data/));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('The support bundle was not built or not saved')).not.toBeInTheDocument();
+  });
 });
 
 describe('one compact style', () => {
