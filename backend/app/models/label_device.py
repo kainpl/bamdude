@@ -53,8 +53,9 @@ class LabelDevice(Base):
     #: The bridge is answering but the printer behind it is not. Two different
     #: failures with two different fixes, so they are two different fields.
     printer_reachable: Mapped[bool] = mapped_column(Boolean, default=False)
-    #: The resolution the device prints at: 8 for every Niimbot a bridge speaks to,
-    #: 300 dpi for a Brother QL. A label is drawn at the device's own resolution (m305).
+    #: The resolution the device prints at: a bridge's printer as it was last reported
+    #: (8 for a 203 dpi Niimbot, 300 dpi for an M2_H), 300 dpi for a Brother QL. A label
+    #: is drawn at the device's own resolution (m305).
     dots_per_mm: Mapped[float] = mapped_column(Float, default=8.0, server_default="8")
     #: A network printer's medium, a code of ``label_printers.brother_ql_media.TAPES``;
     #: a bridge reports its cassette instead (m305).

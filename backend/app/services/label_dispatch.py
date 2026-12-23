@@ -33,14 +33,30 @@ from backend.app.services.label_template import FIT_TOLERANCE_MM, LabelTemplateS
 
 logger = logging.getLogger(__name__)
 
-#: 203 dpi: every Niimbot a bridge speaks to. The resolution is the device's own
-#: (``LabelDevice.dots_per_mm``, m305); this is the value a bridge row carries.
+#: 203 dpi: most Niimbots a bridge speaks to, and what a new row starts from. The resolution
+#: is the device's own (``LabelDevice.dots_per_mm``, m305): ``reported_dots_per_mm``.
 DOTS_PER_MM = 8.0
+_DPI = 203
+#: The models a bridge up to 0.2.3 prints on without saying their resolution, by its own
+#: name for them. A later bridge reports ``dpi`` and needs no entry here.
+_DPI_BY_MODEL = {"M2_H": 300}
 
 
 def device_dots_per_mm(device: LabelDevice) -> float:
     """The resolution this device prints at."""
     return float(device.dots_per_mm or DOTS_PER_MM)
+
+
+def reported_dots_per_mm(report: LabelDeviceReport) -> float | None:
+    """The resolution a bridge's report gives its printer, or None when it says nothing of it.
+
+    ⚠️ None keeps what the row holds: a printer that is switched off reports no model, and
+    a label queued meanwhile must still be drawn for the head it will be printed with.
+    """
+    dpi = report.dpi or (_DPI_BY_MODEL.get(report.model, _DPI) if report.model else None)
+    if dpi is None:
+        return None
+    return DOTS_PER_MM if dpi == _DPI else dpi / 25.4
 
 
 #: A bridge naming a network printer, or a network printer's own mark.
@@ -359,6 +375,7 @@ __all__ = [
     "enqueue_jobs",
     "render_job_png",
     "render_options",
+    "reported_dots_per_mm",
     "resolve_cassette",
     "resolve_template",
     "upsert_device",
@@ -407,6 +424,9 @@ async def upsert_device(
         "cassette_width_mm": width,
         "cassette_height_mm": height,
     }
+    dots_per_mm = reported_dots_per_mm(report)
+    if dots_per_mm is not None:
+        reported["dots_per_mm"] = dots_per_mm
 
     if device is None:
         device = LabelDevice(installation_id=report.installation_id, enabled=False, last_seen_at=_now(), **reported)

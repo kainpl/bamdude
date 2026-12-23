@@ -151,6 +151,9 @@ class LabelDeviceReport(BaseModel):
     driver: str = "niimbot"
     model: str | None = None
     protocol_version: int | None = None
+    #: The print head's resolution (bridges after 0.2.3). None: an older bridge, or a
+    #: printer that did not answer – see ``label_dispatch.reported_dots_per_mm``.
+    dpi: int | None = Field(default=None, ge=100, le=1200)
     transport: str | None = None
     address: str | None = None
     app_version: str | None = None
