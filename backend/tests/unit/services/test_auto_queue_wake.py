@@ -49,7 +49,7 @@ async def _candidates(printers, *, connected, awaiting=frozenset(), busy=frozens
         ),
         patch("backend.app.services.printer_manager.printer_manager", _FakePM(connected, awaiting)),
     ):
-        return await offline_candidates_for(None, SimpleNamespace(id=1), set(busy))
+        return await offline_candidates_for(None, SimpleNamespace(id=1, require_previous_success=False), set(busy))
 
 
 @pytest.mark.asyncio
@@ -95,7 +95,7 @@ class TestTheCandidateSetIsTheMatchersOwn:
             ) as spy,
             patch("backend.app.services.printer_manager.printer_manager", _FakePM(set())),
         ):
-            await offline_candidates_for(None, SimpleNamespace(id=1), set())
+            await offline_candidates_for(None, SimpleNamespace(id=1, require_previous_success=False), set())
 
         assert spy.called
 
@@ -120,7 +120,9 @@ async def _ordered(printers, pick_order):
         patch("backend.app.services.printer_manager.printer_manager", _ModelPM(set())),
         patch("backend.app.services.auto_queue_eligibility.printer_manager", _ModelPM(set())),
     ):
-        return await offline_candidates_for(None, SimpleNamespace(id=1), set(), pick_order=pick_order)
+        return await offline_candidates_for(
+            None, SimpleNamespace(id=1, require_previous_success=False), set(), pick_order=pick_order
+        )
 
 
 @pytest.mark.asyncio
@@ -171,7 +173,7 @@ class TestTheWakeOrderIsThePickOrder:
 
         with patch("backend.app.services.auto_queue_scheduler.offline_candidates_for", fake):
             woke = await AutoQueueScheduler()._wake_offline_printer(
-                None, SimpleNamespace(id=1), set(), pick_order=pick_order
+                None, SimpleNamespace(id=1, require_previous_success=False), set(), pick_order=pick_order
             )
 
         assert woke is False

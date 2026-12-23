@@ -45,6 +45,8 @@ class TestEverySiteSaysWhy:
             "powering_on",
             "power_on_failed",
             "offline",
+            # Switched off with a plate nobody has confirmed: not woken for it (upstream #3345).
+            "plate_not_cleared",
             "not_idle",
             "drying",
             "dispatched",

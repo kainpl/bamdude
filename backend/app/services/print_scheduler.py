@@ -1010,6 +1010,19 @@ class PrintScheduler:
                 reason_code = None
                 from backend.app.services.order_resources import allowed
 
+                # What this printer's auto-on plugs could wake, and whether waking it is worth it: a plate nobody
+                # has confirmed yet holds its queue switched on or off (upstream #3345). ``printer_idle`` already
+                # knows a plate the printer ejects itself.
+                wake_phase = None if printer_connected else self._power_on_phase(printer_id)
+                wake_plugs = [] if printer_connected else self._wake_plugs(await self._get_smart_plugs(db, printer_id))
+                wake_held_by_plate = bool(
+                    wake_plugs
+                    and wake_phase is None
+                    and rpc
+                    and not printer_idle
+                    and printer_manager.is_awaiting_plate_clear(printer_id)
+                )
+
                 offline_wait: FilamentWait | None = None
                 if not await allowed(db, item.project_id, printer_id, project_line_id=item.project_line_id):
                     new_reason = "Order printer restrictions changed"
@@ -1028,11 +1041,12 @@ class PrintScheduler:
                     # auto-off would only switch the printer off again.
                     new_reason = offline_wait.reason
                     reason_code = offline_wait.code
+                elif wake_held_by_plate:
+                    new_reason = "Plate not cleared"
+                    reason_code = "plate_not_cleared"
                 elif not printer_connected:
                     # A printer this tier switched on is still booting: say so rather than "offline".
-                    new_reason = (
-                        _POWERING_ON_REASON if self._power_on_phase(printer_id) == "booting" else "Printer offline"
-                    )
+                    new_reason = _POWERING_ON_REASON if wake_phase == "booting" else "Printer offline"
                     reason_code = "printer_offline"
                 elif printer_id in self._spool_reads:
                     # Its AMS reads the spools loaded during a print (C25); the job is matched to them once read.
@@ -1079,12 +1093,23 @@ class PrintScheduler:
                 # idle in transaction, and with no cool-off for a printer that never
                 # comes up.
                 if not printer_connected:
-                    plugs = await self._get_smart_plugs(db, printer_id)
-                    auto_on_plugs = self._wake_plugs(plugs)
-                    if not auto_on_plugs:
+                    if not wake_plugs:
                         mark_busy(printer_id, "offline")
                         continue
-                    phase = self._power_on_phase(printer_id)
+                    if wake_held_by_plate:
+                        # Left off: it would boot and wait for the same confirmation, which can be given while
+                        # it is off; the next pass then switches it on.
+                        mark_busy(printer_id, "plate_not_cleared")
+                        continue
+                    phase = wake_phase
+                    if phase is None and not await self._previous_success_gate_passes(db, item, printer_id):
+                        # Asked before the wake: a printer is not switched on for a job this gate refuses
+                        # (upstream #3965).
+                        if await self._skip_for_failed_previous_print(db, item, bases[item.id], printer_id):
+                            heads_taken.discard(printer_id)
+                        else:
+                            mark_busy(printer_id, "verdict_changed")
+                        continue
                     if phase is None and await self._offline_nozzle_mismatch(
                         db, item, printer_id, offline_feeds, requirements_cache
                     ):
@@ -1093,7 +1118,7 @@ class PrintScheduler:
                         mark_busy(printer_id, "offline")
                         continue
                     if phase is None:
-                        phase = await self._begin_power_on(db, printer_id, auto_on_plugs[0])
+                        phase = await self._begin_power_on(db, printer_id, wake_plugs[0])
                         if phase == "booting":
                             await self._wait(db, item, "printer_offline", _POWERING_ON_REASON)
                     if phase == "booting":
@@ -1151,17 +1176,12 @@ class PrintScheduler:
                 # last moment before the item is prepared, so it reads the most
                 # recent outcome on this printer rather than one from whenever
                 # the item was queued.
-                if item.require_previous_success and not await self.previous_print_succeeded(db, printer_id, item.id):
-                    # V1, proved under the lane (G03 B, A8): the row is still the head the pass judged and the
-                    # gate is still shut in the verdict's own transaction.
-                    outcome = await self._verdict_skip(db, item, bases[item.id], printer_id)
-                    if not outcome.written:
+                if not await self._previous_success_gate_passes(db, item, printer_id):
+                    if await self._skip_for_failed_previous_print(db, item, bases[item.id], printer_id):
+                        # The skipped head is no longer next: the row behind it is judged in this pass.
+                        heads_taken.discard(printer_id)
+                    else:
                         mark_busy(printer_id, "verdict_changed")
-                        continue
-                    # The skipped head is no longer next: the row behind it is judged in this pass.
-                    heads_taken.discard(printer_id)
-                    # The verdict told the operator, after its commit and only because it wrote.
-                    logger.info("Skipped queue item %s — the previous print on printer %s failed", item.id, printer_id)
                     continue
 
                 # Resolve the AMS mapping when it's missing OR unresolved (all -1).
@@ -3677,6 +3697,24 @@ class PrintScheduler:
         writer, which the verdict's lane would then wait behind)."""
         if db.in_transaction():
             await db.commit()
+
+    async def _previous_success_gate_passes(self, db: AsyncSession, item: PrintQueueItem, printer_id: int) -> bool:
+        """Whether the job's "only after a successful previous print" lets it start on this printer now."""
+        return not item.require_previous_success or await self.previous_print_succeeded(db, printer_id, item.id)
+
+    async def _skip_for_failed_previous_print(
+        self, db: AsyncSession, item: PrintQueueItem, basis: str, printer_id: int
+    ) -> bool:
+        """Skip the head the gate refuses; whether it was written.
+
+        V1, proved under the lane (G03 B, A8): the row is still the head the pass judged and the gate is still
+        shut in the verdict's own transaction. The verdict tells the operator, after its commit and only
+        because it wrote.
+        """
+        outcome = await self._verdict_skip(db, item, basis, printer_id)
+        if outcome.written:
+            logger.info("Skipped queue item %s — the previous print on printer %s failed", item.id, printer_id)
+        return outcome.written
 
     async def _verdict_skip(self, db: AsyncSession, item: PrintQueueItem, basis: str, printer_id: int) -> VerdictResult:
         """V1: the previous-success gate skips the head — only while the gate is still shut, asked again in the

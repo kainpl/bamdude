@@ -242,6 +242,7 @@
 - **A proxied virtual printer no longer loses its connection when a message arrives in pieces.** In Proxy mode, an MQTT message whose length field was split between two network reads was read wrongly, and the slicer's connection broke. BamDude now waits for the rest of the message.
 - **A print with many filaments is archived on PostgreSQL.** The archive keeps a print's materials and colours as lists, and on PostgreSQL a list longer than 50 characters – about seven colours – was refused, so the print had no archive. Up to 500 characters are now stored, enough for 32 filaments.
 - **Skipped objects belong to the print they were skipped in.** A P1S reports its skipped objects only in a full status, so the next print could open with the last print's objects marked as skipped; and loading a running print's objects again, after a BamDude restart for one, cleared the marks the printer had just reported. The list is now emptied when a new print starts, and only then.
+- **The queue no longer switches a printer on for a job it cannot start.** With auto power-on, a switched-off printer whose plate nobody had confirmed was powered on, booted and then waited for that confirmation; it now stays off, and the job waits with «Plate not cleared». Clear the plate – that works while the printer is off – and the queue switches it on. A printer whose last print failed is no longer switched on for a job that runs only after a successful print: its own queue skips the job, and the AutoQueue looks for another printer.
 
 ### Security
 

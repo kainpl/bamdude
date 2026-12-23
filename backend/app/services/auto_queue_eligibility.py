@@ -14,8 +14,8 @@ current scheduler tick, pick the printer whose queue the item should join:
    item was queued with, and the same one dispatch asks again.
 6. Satisfies ``filament_overrides``: when an override has
    ``force_color_match=True``, the printer must have the type and the colour
-   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot — and the same ``tray_info_idx`` when both
-   sides carry one, so PLA Basic/Matte/Silk are not interchangeable.
+   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot. Whether another
+   profile of the same material will do is the item's own «allow base material match», not this flag.
    Without the flag, color matches are counted as a preference and the
    highest-scoring printer wins.
 
@@ -81,6 +81,7 @@ from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
 from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
 from backend.app.services.offline_feed import offline_nozzle_mismatch, offline_shortfall
+from backend.app.services.previous_print_gate import blocking_failure_queue_ids
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
 from backend.app.services.printer_manager import printer_manager
@@ -403,6 +404,8 @@ async def offline_candidates_for(
     ⚠️ A printer **awaiting plate-clear acknowledgement is excluded**. Waking it
     buys nothing: it boots into IDLE and is held by that gate anyway. The flag
     is ours and persisted, so it is readable while the printer is still off.
+    So is a printer whose last print failed, for a job that runs only after a
+    successful one: the router refuses it switched on as well (upstream #3965).
 
     **In the printer order** (C01, upstream #3480 / #2915): exact-model printers before compatible
     ones, as ``printers_for_item`` lists them, and inside each group by ``pick_order``, then the
@@ -417,6 +420,9 @@ async def offline_candidates_for(
         for p in printers
         if p.id not in busy_printers and not _pm.is_connected(p.id) and not _pm.is_awaiting_plate_clear(p.id)
     ]
+    if candidates and item.require_previous_success:
+        failed = await blocking_failure_queue_ids(db, [p.id for p in candidates])
+        candidates = [p for p in candidates if p.id not in failed]
     if len(candidates) > 1:
         if pick_order is None:
             pick_order = await read_pick_order(db, now=datetime.now(timezone.utc))
