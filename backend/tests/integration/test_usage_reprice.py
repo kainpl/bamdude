@@ -388,6 +388,43 @@ class TestAFreeSpool:
 
         assert await self._figures(db_session, archive_id, row_id) == (0.0, 0.0)
 
+    @pytest.mark.parametrize(("second_price", "cost"), [(0.0, 0.0), (20.0, 1.0)])
+    async def test_two_spools_of_one_print_corrected_one_after_the_other(
+        self, async_client: AsyncClient, db_session, printer_factory, archive_factory, second_price, cost
+    ):
+        """The first correction moves the print off the plain estimate; the second must still find its own share."""
+        db_session.add(Settings(key="default_filament_cost", value="25"))
+        printer = await printer_factory()
+        first = await _spool(db_session, 0.0)
+        second = await _spool(db_session, second_price)
+        archive = await archive_factory(printer.id, print_name="Two", filament_used_grams=100.0, cost=2.5)
+        row = await _row(db_session, first, archive, 50.0, None)
+        await _row(db_session, second, archive, 50.0, None)
+        await db_session.commit()
+        archive_id, row_id, spool_ids = archive.id, row.id, (first.id, second.id)
+
+        costs = []
+        for spool_id in spool_ids:
+            await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+            costs.append((await self._figures(db_session, archive_id, row_id))[0])
+
+        assert costs == [1.25, cost]
+
+    async def test_a_stopped_print_whose_estimate_was_rounded_twice_is_corrected(
+        self, async_client: AsyncClient, db_session, booked_before
+    ):
+        """round(round(10.2 g) * share): a cent off the farm rate over the grams that were left."""
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+        # 10.22 g estimated 0.26, stopped at 3.37 g: 0.26 * 3.37 / 10.22 = 0.09, the rate says 0.084.
+        archive.filament_used_grams, archive.cost = 3.37, 0.09
+        row.weight_used = 3.4
+        await db_session.commit()
+
+        await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+
+        assert await self._figures(db_session, archive_id, row_id) == (0.0, 0.0)
+
     async def test_a_cost_a_person_typed_stays(self, async_client: AsyncClient, db_session, booked_before):
         spool, archive, row = booked_before
         spool_id, archive_id, row_id = spool.id, archive.id, row.id

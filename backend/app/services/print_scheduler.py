@@ -435,6 +435,8 @@ _SCHEDULED_WAIT_MESSAGE = "Scheduled start"
 _MAINTENANCE_REASON = "Printer in maintenance mode"
 # A swap printer's plate changer has no plate left (upstream #3575, G02 N14): its queue holds until a refill.
 _PLATE_CHANGER_EMPTY_REASON = "Plate changer empty"
+#: The waits a printer-wide hold writes on every row of the queue, not on its next one alone.
+_PRINTER_HOLD_CODES = frozenset({"ha_sensor", "maintenance", "plate_changer_empty", *print_storage_hold.WAIT_TEXT})
 
 
 @dataclass
@@ -962,6 +964,10 @@ class PrintScheduler:
                 # unless an earlier row of the same printer already was (G03 E2).
                 if printer_id in heads_taken:
                     skip_reasons["not_next"] = skip_reasons.get("not_next", 0) + 1
+                    if item.waiting_reason_code in _PRINTER_HOLD_CODES:
+                        # Such a hold marks every row of the printer and is over: only the head's own checks
+                        # would clear it, and this row is not the head.
+                        await self._wait(db, item, None, None)
                     continue
                 heads_taken.add(printer_id)
 
@@ -1024,18 +1030,21 @@ class PrintScheduler:
                 # knows a plate the printer ejects itself.
                 wake_phase = None if printer_connected else self._power_on_phase(printer_id)
                 wake_plugs = [] if printer_connected else self._wake_plugs(await self._get_smart_plugs(db, printer_id))
-                wake_held_by_plate = bool(
-                    wake_plugs
-                    and wake_phase is None
+                wake_held_by_plate = (
+                    not printer_connected
                     and rpc
                     and not printer_idle
-                    and printer_manager.is_awaiting_plate_clear(printer_id)
+                    and await self.left_off_for_its_plate(db, printer_id)
                 )
 
                 offline_wait: FilamentWait | None = None
                 if not await allowed(db, item.project_id, printer_id, project_line_id=item.project_line_id):
                     new_reason = "Order printer restrictions changed"
                     reason_code = "order_resources"
+                elif wake_held_by_plate:
+                    # Before the filament, as on a printer that is on: nothing starts there until it is confirmed.
+                    new_reason = "Plate not cleared"
+                    reason_code = "plate_not_cleared"
                 elif (
                     not printer_connected
                     and filament_first
@@ -1050,9 +1059,6 @@ class PrintScheduler:
                     # auto-off would only switch the printer off again.
                     new_reason = offline_wait.reason
                     reason_code = offline_wait.code
-                elif wake_held_by_plate:
-                    new_reason = "Plate not cleared"
-                    reason_code = "plate_not_cleared"
                 elif not printer_connected:
                     # A printer this tier switched on is still booting: say so rather than "offline".
                     new_reason = _POWERING_ON_REASON if wake_phase == "booting" else "Printer offline"
@@ -2881,6 +2887,16 @@ class PrintScheduler:
         """:meth:`_is_printer_idle`, for the downtime waits: under the farm's startup pause no pass
         judges the queue, and they judge each printer as this pass would."""
         return self._is_printer_idle(printer_id, require_plate_clear=require_plate_clear)
+
+    async def left_off_for_its_plate(self, db: AsyncSession, printer_id: int) -> bool:
+        """Whether a switched-off printer whose plate gate is armed is left off until the plate is confirmed
+        (upstream #3345): one of its plugs could wake it and no wake of it is under way. The queue pass and the
+        downtime waits under the farm's startup pause ask it, after the plate's own conditions."""
+        return bool(
+            printer_manager.is_awaiting_plate_clear(printer_id)
+            and self._power_on_phase(printer_id) is None
+            and self._wake_plugs(await self._get_smart_plugs(db, printer_id))
+        )
 
     def drying_holds_queue(self, printer_id: int) -> bool:
         """Whether the printer's queue waits for a drying cycle (the downtime waits ask it under the

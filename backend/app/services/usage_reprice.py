@@ -33,7 +33,7 @@ from backend.app.core.database import take_write_lock
 from backend.app.models.archive import PrintArchive
 from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
-from backend.app.services.filament_cost import cost_of, default_rate_per_kg, usage_cost
+from backend.app.services.filament_cost import default_rate_per_kg, usage_cost
 
 logger = logging.getLogger(__name__)
 
@@ -104,23 +104,33 @@ def _booked_at_this_price(grams: float | None, booked: float, spool_price, defau
 async def _estimate_shares(db: AsyncSession, first_priced: dict[int, float], default_rate: float) -> dict[int, float]:
     """What the farm rate already charged, per archive, for grams whose rows get their first cost now.
 
-    A print whose rows all had no cost kept the estimate it was created with, its whole weight at the farm
-    rate (a spool priced 0 was booked that way before upstream #4011). Its rows' new cost REPLACES that
-    share of the estimate; added on top, the print would pay for the same grams twice. Only a cost that is
-    exactly that estimate is read so: a figure a person typed is theirs, and a print with a priced row was
-    never on the estimate. Asked before any row is rewritten.
+    A print whose rows had no cost kept the estimate it was created with, its whole weight at the farm rate (a
+    spool priced 0 was booked that way before upstream #4011). Its rows' new cost REPLACES that share of the
+    estimate; added on top, the print would pay for the same grams twice. The estimate is what the print costs
+    beside its priced rows, so a print of two such spools is corrected one spool at a time. Only a figure that
+    IS the farm rate over the grams no row priced is read so, to the cents its roundings can move it (a stopped
+    print's was rounded twice): a figure a person typed is theirs, and a rate changed since leaves the cost
+    unrecognisable. Asked before any row is rewritten.
     """
-    if not first_priced:
+    if not first_priced or default_rate <= 0:
         return {}
-    had_cost = set(
-        await db.scalars(
-            select(SpoolUsageHistory.archive_id).where(
+    priced = {
+        archive_id: (count, cost, grams)
+        for archive_id, count, cost, grams in await db.execute(
+            select(
+                SpoolUsageHistory.archive_id,
+                func.count(),
+                func.sum(SpoolUsageHistory.cost),
+                func.sum(SpoolUsageHistory.weight_used),
+            )
+            .where(
                 SpoolUsageHistory.archive_id.in_(first_priced),
                 SpoolUsageHistory.cost.is_not(None),
                 SpoolUsageHistory.print_contribution_filter(),
             )
+            .group_by(SpoolUsageHistory.archive_id)
         )
-    )
+    }
     shares: dict[int, float] = {}
     rows = await db.execute(
         select(PrintArchive.id, PrintArchive.cost, PrintArchive.filament_used_grams).where(
@@ -128,10 +138,16 @@ async def _estimate_shares(db: AsyncSession, first_priced: dict[int, float], def
         )
     )
     for archive_id, cost, grams in rows:
-        estimate = cost_of(grams, default_rate)
-        if archive_id in had_cost or cost is None or estimate is None or abs(cost - estimate) > 0.005:
+        count, priced_cost, priced_grams = priced.get(archive_id, (0, 0.0, 0.0))
+        unpriced_grams = (grams or 0.0) - (priced_grams or 0.0)
+        if cost is None or unpriced_grams <= 0:
             continue
-        shares[archive_id] = cost * min(1.0, first_priced[archive_id] / grams)
+        estimate = cost - priced_cost
+        # A cent for the estimate's own two roundings; per priced row, its cost's and its grams' (0.1 g).
+        slack = 0.0101 + count * (0.005 + 0.05 * default_rate / 1000.0)
+        if estimate <= 0 or abs(estimate - unpriced_grams * default_rate / 1000.0) > slack:
+            continue
+        shares[archive_id] = estimate * min(1.0, first_priced[archive_id] / unpriced_grams)
     return shares
 
 

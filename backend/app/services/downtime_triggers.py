@@ -275,7 +275,8 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
     Each printer's head is its first due row (pending, due, no manual start) of its own queue —
     neither paused, nor stopped, nor in error — as the pass takes it. A printer sits out when the
     pass would give it no person's reason: out of service, a durable claim on it (the run before is
-    not settled yet), a sensor interlock, an order that may not use it, not connected. Then, as the
+    not settled yet), a sensor interlock, an order that may not use it, not connected – unless the pass
+    leaves it off for its plate (``scheduler.left_off_for_its_plate``), which is a plate wait. Then, as the
     pass decides: not idle (``scheduler.printer_is_idle``, an auto-eject run's automatic answer
     counted idle), it waits for its plate when the gate is armed, it asks for a cleared plate, it
     stands and no drying cycle holds its queue — else for nothing; idle, it waits for the pause
@@ -348,13 +349,15 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
             continue
         if not await allowed(db, head.project_id, printer_id, project_line_id=head.project_line_id):
             continue
-        if not printer_manager.is_connected(printer_id):
-            continue
         require_plate_clear = head.require_plate_clear is not False
         idle = scheduler.printer_is_idle(printer_id, require_plate_clear=require_plate_clear)
         if not idle and printer_manager.is_awaiting_plate_clear(printer_id):
             printer = await db.get(Printer, printer_id)
             idle = bool(printer and await automatic_predecessor(db, printer))
+        if not printer_manager.is_connected(printer_id):
+            if require_plate_clear and not idle and await scheduler.left_off_for_its_plate(db, printer_id):
+                plate[printer_id] = head.awaiting_plate_clear_archive_id
+            continue
         if not idle:
             status = printer_manager.get_status(printer_id)
             if (

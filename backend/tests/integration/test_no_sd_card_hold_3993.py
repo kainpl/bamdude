@@ -110,6 +110,27 @@ class TestThePrintersOwnQueue:
         )
         assert (row.status, row.waiting_reason_code, row.waiting_reason) == ("pending", code, text)
 
+    async def test_the_card_put_in_clears_the_wait_of_every_row(
+        self, db_session, printer_factory, dispatcher, monkeypatch
+    ):
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="P1S")
+        db_session.add_all([PrintQueueItem(queue_id=printer.id, position=position) for position in (1, 2, 3)])
+        await db_session.commit()
+        printer_id = printer.id
+        monkeypatch.setattr(print_pass, "preflight_item", AsyncMock(return_value=None))
+
+        async def codes(card):
+            elig, sched = _patch_printer_manager({printer_id}, {printer_id: _status(card)})
+            with elig, sched:
+                await dispatcher.check_queue()
+            await db_session.rollback()
+            return list(
+                await db_session.scalars(select(PrintQueueItem.waiting_reason_code).order_by(PrintQueueItem.position))
+            )
+
+        assert await codes(SDCARD_NONE) == [NO_CARD] * 3
+        assert await codes(SDCARD_NORMAL) == [None] * 3
+
 
 class TestTheAutoQueue:
     async def test_places_the_job_on_the_printer_with_a_card(

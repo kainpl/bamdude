@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.print_queue import PrintQueueItem
-from backend.app.services import order_auto_eject, print_scheduler as print_pass
+from backend.app.services import downtime_triggers, order_auto_eject, print_scheduler as print_pass
 from backend.app.services.auto_queue_eligibility import offline_candidates_for
 from backend.tests.integration.queue_test_database import test_engine  # noqa: F401
 from backend.tests.integration.test_auto_queue_scheduler import _make_printer_with_queue, _patch_printer_manager
@@ -105,6 +105,28 @@ class TestThePlate:
         await _pass(dispatcher, awaiting={printer.id})
 
         dispatcher._begin_power_on.assert_awaited_once()
+
+    @pytest.mark.parametrize("plugs", [[SimpleNamespace(id=1)], []])
+    async def test_the_startup_pause_reads_the_printer_as_the_pass_does(
+        self, db_session, printer_factory, archive_factory, dispatcher, monkeypatch, plugs
+    ):
+        """The downtime journal's plate wait: left off for its plate, or simply off -- the same answer both ways."""
+        printer = await _printer(db_session, printer_factory)
+        printer.awaiting_plate_clear_archive_id = (await archive_factory(printer.id, filename="b.gcode.3mf")).id
+        item = PrintQueueItem(queue_id=printer.id, position=1)
+        db_session.add(item)
+        await db_session.commit()
+        printer_id, item_id = printer.id, item.id
+        monkeypatch.setattr(dispatcher, "_wake_plugs", lambda _plugs: plugs)
+        monkeypatch.setattr(print_pass, "scheduler", dispatcher)
+
+        elig, sched = _patch_printer_manager(set(), awaiting_ids={printer_id})
+        with elig, sched:
+            await dispatcher.check_queue()
+            plate, farm_hold, _changer = await downtime_triggers._waiting_under_the_hold(db_session, datetime.utcnow())
+
+        marked = (await _row(db_session, item_id)).waiting_reason_code == "plate_not_cleared"
+        assert (marked, set(plate), farm_hold) == (bool(plugs), {printer_id} if plugs else set(), set())
 
     async def test_without_a_plug_to_switch_the_row_still_says_offline(
         self, db_session, printer_factory, dispatcher, monkeypatch
