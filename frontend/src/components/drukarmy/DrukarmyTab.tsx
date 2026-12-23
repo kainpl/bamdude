@@ -13,13 +13,15 @@ import { FailureNote } from '../FailureNote';
 import { LoadingBlock } from '../LoadingBlock';
 import { Select } from '../Select';
 import { RequestCard } from './RequestCard';
-import { FILTER_KEYS, RequestFilters, type FilterKey } from './RequestFilters';
+import { chosenFilters, FILTER_KEYS, type FilterKey } from './filterKeys';
+import { RequestFilters } from './RequestFilters';
 import { RequestModal } from './RequestModal';
 
 const SECTIONS: DrukArmySection[] = ['engineering', 'medical', 'mockups', 'international', 'quality'];
 const SORTS = ['priority', 'created_at', 'progress', 'deadline_date'] as const;
 /** The route's own cap on the search words. */
 const SEARCH_MAX = 200;
+const PAGE_MAX = 10000;
 /** DrukArmy itself answers from a cache of ten minutes. */
 const FRESH_MS = 5 * 60 * 1000;
 /** Refusals only a new connection cures. */
@@ -64,11 +66,12 @@ export function DrukarmyTab() {
   const query = (address.get('q') ?? '').trim().slice(0, SEARCH_MAX);
   const sort = SORTS.find((id) => id === address.get('sort')) ?? 'priority';
   const ascending = address.get('descending') === 'false';
-  const page = numberFrom(address.get('page')) ?? 1;
+  const page = Math.min(numberFrom(address.get('page')) ?? 1, PAGE_MAX);
+  const chosen = chosenFilters(address);
   const openId = numberFrom(address.get('request'));
 
   /** Another place: what is empty leaves the address, and any change but the page's own starts at page 1. */
-  const goTo = (place: Record<string, string | string[] | null>) =>
+  const goTo = (place: Record<string, string | string[] | null>, options?: { replace: boolean }) =>
     setAddress((previous) => {
       const next = new URLSearchParams(previous);
       if (!('request' in place)) next.delete('page');
@@ -77,7 +80,7 @@ export function DrukarmyTab() {
         for (const entry of Array.isArray(value) ? value : [value]) if (entry) next.append(key, entry);
       }
       return next;
-    });
+    }, options);
 
   const [searchInput, setSearchInput] = useState(query);
   useEffect(() => setSearchInput(query), [query]);
@@ -85,12 +88,12 @@ export function DrukarmyTab() {
 
   const search = new URLSearchParams({ section, sort, page: String(page), descending: String(!ascending) });
   if (query) search.set('q', query);
-  for (const key of FILTER_KEYS) for (const value of address.getAll(key)) search.append(key, value);
-  const filterCount = FILTER_KEYS.reduce((sum, key) => sum + address.getAll(key).length, 0);
+  for (const key of FILTER_KEYS) for (const value of chosen[key]) search.append(key, value);
+  const filterCount = FILTER_KEYS.reduce((sum, key) => sum + chosen[key].length, 0);
 
   const status = useQuery({ queryKey: ['drukarmyStatus'], queryFn: api.drukarmyStatus });
-  const settings = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
-  const dateFormat = (settings.data?.date_format ?? 'system') as DateFormat;
+  const preferences = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
+  const dateFormat = (preferences.data?.date_format ?? 'system') as DateFormat;
   // Another account, or the same one connected anew, is another list.
   const connection = status.data?.connected ? status.data.connected_at ?? 'connected' : null;
   const read = { enabled: connection !== null, retry: false, staleTime: FRESH_MS } as const;
@@ -113,6 +116,13 @@ export function DrukarmyTab() {
     placeholderData: keepPreviousData,
   });
 
+  // A list shorter than the address remembers: its last page, not an empty one.
+  const lastPage = requests.isPlaceholderData ? undefined : requests.data?.pages;
+  useEffect(() => {
+    if (lastPage !== undefined && page > lastPage) goTo({ page: lastPage > 1 ? String(lastPage) : null }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `goTo` is a new function every time
+  }, [lastPage, page]);
+
   if (status.data === undefined) {
     return status.isError && !status.isFetching ? (
       <FailureNote text={status.error.message} onRetry={() => void status.refetch()} />
@@ -132,15 +142,22 @@ export function DrukarmyTab() {
     if (words === query) void requests.refetch();
     else goTo({ q: words });
   };
-  const cards = (items: DrukArmyRequest[]) => (
+  const failed = (query: { isError: boolean; isFetching: boolean }) => query.isError && !query.isFetching;
+  /** One Retry asks again for everything that failed. */
+  const askAgain = () => {
+    for (const query of [requests, forMe, filters]) if (query.isError) void query.refetch();
+  };
+  const cards = (items: DrukArmyRequest[], readAt: number) => (
     <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))]">
       {items.map((request) => (
-        <RequestCard key={request.id} request={request} dateFormat={dateFormat} onOpen={() => goTo({ request: String(request.id) })} />
+        <RequestCard key={request.id} request={request} readAt={readAt} dateFormat={dateFormat} onOpen={() => goTo({ request: String(request.id) })} />
       ))}
     </div>
   );
   const shown = requests.data;
   const mine = page === 1 ? forMe.data?.items ?? [] : [];
+  // One note is enough when nothing answered.
+  const mineFailed = page === 1 && failed(forMe) && !requests.isError;
 
   return (
     <div className="space-y-4">
@@ -178,7 +195,7 @@ export function DrukarmyTab() {
               maxLength={SEARCH_MAX}
               onChange={(event) => setSearchInput(event.target.value)}
               placeholder={t('drukarmyRequests.searchPlaceholder')}
-              aria-label={t('drukarmyRequests.searchPlaceholder')}
+              aria-label={t('drukarmyRequests.searchLabel')}
               className="w-full pl-9 pr-3 py-2 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:border-bambu-green focus:outline-none"
             />
           </div>
@@ -206,31 +223,34 @@ export function DrukarmyTab() {
       </div>
 
       <div className="flex flex-col lg:flex-row items-stretch lg:items-start gap-4">
-        <aside aria-label={t('drukarmyRequests.filters.title')} className={`${filtersOpen ? '' : 'hidden'} lg:block lg:w-60 shrink-0`}>
+        <aside aria-label={t('drukarmyRequests.filters.title')} className={`${filtersOpen ? '' : 'hidden'} lg:block lg:w-60 shrink-0 space-y-3`}>
+          {failed(filters) && !requests.isError && <FailureNote text={filters.error?.message ?? ''} onRetry={askAgain} />}
           <RequestFilters
             available={filters.data}
-            chosen={(key: FilterKey) => address.getAll(key)}
-            onChange={(key, values) => goTo({ [key]: values })}
+            chosen={chosen}
+            onChange={(key: FilterKey, values) => goTo({ [key]: values })}
             onReset={() => goTo(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])))}
           />
         </aside>
         <div className="flex-1 min-w-0 space-y-4">
-          {mine.length > 0 && (
+          {(mine.length > 0 || mineFailed) && (
             <section className="rounded-lg border border-bambu-green p-3 space-y-3">
               <h2 className="text-white font-medium" data-hint={t('drukarmyRequests.forYouHint')}>{t('drukarmyRequests.forYou')}</h2>
-              {cards(mine)}
+              {mineFailed && <FailureNote text={forMe.error?.message ?? ''} onRetry={askAgain} />}
+              {forMe.data && forMe.data.total > mine.length && (
+                <p className="text-sm text-bambu-gray">{t('drukarmyRequests.forYouPart', { shown: mine.length, total: forMe.data.total })}</p>
+              )}
+              {cards(mine, forMe.dataUpdatedAt)}
             </section>
           )}
           <p role="status" className="flex items-center gap-2 text-sm text-bambu-gray min-h-5">
-            {shown && !requests.isError && t('drukarmyRequests.found', { count: shown.total })}
+            {shown && t('drukarmyRequests.found', { count: shown.total })}
             {requests.isFetching && <Loader2 className="w-4 h-4 animate-spin" />}
           </p>
-          {requests.isError && !requests.isFetching && (
-            <FailureNote text={requests.error.message} onRetry={() => void requests.refetch()} />
-          )}
-          {shown && !requests.isError && (
+          {failed(requests) && <FailureNote text={requests.error?.message ?? ''} onRetry={askAgain} />}
+          {shown && (
             <div className={requests.isPlaceholderData ? 'opacity-60' : undefined}>
-              {shown.items.length > 0 ? cards(shown.items) : <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
+              {shown.items.length > 0 ? cards(shown.items, requests.dataUpdatedAt) : <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
             </div>
           )}
           {(page > 1 || (shown?.pages ?? 1) > 1) && (
@@ -246,7 +266,7 @@ export function DrukarmyTab() {
           )}
         </div>
       </div>
-      {openId !== null && <RequestModal key={openId} id={openId} dateFormat={dateFormat} onClose={() => goTo({ request: null })} />}
+      {openId !== null && <RequestModal key={openId} id={openId} connection={connection} dateFormat={dateFormat} onClose={() => goTo({ request: null })} />}
     </div>
   );
 }

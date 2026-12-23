@@ -4,22 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { DrukArmyRequestFilters } from '../../api/client';
 import { Button } from '../Button';
 import { Collapsible } from '../Collapsible';
+import { FILTER_KEYS, SIZE_MAX, type ChosenFilters, type FilterKey } from './filterKeys';
 import { DRUKARMY_COLORS, DRUKARMY_DIFFICULTIES, DRUKARMY_NOZZLES, useLabels } from './requestText';
-
-/** The address parameters a filter lives in: the server takes them under the same names. */
-export const FILTER_KEYS = [
-  'quality_passed',
-  'no_post_processing',
-  'material',
-  'printer_type',
-  'size_min',
-  'size_max',
-  'difficulty',
-  'nozzle',
-  'color',
-  'region',
-] as const;
-export type FilterKey = (typeof FILTER_KEYS)[number];
 
 interface Option {
   value: string;
@@ -33,7 +19,7 @@ function SizeInput({ value, label, onCommit }: { value: string; label: string; o
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
-    const next = /^[0-9]{1,5}$/.test(draft.trim()) ? String(Math.min(Number(draft), 10000)) : '';
+    const next = /^[0-9]{1,5}$/.test(draft.trim()) ? String(Math.min(Number(draft), SIZE_MAX)) : '';
     setDraft(next);
     if (next !== value) onCommit(next);
   };
@@ -63,7 +49,7 @@ export function RequestFilters({
   onReset,
 }: {
   available: DrukArmyRequestFilters | undefined;
-  chosen: (key: FilterKey) => string[];
+  chosen: ChosenFilters;
   onChange: (key: FilterKey, values: string[]) => void;
   onReset: () => void;
 }) {
@@ -71,7 +57,7 @@ export function RequestFilters({
   const label = useLabels();
 
   const box = (key: FilterKey, { value, label: text, count, disabled }: Option) => {
-    const values = chosen(key);
+    const values = chosen[key];
     const checked = values.includes(value);
     return (
       <label key={value} className={`flex items-center gap-2 text-sm ${disabled && !checked ? 'text-bambu-gray' : 'text-white'}`}>
@@ -95,7 +81,7 @@ export function RequestFilters({
   /** A long list stays closed until it is wanted, or until something in it is chosen. */
   const longGroup = (key: FilterKey, title: string, options: Option[]) => (
     <Collapsible
-      defaultOpen={chosen(key).length > 0}
+      defaultOpen={chosen[key].length > 0}
       summary={<span className="text-sm font-medium text-bambu-gray">{title}</span>}
     >
       <div role="group" aria-label={title} className="space-y-1.5 pt-1.5">
@@ -106,10 +92,17 @@ export function RequestFilters({
   // What the address already asks for stays on the list, whatever the section offers now.
   const withChosen = (key: FilterKey, options: Option[]) => [
     ...options,
-    ...chosen(key)
+    ...chosen[key]
       .filter((value) => !options.some((option) => option.value === value))
       .map((value) => ({ value, label: value })),
   ];
+
+  const materials = withChosen('material', (available?.materials ?? []).map(({ id, name, count }) => ({ value: String(id), label: name, count })));
+  const printerTypes = withChosen(
+    'printer_type',
+    (available?.printer_types ?? []).map(({ name, count, available: owned }) => ({ value: name, label: name, count, disabled: !owned })),
+  );
+  const regions = withChosen('region', (available?.regions ?? []).map((value) => ({ value, label: value })));
 
   return (
     <div className="space-y-4 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary p-3">
@@ -117,26 +110,15 @@ export function RequestFilters({
         {box('quality_passed', { value: 'true', label: t('drukarmyRequests.filters.qualityPassed') })}
         {box('no_post_processing', { value: 'true', label: t('drukarmyRequests.filters.noPostProcessing') })}
       </div>
-      {available &&
-        group(
-          t('drukarmyRequests.facts.material'),
-          withChosen('material', available.materials.map(({ id, name, count }) => ({ value: String(id), label: name, count }))).map((option) =>
-            box('material', option),
-          ),
-        )}
-      {available &&
-        group(
-          t('drukarmyRequests.filters.printerType'),
-          available.printer_types.map(({ name, count, available: owned }) =>
-            box('printer_type', { value: name, label: name, count, disabled: !owned }),
-          ),
-        )}
+      {materials.length > 0 && group(t('drukarmyRequests.facts.material'), materials.map((option) => box('material', option)))}
+      {printerTypes.length > 0 &&
+        group(t('drukarmyRequests.filters.printerType'), printerTypes.map((option) => box('printer_type', option)))}
       {group(
         t('drukarmyRequests.filters.modelSize'),
         <div className="flex items-center gap-2">
-          <SizeInput value={chosen('size_min')[0] ?? ''} label={t('drukarmyRequests.filters.from')} onCommit={(value) => onChange('size_min', value ? [value] : [])} />
+          <SizeInput value={chosen.size_min[0] ?? ''} label={t('drukarmyRequests.filters.from')} onCommit={(value) => onChange('size_min', value ? [value] : [])} />
           <span className="text-bambu-gray">–</span>
-          <SizeInput value={chosen('size_max')[0] ?? ''} label={t('drukarmyRequests.filters.to')} onCommit={(value) => onChange('size_max', value ? [value] : [])} />
+          <SizeInput value={chosen.size_max[0] ?? ''} label={t('drukarmyRequests.filters.to')} onCommit={(value) => onChange('size_max', value ? [value] : [])} />
         </div>,
       )}
       {group(
@@ -148,9 +130,8 @@ export function RequestFilters({
         <div className="flex flex-wrap gap-x-4 gap-y-1.5">{DRUKARMY_NOZZLES.map((value) => box('nozzle', { value, label: value }))}</div>,
       )}
       {longGroup('color', t('drukarmyRequests.facts.color'), DRUKARMY_COLORS.map((value) => ({ value, label: label.color(value) })))}
-      {available &&
-        longGroup('region', t('drukarmyRequests.filters.region'), withChosen('region', available.regions.map((value) => ({ value, label: value }))))}
-      {FILTER_KEYS.some((key) => chosen(key).length > 0) && (
+      {regions.length > 0 && longGroup('region', t('drukarmyRequests.filters.region'), regions)}
+      {FILTER_KEYS.some((key) => chosen[key].length > 0) && (
         <Button size="sm" variant="secondary" onClick={onReset} className="w-full">
           {t('drukarmyRequests.filters.reset')}
         </Button>

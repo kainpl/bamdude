@@ -90,13 +90,15 @@ REQUEST = {
 
 DETAIL = {
     **REQUEST,
+    "type": "PrintRequest",
     "address": "SECRET-ADDRESS, 5",
     "address_id": 777,
     "product": {
         **REQUEST["product"],
         "description_uk": "<b>Опис</b>",
         "victory_contribution_uk": "<div>Внесок</div>",
-        "post_processing_uk": None,
+        "post_processing_uk": "<div>Зняти кайму</div>",
+        "post_processing_en": '<div class="trix-content">\n  \n</div>',  # how a blank text comes
         "pressman_images": [
             {
                 "content_type": "image/png",
@@ -180,7 +182,7 @@ async def drar(clock):  # noqa: F811
                     {"name": "FDM", "count": 200, "available": True},
                     {"name": "SLA", "count": None, "available": False},
                 ],
-                "regions": ["Донецька область"],
+                "regions": ["Донецька область", "Bavaria, DE"],  # the second cannot be asked for
             },
         ),
         COUNTS: httpx.Response(
@@ -288,7 +290,7 @@ class TestTheList:
             "skip_dummy": "true",
             "quality_control": "false",
             "page": "3",
-            "per_page": "100",  # the ones meant for this person, at once
+            "per_page": "50",  # the ones meant for this person: the largest page there is
             "sort": "deadline_date asc",
             "query": "корпус",
             "filament_type": "1,2",
@@ -359,6 +361,7 @@ class TestOneRequest:
         assert body["description_html"]["uk"] == "<h1>УФ&nbsp;1800</h1><p>390 шт</p>"
         assert body["product_html"]["uk"] == "<b>Опис</b>"
         assert body["contribution_html"]["uk"] == "<div>Внесок</div>"
+        assert body["post_processing_html"] == {"uk": "<div>Зняти кайму</div>", "en": None}
         assert (body["infill"], body["infill_type"], body["layer_height"], body["walls"]) == (
             "20",
             "Gyroid",
@@ -370,6 +373,10 @@ class TestOneRequest:
         # The main picture is one of the product's too, signed anew; the film is no picture.
         assert len(body["pictures"]) == 2
         assert body["pictures"][0]["large"] == body["picture"]
+
+    async def test_a_request_to_solder_is_not_one_of_these(self, async_client, connected):
+        connected.answers[ONE] = httpx.Response(200, json={**DETAIL, "type": "SolderingRequest"})
+        _refused(await async_client.get(f"{API}/requests/61719"), 404, "drukarmy_request_gone")
 
     async def test_the_address_stays_here(self, async_client, connected, caplog):
         caplog.set_level(logging.DEBUG)
@@ -470,6 +477,7 @@ class TestPictures:
             "https://user@ams3.digitaloceanspaces.com/x",
             "https://ams3.digitaloceanspaces.com:8443/x",
             "https://127.0.0.1/x",
+            "https://api.drukarmy.org.ua/rails/active_storage/blobs/redirect/x/p.png",
             "https://[bad/x",
             "file:///etc/passwd",
             None,
@@ -478,22 +486,18 @@ class TestPictures:
     async def test_only_their_own_addresses_get_a_key(self, url):
         assert service._picture_key(url) is None
 
-    async def test_a_redirect_is_followed_to_their_storage_only(self, async_client, connected):
-        rails = "https://api.drukarmy.org.ua/rails/active_storage/blobs/redirect/x/p.png"
-        key = service._picture_key(rails)
-        connected.files[rails] = httpx.Response(302, headers={"Location": f"{STORAGE}/moved?sig=1"})
-        connected.files[f"{STORAGE}/moved"] = httpx.Response(200, content=PNG)
-        assert (await async_client.get(f"{API}/pictures/{key}")).content == PNG
+    async def test_a_picture_behind_their_sign_in_gives_way_to_one_that_opens(self):
+        # A preview not made yet, and every gallery original, is an address of their file door.
+        door = "https://api.drukarmy.org.ua/rails/active_storage/representations/redirect/x/p.png"
+        found = service._picture({"thumb_url": door, "medium_url": door, "url": f"{STORAGE}/full"})
+        assert found.small == found.large == service._picture_key(f"{STORAGE}/full")
+        assert service._picture({"thumb_url": door, "url": door}) is None
 
-        connected.asked.clear()
-        connected.files[rails] = httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
+    async def test_a_redirect_is_not_followed(self, async_client, connected):
+        key = service._picture_key(f"{STORAGE}/p")
+        connected.files[f"{STORAGE}/p"] = httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
         _refused(await async_client.get(f"{API}/pictures/{key}"), 502, "drukarmy_unreachable")
-        assert [url for url, _ in connected.asked] == [rails]
-
-        connected.files[rails] = httpx.Response(302, headers={"Location": rails})
-        connected.asked.clear()
-        _refused(await async_client.get(f"{API}/pictures/{key}"), 502, "drukarmy_unreachable")
-        assert len(connected.asked) == 3
+        assert [url for url, _ in connected.asked] == [f"{STORAGE}/p"]
 
     @pytest.mark.parametrize(
         "answer",

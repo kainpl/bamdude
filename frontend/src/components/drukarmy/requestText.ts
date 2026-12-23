@@ -58,6 +58,9 @@ export function useSize() {
 const MARKUP = {
   ALLOWED_TAGS: ['p', 'div', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'a', 'ul', 'ol', 'li', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4'],
   ALLOWED_ATTR: ['href'],
+  // Kept by default whatever the list says, and `data-hint` is a word of our own.
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
 };
 
 /** DrukArmy's markup made safe to show: words, lists and links, no pictures or styles. Links open

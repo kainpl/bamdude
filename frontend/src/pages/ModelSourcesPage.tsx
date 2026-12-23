@@ -1,4 +1,4 @@
-import { useRef, type ComponentType, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, type ComponentType, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -67,6 +67,12 @@ export function ModelSourcesPage() {
   // A Manyfold-only user, before Manyfold is connected, has no tab: they get the
   // Manyfold tab's "not connected" note instead of an empty page.
   const active = tabs.find((tab) => tab.id === requested)?.id ?? tabs[0]?.id ?? (canViewManyfold ? 'manyfold' : undefined);
+
+  // An address may open a tab a phone's strip has no room for.
+  const tabCount = tabs.length;
+  useLayoutEffect(() => {
+    if (active) tabButtons.current.get(active)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active, tabCount]);
 
   // A tab switch replaces the address (tabs do not fill the history) and drops the other
   // tab's own parameters — the Manyfold tab keeps its place in the catalogue there.

@@ -16,7 +16,8 @@ What this module knows of DrukArmy's rules; what to do about them is
 - The requests answer 404 for everything they refuse: a token they do not know, a missing scope, an
   account without a maker role, a request that is gone. ``GET /api/oauth/me`` tells the first two
   apart: it checks no scope and no role.
-- Pictures and files are presigned storage links, signed anew in every answer, or a redirect to one.
+- Pictures and files are presigned storage links, signed anew in every answer, or an address of
+  DrukArmy's own file door, which wants a person signed in to its site: no token of ours opens it.
 - Revoking by the refresh token closes the connection for every BamDude that shares it (DrukArmy
   keeps one per application and account); revoking by an access token closes that pair only.
 
@@ -63,7 +64,6 @@ _MAX_USER_CODE = 64
 _MAX_URI = 500
 
 MAX_PICTURE_BYTES = 10 * 1024 * 1024
-_MAX_REDIRECTS = 2
 _STORAGE_HOST = ".digitaloceanspaces.com"
 
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
@@ -366,46 +366,46 @@ def _is_dict(value: object) -> bool:
     return isinstance(value, dict)
 
 
-def is_file_link(url: object) -> bool:
-    """Whether this is DrukArmy's own file: its API or its storage, over https."""
+def _https_host(url: object) -> str:
+    """The host of a plain https link; empty for anything else."""
     if not isinstance(url, str):
-        return False
+        return ""
     try:
         parts = urlsplit(url)
-        host, port = parts.hostname or "", parts.port
+        plain = parts.scheme == "https" and parts.port in (None, 443) and parts.username is None
     except ValueError:
-        return False
-    return (
-        parts.scheme == "https"
-        and port in (None, 443)
-        and parts.username is None
-        and (host == urlsplit(API_BASE).hostname or host.endswith(_STORAGE_HOST))
-    )
+        return ""
+    return (parts.hostname or "") if plain else ""
+
+
+def is_storage_link(url: object) -> bool:
+    """Whether this link opens DrukArmy's storage by itself."""
+    return _https_host(url).endswith(_STORAGE_HOST)
+
+
+def is_file_link(url: object) -> bool:
+    """Whether this is DrukArmy's own file, for a person's browser: its storage or its file door."""
+    return is_storage_link(url) or _https_host(url) == urlsplit(API_BASE).hostname
 
 
 async def download_picture(url: str) -> bytes:
-    """A picture by the link an answer gave. No token goes with it, and every redirect is checked."""
+    """A picture by the storage link an answer gave. No token goes with it, no redirect is followed."""
     call = "picture"
     client = _shared_http_client or httpx.AsyncClient()
     try:
-        for _ in range(_MAX_REDIRECTS + 1):
-            if not is_file_link(url):
-                raise DrukArmyError(f"{call}: not a DrukArmy address")
-            async with client.stream(
-                "GET", url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, follow_redirects=False
-            ) as resp:
-                if resp.has_redirect_location:
-                    url = str(resp.url.join(resp.headers["Location"]))
-                    continue
-                if resp.status_code != 200:
-                    raise DrukArmyError(f"{call}: answered {resp.status_code}")
-                data = bytearray()
-                async for chunk in resp.aiter_bytes():
-                    data += chunk
-                    if len(data) > MAX_PICTURE_BYTES:
-                        raise DrukArmyError(f"{call}: too large")
-                return bytes(data)
-        raise DrukArmyError(f"{call}: too many redirects")
+        if not is_storage_link(url):
+            raise DrukArmyError(f"{call}: not DrukArmy's storage")
+        async with client.stream(
+            "GET", url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, follow_redirects=False
+        ) as resp:
+            if resp.status_code != 200:
+                raise DrukArmyError(f"{call}: answered {resp.status_code}")
+            data = bytearray()
+            async for chunk in resp.aiter_bytes():
+                data += chunk
+                if len(data) > MAX_PICTURE_BYTES:
+                    raise DrukArmyError(f"{call}: too large")
+            return bytes(data)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise DrukArmyError(f"{call}: no answer ({type(e).__name__})") from None
     finally:

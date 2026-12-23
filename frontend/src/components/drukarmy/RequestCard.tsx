@@ -46,7 +46,17 @@ export function RequestDeadline({ deadline, dateFormat }: { deadline: string; da
 }
 
 /** One request in the list; its picture and its name open the details. */
-export function RequestCard({ request, dateFormat, onOpen }: { request: DrukArmyRequest; dateFormat: DateFormat; onOpen: () => void }) {
+export function RequestCard({
+  request,
+  readAt,
+  dateFormat,
+  onOpen,
+}: {
+  request: DrukArmyRequest;
+  readAt: number;
+  dateFormat: DateFormat;
+  onOpen: () => void;
+}) {
   const { t } = useTranslation();
   const pick = usePick();
   const label = useLabels();
@@ -65,7 +75,7 @@ export function RequestCard({ request, dateFormat, onOpen }: { request: DrukArmy
   return (
     <article className={`flex flex-col rounded-lg border bg-bambu-dark-secondary overflow-hidden ${highlight ?? 'border-bambu-dark-tertiary'}`}>
       <button type="button" onClick={onOpen} tabIndex={-1} aria-hidden="true" className="relative block w-full">
-        <RequestPicture picture={request.picture} className="w-full h-44 object-cover" />
+        <RequestPicture picture={request.picture} readAt={readAt} className="w-full h-44 object-cover" />
         <span className="absolute inset-x-2 bottom-2 flex justify-between text-xs text-white/90">
           <span className="px-1.5 py-0.5 rounded bg-black/60">{request.code}</span>
           <span className="px-1.5 py-0.5 rounded bg-black/60">#{request.id}</span>

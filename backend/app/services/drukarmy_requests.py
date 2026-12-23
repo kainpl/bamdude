@@ -49,8 +49,8 @@ from backend.app.utils.image_type import image_type
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 24
-# The requests meant for this person come at once, as on DrukArmy's site.
-FOR_ME_PER_PAGE = 100
+# The requests meant for this person come in one page, the largest DrukArmy gives.
+FOR_ME_PER_PAGE = 50
 _NOTE_LENGTH = 300
 
 
@@ -140,7 +140,7 @@ _pictures: OrderedDict[str, str] = OrderedDict()
 
 
 def _picture_key(url: object) -> str | None:
-    if not isinstance(url, str) or not drukarmy.is_file_link(url):
+    if not isinstance(url, str) or not drukarmy.is_storage_link(url):
         return None
     key = sha256(url.partition("?")[0].encode()).hexdigest()
     _pictures[key] = url
@@ -220,12 +220,18 @@ def _text(source: dict[str, Any], name: str) -> DrukArmyText:
     return DrukArmyText(uk=_str(source.get(f"{name}_uk")), en=_str(source.get(f"{name}_en")))
 
 
-def _plain(text: DrukArmyText) -> DrukArmyText:
-    def strip(markup: str | None) -> str | None:
-        words = html.unescape(re.sub(r"<[^>]*>", " ", markup or "")).split()
-        return " ".join(words)[:_NOTE_LENGTH] or None
+def _words(markup: str | None) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", markup or "")).split())
 
-    return DrukArmyText(uk=strip(text.uk), en=strip(text.en))
+
+def _markup(source: dict[str, Any], name: str) -> DrukArmyText:
+    """A text with its markup. A translation nobody wrote comes as an empty wrapper: that is no text."""
+    text = _text(source, name)
+    return DrukArmyText(uk=text.uk if _words(text.uk) else None, en=text.en if _words(text.en) else None)
+
+
+def _plain(text: DrukArmyText) -> DrukArmyText:
+    return DrukArmyText(uk=_words(text.uk)[:_NOTE_LENGTH] or None, en=_words(text.en)[:_NOTE_LENGTH] or None)
 
 
 def _main_picture(product: dict[str, Any], variant: dict[str, Any]) -> DrukArmyPicture | None:
@@ -314,6 +320,9 @@ def _page(raw: dict[str, Any], page: int) -> DrukArmyRequestPage:
 
 
 def _detail(raw: dict[str, Any]) -> DrukArmyRequestDetail | None:
+    # The same address answers for the requests to solder.
+    if _str(raw.get("type")) not in (None, "PrintRequest", "print"):
+        raise drukarmy.RequestsRefused("request", drukarmy.RefusedFor.GONE)
     fields = _fields(raw)
     if fields is None:
         return None
@@ -333,11 +342,11 @@ def _detail(raw: dict[str, Any]) -> DrukArmyRequestDetail | None:
             for entry in map(_dict, _list(product.get("pressman_instruction_files")))
             if (name := _str(entry.get("filename"))) and drukarmy.is_file_link(entry.get("url"))
         ],
-        description_html=_text(raw, "description"),
-        product_html=_text(product, "description"),
-        contribution_html=_text(product, "victory_contribution"),
-        post_processing_html=_text(product, "post_processing"),
-        variant_html=_text(variant, "pressman_description"),
+        description_html=_markup(raw, "description"),
+        product_html=_markup(product, "description"),
+        contribution_html=_markup(product, "victory_contribution"),
+        post_processing_html=_markup(product, "post_processing"),
+        variant_html=_markup(variant, "pressman_description"),
         supports_weight=_number(_dict(raw.get("print_details")).get("product_supports_weight")),
         infill=_label(product.get("infill")),
         infill_type=_str(_dict(product.get("product_infill_type")).get("name")),
@@ -370,6 +379,7 @@ def _filters(available: dict[str, Any], counted: dict[str, Any], section: DrukAr
             for entry in map(_dict, _list(available.get("printer_type")))
             if (name := _str(entry.get("name")))
         ],
-        regions=_strings(available.get("regions")),
+        # One with a comma cannot be asked for (``_joined``).
+        regions=[name for name in _strings(available.get("regions")) if "," not in name],
         counts={section: count for section, name in _COUNTED.items() if (count := _int(scopes.get(name))) is not None},
     )

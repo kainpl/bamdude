@@ -4,7 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
 import { server } from '../mocks/server';
@@ -88,15 +89,22 @@ const CONNECTED = {
 let asked: URLSearchParams[] = [];
 const lastList = () => asked.filter((search) => search.get('for_me') !== 'true').at(-1);
 
-function drukarmy({ status = CONNECTED as object, forMe = [] as object[], refusal = null as null | [number, string, string] } = {}) {
+function drukarmy({
+  status = CONNECTED as object,
+  forMe = [] as object[],
+  forMeTotal = 0,
+  pages = 11,
+  refusal = null as null | [number, string, string],
+} = {}) {
   server.use(
     http.get('/api/v1/drukarmy/status', () => HttpResponse.json(status)),
     http.get('/api/v1/drukarmy/requests', ({ request }) => {
       const search = new URL(request.url).searchParams;
       asked.push(search);
       if (refusal) return HttpResponse.json({ detail: { error: refusal[1], message: refusal[2] } }, { status: refusal[0] });
-      const items = search.get('for_me') === 'true' ? forMe : [REQUEST];
-      return HttpResponse.json({ items, total: 250, page: Number(search.get('page')), pages: 11 });
+      const page = Number(search.get('page'));
+      if (search.get('for_me') === 'true') return HttpResponse.json({ items: forMe, total: Math.max(forMeTotal, forMe.length), page, pages: 1 });
+      return HttpResponse.json({ items: page > pages ? [] : [REQUEST], total: 250, page, pages });
     }),
     http.get('/api/v1/drukarmy/requests/filters', () =>
       HttpResponse.json({
@@ -206,6 +214,95 @@ describe('DrukarmyTab', () => {
     expect(within(block).getByRole('button', { name: 'Mine' })).toBeInTheDocument();
   });
 
+  it('says when there are more of them than DrukArmy gives at once', async () => {
+    drukarmy({ forMe: [{ ...REQUEST, id: 7 }], forMeTotal: 60 });
+    render(<DrukarmyTab />);
+    expect(await screen.findByText('1 of 60 shown, the rest are in the list below')).toBeInTheDocument();
+  });
+
+  it('an address typed by hand asks for nothing the server refuses', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/model-sources?tab=drukarmy&section=x&sort=y&page=99999999&color=pink&color=black&nozzle=9&material=a&size_min=1e9&region=a,b',
+    );
+    drukarmy({ pages: 20000 });
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Case' });
+    expect(asked[0].toString()).toBe('section=engineering&sort=priority&page=10000&descending=true&color=black');
+  });
+
+  it('a page past the end becomes the last one', async () => {
+    window.history.replaceState({}, '', '/model-sources?tab=drukarmy&page=12');
+    drukarmy({ pages: 3 });
+    render(<DrukarmyTab />);
+    expect(await screen.findByRole('button', { name: 'Case' })).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get('page')).toBe('3');
+    expect(screen.queryByText(/No requests match/)).toBeNull();
+  });
+
+  it('filters and requests for you that did not arrive say so, and one Retry brings both', async () => {
+    drukarmy();
+    const down = () => HttpResponse.json({ detail: { error: 'drukarmy_unreachable', message: 'No answer.' } }, { status: 502 });
+    server.use(
+      http.get('/api/v1/drukarmy/requests/filters', down),
+      http.get('/api/v1/drukarmy/requests', ({ request }) =>
+        new URL(request.url).searchParams.get('for_me') === 'true' ? down() : undefined,
+      ),
+    );
+    window.history.replaceState({}, '', '/model-sources?tab=drukarmy&material=3');
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Case' });
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    // What narrows the list stays in sight, under its number.
+    expect(screen.getByRole('checkbox', { name: '3' })).toBeChecked();
+
+    drukarmy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
+    expect(await screen.findByRole('checkbox', { name: /ABS/ })).toBeChecked();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('a list on screen outlives a read that failed', async () => {
+    drukarmy();
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Case' });
+    const picture = document.querySelector('article img') as HTMLImageElement;
+    fireEvent.error(picture);
+    expect(document.querySelector('article img')).toBeNull();
+
+    drukarmy({ refusal: [502, 'drukarmy_unreachable', 'No answer.'] });
+    fireEvent.submit(screen.getByRole('search')); // the same words: ask again
+    expect(await screen.findByRole('alert')).toHaveTextContent('No answer.');
+    expect(screen.getByRole('button', { name: 'Case' })).toBeInTheDocument();
+
+    drukarmy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    // An answer read anew gives a picture that failed another try.
+    await waitFor(() => expect(document.querySelector('article img')).not.toBeNull());
+  });
+
+  it('an open request that is gone is not shown as current', async () => {
+    drukarmy();
+    render(<DrukarmyTab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Case' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('20%, Gyroid');
+    server.use(
+      http.get('/api/v1/drukarmy/requests/61719', () =>
+        HttpResponse.json({ detail: { error: 'drukarmy_request_gone', message: 'Closed.' } }, { status: 404 }),
+      ),
+    );
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Closed.');
+    expect(within(dialog).queryByText('20%, Gyroid')).toBeNull();
+    focusManager.setFocused(undefined);
+  });
+
   it('opens a request, cleans its markup and links to the DrukArmy site', async () => {
     drukarmy();
     render(<DrukarmyTab />);
@@ -222,7 +319,7 @@ describe('DrukarmyTab', () => {
     // A text with nothing in it has no heading either.
     expect(within(dialog).queryByText('About the product')).toBeNull();
 
-    expect(within(dialog).getByText('20, Gyroid')).toBeInTheDocument();
+    expect(within(dialog).getByText('20%, Gyroid')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: /how\.pdf/ })).toHaveAttribute('href', 'https://api.drukarmy.org.ua/rails/how.pdf');
     expect(within(dialog).getByRole('link', { name: 'Open on DrukArmy' })).toHaveAttribute('href', 'https://app.drukarmy.org.ua/print-tasks/61719');
 

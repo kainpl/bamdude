@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, FileText } from 'lucide-react';
 
-import { api, type DrukArmyRequestDetail, type DrukArmyText } from '../../api/client';
+import { api, ApiError, type DrukArmyRequestDetail, type DrukArmyText } from '../../api/client';
 import { formatDateOnly, type DateFormat } from '../../utils/date';
 import { formatFileSize } from '../../utils/file';
 import { formatWeight } from '../../utils/weight';
@@ -17,12 +17,12 @@ import { cleanMarkup, useLabels, usePick, useSize } from './requestText';
 
 const siteUrl = (id: number) => `https://app.drukarmy.org.ua/print-tasks/${id}`;
 
-function Gallery({ pictures, name }: { pictures: DrukArmyRequestDetail['pictures']; name: string }) {
+function Gallery({ pictures, readAt, name }: { pictures: DrukArmyRequestDetail['pictures']; readAt: number; name: string }) {
   const { t } = useTranslation();
   const [shown, setShown] = useState(0);
   return (
     <div className="space-y-2">
-      <RequestPicture picture={pictures[shown]?.large ?? null} className="w-full h-72 object-contain rounded-lg" alt={name} />
+      <RequestPicture picture={pictures[shown]?.large ?? null} readAt={readAt} className="w-full h-72 object-contain rounded-lg" alt={name} />
       {pictures.length > 1 && (
         <ul className="flex flex-wrap gap-2">
           {pictures.map((picture, index) => (
@@ -34,7 +34,7 @@ function Gallery({ pictures, name }: { pictures: DrukArmyRequestDetail['pictures
                 aria-label={t('drukarmyRequests.showPicture', { number: index + 1 })}
                 className={`block rounded overflow-hidden border-2 ${index === shown ? 'border-bambu-green' : 'border-transparent'}`}
               >
-                <RequestPicture picture={picture.small} className="w-16 h-16 object-cover" />
+                <RequestPicture picture={picture.small} readAt={readAt} className="w-16 h-16 object-cover" />
               </button>
             </li>
           ))}
@@ -56,14 +56,32 @@ function Markup({ title, text }: { title: string; text: DrukArmyText }) {
   );
 }
 
-function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; dateFormat: DateFormat }) {
+/** Names and values; a value there is none of has no row. */
+function Rows({ rows }: { rows: [string, string | null][] }) {
+  return (
+    <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 empty:hidden">
+      {rows.map(
+        ([name, value], index) =>
+          value && (
+            <div key={index} className="contents">
+              <dt className="text-bambu-gray">{name}</dt>
+              <dd className="text-white break-words min-w-0">{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  );
+}
+
+function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDetail; readAt: number; dateFormat: DateFormat }) {
   const { t } = useTranslation();
   const pick = usePick();
   const label = useLabels();
   const size = useSize();
   const nozzles = request.nozzles.join(', ');
+  // DrukArmy keeps the infill as a bare number of percent.
+  const infill = request.infill && (/^[0-9]+([.,][0-9]+)?$/.test(request.infill) ? `${request.infill}%` : request.infill);
   const facts: [string, string | null][] = [
-    ...request.options.map((option): [string, string | null] => [pick(option.name) ?? '', pick(option.value)]),
     [t('drukarmyRequests.facts.material'), request.materials.join(', ')],
     [t('drukarmyRequests.facts.color'), request.colors.map(label.color).join(', ')],
     [t('drukarmyRequests.facts.nozzle'), nozzles && t('drukarmyRequests.size', { size: nozzles })],
@@ -71,7 +89,7 @@ function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; date
     [t('drukarmyRequests.facts.weight'), request.weight ? formatWeight(request.weight, t) : null],
     [t('drukarmyRequests.facts.supports'), request.supports === null ? null : t(request.supports ? 'common.yes' : 'common.no')],
     [t('drukarmyRequests.facts.supportsWeight'), request.supports_weight ? formatWeight(request.supports_weight, t) : null],
-    [t('drukarmyRequests.facts.infill'), [request.infill, request.infill_type].filter(Boolean).join(', ')],
+    [t('drukarmyRequests.facts.infill'), [infill, request.infill_type].filter(Boolean).join(', ')],
     [t('drukarmyRequests.facts.layerHeight'), request.layer_height && t('drukarmyRequests.size', { size: request.layer_height })],
     [t('drukarmyRequests.facts.walls'), request.walls],
     [t('drukarmyRequests.facts.topLayers'), request.top_layers],
@@ -84,7 +102,7 @@ function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; date
   ];
   return (
     <div className="grid md:grid-cols-2 md:grid-rows-[auto_1fr] gap-4">
-      <Gallery pictures={request.pictures} name={pick(request.name) ?? ''} />
+      <Gallery pictures={request.pictures} readAt={readAt} name={pick(request.name) ?? ''} />
       <div className="space-y-3 min-w-0 md:col-start-2 md:row-start-1 md:row-span-2">
         <div className="flex flex-wrap gap-1 empty:hidden">
           <RequestBadges request={request} />
@@ -103,16 +121,9 @@ function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; date
           {request.quantity !== null && <span>{t('drukarmyRequests.total', { count: request.quantity })}</span>}
           {request.minimum !== null && <span>{t('drukarmyRequests.minimum', { count: request.minimum })}</span>}
         </p>
-        <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-          {facts
-            .filter(([, value]) => value)
-            .map(([name, value]) => (
-              <div key={name} className="contents">
-                <dt className="text-bambu-gray">{name}</dt>
-                <dd className="text-white break-words min-w-0">{value}</dd>
-              </div>
-            ))}
-        </dl>
+        {/* What this variant is, apart from what it may be printed in: both can speak of a colour. */}
+        <Rows rows={request.options.map((option) => [pick(option.name) ?? '', pick(option.value)])} />
+        <Rows rows={facts} />
         {request.files.length > 0 && (
           <section>
             <h3 className="text-sm font-medium text-white mb-1">{t('drukarmyRequests.files')}</h3>
@@ -127,6 +138,7 @@ function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; date
                 </li>
               ))}
             </ul>
+            <p className="mt-1 text-xs text-bambu-gray">{t('drukarmyRequests.filesNote')}</p>
           </section>
         )}
       </div>
@@ -142,14 +154,27 @@ function Details({ request, dateFormat }: { request: DrukArmyRequestDetail; date
 }
 
 /** One request with everything DrukArmy shows of it. It is taken on DrukArmy's own site. */
-export function RequestModal({ id, dateFormat, onClose }: { id: number; dateFormat: DateFormat; onClose: () => void }) {
+export function RequestModal({
+  id,
+  connection,
+  dateFormat,
+  onClose,
+}: {
+  id: number;
+  /** Whose eyes the request is seen with: another connection is another answer. */
+  connection: string;
+  dateFormat: DateFormat;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const pick = usePick();
-  const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ['drukarmyRequest', id],
+  const { data, dataUpdatedAt, error, isFetching, refetch } = useQuery({
+    queryKey: ['drukarmyRequest', connection, id],
     queryFn: () => api.drukarmyRequest(id),
     retry: false,
   });
+  // Closed meanwhile: what was read before is no longer a request.
+  const gone = error instanceof ApiError && error.code === 'drukarmy_request_gone';
   const number = [data?.code, `#${id}`].filter(Boolean).join(' · ');
   return (
     <Modal
@@ -165,8 +190,8 @@ export function RequestModal({ id, dateFormat, onClose }: { id: number; dateForm
         </a>
       }
     >
-      {data ? (
-        <Details request={data} dateFormat={dateFormat} />
+      {data && !gone ? (
+        <Details request={data} readAt={dataUpdatedAt} dateFormat={dateFormat} />
       ) : isFetching ? (
         <LoadingBlock label={t('common.loading')} />
       ) : (
