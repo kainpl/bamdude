@@ -150,6 +150,18 @@ describe('QueueNewPage', () => {
     expect(within(lanes).queryByRole('time')).toBeNull();
   });
 
+  it('leaves no empty column before the jobs of a printer with nothing to say about now in Conveyor', async () => {
+    server.use(http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })));
+    const user = userEvent.setup();
+    render(<QueueNewPage />);
+    await screen.findByText('hook.3mf');
+    await user.click(screen.getByRole('button', { name: /by printer/i }));
+    const lanes = await screen.findByTestId('queue-conveyor');
+    const summary = (name: string) => within(lanes).getAllByText(name)[0].closest<HTMLElement>('[data-testid="conveyor-summary"]')!;
+    expect(within(summary('running.3mf')).getByTestId('conveyor-now')).toHaveTextContent('running.3mf');
+    expect(summary('bracket.3mf').firstElementChild).toHaveTextContent('bracket.3mf');
+  });
+
   it('keeps quick controls, vertical job details and AutoQueue in Conveyor without changing Classic folds', async () => {
     server.use(http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ queue_printer_view: 'conveyor' })));
     const user = userEvent.setup();
