@@ -28,6 +28,7 @@ from backend.app.services.orca_profiles import (
     refresh_base_cache,
     resolve_preset,
 )
+from backend.app.services.preset_secrets import mask_preset, unmask_preset
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +63,13 @@ async def list_local_presets(
 @router.get("/{preset_id}", response_model=LocalPresetDetail)
 async def get_local_preset(
     preset_id: int,
-    _: User | None = RequireAnyPermission(Permission.SETTINGS_READ, Permission.INVENTORY_READ),
+    _: User | None = RequirePermission(Permission.SETTINGS_UPDATE),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get full detail for a local preset including the setting JSON."""
+    """Get full detail for a local preset including the setting JSON.
+
+    For those who may change presets; its printer connection credentials read as a placeholder.
+    """
     result = await db.execute(select(LocalPreset).where(LocalPreset.id == preset_id))
     preset = result.scalar_one_or_none()
     if not preset:
@@ -73,7 +77,7 @@ async def get_local_preset(
 
     data = LocalPresetResponse.model_validate(preset).model_dump()
     try:
-        data["setting"] = json.loads(preset.setting)
+        data["setting"] = mask_preset(json.loads(preset.setting))
     except Exception:
         data["setting"] = {}
 
@@ -143,16 +147,19 @@ async def update_local_preset(
     if data.name is not None:
         preset.name = data.name
 
-    if data.setting is not None and preset.source == "authored":
-        # Identity fields define the family (spec B §3) — pin them to the
-        # stored values; the editor changes content, never identity.
+    if data.setting is not None:
         try:
             current = json.loads(preset.setting or "{}")
         except ValueError:
             current = {}
-        for key in ("filament_id", "filament_vendor", "filament_type"):
-            if key in current:
-                data.setting[key] = current[key]
+        # Credentials the detail showed as the placeholder keep their stored values.
+        data.setting = unmask_preset(data.setting, current)
+        if preset.source == "authored":
+            # Identity fields define the family (spec B §3) — pin them to the
+            # stored values; the editor changes content, never identity.
+            for key in ("filament_id", "filament_vendor", "filament_type"):
+                if key in current:
+                    data.setting[key] = current[key]
 
     if data.setting is not None:
         # Re-resolve and extract core fields
