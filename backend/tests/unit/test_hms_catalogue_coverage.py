@@ -38,7 +38,7 @@ class TestTheFleetIsCovered:
         assert {"00M", "00W", "01P", "01S", "030", "039", "03W"} <= shipped, "the fetched ones"
 
     def test_an_a1_mini_gets_its_own_description(self) -> None:
-        assert hms_catalogue.describe("030", RUNOUT_FULL, RUNOUT_SHORT) == (
+        assert hms_catalogue.describe("030", RUNOUT_FULL, RUNOUT_SHORT, "en") == (
             "Filament at the spool holder has run out; please insert a new filament."
         )
 
@@ -47,7 +47,7 @@ class TestTheFleetIsCovered:
         carry 12FF… at all. Catalogues differ in which codes they hold, not
         only in wording, which is the second reason a model cannot be answered
         out of another's file."""
-        heatbed = hms_catalogue.describe("01P", "0300010000010001", None)
+        heatbed = hms_catalogue.describe("01P", "0300010000010001", None, "en")
 
         assert heatbed and "heatbed" in heatbed.lower()
 
@@ -55,17 +55,17 @@ class TestTheFleetIsCovered:
         """⚠️ What BS does too: `_query_hms_msg` logs "there are no hms info for
         the device" and returns empty. Borrowing another model's text is how a
         two-nozzle machine gets told about the wrong hotend."""
-        assert hms_catalogue.describe("ZZZ", RUNOUT_FULL, RUNOUT_SHORT) is None
+        assert hms_catalogue.describe("ZZZ", RUNOUT_FULL, RUNOUT_SHORT, "en") is None
 
     def test_a_missing_device_is_not_an_error(self) -> None:
-        assert hms_catalogue.describe("", None, None) is None
+        assert hms_catalogue.describe("", None, None, "en") is None
 
 
 class TestTheModelStillDecides:
     def test_two_models_can_describe_one_code_differently(self) -> None:
         """The reason the split exists at all — and the reason a fetch, not a
         merge, is the right way to fill a gap."""
-        x2d = hms_catalogue.describe("20P", "0300020000010001", None)
-        x1c = hms_catalogue.describe("31B", "0300020000010001", None)
+        x2d = hms_catalogue.describe("20P", "0300020000010001", None, "en")
+        x1c = hms_catalogue.describe("31B", "0300020000010001", None, "en")
 
         assert x2d and x1c and x2d != x1c

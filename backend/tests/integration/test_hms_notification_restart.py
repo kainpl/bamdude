@@ -10,10 +10,10 @@ import pytest
 from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.app import main
+from backend.app import i18n, main
 from backend.app.core import database
 from backend.app.models.printer import Printer
-from backend.app.services import printer_deletion
+from backend.app.services import hms_catalogue, printer_deletion
 from backend.app.services.bambu_mqtt import BambuMQTTClient
 
 ARRAY = "0500060000020005"
@@ -189,6 +189,8 @@ async def test_hms_clear_and_new_episode_reach_status_callback_without_a_change_
 ):
     clock = SimpleNamespace(value=1000.0)
     monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock.value))
+    monkeypatch.setattr(hms_catalogue, "describe", lambda _device, full, _short, lang: f"{lang}: {full}")
+    monkeypatch.setattr(i18n, "current_language", lambda: "uk")
     for store in (
         main._last_status_broadcast,
         main._last_printer_state,
@@ -211,6 +213,8 @@ async def test_hms_clear_and_new_episode_reach_status_callback_without_a_change_
     await main.on_printer_status_change(426, state)
     assert await stored_faults(session_factory) == {ARRAY: None, SCALAR: None}
     notices.on_printer_error.assert_awaited_once()
+    # The fault is described in the system language, not in the catalogue's own.
+    assert notices.on_printer_error.await_args.args[4] in {f"uk: {ARRAY}", f"uk: {SCALAR}"}
     repeat.assert_awaited_once()
 
     clock.value = 1001

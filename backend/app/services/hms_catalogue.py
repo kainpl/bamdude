@@ -7,7 +7,7 @@ characters of the serial number, so there is one rule to learn rather than two.
 Data comes from BambuStudio via ``scripts/import_hms_catalogue.py`` — see
 ``backend/app/data/hms/README.md`` for the layout and why it is per model.
 
-⚠️ **No cross-model fallback.** 879 codes carry different text on different
+⚠️ **No cross-model fallback.** 1 271 codes carry different text on different
 machines (``0C00020000010001`` is a horizontal laser on one and a
 height-measuring laser on another), so answering from a model we happen to have
 loaded would describe the wrong mechanism with full confidence. An unknown model
@@ -18,8 +18,13 @@ Ukrainian at all, so a missing translation is the common case rather than the
 edge one — and a description in the wrong language beats a blank where a fault
 should be.
 
-Files are loaded on first use and cached: seven models across two languages is
-~11 MB, and a farm only ever touches the models it owns.
+⚠️ **A caller names the language; there is no default.** With one, the pause
+reasons, then the error notifications, the refused start, the failed job's error
+and the downtime rows each read English on a Ukrainian farm. Text that is stored
+or sent to everyone takes ``i18n.current_language()``.
+
+Files are loaded on first use and cached: a farm only ever touches the models it
+owns.
 """
 
 from __future__ import annotations
@@ -68,7 +73,7 @@ def device_of(printer_id: int) -> str:
     characters.
 
     Returns ``""`` for a printer we have no info for, which ``describe`` then
-    answers ``None`` to. ⚠️ Never guess a model here: 879 codes describe
+    answers ``None`` to. ⚠️ Never guess a model here: 1 271 codes describe
     different mechanisms on different machines, so the wrong model is worse than
     no description at all.
     """
@@ -96,8 +101,8 @@ def shipped_devices(lang: str = "en") -> list[str]:
     return sorted(p.stem for p in directory.glob("*.json"))
 
 
-def describe(device: str, full_code: str | None, short_code: str | None, lang: str = "en") -> str | None:
-    """The description for one error on one model, or ``None``.
+def describe(device: str, full_code: str | None, short_code: str | None, lang: str) -> str | None:
+    """The description for one error on one model in ``lang``, or ``None``.
 
     ``full_code`` is tried first because it is lossless; ``short_code`` is the
     fallback and must be passed WITHOUT the ``XXXX_YYYY`` separator, matching how
@@ -117,7 +122,7 @@ def describe(device: str, full_code: str | None, short_code: str | None, lang: s
     return None
 
 
-def descriptions_for(device: str, lang: str = "en") -> dict[str, str]:
+def descriptions_for(device: str, lang: str) -> dict[str, str]:
     """Every description for one model, English filled in under a translation.
 
     One response instead of a lookup per error: the browser holds this while the

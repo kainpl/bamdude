@@ -736,10 +736,12 @@ _HMS_NOTIFICATION_SUPPRESS = frozenset(
 
 def _downtime_hms_errors(printer_id: int, errors: Sequence[HMSError]) -> list[tuple[str, str | None]]:
     """The faults a downtime record takes, as ``(full code, catalogue text)`` -- a printer-side
-    cancel is none («Extended maintenance»)."""
+    cancel is none («Extended maintenance»). In the system language, as everything stored for everyone."""
+    from backend.app.i18n import current_language
     from backend.app.services.hms_catalogue import describe
 
     device = hms_device_of(printer_id)
+    lang = current_language()
     taken: list[tuple[str, str | None]] = []
     for error in errors:
         short = _hms_short_code(error.attr, error.code)
@@ -747,7 +749,7 @@ def _downtime_hms_errors(printer_id: int, errors: Sequence[HMSError]) -> list[tu
             continue
         full_code = getattr(error, "full_code", None)
         compact = short.replace("_", "")
-        taken.append((full_code or compact, describe(device, full_code, compact)))
+        taken.append((full_code or compact, describe(device, full_code, compact, lang)))
     return taken
 
 
@@ -2309,13 +2311,16 @@ def _format_hms_error_summary(hms_errors: list[dict], device: str = "") -> str |
     Each entry has keys: code ('0x4038'), attr (32-bit int), module, severity.
     The short code used for the hms_errors.py lookup table is 'MMMM_EEEE' —
     module from attr bits 16-31, error from the numeric part of code. Falls
-    back to the raw short code when no description is on file. Returns None
-    for an empty list so callers can leave error_message unset.
+    back to the raw short code when no description is on file. The description is
+    in the system language: the row is read by everyone. Returns None for an
+    empty list so callers can leave error_message unset.
     """
     if not hms_errors:
         return None
+    from backend.app.i18n import current_language
     from backend.app.services.hms_catalogue import describe
 
+    lang = current_language()
     parts: list[str] = []
     for err in hms_errors:
         try:
@@ -2330,7 +2335,7 @@ def _format_hms_error_summary(hms_errors: list[dict], device: str = "") -> str |
         # ⚠️ The short code goes in WITHOUT its separator: that is how both
         # halves of Bambu's catalogue are keyed, and how hms_actions is called.
         full_code = str(err.get("full_code") or "")
-        description = describe(device, full_code or None, short_code.replace("_", ""))
+        description = describe(device, full_code or None, short_code.replace("_", ""), lang)
         label = _hms_label(full_code, short_code)
         parts.append(f"[{label}] {description}" if description else f"[{label}]")
     return "; ".join(parts) if parts else None
@@ -3445,6 +3450,7 @@ async def _deliver_hms_notifications(
         # title now carries the code, which is exact and searchable, and
         # the body carries the catalogue's own description — which
         # already names its subsystem ("Toolhead Camera is offline").
+        from backend.app.i18n import current_language
         from backend.app.services.hms_catalogue import describe
 
         hms_device = hms_device_of(printer_id)
@@ -3480,7 +3486,9 @@ async def _deliver_hms_notifications(
                 if short_code in _HMS_NOTIFICATION_SUPPRESS:
                     continue
 
-                description = describe(hms_device, getattr(error, "full_code", None), short_code.replace("_", ""))
+                description = describe(
+                    hms_device, getattr(error, "full_code", None), short_code.replace("_", ""), current_language()
+                )
                 error_type = _hms_label(getattr(error, "full_code", None), short_code)
                 # ⚠️ Not `description or short_code`. The title already
                 # carries the code, so falling back to it printed the

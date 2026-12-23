@@ -361,7 +361,7 @@ async def test_a_runout_beside_another_pause_reason_takes_the_runouts_own_text(o
     from backend.app.services import hms_catalogue
 
     printer = await printer_factory()
-    monkeypatch.setattr(hms_catalogue, "describe", lambda _device, full, _short, lang="en": f"text of {full}")
+    monkeypatch.setattr(hms_catalogue, "describe", lambda _device, full, _short, _lang: f"text of {full}")
     await downtime_triggers.paused(
         printer.id,
         reason_code="user",

@@ -53,8 +53,8 @@ class TestTheTextFollowsTheMachine:
         somebody is reading it at four in the morning.
         """
         code = "0300020000010001"
-        x2d = hms_catalogue.describe("20P", code, None)
-        x1c = hms_catalogue.describe("31B", code, None)
+        x2d = hms_catalogue.describe("20P", code, None, "en")
+        x1c = hms_catalogue.describe("31B", code, None, "en")
 
         assert x2d and x1c
         assert x2d != x1c, "the model-specific wording is gone"
@@ -63,12 +63,12 @@ class TestTheTextFollowsTheMachine:
         """The 159 disagreements, in one example. Ours said "The hotend is not
         installed"; Bambu's X2D text names WHICH hotend, and the machine has
         two."""
-        assert "right hotend" in (hms_catalogue.describe("20P", None, "0300401F") or "").lower()
+        assert "right hotend" in (hms_catalogue.describe("20P", None, "0300401F", "en") or "").lower()
 
     def test_the_code_that_started_this_now_has_text(self) -> None:
         """X2D, card full, timelapse refused. Reported by the printer, shown by
         BambuStudio, and previously invisible here."""
-        assert hms_catalogue.describe("20P", "0500010000030004", None)
+        assert hms_catalogue.describe("20P", "0500010000030004", None, "en")
 
 
 class TestTheOldTableIsGone:

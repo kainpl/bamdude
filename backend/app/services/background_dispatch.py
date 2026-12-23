@@ -829,8 +829,11 @@ def _start_failure_message(printer_id: int, status, pre_codes: frozenset[str] = 
 
     Quotes the printer's own faults, described from the bundled HMS catalogue of
     its model, so the operator reads the printer's reason («The slice file is
-    incomplete …») rather than a guess.
+    incomplete …») rather than a guess. The quote is in the system language; the
+    sentence around it is English, as every failure is raised, and said in the
+    reader's language where it is shown (``translate_sentence``).
     """
+    from backend.app.i18n import current_language
     from backend.app.services import hms_catalogue
 
     quoted = _start_failure_faults(status, pre_codes)
@@ -844,7 +847,7 @@ def _start_failure_message(printer_id: int, status, pre_codes: frozenset[str] = 
     for err in quoted:
         text = f"HMS {_format_fault_code(err.full_code)}"
         short = getattr(err, "short_code", "") or ""
-        description = hms_catalogue.describe(device, err.full_code, short.replace("_", ""))
+        description = hms_catalogue.describe(device, err.full_code, short.replace("_", ""), current_language())
         if description:
             text += f": {description}"
         parts.append(text)
