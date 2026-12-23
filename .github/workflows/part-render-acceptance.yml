@@ -1,8 +1,8 @@
 name: Part render acceptance
 
-# Spec part-thumbnails §15, plan E7 D4: macOS under launchd. An acceptance proof run on request -- before a release
-# that changes the Node pin or its provisioning, the installer or the service setup, permissions, or the worker's
-# process lifecycle -- not a regression gate on every push.
+# Spec part-thumbnails §15, plan E7 D4: macOS under launchd. An acceptance proof run on request, worth it when the
+# Node pin or its provisioning, the installer or the service setup, permissions, or the worker's process lifecycle
+# changes. It holds no release: macOS is not a target platform (owner, 2026-12-23).
 on:
   # GitHub dispatches only a workflow present on the default branch: until a release carries this file to main,
   # a run needs a temporary push trigger of its own (E7 did exactly that, then removed it).

@@ -1,7 +1,8 @@
 name: Part Render Smoke
 
 # One definition of the part-render smoke (part-render-node-lines-spec D8): ci.yml calls it on every push and PR,
-# node-pin.yml on the branch of a new pin (a push made with GITHUB_TOKEN starts no other workflow).
+# macos.yml by hand for the Mac rows, node-pin.yml on the branch of a new pin (a push made with GITHUB_TOKEN
+# starts no other workflow).
 on:
   workflow_call:
     inputs:
@@ -11,13 +12,12 @@ on:
         required: false
         default: ""
       macos:
-        # full: both macOS rows. core: Apple Silicon only — ci.yml's macos-tier decides; Intel Mac runs on a push to
-        # dev/main, on a PR touching the pin, requirements or the runtime, and on a dispatch that asks for it.
-        # Any other caller (node-pin.yml) gets the full matrix.
-        description: "full or core"
+        # none: the Linux and Windows rows, for every automatic caller. core / full: the macOS rows INSTEAD, asked for
+        # by macos.yml alone — it is started by hand, macOS is not a target platform (owner, 2026-12-23).
+        description: "none, core or full"
         type: string
         required: false
-        default: full
+        default: none
 
 permissions:
   contents: read
@@ -30,19 +30,18 @@ env:
 
 jobs:
   smoke:
+    if: inputs.macos == 'none'
     name: Part Render Smoke (${{ matrix.platform }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # runner -> the platform it promises (spec D8); every platform of PLATFORMS has a row here, in smoke-macos or
-        # the armv7 job, which test_part_render_smoke_covers_every_platform.py checks. macos-latest is arm64: Intel Mac has its own
-        # runner (consilium NL-R3); macos-15-intel because most Intel Macs cannot run macOS 26.
+        # runner -> the platform it promises (spec D8); every platform of PLATFORMS has a row here, in the macOS jobs
+        # or the armv7 job, which test_part_render_smoke_covers_every_platform.py checks.
         include:
           - { os: ubuntu-latest, platform: linux-x64 }
           - { os: ubuntu-24.04-arm, platform: linux-arm64 }
           - { os: windows-latest, platform: win-x64 }
-          - { os: macos-latest, platform: darwin-arm64 }
     steps: &smoke-steps
       - uses: actions/checkout@v7
         with:
@@ -95,8 +94,20 @@ jobs:
           path: probe-report.json
 
   smoke-macos:
-    # Intel Mac (same steps): its runners queue longest, so it runs when a change can break it or a release is cut.
-    if: inputs.macos != 'core'
+    # Apple Silicon (macos-latest is arm64), the same steps.
+    if: inputs.macos != 'none'
+    name: Part Render Smoke (${{ matrix.platform }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, platform: darwin-arm64 }
+    steps: *smoke-steps
+
+  smoke-macos-full:
+    # Intel Mac has its own runner (consilium NL-R3); 15 because most Intel Macs cannot run macOS 26.
+    if: inputs.macos == 'full'
     name: Part Render Smoke (${{ matrix.platform }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -107,6 +118,7 @@ jobs:
     steps: *smoke-steps
 
   armv7:
+    if: inputs.macos == 'none'
     name: Part Render Smoke (linux/arm/v7, QEMU)
     runs-on: ubuntu-latest
     steps:

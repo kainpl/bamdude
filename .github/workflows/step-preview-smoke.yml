@@ -1,9 +1,9 @@
 name: STEP Preview Smoke
 
-# One definition of the STEP-preview smoke (spec §9, plan A7): ci.yml calls it on every push and PR. Every bundle
-# key of the committed catalog has its own row — the runner it promises, the Python it names — and the row installs
-# the pinned bundle, verifies it read-only, runs the whole requires_cad lane STRICTLY (a missing bundle fails, never
-# skips) and renders a STEP fixture to a PNG through the real preview chain.
+# One definition of the STEP-preview smoke (spec §9, plan A7): ci.yml calls it on every push and PR,
+# macos.yml by hand for the Mac rows. Every bundle key of the committed catalog has its own row — the runner it
+# promises, the Python it names — and the row installs the pinned bundle, verifies it read-only, runs
+# the whole requires_cad lane STRICTLY (a missing bundle fails, never skips) and renders a STEP fixture to a PNG through the real preview chain.
 on:
   workflow_call:
     inputs:
@@ -13,19 +13,19 @@ on:
         required: false
         default: ""
       macos:
-        # full: every macOS row. core: Apple Silicon at the CI's own Python only (darwin-arm64-cp312) — ci.yml's
-        # macos-tier decides; the rest of macOS runs on a push to dev/main, on a PR touching pins, requirements or
-        # runtime, and on a dispatch that asks for it. Any other caller gets the full matrix.
-        description: "full or core"
+        # none: the Linux and Windows rows, for every automatic caller. core / full: the macOS rows INSTEAD, asked for
+        # by macos.yml alone — it is started by hand, macOS is not a target platform (owner, 2026-12-23).
+        description: "none, core or full"
         type: string
         required: false
-        default: full
+        default: none
 
 permissions:
   contents: read
 
 jobs:
   smoke:
+    if: inputs.macos == 'none'
     name: STEP Preview Smoke (${{ matrix.key }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     env: &smoke-env
@@ -37,8 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         # runner -> the bundle key it promises; test_step_preview_smoke_covers_every_key.py checks every key of
-        # backend/app/data/step_runtime_manifest.json has exactly one row here or in smoke-macos. macos-latest is
-        # arm64, macos-15-intel x64.
+        # backend/app/data/step_runtime_manifest.json has exactly one row here or in the macOS jobs.
         include:
           - { os: ubuntu-latest, python: "3.12", key: linux-x64-cp312 }
           - { os: ubuntu-latest, python: "3.13", key: linux-x64-cp313 }
@@ -49,7 +48,6 @@ jobs:
           - { os: windows-latest, python: "3.12", key: win-x64-cp312 }
           - { os: windows-latest, python: "3.13", key: win-x64-cp313 }
           - { os: windows-latest, python: "3.14", key: win-x64-cp314 }
-          - { os: macos-latest, python: "3.12", key: darwin-arm64-cp312 }
     steps: &smoke-steps
       - uses: actions/checkout@v7
         with:
@@ -111,9 +109,21 @@ jobs:
           path: step-probe.json
 
   smoke-macos:
-    # The rest of macOS (spec §9 rows, same steps): queued and networked worst of all runners, so they run when a
-    # change can break them or a release is cut — see the macos input.
-    if: inputs.macos != 'core'
+    # Apple Silicon (macos-latest is arm64) at the CI's own Python, the same steps.
+    if: inputs.macos != 'none'
+    name: STEP Preview Smoke (${{ matrix.key }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env: *smoke-env
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, python: "3.12", key: darwin-arm64-cp312 }
+    steps: *smoke-steps
+
+  smoke-macos-full:
+    # The other Pythons and Intel Mac.
+    if: inputs.macos == 'full'
     name: STEP Preview Smoke (${{ matrix.key }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     env: *smoke-env
@@ -129,6 +139,7 @@ jobs:
     steps: *smoke-steps
 
   armv7:
+    if: inputs.macos == 'none'
     # No CAD build exists for 32-bit armhf (spec Q2): the helper must say so as exit 3 BEFORE any download — that
     # container has no network — and the app's STL pictures must still render on a real armhf userland.
     name: STEP Preview Smoke (linux/arm/v7, QEMU, no CAD build)

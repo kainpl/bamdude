@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -122,7 +123,41 @@ def test_a_job_outlasts_the_deadlines_of_its_own_scenario():
 def test_the_diagnostic_scope_runs_a_named_subset():
     jobs = _scenario_jobs()
     full_only = {n for n, job in jobs.items() if job.get("if") == "inputs.scope == 'full'"}
-    assert full_only == set(SCENARIOS) - {"N1", "N2", "F1"}
+    assert full_only == set(SCENARIOS) - {"N1", "N2", "F1", "M1"}
+
+
+def test_the_mac_scenario_runs_only_when_asked():
+    # Owner 2026-12-23: macOS is not a target platform
+    wf = _workflow()
+    asked = wf.get("on", wf.get(True))["workflow_dispatch"]["inputs"]["macos"]
+    assert asked["type"] == "boolean" and asked["default"] is False
+    assert _scenario_jobs()["M1"]["if"] == "inputs.macos"
+
+
+@pytest.mark.parametrize(
+    ("scope", "changed", "full", "passes"),
+    [
+        ("full", {"m1": "skipped"}, True, True),
+        ("full", {}, True, True),
+        ("full", {"m1": "failure"}, False, False),
+        ("full", {"m1": "skipped", "n3": "failure"}, False, False),
+        ("full", {"m1": "skipped", "n3": "skipped"}, False, True),
+        ("diagnostic", {"m1": "skipped", "n3": "skipped"}, False, True),
+    ],
+)
+def test_the_verdict_counts_a_mac_only_when_it_ran(tmp_path, scope, changed, full, passes):
+    run = next(s["run"] for s in _workflow()["jobs"]["verdict"]["steps"] if s.get("name") == "Judge the scenarios")
+    code = run.split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
+    names = ["fixture", *(name.lower() for name in SCENARIOS)]
+    env = {
+        **os.environ,
+        "SCOPE": scope,
+        "RESULTS": json.dumps({name: {"result": changed.get(name, "success")} for name in names}),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+    }
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert json.loads(done.stdout)["full"] is full, done.stderr
+    assert (done.returncode == 0) is passes
 
 
 def test_the_installed_code_is_proven_by_its_head():

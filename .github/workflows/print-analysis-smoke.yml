@@ -1,0 +1,63 @@
+name: Print Analysis Smoke
+
+# The normal backend suite runs on Linux. This deliberately small list exercises the 3MF service/child boundary, the
+# local broker and the camera worker on another native platform, without repeating the whole suite there: ci.yml calls
+# it for Windows, macos.yml for a Mac. No Linux caller: every file below is in backend/tests/unit, which Backend Tests
+# (unit) already runs on ubuntu-latest with the same Python.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner to test on
+        type: string
+        required: false
+        default: windows-latest
+
+permissions:
+  contents: read
+
+env:
+  # The runners' network to PyPI fails now and then (DNS, resets): pip retries instead of failing the job.
+  PIP_RETRIES: "10"
+  PIP_TIMEOUT: "60"
+
+jobs:
+  smoke:
+    name: Print Analysis Process Smoke (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+          pip install -r requirements-dev.txt
+      - name: Exercise child lifecycle
+        run: >
+          python -m pytest backend/tests/unit/services/test_analysis_runtime.py
+          backend/tests/unit/services/test_analysis_codec.py
+          backend/tests/unit/services/test_analysis_source.py
+          backend/tests/unit/services/test_worker_staging.py
+          -v --tb=short --timeout=180 --timeout-method=thread -n 1
+      - name: Exercise local preview broker, service and renderer
+        run: >
+          python -m pytest backend/tests/unit/services/test_preview_runtime.py
+          backend/tests/unit/services/test_preview_health.py
+          backend/tests/unit/services/test_preview_protocol.py
+          backend/tests/unit/services/test_preview_artifacts.py
+          backend/tests/unit/test_service_shutdown_contract.py
+          -v --tb=short --timeout=180 --timeout-method=thread -n 1
+      - name: Exercise camera worker ownership and recovery
+        run: >
+          python -m pytest backend/tests/unit/services/test_camera_worker_supervisor.py
+          backend/tests/unit/services/test_camera_runtime.py
+          backend/tests/unit/services/test_camera_worker_capture.py
+          backend/tests/unit/services/test_camera_worker_live.py
+          backend/tests/unit/services/test_camera_worker_containment.py
+          backend/tests/unit/services/test_worker_guardian.py
+          backend/tests/unit/services/test_camera_worker_only_contract.py
+          -v --tb=short --timeout=180 --timeout-method=thread -n 1

@@ -16,12 +16,16 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "full (every scenario) or diagnostic (N1, N2 and F1)"
+        description: "full (every Linux scenario) or diagnostic (N1, N2 and F1)"
         type: choice
         options:
           - full
           - diagnostic
         default: full
+      macos:
+        description: "M1 too: a macOS install. Not a target platform, so only when asked"
+        type: boolean
+        default: false
       baseline:
         description: "The previous release N3 updates from, as a tag (empty: the newest stable tag before this commit)"
         type: string
@@ -396,7 +400,7 @@ jobs:
 
   m1:
     name: M1 macOS install with STEP previews
-    if: inputs.scope == 'full'
+    if: inputs.macos
     needs: fixture
     runs-on: macos-latest
     timeout-minutes: 75
@@ -443,7 +447,8 @@ jobs:
           if-no-files-found: warn
 
   # One line per scenario, and `full: true` only when the full scope passed
-  # whole; a diagnostic run's skipped scenarios are not failures.
+  # whole; a diagnostic run's skipped scenarios are not failures, nor is an M1
+  # nobody asked for.
   verdict:
     name: Verdict
     if: always()
@@ -464,7 +469,9 @@ jobs:
           scope = os.environ["SCOPE"]
           results = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
           ran = {name: result for name, result in results.items() if result != "skipped"}
-          full = scope == "full" and all(result == "success" for result in results.values())
+          full = scope == "full" and all(
+              result == "success" for name, result in results.items() if (name, result) != ("m1", "skipped")
+          )
           lines = [f"### Native install acceptance ({scope})", "", "| Job | Result |", "|---|---|"]
           lines += [f"| {name.upper()} | {result} |" for name, result in sorted(results.items())]
           lines += ["", f"full: {str(full).lower()}", ""]

@@ -134,7 +134,7 @@ jobs gate the merge. The same commands, locally:
 | Frontend Build | `cd frontend && npm run build` |
 | Frontend Security | `cd frontend && npm audit --omit=dev` (accepted advisories: `.github/audit-exceptions.json`) |
 | Docker Build | `docker build -t bamdude:test .` |
-| macOS Tier, Print Analysis Process Smoke, Part Render / STEP Preview smokes | the `pytest` lists in their jobs in `.github/workflows/ci.yml` |
+| Print Analysis Process Smoke, Part Render / STEP Preview smokes | the `pytest` lists in `.github/workflows/{print-analysis,part-render,step-preview}-smoke.yml` |
 
 > **Type-check with `npm run typecheck`, never a bare `npx tsc --noEmit`.**
 > The root `tsconfig.json` is a solution file (`"files": []` plus project
@@ -153,11 +153,11 @@ on separate runners. Each uses `-n 4` because automatic detection selects only
 two pytest workers on the hosted runner. The Docker job checks the shipped
 image through HTTP.
 
-The platform smokes (STEP preview, part render, print analysis) run on Linux,
-Windows and macOS. A PR tests macOS on Apple Silicon only; Intel Mac and the
-STEP rows for Python 3.13 / 3.14 run when the PR touches `requirements*.txt`,
-`requirements.lock`, a STEP or Node pin, runtime code or the smoke workflows — and on every push to
-`dev`/`main` before a release. The `macOS Tier` job says which in its summary.
+The platform smokes (STEP preview, part render, print analysis) run on Windows, the
+first two on Linux as well. macOS is not a target platform: no push or PR tests it, and it
+holds neither a merge nor a release. When a change needs a Mac, a maintainer starts the
+`macOS` workflow: `gh workflow run macos.yml --ref <branch>` (Apple Silicon), with
+`-f rows=full` for Intel Mac and the STEP rows on Python 3.13 / 3.14.
 
 ### Pre-commit hooks
 

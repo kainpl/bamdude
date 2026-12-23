@@ -15,11 +15,6 @@ on:
         description: 'Run only Frontend Tests on this ref'
         type: boolean
         default: false
-      macos:
-        description: 'macOS rows: core = Apple Silicon at 3.12 only; full = every macOS row (Intel, 3.13, 3.14)'
-        type: choice
-        options: [core, full]
-        default: core
 
 # Skip CI for PRs authored by repo owner (they run tests locally)
 # Uses PR author instead of triggering actor so rebasing by owner doesn't skip CI
@@ -196,113 +191,28 @@ jobs:
         # 1061s at `-n auto` on 2026-09-17.
         run: python -m pytest ${{ matrix.targets }} -v --tb=short --timeout=60 --timeout-method=thread -n 4
 
-  # The normal backend suite runs on Linux.  This deliberately small matrix
-  # exercises the 3MF service/child boundary on the other native installer
-  # platforms without multiplying the entire 14k-test suite threefold. No Linux
-  # leg: every file below is in backend/tests/unit, which Backend Tests (unit)
-  # already runs on ubuntu-latest with the same Python; a third copy only held
-  # a runner slot.
   # ============================================================================
-  # How much of macOS this run tests (owner, 2026-11-29)
+  # Platform smokes: Linux and Windows
   # ============================================================================
-  # macOS runners queue longest and lose the network most. Every run tests Apple
-  # Silicon at the CI's Python (STEP darwin-arm64-cp312, Part Render
-  # darwin-arm64, Print Analysis); the rest of macOS — Intel and Python 3.13 /
-  # 3.14 — runs when it can break or a release is cut: a push to dev/main (the
-  # gate a tag waits for), a PR touching requirements, a runtime pin or runtime
-  # code, or a dispatch with macos=full. Unknown -> full.
-  macos-tier:
-    name: macOS Tier
-    runs-on: ubuntu-latest
-    needs: check-duplicate
-    if: needs.check-duplicate.outputs.should_skip != 'true'
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      tier: ${{ steps.decide.outputs.tier }}
-    steps:
-      - id: decide
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          ASKED: ${{ inputs.macos }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-          # What can break a macOS row that the Apple Silicon row would not show.
-          FULL_PATHS: '^(requirements[^/]*\.(txt|lock)$|backend/app/data/(step_runtime|render_runtime|part_render|render_probe)|backend/app/(step_runtime|step_render_probe|part_render_probe)\.py$|backend/app/services/render_runtime|frontend/src/part-render/|scripts/pin_(step|render)_runtime\.py$|\.github/workflows/(ci|step-preview-smoke|part-render-smoke)\.yml$)'
-        run: |
-          tier=full
-          case "$EVENT" in
-            workflow_dispatch) tier="${ASKED:-core}" ;;
-            pull_request)
-              if files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename'); then
-                if printf '%s\n' "$files" | grep -Eq "$FULL_PATHS"; then tier=full; else tier=core; fi
-              fi ;;
-          esac
-          echo "tier=$tier" >> "$GITHUB_OUTPUT"
-          echo "macOS tier: **$tier** ($EVENT)" >> "$GITHUB_STEP_SUMMARY"
-
-  print-analysis-process-smoke:
-    name: Print Analysis Process Smoke (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # Nothing here runs on macOS: it is not a target platform (owner, 2026-12-23)
+  # and GitHub's Mac runners often never come, which cancelled the job, made the
+  # run red and so held the release. The Mac rows are macos.yml, started by hand;
+  # the release gate reads this workflow alone and never waits for them.
+  # test_ci_macos_on_demand.py keeps it so.
+  print-analysis-smoke:
     needs: backend-lint
     if: success() && (github.event_name == 'push' || github.event.pull_request.user.login != github.repository_owner)
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.lock
-          pip install -r requirements-dev.txt
-      - name: Exercise child lifecycle
-        run: >
-          python -m pytest backend/tests/unit/services/test_analysis_runtime.py
-          backend/tests/unit/services/test_analysis_codec.py
-          backend/tests/unit/services/test_analysis_source.py
-          backend/tests/unit/services/test_worker_staging.py
-          -v --tb=short --timeout=180 --timeout-method=thread -n 1
-      - name: Exercise local preview broker, service and renderer
-        run: >
-          python -m pytest backend/tests/unit/services/test_preview_runtime.py
-          backend/tests/unit/services/test_preview_health.py
-          backend/tests/unit/services/test_preview_protocol.py
-          backend/tests/unit/services/test_preview_artifacts.py
-          backend/tests/unit/test_service_shutdown_contract.py
-          -v --tb=short --timeout=180 --timeout-method=thread -n 1
-      - name: Exercise camera worker ownership and recovery
-        run: >
-          python -m pytest backend/tests/unit/services/test_camera_worker_supervisor.py
-          backend/tests/unit/services/test_camera_runtime.py
-          backend/tests/unit/services/test_camera_worker_capture.py
-          backend/tests/unit/services/test_camera_worker_live.py
-          backend/tests/unit/services/test_camera_worker_containment.py
-          backend/tests/unit/services/test_worker_guardian.py
-          backend/tests/unit/services/test_camera_worker_only_contract.py
-          -v --tb=short --timeout=180 --timeout-method=thread -n 1
+    uses: ./.github/workflows/print-analysis-smoke.yml
 
   part-render-smoke:
-    needs: [backend-lint, macos-tier]
+    needs: backend-lint
     if: success() && (github.event_name == 'push' || github.event.pull_request.user.login != github.repository_owner)
     uses: ./.github/workflows/part-render-smoke.yml
-    with:
-      macos: ${{ needs.macos-tier.outputs.tier }}
 
   step-preview-smoke:
-    needs: [backend-lint, macos-tier]
+    needs: backend-lint
     if: success() && (github.event_name == 'push' || github.event.pull_request.user.login != github.repository_owner)
     uses: ./.github/workflows/step-preview-smoke.yml
-    with:
-      macos: ${{ needs.macos-tier.outputs.tier }}
 
   postgres-scenarios:
     name: PostgreSQL Scenarios

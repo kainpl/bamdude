@@ -1,0 +1,42 @@
+name: macOS
+
+# Every regression check BamDude has for macOS, started by hand when somebody needs it (owner, 2026-12-23): macOS is not
+# a target platform and GitHub's Mac runners often never come. No push, PR, schedule or tag starts it, and its result
+# holds nothing: the release gate (require-green-ci.yml) reads ci.yml's runs only.
+#
+#   gh workflow run macos.yml --ref <branch>            Apple Silicon at the CI's Python: 3 jobs
+#   gh workflow run macos.yml --ref <branch> -f rows=full   plus Intel and Python 3.13 / 3.14: 9 jobs
+#
+# GitHub dispatches only a workflow present on the default branch, so this one answers 404 until a release carries it
+# to main. "The job was not acquired by Runner" is GitHub without a free Mac, not a failure of ours.
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: "core = Apple Silicon at Python 3.12; full = every macOS row (Intel, 3.13, 3.14)"
+        type: choice
+        options: [core, full]
+        default: core
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  print-analysis-smoke:
+    uses: ./.github/workflows/print-analysis-smoke.yml
+    with:
+      os: macos-latest
+
+  part-render-smoke:
+    uses: ./.github/workflows/part-render-smoke.yml
+    with:
+      macos: ${{ inputs.rows }}
+
+  step-preview-smoke:
+    uses: ./.github/workflows/step-preview-smoke.yml
+    with:
+      macos: ${{ inputs.rows }}
