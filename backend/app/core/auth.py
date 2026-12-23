@@ -1291,11 +1291,11 @@ async def get_current_active_user(current_user: Annotated[User, Depends(get_curr
 
 
 # New keys carry BamDude's own prefix. ``bb_`` is Bambuddy's, inherited with the
-# fork: only a key's hash is stored and the key itself is shown once, so a key
-# issued before the change cannot be re-issued under the new prefix and keeps
-# working in whatever integration holds it. Validation never reads the prefix
-# (the whole key is verified against each hash); it only tells a Bearer key from
-# a session JWT, and ``is_api_key_token`` is the one place that asks.
+# fork. m223 retired every key issued before it, ``bb_`` ones included, so what is
+# left is recognition: such a key is refused as a key, never taken for a session
+# token. Validation never reads the prefix (the whole key is verified against each
+# hash); it only tells a Bearer key from a session JWT, and ``is_api_key_token`` is
+# the one place that asks.
 API_KEY_PREFIX = "bd_"
 LEGACY_API_KEY_PREFIXES = ("bb_",)
 _API_KEY_PREFIXES = (API_KEY_PREFIX, *LEGACY_API_KEY_PREFIXES)

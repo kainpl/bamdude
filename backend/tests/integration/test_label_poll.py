@@ -133,6 +133,35 @@ class TestTheWriteThrottle:
         await db_session.refresh(a_device)
         assert a_device.last_seen_at == first
 
+    @pytest.mark.parametrize(
+        ("report", "expected"),
+        [
+            ({"model": "M2_H", "dpi": 300}, 300 / 25.4),
+            ({"model": "M2_H"}, 300 / 25.4),  # a bridge up to 0.2.3 says nothing of the resolution
+            ({"model": "B1", "dpi": 203}, 8.0),
+            ({"model": "B1"}, 8.0),
+        ],
+    )
+    async def test_the_row_takes_the_resolution_of_the_print_head(
+        self, async_client: AsyncClient, labels_enabled, db_session: AsyncSession, report, expected
+    ):
+        """An M2_H is 300 dpi: a label drawn for 203 came out a third smaller than its design."""
+        await async_client.post("/api/v1/label-devices/poll", json={**REPORT, **report})
+        device = (await db_session.execute(select(LabelDevice))).scalar_one()
+        assert device.dots_per_mm == pytest.approx(expected)
+
+    async def test_a_printer_that_is_off_keeps_its_resolution_and_another_one_brings_its_own(
+        self, async_client: AsyncClient, labels_enabled, db_session: AsyncSession
+    ):
+        async def dots(**report) -> float:
+            await async_client.post("/api/v1/label-devices/poll", json={**REPORT, **report})
+            db_session.expire_all()
+            return (await db_session.execute(select(LabelDevice))).scalar_one().dots_per_mm
+
+        assert await dots(model="M2_H", dpi=300) == pytest.approx(300 / 25.4)
+        assert await dots(model=None, printer_reachable=False) == pytest.approx(300 / 25.4)
+        assert await dots(model="B1") == 8.0
+
     async def test_a_changed_report_is_written_through_immediately(
         self, async_client: AsyncClient, labels_enabled, a_device, db_session
     ):
