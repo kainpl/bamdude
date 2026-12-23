@@ -108,6 +108,7 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "bamdude_list_customers",
                 "bamdude_get_customer",
                 "bamdude_list_maintenance",
+                "bamdude_get_printer_economics",
             }
             result = await client.call_tool("bamdude_get_capabilities", {})
             data = result.structured_content["data"]
@@ -125,6 +126,11 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
             assert data["orders_contract"] == 1
             assert data["reports_contract"] == 1
             assert data["currency"] == "USD"
+            economics = await client.call_tool(
+                "bamdude_get_printer_economics",
+                {"from": "2025-01-01T00:00:00Z", "to": "2025-01-02T00:00:00Z"},
+            )
+            assert economics.structured_content["data"]["printers"] == []
             reports_guide = await client.call_tool("bamdude_get_usage_guide", {"section": "reports"})
             assert "# BamDude reports: the data map" in reports_guide.structured_content["data"]["guide"]
             assert data["auth"] == "api_key"

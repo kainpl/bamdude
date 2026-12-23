@@ -155,6 +155,21 @@ Rights: `customers:read`. Not for scoped keys. `query` (name or `CU-…`), `kind
 `printed`, `covered_units` of live orders, `total_cost` of every order, `total_price`), `orders`
 (id, code, name, status, price, created_at), `contacts`, `notes`.
 
+### bamdude_get_printer_economics
+
+Ask for an aware `from` (inclusive) and `to` (exclusive), up to 31 days, with `limit` and
+`cursor` for more active printers. Requires printers:read, smart_plugs:read, archives:read_all
+and stats:read. Only settings:read adds the current stored tariff, repeated on every page.
+Use the currency from capabilities. Never apply today's tariff to a past print.
+
+* Each printer's hours include its offset. Depreciation is null without a valuation. Use the
+  flat rate outside depreciation, including after the remaining life runs out.
+* Bound plugs are current associations only. They do not establish historical metering.
+* `attempts` uses completion time, including failures and cancellations, excluding calibration,
+  trash and dispatch failures. `known_attempts` counts recorded values (including zero and
+  estimates), not money. Zero attempts is not proof of complete metering. Use
+  `bamdude_inspect_energy` for an individual counter's history.
+
 ### bamdude_list_maintenance
 Rights: `maintenance:read`, `printers:read`. `printer_ids`, `type_code`, range on the time the
 task was performed. Row: `printer {id,name}` (names as they were; a deleted printer has no id),
