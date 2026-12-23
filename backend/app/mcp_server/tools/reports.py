@@ -7,9 +7,11 @@ prints but never reads figures summed across printers (orders, customers).
 
 from backend.app.mcp_server.tools import Tool
 from backend.app.services.farm_diagnostics.access import DiagnosticError
+from backend.app.services.farm_diagnostics.contracts import RangeInput
 from backend.app.services.mcp_reads import (
     catalog,
     customers,
+    economics,
     filament,
     maintenance,
     orders,
@@ -117,6 +119,12 @@ TOOLS = (
         customers.CustomerIdInput,
     ),
     Tool(
+        "bamdude_get_printer_economics",
+        "Read current depreciation and plug counts by printer, plus cost coverage for attempts completed "
+        "in [from, to), up to 31 days. Current tariff only with settings:read. No hardware polling.",
+        RangeInput,
+    ),
+    Tool(
         "bamdude_list_maintenance",
         "List maintenance history newest written first: printer, type (code and name), when, at how many printing "
         "hours, who, and the note.",
@@ -139,6 +147,7 @@ REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "bamdude_list_stock_movements": ("stock:read",),
     "bamdude_list_customers": ("customers:read",),
     "bamdude_get_customer": ("customers:read",),
+    "bamdude_get_printer_economics": (*PRINTS, "smart_plugs:read"),
     "bamdude_list_maintenance": ("maintenance:read", "printers:read"),
 }
 # Lists that open to any one of these, as their routes do; the reader then asks the context
@@ -164,6 +173,7 @@ MODULE_OF: dict[str, str] = {
     "bamdude_list_write_offs": "stock",
     "bamdude_list_customers": "customers",
     "bamdude_get_customer": "customers",
+    "bamdude_get_printer_economics": "prints",
     "bamdude_list_maintenance": "maintenance",
 }
 SCOPED_KEYS_DENIED = frozenset(
@@ -192,6 +202,7 @@ READERS = {
     "bamdude_list_write_offs": stock.list_write_offs,
     "bamdude_list_customers": customers.list_customers,
     "bamdude_get_customer": customers.get_customer,
+    "bamdude_get_printer_economics": economics.printer_economics,
     "bamdude_list_maintenance": maintenance.list_maintenance,
 }
 
