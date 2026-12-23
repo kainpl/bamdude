@@ -2,10 +2,10 @@ import { useLayoutEffect, useRef, type ComponentType, type KeyboardEvent } from 
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Globe, HeartHandshake } from 'lucide-react';
+import { Globe } from 'lucide-react';
 
 import { api } from '../api/client';
-import { MakerWorldIcon, ManyfoldIcon } from '../components/BrandIcons';
+import { DrukarmyIcon, MakerWorldIcon, ManyfoldIcon } from '../components/BrandIcons';
 import { DrukarmyTab } from '../components/drukarmy/DrukarmyTab';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { ManyfoldTab } from '../components/ManyfoldTab';
@@ -58,7 +58,7 @@ export function ModelSourcesPage() {
   const tabs: { id: SourceTab; label: string; icon: ComponentType<{ className?: string }> }[] = [];
   if (hasPermission('makerworld:view')) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: MakerWorldIcon });
   if (showManyfold) tabs.push({ id: 'manyfold', label: t('modelSources.tabManyfold'), icon: ManyfoldIcon });
-  if (hasPermission('drukarmy:auth')) tabs.push({ id: 'drukarmy', label: t('modelSources.tabDrukarmy'), icon: HeartHandshake });
+  if (hasPermission('drukarmy:auth')) tabs.push({ id: 'drukarmy', label: t('modelSources.tabDrukarmy'), icon: DrukarmyIcon });
 
   const requested = searchParams.get('tab');
   // An address that names Manyfold, while it is not yet known whether Manyfold has a tab:

@@ -33,7 +33,7 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 # Labels the "Action Resource" pattern would make meaningless ("Auth Threedfp").
 _LABEL_OVERRIDES = {
     Permission.THREEDFP_AUTH: "Connect 3D Filament Profiles",
-    Permission.DRUKARMY_AUTH: "Connect DrukArmy",
+    Permission.DRUKARMY_AUTH: "Connect PrintArmy",
 }
 
 

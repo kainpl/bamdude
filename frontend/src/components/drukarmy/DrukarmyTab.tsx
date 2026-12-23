@@ -7,6 +7,7 @@ import { AlertCircle, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Loader2, Se
 import { api, ApiError, type DrukArmyRequest, type DrukArmySection } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import type { DateFormat } from '../../utils/date';
+import { DrukarmyLogo } from '../BrandIcons';
 import { Button } from '../Button';
 import { Card, CardContent } from '../Card';
 import { FailureNote } from '../FailureNote';
@@ -60,7 +61,7 @@ function ConnectNote({ text }: { text: string }) {
  * shared link keep the section, the search, the filters, the page and the open request.
  */
 export function DrukarmyTab() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [address, setAddress] = useSearchParams();
   const section = SECTIONS.find((id) => id === address.get('section')) ?? 'engineering';
   const query = (address.get('q') ?? '').trim().slice(0, SEARCH_MAX);
@@ -161,7 +162,10 @@ export function DrukarmyTab() {
 
   return (
     <div className="space-y-4">
-      <p className="text-bambu-gray">{t('drukarmyRequests.intro')}</p>
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2">
+        {i18n.language.startsWith('uk') && <DrukarmyLogo className="h-11 w-auto shrink-0 text-white" />}
+        <p className="text-bambu-gray">{t('drukarmyRequests.intro')}</p>
+      </div>
       <div role="group" aria-label={t('drukarmyRequests.sections.title')} className="flex flex-wrap gap-2">
         {SECTIONS.map((id) => {
           const count = filters.data?.counts[id];

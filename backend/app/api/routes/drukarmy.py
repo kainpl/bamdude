@@ -45,7 +45,7 @@ router = APIRouter(prefix="/drukarmy", tags=["drukarmy"])
 
 async def _person(current_user: User | None = RequirePermission(Permission.DRUKARMY_AUTH)) -> User:
     if current_user is None:  # pragma: no cover - the right is denied to every key
-        raise HTTPException(status_code=403, detail="A DrukArmy account belongs to a person.")
+        raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     return current_user
 
 

@@ -149,9 +149,9 @@ def _refusal(status: int, code: str, message: str) -> HTTPException:
 def _refuse_unconnected(*, ended: bool) -> NoReturn:
     if ended:
         raise _refusal(
-            409, "drukarmy_ended", "The DrukArmy connection ended or was revoked. Connect again in Settings."
+            409, "drukarmy_ended", "The PrintArmy connection ended or was revoked. Connect again in Settings."
         )
-    raise _refusal(409, "drukarmy_not_connected", "DrukArmy is not connected. Connect it in Settings.")
+    raise _refusal(409, "drukarmy_not_connected", "PrintArmy is not connected. Connect it in Settings.")
 
 
 def _refuse_requests(reason: RefusedFor) -> NoReturn:
@@ -160,20 +160,20 @@ def _refuse_requests(reason: RefusedFor) -> NoReturn:
         raise _refusal(
             409,
             "drukarmy_scope_missing",
-            "This DrukArmy connection does not let BamDude read print requests. "
+            "This PrintArmy connection does not let BamDude read print requests. "
             "Disconnect the account in Settings and connect it again.",
         )
     if reason is RefusedFor.PRINTER:
         raise _refusal(
-            409, "drukarmy_printer_missing", "DrukArmy shows no print requests until your profile there has a printer."
+            409, "drukarmy_printer_missing", "PrintArmy shows no print requests until your profile there has a printer."
         )
     if reason is RefusedFor.COUNTRY:
         raise _refusal(
-            409, "drukarmy_country_missing", "DrukArmy shows no print requests until your profile there has a country."
+            409, "drukarmy_country_missing", "PrintArmy shows no print requests until your profile there has a country."
         )
     if reason is RefusedFor.GONE:
-        raise _refusal(404, "drukarmy_request_gone", "DrukArmy no longer offers this print request.")
-    raise _refusal(409, "drukarmy_no_access", "DrukArmy shows no print requests to this account: it is not a maker's.")
+        raise _refusal(404, "drukarmy_request_gone", "PrintArmy no longer offers this print request.")
+    raise _refusal(409, "drukarmy_no_access", "PrintArmy shows no print requests to this account: it is not a maker's.")
 
 
 def _fail(e: drukarmy.DrukArmyError, *, repeated: bool = False) -> NoReturn:
@@ -182,8 +182,8 @@ def _fail(e: drukarmy.DrukArmyError, *, repeated: bool = False) -> NoReturn:
     if not repeated:
         logger.warning("DrukArmy: %s", e)
     if isinstance(e, drukarmy.ClientRejected):
-        raise _refusal(502, "drukarmy_client_rejected", "DrukArmy does not accept BamDude right now.") from e
-    raise _refusal(502, "drukarmy_unreachable", "DrukArmy did not answer. Try again later.") from e
+        raise _refusal(502, "drukarmy_client_rejected", "PrintArmy does not accept BamDude right now.") from e
+    raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.") from e
 
 
 _LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = weakref.WeakKeyDictionary()
@@ -292,7 +292,7 @@ async def start(db: AsyncSession, user: User) -> Connection:
     async with _locked(db, user):
         conn = await load(db, user)
         if conn.connected:
-            raise _refusal(409, "drukarmy_already_connected", "DrukArmy is already connected.")
+            raise _refusal(409, "drukarmy_already_connected", "PrintArmy is already connected.")
         if conn.pairing:
             return conn
         try:
@@ -321,7 +321,7 @@ async def poll(db: AsyncSession, user: User) -> PairingState:
         if not conn.device_code:
             if conn.connected:
                 return PairingState.COMPLETE  # another page collected it
-            raise _refusal(409, "drukarmy_no_pairing", "No DrukArmy connection is being set up.")
+            raise _refusal(409, "drukarmy_no_pairing", "No PrintArmy connection is being set up.")
         if not conn.pairing:
             await _end_pairing(db, conn)
             return PairingState.EXPIRED
@@ -423,7 +423,7 @@ async def ask[T](db: AsyncSession, user: User, call: Callable[[str], Awaitable[T
             return token, await call(token)
     except drukarmy.TokenRejected as e:
         logger.warning("DrukArmy: a token just issued is refused: %s", e)
-        raise _refusal(502, "drukarmy_refused", "DrukArmy does not let this account in.") from e
+        raise _refusal(502, "drukarmy_refused", "PrintArmy does not let this account in.") from e
     except drukarmy.DrukArmyError as e:
         _fail(e)
 

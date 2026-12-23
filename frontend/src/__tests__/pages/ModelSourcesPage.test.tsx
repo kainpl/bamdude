@@ -95,7 +95,7 @@ describe('ModelSourcesPage', () => {
     render(<ModelSourcesPage />);
     const manyfoldTab = await screen.findByRole('tab', { name: 'Manyfold' });
     const makerworldTab = screen.getByRole('tab', { name: 'MakerWorld' });
-    const drukarmyTab = screen.getByRole('tab', { name: 'DrukArmy' });
+    const drukarmyTab = screen.getByRole('tab', { name: 'PrintArmy' });
 
     expect(screen.getByRole('tablist', { name: 'Model libraries' })).toBeInTheDocument();
     const panel = screen.getByRole('tabpanel');
@@ -140,7 +140,7 @@ describe('ModelSourcesPage', () => {
     asUser(['drukarmy:auth']);
     render(<ModelSourcesPage />);
 
-    expect(await screen.findByText(/Connect your DrukArmy account/)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect your PrintArmy account/)).toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     // Without the right to open Settings there is no link there.
     expect(screen.queryByRole('link', { name: 'Open connection settings' })).not.toBeInTheDocument();

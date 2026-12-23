@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, AlertTriangle, ExternalLink, HeartHandshake, Link2, Loader2, LogOut } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ExternalLink, Link2, Loader2, LogOut } from 'lucide-react';
 
 import { api, ApiError } from '../api/client';
 import { formatDateOnly, parseUTCDate, type DateFormat } from '../utils/date';
+import { DrukarmyIcon } from './BrandIcons';
 import { Card, CardContent, CardHeader } from './Card';
 import { Button } from './Button';
 import { ConfirmModal } from './ConfirmModal';
@@ -160,7 +161,7 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
     <Card id="card-drukarmy">
       <CardHeader>
         <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-          <HeartHandshake className="w-5 h-5 text-bambu-green" />
+          <DrukarmyIcon className="w-5 h-5" />
           {t('drukarmy.title')}
         </h2>
       </CardHeader>

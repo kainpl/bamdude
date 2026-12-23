@@ -25,7 +25,7 @@
 ## Where this came from
 
 BamDude grew out of a volunteer workshop. Its author volunteers with
-[**DrukArmy**](https://drukarmy.org.ua/ua/about-us) — Ukraine's largest volunteer 3D-printing
+[**PrintArmy**](https://drukarmy.org.ua/ua/about-us) (ДрукАрмія) — Ukraine's largest volunteer 3D-printing
 effort for the front line — printing, and running the FPV direction as senior curator.
 
 Batches, deadlines and a farm that has to keep moving around the clock do not fit any
@@ -33,7 +33,7 @@ off-the-shelf tool, so every feature here earned its place on a real order first
 why Ukrainian is a first-class locale rather than an afterthought.
 
 If you have a printer and want it to do something useful:
-**[join DrukArmy](https://app.drukarmy.org.ua/inv/ujnv7w8i)**.
+**[join PrintArmy](https://app.drukarmy.org.ua/inv/ujnv7w8i)**.
 
 ---
 
@@ -41,7 +41,7 @@ If you have a printer and want it to do something useful:
 
 | | |
 |---|---|
-| **[DrukArmy](https://drukarmy.org.ua/ua)** | Ukraine's largest volunteer 3D-printing community, printing for the front line. BamDude was born in this workshop — and if you have a printer, there is useful work waiting for it: **[join](https://app.drukarmy.org.ua/inv/ujnv7w8i)**. |
+| **[PrintArmy](https://drukarmy.org.ua/ua)** | Ukraine's largest volunteer 3D-printing community, printing for the front line. BamDude was born in this workshop — and if you have a printer, there is useful work waiting for it: **[join](https://app.drukarmy.org.ua/inv/ujnv7w8i)**. |
 | **[Dragons of Defense](https://dragons.in.ua/)** | A volunteer 3D-printing initiative: a 24/7 print farm making plastic gear for Ukraine's defense forces, with fully transparent finances — everything public, counted automatically. |
 | **[AdditHub](https://addithub.com/)** | Ukraine's #1 3D-printing marketplace: post a job and verified makers place blind bids — FDM, SLA and SLS printing, 3D modelling and post-processing. |
 

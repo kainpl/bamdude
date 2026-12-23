@@ -68,9 +68,9 @@ describe('DrukarmySettings', () => {
       }),
     );
     render(<DrukarmySettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect DrukArmy' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect PrintArmy' }));
     expect(await screen.findByText('WXYZ-1234')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open DrukArmy' })).toHaveAttribute('href', PAIRING.pairing.verification_uri);
+    expect(screen.getByRole('link', { name: 'Open PrintArmy' })).toHaveAttribute('href', PAIRING.pairing.verification_uri);
     expect(screen.getByText(/valid for (15:00|14:5\d)/)).toBeInTheDocument();
   });
 
@@ -90,7 +90,7 @@ describe('DrukarmySettings', () => {
   });
 
   it.each([
-    ['access_denied', 'The connection was declined at DrukArmy.'],
+    ['access_denied', 'The connection was declined at PrintArmy.'],
     ['expired_token', /^The code has expired\./],
     ['invalid_scope', /does not give BamDude the access/],
   ])('says why the attempt ended: %s', async (poll, text) => {
@@ -103,7 +103,7 @@ describe('DrukarmySettings', () => {
     );
     render(<DrukarmySettings />);
     expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
   });
 
   it('keeps the code on screen when a poll fails, and goes on asking', async () => {
@@ -133,7 +133,7 @@ describe('DrukarmySettings', () => {
       }),
     );
     render(<DrukarmySettings />);
-    expect(await screen.findByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
     expect(screen.queryByText('Nothing is being set up.')).not.toBeInTheDocument();
   });
 
@@ -147,7 +147,7 @@ describe('DrukarmySettings', () => {
     );
     render(<DrukarmySettings />);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
   });
 
   it('is plainly connected until the name was read, and does not say the code twice', async () => {
@@ -209,7 +209,7 @@ describe('DrukarmySettings', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Other BamDude installations/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
-    expect(await screen.findByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const link = screen.queryByRole('link', { name: /security settings/ });
     if (says) expect(link).toHaveAttribute('href', 'https://app.drukarmy.org.ua/profile/security');
@@ -265,7 +265,7 @@ describe('DrukarmySettings', () => {
     );
     render(<DrukarmySettings />);
     expect(await screen.findByText(/^The code has expired\./)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
   });
 
   it('does not complain that another page connected first', async () => {
@@ -277,7 +277,7 @@ describe('DrukarmySettings', () => {
       }),
     );
     render(<DrukarmySettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect DrukArmy' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect PrintArmy' }));
     expect(await screen.findByText('Connected as Maker')).toBeInTheDocument();
     expect(screen.queryByText('Already there.')).not.toBeInTheDocument();
   });
@@ -289,7 +289,7 @@ describe('DrukarmySettings', () => {
       http.post(`${base}/device/cancel`, () => refuse(500, 'x', 'Not cancelled.')),
     );
     render(<DrukarmySettings />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect DrukArmy' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect PrintArmy' }));
     expect(await screen.findByText('No answer from there.')).toBeInTheDocument();
     // Another page gets a code; this one learns it from the status when it is looked at again.
     state.status = PAIRING;
@@ -337,7 +337,7 @@ describe('DrukarmySettings', () => {
     );
     render(<DrukarmySettings />);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(screen.queryByText('DrukArmy')).not.toBeInTheDocument();
+    expect(screen.queryByText('PrintArmy')).not.toBeInTheDocument();
     expect(asked).toBe(false);
   });
 });

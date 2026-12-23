@@ -362,7 +362,7 @@ describe('DrukarmyTab', () => {
 
     expect(within(dialog).getByText('20%, Gyroid')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: /how\.pdf/ })).toHaveAttribute('href', 'https://api.drukarmy.org.ua/rails/how.pdf');
-    expect(within(dialog).getByRole('link', { name: 'Open on DrukArmy' })).toHaveAttribute('href', 'https://app.drukarmy.org.ua/print-tasks/61719');
+    expect(within(dialog).getByRole('link', { name: 'Open on PrintArmy' })).toHaveAttribute('href', 'https://app.drukarmy.org.ua/print-tasks/61719');
 
     const main = within(dialog).getByRole('img', { name: 'Case' });
     expect(main).toHaveAttribute('src', expect.stringContaining(`/drukarmy/pictures/${'a'.repeat(64)}`));
@@ -371,7 +371,7 @@ describe('DrukarmyTab', () => {
   });
 
   it.each([
-    ['never connected', { ...CONNECTED, connected: false, connected_at: null }, /Connect your DrukArmy account/],
+    ['never connected', { ...CONNECTED, connected: false, connected_at: null }, /Connect your PrintArmy account/],
     ['ended', { ...CONNECTED, connected: false, ended: true }, /ended or was revoked/],
   ])('says where to connect: %s', async (_case, status, sentence) => {
     drukarmy({ status });

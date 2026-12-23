@@ -167,7 +167,7 @@ async def picture(key: str) -> tuple[bytes, str]:
         logger.info("DrukArmy: %s", e)
         raise HTTPException(
             status_code=502,
-            detail={"error": "drukarmy_unreachable", "message": "DrukArmy did not answer. Try again later."},
+            detail={"error": "drukarmy_unreachable", "message": "PrintArmy did not answer. Try again later."},
         ) from None
     return data, mime
 
