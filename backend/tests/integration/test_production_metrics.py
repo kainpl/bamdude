@@ -40,6 +40,48 @@ def capture():
     return emit, get, samples
 
 
+async def test_output_is_an_estimate_by_review_and_never_silently_drops_unknown_plates(db_session, shop):
+    now = datetime(2026, 12, 23, 12)
+
+    async def add(age, grams, bad=0, checked=True, status="completed", **fields):
+        row, _ = await archive(db_session, shop, status=status, quantities=(2, 1))
+        row.quantity = 3
+        row.defective_count = bad
+        row.filament_used_grams = grams
+        row.completed_at = now - timedelta(hours=age)
+        row.outcome_checked_at = now if checked else None
+        for name, value in fields.items():
+            setattr(row, name, value)
+
+    await add(24, 30, bad=1)
+    await add(2, None, bad=3)
+    await add(1, 12, checked=False, bad=1)
+    await add(168, 1.5)
+    await add(720, None)
+    await add(36, 0, checked=False)
+    await add(1, 999, status="failed")
+    await add(1, 999, status="cancelled")
+    await add(1, 999, deleted_at=now)
+    await add(1, 999, is_calibration=True)
+    await add(1, 999, extra_data={"dispatch_aborted": True})
+    await add(-1, 999)
+    await add(721, 999)
+    await db_session.flush()
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now)
+    metric = "print_output_window_estimated_grams"
+    assert get("print_output_window_prints", window="24h", review="checked") == 2
+    assert get("print_output_window_prints", window="24h", review="unchecked") == 1
+    assert get(metric, window="24h", review="checked") == 20
+    assert get(metric, window="24h", review="unchecked") == 8
+    assert get(metric, window="7d", review="checked") == 21.5
+    assert math.isnan(get(metric, window="7d", review="unchecked"))
+    assert math.isnan(get(metric, window="30d", review="checked"))
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now + timedelta(days=40))
+    assert get(metric, window="24h", review="checked") == 0
+
+
 async def test_print_cost_windows_follow_ended_archives_and_distinguish_missing_from_zero(db_session, shop):
     now = datetime(2026, 12, 23, 12)
 
@@ -63,7 +105,7 @@ async def test_print_cost_windows_follow_ended_archives_and_distinguish_missing_
     await db_session.flush()
     emit, get, samples = capture()
     await production_metrics.print_cost_metrics(db_session, emit, now)
-    assert len(samples) == 27
+    assert len(samples) == 27 + 3 * 2 * 2
     assert get("print_cost_window_prints", window="24h") == 3
     for component, amount, count in [("filament", 12, 2), ("energy", 0, 1), ("wear", 2, 1), ("total", 14, 2)]:
         assert get("print_cost_window_amount", window="24h", component=component) == amount

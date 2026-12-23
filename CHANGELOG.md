@@ -2,6 +2,7 @@
 
 ### Added
 
+- **Prometheus estimates usable print output over 24 hours, 7 days and 30 days.** Completed plates are split by whether someone reviewed the result. The estimate allocates filament equally to items and excludes recorded defects. It includes supports and is not a measured part weight. A missing estimate marks that group's weight as unknown.
 - **Check printer costs through MCP.** See remaining value and hours, bound plug counts and how many finished print attempts have a recorded cost for each component. The current electricity tariff requires settings read access.
 - **Prometheus reports print costs for the last 24 hours, 7 days and 30 days.** The totals use the archive’s recorded filament, energy and wear costs, including estimates and failed prints. Counts show how many prints have each cost. An unknown amount stays unknown.
 - **A printer can be added to a running farm without getting a job at once.** **Add printer** and **Edit printer** have a new checkbox, **Takes AutoQueue jobs** (on by default). Clear it when adding a printer, and AutoQueue places nothing on it from its first moment; tick it when the printer is ready. The printer's own queue works either way. The Telegram bot's add-printer dialog has the same switch on its last step. It is the same switch as the route button in the printer's section on the Queue page (*By printer*), and changing it in Edit printer needs the same `queue:update_all` right.

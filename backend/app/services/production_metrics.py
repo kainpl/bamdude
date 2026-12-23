@@ -358,6 +358,18 @@ async def print_cost_metrics(db, emit, now):
         "wear": PrintArchive.wear_cost,
         "total": TOTAL_COST_SQL,
     }
+    # Estimate the usable share of a completed plate from the archive's flat
+    # counts. Objects can have different masses and supports are included.
+    qty, bad = PrintArchive.quantity, PrintArchive.defective_count
+    grams = PrintArchive.filament_used_grams
+    usable = case(
+        ((qty > 0) & (bad == qty), 0.0),
+        ((qty > 0) & (bad >= 0) & (bad < qty) & (grams > 0), grams * (qty - bad) / func.nullif(qty, 0)),
+    )
+    checks = {
+        "checked": PrintArchive.outcome_checked_at.is_not(None),
+        "unchecked": PrintArchive.outcome_checked_at.is_(None),
+    }
     columns = []
     for days in WINDOW_DAYS.values():
         within = PrintArchive.completed_at >= now - timedelta(days=days)
@@ -365,6 +377,10 @@ async def print_cost_metrics(db, emit, now):
         for amount in components.values():
             known = case((within, amount))
             columns.extend((func.sum(known), func.count(known)))
+        for check in checks.values():
+            plate = within & outcomes.completed() & check
+            weight = case((plate, usable))
+            columns.extend((func.count(case((plate, 1))), func.count(weight), func.sum(weight)))
 
     statement = select(*columns).where(
         *live_archive_conditions(),
@@ -396,6 +412,24 @@ async def print_cost_metrics(db, emit, now):
                 count,
                 window=window,
                 component=component,
+            )
+
+        for review in checks:
+            plates, known, weight = next(values), next(values), next(values)
+            emit(
+                "print_output_window_prints",
+                "Completed plates by outcome review status, including plates with missing weight",
+                plates,
+                window=window,
+                review=review,
+            )
+            emit(
+                "print_output_window_estimated_grams",
+                "Estimated non-defective share of completed plate filament by item count, including supports. "
+                "Unchecked plates are provisional. NaN if any estimate in the group is missing",
+                float(weight or 0) if plates == known else float("nan"),
+                window=window,
+                review=review,
             )
 
 
