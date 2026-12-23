@@ -3029,6 +3029,7 @@ export default {
     },
     emptyQueue: 'Queue is empty',
     remaining: 'Remaining time',
+    conveyorForecast: 'When the printer is free, including staggered starts and the AutoQueue forecast',
     freeInHint: 'Until the printer is free: the running print plus the slicer estimates of its queue',
     items: 'Items: {{count}}',
     empty: 'Nothing is waiting in the queue',

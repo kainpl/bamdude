@@ -7,7 +7,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { CSS } from '@dnd-kit/utilities';
 import { Activity, Calendar, Copy, FileText, Group as GroupIcon, List, ListChecks, Printer, Snail, Tag, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem } from '../api/client';
+import type { AutoQueueItem, PrinterQueue, PrinterStatus, PrintQueueItem, QueueTodoEntry } from '../api/client';
 import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farmReadRetryDelay, farmStatusPollInterval } from '../api/farmReadBudget';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -265,7 +265,7 @@ export function QueueNewPage() {
   const autoListState = autoItems ? 'ready' : autoListFailed ? 'unavailable' : 'loading';
 
   // The server's «free at», refreshed here; the stats bar observes the same query.
-  const { data: farmForecast } = useQuery({
+  const { data: farmForecast, isError: forecastFailed } = useQuery({
     ...farmQueryResumeOptions,
     queryKey: ['queue-forecast'],
     queryFn: ({ signal }) => farmRead('queue-forecast', signal, owned => api.getQueueForecast(owned)),
@@ -307,6 +307,16 @@ export function QueueNewPage() {
   const sortAsc = view === 'list' ? prefs.listSortAsc : prefs.printerSortAsc;
   // «Expected start» is the list's own order; every other is an order of the printers.
   const printerSort = view === 'timeline' || sortKey === 'start' ? null : sortKey;
+  const runouts = useMemo(() => {
+    const byPrinter = new Map<number, QueueTodoEntry>();
+    if (!todoFailed && conveyor) {
+      for (const group of todo?.groups ?? []) {
+        const entry = group.entries.find(row => row.kind === 'filament_runout');
+        if (entry && group.printer_id != null) byPrinter.set(group.printer_id, entry);
+      }
+    }
+    return byPrinter;
+  }, [todo, todoFailed, conveyor]);
   const forecastRows = useMemo(() => forecastById(farmForecast), [farmForecast]);
   const orderedQueues = useMemo(() => (printerSort
     ? sortQueues(filteredQueues, printerSort, sortAsc, {
@@ -613,6 +623,8 @@ export function QueueNewPage() {
         status={statuses.get(section.queue.printer_id)} now={now} {...fold}
         conveyor={conveyor
           ? <ConveyorSummary section={section} actions={actions} timeFormat={timeFormat}
+              forecast={forecastFailed ? undefined : forecastRows.get(section.queue.printer_id)}
+              runout={runouts.get(section.queue.printer_id)}
               onExpand={fold.onToggleCollapsed} filtered={!!jobTerm} />
           : undefined}>
         {body}
