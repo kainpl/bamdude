@@ -449,6 +449,7 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
                     "upload_bytes",
                     "upload_total_bytes",
                     "upload_progress_pct",
+                    "cancellable",
                     "status",
                 )
                 if k in raw
@@ -467,6 +468,8 @@ def shape(event: PreparedEvent, access: Entitlements, *, personal=False, credent
                 out["source_name"] = raw["source_name"]
             if (visible or captured_visible) and "message" in raw:
                 out["message"] = raw["message"]
+                # Its code is how the window says it in the reader's language; without it the English stays.
+                out["message_code"] = raw.get("message_code")
             return out
 
         active = [out for raw in data.get("active_jobs", []) if (out := job(raw)) is not None]

@@ -55,7 +55,7 @@ async def test_a_refusal_before_the_start_macro_sends_nothing_and_marks_nothing(
 
     with pytest.raises(RoutingDeferred):
         await service._run_swap_macro_if_needed(
-            job, SimpleNamespace(name="P1S"), "swap_mode_start", "Running…", record=record, before_send=refuse
+            job, SimpleNamespace(name="P1S"), "swap_mode_start", record=record, before_send=refuse
         )
     macro.assert_not_awaited()
     record.assert_not_awaited()
@@ -71,11 +71,11 @@ async def test_the_pre_check_runs_only_when_a_macro_will_be_sent(macro, monkeypa
     printer = SimpleNamespace(name="P1S")
 
     await service._run_swap_macro_if_needed(
-        _job(execute_swap_macros=False), printer, "swap_mode_start", "…", before_send=before
+        _job(execute_swap_macros=False), printer, "swap_mode_start", before_send=before
     )
     before.assert_not_awaited()
     monkeypatch.setattr("backend.app.services.macro_executor.find_swap_macro", AsyncMock(return_value=None))
-    await service._run_swap_macro_if_needed(_job(), printer, "swap_mode_start", "…", before_send=before)
+    await service._run_swap_macro_if_needed(_job(), printer, "swap_mode_start", before_send=before)
     before.assert_not_awaited()
     macro.assert_not_awaited()
 
@@ -91,9 +91,7 @@ async def test_a_passed_pre_check_is_followed_by_the_macro(macro):
 
     macro.side_effect = lambda *a, **k: order.append("macro") or (True, "ok")
     job = _job()
-    await service._run_swap_macro_if_needed(
-        job, SimpleNamespace(name="P1S"), "swap_mode_start", "…", before_send=passed
-    )
+    await service._run_swap_macro_if_needed(job, SimpleNamespace(name="P1S"), "swap_mode_start", before_send=passed)
     assert order == ["check", "macro"]
     assert job.swap_start_effect == "fired"
 

@@ -4029,11 +4029,13 @@ class NotificationService:
         providers = await self._get_providers_for_event(db, "on_queue_job_failed", printer_id)
         if not providers:
             return
+        from backend.app.i18n import current_language
+        from backend.app.i18n.api_errors import translate_sentence
 
         variables = {
             "job_name": job_name,
             "printer": printer_name or "Unknown",
-            "reason": reason,
+            "reason": translate_sentence(reason, current_language()),
         }
 
         title, message = await self._build_message_from_template(db, "queue_job_failed", variables)

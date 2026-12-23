@@ -131,7 +131,15 @@ _REFUSAL_MESSAGES = {
 
 
 def _dispatch_refusal_message(reason: str | None) -> str:
-    return _REFUSAL_MESSAGES.get(reason or "", "The printer would not accept the file transfer.")
+    return _REFUSAL_MESSAGES.get(reason or "") or "The printer would not accept the file transfer."
+
+
+def _in_system_language(message: str) -> str:
+    """A failure as the dispatch window shows it: one broadcast for every viewer, so the system's language."""
+    from backend.app.i18n import current_language
+    from backend.app.i18n.api_errors import translate_sentence
+
+    return translate_sentence(message, current_language())
 
 
 def _record_outcome_error(job, exc: BaseException) -> None:
@@ -344,10 +352,27 @@ SEND_SENT = "sent"  # queued for publish locally — not yet a print
 SEND_ACCEPTED = "accepted"  # the printer was seen running it
 
 #: The printer's answer to a published start (``_await_print_response``, D-R4). Only the first is a print.
-#: A dispatch message the interface says in its reader's language (``ActiveDispatchState.message_code``).
-MESSAGE_FILE_ON_PRINTER = "file_on_printer"
+#: What a dispatch is doing, by the code the interface says in its reader's language (``message_code``;
+#: ``frontend/src/utils/dispatchMessage.ts`` has a text for each). The English ``message`` beside it is for
+#: every other reader. A failure has no code: it is our refusal sentence, sent in the system language.
+MESSAGE_HANDED_OVER = "handed_over"
+MESSAGE_PREPARING_DISPATCH = "preparing_dispatch"
+MESSAGE_CREATING_ARCHIVE = "creating_archive"
 #: Before it is known whether the file goes up at all: never a word about an upload.
 MESSAGE_PREPARING_PRINT = "preparing_print"
+MESSAGE_FILE_ON_PRINTER = "file_on_printer"
+MESSAGE_UPLOADING = "uploading"
+MESSAGE_PREHEATING = "preheating"
+MESSAGE_SWAP_START_MACRO = "swap_start_macro"
+MESSAGE_WAITING_FILAMENT_SLOT = "waiting_filament_slot"
+MESSAGE_STARTING_PRINT = "starting_print"
+MESSAGE_START_SENT = "start_sent"
+MESSAGE_AWAITING_ACKNOWLEDGEMENT = "awaiting_acknowledgement"
+MESSAGE_CANCELLING = "cancelling"
+MESSAGE_CANCELLED = "cancelled"
+MESSAGE_COMPLETE = "complete"
+MESSAGE_OUTCOME_UNKNOWN = "outcome_unknown"
+MESSAGE_PLATE_NOT_CLEARED = "plate_not_cleared"
 
 RESPONSE_ACCEPTED = "accepted"
 #: (a) no Phase A, no active state, the file name unchanged: nothing says the command arrived.
@@ -1498,8 +1523,7 @@ class ActiveDispatchState:
     job: PrintDispatchJob
     message: str
     phase: str = "preparing"
-    #: The message's code, for a message the interface says in its reader's language (``MESSAGE_*``); the
-    #: English ``message`` stays beside it for every other reader.
+    #: ``MESSAGE_*``: the interface says it in its reader's language.
     message_code: str | None = None
     upload_bytes: int | None = None
     upload_total_bytes: int | None = None
@@ -1901,7 +1925,9 @@ class BackgroundDispatchService:
             if stagger_attempt is not None:
                 job.stagger_attempt = stagger_attempt
             self._next_job_id += 1
-            self._active_jobs[job.id] = ActiveDispatchState(job=job, message=f"Queue dispatch to {printer_name}...")
+            self._active_jobs[job.id] = ActiveDispatchState(
+                job=job, message=f"Queue dispatch to {printer_name}...", message_code=MESSAGE_HANDED_OVER
+            )
             payload = self._build_state_payload_unlocked(
                 recent_event={
                     "status": "dispatched",
@@ -1912,6 +1938,7 @@ class BackgroundDispatchService:
                     "printer_id": printer_id,
                     "printer_name": printer_name,
                     "message": f"Queue dispatching to {printer_name}",
+                    "message_code": MESSAGE_HANDED_OVER,
                 }
             )
 
@@ -1953,7 +1980,8 @@ class BackgroundDispatchService:
                         "source_name": source_name,
                         "printer_id": printer_id,
                         "printer_name": printer_name,
-                        "message": job.outcome.get("error") or "done",
+                        "message": _in_system_language(job.outcome.get("error") or "done"),
+                        "message_code": None if job.outcome.get("error") else MESSAGE_COMPLETE,
                     }
                 )
             await ws_manager.broadcast({"type": "background_dispatch", "data": done_payload})
@@ -2062,6 +2090,7 @@ class BackgroundDispatchService:
                         "printer_id": active_job.printer_id,
                         "printer_name": active_job.printer_name,
                         "message": "Cancelling current dispatch...",
+                        "message_code": MESSAGE_CANCELLING,
                     }
                 )
                 result = {
@@ -2104,6 +2133,7 @@ class BackgroundDispatchService:
                     "printer_id": cancelled_job.printer_id,
                     "printer_name": cancelled_job.printer_name,
                     "message": "Cancelled from queue",
+                    "message_code": MESSAGE_CANCELLED,
                 }
             )
 
@@ -2387,6 +2417,7 @@ class BackgroundDispatchService:
                     "printer_id": printer_id,
                     "printer_name": printer_name,
                     "message": f"Dispatched to {printer_name}",
+                    "message_code": MESSAGE_HANDED_OVER,
                 }
             )
 
@@ -2422,6 +2453,7 @@ class BackgroundDispatchService:
                     self._active_jobs[job_to_start.id] = ActiveDispatchState(
                         job=job_to_start,
                         message="Preparing background dispatch...",
+                        message_code=MESSAGE_PREPARING_DISPATCH,
                     )
 
                     task = asyncio.create_task(
@@ -2439,6 +2471,7 @@ class BackgroundDispatchService:
                             "printer_id": job_to_start.printer_id,
                             "printer_name": job_to_start.printer_name,
                             "message": "Preparing background dispatch...",
+                            "message_code": MESSAGE_PREPARING_DISPATCH,
                         }
                     )
 
@@ -2489,7 +2522,12 @@ class BackgroundDispatchService:
                 logger.error(
                     "Background dispatch job %s: outcome unknown after the start was sent: %s", job.id, e, exc_info=True
                 )
-                await self._mark_job_finished(job, failed=False, message=f"Start sent; its outcome is unknown: {e}")
+                await self._mark_job_finished(
+                    job,
+                    failed=False,
+                    message=f"Start sent; its outcome is unknown: {e}",
+                    code=MESSAGE_OUTCOME_UNKNOWN,
+                )
                 return
             logger.error("Background dispatch job %s failed: %s", job.id, e, exc_info=True)
             job.outcome.setdefault("failure_code", dispatch_failure_code(e, stage=job.stage))
@@ -2563,9 +2601,7 @@ class BackgroundDispatchService:
             )
             return None
 
-    async def _set_active_message(
-        self, job: PrintDispatchJob, message: str, *, phase: str = "preparing", code: str | None = None
-    ):
+    async def _set_active_message(self, job: PrintDispatchJob, message: str, *, code: str, phase: str = "preparing"):
         async with self._lock:
             active = self._active_jobs.get(job.id)
             if not active:
@@ -2620,7 +2656,11 @@ class BackgroundDispatchService:
             )
         await ws_manager.broadcast({"type": "background_dispatch", "data": payload})
 
-    async def _mark_job_finished(self, job: PrintDispatchJob, *, failed: bool, message: str, deferred: bool = False):
+    async def _mark_job_finished(
+        self, job: PrintDispatchJob, *, failed: bool, message: str, deferred: bool = False, code: str | None = None
+    ):
+        if code is None and not failed and not deferred:
+            code = MESSAGE_COMPLETE
         async with self._lock:
             # A refused direct print is a failed dispatch to the batch; a deferral
             # that was not ours to report counts as nothing.
@@ -2646,7 +2686,8 @@ class BackgroundDispatchService:
                     "source_name": job.source_name,
                     "printer_id": job.printer_id,
                     "printer_name": job.printer_name,
-                    "message": message,
+                    "message": message if code else _in_system_language(message),
+                    "message_code": code,
                 }
             )
             should_reset_batch = len(self._queued_jobs) == 0 and len(self._active_jobs) == 0
@@ -2681,6 +2722,7 @@ class BackgroundDispatchService:
                     "printer_id": job.printer_id,
                     "printer_name": job.printer_name,
                     "message": "Cancelled during dispatch",
+                    "message_code": MESSAGE_CANCELLED,
                 }
             )
 
@@ -3045,6 +3087,7 @@ class BackgroundDispatchService:
                     message="The plate is not cleared. The job is first in the printer's queue and "
                     "starts when the plate is cleared.",
                     deferred=True,
+                    code=MESSAGE_PLATE_NOT_CLEARED,
                 )
                 return
             await self._mark_job_finished(job, failed=not_started, message=reason["message"], deferred=True)
@@ -3056,7 +3099,7 @@ class BackgroundDispatchService:
         from backend.app.services.print_scheduler import scheduler as print_scheduler
 
         print_scheduler.stagger.preheating(job.stagger_attempt)
-        await self._set_active_message(job, "Preheating...", phase="heating")
+        await self._set_active_message(job, "Preheating...", phase="heating", code=MESSAGE_PREHEATING)
 
     async def _strict_stagger_refuses(self, printer_id: int) -> bool:
         """Strict mode on AND this printer's group(s) have no free slot right now.
@@ -3456,7 +3499,10 @@ class BackgroundDispatchService:
                     )
                 else:
                     await self._set_active_message(
-                        job, f"Uploading {archive_filename} to {printer_name}...", phase="uploading"
+                        job,
+                        f"Uploading {archive_filename} to {printer_name}...",
+                        phase="uploading",
+                        code=MESSAGE_UPLOADING,
                     )
                     loop = asyncio.get_running_loop()
                     progress_state = {"last_emit": 0.0, "last_bytes": 0}
@@ -3664,7 +3710,6 @@ class BackgroundDispatchService:
                     job,
                     printer,
                     "swap_mode_start",
-                    f"Running swap start macro on {printer_name}...",
                     record=self._start_effect_recorder(db, archive),
                     before_send=lambda: self._before_swap_start(db, job, printer_name),
                 )
@@ -3679,7 +3724,9 @@ class BackgroundDispatchService:
                 if archive and remove_swap_pending_event(archive, "swap_mode_start"):
                     await db.commit()
 
-                await self._set_active_message(job, f"Starting print on {printer_name}...", phase="starting")
+                await self._set_active_message(
+                    job, f"Starting print on {printer_name}...", phase="starting", code=MESSAGE_STARTING_PRINT
+                )
                 # The session the bind reaches, read BEFORE it is sent: a reconnect
                 # while it is on the wire then shows as a later session.
                 bind_generation = _session_generation(job.printer_id)
@@ -3711,7 +3758,10 @@ class BackgroundDispatchService:
                     job.printer_id,
                     raise_if_cancelled=lambda: self._raise_if_cancel_requested(job),
                     on_wait=lambda _reason: self._set_active_message(
-                        job, f"Waiting for a filament slot on {printer_name}...", phase="starting"
+                        job,
+                        f"Waiting for a filament slot on {printer_name}...",
+                        phase="starting",
+                        code=MESSAGE_WAITING_FILAMENT_SLOT,
                     ),
                 )
                 # The pre-start K bind went to another session, or the slot now
@@ -3785,7 +3835,10 @@ class BackgroundDispatchService:
                 await self._record_phase(db, job, dispatch_phase.SENT)
                 # Tells the window the dispatch is over, so it takes its Cancel button away.
                 await self._set_active_message(
-                    job, f"Start command sent to {printer_name}; waiting for the printer...", phase="sent"
+                    job,
+                    f"Start command sent to {printer_name}; waiting for the printer...",
+                    phase="sent",
+                    code=MESSAGE_START_SENT,
                 )
                 # The row keeps the mapping the printer was actually sent.
                 await self._secondary(db, job, "the dispatched mapping", lambda: _record_dispatched_mapping(job))
@@ -3813,7 +3866,10 @@ class BackgroundDispatchService:
                         job,
                         "the dispatch panel message",
                         lambda: self._set_active_message(
-                            job, f"Waiting for {printer_name} to acknowledge print...", phase="acknowledging"
+                            job,
+                            f"Waiting for {printer_name} to acknowledge print...",
+                            phase="acknowledging",
+                            code=MESSAGE_AWAITING_ACKNOWLEDGEMENT,
                         ),
                     )
                     # The printer's answer is the only thing that may end an attempt whose
@@ -3875,7 +3931,7 @@ class BackgroundDispatchService:
             except DispatchJobCancelled:
                 # Scalar ids only from here: the rollback below expires every row the session held.
                 await self._end_own_transaction(db)
-                await self._set_active_message(job, f"Cancelled upload on {printer_name}.")
+                await self._set_active_message(job, f"Cancelled upload on {printer_name}.", code=MESSAGE_CANCELLED)
                 # archive_print committed the row before this branch, so the
                 # outer session rollback can't undo it. Flip the zombie from
                 # "printing" → "cancelled" in a fresh session so the UI
@@ -4151,7 +4207,6 @@ class BackgroundDispatchService:
         job: PrintDispatchJob,
         printer,
         event: str,
-        status_message: str,
         *,
         record=None,
         before_send=None,
@@ -4188,7 +4243,9 @@ class BackgroundDispatchService:
 
         if before_send is not None:
             await before_send()
-        await self._set_active_message(job, status_message, phase="swapping")
+        await self._set_active_message(
+            job, f"Running swap start macro on {printer.name}...", phase="swapping", code=MESSAGE_SWAP_START_MACRO
+        )
         if event == "swap_mode_start":
             # From the moment the command may leave, it may have happened.
             job.swap_start_effect = "possibly_fired"
@@ -4220,7 +4277,10 @@ class BackgroundDispatchService:
             job.printer_id,
             raise_if_cancelled=lambda: self._raise_if_cancel_requested(job),
             on_wait=lambda _reason: self._set_active_message(
-                job, f"Waiting for a filament slot on {printer_name}...", phase="starting"
+                job,
+                f"Waiting for a filament slot on {printer_name}...",
+                phase="starting",
+                code=MESSAGE_WAITING_FILAMENT_SLOT,
             ),
         )
         await final_guard(job.routing_guard, job.printer_id)
@@ -4319,7 +4379,9 @@ class BackgroundDispatchService:
                     job.options["applied_patches"] = existing_patches + patches
                     logger.info("Dispatch job %s: 3MF transformed (%s)", job.id, patches)
 
-            await self._set_active_message(job, f"Creating archive for {library_filename}...")
+            await self._set_active_message(
+                job, f"Creating archive for {library_filename}...", code=MESSAGE_CREATING_ARCHIVE
+            )
             # Hold the startup-lock for the DB-write critical section only:
             # ``archive_print`` (heavy INSERT into print_archives + related
             # rows) plus the queue-item linking. Commit closes the txn
@@ -4591,7 +4653,10 @@ class BackgroundDispatchService:
                     )
                 else:
                     await self._set_active_message(
-                        job, f"Uploading {library_filename} to {printer_name}...", phase="uploading"
+                        job,
+                        f"Uploading {library_filename} to {printer_name}...",
+                        phase="uploading",
+                        code=MESSAGE_UPLOADING,
                     )
                     loop = asyncio.get_running_loop()
                     progress_state = {"last_emit": 0.0, "last_bytes": 0}
@@ -4795,7 +4860,6 @@ class BackgroundDispatchService:
                     job,
                     printer,
                     "swap_mode_start",
-                    f"Running swap start macro on {printer_name}...",
                     record=self._start_effect_recorder(db, archive),
                     before_send=lambda: self._before_swap_start(db, job, printer_name),
                 )
@@ -4810,7 +4874,9 @@ class BackgroundDispatchService:
                 if archive and remove_swap_pending_event(archive, "swap_mode_start"):
                     await db.commit()
 
-                await self._set_active_message(job, f"Starting print on {printer_name}...", phase="starting")
+                await self._set_active_message(
+                    job, f"Starting print on {printer_name}...", phase="starting", code=MESSAGE_STARTING_PRINT
+                )
                 # The session the bind reaches, read BEFORE it is sent: a reconnect
                 # while it is on the wire then shows as a later session.
                 bind_generation = _session_generation(job.printer_id)
@@ -4842,7 +4908,10 @@ class BackgroundDispatchService:
                     job.printer_id,
                     raise_if_cancelled=lambda: self._raise_if_cancel_requested(job),
                     on_wait=lambda _reason: self._set_active_message(
-                        job, f"Waiting for a filament slot on {printer_name}...", phase="starting"
+                        job,
+                        f"Waiting for a filament slot on {printer_name}...",
+                        phase="starting",
+                        code=MESSAGE_WAITING_FILAMENT_SLOT,
                     ),
                 )
                 # The pre-start K bind went to another session, or the slot now
@@ -4916,7 +4985,10 @@ class BackgroundDispatchService:
                 await self._record_phase(db, job, dispatch_phase.SENT)
                 # Tells the window the dispatch is over, so it takes its Cancel button away.
                 await self._set_active_message(
-                    job, f"Start command sent to {printer_name}; waiting for the printer...", phase="sent"
+                    job,
+                    f"Start command sent to {printer_name}; waiting for the printer...",
+                    phase="sent",
+                    code=MESSAGE_START_SENT,
                 )
                 # The row keeps the mapping the printer was actually sent.
                 await self._secondary(db, job, "the dispatched mapping", lambda: _record_dispatched_mapping(job))
@@ -4950,7 +5022,10 @@ class BackgroundDispatchService:
                         job,
                         "the dispatch panel message",
                         lambda: self._set_active_message(
-                            job, f"Waiting for {printer_name} to acknowledge print...", phase="acknowledging"
+                            job,
+                            f"Waiting for {printer_name} to acknowledge print...",
+                            phase="acknowledging",
+                            code=MESSAGE_AWAITING_ACKNOWLEDGEMENT,
                         ),
                     )
                     # The printer's answer is the only thing that may end an attempt whose
@@ -5136,7 +5211,7 @@ class BackgroundDispatchService:
             except DispatchJobCancelled:
                 # Scalar ids only from here: the rollback expires every row the session held.
                 await self._end_own_transaction(db)
-                await self._set_active_message(job, f"Cancelled upload on {printer_name}.")
+                await self._set_active_message(job, f"Cancelled upload on {printer_name}.", code=MESSAGE_CANCELLED)
                 # archive_print committed the row before this branch, so the
                 # outer session rollback can't undo it. Flip the zombie from
                 # "printing" → "cancelled" in a fresh session so the UI
