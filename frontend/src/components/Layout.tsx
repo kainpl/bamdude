@@ -550,7 +550,7 @@ export function Layout() {
       projects: ['orders:read', 'products:read', 'customers:read', 'stock:read'],
       inventory: 'inventory:read',
       files: ['library:read', 'library:read_own', 'library:read_all'],
-      makerworld: ['makerworld:view', 'manyfold:view'],
+      makerworld: ['makerworld:view', 'manyfold:view', 'drukarmy:auth'],
       firmware: 'firmware:read',
       settings: 'settings:read',
       notifications: 'notifications:inbox',

@@ -4,7 +4,7 @@
  *
  * The four surfaces: a MakerWorld summary (DOMPurify's default config), the archive's
  * and the library file's model card (one shared allowlist each), and an order's notes
- * for a reader. The same hostile document goes into each; the test reads the element
+ * for a reader. (The fifth, DrukArmy's texts, drops pictures too: `DrukarmyTab.test.tsx`.) The same hostile document goes into each; the test reads the element
  * that holds the sanitized HTML, so a sanitizer that is skipped, or a config that
  * starts dropping lists, links or pictures, fails here whatever the version.
  *

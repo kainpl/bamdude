@@ -2,17 +2,18 @@ import { useRef, type ComponentType, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Globe } from 'lucide-react';
+import { Globe, HeartHandshake } from 'lucide-react';
 
 import { api } from '../api/client';
 import { MakerWorldIcon, ManyfoldIcon } from '../components/BrandIcons';
+import { DrukarmyTab } from '../components/drukarmy/DrukarmyTab';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { ManyfoldTab } from '../components/ManyfoldTab';
 import { MANYFOLD_TRANSPORT_UNAVAILABLE, manyfoldUnusableQuery } from '../components/manyfoldRefusal';
 import { useAuth } from '../contexts/AuthContext';
 import { MakerworldPage } from './MakerworldPage';
 
-type SourceTab = 'makerworld' | 'manyfold';
+type SourceTab = 'makerworld' | 'manyfold' | 'drukarmy';
 
 const tabId = (id: SourceTab) => `model-sources-tab-${id}`;
 const panelId = (id: SourceTab) => `model-sources-panel-${id}`;
@@ -20,8 +21,10 @@ const panelId = (id: SourceTab) => `model-sources-panel-${id}`;
 /**
  * Model sources: the places models come into the library from, one tab each.
  * MakerWorld takes a pasted link; Manyfold is a self-hosted library that is
- * browsed. A tab shows only to a user with that source's own permission, and
- * Manyfold only once it is connected — except to someone who can connect it.
+ * browsed; DrukArmy shows what its community needs printed. A tab shows only to a user
+ * with that source's own permission, and Manyfold only once it is connected — except to
+ * someone who can connect it. A DrukArmy account is a person's own, so whoever may have one
+ * sees its tab.
  */
 export function ModelSourcesPage() {
   const { t } = useTranslation();
@@ -55,6 +58,7 @@ export function ModelSourcesPage() {
   const tabs: { id: SourceTab; label: string; icon: ComponentType<{ className?: string }> }[] = [];
   if (hasPermission('makerworld:view')) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: MakerWorldIcon });
   if (showManyfold) tabs.push({ id: 'manyfold', label: t('modelSources.tabManyfold'), icon: ManyfoldIcon });
+  if (hasPermission('drukarmy:auth')) tabs.push({ id: 'drukarmy', label: t('modelSources.tabDrukarmy'), icon: HeartHandshake });
 
   const requested = searchParams.get('tab');
   // An address that names Manyfold, while it is not yet known whether Manyfold has a tab:
@@ -89,6 +93,7 @@ export function ModelSourcesPage() {
     <>
       {active === 'makerworld' && <MakerworldPage embedded />}
       {active === 'manyfold' && <ManyfoldTab />}
+      {active === 'drukarmy' && <DrukarmyTab />}
     </>
   );
 
@@ -102,7 +107,7 @@ export function ModelSourcesPage() {
       </div>
 
       {tabs.length > 1 && (
-        <div className="flex border-b border-bambu-dark-tertiary" role="tablist" aria-label={t('modelSources.title')}>
+        <div className="flex border-b border-bambu-dark-tertiary overflow-x-auto scrollbar-hide" role="tablist" aria-label={t('modelSources.title')}>
           {tabs.map(({ id, label, icon: Icon }, index) => (
             <button
               key={id}
@@ -118,7 +123,7 @@ export function ModelSourcesPage() {
               tabIndex={active === id ? 0 : -1}
               onClick={() => select(id)}
               onKeyDown={(event) => onTabKey(event, index)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${
+              className={`flex shrink-0 items-center gap-2 px-3 sm:px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
                 active === id ? 'text-bambu-green border-bambu-green' : 'text-bambu-gray hover:text-white border-transparent'
               }`}
             >

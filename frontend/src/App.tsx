@@ -323,7 +323,7 @@ export function AppRoutes() {
           <Route path="inventory" element={<InventoryPage />} />
           <Route path="files" element={<FileManagerPage />} />
           <Route path="files/trash" element={<LibraryTrashPage />} />
-          <Route path="model-sources" element={<PermissionRoute permission={['makerworld:view', 'manyfold:view']}><ModelSourcesPage /></PermissionRoute>} />
+          <Route path="model-sources" element={<PermissionRoute permission={['makerworld:view', 'manyfold:view', 'drukarmy:auth']}><ModelSourcesPage /></PermissionRoute>} />
           {/* The page was MakerWorld's alone until Manyfold joined it: old links and bookmarks open that tab. */}
           <Route path="makerworld" element={<Navigate to="/model-sources?tab=makerworld" replace />} />
           <Route path="settings" element={<PermissionRoute permission="settings:read"><SettingsPage /></PermissionRoute>} />

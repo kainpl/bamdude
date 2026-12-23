@@ -6497,6 +6497,86 @@ export type DrukArmyPollStatus =
   | 'invalid_scope'
   | 'complete';
 
+/** One text in the languages DrukArmy keeps; either may be missing. */
+export interface DrukArmyText {
+  uk: string | null;
+  en: string | null;
+}
+
+export type DrukArmySection = 'engineering' | 'medical' | 'mockups' | 'international' | 'quality';
+
+/** A print request as the list shows it. Weights are grams of one product, sizes are millimetres. */
+export interface DrukArmyRequest {
+  id: number;
+  code: string | null;
+  name: DrukArmyText;
+  category: string | null;
+  /** A key for `drukarmyPictureUrl`. */
+  picture: string | null;
+  options: { name: DrukArmyText; value: DrukArmyText }[];
+  priority: string | null;
+  highlight: string | null;
+  difficulty: string | null;
+  for_experienced: boolean;
+  optimized: boolean;
+  has_check_video: boolean;
+  post_processing: boolean;
+  plastic_return: boolean;
+  quantity: number | null;
+  minimum: number | null;
+  /** Each includes the next: what is shipped was printed, what is printed was reserved. */
+  reserved: number;
+  printed: number;
+  shipped: number;
+  deadline: string | null;
+  created_at: string | null;
+  region: string | null;
+  locality: string | null;
+  country: string | null;
+  weight: number | null;
+  width: number | null;
+  length: number | null;
+  height: number | null;
+  colors: string[];
+  nozzles: string[];
+  materials: string[];
+  supports: boolean | null;
+  note: DrukArmyText;
+}
+
+export interface DrukArmyRequestPage {
+  items: DrukArmyRequest[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+/** `*_html` is DrukArmy's markup as it came: it is cleaned where it is shown. */
+export interface DrukArmyRequestDetail extends DrukArmyRequest {
+  pictures: { small: string; large: string }[];
+  files: { name: string; size: number | null; url: string }[];
+  description_html: DrukArmyText;
+  product_html: DrukArmyText;
+  contribution_html: DrukArmyText;
+  post_processing_html: DrukArmyText;
+  variant_html: DrukArmyText;
+  supports_weight: number | null;
+  infill: string | null;
+  infill_type: string | null;
+  layer_height: string | null;
+  walls: string | null;
+  top_layers: string | null;
+  bottom_layers: string | null;
+}
+
+export interface DrukArmyRequestFilters {
+  materials: { id: number; name: string; count: number | null }[];
+  /** `available`: the person has such a printer in their DrukArmy profile. */
+  printer_types: { name: string; count: number | null; available: boolean }[];
+  regions: string[];
+  counts: Partial<Record<DrukArmySection, number>>;
+}
+
 export interface ThreeDfpStatusResponse {
   connected: boolean;
   email: string | null;
@@ -15066,6 +15146,11 @@ export const api = {
   drukarmyAccount: () => request<DrukArmyStatus>('/drukarmy/account'),
   drukarmyDisconnect: () =>
     request<{ success: boolean; revoked: boolean }>('/drukarmy/disconnect', { method: 'POST' }),
+  drukarmyRequests: (search: URLSearchParams) => request<DrukArmyRequestPage>(`/drukarmy/requests?${search}`),
+  drukarmyRequestFilters: (section: string) =>
+    request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
+  drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
+  drukarmyPictureUrl: (key: string) => withMediaToken(`${API_BASE}/drukarmy/pictures/${key}`),
   threedfpDeviceStart: () =>
     request<ThreeDfpDeviceStartResponse>('/threedfp/device/start', { method: 'POST' }),
   threedfpDevicePoll: () =>

@@ -94,7 +94,7 @@ describe('the Model sources routes', () => {
     expect(screen.getByText('Import from MakerWorld')).toBeInTheDocument();
   });
 
-  it('lets a user in with either source right', async () => {
+  it('lets a user in with any one source right', async () => {
     asUser(['manyfold:view']);
     const router = open('/model-sources');
 
@@ -102,7 +102,7 @@ describe('the Model sources routes', () => {
     expect(router.state.location.pathname).toBe('/model-sources');
   });
 
-  it('sends a user with neither source right away from the page', async () => {
+  it('sends a user with no source right away from the page', async () => {
     asUser(['printers:read']);
     const router = open('/model-sources?tab=manyfold');
 

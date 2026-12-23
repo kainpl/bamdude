@@ -39,6 +39,9 @@ function manyfold(usable: boolean, options: { statusDelay?: number; statusFails?
       return HttpResponse.json({ has_cloud_token: true, can_download: true, sign_in_expired: false });
     }),
     http.get('/api/v1/library/folders', () => HttpResponse.json([])),
+    http.get('/api/v1/drukarmy/status', () =>
+      HttpResponse.json({ connected: false, ended: false, name: null, code: null, connected_at: null, valid_until: null, pairing: null, pairing_expired: false }),
+    ),
   );
 }
 
@@ -92,6 +95,7 @@ describe('ModelSourcesPage', () => {
     render(<ModelSourcesPage />);
     const manyfoldTab = await screen.findByRole('tab', { name: 'Manyfold' });
     const makerworldTab = screen.getByRole('tab', { name: 'MakerWorld' });
+    const drukarmyTab = screen.getByRole('tab', { name: 'DrukArmy' });
 
     expect(screen.getByRole('tablist', { name: 'Model libraries' })).toBeInTheDocument();
     const panel = screen.getByRole('tabpanel');
@@ -109,11 +113,13 @@ describe('ModelSourcesPage', () => {
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', manyfoldTab.id);
     expect(new URLSearchParams(window.location.search).get('tab')).toBe('manyfold');
 
-    fireEvent.keyDown(manyfoldTab, { key: 'ArrowRight' }); // wraps round
+    fireEvent.keyDown(manyfoldTab, { key: 'ArrowRight' });
+    await waitFor(() => expect(drukarmyTab).toHaveAttribute('aria-selected', 'true'));
+    fireEvent.keyDown(drukarmyTab, { key: 'ArrowRight' }); // wraps round
     await waitFor(() => expect(makerworldTab).toHaveAttribute('aria-selected', 'true'));
     fireEvent.keyDown(makerworldTab, { key: 'End' });
-    await waitFor(() => expect(manyfoldTab).toHaveAttribute('aria-selected', 'true'));
-    fireEvent.keyDown(manyfoldTab, { key: 'Home' });
+    await waitFor(() => expect(drukarmyTab).toHaveAttribute('aria-selected', 'true'));
+    fireEvent.keyDown(drukarmyTab, { key: 'Home' });
     await waitFor(() => expect(makerworldTab).toHaveAttribute('aria-selected', 'true'));
   });
 
@@ -127,6 +133,18 @@ describe('ModelSourcesPage', () => {
     await screen.findByText('Import from MakerWorld');
 
     expect(window.history.length).toBe(before);
+  });
+
+  it('a user who may only have a DrukArmy account gets DrukArmy alone', async () => {
+    manyfold(true);
+    asUser(['drukarmy:auth']);
+    render(<ModelSourcesPage />);
+
+    expect(await screen.findByText(/Connect your DrukArmy account/)).toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    // Without the right to open Settings there is no link there.
+    expect(screen.queryByRole('link', { name: 'Open connection settings' })).not.toBeInTheDocument();
+    expect(requests.manyfoldStatus).toBe(0);
   });
 
   it('a MakerWorld-only user gets MakerWorld alone, and Manyfold is not asked about', async () => {
