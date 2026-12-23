@@ -3290,6 +3290,7 @@ export default {
     awaitingPrinter: 'Очікування принтера\u2026',
     messages: {
       fileOnPrinter: 'Файл уже на принтері – без заливки',
+      preparingPrint: 'Підготовка до друку',
     },
     status: {
       dispatched: 'Відправлено',

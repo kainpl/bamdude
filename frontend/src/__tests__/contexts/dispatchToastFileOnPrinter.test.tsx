@@ -27,6 +27,18 @@ describe('dispatch toast – the file is already on the printer', () => {
     expect(screen.queryByText(ENGLISH)).not.toBeInTheDocument();
   });
 
+  it('names the step before the check without a word about an upload', async () => {
+    render(<ToastProvider><div /></ToastProvider>);
+    fire({
+      total: 1, dispatched: 0, processing: 1, completed: 0, failed: 0,
+      active_jobs: [{
+        job_id: 3, source_name: 'cube.3mf', printer_name: 'pesduke',
+        message: 'Preparing the print on pesduke...', message_code: 'preparing_print',
+      }],
+    });
+    expect(await screen.findByText('Preparing the print')).toBeInTheDocument();
+  });
+
   it('keeps the backend sentence for a message without a code', async () => {
     render(<ToastProvider><div /></ToastProvider>);
     fire({

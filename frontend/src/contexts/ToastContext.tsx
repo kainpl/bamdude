@@ -693,7 +693,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                             {(() => {
                               const text = job.messageCode === 'file_on_printer'
                                 ? t('backgroundDispatch.messages.fileOnPrinter')
-                                : job.message;
+                                : job.messageCode === 'preparing_print'
+                                  ? t('backgroundDispatch.messages.preparingPrint')
+                                  : job.message;
                               return text ? (
                                 <div className="text-[11px] text-bambu-gray truncate" data-hint={text}>
                                   {text}
