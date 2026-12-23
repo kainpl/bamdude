@@ -637,7 +637,7 @@ describe('ManyfoldTab', () => {
     expect(params().get('page')).toBe('2');
     expect(params().get('tab')).toBe('manyfold'); // the tab's own parameter stays
 
-    // Typing is not a place: the address changes when the search is submitted.
+    // Typing is not a place: the address changes when the search is submitted (or the box emptied, below).
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'clip' } });
     expect(params().get('q')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -662,6 +662,16 @@ describe('ManyfoldTab', () => {
     // …and once more: page 2 of the unfiltered list, with the search box following the address.
     expect(await screen.findByText('Third')).toBeInTheDocument();
     expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('an emptied search box shows the whole catalogue again without Search', async () => {
+    connected();
+    window.history.replaceState({}, '', '/model-sources?tab=manyfold&q=clip');
+    render(<ManyfoldTab />);
+    expect(await screen.findByText('Models: 1')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(await screen.findByText('Spool Holder')).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
   });
 
   it('opens the page, the search and the model an address names (a reload, a shared link)', async () => {

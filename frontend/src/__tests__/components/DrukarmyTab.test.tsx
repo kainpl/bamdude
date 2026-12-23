@@ -111,10 +111,6 @@ function drukarmy({
     http.get('/api/v1/drukarmy/requests/filters', () =>
       HttpResponse.json({
         materials: [{ id: 3, name: 'ABS', count: 157 }],
-        printer_types: [
-          { name: 'FDM', count: 200, available: true },
-          { name: 'SLA', count: null, available: false },
-        ],
         regions: ['Донецька область'],
         counts: { engineering: 250, mockups: 9 },
       }),
@@ -231,6 +227,22 @@ describe('DrukarmyTab', () => {
     expect(new URLSearchParams(window.location.search).get('tab')).toBe('drukarmy');
   });
 
+  it('an emptied search box shows the whole list again without Search', async () => {
+    drukarmy();
+    window.history.replaceState(null, '', '/model-sources?tab=drukarmy&q=case&material=3');
+    render(<DrukarmyTab />);
+    const box = await screen.findByRole('searchbox');
+    expect(box).toHaveValue('case');
+    await waitFor(() => expect(lastList()?.get('q')).toBe('case'));
+
+    fireEvent.change(box, { target: { value: 'cas' } });
+    expect(new URLSearchParams(window.location.search).get('q')).toBe('case');
+    fireEvent.change(box, { target: { value: '' } });
+    await waitFor(() => expect(lastList()?.has('q')).toBe(false));
+    expect(lastList()?.getAll('material')).toEqual(['3']); // the filters stay
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
+  });
+
   it('a size goes to the address when the field is left, and only a number does', async () => {
     drukarmy();
     render(<DrukarmyTab />);
@@ -245,11 +257,26 @@ describe('DrukarmyTab', () => {
     await waitFor(() => expect(lastList()?.has('size_min')).toBe(false));
   });
 
-  it('a printer the DrukArmy profile does not have cannot be asked for', async () => {
+  it('offers each model of the farm once, and asks for what fits it', async () => {
     drukarmy();
+    const printer = { is_active: true, archived: false };
+    server.use(
+      http.get('/api/v1/printers/', () =>
+        HttpResponse.json([
+          { ...printer, id: 1, model: 'P1S' },
+          { ...printer, id: 2, model: 'A1 Mini' },
+          { ...printer, id: 3, model: 'P1S' },
+          { ...printer, id: 4, model: null },
+          { ...printer, id: 5, model: 'H2D', archived: true },
+          { ...printer, id: 6, model: 'X1C', is_active: false },
+        ]),
+      ),
+    );
     render(<DrukarmyTab />);
-    expect(await screen.findByRole('checkbox', { name: /SLA/ })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: /FDM/ })).toBeEnabled();
+    const group = await screen.findByRole('group', { name: 'Fits a printer' });
+    expect(within(group).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(['A1 Mini', 'P1S']);
+    fireEvent.click(within(group).getByRole('checkbox', { name: 'P1S' }));
+    await waitFor(() => expect(lastList()?.getAll('printer_model')).toEqual(['P1S']));
   });
 
   it('puts the requests for this person above the list', async () => {

@@ -33,7 +33,6 @@ from backend.app.schemas.drukarmy import (
     DrukArmyMaterial,
     DrukArmyOption,
     DrukArmyPicture,
-    DrukArmyPrinterType,
     DrukArmyRequest,
     DrukArmyRequestDetail,
     DrukArmyRequestFilters,
@@ -43,8 +42,10 @@ from backend.app.schemas.drukarmy import (
     DrukArmyText,
 )
 from backend.app.services import drukarmy
+from backend.app.services.calib_pa_line import bed_bbox_for_model
 from backend.app.services.drukarmy_connection import ask
 from backend.app.utils.image_type import image_type
+from backend.app.utils.printer_models import canonical_printer_model
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,8 @@ PER_PAGE = 24
 # The requests meant for this person come in one page, the largest DrukArmy gives.
 FOR_ME_PER_PAGE = 50
 _NOTE_LENGTH = 300
+# BamDude prints with filament: the requests for resin printers are never asked for.
+_PRINTER_TYPE = {"printer_type": "FDM"}
 
 
 # What DrukArmy's own site sends for each of its sections.
@@ -75,13 +78,13 @@ def _params(wanted: DrukArmySearch) -> dict[str, str]:
     params = {
         "type": "print",
         "special": "false",
+        **_PRINTER_TYPE,
         **_SECTIONS[wanted.section],
         "page": str(wanted.page),
         "per_page": str(FOR_ME_PER_PAGE if wanted.for_me else PER_PAGE),
         "sort": f"{wanted.sort} {'desc' if wanted.descending else 'asc'}",
         "query": wanted.q.strip(),
         "filament_type": _joined(wanted.material),
-        "printer_type": _joined(wanted.printer_type),
         "difficulty": _joined(wanted.difficulty),
         "nozzle_diameter": _joined(wanted.nozzle),
         "color": _joined(wanted.color),
@@ -90,9 +93,17 @@ def _params(wanted: DrukArmySearch) -> dict[str, str]:
         "quality_check_passed": "true" if wanted.quality_passed else "",
         "post_processing_enabled": "false" if wanted.no_post_processing else "",
         "min_product_size": "" if wanted.size_min is None else str(wanted.size_min),
-        "max_product_size": "" if wanted.size_max is None else str(wanted.size_max),
+        "max_product_size": "" if (largest := _largest(wanted)) is None else str(largest),
     }
     return {name: value for name, value in params.items() if value}
+
+
+def _largest(wanted: DrukArmySearch) -> int | None:
+    """The size no side of a model may exceed. DrukArmy compares every side with one number, so a printer counts
+    by the smaller side of its bed, as on DrukArmy's own site; of several printers the largest counts."""
+    beds = [bed for model in wanted.printer_model if (bed := bed_bbox_for_model(canonical_printer_model(model)))]
+    fits = max((int(min(width, depth)) for _x, _y, width, depth in beds), default=None)
+    return min((size for size in (wanted.size_max, fits) if size is not None), default=None)
 
 
 def _joined(values: Iterable[object]) -> str:
@@ -116,7 +127,7 @@ async def filters(db: AsyncSession, user: User, section: DrukArmySection) -> Dru
 
     async def call(token: str) -> DrukArmyRequestFilters:
         available, counts = await asyncio.gather(
-            drukarmy.requests_filters(token, params), drukarmy.requests_counts(token)
+            drukarmy.requests_filters(token, params), drukarmy.requests_counts(token, _PRINTER_TYPE)
         )
         return _filters(available, counts, section)
 
@@ -392,15 +403,6 @@ def _filters(available: dict[str, Any], counted: dict[str, Any], section: DrukAr
             materials.append(DrukArmyMaterial(id=number, name=name, count=count))
     return DrukArmyRequestFilters(
         materials=materials,
-        printer_types=[
-            DrukArmyPrinterType(
-                name=name,
-                count=_int(entry.get("count")) if known else None,
-                available=entry.get("available") is True,
-            )
-            for entry in map(_dict, _list(available.get("printer_type")))
-            if (name := _str(entry.get("name")))
-        ],
         # One with a comma cannot be asked for (``_joined``).
         regions=[name for name in _strings(available.get("regions")) if "," not in name],
         counts={section: count for section, name in _COUNTED.items() if (count := _int(scopes.get(name))) is not None},

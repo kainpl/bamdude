@@ -106,8 +106,11 @@
 - **Printer error descriptions follow Bambu's current catalogue.** 2 779 descriptions are new – 180 of the codes were in no model's catalogue before – and many are reworded as Bambu words them today, on all sixteen models and in Ukrainian too. Codes Bambu has retired keep their text, because a printer on older firmware can still report them.
 - **«This Week» starts on Monday and «This Month» on the 1st, in your time zone.** The archive's collections counted the week as the last seven days and the month from the 1st by UTC; they now take the calendar week and month in the time zone your browser sends, as the Stats page does. «Last 24 Hours» is unchanged.
 
+- **An emptied search box on the Manyfold tab shows the whole catalogue again** at once, without pressing **Search**.
+
 ### Fixed
 
+- **Pressure Advance line and maximum volumetric speed calibrations use the real plate of an H2C, H2S, H3C and A2L.** When the printer preset did not carry the plate's size, BamDude took it for 350 × 320 mm on the H2C and H2S and for 256 × 256 mm on the H3C and A2L, so the pattern was off centre.
 - **A label for a Niimbot M2_H comes out at its design's size.** BamDude drew every label for a BamDude Bridge printer at 203 dpi, and the M2_H prints at 300, so its labels were a third smaller than designed. They are now drawn at the printer's own resolution; the Bridge you have needs no update for this, and labels already waiting in the queue keep the size they were drawn at.
 - **Lists and links look like themselves in an order's notes and a model's description.** They were shown as plain lines, in the notes editor too.
 - **On a phone, the open tab is in view.** A link to a tab further along – on a product, an order or the Information page – opened it with its name out of sight past the edge of the tab strip.

@@ -6572,8 +6572,6 @@ export interface DrukArmyRequestDetail extends DrukArmyRequest {
 
 export interface DrukArmyRequestFilters {
   materials: { id: number; name: string; count: number | null }[];
-  /** `available`: the person has such a printer in their DrukArmy profile. */
-  printer_types: { name: string; count: number | null; available: boolean }[];
   regions: string[];
   counts: Partial<Record<DrukArmySection, number>>;
 }

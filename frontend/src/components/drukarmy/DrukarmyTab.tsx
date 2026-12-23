@@ -160,6 +160,11 @@ export function DrukarmyTab() {
     if (words === query) void requests.refetch();
     else goTo({ q: words });
   };
+  // Typing is not a search yet, an emptied box is: it shows the whole list again.
+  const typeSearch = (text: string) => {
+    setSearchInput(text);
+    if (!text && query) goTo({ q: null });
+  };
   const failed = (query: { isError: boolean; isFetching: boolean }) => query.isError && !query.isFetching;
   /** One Retry asks again for everything that failed. */
   const askAgain = () => {
@@ -221,7 +226,7 @@ export function DrukarmyTab() {
               type="search"
               value={searchInput}
               maxLength={SEARCH_MAX}
-              onChange={(event) => setSearchInput(event.target.value)}
+              onChange={(event) => typeSearch(event.target.value)}
               placeholder={t('drukarmyRequests.searchPlaceholder')}
               aria-label={t('drukarmyRequests.searchLabel')}
               className="w-full pl-9 pr-3 py-2 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:border-bambu-green focus:outline-none"

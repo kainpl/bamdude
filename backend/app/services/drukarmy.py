@@ -310,8 +310,8 @@ async def requests_filters(access_token: str, params: dict[str, str]) -> dict[st
     return await _read_requests("request filters", "/api/requests/available_params/print", access_token, params)
 
 
-async def requests_counts(access_token: str) -> dict[str, Any]:
-    return await _read_requests("request counts", "/api/requests/scope_counts/print", access_token)
+async def requests_counts(access_token: str, params: dict[str, str]) -> dict[str, Any]:
+    return await _read_requests("request counts", "/api/requests/scope_counts/print", access_token, params)
 
 
 async def print_request(access_token: str, request_id: int) -> dict[str, Any]:

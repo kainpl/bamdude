@@ -261,7 +261,23 @@ class TestTheList:
             "1",
             "24",
         )
+        assert sent["printer_type"] == "FDM"
         assert "query" not in sent
+
+    @pytest.mark.parametrize(
+        ("wanted", "sent"),
+        [
+            ({"printer_model": ["A1 Mini"]}, "180"),
+            ({"printer_model": ["A1 mini", "P1S"]}, "256"),  # the largest of them
+            ({"printer_model": ["H2D"]}, "320"),  # a bed of 350 × 320
+            ({"printer_model": ["P1S"], "size_max": 100}, "100"),  # the stricter of the two
+            ({"printer_model": ["P1S"], "size_max": 300}, "256"),
+            ({"printer_model": ["Something else"]}, None),
+        ],
+    )
+    async def test_what_fits_a_printer(self, async_client, connected, wanted, sent):
+        await _list(async_client, **wanted)
+        assert connected.params().get("max_product_size") == sent
 
     async def test_every_filter(self, async_client, connected):
         await _list(
@@ -272,7 +288,6 @@ class TestTheList:
             descending=False,
             for_me=True,
             material=[1, 2],
-            printer_type=["FDM"],
             difficulty=["easy", "normal"],
             nozzle=["0.4"],
             color=["light_blue", "gray"],
@@ -336,15 +351,11 @@ class TestTheList:
         resp = await async_client.get(f"{API}/requests/filters", params={"section": "international"})
         assert resp.json() == {
             "materials": [{"id": 3, "name": "ABS", "count": 157}],
-            "printer_types": [
-                {"name": "FDM", "count": 200, "available": True},
-                {"name": "SLA", "count": None, "available": False},
-            ],
             "regions": ["Донецька область"],
             "counts": {"engineering": 250, "medical": 0, "mockups": 9, "international": 18},
         }
         assert connected.params(FILTERS) == {"special": "false", "quality_control": "false", "international": "true"}
-        assert connected.params(COUNTS) == {}
+        assert connected.params(COUNTS) == {"printer_type": "FDM"}
 
     async def test_the_medical_section_shows_no_borrowed_numbers(self, async_client, connected):
         """DrukArmy counts materials over every section there."""
