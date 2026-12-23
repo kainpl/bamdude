@@ -7032,7 +7032,6 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                                     client.state.printable_objects = printable_objects
                                     client.state.printable_objects_bbox_all = bbox_all
                                     client.state.printable_objects_approximate = approximate
-                                    client.state.skipped_objects = []  # Reset skipped objects for new print
                                     # Gate the Skip-Objects UI button. Derived straight from the
                                     # 3MF (not archive.extra_data, which this slicer-start path
                                     # doesn't populate) — otherwise the button stayed disabled

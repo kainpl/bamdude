@@ -8369,6 +8369,10 @@ class BambuMQTTClient:
             self.state.hms_errors = []
             self.state.hms_array_reported = False
             self.state.hms_scalar_reported = False
+            # A new print skips nothing until the printer says so. A P1S sends ``s_obj`` only in a full
+            # status, so the last print's list would stay (upstream #3980). This is the one place that
+            # empties it: loading a print's objects never does.
+            self.state.skipped_objects = []
 
         # Parse HMS (Health Management System) errors
         if "hms" in data:

@@ -670,7 +670,10 @@ def load_objects_from_archive_into_state(archive: PrintArchive, printer_id: int,
     *printer_id*". Stale ``printable_objects`` from the prior print would
     otherwise misreport the count and let the frontend show the skip
     dialog with object IDs that don't exist in the new gcode (the firmware
-    would reject the resulting ``M623`` with "Invalid object IDs"). If the
+    would reject the resulting ``M623`` with "Invalid object IDs").
+    ``skipped_objects`` is not touched: it is the printer's own report, some
+    printers send it only in a full status, and the MQTT client empties it when
+    a new print starts (upstream #3980). If the
     parser yields nothing (Orca with ``support_skip_objects`` disabled, a
     corrupt 3MF, or a non-3MF archive), the state stays empty — the
     skip-objects button stays hidden, which is the truthful UI for "we
@@ -713,7 +716,6 @@ def load_objects_from_archive_into_state(archive: PrintArchive, printer_id: int,
         client.state.printable_objects = {}
         client.state.printable_objects_bbox_all = None
         client.state.printable_objects_approximate = False
-        client.state.skipped_objects = []
         client.state.skip_objects_supported = False
 
     try:
