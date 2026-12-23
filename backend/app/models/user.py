@@ -35,6 +35,7 @@ class User(Base):
     bambu_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     orca_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     threedfp_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    drukarmy_cloud_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     username: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -105,6 +106,22 @@ class User(Base):
     threedfp_pending_interval: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     threedfp_pending_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     threedfp_pending_base: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+
+    # Per-user DrukArmy connection (m321). A 15-minute access token and a one-use refresh token; the
+    # connection itself lasts 90 days from ``drukarmy_connected_at``. Connected = a refresh token is
+    # stored; ``connected_at`` without one = the connection ended and the card says whose it was. The
+    # pairing in flight is stored with what the person needs to approve it, so the card shows it after
+    # a reload. Written only by ``services/drukarmy_connection`` (credential provider ``drukarmy``).
+    drukarmy_token: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    drukarmy_refresh_token: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    drukarmy_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    drukarmy_connected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    drukarmy_nickname: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    drukarmy_code: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    drukarmy_pending_device_code: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    drukarmy_pending_user_code: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    drukarmy_pending_uri: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
+    drukarmy_pending_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
 
     # Relationship to groups through association table
     groups: Mapped[list[Group]] = relationship(

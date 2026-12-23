@@ -6474,6 +6474,29 @@ export interface ThreeDfpDeviceStartResponse {
 
 export type ThreeDfpDevicePollStatus = OrcaDevicePollStatus;
 
+/** A person's DrukArmy connection as BamDude has it stored. */
+export interface DrukArmyStatus {
+  connected: boolean;
+  /** There was a connection and DrukArmy no longer accepts it; `name` says whose. */
+  ended: boolean;
+  /** The nickname, or the account's code without one; null until it was read. */
+  name: string | null;
+  code: string | null;
+  connected_at: string | null;
+  valid_until: string | null;
+  /** The code being approved; `expires_in` counts from the answer. */
+  pairing: { user_code: string; verification_uri: string; expires_in: number } | null;
+  /** The last code ran out unseen; the next poll says so and removes it. */
+  pairing_expired: boolean;
+}
+
+export type DrukArmyPollStatus =
+  | 'authorization_pending'
+  | 'access_denied'
+  | 'expired_token'
+  | 'invalid_scope'
+  | 'complete';
+
 export interface ThreeDfpStatusResponse {
   connected: boolean;
   email: string | null;
@@ -12170,7 +12193,7 @@ export type Permission =
   | 'farm:resume'
   | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
   | 'git:backup' | 'git:restore'
-  | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'cloud_link:manage'
+  | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'drukarmy:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
   | 'manyfold:view' | 'manyfold:import'
   | 'api_keys:read' | 'api_keys:create' | 'api_keys:update' | 'api_keys:delete'
@@ -15036,6 +15059,13 @@ export const api = {
     request<OrcaDeviceStartResponse>('/orca-cloud/device/start', {
       method: 'POST',
     }),
+  drukarmyStatus: () => request<DrukArmyStatus>('/drukarmy/status'),
+  drukarmyDeviceStart: () => request<DrukArmyStatus>('/drukarmy/device/start', { method: 'POST' }),
+  drukarmyDevicePoll: () => request<{ status: DrukArmyPollStatus }>('/drukarmy/device/poll', { method: 'POST' }),
+  drukarmyDeviceCancel: () => request<DrukArmyStatus>('/drukarmy/device/cancel', { method: 'POST' }),
+  drukarmyAccount: () => request<DrukArmyStatus>('/drukarmy/account'),
+  drukarmyDisconnect: () =>
+    request<{ success: boolean; revoked: boolean }>('/drukarmy/disconnect', { method: 'POST' }),
   threedfpDeviceStart: () =>
     request<ThreeDfpDeviceStartResponse>('/threedfp/device/start', { method: 'POST' }),
   threedfpDevicePoll: () =>

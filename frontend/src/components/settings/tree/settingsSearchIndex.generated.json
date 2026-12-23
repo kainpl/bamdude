@@ -600,6 +600,27 @@
     "downtime.hms.seeded",
     "downtime.hms.title"
   ],
+  "card-drukarmy": [
+    "drukarmy.accountCode",
+    "drukarmy.connect",
+    "drukarmy.connected",
+    "drukarmy.connectedAs",
+    "drukarmy.description",
+    "drukarmy.disconnect",
+    "drukarmy.disconnectMessage",
+    "drukarmy.disconnectTitle",
+    "drukarmy.ended",
+    "drukarmy.endedNamed",
+    "drukarmy.endsSoon",
+    "drukarmy.notRevoked",
+    "drukarmy.openSecurity",
+    "drukarmy.pairing.instruction",
+    "drukarmy.pairing.open",
+    "drukarmy.pairing.waiting",
+    "drukarmy.reconnect",
+    "drukarmy.title",
+    "drukarmy.validUntil"
+  ],
   "card-drying-schedules": [
     "printers.drying.deleteSchedule",
     "printers.drying.deleteScheduleConfirm",

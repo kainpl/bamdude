@@ -132,6 +132,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
   'Options Printers': 'printerOptions',
   // threedfp:auth – the backend names it itself (groups.py _LABEL_OVERRIDES).
   'Connect 3D Filament Profiles': 'threedfpAuth',
+  'Connect DrukArmy': 'drukarmyAuth',
   'Update Own Archives': 'updateOwnArchives',
   'Update All Archives': 'updateAllArchives',
   'Delete Own Archives': 'deleteOwnArchives',

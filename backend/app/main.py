@@ -38,6 +38,7 @@ from backend.app.api.routes import (
     discovery,
     downtime as downtime_routes,
     downtime_waits as downtime_waits_routes,
+    drukarmy,
     external_links,
     filament_calibration as filament_calibration_routes,
     filament_families as filament_families_routes,
@@ -14011,6 +14012,10 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.threedfp import set_shared_http_client as _set_shared_threedfp_http_client
 
     _set_shared_threedfp_http_client(_shared_cloud_http_client)
+    # DrukArmy shares it too, for the same reason.
+    from backend.app.services.drukarmy import set_shared_http_client as _set_shared_drukarmy_http_client
+
+    _set_shared_drukarmy_http_client(_shared_cloud_http_client)
 
     # Slicer-API sidecar HTTP pool (Phase 1 of 0.5.x slicer cycle). Separate
     # pool because slice_with_profiles can block for several minutes on
@@ -15101,6 +15106,7 @@ async def _application_lifespan(app: FastAPI):
     # Drop the shared Bambu Cloud HTTP client we registered at startup.
     set_shared_http_client(None)
     _set_shared_threedfp_http_client(None)
+    _set_shared_drukarmy_http_client(None)
     await _shared_cloud_http_client.aclose()
 
     # Cancel any in-flight slice jobs + drop the shared slicer HTTP client.
@@ -16047,6 +16053,7 @@ app.include_router(filament_families_routes.router, prefix=app_settings.api_pref
 app.include_router(orca_cloud.router, prefix=app_settings.api_prefix)
 app.include_router(threedfp.router, prefix=app_settings.api_prefix)
 app.include_router(threedfp.links_router, prefix=app_settings.api_prefix)
+app.include_router(drukarmy.router, prefix=app_settings.api_prefix)
 app.include_router(kotushkin.router, prefix=app_settings.api_prefix)
 app.include_router(labels.router, prefix=app_settings.api_prefix)
 app.include_router(label_templates.router, prefix=app_settings.api_prefix)

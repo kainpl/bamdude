@@ -392,6 +392,10 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
       section('network', 'card-prometheus', 'settings.prometheusMetrics', {
         keywords: 'prometheus metrics grafana monitoring bearer token',
       }),
+      section('network', 'card-drukarmy', 'drukarmy.title', {
+        keywords: 'drukarmy друкармія volunteer community connect account',
+        visible: can('drukarmy:auth'),
+      }),
       section('network', 'card-cloud-link', 'settings.tabs.cloudLink', { keywords: 'cloud link portal remote pairing publish' }),
     ],
   },

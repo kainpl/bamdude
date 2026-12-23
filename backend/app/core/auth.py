@@ -1625,6 +1625,8 @@ _APIKEY_DENIED_PERMISSIONS: frozenset[Permission] = frozenset(
         # ⚠️ Adopting a device decides that a printer on somebody's desk may
         # receive our labels. Pairing is a person's judgement, not a key's.
         Permission.LABEL_DEVICES_MANAGE,
+        # A person's own DrukArmy account: they connect it and see it themselves; no automation asks for it.
+        Permission.DRUKARMY_AUTH,
         # Settings administration (cred storage; rewriting these reaches SMTP/LDAP/MQTT).
         Permission.SETTINGS_UPDATE,
         Permission.SETTINGS_BACKUP,

@@ -64,6 +64,8 @@ _PROVIDERS = {
     "orca": _Provider("orca_cloud:auth", "orca_cloud_generation", True),
     # 3D Filament Profiles (upstream #2981): an account to look filaments up with; no presets.
     "threedfp": _Provider("threedfp:auth", "threedfp_cloud_generation", False),
+    # DrukArmy: the person's own account there (services/drukarmy_connection); no presets.
+    "drukarmy": _Provider("drukarmy:auth", "drukarmy_cloud_generation", False),
 }
 
 
@@ -178,7 +180,7 @@ async def write(
     """CAS a provider replacement/clear/refresh; callers must capture BEFORE network I/O.
 
     ``replace_binding`` drops the presets pushed under the old sign-in; a provider without
-    presets (``threedfp``) has none, and the flag does nothing for it.
+    presets (``threedfp``, ``drukarmy``) has none, and the flag does nothing for it.
     """
     await guard_snapshot(db, captured)
     next_generation = captured.generation + 1
