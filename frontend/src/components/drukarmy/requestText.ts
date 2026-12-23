@@ -36,6 +36,16 @@ export function usePick() {
   );
 }
 
+/** What makes a variant of the product, as its name and value; a yes or no comes as `true` / `false`. */
+export function useOptionWords() {
+  const { t } = useTranslation();
+  const pick = usePick();
+  return ({ name, value }: DrukArmyRequest['options'][number]): [string, string | null] => {
+    const said = pick(value);
+    return [pick(name) ?? '', said === 'true' ? t('common.yes') : said === 'false' ? t('common.no') : said];
+  };
+}
+
 /** A value DrukArmy names by a key; one this build does not know is shown as it came. */
 export function useLabels() {
   const { t } = useTranslation();

@@ -3,11 +3,11 @@ import { Brush, CircleDot, Layers, MapPin, Ruler, Weight, Wrench } from 'lucide-
 import type { ReactNode } from 'react';
 
 import type { DrukArmyRequest } from '../../api/client';
-import { formatDateOnly, parseUTCDate, type DateFormat } from '../../utils/date';
+import { formatCalendarDate, type DateFormat } from '../../utils/date';
 import { formatWeight } from '../../utils/weight';
 import { RequestProgress } from './RequestProgress';
 import { RequestPicture } from './RequestPicture';
-import { useLabels, usePick, useSize } from './requestText';
+import { useLabels, useOptionWords, usePick, useSize } from './requestText';
 
 const HIGHLIGHT: Record<string, string> = {
   green: 'border-green-500',
@@ -33,16 +33,10 @@ export function RequestBadges({ request }: { request: DrukArmyRequest }) {
   );
 }
 
-/** The day to ship by; red from that day on. */
+/** The day DrukArmy would like it by: a guide, not a limit, so a day gone by is no alarm. */
 export function RequestDeadline({ deadline, dateFormat }: { deadline: string; dateFormat: DateFormat }) {
   const { t } = useTranslation();
-  const day = parseUTCDate(deadline);
-  const due = day !== null && day.setHours(0, 0, 0, 0) <= Date.now();
-  return (
-    <span className={due ? 'text-red-400' : undefined}>
-      {t('drukarmyRequests.shipBy', { date: formatDateOnly(deadline, undefined, dateFormat) })}
-    </span>
-  );
+  return <span>{t('drukarmyRequests.deadline', { date: formatCalendarDate(deadline, undefined, dateFormat) })}</span>;
 }
 
 /** One request in the list; its picture and its name open the details. */
@@ -59,6 +53,7 @@ export function RequestCard({
 }) {
   const { t } = useTranslation();
   const pick = usePick();
+  const optionWords = useOptionWords();
   const label = useLabels();
   const size = useSize();
   const name = pick(request.name) ?? request.code ?? `#${request.id}`;
@@ -89,7 +84,7 @@ export function RequestCard({
         </h3>
         {request.options.length > 0 && (
           <p className="text-xs text-bambu-gray break-words">
-            {request.options.map((option) => [pick(option.name), pick(option.value)].filter(Boolean).join(': ')).join(' · ')}
+            {request.options.map((option) => optionWords(option).filter(Boolean).join(': ')).join(' · ')}
           </p>
         )}
         {note && <p className="text-xs text-bambu-gray line-clamp-2 break-words">{note}</p>}
@@ -105,7 +100,7 @@ export function RequestCard({
           {facts
             .filter((fact) => fact.text)
             .map(({ key, icon, text }) => (
-              <div key={key} className="flex items-start gap-1.5 min-w-0" data-hint={t(`drukarmyRequests.facts.${key}`)}>
+              <div key={key} className={`flex items-start gap-1.5 min-w-0 ${key === 'dimensions' ? 'col-span-2' : ''}`} data-hint={t(`drukarmyRequests.facts.${key}`)}>
                 <dt className="text-bambu-gray mt-px">
                   {icon}
                   <span className="sr-only">{t(`drukarmyRequests.facts.${key}`)}</span>

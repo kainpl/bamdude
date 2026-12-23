@@ -5052,7 +5052,7 @@ export default {
     optimized: 'Оптимізована модель',
     checkVideo: 'Є відео перевірки',
     needed: 'Потрібна',
-    shipBy: 'Відправити до {{date}}',
+    deadline: 'Орієнтовно до {{date}}',
     total: 'Усього: {{count}} шт.',
     minimum: 'Від {{count}} шт.',
     minimumWeight: 'Від {{count}} шт. · {{weight}}',

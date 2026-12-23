@@ -4966,7 +4966,7 @@ export default {
     optimized: 'Optimized model',
     checkVideo: 'Has a check video',
     needed: 'Needed',
-    shipBy: 'Ship by {{date}}',
+    deadline: 'Needed around {{date}}',
     total: 'Total: {{count}} pcs',
     minimum: 'From {{count}} pcs',
     minimumWeight: 'From {{count}} pcs · {{weight}}',

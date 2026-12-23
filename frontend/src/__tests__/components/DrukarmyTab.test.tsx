@@ -20,7 +20,10 @@ const REQUEST = {
   name: text('Корпус', 'Case'),
   category: null,
   picture: 'a'.repeat(64),
-  options: [{ name: text('Колір', 'Colour'), value: text('Чорний', 'Black') }],
+  options: [
+    { name: text('Колір', 'Colour'), value: text('Чорний', 'Black') },
+    { name: text('Кришка', 'Lid'), value: text('true') },
+  ],
   priority: 'urgent',
   highlight: 'orange',
   difficulty: 'easy',
@@ -34,7 +37,7 @@ const REQUEST = {
   reserved: 130,
   printed: 85,
   shipped: 0,
-  deadline: '2099-01-05T10:00:00Z',
+  deadline: '2020-01-05',
   created_at: '2026-12-01T10:00:00Z',
   region: 'Донецька область',
   locality: 'Билбасівка',
@@ -68,7 +71,7 @@ const DETAIL = {
   variant_html: text(null),
   supports_weight: null,
   infill: '20',
-  infill_type: 'Gyroid',
+  infill_type: text('Гіроїд', 'Gyroid'),
   layer_height: '0.2',
   walls: '4',
   top_layers: null,
@@ -132,10 +135,12 @@ describe('DrukarmyTab', () => {
     render(<DrukarmyTab />);
 
     const card = (await screen.findByRole('button', { name: 'Case' })).closest('article') as HTMLElement;
-    for (const shown of ['W02453', '#61719', 'Colour: Black', 'УФ 1800', 'Urgent', 'PLA, PETG', '0.4, 0.6 mm', '78×75×146 mm', 'Any']) {
+    for (const shown of ['W02453', '#61719', 'Colour: Black · Lid: Yes', 'УФ 1800', 'Urgent', 'PLA, PETG', '0.4, 0.6 mm', '78×75×146 mm', 'Any']) {
       expect(within(card).getByText(shown)).toBeInTheDocument();
     }
     expect(within(card).getByText('Билбасівка, Донецька область')).toBeInTheDocument();
+    // A guide, not a limit: a day long gone looks like any other.
+    expect(within(card).getByText(/^Needed around .*2020/)).not.toHaveAttribute('class');
     // 130 of them weigh 130 × 99 g.
     expect(within(card).getByText(/From 130 pcs · 12\.9/)).toBeInTheDocument();
     // Nothing shipped is no part of the bar; 85 printed, 45 taken, 260 left.
@@ -257,6 +262,24 @@ describe('DrukarmyTab', () => {
     server.use(http.get('/api/v1/drukarmy/requests', () => HttpResponse.json({ items: [], total: 0, page: 1, pages: 1 })));
     render(<DrukarmyTab />);
     expect(await screen.findByText(/No requests match/)).toBeInTheDocument();
+  });
+
+  it('says that more filters are coming while DrukArmy counts them', async () => {
+    drukarmy();
+    let arrive = () => {};
+    const counted = new Promise<void>((resolve) => (arrive = resolve));
+    server.use(
+      http.get('/api/v1/drukarmy/requests/filters', async () => {
+        await counted;
+        return undefined;
+      }),
+    );
+    render(<DrukarmyTab />);
+    const panel = await screen.findByRole('complementary', { name: 'Filters' });
+    expect(await within(panel).findByText('Loading...')).toBeInTheDocument();
+    arrive();
+    expect(await within(panel).findByRole('checkbox', { name: /ABS/ })).toBeInTheDocument();
+    expect(within(panel).queryByText('Loading...')).toBeNull();
   });
 
   it('filters and requests for you that did not arrive say so, and one Retry brings both', async () => {

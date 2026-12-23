@@ -20,7 +20,7 @@ import math
 import re
 from collections import OrderedDict
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any
 
@@ -216,8 +216,30 @@ def _moment(value: object) -> datetime | None:
     return moment.replace(tzinfo=timezone.utc) if moment and moment.tzinfo is None else moment
 
 
+def _day(value: object) -> date | None:
+    """A day DrukArmy keeps as its midnight in Kyiv: 22:00 UTC of the day before, in summer 21:00.
+    Three hours on it is that day all year round, with no time zone data to ask for."""
+    moment = _moment(value)
+    try:
+        return moment.astimezone(timezone(timedelta(hours=3))).date() if moment else None
+    except OverflowError:
+        return None
+
+
 def _text(source: dict[str, Any], name: str) -> DrukArmyText:
-    return DrukArmyText(uk=_str(source.get(f"{name}_uk")), en=_str(source.get(f"{name}_en")))
+    return DrukArmyText(uk=_spaced(source.get(f"{name}_uk")), en=_spaced(source.get(f"{name}_en")))
+
+
+def _spaced(value: object) -> str | None:
+    """Their editor can leave a text with nothing but hard spaces: it would break inside the words."""
+    text = _str(value)
+    return _str(text.replace("&nbsp;", " ").replace("\u00a0", " ")) if text else None
+
+
+def _pair(value: object) -> DrukArmyText:
+    """A name their dictionary keeps in both languages at once: "Гіроїд - Gyroid"."""
+    uk, *en = re.split(r"\s[-–—]\s", _str(value) or "", maxsplit=1)
+    return DrukArmyText(uk=_str(uk), en=_str(en[0]) if en else None)
 
 
 def _words(markup: str | None) -> str:
@@ -290,7 +312,7 @@ def _fields(raw: dict[str, Any]) -> dict[str, Any] | None:
         "reserved": _int(raw.get("reserved")) or 0,
         "printed": _int(raw.get("printed")) or 0,
         "shipped": _int(raw.get("shipped")) or 0,
-        "deadline": _moment(raw.get("deadline_date")),
+        "deadline": _day(raw.get("deadline_date")),
         "created_at": _moment(raw.get("created_at")),
         "region": _str(location.get("region")),
         "locality": _str(location.get("locality")),
@@ -349,7 +371,7 @@ def _detail(raw: dict[str, Any]) -> DrukArmyRequestDetail | None:
         variant_html=_markup(variant, "pressman_description"),
         supports_weight=_number(_dict(raw.get("print_details")).get("product_supports_weight")),
         infill=_label(product.get("infill")),
-        infill_type=_str(_dict(product.get("product_infill_type")).get("name")),
+        infill_type=_pair(_dict(product.get("product_infill_type")).get("name")),
         layer_height=_label(product.get("layer_height")),
         walls=_label(product.get("wall_lines_count")),
         top_layers=_label(product.get("top_layers")),

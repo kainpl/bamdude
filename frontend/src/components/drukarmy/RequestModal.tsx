@@ -13,7 +13,7 @@ import { Modal } from '../Modal';
 import { RequestBadges, RequestDeadline } from './RequestCard';
 import { RequestProgress } from './RequestProgress';
 import { RequestPicture } from './RequestPicture';
-import { cleanMarkup, useLabels, usePick, useSize } from './requestText';
+import { cleanMarkup, useLabels, useOptionWords, usePick, useSize } from './requestText';
 
 const siteUrl = (id: number) => `https://app.drukarmy.org.ua/print-tasks/${id}`;
 
@@ -76,6 +76,7 @@ function Rows({ rows }: { rows: [string, string | null][] }) {
 function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDetail; readAt: number; dateFormat: DateFormat }) {
   const { t } = useTranslation();
   const pick = usePick();
+  const optionWords = useOptionWords();
   const label = useLabels();
   const size = useSize();
   const nozzles = request.nozzles.join(', ');
@@ -89,7 +90,7 @@ function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDeta
     [t('drukarmyRequests.facts.weight'), request.weight ? formatWeight(request.weight, t) : null],
     [t('drukarmyRequests.facts.supports'), request.supports === null ? null : t(request.supports ? 'common.yes' : 'common.no')],
     [t('drukarmyRequests.facts.supportsWeight'), request.supports_weight ? formatWeight(request.supports_weight, t) : null],
-    [t('drukarmyRequests.facts.infill'), [infill, request.infill_type].filter(Boolean).join(', ')],
+    [t('drukarmyRequests.facts.infill'), [infill, pick(request.infill_type)].filter(Boolean).join(', ')],
     [t('drukarmyRequests.facts.layerHeight'), request.layer_height && t('drukarmyRequests.size', { size: request.layer_height })],
     [t('drukarmyRequests.facts.walls'), request.walls],
     [t('drukarmyRequests.facts.topLayers'), request.top_layers],
@@ -122,7 +123,7 @@ function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDeta
           {request.minimum !== null && <span>{t('drukarmyRequests.minimum', { count: request.minimum })}</span>}
         </p>
         {/* What this variant is, apart from what it may be printed in: both can speak of a colour. */}
-        <Rows rows={request.options.map((option) => [pick(option.name) ?? '', pick(option.value)])} />
+        <Rows rows={request.options.map(optionWords)} />
         <Rows rows={facts} />
         {request.files.length > 0 && (
           <section>

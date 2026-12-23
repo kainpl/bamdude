@@ -6528,6 +6528,7 @@ export interface DrukArmyRequest {
   reserved: number;
   printed: number;
   shipped: number;
+  /** The day DrukArmy would like it by, a guide and not a limit. */
   deadline: string | null;
   created_at: string | null;
   region: string | null;
@@ -6562,7 +6563,7 @@ export interface DrukArmyRequestDetail extends DrukArmyRequest {
   variant_html: DrukArmyText;
   supports_weight: number | null;
   infill: string | null;
-  infill_type: string | null;
+  infill_type: DrukArmyText;
   layer_height: string | null;
   walls: string | null;
   top_layers: string | null;

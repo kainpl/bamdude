@@ -127,7 +127,7 @@ DETAIL = {
         "layer_height": "0.2",
         "wall_lines_count": 4,
         "top_layers": None,
-        "product_infill_type": {"name": "Gyroid"},
+        "product_infill_type": {"name": "Гіроїд - Gyroid"},
     },
 }
 
@@ -358,13 +358,13 @@ class TestTheList:
 class TestOneRequest:
     async def test_the_details(self, async_client, connected):
         body = (await async_client.get(f"{API}/requests/61719")).json()
-        assert body["description_html"]["uk"] == "<h1>УФ&nbsp;1800</h1><p>390 шт</p>"
+        assert body["description_html"]["uk"] == "<h1>УФ 1800</h1><p>390 шт</p>"
         assert body["product_html"]["uk"] == "<b>Опис</b>"
         assert body["contribution_html"]["uk"] == "<div>Внесок</div>"
         assert body["post_processing_html"] == {"uk": "<div>Зняти кайму</div>", "en": None}
         assert (body["infill"], body["infill_type"], body["layer_height"], body["walls"]) == (
             "20",
-            "Gyroid",
+            {"uk": "Гіроїд", "en": "Gyroid"},
             "0.2",
             "4",
         )
@@ -373,6 +373,41 @@ class TestOneRequest:
         # The main picture is one of the product's too, signed anew; the film is no picture.
         assert len(body["pictures"]) == 2
         assert body["pictures"][0]["large"] == body["picture"]
+
+    @pytest.mark.parametrize(
+        ("sent", "day"),
+        [
+            ("2026-12-27T22:00:00Z", "2026-12-28"),  # midnight in Kyiv, winter
+            ("2026-07-29T21:00:00Z", "2026-07-30"),  # and summer
+            ("2026-12-28T09:36:42Z", "2026-12-28"),
+            ("2026-12-28", "2026-12-28"),
+            ("9999-12-31T23:00:00Z", None),
+        ],
+    )
+    async def test_the_deadline_is_a_day_in_kyiv(self, async_client, connected, sent, day):
+        connected.answers[ONE] = httpx.Response(200, json={**DETAIL, "deadline_date": sent})
+        assert (await async_client.get(f"{API}/requests/61719")).json()["deadline"] == day
+
+    async def test_hard_spaces_become_plain_ones(self, async_client, connected):
+        """A text with no other spaces would break inside its words."""
+        connected.answers[ONE] = httpx.Response(
+            200, json={**DETAIL, "description_uk": "<p>Дякую&nbsp;за\u00a0увагу</p>"}
+        )
+        body = (await async_client.get(f"{API}/requests/61719")).json()
+        assert body["description_html"]["uk"] == "<p>Дякую за увагу</p>"
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Спіраль Архимеда — Archimedean chords", {"uk": "Спіраль Архимеда", "en": "Archimedean chords"}),
+            ("Tri-hexagon", {"uk": "Tri-hexagon", "en": None}),
+            (None, {"uk": None, "en": None}),
+        ],
+    )
+    async def test_an_infill_is_named_in_two_languages(self, async_client, connected, name, expected):
+        product = {**DETAIL["product"], "product_infill_type": {"name": name}}
+        connected.answers[ONE] = httpx.Response(200, json={**DETAIL, "product": product})
+        assert (await async_client.get(f"{API}/requests/61719")).json()["infill_type"] == expected
 
     async def test_a_request_to_solder_is_not_one_of_these(self, async_client, connected):
         connected.answers[ONE] = httpx.Response(200, json={**DETAIL, "type": "SolderingRequest"})

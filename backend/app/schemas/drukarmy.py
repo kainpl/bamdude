@@ -1,6 +1,6 @@
 """Schemas for a person's DrukArmy connection and the print requests it shows."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -145,7 +145,8 @@ class DrukArmyRequest(BaseModel):
     reserved: int = 0
     printed: int = 0
     shipped: int = 0
-    deadline: datetime | None = None
+    # The day they would like it by: a guide, not a limit.
+    deadline: date | None = None
     created_at: datetime | None = None
     region: str | None = None
     locality: str | None = None
@@ -196,7 +197,7 @@ class DrukArmyRequestDetail(DrukArmyRequest):
     variant_html: DrukArmyText
     supports_weight: float | None = None
     infill: str | None = None
-    infill_type: str | None = None
+    infill_type: DrukArmyText
     layer_height: str | None = None
     walls: str | None = None
     top_layers: str | None = None

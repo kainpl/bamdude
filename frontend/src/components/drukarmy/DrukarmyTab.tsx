@@ -227,6 +227,7 @@ export function DrukarmyTab() {
           {failed(filters) && !requests.isError && <FailureNote text={filters.error?.message ?? ''} onRetry={askAgain} />}
           <RequestFilters
             available={filters.data}
+            loading={filters.isLoading || filters.isPlaceholderData}
             chosen={chosen}
             onChange={(key: FilterKey, values) => goTo({ [key]: values })}
             onReset={() => goTo(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])))}

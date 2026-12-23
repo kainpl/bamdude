@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Loader2 } from 'lucide-react';
 
 import type { DrukArmyRequestFilters } from '../../api/client';
 import { Button } from '../Button';
@@ -44,11 +45,14 @@ function SizeInput({ value, label, onCommit }: { value: string; label: string; o
  */
 export function RequestFilters({
   available,
+  loading,
   chosen,
   onChange,
   onReset,
 }: {
   available: DrukArmyRequestFilters | undefined;
+  /** DrukArmy may count for several seconds: the panel says that more of it is coming. */
+  loading: boolean;
   chosen: ChosenFilters;
   onChange: (key: FilterKey, values: string[]) => void;
   onReset: () => void;
@@ -110,6 +114,12 @@ export function RequestFilters({
         {box('quality_passed', { value: 'true', label: t('drukarmyRequests.filters.qualityPassed') })}
         {box('no_post_processing', { value: 'true', label: t('drukarmyRequests.filters.noPostProcessing') })}
       </div>
+      {loading && (
+        <p className="flex items-center gap-2 text-sm text-bambu-gray">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          {t('common.loading')}
+        </p>
+      )}
       {materials.length > 0 && group(t('drukarmyRequests.facts.material'), materials.map((option) => box('material', option)))}
       {printerTypes.length > 0 &&
         group(t('drukarmyRequests.filters.printerType'), printerTypes.map((option) => box('printer_type', option)))}
