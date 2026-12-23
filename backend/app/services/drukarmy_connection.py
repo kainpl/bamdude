@@ -52,6 +52,8 @@ _LEEWAY = timedelta(minutes=2)
 # pace catches up when polls made before a restart were already counted.
 _PACE_MARGIN = 1
 _SLOW_DOWN_STEP = 10
+# Before the second try to store a pair DrukArmy has just issued.
+_STORE_RETRY_DELAY = 1.0
 
 _PAIR = ("drukarmy_token", "drukarmy_refresh_token", "drukarmy_token_expires_at")
 _NAME = ("drukarmy_nickname", "drukarmy_code")
@@ -122,6 +124,11 @@ class Connection:
         return bool(self.device_code) and self.pairing_until is not None and _now() < self.pairing_until
 
     @property
+    def pairing_expired(self) -> bool:
+        """The attempt ran out and nobody has been told yet (``poll`` tells and removes it)."""
+        return bool(self.device_code) and not self.pairing and not self.connected
+
+    @property
     def pairing_seconds(self) -> int:
         return max(0, int((self.pairing_until - _now()).total_seconds())) if self.pairing_until else 0
 
@@ -146,8 +153,9 @@ def _refuse_unconnected(*, ended: bool) -> NoReturn:
     raise _refusal(409, "drukarmy_not_connected", "DrukArmy is not connected. Connect it in Settings.")
 
 
-def _fail(e: drukarmy.DrukArmyError) -> NoReturn:
-    logger.warning("DrukArmy: %s", e)
+def _fail(e: drukarmy.DrukArmyError, *, repeated: bool = False) -> NoReturn:
+    if not repeated:
+        logger.warning("DrukArmy: %s", e)
     if isinstance(e, drukarmy.ClientRejected):
         raise _refusal(502, "drukarmy_client_rejected", "DrukArmy does not accept BamDude right now.") from e
     raise _refusal(502, "drukarmy_unreachable", "DrukArmy did not answer. Try again later.") from e
@@ -194,22 +202,38 @@ async def _write_for_account(db: AsyncSession, conn: Connection, values: dict) -
 
 async def _store_pair(db: AsyncSession, conn: Connection, tokens: drukarmy.Tokens, values: dict) -> None:
     """Keep a pair DrukArmy just issued, or close it there: nobody else knows it exists. By its
-    access token, which closes this pair and not the connection another BamDude may share."""
+    access token, which closes this pair and not the connection another BamDude may share.
+
+    The refresh token that bought the pair is used up, so a database that was busy for a moment gets
+    a second try before the connection is given up; a write the seam refuses does not.
+    """
+    pair = {
+        "drukarmy_token": tokens.access,
+        "drukarmy_refresh_token": tokens.refresh,
+        "drukarmy_token_expires_at": _stored(_now() + timedelta(seconds=tokens.expires_in)),
+        **values,
+    }
     try:
-        await _write_for_account(
-            db,
-            conn,
-            {
-                "drukarmy_token": tokens.access,
-                "drukarmy_refresh_token": tokens.refresh,
-                "drukarmy_token_expires_at": _stored(_now() + timedelta(seconds=tokens.expires_in)),
-                **values,
-            },
-        )
+        try:
+            await _write_for_account(db, conn, pair)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("DrukArmy: a new pair was not stored, trying again: %s", type(e).__name__)
+            await db.rollback()
+            await asyncio.sleep(_STORE_RETRY_DELAY)
+            if not await _is_stored(db, conn, tokens):  # the commit may have gone through after all
+                await _write_for_account(db, conn, pair)
     except Exception:
         await db.rollback()
         await drukarmy.revoke(tokens.access)
         raise
+
+
+async def _is_stored(db: AsyncSession, conn: Connection, tokens: drukarmy.Tokens) -> bool:
+    stored = await db.scalar(select(User.drukarmy_refresh_token).where(User.id == conn.captured.user_id))
+    await db.commit()
+    return stored == tokens.refresh
 
 
 # --- Pairing ----------------------------------------------------------------
@@ -220,6 +244,9 @@ class _Pace:
     device_code: str = field(repr=False)
     interval: int
     next_at: float
+    # What came of the last request, repeated to a poll that comes too soon: "pending" there would
+    # say that DrukArmy answers again.
+    failure: drukarmy.DrukArmyError | None = None
 
 
 _PACES: dict[str, _Pace] = {}
@@ -275,10 +302,14 @@ async def poll(db: AsyncSession, user: User) -> PairingState:
             return PairingState.EXPIRED
         pace = _pace(conn)
         if _monotonic() < pace.next_at:
+            if pace.failure:
+                _fail(pace.failure, repeated=True)
             return PairingState.PENDING
+        pace.failure = None
         try:
             state, tokens = await drukarmy.poll(conn.device_code)
         except drukarmy.DrukArmyError as e:
+            pace.failure = e
             _fail(e)
         finally:
             # From the end of the request, whatever came of it: counted from the send, a slow

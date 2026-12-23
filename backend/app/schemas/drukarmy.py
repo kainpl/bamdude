@@ -21,6 +21,7 @@ class DrukArmyStatus(BaseModel):
     """What BamDude has stored; never a token.
 
     ``ended``: there was a connection and DrukArmy no longer accepts it; ``name`` says whose.
+    ``pairing_expired``: the last code ran out unseen; the next poll says so and removes it.
     ``name``: the nickname, or the account's code without one; None until it was read.
     """
 
@@ -31,6 +32,7 @@ class DrukArmyStatus(BaseModel):
     connected_at: datetime | None = None
     valid_until: datetime | None = None
     pairing: DrukArmyPairing | None = None
+    pairing_expired: bool = False
 
 
 class DrukArmyPollResponse(BaseModel):

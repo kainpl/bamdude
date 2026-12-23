@@ -50,14 +50,18 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ['drukarmyStatus'] });
   const connected = !!status?.connected;
   const pairing = connected ? null : status?.pairing ?? null;
+  // A code that ran out while nobody looked is polled once more: the poll says so and removes it.
+  const polling = !!pairing || !!status?.pairing_expired;
 
-  // Who this is, asked once for each connection when the card opens.
+  // Who this is, asked whenever the card opens and whenever the person comes back to the page:
+  // they may have just revoked BamDude in their DrukArmy account.
   const { data: account, error: accountError } = useQuery({
     queryKey: ['drukarmyAccount', status?.connected_at],
     queryFn: api.drukarmyAccount,
     enabled: canManage && connected,
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
   });
   const gone = ['drukarmy_ended', 'drukarmy_not_connected'].includes(codeOf(accountError) ?? '');
   // The stored status is what is shown: the answer may have changed the name or ended the connection.
@@ -71,10 +75,18 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
       setError(null);
       setNotRevoked(false);
     },
+    onError: (err: Error) => {
+      // Connected in another page meanwhile: the status says it all.
+      if (codeOf(err) !== 'drukarmy_already_connected') setError(err.message || t('drukarmy.errors.failed'));
+    },
+    onSettled: refreshStatus,
+  });
+  const cancel = useMutation({
+    mutationFn: api.drukarmyDeviceCancel,
+    onMutate: () => setError(null),
     onError: (err: Error) => setError(err.message || t('drukarmy.errors.failed')),
     onSettled: refreshStatus,
   });
-  const cancel = useMutation({ mutationFn: api.drukarmyDeviceCancel, onSettled: refreshStatus });
   const disconnect = useMutation({
     mutationFn: api.drukarmyDisconnect,
     onSuccess: ({ revoked }) => {
@@ -89,10 +101,15 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
   });
 
   // Also in the background: the person is on DrukArmy's page while the code is approved.
-  const { data: poll, error: pollError } = useQuery({
-    queryKey: ['drukarmyPoll', pairing?.user_code],
+  const {
+    data: poll,
+    error: pollError,
+    dataUpdatedAt: polledAt,
+    errorUpdatedAt: pollFailedAt,
+  } = useQuery({
+    queryKey: ['drukarmyPoll', pairing?.user_code ?? 'expired'],
     queryFn: api.drukarmyDevicePoll,
-    enabled: canManage && !!pairing,
+    enabled: canManage && polling,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -100,17 +117,25 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
     refetchIntervalInBackground: true,
   });
   const cancelledElsewhere = codeOf(pollError) === 'drukarmy_no_pairing';
+  const over = cancelledElsewhere || (!!poll && poll.status !== 'authorization_pending');
+  // After every such answer, not only the first: one failed read of the status would leave the code on screen.
+  useEffect(() => {
+    if (over) queryClient.invalidateQueries({ queryKey: ['drukarmyStatus'] });
+  }, [over, polledAt, pollFailedAt, queryClient]);
   useEffect(() => {
     const state = poll?.status;
-    if (cancelledElsewhere || (state && state !== 'authorization_pending')) {
-      queryClient.invalidateQueries({ queryKey: ['drukarmyStatus'] });
-    }
     if (state === 'complete') showToast(t('drukarmy.toast.connected'));
     else if (state === 'access_denied') setError(t('drukarmy.errors.denied'));
     else if (state === 'expired_token') setError(t('drukarmy.errors.expired'));
     else if (state === 'invalid_scope') setError(t('drukarmy.errors.scope'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [poll, cancelledElsewhere]);
+  }, [poll]);
+
+  // An error of an earlier attempt says nothing about a new code or a working connection.
+  const settled = connected ? 'connected' : pairing?.user_code;
+  useEffect(() => {
+    if (settled) setError(null);
+  }, [settled]);
 
   // The countdown only informs: the server says when the code is over.
   useEffect(() => {

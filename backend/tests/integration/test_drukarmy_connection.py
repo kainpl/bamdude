@@ -17,6 +17,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.models.user import User
@@ -281,6 +282,7 @@ class TestPairing:
             "connected_at": None,
             "valid_until": None,
             "pairing": None,
+            "pairing_expired": False,
         }
         started = (await async_client.post(f"{API}/device/start")).json()
         assert started["pairing"]["user_code"] == "ABCD-0001"
@@ -365,8 +367,14 @@ class TestPairing:
         fake.answers["/api/oauth/token"] = httpx.ReadTimeout("")
         _refused(await async_client.post(f"{API}/device/poll"), 502, "drukarmy_unreachable")
         clock.forward(3)
+        # DrukArmy is left alone while it struggles, and the page is not told that it answers again.
+        _refused(await async_client.post(f"{API}/device/poll"), 502, "drukarmy_unreachable")
+        assert len(fake.sent("/api/oauth/token")) == 1
+        fake.answers.clear()
+        clock.forward(4)
         assert await _poll(async_client) == "authorization_pending"
-        assert len(fake.sent("/api/oauth/token")) == 1  # DrukArmy is left alone while it struggles
+        clock.forward(1)
+        assert await _poll(async_client) == "authorization_pending"
 
     @pytest.mark.parametrize(
         ("code", "state"),
@@ -383,8 +391,10 @@ class TestPairing:
     async def test_a_code_past_its_time_is_not_shown_nor_asked_about(self, async_client, fake, clock):
         await async_client.post(f"{API}/device/start")
         clock.forward(901)
-        assert (await _status(async_client))["pairing"] is None
+        status = await _status(async_client)
+        assert (status["pairing"], status["pairing_expired"]) == (None, True)
         assert await _poll(async_client) == "expired_token"
+        assert (await _status(async_client))["pairing_expired"] is False
         assert not fake.sent("/api/oauth/token")
         assert (await async_client.post(f"{API}/device/start")).json()["pairing"]["user_code"] == "ABCD-0002"
 
@@ -520,6 +530,39 @@ class TestTheWorkingToken:
         assert (await _me(sessions)).drukarmy_refresh_token == before
         fake.answers.clear()
         assert (await async_client.get(f"{API}/account")).status_code == 200
+
+    @pytest.mark.parametrize("committed", [False, True])
+    async def test_a_database_busy_for_a_moment_does_not_end_the_connection(
+        self, async_client, fake, clock, sessions, monkeypatch, committed
+    ):
+        """The key that bought the pair is used up: giving the pair up would lose the connection."""
+        real, tries = service.write, []
+
+        async def busy_once(*args, **kwargs):
+            tries.append(1)
+            if len(tries) > 1:
+                return await real(*args, **kwargs)
+            if committed:  # the answer to the commit was lost, not the commit
+                await real(*args, **kwargs)
+            raise OperationalError("UPDATE users", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(service, "write", busy_once)
+        monkeypatch.setattr(service, "_STORE_RETRY_DELAY", 0)
+        clock.forward(3600)
+        assert (await async_client.get(f"{API}/account")).status_code == 200
+        assert (await _me(sessions)).drukarmy_refresh_token == fake.refresh
+        assert not fake.sent("/api/oauth/revoke")
+
+    async def test_a_database_that_stays_away_closes_the_new_pair(self, async_client, fake, clock, monkeypatch):
+        async def busy(*_args, **_kwargs):
+            raise OperationalError("UPDATE users", {}, Exception("database is locked"))
+
+        monkeypatch.setattr(service, "write", busy)
+        monkeypatch.setattr(service, "_STORE_RETRY_DELAY", 0)
+        clock.forward(3600)
+        with pytest.raises(OperationalError):
+            await async_client.get(f"{API}/account")
+        assert len(fake.sent("/api/oauth/revoke")) == 1
 
     @pytest.mark.parametrize("status", [401, 404])
     async def test_a_refused_token_is_renewed_once_and_then_said(self, async_client, fake, status):

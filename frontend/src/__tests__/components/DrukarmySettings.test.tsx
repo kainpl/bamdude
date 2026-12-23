@@ -4,8 +4,10 @@
  * when the connection ended, when it is about to, and when DrukArmy did not
  * confirm closing it.
  */
+import { useState } from 'react';
 import { describe, it, expect } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 
 import { server } from '../mocks/server';
@@ -20,6 +22,7 @@ const NONE = {
   connected_at: null,
   valid_until: null,
   pairing: null,
+  pairing_expired: false,
 };
 const PAIRING = {
   ...NONE,
@@ -212,6 +215,114 @@ describe('DrukarmySettings', () => {
     if (says) expect(link).toHaveAttribute('href', 'https://app.drukarmy.org.ua/profile/security');
     else expect(link).toBeNull();
   });
+
+  it('asks again when the person comes back to the page, and when the card opens again', async () => {
+    const state = serve(CONNECTED);
+    let asked = 0;
+    server.use(
+      http.get(`${base}/account`, () => {
+        asked += 1;
+        return HttpResponse.json(state.status);
+      }),
+    );
+    function Page() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen(!open)}>toggle</button>
+          {open && <DrukarmySettings />}
+        </>
+      );
+    }
+    render(<Page />);
+    await waitFor(() => expect(asked).toBe(1));
+    await screen.findByText('Connected as Maker');
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(asked).toBe(2));
+    fireEvent.click(screen.getByText('toggle'));
+    // Revoked at DrukArmy while the card was closed.
+    server.use(
+      http.get(`${base}/account`, () => {
+        state.status = ENDED;
+        return refuse(409, 'drukarmy_ended', 'It ended.');
+      }),
+    );
+    fireEvent.click(screen.getByText('toggle'));
+    expect(await screen.findByText('The connection of Maker ended or was revoked.')).toBeInTheDocument();
+    act(() => focusManager.setFocused(undefined));
+  });
+
+  it('says that a code ran out while nobody looked', async () => {
+    const state = serve({ ...NONE, pairing_expired: true });
+    server.use(
+      http.post(`${base}/device/poll`, () => {
+        state.status = NONE;
+        return HttpResponse.json({ status: 'expired_token' });
+      }),
+    );
+    render(<DrukarmySettings />);
+    expect(await screen.findByText(/^The code has expired\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect DrukArmy' })).toBeInTheDocument();
+  });
+
+  it('does not complain that another page connected first', async () => {
+    const state = serve(NONE);
+    server.use(
+      http.post(`${base}/device/start`, () => {
+        state.status = CONNECTED;
+        return refuse(409, 'drukarmy_already_connected', 'Already there.');
+      }),
+    );
+    render(<DrukarmySettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect DrukArmy' }));
+    expect(await screen.findByText('Connected as Maker')).toBeInTheDocument();
+    expect(screen.queryByText('Already there.')).not.toBeInTheDocument();
+  });
+
+  it('drops the error of an earlier attempt once there is a new code, and says when a cancel failed', async () => {
+    const state = serve(NONE);
+    server.use(
+      http.post(`${base}/device/start`, () => refuse(502, 'drukarmy_unreachable', 'No answer from there.')),
+      http.post(`${base}/device/cancel`, () => refuse(500, 'x', 'Not cancelled.')),
+    );
+    render(<DrukarmySettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect DrukArmy' }));
+    expect(await screen.findByText('No answer from there.')).toBeInTheDocument();
+    // Another page gets a code; this one learns it from the status when it is looked at again.
+    state.status = PAIRING;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText('WXYZ-1234')).toBeInTheDocument();
+    expect(screen.queryByText('No answer from there.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Not cancelled.')).toBeInTheDocument();
+    act(() => focusManager.setFocused(undefined));
+  });
+
+  it('leaves the code once the status can be read again after the approval', async () => {
+    const state = serve(PAIRING);
+    let reads = 0;
+    server.use(
+      http.get(`${base}/status`, () => {
+        reads += 1;
+        // The reads right after the approval fail.
+        if (state.status === CONNECTED && reads < 5) return refuse(503, 'x', 'Not now.');
+        return HttpResponse.json(state.status);
+      }),
+      http.post(`${base}/device/poll`, () => {
+        state.status = CONNECTED;
+        return HttpResponse.json({ status: 'complete' });
+      }),
+    );
+    render(<DrukarmySettings />);
+    expect(await screen.findByText('Connected as Maker', {}, { timeout: 14_000 })).toBeInTheDocument();
+    expect(screen.queryByText('WXYZ-1234')).not.toBeInTheDocument();
+  }, 16_000);
 
   it('is not there without the right', async () => {
     let asked = false;

@@ -50,6 +50,7 @@ def _status(conn: Connection) -> DrukArmyStatus:
         connected_at=conn.connected_at,
         valid_until=conn.valid_until,
         pairing=pairing,
+        pairing_expired=conn.pairing_expired,
     )
 
 

@@ -6486,6 +6486,8 @@ export interface DrukArmyStatus {
   valid_until: string | null;
   /** The code being approved; `expires_in` counts from the answer. */
   pairing: { user_code: string; verification_uri: string; expires_in: number } | null;
+  /** The last code ran out unseen; the next poll says so and removes it. */
+  pairing_expired: boolean;
 }
 
 export type DrukArmyPollStatus =
