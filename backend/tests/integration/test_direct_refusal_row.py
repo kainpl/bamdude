@@ -117,5 +117,5 @@ def test_both_runners_ask_about_the_plate_before_they_upload():
 
     for runner in (Service._run_reprint_archive, Service._run_print_library_file):
         source = inspect.getsource(runner)
-        upload = source.index('"Preparing upload to')
+        upload = source.index("MESSAGE_PREPARING_PRINT")
         assert "await plate_admission(admission_db, job, printer)" in source[:upload], runner.__name__

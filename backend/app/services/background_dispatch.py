@@ -346,6 +346,8 @@ SEND_ACCEPTED = "accepted"  # the printer was seen running it
 #: The printer's answer to a published start (``_await_print_response``, D-R4). Only the first is a print.
 #: A dispatch message the interface says in its reader's language (``ActiveDispatchState.message_code``).
 MESSAGE_FILE_ON_PRINTER = "file_on_printer"
+#: Before it is known whether the file goes up at all: never a word about an upload.
+MESSAGE_PREPARING_PRINT = "preparing_print"
 
 RESPONSE_ACCEPTED = "accepted"
 #: (a) no Phase A, no active state, the file name unchanged: nothing says the command arrived.
@@ -3354,7 +3356,9 @@ class BackgroundDispatchService:
             async with async_session() as admission_db:
                 await plate_admission(admission_db, job, printer)
 
-            await self._set_active_message(job, f"Preparing upload to {printer_name}...")
+            await self._set_active_message(
+                job, f"Preparing the print on {printer_name}...", code=MESSAGE_PREPARING_PRINT
+            )
             # One gate for this run's every delete and for the upload itself (G10 B).
             # The printer may still be reconnecting after the session check above:
             # wait for it to report, so a healthy printer is not refused for a
@@ -4487,7 +4491,9 @@ class BackgroundDispatchService:
             async with async_session() as admission_db:
                 await plate_admission(admission_db, job, printer)
 
-            await self._set_active_message(job, f"Preparing upload to {printer_name}...")
+            await self._set_active_message(
+                job, f"Preparing the print on {printer_name}...", code=MESSAGE_PREPARING_PRINT
+            )
             # One gate for this run's every delete and for the upload itself (G10 B).
             # The printer may still be reconnecting after the session check above:
             # wait for it to report, so a healthy printer is not refused for a
@@ -5514,9 +5520,13 @@ class BackgroundDispatchService:
         job.printer_file_storage = storage
         pins.push_async_callback(self._settle_printer_file, job, remote_filename, remote_path, file_gate)
         if job.execution_archive_id is None:
+            logger.info("Dispatch job %s: %s is uploaded – the job has no archive", job.id, remote_filename)
             return False
         printer_file_reuse.reserve(job.printer_id, remote_filename, job.execution_archive_id)
         if not job.execution_content_hash:
+            logger.info(
+                "Dispatch job %s: %s is uploaded – the archive has no hash of the bytes sent", job.id, remote_filename
+            )
             return False
         try:
             record_id = await printer_file_reuse.take_for_dispatch(

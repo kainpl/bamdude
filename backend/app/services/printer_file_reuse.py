@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 
 from sqlalchemy import and_, delete, insert, or_, select, update
 
@@ -872,6 +873,36 @@ def _could_be_these_bytes(record, content_hash: str) -> bool:
     )
 
 
+def _unlike_these_bytes(record, content_hash: str) -> str:
+    """Why ``_could_be_these_bytes`` said no, for the log."""
+    if record.moving_to is not None:
+        return "an earlier move of our file is not settled"
+    if record.content_hash != content_hash:
+        return "our file under this name holds other bytes"
+    if record.proof_void:
+        return "our file there is no longer trusted: it changed, or the printer refused to start it"
+    return "our last upload of it could not be confirmed by the printer's listing"
+
+
+def _changed(record, entry: dict) -> str:
+    return (
+        "the file there is not the one we uploaded: "
+        f"{entry.get('size')} bytes, {entry.get('mtime')} ({entry.get('mtime_quality')}) listed, "
+        f"{record.proof_size} bytes, {record.proof_mtime} ({record.proof_mtime_quality}) recorded"
+    )
+
+
+def _uploads(target: PrinterFiles, root: str, archive_id: int, reason: str) -> None:
+    """The one log line that says why a dispatch uploads; a refusal of the file guard is not an upload."""
+    logger.info("Printer %s: %s is uploaded for archive %s – %s", target.printer_id, root, archive_id, reason)
+
+
+_NO_RECORD = "no earlier upload of ours is recorded there (the first one, or deleted since)"
+_NO_LISTING = "the printer did not list its files"
+_NOT_THERE = "our earlier upload is no longer there"
+_RECORD_MOVED = "the record of our file changed meanwhile"
+
+
 def _for_this_run(job_archive_id: int, archive_identity, source_hash) -> dict:
     return {
         "archive_id": job_archive_id,
@@ -896,9 +927,11 @@ async def take_for_dispatch(
 
     Never raises for a doubt about the content: every doubt is the ordinary upload. A refusal of the
     file guard is no doubt -- the dispatcher's gate keeps it, and the dispatch ends as an upload would.
+    Every doubt names itself in the log (``_uploads``).
     """
     root, cache = root_path(name), cache_path(name)
     this_run = _for_this_run(job_archive_id, archive_identity, source_hash)
+    uploads = partial(_uploads, target, root, job_archive_id)
     async with printer_lock(target.printer_id, timeout=None):
         if target.storage == INTERNAL:
             return await _take_internal(target, root, content_hash, this_run)
@@ -908,18 +941,20 @@ async def take_for_dispatch(
 
         record = await _row_at(target.printer_id, target.storage, root)
         if record is not None and not _could_be_these_bytes(record, content_hash):
-            return None  # an upload of other bytes, or of no proof, writes over it
+            # An upload of other bytes, or of no proof, writes over it.
+            return uploads(_unlike_these_bytes(record, content_hash))
+        absent = _NO_RECORD
         if record is not None:
             entry = await list_entry(target, root)
             if entry == UNREADABLE:
-                return None
+                return uploads(_NO_LISTING)
             if isinstance(entry, dict):
                 # §5.6: the previous cleanup has not got to it yet -- taken where it lies.
                 if _mismatch(record, entry):
                     await _void(record.id)
-                    return None
+                    return uploads(_changed(record, entry))
                 if record.content_hash != content_hash or not proof_holds(record, entry):
-                    return None
+                    return uploads(_unlike_these_bytes(record, content_hash))
                 taken = await cas(
                     record.id,
                     expect={"path": root, "moving_to": None, "state": record.state, "archive_id": record.archive_id},
@@ -929,30 +964,33 @@ async def take_for_dispatch(
                 if taken:
                     logger.info("Printer %s: %s taken in place for archive %s", target.printer_id, root, job_archive_id)
                     return record.id
-                return None
+                return uploads(_RECORD_MOVED)
             # Not in the root: a cleanup without our record may have moved it between two listings.
             found = await list_entry(target, cache)
             if found == UNREADABLE:
-                return None
+                return uploads(_NO_LISTING)
             if found is None:
+                absent = _NOT_THERE
                 await drop(record.id, expect={"path": root, "moving_to": None})
             elif not await _move_row(record.id, expect={"path": root, "moving_to": None}, path=cache, state=PARKED):
-                return None
+                return uploads(_RECORD_MOVED)
 
         record = await _row_at(target.printer_id, target.storage, cache)
-        if record is None or not _could_be_these_bytes(record, content_hash):
-            return None
+        if record is None:
+            return uploads(absent)
+        if not _could_be_these_bytes(record, content_hash):
+            return uploads(_unlike_these_bytes(record, content_hash))
         entry = await list_entry(target, cache)
         if entry == UNREADABLE:
-            return None
+            return uploads(_NO_LISTING)
         if entry is None:
             await drop(record.id, expect={"path": cache, "moving_to": None})
-            return None
+            return uploads(_NOT_THERE)
         if _mismatch(record, entry):
             await _void(record.id)
-            return None
+            return uploads(_changed(record, entry))
         if record.content_hash != content_hash or not proof_holds(record, entry):
-            return None
+            return uploads(_unlike_these_bytes(record, content_hash))
         return await _return_to_root(target, record, root, cache, this_run, gate)
 
 
@@ -967,7 +1005,8 @@ async def _return_to_root(target, record, root, cache, this_run, gate) -> int | 
         archive_identity=this_run["archive_identity"],
     )
     if not ahead:
-        return None  # the write-ahead lost: no RENAME, the ordinary upload
+        # The write-ahead lost: no RENAME, the ordinary upload.
+        return _uploads(target, root, this_run["archive_id"], _RECORD_MOVED)
     step = RecordedGate(gate)
     try:
         moved = await _rename(target, cache, root, step)
@@ -986,29 +1025,32 @@ async def _return_to_root(target, record, root, cache, this_run, gate) -> int | 
         await cas(record.id, expect={"path": cache, "moving_to": root}, moving_to=None, **previous)
         return None
     await repair(target, record.id, gate=gate)
-    return None
+    return _uploads(target, root, this_run["archive_id"], "our file could not be moved back from the cache folder")
 
 
 async def _take_internal(target, root, content_hash, this_run) -> int | None:
     """§5.7: internal storage keeps the file in place; the command names it ``brtc://emmc/<name>``."""
+    uploads = partial(_uploads, target, root, this_run["archive_id"])
     record = await _row_at(target.printer_id, target.storage, root)
-    if record is None or not _could_be_these_bytes(record, content_hash):
-        return None
+    if record is None:
+        return uploads(_NO_RECORD)
+    if not _could_be_these_bytes(record, content_hash):
+        return uploads(_unlike_these_bytes(record, content_hash))
     entry = await list_entry(target, root)
     if entry == UNREADABLE:
-        return None
+        return uploads(_NO_LISTING)
     if entry is None:
         await drop(record.id, expect={"path": root})
-        return None
+        return uploads(_NOT_THERE)
     if _mismatch(record, entry):
         await _void(record.id)
-        return None
+        return uploads(_changed(record, entry))
     if record.content_hash != content_hash or not proof_holds(record, entry):
-        return None
+        return uploads(_unlike_these_bytes(record, content_hash))
     if await cas(record.id, expect={"path": root, "state": record.state}, state=STAGED, **this_run):
         logger.info("Printer %s: internal %s taken for archive %s", target.printer_id, root, this_run["archive_id"])
         return record.id
-    return None
+    return uploads(_RECORD_MOVED)
 
 
 @dataclass

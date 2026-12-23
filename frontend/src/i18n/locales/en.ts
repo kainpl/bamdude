@@ -3237,6 +3237,7 @@ export default {
     awaitingPrinter: 'Awaiting printer…',
     messages: {
       fileOnPrinter: 'File already on the printer – no upload needed',
+      preparingPrint: 'Preparing the print',
     },
     status: {
       dispatched: 'Dispatched',

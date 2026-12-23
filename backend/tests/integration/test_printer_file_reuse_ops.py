@@ -332,6 +332,50 @@ async def test_the_uploads_repair_may_clear_its_own_reserved_name(card):
     assert "/cache/Cube.3mf" not in card.fake.files
 
 
+def _why(caplog) -> list[str]:
+    return [m.split(" – ", 1)[1] for m in (r.getMessage() for r in caplog.records) if " is uploaded for archive " in m]
+
+
+@pytest.mark.parametrize(
+    "case, reason",
+    [
+        ("first", "no earlier upload of ours"),
+        ("other_bytes", "holds other bytes"),
+        ("unproven", "could not be confirmed"),
+        ("gone", "no longer there"),
+        ("gone_from_root", "no longer there"),
+        ("changed", "is not the one we uploaded: 120 bytes"),
+        ("voided", "no longer trusted"),
+        ("no_listing", "did not list its files"),
+    ],
+)
+async def test_every_upload_says_why_once(card, caplog, case, reason):
+    if case in ("unproven", "gone_from_root"):
+        await uploaded(card, proof=case != "unproven")
+    elif case != "first":
+        await parked(card)
+    if case in ("gone", "gone_from_root"):
+        card.fake.files.clear()
+    elif case in ("changed", "voided"):
+        card.fake.put("/cache/Cube.3mf", size=120)
+    elif case == "no_listing":
+        card.fake.unreadable = {"/cache"}
+    if case == "voided":
+        assert await take(card) is None
+    caplog.clear()
+    with caplog.at_level("INFO", logger=reuse.logger.name):
+        assert await take(card, content="d" * 64 if case == "other_bytes" else OURS) is None
+    assert len(_why(caplog)) == 1 and reason in _why(caplog)[0]
+
+
+async def test_a_reuse_and_a_guard_refusal_name_no_upload(card, caplog):
+    await parked(card)
+    with caplog.at_level("INFO", logger=reuse.logger.name):
+        assert await take(card, gate=RefusingGate(card.printer.id, refuse={"/Cube.3mf"})) is None
+        assert await take(card) is not None
+    assert _why(caplog) == []
+
+
 async def test_internal_storage_reuse_in_place(test_engine, printer_factory, idle):
     printer = await printer_factory()
     tunnel = FakeTunnel()
