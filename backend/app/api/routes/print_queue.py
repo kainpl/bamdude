@@ -701,6 +701,7 @@ async def queue_todo(
     from backend.app.services.auto_queue_scheduler import auto_queue_scheduler
     from backend.app.services.ha_sensor_manager import ha_sensor_manager
     from backend.app.services.print_scheduler import scheduler as print_scheduler
+    from backend.app.services.print_storage_hold import storage_hold
     from backend.app.services.queue_todo import (
         AUTO_QUEUE,
         PRINTER_QUEUE,
@@ -718,9 +719,9 @@ async def queue_todo(
     )
     scope = request_printer_scope(request)
 
-    printer_query = select(Printer.id, Printer.name, Printer.require_plate_clear, Printer.plate_capacity).where(
-        Printer.archived.is_(False)
-    )
+    printer_query = select(
+        Printer.id, Printer.name, Printer.model, Printer.require_plate_clear, Printer.plate_capacity
+    ).where(Printer.archived.is_(False))
     if scope is not None:
         printer_query = printer_query.where(Printer.id.in_(scope))
     printer_rows = (await db.execute(printer_query)).all()
@@ -796,7 +797,7 @@ async def queue_todo(
             .all()
         )
         # The printers a job could be placed on, read once per kind of job: the AutoQueue's one source for
-        # «which printers can this job run on» -- an empty plate changer included, a refill gives it work.
+        # «which printers can this job run on» -- one a person must refill or give an SD card included.
         candidates: dict[tuple, frozenset[int]] = {}
         may_assign = P.QUEUE_REORDER.value in granted
         for item in auto_rows:
@@ -805,9 +806,9 @@ async def queue_todo(
             if basis not in candidates:
                 ids: set[int] = set()
                 if label:
-                    emptied: list = []
-                    found, _, _ = await printers_for_item(db, item, plates_empty=emptied)
-                    ids = {printer.id for printer in [*found, *emptied]}
+                    held: list = []
+                    found, _, _ = await printers_for_item(db, item, held=held)
+                    ids = {printer.id for printer in found} | {printer.id for printer, _code in held}
                 candidates[basis] = frozenset(ids & printer_names.keys())
             location = item.target_location
             job = TodoJob(
@@ -833,6 +834,7 @@ async def queue_todo(
     ]
     capacity = {row.id: row.plate_capacity for row in printer_rows}
     plates_empty = {pid: capacity.get(pid) for pid in await plate_changer.empty_printer_ids(db, list(printer_names))}
+    storage_holds = {row.id: code for row in printer_rows if (code := storage_hold(row.id, row.model))}
     # A sensor that could not be read holds nothing: ``blocked_printers`` leaves it out, as for the scheduler.
     interlock = {
         pid: reason for pid, reason in (await ha_sensor_manager.blocked_printers(db)).items() if pid in printer_names
@@ -876,7 +878,9 @@ async def queue_todo(
                 ),
             )
 
-    return build_todo(jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty, paused)
+    return build_todo(
+        jobs, printer_names, holds, plate_ids, interlock, power_failed, plates_empty, paused, storage_holds
+    )
 
 
 @router.get("/leftovers", response_model=QueueLeftoversResponse)

@@ -37,6 +37,7 @@ from backend.app.services import (
     ams_rfid_reread as spool_reads,
     chamber_history,
     filament_first as loaded_first,
+    print_storage_hold,
     queue_sources,
     scheduled_drying,
 )
@@ -774,6 +775,8 @@ class PrintScheduler:
             from backend.app.services import plate_changer
 
             plates_empty = await plate_changer.empty_printer_ids(db, queue_printer_ids)
+            # So does a connected printer without a usable SD card: every upload to it is refused (upstream #3993).
+            storage_held = await self._storage_held_printers(db, queue_printer_ids)
             # Why each printer sits out this pass — a claim and an obstruction
             # are opposite facts, and the summary below must not call a printer
             # this pass just dispatched to "not available" (upstream #3018).
@@ -823,6 +826,7 @@ class PrintScheduler:
                 and not scheduled_for_later(item.scheduled_time, now_utc)
                 and item.queue.printer_id not in in_maintenance
                 and item.queue.printer_id not in plates_empty
+                and item.queue.printer_id not in storage_held
                 and item.queue.printer_id not in ha_interlocks
             }
             await self._start_spool_reads(db, own_heads, busy_printers)
@@ -933,6 +937,11 @@ class PrintScheduler:
                 if printer_id in plates_empty:
                     await self._wait(db, item, plate_changer.EMPTY, _PLATE_CHANGER_EMPTY_REASON)
                     skip_reasons[plate_changer.EMPTY] = skip_reasons.get(plate_changer.EMPTY, 0) + 1
+                    continue
+
+                if storage_code := storage_held.get(printer_id):
+                    await self._wait(db, item, storage_code, print_storage_hold.WAIT_TEXT[storage_code])
+                    skip_reasons[storage_code] = skip_reasons.get(storage_code, 0) + 1
                     continue
 
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)
@@ -3697,6 +3706,17 @@ class PrintScheduler:
         writer, which the verdict's lane would then wait behind)."""
         if db.in_transaction():
             await db.commit()
+
+    @staticmethod
+    async def _storage_held_printers(db: AsyncSession, printer_ids) -> dict[int, str]:
+        """The printers that take no print for want of a usable SD card, with the wait code of each."""
+        if not printer_ids:
+            return {}
+        from backend.app.models.printer import Printer
+
+        rows = await db.execute(select(Printer.id, Printer.model).where(Printer.id.in_(printer_ids)))
+        holds = {pid: print_storage_hold.storage_hold(pid, model) for pid, model in rows}
+        return {pid: code for pid, code in holds.items() if code}
 
     async def _previous_success_gate_passes(self, db: AsyncSession, item: PrintQueueItem, printer_id: int) -> bool:
         """Whether the job's "only after a successful previous print" lets it start on this printer now."""

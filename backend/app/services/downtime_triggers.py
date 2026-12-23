@@ -291,6 +291,7 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
     from backend.app.services.order_resources import allowed
     from backend.app.services.print_run_binding import prepared_print_run_conflicts
     from backend.app.services.print_scheduler import scheduler
+    from backend.app.services.print_storage_hold import storage_hold
     from backend.app.services.printer_manager import printer_manager
     from backend.app.services.printer_occupancy import active_claim_printer_ids, row_holds_printer
 
@@ -298,6 +299,7 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
         await db.execute(
             select(
                 Printer.id,
+                Printer.model,
                 Printer.awaiting_plate_clear_archive_id,
                 Printer.require_plate_clear,
                 PrintQueueItem.status,
@@ -340,6 +342,9 @@ async def _waiting_under_the_hold(db, at: datetime) -> tuple[dict[int, int | Non
             # The pass holds it for the refill before anything else; a printer that is off waits for nobody.
             if printer_manager.is_connected(printer_id):
                 changer.add(printer_id)
+            continue
+        if storage_hold(printer_id, head.model) is not None:
+            # The pass would hold it for the SD card, not for the pause.
             continue
         if not await allowed(db, head.project_id, printer_id, project_line_id=head.project_line_id):
             continue

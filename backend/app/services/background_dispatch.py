@@ -175,7 +175,9 @@ def _file_digest(path: str) -> str:
     return digest.hexdigest()
 
 
-def _upload_failure_message(storage: str, report: UploadReport | None = None) -> str:
+def _upload_failure_message(
+    storage: str, report: UploadReport | None = None, printer_id: int | None = None, model: str | None = None
+) -> str:
     """⚠️ An upload that failed after the medium was chosen is a different
     story from a refusal before it. The card advice belongs only on the path
     that used a card — on internal storage it would send the operator looking
@@ -183,9 +185,20 @@ def _upload_failure_message(storage: str, report: UploadReport | None = None) ->
 
     On the card path the sentence comes from what the FTP client saw
     (upstream 70ee5346): the card is named only where the printer refused to
-    store the file, never for a refused handshake, access code or timeout."""
+    store the file, never for a refused handshake, access code or timeout.
+
+    A card pulled while the file was going there answers like a wrong path
+    (a P1S: 550), so what the printer says of its card now comes first
+    (upstream #3993)."""
     if storage == "external":
-        return describe_upload_failure(report.failure if report else None)
+        failure = report.failure if report else None
+        if failure is not None and failure.kind in ("not_found", "storage") and printer_id is not None:
+            from backend.app.services.print_storage_hold import storage_hold
+
+            hold = storage_hold(printer_id, model)
+            if hold is not None:
+                return _dispatch_refusal_message(hold)
+        return describe_upload_failure(failure)
     return "Failed to upload the file into the printer's internal storage."
 
 
@@ -3583,7 +3596,9 @@ class BackgroundDispatchService:
                     except Exception as exc:
                         # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
                         self._raise_if_cancel_requested(job)
-                        raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
+                        raise UploadFailed(
+                            str(exc) or _upload_failure_message(storage, upload_report, job.printer_id, printer_model)
+                        ) from exc
                     # The gate kept the name — a print began on the printer while this
                     # upload waited for the file channel: say that, not "upload failed".
                     file_gate.raise_if_refused()
@@ -3594,7 +3609,9 @@ class BackgroundDispatchService:
                     # An upload that ended without its file while a cancel was asked for was cancelled.
                     self._raise_if_cancel_requested(job)
                     if not uploaded:
-                        raise UploadFailed(_upload_failure_message(storage, upload_report))
+                        raise UploadFailed(
+                            _upload_failure_message(storage, upload_report, job.printer_id, printer_model)
+                        )
                     await self._prove_upload(
                         job,
                         upload_file_path,
@@ -4737,7 +4754,9 @@ class BackgroundDispatchService:
                     except Exception as exc:
                         # A cancel that could not finish tidily (the partial file stayed) is still a cancel.
                         self._raise_if_cancel_requested(job)
-                        raise UploadFailed(str(exc) or _upload_failure_message(storage, upload_report)) from exc
+                        raise UploadFailed(
+                            str(exc) or _upload_failure_message(storage, upload_report, job.printer_id, printer_model)
+                        ) from exc
                     # The gate kept the name — a print began on the printer while this
                     # upload waited for the file channel: say that, not "upload failed".
                     file_gate.raise_if_refused()
@@ -4748,7 +4767,9 @@ class BackgroundDispatchService:
                     # An upload that ended without its file while a cancel was asked for was cancelled.
                     self._raise_if_cancel_requested(job)
                     if not uploaded:
-                        raise UploadFailed(_upload_failure_message(storage, upload_report))
+                        raise UploadFailed(
+                            _upload_failure_message(storage, upload_report, job.printer_id, printer_model)
+                        )
                     await self._prove_upload(
                         job,
                         upload_file_path,

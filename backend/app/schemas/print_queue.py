@@ -541,6 +541,8 @@ class QueueTodoEntry(BaseModel):
         "filament_runout",
         "plate_clear",
         "plate_changer_empty",
+        "no_card_no_internal",
+        "card_unusable",
         "load_filament",
         "start_staged",
         "sensor_interlock",

@@ -8,7 +8,9 @@ export type WaitingItem = {
 };
 
 /** The waits whose text the frontend owns; every other one is the backend's own sentence. */
-const TRANSLATED_WAITS = new Set(['dispatch_runtime_conflict', 'maintenance', 'plate_changer_empty', 'reading_spools', 'stagger']);
+const TRANSLATED_WAITS = new Set([
+  'dispatch_runtime_conflict', 'maintenance', 'plate_changer_empty', 'no_card_no_internal', 'card_unusable', 'reading_spools', 'stagger',
+]);
 
 const NAMES_SHOWN = 3;
 
