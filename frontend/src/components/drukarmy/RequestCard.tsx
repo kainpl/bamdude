@@ -9,22 +9,29 @@ import { RequestProgress } from './RequestProgress';
 import { RequestPicture } from './RequestPicture';
 import { useLabels, useOptionWords, usePick, useSize } from './requestText';
 
-const HIGHLIGHT: Record<string, string> = {
-  green: 'border-green-500',
-  orange: 'border-orange-500',
-  red: 'border-red-500',
+const RED = 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400';
+const ORANGE = 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400';
+const GREEN = 'bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400';
+
+/** A priority DrukArmy's people give by hand, beside the urgency the requester asked for. */
+const HIGHLIGHT: Record<string, { border: string; badge: string }> = {
+  green: { border: 'border-green-500', badge: GREEN },
+  orange: { border: 'border-orange-500', badge: ORANGE },
+  red: { border: 'border-red-500', badge: RED },
 };
 
 export function RequestBadges({ request }: { request: DrukArmyRequest }) {
   const { t } = useTranslation();
   const badge = 'px-2 py-0.5 rounded text-xs';
+  const highlight = request.highlight ? HIGHLIGHT[request.highlight] : undefined;
   return (
     <>
+      {highlight && <span className={`${badge} ${highlight.badge}`}>{t(`drukarmyRequests.highlights.${request.highlight}`)}</span>}
       {request.priority === 'urgent' && (
-        <span className={`${badge} bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400`}>{t('drukarmyRequests.urgent')}</span>
+        <span className={`${badge} ${RED}`}>{t('drukarmyRequests.urgent')}</span>
       )}
       {request.priority === 'high' && (
-        <span className={`${badge} bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400`}>{t('drukarmyRequests.high')}</span>
+        <span className={`${badge} ${ORANGE}`}>{t('drukarmyRequests.high')}</span>
       )}
       {request.for_experienced && (
         <span className={`${badge} bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400`}>{t('drukarmyRequests.experienced')}</span>
@@ -68,7 +75,7 @@ export function RequestCard({
   ];
   const highlight = request.highlight ? HIGHLIGHT[request.highlight] : undefined;
   return (
-    <article className={`flex flex-col rounded-lg border bg-bambu-dark-secondary overflow-hidden ${highlight ?? 'border-bambu-dark-tertiary'}`}>
+    <article className={`flex flex-col rounded-lg border bg-bambu-dark-secondary overflow-hidden ${highlight?.border ?? 'border-bambu-dark-tertiary'}`}>
       <button type="button" onClick={onOpen} tabIndex={-1} aria-hidden="true" className="relative block w-full">
         <RequestPicture picture={request.picture} readAt={readAt} className="w-full h-44 object-cover" />
         <span className="absolute inset-x-2 bottom-2 flex justify-between text-xs text-white/90">

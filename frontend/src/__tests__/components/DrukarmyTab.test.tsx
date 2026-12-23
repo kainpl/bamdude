@@ -3,7 +3,7 @@
  * same names, and nothing DrukArmy wrote runs here.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -96,7 +96,6 @@ function drukarmy({
   status = CONNECTED as object,
   forMe = [] as object[],
   forMeTotal = 0,
-  pages = 11,
   refusal = null as null | [number, string, string],
 } = {}) {
   server.use(
@@ -107,7 +106,7 @@ function drukarmy({
       if (refusal) return HttpResponse.json({ detail: { error: refusal[1], message: refusal[2] } }, { status: refusal[0] });
       const page = Number(search.get('page'));
       if (search.get('for_me') === 'true') return HttpResponse.json({ items: forMe, total: Math.max(forMeTotal, forMe.length), page, pages: 1 });
-      return HttpResponse.json({ items: page > pages ? [] : [REQUEST], total: 250, page, pages });
+      return HttpResponse.json({ items: [REQUEST], total: 250, page, pages: 11 });
     }),
     http.get('/api/v1/drukarmy/requests/filters', () =>
       HttpResponse.json({
@@ -124,10 +123,47 @@ function drukarmy({
   );
 }
 
+/** The end of the list, near the screen or far below it; the test DOM has no observer of its own. */
+let endInSight = false;
+const watching = new Set<() => void>();
+class ListEnd {
+  private readonly report: () => void;
+  constructor(callback: IntersectionObserverCallback) {
+    this.report = () => callback([{ isIntersecting: endInSight } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+  }
+  observe() {
+    watching.add(this.report);
+    queueMicrotask(() => watching.has(this.report) && this.report());
+  }
+  disconnect() {
+    watching.delete(this.report);
+  }
+}
+const scrollToEnd = () =>
+  act(() => {
+    endInSight = true;
+    [...watching].forEach((report) => report());
+  });
+const listPages = () => asked.filter((search) => search.get('for_me') !== 'true').map((search) => search.get('page'));
+/** Every page brings one request of its own, and `REQUEST` over again. */
+const pagesOfTheirOwn = (pages: number) =>
+  http.get('/api/v1/drukarmy/requests', ({ request }) => {
+    const search = new URL(request.url).searchParams;
+    if (search.get('for_me') === 'true') return undefined;
+    asked.push(search);
+    const page = Number(search.get('page'));
+    return HttpResponse.json({ items: [REQUEST, { ...REQUEST, id: page, name: text('Інше', `Other ${page}`) }], total: 250, page, pages });
+  });
+
 beforeEach(() => {
   asked = [];
+  endInSight = false;
+  watching.clear();
+  vi.stubGlobal('IntersectionObserver', ListEnd);
   window.history.replaceState({}, '', '/model-sources?tab=drukarmy');
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('DrukarmyTab', () => {
   it('shows a request with what a maker decides by', async () => {
@@ -135,7 +171,7 @@ describe('DrukarmyTab', () => {
     render(<DrukarmyTab />);
 
     const card = (await screen.findByRole('button', { name: 'Case' })).closest('article') as HTMLElement;
-    for (const shown of ['W02453', '#61719', 'Colour: Black · Lid: Yes', 'УФ 1800', 'Urgent', 'PLA, PETG', '0.4, 0.6 mm', '78×75×146 mm', 'Any']) {
+    for (const shown of ['W02453', '#61719', 'Colour: Black · Lid: Yes', 'УФ 1800', 'Urgent', 'High priority', 'PLA, PETG', '0.4, 0.6 mm', '78×75×146 mm', 'Any']) {
       expect(within(card).getByText(shown)).toBeInTheDocument();
     }
     expect(within(card).getByText('Билбасівка, Донецька область')).toBeInTheDocument();
@@ -153,16 +189,17 @@ describe('DrukarmyTab', () => {
     window.history.replaceState(
       {},
       '',
-      '/model-sources?tab=drukarmy&section=mockups&q=mine&sort=deadline_date&descending=false&page=3&material=3&material=5&region=X',
+      '/model-sources?tab=drukarmy&section=mockups&q=mine&sort=deadline_date&descending=false&material=3&material=5&region=X',
     );
     drukarmy();
     render(<DrukarmyTab />);
     await screen.findByRole('button', { name: 'Case' });
 
-    expect(asked).toHaveLength(1); // "for you" belongs to the first page
-    const search = asked[0];
-    expect(Object.fromEntries(search)).toMatchObject({ section: 'mockups', q: 'mine', sort: 'deadline_date', descending: 'false', page: '3' });
-    expect(search.getAll('material')).toEqual(['3', '5']);
+    expect(asked).toHaveLength(2); // the list and "for you", narrowed alike
+    expect(asked.map((search) => search.get('for_me')).sort()).toEqual(['true', null].sort());
+    for (const search of asked) expect(search.getAll('material')).toEqual(['3', '5']);
+    const search = lastList() as URLSearchParams;
+    expect(Object.fromEntries(search)).toMatchObject({ section: 'mockups', q: 'mine', sort: 'deadline_date', descending: 'false', page: '1' });
     expect(search.has('tab')).toBe(false);
     // What the address asks for can be switched off even when the section no longer offers it.
     expect(await screen.findByRole('checkbox', { name: '5' })).toBeChecked();
@@ -170,9 +207,12 @@ describe('DrukarmyTab', () => {
   });
 
   it('a search, a filter and a section start at the first page', async () => {
-    window.history.replaceState({}, '', '/model-sources?tab=drukarmy&page=4');
     drukarmy();
     render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Case' });
+    scrollToEnd();
+    await waitFor(() => expect(lastList()?.get('page')).toBe('2'));
+    endInSight = false;
 
     fireEvent.click(await screen.findByRole('checkbox', { name: /ABS/ }));
     await waitFor(() => expect(lastList()?.getAll('material')).toEqual(['3']));
@@ -219,6 +259,58 @@ describe('DrukarmyTab', () => {
     expect(within(block).getByRole('button', { name: 'Mine' })).toBeInTheDocument();
   });
 
+  it('does not repeat them in the list, however far it is scrolled, and asks for them once', async () => {
+    drukarmy({ forMe: [REQUEST] });
+    server.use(pagesOfTheirOwn(3));
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Other 1' });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Case' })).toHaveLength(1));
+    scrollToEnd();
+    await screen.findByRole('button', { name: 'Other 3' });
+    const block = screen.getByRole('heading', { name: 'Requests for you' }).closest('section') as HTMLElement;
+    expect(screen.getAllByRole('button', { name: 'Case' })).toEqual([within(block).getByRole('button', { name: 'Case' })]);
+    expect(asked.filter((search) => search.get('for_me') === 'true')).toHaveLength(1);
+  });
+
+  it('grows while its end is near the screen, up to the last page, every request once', async () => {
+    drukarmy();
+    server.use(pagesOfTheirOwn(3));
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Other 1' });
+    await waitFor(() => expect(watching.size).toBe(1));
+    expect(listPages()).toEqual(['1']); // the end is far below
+
+    scrollToEnd();
+    await screen.findByRole('button', { name: 'Other 3' });
+    await waitFor(() => expect(watching.size).toBe(0));
+    expect(listPages()).toEqual(['1', '2', '3']);
+    for (const name of ['Case', 'Other 1', 'Other 2', 'Other 3']) expect(screen.getAllByRole('button', { name })).toHaveLength(1);
+  });
+
+  it('a next page that did not arrive is asked for again only by Retry', async () => {
+    drukarmy();
+    server.use(pagesOfTheirOwn(2));
+    render(<DrukarmyTab />);
+    await screen.findByRole('button', { name: 'Other 1' });
+    server.use(
+      http.get('/api/v1/drukarmy/requests', ({ request }) => {
+        asked.push(new URL(request.url).searchParams);
+        return HttpResponse.json({ detail: { error: 'drukarmy_unreachable', message: 'No answer.' } }, { status: 502 });
+      }),
+    );
+    scrollToEnd();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No answer.');
+    expect(screen.getByRole('button', { name: 'Other 1' })).toBeInTheDocument();
+    expect(watching.size).toBe(0);
+    expect(listPages()).toEqual(['1', '2']);
+
+    server.use(pagesOfTheirOwn(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Other 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(listPages()).toEqual(['1', '2', '2']); // what is on screen is not read again
+  });
+
   it('says when there are more of them than DrukArmy gives at once', async () => {
     drukarmy({ forMe: [{ ...REQUEST, id: 7 }], forMeTotal: 60 });
     render(<DrukarmyTab />);
@@ -229,32 +321,12 @@ describe('DrukarmyTab', () => {
     window.history.replaceState(
       {},
       '',
-      '/model-sources?tab=drukarmy&section=x&sort=y&page=99999999&color=pink&color=black&nozzle=9&material=a&size_min=1e9&region=a,b',
+      '/model-sources?tab=drukarmy&section=x&sort=y&color=pink&color=black&nozzle=9&material=a&size_min=1e9&region=a,b',
     );
-    drukarmy({ pages: 20000 });
+    drukarmy();
     render(<DrukarmyTab />);
     await screen.findByRole('button', { name: 'Case' });
-    expect(asked[0].toString()).toBe('section=engineering&sort=priority&page=10000&descending=true&color=black');
-  });
-
-  it('a page past the end becomes the last one', async () => {
-    window.history.replaceState({}, '', '/model-sources?tab=drukarmy&page=12');
-    drukarmy({ pages: 3 });
-    let arrive = () => {};
-    const lastPage = new Promise<void>((resolve) => (arrive = resolve));
-    server.use(
-      http.get('/api/v1/drukarmy/requests', async ({ request }) => {
-        if (new URL(request.url).searchParams.get('page') === '3') await lastPage;
-        return undefined;
-      }),
-    );
-    render(<DrukarmyTab />);
-    // The empty page is not "nothing found" while the last one is on its way.
-    await waitFor(() => expect(new URLSearchParams(window.location.search).get('page')).toBe('3'));
-    expect(screen.getByText('Requests found: 250')).toBeInTheDocument();
-    expect(screen.queryByText(/No requests match/)).toBeNull();
-    arrive();
-    expect(await screen.findByRole('button', { name: 'Case' })).toBeInTheDocument();
+    expect(lastList()?.toString()).toBe('section=engineering&sort=priority&descending=true&color=black&page=1');
   });
 
   it('a search that finds nothing says so', async () => {

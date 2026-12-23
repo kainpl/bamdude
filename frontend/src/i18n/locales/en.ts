@@ -4961,7 +4961,12 @@ export default {
     nothing: 'No requests match. Try another section or fewer filters.',
     request: 'Print request',
     urgent: 'Urgent',
-    high: 'High priority',
+    high: 'High urgency',
+    highlights: {
+      green: 'Increased priority',
+      orange: 'High priority',
+      red: 'Highest priority',
+    },
     experienced: 'For experienced makers',
     optimized: 'Optimized model',
     checkVideo: 'Has a check video',
