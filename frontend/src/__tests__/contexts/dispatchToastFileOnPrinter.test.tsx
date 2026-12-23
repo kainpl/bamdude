@@ -6,6 +6,9 @@
 import { describe, expect, it } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { ToastProvider } from '../../contexts/ToastContext';
+import i18n from '../../i18n';
+import { dispatchMessage } from '../../utils/dispatchMessage';
+import source from '../../utils/dispatchMessage.ts?raw';
 
 const fire = (detail: Record<string, unknown>) =>
   act(() => {
@@ -13,6 +16,24 @@ const fire = (detail: Record<string, unknown>) =>
   });
 
 const ENGLISH = 'File already on pesduke – no upload needed';
+
+describe('dispatch toast – every step speaks the reader\'s language', () => {
+  const codes = [...source.matchAll(/case '(\w+)':/g)].map((m) => m[1]);
+
+  it('has a Ukrainian text for every code', () => {
+    const say = i18n.getFixedT('uk');
+    expect(codes.length).toBeGreaterThan(10);
+    for (const code of codes) {
+      expect(dispatchMessage(code, 'English', say), code).toMatch(/[а-яіїєґ]/i);
+    }
+  });
+
+  it('shows the server\'s sentence for a failure and for a code it does not know', () => {
+    const say = i18n.getFixedT('uk');
+    expect(dispatchMessage(null, 'Немає карти', say)).toBe('Немає карти');
+    expect(dispatchMessage('from_a_newer_server', 'New step', say)).toBe('New step');
+  });
+});
 
 describe('dispatch toast – the file is already on the printer', () => {
   it('renders the message by its code', async () => {

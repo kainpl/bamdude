@@ -60,6 +60,8 @@ FORWARDED_CALL_ARG_INDEX = {
     # ``MixRefusal(code, sentence, **facts)`` (services/mix_edits, G01·Н): built by helpers and raised
     # later; the slice job's sentence, and at the slice door ``{"error": code, "message": sentence, **facts}``.
     "MixRefusal": 1,
+    # ``_refuse_dispatch(job, reason)`` (services/background_dispatch): a print refused before its runner.
+    "_refuse_dispatch": 1,
 }
 
 # Domain exceptions that routes forward verbatim (``detail=str(exc)``). Their
@@ -93,7 +95,22 @@ FORWARDED_ARG_INDEX = {
     "NativeDownloadFailure": 1,
     # ``ValuationRefusal(status, code, message)`` (services/asset_valuations), answered the same way.
     "ValuationRefusal": 2,
+    # ``DispatchNotStarted(code, message)`` (services/background_dispatch), shown in the dispatch window.
+    "DispatchNotStarted": 1,
 }
+
+# Functions whose returned sentence is what a dispatch failure says; of a returned tuple, its last item
+# (``return False, "Printer is not connected"``: the cause a failed swap macro quotes).
+FORWARDED_RETURNS = frozenset(
+    {
+        "_dispatch_refusal_message",
+        "_start_failure_message",
+        "_upload_failure_message",
+        "describe_upload_failure",
+        "execute_macro_and_wait",
+        "send_macro_and_await_ack",
+    }
+)
 
 FORWARDED_EXCEPTIONS = frozenset(
     {
@@ -125,6 +142,14 @@ FORWARDED_EXCEPTIONS = frozenset(
         "StockOfferError",
         "InvalidFilenameError",
         "DispatchEnqueueRejected",
+        # Why a dispatch ended (services/background_dispatch): shown in the dispatch window and announced.
+        "DispatchObservationLost",
+        "DispatchPhaseLost",
+        "PreparationFailed",
+        "PrintCommandRejectedError",
+        "PrinterUnavailable",
+        "SourceRejected",
+        "UploadFailed",
         "SlicerTimeoutError",
         "SlicerInputError",
         "SlicerPresetUnresolvedError",
@@ -182,6 +207,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "SLICER_CLI_REFUSAL_FORMS",
         # A slice job's unexpected failure, framed (services/slice_dispatch).
         "SLICE_JOB_MESSAGES",
+        # A dispatch refused for the printer's storage (services/background_dispatch).
+        "_REFUSAL_MESSAGES",
     }
 )
 
@@ -316,6 +343,12 @@ def scan(app_dir: Path = APP_DIR) -> dict[str, set[Site]]:
                 for value in node.value.values:
                     for sentence in _sentences(value, consts):
                         found[sentence].add(Site(rel, value.lineno, "forwarded"))
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in FORWARDED_RETURNS:
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Return):
+                        value = inner.value.elts[-1] if isinstance(inner.value, ast.Tuple) else inner.value
+                        for sentence in _sentences(value, consts):
+                            found[sentence].add(Site(rel, inner.lineno, "forwarded"))
             if isinstance(node, ast.Call):
                 name = _call_name(node.func)
                 if name == "HTTPException":

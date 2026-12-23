@@ -149,7 +149,7 @@ async def test_a_refusal_after_the_swap_start_ran_fails_instead_of_waiting(
         db_session, test_engine, tmp_path, printer_factory, monkeypatch
     )
 
-    async def the_start_macro_ran(job, printer, event, message, *, record=None, before_send=None):
+    async def the_start_macro_ran(job, printer, event, *, record=None, before_send=None):
         if event == "swap_mode_start":
             job.swap_start_effect = "fired"
             if record is not None:
@@ -207,9 +207,9 @@ async def test_a_refusal_known_before_the_swap_start_sends_no_macro_and_waits(
     # The real runner of the macro (the rig replaces it with a no-op): its pre-check is what is tested.
     real = bd.BackgroundDispatchService._run_swap_macro_if_needed.__get__(service)
 
-    async def with_a_start_macro(job, printer, event, message, **kwargs):
+    async def with_a_start_macro(job, printer, event, **kwargs):
         job.options = {**job.options, "execute_swap_macros": True, "swap_macro_events": ["swap_mode_start"]}
-        return await real(job, printer, event, message, **kwargs)
+        return await real(job, printer, event, **kwargs)
 
     monkeypatch.setattr(service, "_run_swap_macro_if_needed", with_a_start_macro)
     monkeypatch.setattr(
@@ -281,7 +281,7 @@ async def test_a_swap_start_refusal_keeps_the_proof_of_dispatch_through_a_retry(
         db_session, test_engine, tmp_path, printer_factory, monkeypatch, kind
     )
 
-    async def the_start_macro(job, printer, event, message, *, record=None, before_send=None):
+    async def the_start_macro(job, printer, event, *, record=None, before_send=None):
         if event == "swap_mode_start":
             job.swap_start_effect = effect
             if record is not None:
@@ -657,7 +657,7 @@ async def test_a_refusal_that_ends_the_job_tells_the_operator_once_with_its_clas
     )
     if refusal == "swap_start_ran":
 
-        async def the_start_macro_ran(job, printer, event, message, *, record=None, before_send=None):
+        async def the_start_macro_ran(job, printer, event, *, record=None, before_send=None):
             if event == "swap_mode_start":
                 job.swap_start_effect = "fired"
                 if record is not None:

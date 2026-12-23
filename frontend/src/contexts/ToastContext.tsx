@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
+import { dispatchMessage } from '../utils/dispatchMessage';
 import { formatFileSize } from '../utils/file';
 import { setToastHandler } from '../utils/toastBridge';
 
@@ -40,7 +41,7 @@ interface DispatchToastJob {
   status: DispatchJobStatus;
   message?: string;
   /** A message the backend names by its code, said here in the reader's language (``backgroundDispatch.messages``). */
-  messageCode?: string;
+  messageCode?: string | null;
   /** False once the start command has gone: from then on it is a print, stopped from the printer card. */
   cancellable?: boolean;
   uploadBytes?: number;
@@ -234,7 +235,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         printer_name?: string;
         source_name?: string;
         message?: string;
-        message_code?: string;
+        message_code?: string | null;
         cancellable?: boolean;
         upload_bytes?: number;
         upload_total_bytes?: number;
@@ -245,7 +246,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         printer_name?: string;
         source_name?: string;
         message?: string;
-        message_code?: string;
+        message_code?: string | null;
         cancellable?: boolean;
         upload_bytes?: number;
         upload_total_bytes?: number;
@@ -257,7 +258,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         source_name?: string;
         printer_name?: string;
         message?: string;
-        message_code?: string;
+        message_code?: string | null;
       };
     }
 
@@ -691,11 +692,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                               {job.printerName}
                             </div>
                             {(() => {
-                              const text = job.messageCode === 'file_on_printer'
-                                ? t('backgroundDispatch.messages.fileOnPrinter')
-                                : job.messageCode === 'preparing_print'
-                                  ? t('backgroundDispatch.messages.preparingPrint')
-                                  : job.message;
+                              const text = dispatchMessage(job.messageCode, job.message, t);
                               return text ? (
                                 <div className="text-[11px] text-bambu-gray truncate" data-hint={text}>
                                   {text}

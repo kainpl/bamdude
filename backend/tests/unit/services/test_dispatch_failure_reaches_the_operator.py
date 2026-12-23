@@ -215,6 +215,7 @@ async def test_a_direct_print_sent_back_to_the_queue_is_no_failure(notify, monke
     event = _finished_event()
     assert event["failed"] == 0
     assert "first in the printer's queue" in event["recent_event"]["message"]
+    assert event["recent_event"]["message_code"] == "plate_not_cleared"
 
 
 @pytest.mark.asyncio
