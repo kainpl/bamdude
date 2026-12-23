@@ -91,6 +91,25 @@ async def test_instrumentation_off_is_said_out_loud(db_session):
     assert out["instrumentation"]["query_threshold_ms"] == 0
     assert out["instrumentation"]["slowest"] == []
     assert "slow_query_ms" in (out["instrumentation"]["reason"] or "")
+    # the page translates by the code; the sentence is for whoever reads the API
+    if out["engine"] == "SQLite":
+        assert out["instrumentation"]["reason_code"] == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "code"), [("embedded_service", "no_extension_service"), ("external", "no_extension")])
+async def test_a_missing_extension_names_its_case(db_session, monkeypatch, mode, code):
+    async def refused(_db):
+        raise RuntimeError("relation pg_stat_statements does not exist")
+
+    monkeypatch.setattr(db_health, "is_postgres", lambda: True)
+    monkeypatch.setattr(db_health, "mode", lambda: mode)
+    monkeypatch.setattr(db_health, "_pg_statements", refused)
+
+    rows, source, reason, reason_code = await db_health.probe_statements(db_session)
+
+    assert (rows, source, reason_code) == ([], "pg_stat_statements", code)
+    assert reason
 
 
 @pytest.mark.asyncio
@@ -106,6 +125,7 @@ async def test_the_in_process_table_feeds_the_panel_on_sqlite(db_session):
     assert out["instrumentation"]["slowest"][0]["statement"] == "SELECT 1 FROM spools"
     assert out["instrumentation"]["slowest"][0]["mean_ms"] == pytest.approx(250.0)
     assert out["instrumentation"]["reason"] is None
+    assert out["instrumentation"]["reason_code"] is None
 
 
 @pytest.mark.asyncio

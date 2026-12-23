@@ -7,7 +7,7 @@
  * a panel that exists, and counts that never pass an unknown off as a zero.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { useState } from 'react';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -255,5 +255,50 @@ describe('WorkshopTabs', () => {
     // A hidden panel is out of the accessibility tree: only the shown one is a tabpanel.
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
     expect(screen.getByText('shown')).not.toHaveAttribute('hidden');
+  });
+});
+
+describe('a strip wider than its place', () => {
+  // Every tab is 100 px wide, the place 150: jsdom lays nothing out, so the strip is told its sizes.
+  let tabWidth = 100;
+  const index = (el: HTMLElement) => [...(el.parentElement?.children ?? [])].indexOf(el);
+  type Size = 'offsetLeft' | 'offsetWidth' | 'clientWidth' | 'scrollWidth';
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  const fake = (proto: object, name: Size, get: (this: HTMLElement) => number) => {
+    saved.set(name, Object.getOwnPropertyDescriptor(proto, name));
+    Object.defineProperty(proto, name, { configurable: true, get });
+  };
+  const owner = { offsetLeft: HTMLElement.prototype, offsetWidth: HTMLElement.prototype, clientWidth: Element.prototype, scrollWidth: Element.prototype };
+
+  beforeEach(() => {
+    tabWidth = 100;
+    fake(owner.offsetLeft, 'offsetLeft', function () { return index(this) * tabWidth; });
+    fake(owner.offsetWidth, 'offsetWidth', () => tabWidth);
+    fake(owner.clientWidth, 'clientWidth', () => 150);
+    fake(owner.scrollWidth, 'scrollWidth', () => 4 * tabWidth);
+  });
+  afterEach(() => {
+    for (const [name, was] of saved) if (was) Object.defineProperty(owner[name as keyof typeof owner], name, was);
+    saved.clear();
+  });
+  const strip = (value: Key) => <WorkshopTabs idBase="s" ariaLabel="Status" value={value} items={items} onChange={() => {}} />;
+
+  it('shows the selected tab, whether an address or a click selected it', () => {
+    const { rerender } = render(strip('all'));
+    const box = screen.getByRole('tablist');
+    expect(box.scrollLeft).toBe(250);
+    rerender(strip('active'));
+    expect(box.scrollLeft).toBe(0);
+  });
+
+  it('follows it when the tabs grow, and otherwise leaves the strip where the person put it', () => {
+    const { rerender } = render(strip('all'));
+    const box = screen.getByRole('tablist');
+    box.scrollLeft = 40;
+    rerender(strip('all'));
+    expect(box.scrollLeft).toBe(40);
+    tabWidth = 120;
+    rerender(strip('all'));
+    expect(box.scrollLeft).toBe(330);
   });
 });

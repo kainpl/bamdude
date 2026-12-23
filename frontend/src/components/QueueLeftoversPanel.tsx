@@ -52,17 +52,17 @@ export function QueueLeftoversPanel() {
       printer: item.printer_name ?? '–', name: item.name ?? `#${item.item_id}`,
       when: item.completed_at ? formatDateTime(item.completed_at) : '–',
     });
-  return <section id="queue-leftovers" aria-label={t('queueLeftovers.title')}>
-    <Card className="p-4 space-y-4">
+  return <section id="queue-leftovers" className="scroll-mt-[calc(var(--app-top,0px)+1rem)]" aria-label={t('queueLeftovers.title')}>
+    <Card className="p-4 space-y-3 text-sm">
       <div className="flex flex-wrap justify-between items-center gap-3">
-        <h2 className="text-lg font-semibold">{t('queueLeftovers.title')}</h2>
+        <h2 className="text-sm font-semibold text-white">{t('queueLeftovers.title')}</h2>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>{t('queueLeftovers.refresh')}</Button>
           {canRetire && retirable.length > 0 && <Button variant="danger" size="sm" onClick={() => setConfirming(true)}
             disabled={retire.isPending}>{t('queueLeftovers.retire', { count: retirable.length })}</Button>}
         </div>
       </div>
-      <p className="text-sm text-bambu-gray">{t('queueLeftovers.description')}</p>
+      <p className="text-xs text-bambu-gray">{t('queueLeftovers.description')}</p>
       {query.isPending && <p role="status">{t('common.loading')}</p>}
       {query.isError && <p role="alert">{t('queueLeftovers.failed')}</p>}
       {query.data && items.length === 0 && <p>{t('queueLeftovers.empty')}</p>}

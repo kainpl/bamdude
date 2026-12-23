@@ -212,41 +212,44 @@ async def _pg_statements(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def probe_statements(db: AsyncSession) -> tuple[list[dict], str, str | None]:
+async def probe_statements(db: AsyncSession) -> tuple[list[dict], str, str | None, str | None]:
     """The slowest statements, from whichever source can answer.
 
     On SQLite there is no ``pg_stat_statements``, which is exactly why BamDude
     keeps its own bounded table — see ``core/query_timing``. When neither has
     anything to say, the reason is returned rather than an empty list that
-    would read as «no slow queries».
+    would read as «no slow queries». Beside the sentence goes its code: the page
+    says it in the reader's language by the code.
     """
     if is_postgres():
         try:
             # Roll back the savepoint BEFORE translating an SQL error into the
             # optional-extension warning. Never roll back the caller's session.
             async with db.begin_nested():
-                return await _pg_statements(db), "pg_stat_statements", None
+                return await _pg_statements(db), "pg_stat_statements", None, None
         except Exception as exc:  # noqa: BLE001
             logger.debug("pg_stat_statements unavailable: %s", exc)
-            reason = _NO_STATEMENTS_EXTERNAL if mode() == "embedded_service" else _NO_STATEMENTS
-            return [], "pg_stat_statements", reason
+            if mode() == "embedded_service":
+                return [], "pg_stat_statements", _NO_STATEMENTS_EXTERNAL, "no_extension_service"
+            return [], "pg_stat_statements", _NO_STATEMENTS, "no_extension"
 
     rows = [
         {"statement": s.statement, "count": s.count, "total_ms": s.total_ms, "mean_ms": s.total_ms / s.count}
         for s in query_timing.slowest()
         if s.count
     ]
-    reason = None
     if not rows and not query_timing.query_threshold_ms():
         reason = "Slow-query logging is off. Set slow_query_ms in Settings to start collecting."
-    return rows, "in_process", reason
+        return rows, "in_process", reason, "off"
+    return rows, "in_process", None, None
 
 
 async def collect(db: AsyncSession) -> dict[str, Any]:
     failures: list[str] = []
-    statements, source, reason = await _guard("statements", lambda: probe_statements(db), failures) or (
+    statements, source, reason, reason_code = await _guard("statements", lambda: probe_statements(db), failures) or (
         [],
         "in_process",
+        None,
         None,
     )
     return {
@@ -260,6 +263,7 @@ async def collect(db: AsyncSession) -> dict[str, Any]:
             "request_threshold_ms": query_timing.request_threshold_ms(),
             "source": source,
             "reason": reason,
+            "reason_code": reason_code,
             "slowest": statements,
         },
         "sqlite": await _guard("sqlite", lambda: probe_sqlite(db), failures, db=db),

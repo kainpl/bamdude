@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Download, Trash2, FileText, Loader2, RefreshCw } from 'lucide-react';
+import { Download, Trash2, Loader2 } from 'lucide-react';
 import { supportApi } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { Button } from './Button';
+import { Card } from './Card';
 
 /**
  * Downloads a snapshot of the live log and manages rotated daily archives.
@@ -16,6 +19,7 @@ import { useToast } from '../contexts/ToastContext';
 export function LogArchivesPanel() {
   const { t } = useTranslation();
   const { showToast } = useToast();
+  const canDelete = useAuth().hasPermission('settings:update');
   const queryClient = useQueryClient();
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
@@ -57,29 +61,20 @@ export function LogArchivesPanel() {
   const files = data?.current ? [data.current, ...archives] : archives;
 
   return (
-    <div className="bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg p-4">
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <FileText className="w-5 h-5 text-bambu-green" />
-          <h3 className="text-base font-semibold text-white">
-            {t('logArchives.title', { defaultValue: 'Log Files' })}
-          </h3>
-          <span className="text-xs text-bambu-gray">
-            {t('logArchives.subtitle', {
-              defaultValue: 'Download the current log or a daily archive. No restart needed.',
-            })}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-bambu-dark-tertiary text-bambu-gray hover:text-white hover:border-bambu-gray text-xs transition-colors disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+    <Card className="p-4 text-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="text-sm font-semibold text-white">
+          {t('logArchives.title', { defaultValue: 'Log Files' })}
+        </h2>
+        <Button variant="secondary" size="sm" onClick={() => refetch()} disabled={isFetching}>
           {t('common.refresh', { defaultValue: 'Refresh' })}
-        </button>
+        </Button>
       </div>
+      <p className="mb-3 text-xs text-bambu-gray">
+        {t('logArchives.subtitle', {
+          defaultValue: 'Download the current log or a daily archive. No restart needed.',
+        })}
+      </p>
 
       {isLoading ? (
         <div className="flex items-center justify-center py-8">
@@ -94,7 +89,7 @@ export function LogArchivesPanel() {
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="text-xs text-bambu-gray uppercase border-b border-bambu-dark-tertiary">
+            <thead className="text-xs text-bambu-gray border-b border-bambu-dark-tertiary">
               <tr>
                 <th className="text-left py-2 px-2 font-medium">
                   {t('logArchives.filename', { defaultValue: 'Filename' })}
@@ -152,7 +147,7 @@ export function LogArchivesPanel() {
                           )}
                           {isCurrent && t('common.download')}
                         </button>
-                        {!isCurrent && (confirming ? (
+                        {!isCurrent && canDelete && (confirming ? (
                           <>
                             <button
                               type="button"
@@ -193,6 +188,6 @@ export function LogArchivesPanel() {
           </table>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

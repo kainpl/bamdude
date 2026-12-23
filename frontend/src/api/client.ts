@@ -19104,6 +19104,8 @@ export interface DbInstrumentation {
   request_threshold_ms: number;
   source: 'pg_stat_statements' | 'in_process';
   reason: string | null;
+  /** The same as a code, for the reader's own language. */
+  reason_code: 'off' | 'no_extension' | 'no_extension_service' | null;
   slowest: DbSlowStatement[];
 }
 
@@ -19267,7 +19269,8 @@ export interface SystemInfo {
     percent_used: number;
   };
   cpu: {
-    count: number;
+    /** Physical cores; unknown on some machines and in some containers. */
+    count: number | null;
     count_logical: number;
     percent: number;
   };

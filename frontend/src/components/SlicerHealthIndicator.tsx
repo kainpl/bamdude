@@ -10,8 +10,7 @@ const SLICER_LABELS: Record<SlicerKind, string> = {
 interface CommonProps {
   slicer: SlicerKind;
   // Optional auto-refresh cadence. Default = no polling beyond React
-  // Query's standard refetch-on-mount/focus; the SystemInfo widget passes
-  // 30000 to keep it live next to the rest of that page.
+  // Query's standard refetch-on-mount/focus.
   pollMs?: number;
 }
 
@@ -28,11 +27,7 @@ interface InlineProps extends CommonProps {
   showLabel?: boolean;
 }
 
-interface CardProps extends CommonProps {
-  variant: 'card';
-}
-
-export type SlicerHealthIndicatorProps = DotProps | InlineProps | CardProps;
+export type SlicerHealthIndicatorProps = DotProps | InlineProps;
 
 export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
   const { t } = useTranslation();
@@ -40,7 +35,6 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
   const label = SLICER_LABELS[props.slicer];
   const healthy = data?.healthy === true;
   const version = data?.version ?? null;
-  const url = data?.url ?? null;
   // Backend returns `error` on unreachable; isError on the query itself
   // means the /health endpoint call itself blew up (auth / network).
   const error = data?.error ?? (isError ? 'request_failed' : null);
@@ -80,81 +74,29 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
     );
   }
 
-  if (props.variant === 'inline') {
-    const Icon = isLoading ? Loader2 : healthy ? CheckCircle2 : XCircle;
-    const tone = isLoading
-      ? 'text-bambu-gray'
-      : healthy
-        ? 'text-emerald-400'
-        : 'text-red-700 dark:text-red-400';
-    return (
-      <span className={`inline-flex items-center gap-1.5 text-xs ${tone}`} data-hint={tooltip}>
-        <Icon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-        {props.showLabel ? (
-          <span className="text-white">{label}</span>
-        ) : null}
-        <span>
-          {isLoading
-            ? t('slicerHealth.statusChecking', 'checking…')
-            : healthy
-              ? t('slicerHealth.statusReady', {
-                  version: version ?? '?',
-                  defaultValue: 'ready · v{{version}}',
-                })
-              : t('slicerHealth.statusOffline', 'offline')}
-        </span>
-      </span>
-    );
-  }
-
-  // variant === 'card'
-  const cardTone = isLoading
-    ? 'border-bambu-dark-tertiary'
+  // variant === 'inline'
+  const Icon = isLoading ? Loader2 : healthy ? CheckCircle2 : XCircle;
+  const tone = isLoading
+    ? 'text-bambu-gray'
     : healthy
-      ? 'border-emerald-500/40'
-      : 'border-red-500/40';
+      ? 'text-emerald-400'
+      : 'text-red-700 dark:text-red-400';
   return (
-    <div
-      className={`flex items-start gap-3 p-4 bg-bambu-dark rounded-lg border ${cardTone}`}
-    >
-      <div
-        className={`p-2 rounded-lg bg-bambu-dark-tertiary ${
-          isLoading
-            ? 'text-bambu-gray'
-            : healthy
-              ? 'text-emerald-400'
-              : 'text-red-700 dark:text-red-400'
-        }`}
-      >
-        {isLoading ? (
-          <Loader2 className="w-5 h-5 animate-spin" />
-        ) : healthy ? (
-          <CheckCircle2 className="w-5 h-5" />
-        ) : (
-          <XCircle className="w-5 h-5" />
-        )}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm text-bambu-gray">{label}</p>
-        <p className="text-lg font-semibold text-white truncate">
-          {isLoading
-            ? t('slicerHealth.statusChecking', 'checking…')
-            : healthy
-              ? t('slicerHealth.cardReady', {
-                  version: version ?? '?',
-                  defaultValue: 'Ready · v{{version}}',
-                })
-              : t('slicerHealth.cardOffline', 'Offline')}
-        </p>
-        {url && (
-          <p className="text-xs text-bambu-gray mt-0.5 truncate" data-hint={url}>
-            {url}
-          </p>
-        )}
-        {!isLoading && !healthy && error && (
-          <p className="text-xs text-red-700 dark:text-red-400 mt-1 break-words">{error}</p>
-        )}
-      </div>
-    </div>
+    <span className={`inline-flex items-center gap-1.5 text-xs ${tone}`} data-hint={tooltip}>
+      <Icon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+      {props.showLabel ? (
+        <span className="text-white">{label}</span>
+      ) : null}
+      <span>
+        {isLoading
+          ? t('slicerHealth.statusChecking', 'checking…')
+          : healthy
+            ? t('slicerHealth.statusReady', {
+                version: version ?? '?',
+                defaultValue: 'ready · v{{version}}',
+              })
+            : t('slicerHealth.statusOffline', 'offline')}
+      </span>
+    </span>
   );
 }

@@ -30,7 +30,7 @@ function FindingCard({ finding }: { finding: LogFinding }) {
   return (
     <div className="bg-bambu-dark rounded-lg border border-bambu-dark-tertiary p-4 space-y-2">
       <div className="flex items-start gap-3">
-        <SeverityIcon className={`w-5 h-5 flex-shrink-0 mt-0.5 ${severityColor}`} />
+        <SeverityIcon className={`w-4 h-4 flex-shrink-0 mt-0.5 ${severityColor}`} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-medium text-white">{name}</span>
@@ -46,7 +46,7 @@ function FindingCard({ finding }: { finding: LogFinding }) {
       </div>
 
       {fix && (
-        <div className="text-xs text-white/90 bg-bambu-dark-secondary rounded px-3 py-2">
+        <div className="text-xs text-white bg-bambu-dark-secondary rounded px-3 py-2">
           <span className="text-bambu-green font-medium">{t('systemHealth.fixLabel')}</span> {fix}
         </div>
       )}
@@ -128,7 +128,7 @@ export function SystemHealthPanel({ result, showPrintState = false }: { result: 
       <div className="space-y-3">
         {mention}
         <div className="rounded-lg bg-bambu-green/10 border border-bambu-green/30 px-4 py-3 text-sm text-bambu-green flex items-center gap-2">
-          <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
+          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
           <span>{t('systemHealth.clean', { times: result.scanned_entries })}</span>
         </div>
       </div>
