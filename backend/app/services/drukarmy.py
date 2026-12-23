@@ -36,10 +36,11 @@ logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.drukarmy.org.ua"
 # BamDude's own public client, registered by DrukArmy. Not a secret: it is shown to anyone who connects.
-CLIENT_ID = "33e6e451-8482-4c76-b4ec-61d4832fbc2f"
+CLIENT_ID = "4326d729-09fe-47c4-8661-41cff8ab73ac"
 # Only what BamDude does today: the person reads this on DrukArmy's consent screen.
 SCOPE = "user"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+# DrukArmy's Cloudflare lets a client past its browser check by this name: it must start with "BamDude/".
 USER_AGENT = f"BamDude/{APP_VERSION}"
 TIMEOUT = 15.0
 

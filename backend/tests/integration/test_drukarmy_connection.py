@@ -88,7 +88,7 @@ class FakeDrukArmy:
             if until is None or until <= self.clock.now:
                 return self.error(401, "unauthorized")
             return httpx.Response(200, json={"scope": "app", "app_name": "BamDude", "user": self.user})
-        assert form.get("client_id") == "33e6e451-8482-4c76-b4ec-61d4832fbc2f"
+        assert form.get("client_id") == "4326d729-09fe-47c4-8661-41cff8ab73ac"
         if path == "/api/oauth/device/code":
             self.scopes.append(form["scope"])
             self.issued += 1
