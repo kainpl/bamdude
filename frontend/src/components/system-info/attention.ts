@@ -16,6 +16,8 @@ export interface AttentionInput {
   slicers: Read<{ healthy: boolean }>[] | null;
   database: Read<unknown>;
   printers: Read<unknown>;
+  library: Read<unknown>;
+  zigbeeDevices: Read<unknown>;
 }
 
 export type ServiceId = 'preview' | 'camera' | 'broker' | 'analysis' | 'assembly' | 'libraryFile' | 'partRender';
@@ -42,7 +44,7 @@ export const STARTUP_GRACE_SECONDS = 300;
 const STARTING = ['starting', 'not_started'];
 const FULL_PERCENT = 90;
 
-export type AttentionSource = 'system' | 'health' | 'printState' | 'step' | 'slicers' | 'zigbee' | 'database' | 'printers';
+export type AttentionSource = 'system' | 'health' | 'printState' | 'step' | 'slicers' | 'zigbee' | 'database' | 'printers' | 'library';
 
 export type AttentionItem = { tab: InfoSection; count: number } & (
   | { id: Exclude<ServiceId, 'broker'>; state: string }
@@ -183,6 +185,8 @@ export function attention(input: AttentionInput): Attention {
 
   answered('database', input.database);
   answered('printers', input.printers);
+  answered('library', input.library);
+  answered('zigbee', input.zigbeeDevices);
 
   const counts: Record<InfoSection, number> = { overview: 0, services: 0, printers: 0, data: 0, support: 0 };
   for (const item of items) counts[item.tab] += item.count;

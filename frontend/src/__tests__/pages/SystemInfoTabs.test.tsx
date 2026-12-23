@@ -93,6 +93,8 @@ describe('addresses', () => {
     ['/system#print-state', 'Printers'],
     ['/system?tab=support#print-state-3-header-7', 'Printers'],
     ['/system#queue-leftovers', 'Printers'],
+    // Not an address of ours, and no reason to lose the page.
+    ['/system#%', 'Overview'],
   ])('%s opens %s', async (address, name) => {
     show(address);
     expect(openTab()).toBe(name);
@@ -255,6 +257,29 @@ describe('rights', () => {
   });
 });
 
+describe('slicers', () => {
+  const offline = { healthy: false, url: 'http://b', error: 'refused' };
+  const row = (name: string) => screen.getByText(name, { selector: 'button span' }).closest('button');
+
+  it('one that does not answer beside one that does is told, not opened as a problem', async () => {
+    vi.mocked(api.getUiPreferences).mockResolvedValue({ use_slicer_api: true } as never);
+    vi.mocked(api.getSlicerHealth).mockImplementation(async (slicer) =>
+      (slicer === 'orcaslicer' ? { healthy: true, url: 'http://s', version: '2' } : offline) as never);
+    show('/system?tab=services');
+    expect(await screen.findByText('Offline')).toBeInTheDocument();
+    expect(row('Bambu Studio')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('when none answers, both are open', async () => {
+    vi.mocked(api.getUiPreferences).mockResolvedValue({ use_slicer_api: true } as never);
+    vi.mocked(api.getSlicerHealth).mockResolvedValue(offline as never);
+    show('/system?tab=services');
+    await waitFor(() => expect(screen.getAllByText('Offline')).toHaveLength(2));
+    expect(row('OrcaSlicer')).toHaveAttribute('aria-expanded', 'true');
+    expect(row('Bambu Studio')).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
 describe('printers', () => {
   it('lists every printer, the ones without a connection first, and names maintenance', async () => {
     show('/system?tab=printers');
@@ -273,6 +298,13 @@ describe('printers', () => {
     show('/system?tab=printers');
     expect(await screen.findByText('The printers could not be read.')).toBeInTheDocument();
     expect(screen.queryByText('No printers configured.')).not.toBeInTheDocument();
+  });
+
+  it('says so above the connected ones too: the others are missing from the table', async () => {
+    vi.mocked(api.getPrinters).mockRejectedValue(new Error('500'));
+    show('/system?tab=printers');
+    expect(await screen.findByText('The printers could not be read.')).toBeInTheDocument();
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
   });
 });
 
@@ -337,7 +369,12 @@ describe('the support bundle on the other tabs', () => {
     fireEvent.click(start);
     expect(await screen.findByText('no space')).toBeInTheDocument();
     fireEvent.click(tab(/^Data/));
-    expect(screen.getByText('The support bundle was not built or not saved')).toBeInTheDocument();
+    const notice = screen.getByText('The support bundle was not built or not saved');
+    // Read, it goes from every tab.
+    fireEvent.click(within(notice.closest('[role=status]') as HTMLElement).getByRole('button', { name: 'Dismiss' }));
+    expect(notice).not.toBeInTheDocument();
+    fireEvent.click(tab(/^Overview/));
+    expect(screen.queryByText('The support bundle was not built or not saved')).not.toBeInTheDocument();
   });
 });
 

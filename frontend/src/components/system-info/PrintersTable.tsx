@@ -60,12 +60,11 @@ export function PrintersTable({ info, printers, canDiagnose, loading, failed }: 
       )}
     >
       {canDiagnose && <p className="mb-3 text-xs text-bambu-gray">{t('diagnostic.sectionDescription')}</p>}
+      {failed && <p role="alert" className="mb-2 text-amber-700 dark:text-amber-400">{t('system.printersUnread')}</p>}
       {loading && rows.length === 0 ? (
         <LoadingBlock label={t('common.loading')} className="py-4 text-bambu-gray" />
-      ) : rows.length === 0 && failed ? (
-        <p role="alert" className="text-amber-700 dark:text-amber-400">{t('system.printersUnread')}</p>
       ) : rows.length === 0 ? (
-        <p className="text-bambu-gray">{empty}</p>
+        !failed && <p className="text-bambu-gray">{empty}</p>
       ) : (
         <table className="w-full">
           <thead>

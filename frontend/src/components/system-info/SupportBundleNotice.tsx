@@ -14,17 +14,17 @@ export function SupportBundleNotice({ bundle, onOpen }: { bundle: SupportBundle;
         ? ['ok', t('support.noticeReady')]
         : null;
   if (!said) return null;
+  // A ready bundle that could not be saved is still there: it is let go on its own tab, beside «Save».
+  const over = said[0] === 'bad' && (Boolean(error) || lost || job?.phase !== 'ready');
+  const link = 'shrink-0 text-bambu-green hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green';
   return (
     <InfoCard className="mt-4">
       <div role="status" className="flex items-baseline justify-between gap-4">
         <StateDot tone={said[0]}>{said[1]}</StateDot>
-        <button
-          type="button"
-          onClick={onOpen}
-          className="shrink-0 text-bambu-green hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bambu-green"
-        >
-          {t('system.tabs.support')}
-        </button>
+        <span className="flex shrink-0 gap-4">
+          {over && <button type="button" onClick={bundle.acknowledge} className={link}>{t('common.dismiss')}</button>}
+          <button type="button" onClick={onOpen} className={link}>{t('system.tabs.support')}</button>
+        </span>
       </div>
     </InfoCard>
   );

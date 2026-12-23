@@ -31,7 +31,7 @@ const HEALTH_POLL_MS = 5 * 60_000;
 const AFTER_REPAIR_POLL_MS = 30_000;
 const AFTER_REPAIR_MS = 5 * 60_000;
 
-/** Everything Refresh reads again. `exact` – other screens keep longer keys that begin the same. */
+/** The figures of every tab, which Refresh reads again; the blocks with a button of their own keep it. `exact` – other screens keep longer keys that begin the same. */
 const REFRESHED = [
   ['systemInfo'], ['system-database'], ['library-stats'], ['printers'], ['zigbee-status'], ['zigbee-devices'],
   ['slicerHealth', 'orcaslicer'], ['slicerHealth', 'bambu_studio'], ['systemHealth'],
@@ -39,7 +39,12 @@ const REFRESHED = [
 
 /** Where an address points inside its tab: the row first, the block that holds it as the fallback. */
 function anchorTargets(search: string, hash: string): string[] {
-  const anchor = decodeURIComponent(hash.replace(/^#/, ''));
+  let anchor: string;
+  try {
+    anchor = decodeURIComponent(hash.replace(/^#/, ''));
+  } catch {
+    return []; // Not an address of ours.
+  }
   if (!anchor) return [];
   if (!anchor.startsWith(PRINT_STATE_ANCHOR)) return [anchor];
   const params = new URLSearchParams(search);
@@ -129,6 +134,8 @@ export function SystemInfoPage() {
     slicers: canReadLibrary ? [read(true, orcaslicer), read(true, bambuStudio)] : null,
     database: read(true, dbHealth),
     printers: read(canReadPrinters, printers),
+    library: read(canReadLibraryStats, libraryStats),
+    zigbeeDevices: read(canReadZigbee, zigbeeDevices),
   });
 
   const section = sectionFromAddress(location.search, location.hash);

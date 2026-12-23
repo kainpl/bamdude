@@ -28,7 +28,7 @@ function DocsLink({ anchor, children }: { anchor: string; children: string }) {
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString();
 
-function SlicerRow({ name, query }: { name: string; query: UseQueryResult<SlicerHealth> }) {
+function SlicerRow({ name, query, other }: { name: string; query: UseQueryResult<SlicerHealth>; other: UseQueryResult<SlicerHealth> }) {
   const { t } = useTranslation();
   const { data, isError } = query;
   // The query itself failing (no answer from BamDude) is not the slicer's state.
@@ -38,8 +38,10 @@ function SlicerRow({ name, query }: { name: string; query: UseQueryResult<Slicer
     : data?.healthy
       ? ['ok', t('slicerHealth.cardReady', { version: data.version ?? '?' })]
       : ['bad', t('slicerHealth.cardOffline')];
+  // One that answers is enough (`attention`): the other may never have been installed.
+  const alone = other.isError || other.data?.healthy === false;
   return (
-    <ServiceRow name={name} summary={data?.url ?? undefined} tone={tone} state={state} problem={tone === 'bad'}>
+    <ServiceRow name={name} summary={data?.url ?? undefined} tone={tone} state={state} problem={tone === 'bad' && alone}>
       {data?.url && <p>{t('slicerHealth.address')}: <Code>{data.url}</Code></p>}
       {!data?.healthy && error && <p className="text-red-700 dark:text-red-400 [overflow-wrap:anywhere]">{error}</p>}
       <p className="text-xs">{t('slicerHealth.sectionDescription')}</p>
@@ -94,8 +96,8 @@ export function ServicesTab({ info, slicers, zigbee, zigbeeDevices }: {
         <InfoCard title={t('slicerHealth.sectionTitle')}>
           {slicers.enabled ? (
             <div className="divide-y divide-bambu-dark-tertiary">
-              <SlicerRow name="OrcaSlicer" query={slicers.orcaslicer} />
-              <SlicerRow name="Bambu Studio" query={slicers.bambuStudio} />
+              <SlicerRow name="OrcaSlicer" query={slicers.orcaslicer} other={slicers.bambuStudio} />
+              <SlicerRow name="Bambu Studio" query={slicers.bambuStudio} other={slicers.orcaslicer} />
             </div>
           ) : (
             <p className="text-bambu-gray">{t('slicerHealth.notEnabled')}</p>

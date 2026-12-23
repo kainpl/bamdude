@@ -53,6 +53,8 @@ function input(over: Partial<AttentionInput> = {}): AttentionInput {
     slicers: [read({ healthy: true }), read({ healthy: true })],
     database: read({}),
     printers: read([]),
+    library: read({}),
+    zigbeeDevices: read({}),
     ...over,
   };
 }
@@ -65,6 +67,13 @@ describe('attention', () => {
       items: [], unchecked: [], pending: false,
       counts: { overview: 0, services: 0, printers: 0, data: 0, support: 0 },
     });
+  });
+
+  it('the library figures and the Zigbee devices are read too, or the green line is not said', () => {
+    expect(attention(input({ library: lost })).unchecked).toEqual(['library']);
+    expect(attention(input({ zigbeeDevices: lost })).unchecked).toEqual(['zigbee']);
+    expect(attention(input({ library: waiting })).pending).toBe(true);
+    expect(attention(input({ library: null, zigbeeDevices: null }))).toMatchObject({ unchecked: [], pending: false });
   });
 
   it('a service that is not available is a problem of the services tab', () => {
@@ -214,8 +223,9 @@ describe('attention', () => {
   });
 
   it('names every source that could not be read', () => {
-    expect(attention({ info: lost, health: lost, zigbee: lost, settings: lost, slicers: [lost, lost], database: lost, printers: lost }).unchecked)
-      .toEqual(['system', 'health', 'slicers', 'zigbee', 'database', 'printers']);
+    expect(attention({ info: lost, health: lost, zigbee: lost, settings: lost, slicers: [lost, lost], database: lost, printers: lost,
+      library: lost, zigbeeDevices: lost }).unchecked)
+      .toEqual(['system', 'health', 'slicers', 'zigbee', 'database', 'printers', 'library']);
   });
 
   it('says nothing of a source the person has no right to', () => {
@@ -223,7 +233,7 @@ describe('attention', () => {
       .toMatchObject({ items: [], unchecked: [], pending: false });
   });
 
-  it.each(['info', 'health', 'zigbee', 'settings', 'database', 'printers'] as const)('waits for %s before it calls anything healthy', (source) => {
+  it.each(['info', 'health', 'zigbee', 'settings', 'database', 'printers', 'library', 'zigbeeDevices'] as const)('waits for %s before it calls anything healthy', (source) => {
     expect(attention(input({ [source]: waiting })).pending).toBe(true);
   });
 

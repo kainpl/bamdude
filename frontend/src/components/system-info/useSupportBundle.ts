@@ -68,8 +68,14 @@ export function useSupportBundle(allowed: boolean) {
     adopt(null);
   };
 
+  /** The failure was read: only it goes, a bundle that is still there stays. */
+  const acknowledge = () => {
+    if (error) setError(null);
+    else dismiss();
+  };
+
   const building = starting || (job !== null && !lost && !isTerminal(job));
-  return { ...download, building, error, start, dismiss, recordings, setRecordings };
+  return { ...download, building, error, start, dismiss, acknowledge, recordings, setRecordings };
 }
 
 export type SupportBundle = ReturnType<typeof useSupportBundle>;
