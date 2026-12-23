@@ -26,7 +26,7 @@ from backend.app.models.spool import Spool
 from backend.app.schemas.label_device import LabelDeviceReport, LabelSpoolEntry
 from backend.app.services import label_network
 from backend.app.services.label_context import spool_context
-from backend.app.services.label_gate import checked_subject, design_of, draw
+from backend.app.services.label_gate import checked_picture, checked_subject, design_of, draw
 from backend.app.services.label_printers.brother_ql_media import MAX_JOB_LABELS, MAX_JOB_LENGTH_MM
 from backend.app.services.label_raster import render_template_png
 from backend.app.services.label_template import FIT_TOLERANCE_MM, LabelTemplateSpec, fits_within, resolve
@@ -282,11 +282,18 @@ def render_job_png(
     return render_template_png(spec, context, dots_per_mm=dots_per_mm)
 
 
-def render_options(device: LabelDevice) -> dict[str, object]:
-    """``render_job_png``'s keywords for this device, as plain values for the draw thread."""
+def render_options(spec: LabelTemplateSpec, device: LabelDevice) -> dict[str, object]:
+    """``render_job_png``'s keywords for this design on this device, as plain values for the draw thread.
+
+    ⚠️ A bridge states its printer's resolution, so the picture it asks for is bounded
+    here, where every door that draws for a device passes. At 203 dpi the largest design
+    is exactly the bound; at a higher one it is past it.
+    """
     if label_network.is_network(device):
         return {"media": _network_medium(device).tape}
-    return {"dots_per_mm": device_dots_per_mm(device)}
+    dots_per_mm = device_dots_per_mm(device)
+    checked_picture(spec, dots_per_mm)
+    return {"dots_per_mm": dots_per_mm}
 
 
 def assert_job_size(spec: LabelTemplateSpec, device: LabelDevice, labels: int) -> None:
@@ -331,7 +338,7 @@ async def enqueue_jobs(
     A network printer's queue is woken once the jobs are committed.
     """
     assert_job_size(spec, device, len(contexts) * copies)
-    options = render_options(device)
+    options = render_options(spec, device)
     jobs: list[LabelJob] = []
     warnings: list[str] = []
     orders = project_ids if project_ids is not None else [None] * len(contexts)

@@ -381,7 +381,7 @@ async def preview_job(
     naming = await spool_display_template(db)
     contexts = await build_contexts(db, [body.spool], deeplink_base=deeplink_base, naming_template=naming)
 
-    png, warnings = await draw(render_job_png, spec, contexts[0], **render_options(device))
+    png, warnings = await draw(render_job_png, spec, contexts[0], **render_options(spec, device))
     headers = {"Content-Length": str(len(png)), "Cache-Control": "no-store"}
     if warnings:
         headers.update(warning_headers(warnings))

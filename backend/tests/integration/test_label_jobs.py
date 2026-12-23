@@ -256,6 +256,38 @@ class TestWhichDesignAtWhatSize:
         )
         assert response.status_code == 201
 
+    @pytest.mark.parametrize("door", ["label-jobs", "label-jobs/preview", "label-templates/test-print"])
+    async def test_a_picture_past_what_any_head_prints_is_refused_at_every_door(
+        self, async_client: AsyncClient, labels_enabled, two_spools, db_session, door
+    ):
+        """A bridge states its printer's resolution and may state no stock, so
+        nothing but this bound limits what the server is asked to draw.
+        """
+        long = {"name": "Long", "width_mm": 400.0, "height_mm": 20.0, "shape": "rect", "elements": []}
+        row = LabelTemplate(**long)
+        db_session.add(row)
+        await db_session.commit()
+        await db_session.refresh(row)
+
+        async def ask(installation_id: str, dots_per_mm: float) -> int:
+            device = await _device(
+                db_session,
+                installation_id=installation_id,
+                cassette_width_mm=None,
+                cassette_height_mm=None,
+                dots_per_mm=dots_per_mm,
+            )
+            body = {
+                "label-jobs": {"spools": [{"id": two_spools[0].id}], "template_id": row.id},
+                "label-jobs/preview": {"spool": {"id": two_spools[0].id}, "template_id": row.id},
+                "label-templates/test-print": {"template": long},
+            }[door]
+            response = await async_client.post(f"/api/v1/{door}", json={"device_id": device.id, **body})
+            return response.status_code
+
+        assert await ask("at-203-dpi", 8.0) in (200, 201)
+        assert await ask("at-300-dpi", 300 / 25.4) == 422
+
     async def test_no_design_of_that_size_is_a_refusal_naming_the_size(
         self, async_client: AsyncClient, labels_enabled, two_spools, db_session
     ):
