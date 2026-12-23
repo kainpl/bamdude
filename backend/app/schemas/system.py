@@ -60,6 +60,9 @@ class Instrumentation(BaseModel):
     #: Why the list is empty, when it is. An empty list with no reason would
     #: read as «no slow queries» rather than «nobody was counting».
     reason: str | None = None
+    #: The same reason as a code, for the interface to say in its own language:
+    #: ``off`` / ``no_extension`` / ``no_extension_service``.
+    reason_code: str | None = None
     slowest: list[SlowStatementOut] = []
 
 

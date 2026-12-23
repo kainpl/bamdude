@@ -532,7 +532,10 @@ async def get_system_info(
     in_archives = [c] if (c := where(scope, PrintArchive.printer_id)) is not None else []
     # A calibration print's row is not an archive entry (``archive_listing``).
     in_archives.append(archive_listing.listed_archive_clause())
-    in_printers = [c] if (c := where_strict(scope, Printer.id)) is not None else []
+    # Archived printers are in no figure: «N of M connected» stands over a table that never lists them.
+    in_printers = [Printer.archived.is_(False)]
+    if (c := where_strict(scope, Printer.id)) is not None:
+        in_printers.append(c)
     in_plugs = [c] if (c := where(scope, SmartPlug.printer_id)) is not None else []
 
     # Database stats
@@ -585,10 +588,17 @@ async def get_system_info(
     ]
     names: dict[int, tuple[str, str | None]] = {}
     if connected:
-        result = await db.execute(
-            select(Printer.id, Printer.name, Printer.model).where(Printer.id.in_([pid for pid, _ in connected]))
-        )
-        names = {row.id: (row.name, row.model) for row in result}
+        rows = (
+            await db.execute(
+                select(Printer.id, Printer.name, Printer.model, Printer.archived).where(
+                    Printer.id.in_([pid for pid, _ in connected])
+                )
+            )
+        ).all()
+        names = {row.id: (row.name, row.model) for row in rows}
+        # ``POST /printers/{id}/connect`` accepts an archived printer; counted here it would read «8 of 7».
+        archived = {row.id for row in rows if row.archived}
+        connected = [(printer_id, state) for printer_id, state in connected if printer_id not in archived]
     connected_printers = [
         {
             "id": printer_id,
@@ -740,7 +750,8 @@ async def get_system_info(
             "percent_used": memory.percent,
         },
         "cpu": {
-            "count": psutil.cpu_count(),
+            # Physical cores; None where the system does not tell them apart from the threads.
+            "count": psutil.cpu_count(logical=False),
             "count_logical": psutil.cpu_count(logical=True),
             "percent": cpu_percent,
         },
