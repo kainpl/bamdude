@@ -14,6 +14,7 @@ import { Modal } from '../../components/Modal';
 import { ManyfoldConnectionCard } from '../../components/ManyfoldConnectionCard';
 import { useToast } from '../../contexts/ToastContext';
 import { useState } from 'react';
+import { DrukarmySettings } from '../../components/DrukarmySettings';
 import { CloudLinkSettings } from '../../components/settings/CloudLinkSettings';
 import { useSettingsDraft } from './settingsDraftContext';
 
@@ -731,6 +732,9 @@ export function NetworkPage() {
               </Button>
             </CardContent>
           </Card>
+
+          {/* The person's own DrukArmy account; renders nothing without `drukarmy:auth`. */}
+          <DrukarmySettings dateFormat={settings?.date_format} />
 
           {/* Cloud Link — pairing this farm with a BamDude portal. Panel owns
               its own status/audit queries and renders nothing without

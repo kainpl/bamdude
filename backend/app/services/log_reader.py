@@ -584,6 +584,10 @@ USER_CREDENTIAL_FIELDS = (
     # A person's 3D Filament Profiles token and the device code that completes a connection.
     "threedfp_token",
     "threedfp_pending_device_code",
+    # A person's DrukArmy pair and the device code that completes a connection.
+    "drukarmy_token",
+    "drukarmy_refresh_token",
+    "drukarmy_pending_device_code",
     # A person's own access code for the virtual printers (N37).
     "slicer_access_code",
 )
