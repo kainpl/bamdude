@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NumberInput } from './NumberInput';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -93,7 +93,11 @@ function historyOutcome(row: PrintStateAudit, t: (key: string) => string): strin
   return repairResult(t, row.outcome && typeof row.outcome === 'object' ? row.outcome : null, !!row.process_ended);
 }
 
-export function PrintStateIssuesPanel({ search = window.location.search }: { search?: string }) {
+export function PrintStateIssuesPanel({ search = window.location.search, onRepaired }: {
+  search?: string;
+  /** A repair was applied: whoever shows a count of these problems elsewhere has to read it again. */
+  onRepaired?: () => void;
+}) {
   const { t } = useTranslation();
   const { hasAllPermissions } = useAuth();
   const allowed = hasAllPermissions('system:read', 'printers:read', 'queue:read_all', 'archives:read_all');
@@ -112,8 +116,11 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
     staleTime: 0, refetchOnMount: 'always',
     refetchInterval: 60_000, refetchIntervalInBackground: false,
   });
+  // Once per addressed row: the list is read again every minute, and that must not pull the page back to it.
+  const scrolledTo = useRef<Target | undefined>(undefined);
   useEffect(() => {
-    if (target && query.isSuccess && !query.isFetching && printer) {
+    if (target && target !== scrolledTo.current && query.isSuccess && !query.isFetching && printer) {
+      scrolledTo.current = target;
       document.getElementById(rowAnchor(printer, target.kind, target.target_id))?.scrollIntoView?.({ block: 'start' });
     }
   }, [target, printer, query.isSuccess, query.isFetching]);
@@ -123,6 +130,7 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
     void queryClient.invalidateQueries({ queryKey: ['queue'] });
     void queryClient.invalidateQueries({ queryKey: ['archives'] });
     setHistory(null);
+    onRepaired?.();
   };
   const showHistory = async (printerId: number, before?: string) => {
     if (historyBusy) return;
@@ -134,13 +142,13 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
     } catch { setHistoryError(true); }
     finally { setHistoryBusy(false); }
   };
-  return <section id="print-state" aria-label={t('printStateRecovery.title')}>
-    <Card className="p-4 space-y-4">
+  return <section id="print-state" className="scroll-mt-[calc(var(--app-top,0px)+1rem)]" aria-label={t('printStateRecovery.title')}>
+    <Card className="p-4 space-y-3 text-sm">
       <div className="flex flex-wrap justify-between items-center gap-3">
-        <h2 className="text-lg font-semibold">{t('printStateRecovery.title')}</h2>
+        <h2 className="text-sm font-semibold text-white">{t('printStateRecovery.title')}</h2>
         <Button variant="secondary" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>{t('printStateRecovery.refresh')}</Button>
       </div>
-      <p className="text-sm text-bambu-gray">{t('printStateRecovery.description')}</p>
+      <p className="text-xs text-bambu-gray">{t('printStateRecovery.description')}</p>
       <label className="flex flex-wrap items-center gap-2 text-sm">{t('printStateRecovery.printerFilter')}
         <NumberInput min={1} integer allowEmpty value={printer} placeholder={t('printStateRecovery.allPrinters')}
           className="bg-bambu-dark border border-bambu-dark-tertiary rounded px-2 py-1 w-28"
@@ -161,8 +169,8 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
         {query.data.issues.length === 0 && <p>{t(query.data.truncated ? 'printStateRecovery.partial' : 'printStateRecovery.empty')}</p>}
         <div className="space-y-3">{query.data.issues.map(issue => <article key={`${issue.printer_id}:${issue.kind}:${issue.target_id}`}
           id={rowAnchor(issue.printer_id, issue.kind, issue.target_id)}
-          className="rounded border border-bambu-dark-tertiary p-3 space-y-2">
-          <h3 className="font-medium break-words">{issue.printer_name} · {t(`printStateRecovery.issues.${issue.code}`)}</h3>
+          className="scroll-mt-[calc(var(--app-top,0px)+1rem)] rounded border border-bambu-dark-tertiary p-3 space-y-2">
+          <h3 className="font-medium text-white break-words">{issue.printer_name} · {t(`printStateRecovery.issues.${issue.code}`)}</h3>
           {issue.kind === 'runtime' ? <RuntimeDetails issue={issue} />
             : issue.kind === 'episode' ? <EpisodeDetails issue={issue} />
             : issue.kind === 'repair' ? <RepairDetails issue={issue} />
@@ -180,14 +188,14 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
           </div>
         </article>)}</div>
         <div className="flex gap-2">
-          {cursor && <Button variant="secondary" onClick={() => setCursor(undefined)}>{t('printStateRecovery.firstPage')}</Button>}
-          {query.data.next_cursor && <Button variant="secondary" onClick={() => setCursor(query.data?.next_cursor ?? undefined)}>{t('printStateRecovery.nextPage')}</Button>}
+          {cursor && <Button variant="secondary" size="sm" onClick={() => setCursor(undefined)}>{t('printStateRecovery.firstPage')}</Button>}
+          {query.data.next_cursor && <Button variant="secondary" size="sm" onClick={() => setCursor(query.data?.next_cursor ?? undefined)}>{t('printStateRecovery.nextPage')}</Button>}
         </div>
       </>}
-      {printer && <Button variant="ghost" onClick={() => void showHistory(printer)} disabled={historyBusy}>{t('printStateRecovery.history')}</Button>}
+      {printer && <Button variant="ghost" size="sm" onClick={() => void showHistory(printer)} disabled={historyBusy}>{t('printStateRecovery.history')}</Button>}
       {historyError && <p role="alert">{t('printStateRecovery.failed')}</p>}
       {history && <div className="border-t border-bambu-dark-tertiary pt-3 space-y-2">
-        <h3>{t('printStateRecovery.history')} · #{history.printer}</h3>
+        <h3 className="font-medium text-white">{t('printStateRecovery.history')} · #{history.printer}</h3>
         {history.rows.length === 0 && <p>{t('printStateRecovery.historyEmpty')}</p>}
         {history.rows.map(row => <p key={row.id} className="text-sm break-words">{row.created_at ? formatDateTime(row.created_at) : ''}
           {' · '}{row.actor_label}{' · '}{t(`printStateRecovery.actions.${row.action}`)}{' · '}
@@ -198,7 +206,7 @@ export function PrintStateIssuesPanel({ search = window.location.search }: { sea
           {historyOutcome(row, t) ? ` · ${historyOutcome(row, t)}` : ''}
           {row.operator_outcome ? ` · ${t(`printStateRecovery.recordedPrintOutcome.${row.operator_outcome}`)}` : ''}
           {row.note ? ` · ${row.note}` : ''}</p>)}
-        {history.next && <Button variant="secondary" onClick={() => void showHistory(history.printer, history.next ?? undefined)}
+        {history.next && <Button variant="secondary" size="sm" onClick={() => void showHistory(history.printer, history.next ?? undefined)}
           disabled={historyBusy}>{t('printStateRecovery.nextPage')}</Button>}
       </div>}
     </Card>

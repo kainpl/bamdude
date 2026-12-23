@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { supportApi, type LogEntry } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
+import { Button } from './Button';
+import { Card } from './Card';
 
 const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR'] as const;
 type LogLevel = (typeof LOG_LEVELS)[number];
@@ -34,8 +37,11 @@ const levelIcons: Record<LogLevel, typeof Info> = {
   ERROR: AlertCircle,
 };
 
-export function LogViewer() {
+/** `visible` – the viewer is on the open tab. Hidden, a live log stops asking the server every 2 seconds and goes
+ *  on when it is shown again. */
+export function LogViewer({ visible = true }: { visible?: boolean }) {
   const { t } = useTranslation();
+  const canClear = useAuth().hasPermission('settings:update');
   const queryClient = useQueryClient();
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedLogs, setExpandedLogs] = useState<Set<number>>(new Set());
@@ -54,7 +60,7 @@ export function LogViewer() {
         level: levelFilter === 'ALL' ? undefined : levelFilter,
         search: searchQuery || undefined,
       }),
-    refetchInterval: isStreaming ? 2000 : false, // Poll every 2 seconds when streaming
+    refetchInterval: isStreaming && visible ? 2000 : false, // Poll every 2 seconds when streaming
     enabled: isExpanded, // Only fetch when viewer is expanded
   });
 
@@ -72,12 +78,13 @@ export function LogViewer() {
     },
   });
 
-  // Auto-scroll to bottom when new logs arrive
+  // Auto-scroll to bottom when new logs arrive – and when the tab is shown again: a hidden box has no height,
+  // so the browser forgot its place.
   useEffect(() => {
-    if (autoScroll && logContainerRef.current && data?.entries) {
+    if (visible && autoScroll && logContainerRef.current && data?.entries) {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
-  }, [data?.entries, autoScroll]);
+  }, [data?.entries, autoScroll, visible]);
 
   const toggleExpand = (index: number) => {
     setExpandedLogs((prev) => {
@@ -111,25 +118,18 @@ export function LogViewer() {
   };
 
   return (
-    <div className="bg-bambu-dark rounded-lg overflow-hidden">
+    <Card className="overflow-hidden text-sm">
       {/* Header - always visible */}
       <button
+        type="button"
+        aria-expanded={isExpanded}
         onClick={() => setIsExpanded(!isExpanded)}
         className="w-full flex items-center justify-between p-4 hover:bg-bambu-dark-tertiary/50 transition-colors"
       >
         <div className="flex items-center gap-3">
-          <div
-            className={`p-2 rounded-lg ${
-              isStreaming
-                ? 'bg-bambu-green/20 text-bambu-green'
-                : 'bg-bambu-dark-tertiary text-bambu-gray'
-            }`}
-          >
-            <Bug className="w-5 h-5" />
-          </div>
           <div className="text-left">
-            <p className="font-medium text-white">{t('logViewer.title')}</p>
-            <p className="text-sm text-bambu-gray">
+            <h2 className="text-sm font-semibold text-white">{t('logViewer.title')}</h2>
+            <p className="text-xs text-bambu-gray">
               {isStreaming
                 ? t('logViewer.liveStreaming', { count: data?.filtered_count ?? 0 })
                 : t('logViewer.subtitle')}
@@ -144,9 +144,9 @@ export function LogViewer() {
             </span>
           )}
           {isExpanded ? (
-            <ChevronUp className="w-5 h-5 text-bambu-gray" />
+            <ChevronUp className="w-4 h-4 text-bambu-gray" />
           ) : (
-            <ChevronDown className="w-5 h-5 text-bambu-gray" />
+            <ChevronDown className="w-4 h-4 text-bambu-gray" />
           )}
         </div>
       </button>
@@ -159,48 +159,47 @@ export function LogViewer() {
             <div className="flex items-center gap-2 flex-wrap">
               {/* Start/Stop streaming button */}
               {isStreaming ? (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsStreaming(false);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-500/30 rounded transition-colors"
-                >
+                <Button variant="secondary" size="sm" onClick={() => setIsStreaming(false)}>
                   <Square className="w-4 h-4" />
                   {t('logViewer.stop')}
-                </button>
+                </Button>
               ) : (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
+                <Button
+                  size="sm"
+                  onClick={() => {
                     setIsStreaming(true);
                     refetch(); // Immediately fetch when starting
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 rounded transition-colors"
                 >
                   <Play className="w-4 h-4" />
                   {t('logViewer.start')}
-                </button>
+                </Button>
               )}
 
               {/* Clear button */}
-              <button
-                onClick={() => clearMutation.mutate()}
-                disabled={clearMutation.isPending || entries.length === 0}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bambu-dark-tertiary text-bambu-gray hover:text-white hover:bg-bambu-dark-secondary rounded transition-colors disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                {t('logViewer.clear')}
-              </button>
+              {canClear && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => clearMutation.mutate()}
+                  disabled={clearMutation.isPending || entries.length === 0}
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {t('logViewer.clear')}
+                </Button>
+              )}
 
               {/* Refresh button */}
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => refetch()}
                 disabled={isLoading}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bambu-dark-tertiary text-bambu-gray hover:text-white hover:bg-bambu-dark-secondary rounded transition-colors disabled:opacity-50"
+                aria-label={t('common.refresh')}
+                data-hint={t('common.refresh')}
               >
                 <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-              </button>
+              </Button>
 
               <div className="flex-1" />
 
@@ -222,9 +221,9 @@ export function LogViewer() {
             </div>
 
             {/* Search and Filter Row */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Search input */}
-              <div className="relative flex-1">
+              <div className="relative min-w-48 flex-1">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray" />
                 <input
                   type="text"
@@ -235,6 +234,8 @@ export function LogViewer() {
                 />
                 {searchQuery && (
                   <button
+                    type="button"
+                    aria-label={t('logViewer.clearSearch')}
                     onClick={() => setSearchQuery('')}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-bambu-gray hover:text-white"
                   >
@@ -337,7 +338,7 @@ export function LogViewer() {
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between p-3 border-t border-bambu-dark-tertiary text-sm text-bambu-gray">
+          <div className="flex items-center justify-between p-3 border-t border-bambu-dark-tertiary text-xs text-bambu-gray">
             {isStreaming ? (
               <span className="flex items-center gap-2">
                 <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
@@ -349,6 +350,6 @@ export function LogViewer() {
           </div>
         </div>
       )}
-    </div>
+    </Card>
   );
 }

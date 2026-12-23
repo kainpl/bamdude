@@ -1,5 +1,6 @@
 /**
- * Tests for the SystemInfoPage component.
+ * Tests for the SystemInfoPage component: what each of its tabs shows. The tabs themselves – addresses,
+ * history, rights – are in SystemInfoTabs.test.tsx.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -15,6 +16,8 @@ vi.mock('../../api/client', () => ({
   setAuthToken: vi.fn(),
   getAuthToken: vi.fn(() => 'test-admin-token'),
   api: {
+    getAuthStatus: vi.fn().mockResolvedValue({ requires_setup: false }),
+    getCurrentUser: vi.fn().mockResolvedValue({ id: 1, username: 'admin', is_admin: true, permissions: [], groups: [] }),
     getSystemInfo: vi.fn(),
     getDatabaseHealth: vi.fn(),
     getSettings: vi.fn().mockResolvedValue({}),
@@ -30,6 +33,12 @@ vi.mock('../../api/client', () => ({
       radio_changed: null,
     }),
     getZigbeeDevices: vi.fn().mockResolvedValue({ devices: [] }),
+    getPrinters: vi.fn().mockResolvedValue([]),
+    getLibraryStats: vi.fn().mockResolvedValue({ total_files: 12, total_folders: 3, total_size_bytes: 1048576 }),
+    getSystemHealth: vi.fn().mockResolvedValue({ findings: [], scanned_entries: 10, log_available: true }),
+    getSlicerHealth: vi.fn(),
+    getPrintStateIssues: vi.fn().mockReturnValue(new Promise(() => {})),
+    getQueueLeftovers: vi.fn().mockReturnValue(new Promise(() => {})),
   },
   supportApi: {
     getDebugLoggingState: vi.fn().mockResolvedValue({ enabled: false, enabled_at: null, duration_seconds: null }),
@@ -71,6 +80,7 @@ const mockDbHealth = {
     request_threshold_ms: 3000,
     source: 'pg_stat_statements' as const,
     reason: null,
+    reason_code: null,
     slowest: [
       { statement: 'SELECT * FROM print_archives WHERE printer_id = $1', count: 42, total_ms: 51_200, mean_ms: 1219 },
     ],
@@ -93,7 +103,26 @@ const mockDbHealth = {
   probes_failed: [],
 };
 
-// Mock system info response
+type InfoTab = 'overview' | 'services' | 'printers' | 'data' | 'support';
+/** Opens the page on a tab, by its address. */
+function show(tab: InfoTab = 'overview') {
+  window.history.pushState({}, '', tab === 'overview' ? '/system' : `/system?tab=${tab}`);
+  return render(<SystemInfoPage />);
+}
+/** A service's row, by the name on it. */
+const serviceRow = async (name: string) =>
+  (await screen.findByText(name, { selector: 'button span' })).closest('button')!.parentElement!;
+/** A row that is closed because nothing is wrong with it, opened. */
+const openedRow = async (name: string) => {
+  const row = await serviceRow(name);
+  fireEvent.click(within(row).getByRole('button', { expanded: false }));
+  return row;
+};
+const cardOf = async (heading: string) => (await screen.findByRole('heading', { name: heading })).closest('div.p-4') as HTMLElement;
+
+const READY = { state: 'ready', reason: null };
+
+// Mock system info response: everything works
 const mockSystemInfo = {
   app: {
     version: '0.1.5b',
@@ -163,6 +192,13 @@ const mockSystemInfo = {
     count_logical: 8,
     percent: 25.0,
   },
+  preview: { ...READY, error_type: null, runtime_dir: '/cache', recovery_required: false },
+  camera_worker: { ...READY, restart_count: 0, next_retry_at: null },
+  worker_broker: READY,
+  analysis_worker: READY,
+  library_file_worker: READY,
+  assembly_worker: READY,
+  part_render_worker: { ...READY, runtime: null, bundle: null, queue: null, last: null },
 };
 
 describe('SystemInfoPage', () => {
@@ -178,7 +214,7 @@ describe('SystemInfoPage', () => {
         runtime_dir: '/data/.cache/preview-service', recovery_required: true,
       },
     } as never);
-    render(<SystemInfoPage />);
+    show('services');
     expect(await screen.findByText('RecoveryRequired')).toBeInTheDocument();
     expect(screen.getByText('/data/.cache/preview-service')).toBeInTheDocument();
     expect(screen.getByText(/Do not delete the runtime marker blindly/)).toBeInTheDocument();
@@ -196,8 +232,8 @@ describe('SystemInfoPage', () => {
         runtime_dir: '/data/.cache/preview-service', recovery_required: false,
       },
     } as never);
-    render(<SystemInfoPage />);
-    expect(await screen.findByText('Restarting')).toBeInTheDocument();
+    show('services');
+    expect(within(await serviceRow('Model previews')).getByText('Restarting')).toBeInTheDocument();
     expect(screen.getByText(/automatic restart is temporarily delayed/)).toBeInTheDocument();
     expect(screen.queryByText(/Do not delete the runtime marker blindly/)).not.toBeInTheDocument();
   });
@@ -207,8 +243,9 @@ describe('SystemInfoPage', () => {
       ...mockSystemInfo,
       preview: { state: 'ready', reason: null, error_type: null, runtime_dir: '/cache', recovery_required: false },
     } as never);
-    render(<SystemInfoPage />);
-    expect(await screen.findByText('Local preview service')).toBeInTheDocument();
+    show('services');
+    await openedRow('Model previews');
+    expect(screen.getByText(/Printing and existing thumbnails are unaffected/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Preview troubleshooting and recovery' })).not.toBeInTheDocument();
   });
 
@@ -222,11 +259,11 @@ describe('SystemInfoPage', () => {
       },
       analysis_worker: { state: 'unavailable', reason: 'worker_restarting' },
     } as never);
-    render(<SystemInfoPage />);
-    expect(await screen.findByText('Camera worker')).toBeInTheDocument();
+    show('services');
+    expect(await screen.findByText('Cameras')).toBeInTheDocument();
     expect(screen.getByText('CameraWorkerUnavailable')).toBeInTheDocument();
     expect(screen.getByText(`Next retry: ${new Date(nextRetry).toLocaleTimeString()}`)).toBeInTheDocument();
-    expect(screen.getByText('3MF analysis worker')).toBeInTheDocument();
+    expect(screen.getByText('3MF analysis')).toBeInTheDocument();
     expect(screen.getByText('worker_restarting')).toBeInTheDocument();
     expect(screen.getByText(/Unrelated printing and queues remain available/)).toBeInTheDocument();
   });
@@ -238,10 +275,10 @@ describe('SystemInfoPage', () => {
       analysis_worker: { state: 'ready', reason: null },
     } as never);
     await i18n.changeLanguage('uk');
-    const view = render(<SystemInfoPage />);
+    const view = show('services');
     try {
-      expect(await screen.findByText('Воркер камер')).toBeInTheDocument();
-      expect(screen.getByText('Воркер аналізу 3MF')).toBeInTheDocument();
+      expect(await screen.findByText('Камери')).toBeInTheDocument();
+      expect(screen.getByText('Аналіз 3MF')).toBeInTheDocument();
     } finally {
       view.unmount();
       await i18n.changeLanguage('en');
@@ -255,14 +292,16 @@ describe('SystemInfoPage', () => {
       assembly_worker: { state: 'unavailable', reason: 'not_started' },
       library_file_worker: { state: 'unavailable', reason: 'broker_disconnected' },
     } as never);
-    render(<SystemInfoPage />);
-    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    show('services');
+    const broker = await serviceRow('Worker broker');
     expect(within(broker).getByText('Unavailable')).toBeInTheDocument();
     expect(within(broker).getByText('disconnected')).toBeInTheDocument();
     expect(within(broker).getByText(/BamDude restarts it and the services with it/)).toBeInTheDocument();
-    const assembly = screen.getByText('Assembly worker').closest('div')!.parentElement!;
+    // The broker is the one cause: what stands on it stays closed, and says the same when it is opened.
+    const assembly = await openedRow('Project assembly');
     expect(within(assembly).getByText('not_started')).toBeInTheDocument();
-    expect(screen.getByText('broker_disconnected')).toBeInTheDocument();
+    const library = await openedRow('Library files');
+    expect(within(library).getByText('broker_disconnected')).toBeInTheDocument();
   });
 
   it('renders broker restarts, next attempt and blocked members', async () => {
@@ -274,8 +313,8 @@ describe('SystemInfoPage', () => {
         attempt: 1, next_attempt_at: next, waiting_for: null,
       },
     } as never);
-    render(<SystemInfoPage />);
-    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    show('services');
+    const broker = await serviceRow('Worker broker');
     expect(within(broker).getByText('restarting')).toBeInTheDocument();
     expect(within(broker).getByText(/Restarts since BamDude started: 2/)).toBeInTheDocument();
     expect(within(broker).getByText(new RegExp(`Next attempt: ${new Date(next).toLocaleTimeString()}`))).toBeInTheDocument();
@@ -289,8 +328,8 @@ describe('SystemInfoPage', () => {
       ...mockSystemInfo,
       worker_broker: { state: 'unavailable', reason: 'restart_paused', restarts: 0, blocked: [], until },
     } as never);
-    const view = render(<SystemInfoPage />);
-    const paused = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    const view = show('services');
+    const paused = await serviceRow('Worker broker');
     expect(within(paused).getByText(new RegExp(`Paused until: ${new Date(until).toLocaleTimeString()}`))).toBeInTheDocument();
     expect(within(paused).queryByText(/Stopped until BamDude restarts/)).not.toBeInTheDocument();
     view.unmount();
@@ -298,8 +337,8 @@ describe('SystemInfoPage', () => {
       ...mockSystemInfo,
       worker_broker: { state: 'unavailable', reason: 'restart_blocked', restarts: 1, blocked: [], blocked_by: 'broker' },
     } as never);
-    render(<SystemInfoPage />);
-    const blocked = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    show('services');
+    const blocked = await serviceRow('Worker broker');
     expect(within(blocked).getByText(/could not prove the old broker ended/)).toBeInTheDocument();
   });
 
@@ -309,8 +348,8 @@ describe('SystemInfoPage', () => {
       worker_broker: { state: 'ready', reason: null },
       assembly_worker: { state: 'ready', reason: null, jobs: {} },
     } as never);
-    render(<SystemInfoPage />);
-    const broker = (await screen.findByText('Worker broker')).closest('div')!.parentElement!;
+    show('services');
+    const broker = await openedRow('Worker broker');
     expect(within(broker).getByText('Available')).toBeInTheDocument();
     expect(within(broker).queryByText(/Status reason/)).not.toBeInTheDocument();
   });
@@ -322,10 +361,10 @@ describe('SystemInfoPage', () => {
       assembly_worker: { state: 'ready', reason: null },
     } as never);
     await i18n.changeLanguage('uk');
-    const view = render(<SystemInfoPage />);
+    const view = show('services');
     try {
       expect(await screen.findByText('Брокер воркерів')).toBeInTheDocument();
-      expect(screen.getByText('Воркер збирання')).toBeInTheDocument();
+      expect(screen.getByText('Збирання проєктів')).toBeInTheDocument();
     } finally {
       view.unmount();
       await i18n.changeLanguage('en');
@@ -344,8 +383,8 @@ describe('SystemInfoPage', () => {
         last: { outcome: 'done', elapsed_ms: 2500 },
       },
     } as never);
-    render(<SystemInfoPage />);
-    expect(await screen.findByText('Part thumbnail worker')).toBeInTheDocument();
+    show('services');
+    await openedRow('Part thumbnails');
     expect(screen.getByText('Fallback only')).toBeInTheDocument();
     expect(screen.getByText('no_runtime')).toBeInTheDocument();
     expect(screen.getByText('Queue: 3 waiting, 1 failed')).toBeInTheDocument();
@@ -365,8 +404,9 @@ describe('SystemInfoPage', () => {
       },
     } as never);
     await i18n.changeLanguage('uk');
-    const view = render(<SystemInfoPage />);
+    const view = show('services');
     try {
+      await openedRow('Мініатюри деталей');
       expect(await screen.findByText('Остання спроба: хибний результат за 1.2 с')).toBeInTheDocument();
     } finally {
       view.unmount();
@@ -374,8 +414,7 @@ describe('SystemInfoPage', () => {
     }
   });
 
-  const partRenderPanel = async () =>
-    (await screen.findByRole('heading', { name: 'Part thumbnail worker' })).closest('div.p-4') as HTMLElement;
+  const partRenderPanel = () => serviceRow('Part thumbnails');
 
   it('explains why the part thumbnail worker is down, keeps the code and links its troubleshooting (spec §13, plan E7 D1)', async () => {
     vi.mocked(api.getSystemInfo).mockResolvedValue({
@@ -389,7 +428,7 @@ describe('SystemInfoPage', () => {
         last: null,
       },
     } as never);
-    render(<SystemInfoPage />);
+    show('services');
     const panel = await partRenderPanel();
     expect(within(panel).getByText(/is installed but does not start/)).toBeInTheDocument();
     expect(within(panel).getByText('runtime_failed')).toBeInTheDocument();
@@ -404,7 +443,7 @@ describe('SystemInfoPage', () => {
       ...mockSystemInfo,
       part_render_worker: { state: 'unavailable', reason: 'brand_new_reason', runtime: null, bundle: null, queue: null, last: null },
     } as never);
-    render(<SystemInfoPage />);
+    show('services');
     const panel = await partRenderPanel();
     expect(within(panel).getByText('brand_new_reason')).toBeInTheDocument();
     expect(within(panel).queryByText('system.partRenderWorker.reasons.brand_new_reason')).not.toBeInTheDocument();
@@ -415,8 +454,8 @@ describe('SystemInfoPage', () => {
       ...mockSystemInfo,
       part_render_worker: { state: 'ready', reason: null, runtime: null, bundle: null, queue: null, last: null },
     } as never);
-    render(<SystemInfoPage />);
-    const panel = await partRenderPanel();
+    show('services');
+    const panel = await openedRow('Part thumbnails');
     expect(within(panel).queryByRole('link', { name: 'Part thumbnail troubleshooting' })).not.toBeInTheDocument();
   });
 
@@ -443,9 +482,9 @@ describe('SystemInfoPage', () => {
       },
     } as never);
     await i18n.changeLanguage('uk');
-    const view = render(<SystemInfoPage />);
+    const view = show('services');
     try {
-      expect(await screen.findByText('Локальний сервіс прев’ю')).toBeInTheDocument();
+      expect(await screen.findByText('Превʼю моделей')).toBeInTheDocument();
       expect(screen.getByText(/Не видаляйте маркер середовища навмання/)).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Діагностика та відновлення прев’ю' })).toHaveAttribute(
         'href', 'https://docs.bamdude.top/uk/reference/troubleshooting/#local-preview-service',
@@ -462,9 +501,9 @@ describe('SystemInfoPage', () => {
       part_render_worker: { state: 'degraded', reason: 'no_runtime', runtime: null, bundle: null, queue: null, last: null },
     } as never);
     await i18n.changeLanguage('uk');
-    const view = render(<SystemInfoPage />);
+    const view = show('services');
     try {
-      const panel = (await screen.findByRole('heading', { name: 'Воркер мініатюр деталей' })).closest('div.p-4') as HTMLElement;
+      const panel = await openedRow('Мініатюри деталей');
       expect(within(panel).getByRole('link', { name: 'Діагностика мініатюр деталей' })).toHaveAttribute(
         'href',
         'https://docs.bamdude.top/uk/reference/troubleshooting/#part-thumbnail-worker',
@@ -481,7 +520,7 @@ describe('SystemInfoPage', () => {
       () => new Promise(() => {})
     );
 
-    render(<SystemInfoPage />);
+    show();
 
     // Should show loading spinner
     expect(document.querySelector('.animate-spin')).toBeInTheDocument();
@@ -490,7 +529,7 @@ describe('SystemInfoPage', () => {
   it('renders system info when data loads', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     // ⚠️ Waits for a NUMBER, not for the title. The title is drawn before the
     // query resolves now — that is the point of the split — so waiting on it
@@ -502,44 +541,52 @@ describe('SystemInfoPage', () => {
   it('displays application section', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
-      expect(screen.getByText('Application')).toBeInTheDocument();
+      expect(screen.getByText('v0.1.5b')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('v0.1.5b')).toBeInTheDocument();
-    expect(screen.getByText('bamdude-server')).toBeInTheDocument();
-    expect(screen.getByText('1d')).toBeInTheDocument();
-    expect(screen.getByText('BamDude uptime')).toBeInTheDocument();
-    expect(screen.getByText('BamDude started')).toBeInTheDocument();
-    expect(screen.getByText('System uptime')).toBeInTheDocument();
-    expect(screen.getByText('System started')).toBeInTheDocument();
-    expect(screen.getByText('2h')).toBeInTheDocument();
+    // BamDude's own time and the machine's stand apart, each with its start.
+    const app = within(await cardOf('BamDude'));
+    expect(app.getByText('v0.1.5b')).toBeInTheDocument();
+    expect(app.getByText('Uptime').nextSibling).toHaveTextContent('2h 0m');
+    expect(app.getByText('Started').nextSibling).toHaveTextContent('2024');
+    const server = within(await cardOf('Server'));
+    expect(server.getByText('bamdude-server')).toBeInTheDocument();
+    expect(server.getByText('Uptime').nextSibling).toHaveTextContent('1d 0h');
+    expect(server.getByText('Started').nextSibling).toHaveTextContent('2024');
   });
 
   it('displays database statistics', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
-      expect(screen.getByText('Database')).toBeInTheDocument();
+      expect(screen.getByText('Farm in figures')).toBeInTheDocument();
     });
 
     // Check archive counts
     expect(screen.getByText('150')).toBeInTheDocument(); // Total archives
     expect(screen.getByText('140')).toBeInTheDocument(); // Completed
     expect(screen.getByText('8')).toBeInTheDocument(); // Failed
+    // Every other figure the page carried.
+    for (const [label, value] of [
+      ['Printing', '2'], ['Printers', '3'], ['Filaments', '25'], ['Projects', '5'], ['Smart Plugs', '2'],
+      ['Total Print Time', '4d 4h'], ['Total Filament Used', '5kg'], ['Total Filament Used', '5,000g'],
+    ]) {
+      expect(screen.getByText(label, { selector: 'dt' }).nextSibling).toHaveTextContent(value);
+    }
   });
 
   it('displays connected printers', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show('printers');
 
     await waitFor(() => {
-      expect(screen.getByText('Connected Printers')).toBeInTheDocument();
+      expect(screen.getByText('2 of 3 connected')).toBeInTheDocument();
     });
 
     // Check connected printer names
@@ -547,17 +594,17 @@ describe('SystemInfoPage', () => {
     expect(screen.getByText('P1S-01')).toBeInTheDocument();
 
     // Check printer states
-    expect(screen.getByText('IDLE')).toBeInTheDocument();
-    expect(screen.getByText('RUNNING')).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('monitor.rawStates.IDLE'))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('monitor.rawStates.RUNNING'))).toBeInTheDocument();
   });
 
   it('displays storage information', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show('data');
 
     await waitFor(() => {
-      expect(screen.getByText('Storage')).toBeInTheDocument();
+      expect(screen.getByText('Disk')).toBeInTheDocument();
     });
 
     expect(screen.getByText('1.0 GB')).toBeInTheDocument(); // Archive size
@@ -567,7 +614,7 @@ describe('SystemInfoPage', () => {
   it('displays memory usage', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
       expect(screen.getByText('Memory')).toBeInTheDocument();
@@ -579,26 +626,26 @@ describe('SystemInfoPage', () => {
   it('displays CPU information', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
       expect(screen.getByText('CPU')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('4')).toBeInTheDocument(); // CPU cores
+    expect(screen.getByText('cores: 4, threads: 8')).toBeInTheDocument();
     expect(screen.getByText('25%')).toBeInTheDocument(); // CPU usage
   });
 
   it('displays system details', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
-      expect(screen.getByText('System Details')).toBeInTheDocument();
+      expect(screen.getByText('Server')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Linux')).toBeInTheDocument();
+    expect(screen.getByText('Linux 5.15.0')).toBeInTheDocument();
     expect(screen.getByText('x86_64')).toBeInTheDocument();
     expect(screen.getByText('3.11.0')).toBeInTheDocument(); // Python version
   });
@@ -606,7 +653,7 @@ describe('SystemInfoPage', () => {
   it('shows error state when data fails to load', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(null);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
       expect(screen.getByText(/failed to load/i)).toBeInTheDocument();
@@ -614,6 +661,10 @@ describe('SystemInfoPage', () => {
   });
 
   it('shows no printers message when none connected', async () => {
+    // Who may read the printers' list sees them all, offline; this is the page without that right.
+    vi.mocked(api.getCurrentUser).mockResolvedValueOnce({
+      id: 2, username: 'viewer', is_admin: false, permissions: ['system:read'], groups: [],
+    } as never);
     const noConnectedPrinters = {
       ...mockSystemInfo,
       printers: {
@@ -625,7 +676,7 @@ describe('SystemInfoPage', () => {
 
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(noConnectedPrinters);
 
-    render(<SystemInfoPage />);
+    show('printers');
 
     await waitFor(() => {
       expect(screen.getByText(/no printers connected/i)).toBeInTheDocument();
@@ -635,7 +686,7 @@ describe('SystemInfoPage', () => {
   it('has refresh button', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show();
 
     await waitFor(() => {
       expect(screen.getAllByText('Refresh').length).toBeGreaterThan(0);
@@ -653,10 +704,10 @@ describe('SystemInfoPage', () => {
 
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(highDiskUsage);
 
-    render(<SystemInfoPage />);
+    show('data');
 
     await waitFor(() => {
-      expect(screen.getByText('Storage')).toBeInTheDocument();
+      expect(screen.getByText('Disk')).toBeInTheDocument();
     });
 
     // The progress bar should have yellow color for 75-90% usage
@@ -667,11 +718,12 @@ describe('SystemInfoPage', () => {
   it('displays extended privacy disclosure items', async () => {
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(mockSystemInfo);
 
-    render(<SystemInfoPage />);
+    show('support');
 
     await waitFor(() => {
       expect(screen.getByText("What's in the support bundle?")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByText("What's in the support bundle?"));
 
     // Original items
     expect(screen.getByText(/App version and debug mode/)).toBeInTheDocument();
@@ -684,6 +736,9 @@ describe('SystemInfoPage', () => {
     expect(screen.getByText(/Python package versions/)).toBeInTheDocument();
     expect(screen.getByText(/Database health checks/)).toBeInTheDocument();
     expect(screen.getByText(/Docker environment details/)).toBeInTheDocument();
+    for (let n = 1; n <= 12; n += 1) expect(screen.getByText(i18n.t(`support.collectItem${n}`))).toBeInTheDocument();
+    for (let n = 1; n <= 7; n += 1) expect(screen.getByText(i18n.t(`support.notItem${n}`))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t('support.privacyNote'))).toBeInTheDocument();
   });
 
   it('applies danger color for critical disk usage', async () => {
@@ -697,10 +752,10 @@ describe('SystemInfoPage', () => {
 
     (api.getSystemInfo as ReturnType<typeof vi.fn>).mockResolvedValue(criticalDiskUsage);
 
-    render(<SystemInfoPage />);
+    show('data');
 
     await waitFor(() => {
-      expect(screen.getByText('Storage')).toBeInTheDocument();
+      expect(screen.getByText('Disk')).toBeInTheDocument();
     });
 
     // The progress bar should have red color for >90% usage
@@ -737,9 +792,13 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
     });
     vi.mocked(api.getZigbeeDevices).mockResolvedValue({ devices: [] });
 
-    render(<SystemInfoPage />);
+    show('services');
 
-    expect(await screen.findByText('34:8d:13:ff:fe:11:e4:6f')).toBeInTheDocument();
+    const row = await openedRow('Zigbee Coordinator');
+    expect(within(row).getByText('34:8d:13:ff:fe:11:e4:6f')).toBeInTheDocument();
+    expect(within(row).getByText(/SONOFF Dongle-M, v7\.4\.5\.0/)).toBeInTheDocument();
+    expect(within(row).getByText(/25, PAN: 30710/)).toBeInTheDocument();
+    expect(within(row).getByText('Paired Devices: 0')).toBeInTheDocument();
   });
 
   it('shows the failure reason verbatim when it is down', async () => {
@@ -752,7 +811,7 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
     });
     vi.mocked(api.getZigbeeDevices).mockResolvedValue({ devices: [] });
 
-    render(<SystemInfoPage />);
+    show('services');
 
     expect(await screen.findByText('TransientConnectionError')).toBeInTheDocument();
   });
@@ -767,17 +826,17 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
     });
     vi.mocked(api.getZigbeeDevices).mockResolvedValue({ devices: [] });
 
-    render(<SystemInfoPage />);
+    show('services');
 
     // A diagnostics page should not carry a permanent entry about a feature the
     // install does not use.
-    await screen.findByText(/0\.1\.5b/);
+    await screen.findByText('Background services');
     expect(screen.queryByText(/zigbee/i)).not.toBeInTheDocument();
   });
 
   describe('database health', () => {
     it('shows the engine, the mode and the pool', async () => {
-      render(<SystemInfoPage />);
+      show('data');
 
       expect(await screen.findByText('PostgreSQL 18.6')).toBeInTheDocument();
       // ⚠️ The mode is not the dialect: DATABASE_URL=embedded reaches the engine
@@ -789,7 +848,7 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
     });
 
     it('lists the slowest statements', async () => {
-      render(<SystemInfoPage />);
+      show('data');
       expect(
         await screen.findByText('SELECT * FROM print_archives WHERE printer_id = $1'),
       ).toBeInTheDocument();
@@ -803,17 +862,18 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
           request_threshold_ms: 0,
           source: 'in_process' as const,
           reason: 'Slow-query logging is off. Set slow_query_ms in Settings to start collecting.',
+          reason_code: 'off' as const,
           slowest: [],
         },
       });
-      render(<SystemInfoPage />);
-      expect(await screen.findByText(/slow_query_ms/)).toBeInTheDocument();
+      show('data');
+      expect(await screen.findByText(i18n.t('system.noStatements.off'))).toBeInTheDocument();
     });
 
     it('shows what PostgreSQL knows about where its space went', async () => {
       // The same question pgAdmin answers, and the reason the size figure had
       // to stop being a file stat.
-      render(<SystemInfoPage />);
+      show('data');
 
       expect(await screen.findByText('print_archives')).toBeInTheDocument();
       expect(screen.getByText('488.3 MB')).toBeInTheDocument();
@@ -829,7 +889,7 @@ describe('SystemInfoPage Zigbee diagnostics', () => {
         size_bytes: null,
         probes_failed: ['size_bytes'],
       });
-      render(<SystemInfoPage />);
+      show('data');
       expect(await screen.findByText(/size_bytes/)).toBeInTheDocument();
     });
   });
@@ -879,7 +939,7 @@ describe('SystemInfoPage support bundle', () => {
     vi.mocked(supportApi.getSupportBundleJob).mockResolvedValue(job({ phase: 'ready', succeeded: 1, size: 2048 }));
     vi.mocked(supportApi.mintSupportBundleUrl).mockResolvedValue({ url: '/api/v1/media-downloads/g/x.zip', expires_in: 60 });
 
-    render(<SystemInfoPage />);
+    show('support');
     const button = await screen.findByRole('button', { name: 'Download' });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
@@ -896,7 +956,7 @@ describe('SystemInfoPage support bundle', () => {
       jobs: [job({ phase: 'ready', succeeded: 1, size: 2048 })],
     });
 
-    render(<SystemInfoPage />);
+    show('support');
 
     expect(await screen.findByText(/bamdude-support-20261205-120000\.zip is ready/)).toBeInTheDocument();
     expect(startNativeDownload).not.toHaveBeenCalled();
@@ -914,7 +974,7 @@ describe('SystemInfoPage support bundle', () => {
       }),
     );
 
-    render(<SystemInfoPage />);
+    show('support');
     const button = await screen.findByRole('button', { name: 'Download' });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);

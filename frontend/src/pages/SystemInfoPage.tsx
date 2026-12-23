@@ -1,183 +1,110 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useId, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-  Server,
-  Database,
-  Radio,
-  Activity,
-  HardDrive,
-  Cpu,
-  MemoryStick,
-  Printer,
-  Archive,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  RefreshCw,
-  Plug,
-  FolderKanban,
-  Palette,
-  Bug,
-  Download,
-  Headphones,
-  FolderOpen,
-  Cog,
-  Info,
-  Stethoscope,
-  HeartPulse,
-} from 'lucide-react';
-import { api, supportApi, type Printer as PrinterModel } from '../api/client';
-import { Card } from '../components/Card';
-import { LogViewer } from '../components/LogViewer';
-import { DownloadJobPanel } from '../components/downloads/DownloadJobPanel';
-import { isTerminal, useDownloadJob, type DownloadJobApi } from '../components/downloads/useDownloadJob';
+import { Info, RefreshCw } from 'lucide-react';
+import { api, supportApi } from '../api/client';
+import { Button } from '../components/Button';
 import { LoadingBlock } from '../components/LoadingBlock';
-import { ConnectionDiagnosticModal } from '../components/ConnectionDiagnostic';
-import { SystemHealthPanel } from '../components/SystemHealthPanel';
 import { PrintStateIssuesPanel } from '../components/PrintStateIssuesPanel';
 import { QueueLeftoversPanel } from '../components/QueueLeftoversPanel';
-import { LogArchivesPanel } from '../components/LogArchivesPanel';
-import { SlicerHealthIndicator } from '../components/SlicerHealthIndicator';
-import { StepPreviewComponentRow } from '../components/StepPreviewComponentRow';
-import { formatDateTime, type TimeFormat } from '../utils/date';
+import { attention as findAttention, type Read } from '../components/system-info/attention';
+import { DataTab } from '../components/system-info/DataTab';
+import { OverviewTab } from '../components/system-info/OverviewTab';
+import { PrintersTable } from '../components/system-info/PrintersTable';
+import {
+  INFO_SECTIONS, PRINT_STATE_ANCHOR, sectionFromAddress, type InfoSection,
+} from '../components/system-info/sections';
+import { ServicesTab } from '../components/system-info/ServicesTab';
+import { SupportBundleNotice } from '../components/system-info/SupportBundleNotice';
+import { SupportTab } from '../components/system-info/SupportTab';
+import { useAnchorScroll } from '../components/system-info/useAnchorScroll';
+import { useSupportBundle } from '../components/system-info/useSupportBundle';
+import { WorkshopTabPanel, WorkshopTabs } from '../components/workshop/WorkshopTabs';
+import { useAuth } from '../contexts/AuthContext';
+import { useSectionScrollMemory } from '../hooks/useSectionScrollMemory';
+import { useSlicerHealth } from '../hooks/useSlicerHealth';
+import type { TimeFormat } from '../utils/date';
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+const HEALTH_POLL_MS = 5 * 60_000;
+/** After a repair the server still answers with its background check's last count, so it is asked more often. */
+const AFTER_REPAIR_POLL_MS = 30_000;
+const AFTER_REPAIR_MS = 5 * 60_000;
+
+/** Everything Refresh reads again. `exact` – other screens keep longer keys that begin the same. */
+const REFRESHED = [
+  ['systemInfo'], ['system-database'], ['library-stats'], ['printers'], ['zigbee-status'], ['zigbee-devices'],
+  ['slicerHealth', 'orcaslicer'], ['slicerHealth', 'bambu_studio'], ['systemHealth'],
+];
+
+/** Where an address points inside its tab: the row first, the block that holds it as the fallback. */
+function anchorTargets(search: string, hash: string): string[] {
+  const anchor = decodeURIComponent(hash.replace(/^#/, ''));
+  if (!anchor) return [];
+  if (!anchor.startsWith(PRINT_STATE_ANCHOR)) return [anchor];
+  const params = new URLSearchParams(search);
+  const row = [params.get('printer_id'), params.get('kind'), params.get('target_id')];
+  const named = anchor !== PRINT_STATE_ANCHOR
+    ? [anchor]
+    : row.every(Boolean) ? [`${PRINT_STATE_ANCHOR}-${row.join('-')}`] : [];
+  return [...named, PRINT_STATE_ANCHOR];
 }
 
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  subValue,
-  color = 'text-bambu-green',
-}: {
-  icon: React.ElementType;
-  label: string;
-  value: string | number;
-  subValue?: string;
-  color?: string;
-}) {
-  return (
-    <div className="flex items-start gap-3 p-4 bg-bambu-dark rounded-lg">
-      <div className={`p-2 rounded-lg bg-bambu-dark-tertiary ${color}`}>
-        <Icon className="w-5 h-5" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm text-bambu-gray">{label}</p>
-        <p className="text-lg font-semibold text-white truncate">{value}</p>
-        {subValue && <p className="text-xs text-bambu-gray mt-0.5">{subValue}</p>}
-      </div>
-    </div>
-  );
-}
-
-function ProgressBar({ percent, color = 'bg-bambu-green' }: { percent: number; color?: string }) {
-  return (
-    <div className="w-full h-2 bg-bambu-dark rounded-full overflow-hidden">
-      <div
-        className={`h-full ${color} transition-all duration-300`}
-        style={{ width: `${Math.min(100, percent)}%` }}
-      />
-    </div>
-  );
-}
-
-function Section({
-  title,
-  icon: Icon,
-  children,
-}: {
-  title: string;
-  icon: React.ElementType;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card className="p-4">
-      <div className="flex items-center gap-2 mb-4">
-        <Icon className="w-5 h-5 text-bambu-green" />
-        <h2 className="text-lg font-semibold text-white">{title}</h2>
-      </div>
-      {children}
-    </Card>
-  );
-}
-
+/**
+ * The Information page: five tabs over one set of reads. The reads live here and not in the tabs, because
+ * «Needs attention» and the strip's counts are made of all of them whichever tab is open. Each read asks
+ * only what the person may see – a permanent 403 would otherwise read as «could not be checked».
+ */
 export function SystemInfoPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const location = useLocation();
-
-  // Diagnostics, not configuration: when readings look wrong the first two
-  // questions are which dongle is answering and on which network, and both were
-  // unreachable outside the settings tab.
-  const { data: zigbeeStatus } = useQuery({ queryKey: ['zigbee-status'], queryFn: api.getZigbeeStatus });
-  const { data: zigbeeDevices } = useQuery({ queryKey: ['zigbee-devices'], queryFn: api.getZigbeeDevices });
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [bundleError, setBundleError] = useState<string | null>(null);
-  const [bundleStarting, setBundleStarting] = useState(false);
-  const [debugToggling, setDebugToggling] = useState(false);
-  const [diagnosticPrinter, setDiagnosticPrinter] = useState<PrinterModel | null>(null);
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const canReadPrinters = hasPermission('printers:read');
+  const canReadZigbee = hasPermission('smart_plugs:read');
+  const canReadLibrary = hasPermission('library:read');
+  const canReadLibraryStats = hasAnyPermission('library:read_all', 'library:read_own');
+  const canReadLogs = hasPermission('settings:read');
 
-  const { data: systemInfo, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ['systemInfo'],
-    queryFn: api.getSystemInfo,
-    refetchInterval: 30000, // Auto-refresh every 30 seconds
+  const systemInfo = useQuery({ queryKey: ['systemInfo'], queryFn: api.getSystemInfo, refetchInterval: 30_000 });
+  // ⚠️ Slower than /system/info on purpose: this one is dialect-branched and heavier, and its numbers do not
+  // move between two 30-second ticks.
+  const dbHealth = useQuery({ queryKey: ['system-database'], queryFn: api.getDatabaseHealth, refetchInterval: 60_000 });
+  const settings = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
+  const libraryStats = useQuery({
+    queryKey: ['library-stats'], queryFn: api.getLibraryStats, enabled: canReadLibraryStats,
   });
-
-  // ⚠️ Slower cadence than /system/info on purpose: this one is dialect-branched
-  // and heavier, and its numbers do not move between two 30-second ticks.
-  const { data: dbHealth } = useQuery({
-    queryKey: ['system-database'],
-    queryFn: api.getDatabaseHealth,
-    refetchInterval: 60000,
+  const printers = useQuery({ queryKey: ['printers'], queryFn: api.getPrinters, enabled: canReadPrinters });
+  const zigbee = useQuery({
+    queryKey: ['zigbee-status'], queryFn: api.getZigbeeStatus, enabled: canReadZigbee, refetchInterval: 30_000,
   });
-
-  const { data: debugLoggingState } = useQuery({
-    queryKey: ['debugLogging'],
-    queryFn: supportApi.getDebugLoggingState,
-    staleTime: 10 * 1000, // 10 seconds
-    refetchInterval: 10 * 1000,
+  const zigbeeDevices = useQuery({
+    queryKey: ['zigbee-devices'], queryFn: api.getZigbeeDevices, enabled: canReadZigbee, refetchInterval: 30_000,
   });
-
-  const { data: settings } = useQuery({
-    queryKey: ['ui-preferences'],
-    queryFn: api.getUiPreferences,
-  });
-
-  const { data: libraryStats } = useQuery({
-    queryKey: ['library-stats'],
-    queryFn: api.getLibraryStats,
-  });
-
-  const { data: allPrinters } = useQuery({
-    queryKey: ['printers'],
-    queryFn: api.getPrinters,
-  });
-
-  const {
-    data: systemHealth,
-    refetch: refetchHealth,
-    isFetching: healthFetching,
-  } = useQuery({
+  const slicing = settings.data?.use_slicer_api;
+  const orcaslicer = useSlicerHealth('orcaslicer', 30_000, canReadLibrary && slicing === true);
+  const bambuStudio = useSlicerHealth('bambu_studio', 30_000, canReadLibrary && slicing === true);
+  const [repairedAt, setRepairedAt] = useState<number | null>(null);
+  const health = useQuery({
     queryKey: ['systemHealth'],
     queryFn: api.getSystemHealth,
-    staleTime: 60 * 1000,
+    staleTime: 60_000,
+    refetchInterval: () =>
+      repairedAt !== null && Date.now() - repairedAt < AFTER_REPAIR_MS ? AFTER_REPAIR_POLL_MS : HEALTH_POLL_MS,
   });
+  const debug = useQuery({
+    queryKey: ['debugLogging'], queryFn: supportApi.getDebugLoggingState, enabled: canReadLogs,
+    staleTime: 10_000, refetchInterval: 10_000,
+  });
+  const bundle = useSupportBundle(canReadLogs);
 
-  const timeFormat: TimeFormat = settings?.time_format || 'system';
-
-  const handleToggleDebugLogging = async () => {
+  const [debugToggling, setDebugToggling] = useState(false);
+  const toggleDebug = async () => {
     setDebugToggling(true);
     try {
-      const newState = await supportApi.setDebugLogging(!debugLoggingState?.enabled);
-      // Immediately update the cache with the new state (includes fresh enabled_at timestamp)
-      queryClient.setQueryData(['debugLogging'], newState);
+      // The answer carries a fresh `enabled_at`, so it goes into the cache as it is.
+      queryClient.setQueryData(['debugLogging'], await supportApi.setDebugLogging(!debug.data?.enabled));
     } catch (err) {
       console.error('Failed to toggle debug logging:', err);
     } finally {
@@ -185,1059 +112,177 @@ export function SystemInfoPage() {
     }
   };
 
-  // Printers whose MQTT recording the operator ticked. Empty by default: those
-  // files are the only raw thing this ZIP can carry.
-  const [selectedMqttPrinters, setSelectedMqttPrinters] = useState<number[]>([]);
-  const { data: printersForMqtt = [] } = useQuery({
-    queryKey: ['printers'],
-    queryFn: api.getPrinters,
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all(REFRESHED.map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true, type: 'active' })));
+    setRefreshing(false);
+  };
+
+  const read = <T,>(allowed: boolean, query: { data: T | undefined; isError: boolean }): Read<T> =>
+    allowed ? { data: query.data, failed: query.isError } : null;
+  const attention = findAttention({
+    info: read(true, systemInfo),
+    health: read(true, health),
+    zigbee: read(canReadZigbee, zigbee),
+    settings: read(canReadLibrary, settings),
+    slicers: canReadLibrary ? [read(true, orcaslicer), read(true, bambuStudio)] : null,
+    database: read(true, dbHealth),
+    printers: read(canReadPrinters, printers),
   });
-  // Read from the printer row: it carries the persisted intent, which is the
-  // right question here — "what did the operator switch on" — and saves a
-  // status round-trip per printer.
-  const recordingPrinters = printersForMqtt.filter((p) => p.mqtt_recording);
 
-  // The bundle is built by a download job on the server: a day of DEBUG log can
-  // take minutes to pack, longer than a reverse proxy keeps one request open.
-  // The page follows the job and saves the ready ZIP through the browser's own
-  // download; the file never passes through JavaScript.
-  const bundleApi = useMemo<DownloadJobApi>(
-    () => ({
-      get: supportApi.getSupportBundleJob,
-      cancel: supportApi.cancelSupportBundleJob,
-      mint: supportApi.mintSupportBundleUrl,
-    }),
-    [],
-  );
-  const bundleJob = useDownloadJob(bundleApi);
-  const adoptBundle = bundleJob.adopt;
-  // A bundle started before the page was left is found again — shown, never saved by itself.
-  useEffect(() => {
-    let ignore = false;
-    supportApi
-      .listSupportBundleJobs()
-      .then(({ jobs }) => {
-        if (ignore) return;
-        const current = [...jobs]
-          .reverse()
-          .find((job) => job.phase === 'queued' || job.phase === 'preparing' || job.phase === 'cancelling' || job.phase === 'ready');
-        if (current) adoptBundle(current);
-      })
-      .catch(() => {
-        // Nothing to pick up.
-      });
-    return () => {
-      ignore = true;
-    };
-  }, [adoptBundle]);
-  const bundleBuilding = bundleStarting || (bundleJob.job !== null && !bundleJob.lost && !isTerminal(bundleJob.job));
-
-  const handleDownloadBundle = async () => {
-    setBundleError(null);
-    setBundleStarting(true);
-    try {
-      const created = await supportApi.createSupportBundleJob(selectedMqttPrinters);
-      bundleJob.adopt(created, { autoSave: true });
-    } catch (err) {
-      setBundleError(err instanceof Error ? err.message : t('support.bundleStartFailed'));
-    } finally {
-      setBundleStarting(false);
-    }
+  const section = sectionFromAddress(location.search, location.hash);
+  // The anchor goes with a change of tab – it would hold the page on its own one. The discrepancy's
+  // address stays: its panel lives on, hidden, and would otherwise read an empty one.
+  const open = (next: InfoSection, replace: boolean) => {
+    const params = new URLSearchParams(location.search);
+    if (next === 'overview') params.delete('tab');
+    else params.set('tab', next);
+    navigate({ search: params.toString(), hash: '' }, { replace });
   };
+  const jump = (next: InfoSection) => open(next, false);
 
-  const dismissBundle = () => {
-    const job = bundleJob.job;
-    if (job && job.phase === 'ready' && !bundleJob.lost) {
-      void supportApi.cancelSupportBundleJob(job.job_id).catch(() => {});
-    }
-    bundleJob.adopt(null);
-  };
+  const idBase = useId();
+  const page = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [visited, setVisited] = useState<ReadonlySet<InfoSection>>(() => new Set([section]));
+  if (!visited.has(section)) setVisited(new Set([...visited, section]));
+  useSectionScrollMemory(section, strip);
+  // After the memory above: an address that names a block is stronger than the place the tab was left at.
+  useAnchorScroll({
+    address: `${location.key}${location.search}${location.hash}`,
+    targets: anchorTargets(location.search, location.hash),
+    container: page,
+  });
 
-  // ⚠️ The title and the Refresh button are drawn before the numbers arrive,
-  // not after. Both branches below used to replace the whole page — one with a
-  // spinner, one with a sentence — so a slow or failing query left nothing on
-  // screen to tell you which page you were even on, and nothing to press to try
-  // again. Only the sections wait.
-  // Header. Same stacking as the Spool Inventory header — fewer buttons, so it
-  // only just overflows at 390px, but the overflow is the same. `items-start`
-  // keeps the action at its own width while stacked instead of stretching it
-  // across the page.
-  const pageHeader = (
-      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-3"><Info className="w-6 h-6 text-bambu-green" />{t('system.title', 'System Information')}</h1>
-          <p className="text-sm text-bambu-gray">{t('system.subtitle', 'Monitor system resources and database statistics')}</p>
-        </div>
+  const info = systemInfo.data;
+  const timeFormat: TimeFormat = settings.data?.time_format || 'system';
+  const params = new URLSearchParams(location.search);
+  // Only what the panel reads: a change of `tab` must not empty its filter, its history and its open dialog.
+  const issueKey = ['printer_id', 'kind', 'target_id'].map((name) => params.get(name) ?? '').join('|');
+  /** For the tabs made of the system figures: the wait or the failure, in their place. */
+  const missing = info ? null : systemInfo.isLoading
+    ? <LoadingBlock label={t('common.loading')} className="h-32 text-bambu-gray" />
+    : <p role="alert" className="py-4 text-center text-bambu-gray">{t('system.failedToLoad')}</p>;
 
-        <button
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="flex items-center gap-2 px-4 py-2 bg-bambu-dark-secondary hover:bg-bambu-dark-tertiary rounded-lg transition-colors disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
-          {t('common.refresh', 'Refresh')}
-        </button>
-      </div>
-  );
-
-  if (isLoading || !systemInfo) {
-    return (
-      <div className="p-4 space-y-4">
-        {pageHeader}
-        {isLoading ? (
-          <LoadingBlock label={t('common.loading')} className="h-64 text-bambu-gray" />
-        ) : (
-          <div className="p-4 text-center text-bambu-gray">
-            {t('system.failedToLoad', 'Failed to load system information')}
+  function body(value: InfoSection) {
+    switch (value) {
+      case 'overview':
+        return (
+          <>
+            <OverviewTab attention={attention} info={info} printers={printers.data} timeFormat={timeFormat} onOpen={jump} />
+            {missing}
+          </>
+        );
+      case 'services':
+        return (
+          <>
+            {missing}
+            <ServicesTab
+              info={info}
+              slicers={canReadLibrary ? { enabled: slicing, orcaslicer, bambuStudio } : null}
+              zigbee={zigbee.data}
+              zigbeeDevices={zigbeeDevices.data?.devices}
+            />
+          </>
+        );
+      case 'printers':
+        return (
+          <div className="space-y-4">
+            <PrintersTable
+              info={info}
+              printers={printers.data}
+              canDiagnose={canReadPrinters}
+              loading={systemInfo.isLoading || printers.isLoading}
+              failed={canReadPrinters ? printers.isError : systemInfo.isError}
+            />
+            <PrintStateIssuesPanel
+              key={issueKey}
+              search={location.search}
+              onRepaired={() => {
+                setRepairedAt(Date.now());
+                void health.refetch();
+              }}
+            />
+            <QueueLeftoversPanel />
           </div>
-        )}
-      </div>
-    );
+        );
+      case 'data':
+        return (
+          <>
+            {missing}
+            <DataTab info={info} dbHealth={dbHealth.data} dbFailed={dbHealth.isError} libraryStats={libraryStats.data} />
+          </>
+        );
+      case 'support':
+        return (
+          <SupportTab
+            visible={section === 'support'}
+            health={health}
+            canReadLogs={canReadLogs}
+            debug={debug.data}
+            onToggleDebug={() => void toggleDebug()}
+            toggling={debugToggling}
+            canUpdate={hasPermission('settings:update')}
+            bundle={bundle}
+            // The printer row carries what the operator switched on, which is the question here.
+            recordingPrinters={(printers.data ?? []).filter((printer) => printer.mqtt_recording)}
+          />
+        );
+    }
   }
 
-  const diskColor =
-    systemInfo.storage.disk_percent_used > 90
-      ? 'bg-red-500'
-      : systemInfo.storage.disk_percent_used > 75
-      ? 'bg-yellow-500'
-      : 'bg-bambu-green';
-
-  const memoryColor =
-    systemInfo.memory.percent_used > 90
-      ? 'bg-red-500'
-      : systemInfo.memory.percent_used > 75
-      ? 'bg-yellow-500'
-      : 'bg-bambu-green';
-
   return (
-    <div className="p-4 space-y-4">
-      {pageHeader}
-
-      {/* Application Info */}
-      <Section title={t('system.application', 'Application')} icon={Server}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <StatCard
-            icon={Server}
-            label={t('system.version', 'Version')}
-            value={`v${systemInfo.app.version}`}
-          />
-          <StatCard
-            icon={Clock}
-            label={t('system.bamdudeUptime', 'BamDude Uptime')}
-            value={systemInfo.app.uptime_formatted || '-'}
-          />
-          <StatCard
-            icon={Clock}
-            label={t('system.bamdudeStarted', 'BamDude Started')}
-            value={systemInfo.app.started_at ? formatDateTime(systemInfo.app.started_at, timeFormat) : '-'}
-          />
+    <div ref={page} className="space-y-4 p-4 text-sm">
+      {/* Drawn before the numbers arrive, and when they never do: the page names itself and Refresh is there to
+          press. Stacked on a phone; `items-start` keeps the button at its own width. */}
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-3 text-2xl font-bold text-white"><Info className="h-6 w-6 text-bambu-green" />{t('system.title')}</h1>
+          <p className="text-bambu-gray">{t('system.subtitle')}</p>
         </div>
-      </Section>
-
-      {/* Slicer Sidecars — live reachability of OrcaSlicer / BambuStudio
-          HTTP sidecars. Always rendered so a user toggling the feature
-          off doesn't wonder why a section disappeared; if disabled in
-          Settings, surface a one-liner instead of cards. Each card
-          auto-refreshes every 30 s, mirroring this page's main poll. */}
-      <Section title={t('slicerHealth.sectionTitle', 'Slicer Sidecars')} icon={Cog}>
-        <p className="text-sm text-bambu-gray mb-4">
-          {t(
-            'slicerHealth.sectionDescription',
-            'Live status of the OrcaSlicer / BambuStudio HTTP sidecars BamDude calls for server-side slicing. Configure URLs in Settings → Profiles → Slicer API.',
-          )}
-        </p>
-        {settings?.use_slicer_api ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <SlicerHealthIndicator slicer="orcaslicer" variant="card" pollMs={30000} />
-            <SlicerHealthIndicator slicer="bambu_studio" variant="card" pollMs={30000} />
-          </div>
-        ) : (
-          <p className="text-sm text-amber-800 dark:text-amber-200 bg-amber-900/20 border border-amber-700/40 rounded p-3">
-            {t(
-              'slicerHealth.notEnabled',
-              'Server-side slicing is disabled in Settings → Profiles → Slicer API.',
-            )}
-          </p>
-        )}
-      </Section>
-
-      {/* Support & Troubleshooting */}
-      <Section title={t('support.title', 'Support & Troubleshooting')} icon={Headphones}>
-        <div className="space-y-4">
-          <p className="text-sm text-bambu-gray">
-            {t('support.description', 'Enable debug logging to capture detailed information, then download a support bundle to share when reporting issues.')}
-          </p>
-
-          {/* Debug Logging Toggle */}
-          <div className="flex items-center justify-between p-4 bg-bambu-dark rounded-lg">
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg ${debugLoggingState?.enabled ? 'bg-amber-500/20 text-amber-500' : 'bg-bambu-dark-tertiary text-bambu-gray'}`}>
-                <Bug className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-medium text-white">{t('support.debugLogging', 'Debug Logging')}</p>
-                <p className="text-sm text-bambu-gray">
-                  {debugLoggingState?.enabled
-                    ? t('support.debugLoggingEnabled', 'Capturing detailed logs')
-                    : t('support.debugLoggingDisabled', 'Normal logging level')}
-                  {debugLoggingState?.enabled && debugLoggingState.duration_seconds !== null && (
-                    <span className="text-amber-700 dark:text-amber-400 ml-2">
-                      ({Math.floor(debugLoggingState.duration_seconds / 60)}m {debugLoggingState.duration_seconds % 60}s)
-                    </span>
-                  )}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleToggleDebugLogging}
-              disabled={debugToggling}
-              className={`px-4 py-2 rounded-lg font-medium transition-colors flex items-center gap-2 ${
-                debugLoggingState?.enabled
-                  ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-400 dark:hover:bg-amber-500/30'
-                  : 'bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30'
-              } disabled:opacity-50`}
-            >
-              {debugToggling && <Loader2 className="w-4 h-4 animate-spin" />}
-              {debugLoggingState?.enabled
-                ? t('support.disableDebug', 'Disable')
-                : t('support.enableDebug', 'Enable')}
-            </button>
-          </div>
-
-          {/* Support Bundle Download */}
-          <div className="flex items-center justify-between p-4 bg-bambu-dark rounded-lg">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-bambu-dark-tertiary text-bambu-green">
-                <Download className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-medium text-white">{t('support.supportBundle', 'Support Bundle')}</p>
-                <p className="text-sm text-bambu-gray">
-                  {t('support.supportBundleDescription', 'Download system info and logs as a ZIP file')}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleDownloadBundle}
-              disabled={bundleBuilding || !debugLoggingState?.enabled}
-              className="px-4 py-2 rounded-lg font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              data-hint={!debugLoggingState?.enabled ? t('support.enableDebugFirst', 'Enable debug logging first') : undefined}
-            >
-              {bundleBuilding && <Loader2 className="w-4 h-4 animate-spin" />}
-              {bundleBuilding
-                ? t('support.bundleGenerating', 'Generating...')
-                : t('common.download', 'Download')}
-            </button>
-          </div>
-
-          {/* MQTT recordings, opt-in per printer.
-              ⚠️ The label names what it adds. Everything else in this ZIP is
-              sanitised — no names, serials or IPs — and the text posted to
-              GitHub says so; a raw capture carries the serial in the topic and
-              LAN addresses in net.info. Somebody attaching this to a public
-              issue should know that before they tick it, not after. */}
-          {recordingPrinters.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-bambu-dark-tertiary space-y-2">
-              <p className="text-sm text-bambu-gray">{t('support.mqttRecordingsAvailable')}</p>
-              {recordingPrinters.map((printer) => (
-                <label key={printer.id} className="flex items-start gap-2 text-sm text-white cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="accent-bambu-green mt-0.5"
-                    checked={selectedMqttPrinters.includes(printer.id)}
-                    onChange={(e) =>
-                      setSelectedMqttPrinters((prev) =>
-                        e.target.checked ? [...prev, printer.id] : prev.filter((id) => id !== printer.id),
-                      )
-                    }
-                  />
-                  <span>{t('support.includeMqttRecording', { name: printer.name })}</span>
-                </label>
-              ))}
-            </div>
-          )}
-
-          {/* The job: its phase, Cancel while it builds, Save once it is ready. */}
-          {bundleJob.job && (
-            <DownloadJobPanel
-              job={bundleJob.job}
-              lost={bundleJob.lost}
-              saving={bundleJob.saving}
-              saveError={bundleJob.saveError}
-              onCancel={() => void bundleJob.cancel()}
-              onSave={(acceptPartial) => void bundleJob.save(acceptPartial)}
-              onDismiss={dismissBundle}
-              className=""
-              failedMessage={bundleJob.job.error === 'nothing_downloaded' ? t('support.bundleNotBuilt') : null}
-            />
-          )}
-
-          {/* Progress indicator — bundle generation now runs connection +
-              virtual-printer diagnostics and the log-health scan before
-              writing the ZIP (#1506 follow-up), so the wait is longer than
-              a pure file-export. List what's running so it's not opaque. */}
-          {bundleBuilding && (
-            <div className="p-3 bg-bambu-dark-tertiary/40 rounded-lg space-y-1">
-              <p className="text-sm font-medium text-white flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-bambu-green" />
-                {t('support.bundleGenerating', 'Generating...')}
-              </p>
-              <ul className="text-xs text-bambu-gray list-disc list-inside space-y-0.5 pl-1">
-                <li>{t('support.bundleStepConnection', 'Running printer connectivity checks')}</li>
-                <li>{t('support.bundleStepVirtualPrinters', 'Running virtual-printer setup checks')}</li>
-                <li>{t('support.bundleStepLogScan', 'Scanning recent logs for known issues')}</li>
-                <li>{t('support.bundleStepBuild', 'Building the support bundle ZIP')}</li>
-              </ul>
-            </div>
-          )}
-
-          {/* Error message */}
-          {bundleError && (
-            <div className="p-3 bg-red-100 border border-red-300 rounded-lg text-red-700 dark:bg-red-500/20 dark:border-red-500/30 dark:text-red-400 text-sm">
-              {bundleError}
-            </div>
-          )}
-
-          {/* Instructions */}
-          {!debugLoggingState?.enabled && (
-            <div className="p-4 bg-bambu-dark-tertiary/50 rounded-lg">
-              <p className="text-sm text-bambu-gray">
-                <span className="text-amber-700 dark:text-amber-400 font-medium">{t('support.instructions', 'To report an issue:')}</span>
-                <br />
-                1. {t('support.step1', 'Enable debug logging')}
-                <br />
-                2. {t('support.step2', 'Reproduce the issue')}
-                <br />
-                3. {t('support.step3', 'Download the support bundle')}
-                <br />
-                4. {t('support.step4', 'Attach the ZIP file to your issue report')}
-              </p>
-            </div>
-          )}
-
-          {/* Privacy Info */}
-          <div className="p-4 bg-bambu-dark rounded-lg space-y-3">
-            <p className="text-sm font-medium text-white">{t('support.privacyTitle', 'What\'s in the support bundle?')}</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div>
-                <p className="text-bambu-green font-medium mb-1">{t('support.collected', 'Collected:')}</p>
-                <ul className="text-bambu-gray space-y-0.5">
-                  <li>• {t('support.collectItem1', 'App version and debug mode')}</li>
-                  <li>• {t('support.collectItem2', 'OS, architecture, Python version')}</li>
-                  <li>• {t('support.collectItem3', 'Database statistics (counts only)')}</li>
-                  <li>• {t('support.collectItem4', 'Printer models and nozzle counts')}</li>
-                  <li>• {t('support.collectItem5', 'Non-sensitive settings (themes, formats)')}</li>
-                  <li>• {t('support.collectItem6', 'Debug logs (sanitized)')}</li>
-                  <li>• {t('support.collectItem7', 'Printer connectivity and firmware versions')}</li>
-                  <li>• {t('support.collectItem8', 'Integration status (Spoolman, MQTT, HA)')}</li>
-                  <li>• {t('support.collectItem9', 'Network interfaces (subnets only)')}</li>
-                  <li>• {t('support.collectItem10', 'Python package versions')}</li>
-                  <li>• {t('support.collectItem11', 'Database health checks')}</li>
-                  <li>• {t('support.collectItem12', 'Docker environment details')}</li>
-                </ul>
-              </div>
-              <div>
-                <p className="text-red-700 dark:text-red-400 font-medium mb-1">{t('support.notCollected', 'NOT collected:')}</p>
-                <ul className="text-bambu-gray space-y-0.5">
-                  <li>• {t('support.notItem1', 'Printer names and serial numbers')}</li>
-                  <li>• {t('support.notItem2', 'Access codes and passwords')}</li>
-                  <li>• {t('support.notItem3', 'Email addresses')}</li>
-                  <li>• {t('support.notItem4', 'API keys and tokens')}</li>
-                  <li>• {t('support.notItem5', 'Webhook URLs')}</li>
-                  <li>• {t('support.notItem6', 'Your hostname or username')}</li>
-                  <li>• {t('support.notItem7', 'IP addresses')}</li>
-                </ul>
-              </div>
-            </div>
-            <p className="text-xs text-bambu-gray/70">
-              {t('support.privacyNote', 'Email addresses in logs are replaced with [EMAIL], printer names with [PRINTER], serial numbers with [SERIAL], and IP addresses with [IP].')}
-            </p>
-          </div>
-
-          {/* Log Viewer — live tail of bamdude.log */}
-          <LogViewer />
-
-          {/* Historical archives — daily-rotated bamdude-YYYY-MM-DD.log files */}
-          <PrintStateIssuesPanel key={location.search} search={location.search} />
-          <QueueLeftoversPanel />
-          <LogArchivesPanel />
-        </div>
-      </Section>
-
-      {/* Connection Diagnostic */}
-      <Section title={t('diagnostic.sectionTitle', 'Connection Diagnostic')} icon={Stethoscope}>
-        <p className="text-sm text-bambu-gray mb-4">
-          {t(
-            'diagnostic.sectionDescription',
-            "Check why a printer won't connect or won't print – port reachability, LAN developer mode, Docker network mode, and credentials.",
-          )}
-        </p>
-        {allPrinters && allPrinters.length > 0 ? (
-          <div className="space-y-2">
-            {allPrinters.map((printer) => (
-              <div
-                key={printer.id}
-                className="flex items-center justify-between p-3 bg-bambu-dark rounded-lg"
-              >
-                <div className="min-w-0">
-                  <span className="font-medium text-white">{printer.name}</span>
-                  <span className="text-sm text-bambu-gray ml-2">{printer.ip_address}</span>
-                </div>
-                <button
-                  onClick={() => setDiagnosticPrinter(printer)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-bambu-dark-secondary hover:bg-bambu-dark-tertiary text-white rounded-lg transition-colors flex-shrink-0"
-                >
-                  <Stethoscope className="w-4 h-4" />
-                  {t('diagnostic.runButton', 'Run diagnostic')}
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-bambu-gray">{t('diagnostic.noPrinters', 'No printers configured.')}</p>
-        )}
-      </Section>
-
-      {/* System Health */}
-      <Section title={t('systemHealth.sectionTitle')} icon={HeartPulse}>
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <p className="text-sm text-bambu-gray">{t('systemHealth.sectionDescription')}</p>
-          <button
-            onClick={() => refetchHealth()}
-            disabled={healthFetching}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-bambu-dark-secondary hover:bg-bambu-dark-tertiary text-white rounded-lg transition-colors flex-shrink-0 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${healthFetching ? 'animate-spin' : ''}`} />
-            {t('systemHealth.rescan')}
-          </button>
-        </div>
-        {systemHealth ? (
-          <SystemHealthPanel result={systemHealth} showPrintState />
-        ) : (
-          <LoadingBlock label={t('common.loading')} className="py-4 text-bambu-gray" />
-        )}
-      </Section>
-
-      {/* Database Stats */}
-      {/* Rendered only when Zigbee is actually in use. A diagnostics page should
-          not carry a permanent entry about a feature the install has switched
-          off — that is noise, and noise is what gets skimmed past. */}
-      {zigbeeStatus && zigbeeStatus.state !== 'disabled' && (
-        <Section title={t('system.zigbeeCoordinator', 'Zigbee Coordinator')} icon={Radio}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <StatCard
-              icon={Radio}
-              label={t('system.zigbeeState', 'State')}
-              value={t(`settings.zigbee.state.${zigbeeStatus.state}`)}
-              /* Verbatim: the reason is the only part that says what to do. */
-              subValue={zigbeeStatus.reason || undefined}
-            />
-            <StatCard
-              icon={Plug}
-              label={t('system.zigbeePairedDevices', 'Paired Devices')}
-              value={(zigbeeDevices?.devices ?? []).length}
-            />
-            {zigbeeStatus.coordinator && (
-              <>
-                <StatCard
-                  icon={Radio}
-                  label={t('system.zigbeeRadio', 'Radio')}
-                  value={
-                    [zigbeeStatus.coordinator.manufacturer, zigbeeStatus.coordinator.model]
-                      .filter(Boolean)
-                      .join(' ') || '–'
-                  }
-                  subValue={zigbeeStatus.coordinator.version ? `v${zigbeeStatus.coordinator.version}` : undefined}
-                />
-                <StatCard
-                  icon={Radio}
-                  label={t('system.zigbeeAddress', 'Address')}
-                  value={zigbeeStatus.coordinator.ieee}
-                  subValue={
-                    zigbeeStatus.network
-                      ? `${t('settings.zigbee.channel')} ${zigbeeStatus.network.channel} · PAN ${zigbeeStatus.network.pan_id}`
-                      : undefined
-                  }
-                />
-              </>
-            )}
-          </div>
-        </Section>
-      )}
-
-      <Section title={t('system.preview.title')} icon={Activity}>
-        <p className={systemInfo.preview?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.preview.states.${systemInfo.preview?.state ?? 'unavailable'}`)}
-        </p>
-        {systemInfo.preview?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">{t(`system.preview.reasons.${systemInfo.preview.reason}`)}</p>
-        )}
-        <p className="text-sm text-bambu-gray mt-2">{t('system.preview.scope')}</p>
-        {systemInfo.preview?.state !== 'ready' && (
-          <>
-            <p className="text-sm text-bambu-gray mt-2">
-              {t(systemInfo.preview?.recovery_required ? 'system.preview.manualRecovery' : 'system.preview.checkLogs')}
-            </p>
-            {systemInfo.preview?.error_type && (
-              <p className="text-sm mt-2">{t('system.preview.error')}: <code>{systemInfo.preview.error_type}</code></p>
-            )}
-            {systemInfo.preview?.runtime_dir && (
-              <p className="text-sm mt-2 break-all">{t('system.preview.directory')}: <code>{systemInfo.preview.runtime_dir}</code></p>
-            )}
-            <a
-              href={`https://docs.bamdude.top/${i18n.resolvedLanguage?.startsWith('uk') ? 'uk/' : ''}reference/troubleshooting/#local-preview-service`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-block mt-2 text-bambu-green hover:underline"
-            >
-              {t('system.preview.guide')}
-            </a>
-          </>
-        )}
-        {systemInfo.step_preview && <StepPreviewComponentRow state={systemInfo.step_preview} />}
-      </Section>
-
-      <Section title={t('system.cameraWorker.title')} icon={Activity}>
-        <p className={systemInfo.camera_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.cameraWorker.states.${systemInfo.camera_worker?.state ?? 'unavailable'}`)}
-        </p>
-        <p className="text-sm text-bambu-gray mt-2">{t('system.cameraWorker.scope')}</p>
-        {systemInfo.camera_worker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.cameraWorker.reason')}: <code>{systemInfo.camera_worker.reason}</code>
-          </p>
-        )}
-        {systemInfo.camera_worker?.next_retry_at && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.cameraWorker.nextRetry')}: {new Date(systemInfo.camera_worker.next_retry_at).toLocaleTimeString()}
-          </p>
-        )}
-        {systemInfo.camera_worker?.restart_count !== undefined && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.cameraWorker.restarts')}: {systemInfo.camera_worker.restart_count}
-          </p>
-        )}
-      </Section>
-
-      <Section title={t('system.workerBroker.title')} icon={Activity}>
-        <p className={systemInfo.worker_broker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.workerBroker.states.${systemInfo.worker_broker?.state ?? 'unavailable'}`)}
-        </p>
-        <p className="text-sm text-bambu-gray mt-2">{t('system.workerBroker.scope')}</p>
-        {systemInfo.worker_broker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.workerBroker.reason')}: <code>{systemInfo.worker_broker.reason}</code>
-          </p>
-        )}
-        {systemInfo.worker_broker?.restarts !== undefined && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.workerBroker.restarts')}: {systemInfo.worker_broker.restarts}
-          </p>
-        )}
-        {systemInfo.worker_broker?.reason === 'restarting' && systemInfo.worker_broker.next_attempt_at && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.workerBroker.nextAttempt')}: {new Date(systemInfo.worker_broker.next_attempt_at).toLocaleTimeString()}
-          </p>
-        )}
-        {systemInfo.worker_broker?.reason === 'restart_paused' && systemInfo.worker_broker.until && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.workerBroker.pausedUntil')}: {new Date(systemInfo.worker_broker.until).toLocaleTimeString()}
-          </p>
-        )}
-        {systemInfo.worker_broker?.reason === 'restart_blocked' && (
-          <p className="text-sm text-yellow-400 mt-2">{t('system.workerBroker.blockedBroker')}</p>
-        )}
-        {(systemInfo.worker_broker?.blocked?.length ?? 0) > 0 && (
-          <p className="text-sm text-yellow-400 mt-2">
-            {t('system.workerBroker.blocked')}:{' '}
-            {systemInfo.worker_broker!.blocked!.map((name, index) => (
-              <span key={name}>
-                {index > 0 && ', '}
-                <code>{name}</code>
-              </span>
-            ))}
-          </p>
-        )}
-      </Section>
-
-      <Section title={t('system.analysisWorker.title')} icon={Activity}>
-        <p className={systemInfo.analysis_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.analysisWorker.states.${systemInfo.analysis_worker?.state ?? 'unavailable'}`)}
-        </p>
-        <p className="text-sm text-bambu-gray mt-2">{t('system.analysisWorker.scope')}</p>
-        {systemInfo.analysis_worker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.analysisWorker.reason')}: <code>{systemInfo.analysis_worker.reason}</code>
-          </p>
-        )}
-      </Section>
-
-      <Section title={t('system.assemblyWorker.title')} icon={Activity}>
-        <p className={systemInfo.assembly_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.assemblyWorker.states.${systemInfo.assembly_worker?.state ?? 'unavailable'}`)}
-        </p>
-        <p className="text-sm text-bambu-gray mt-2">{t('system.assemblyWorker.scope')}</p>
-        {systemInfo.assembly_worker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.assemblyWorker.reason')}: <code>{systemInfo.assembly_worker.reason}</code>
-          </p>
-        )}
-      </Section>
-
-      <Section title={t('system.libraryFileWorker.title')} icon={Activity}>
-        <p className={systemInfo.library_file_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.libraryFileWorker.states.${systemInfo.library_file_worker?.state ?? 'unavailable'}`)}
-        </p>
-        <p className="text-sm text-bambu-gray mt-2">{t('system.libraryFileWorker.scope')}</p>
-        {systemInfo.library_file_worker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.libraryFileWorker.reason')}: <code>{systemInfo.library_file_worker.reason}</code>
-          </p>
-        )}
-      </Section>
-
-      <Section title={t('system.partRenderWorker.title')} icon={Activity}>
-        <p className={systemInfo.part_render_worker?.state === 'ready' ? 'text-bambu-green' : 'text-yellow-400'}>
-          {t(`system.partRenderWorker.states.${systemInfo.part_render_worker?.state ?? 'unavailable'}`)}
-        </p>
-        {systemInfo.part_render_worker?.reason &&
-          t(`system.partRenderWorker.reasons.${systemInfo.part_render_worker.reason}`, { defaultValue: '' }) && (
-            <p className="text-sm text-bambu-gray mt-2">
-              {t(`system.partRenderWorker.reasons.${systemInfo.part_render_worker.reason}`)}
-            </p>
-          )}
-        <p className="text-sm text-bambu-gray mt-2">{t('system.partRenderWorker.scope')}</p>
-        {systemInfo.part_render_worker?.reason && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.partRenderWorker.reason')}: <code>{systemInfo.part_render_worker.reason}</code>
-          </p>
-        )}
-        {systemInfo.part_render_worker?.runtime && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.partRenderWorker.runtime', {
-              version: systemInfo.part_render_worker.runtime.version,
-              pinnedAt: systemInfo.part_render_worker.runtime.pinned_at ?? '–',
-            })}
-          </p>
-        )}
-        {systemInfo.part_render_worker?.queue && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.partRenderWorker.queue', {
-              pending: systemInfo.part_render_worker.queue.pending,
-              failed: systemInfo.part_render_worker.queue.failed,
-            })}
-          </p>
-        )}
-        {systemInfo.part_render_worker?.last && (
-          <p className="text-sm text-bambu-gray mt-2">
-            {t('system.partRenderWorker.last', {
-              outcome: t(`system.partRenderWorker.outcomes.${systemInfo.part_render_worker.last.outcome}`, {
-                defaultValue: systemInfo.part_render_worker.last.outcome,
-              }),
-              seconds: (systemInfo.part_render_worker.last.elapsed_ms / 1000).toFixed(1),
-            })}
-          </p>
-        )}
-        {systemInfo.part_render_worker?.state !== 'ready' && (
-          <a
-            href={`https://docs.bamdude.top/${i18n.resolvedLanguage?.startsWith('uk') ? 'uk/' : ''}reference/troubleshooting/#part-thumbnail-worker`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-block mt-2 text-bambu-green hover:underline"
-          >
-            {t('system.partRenderWorker.guide')}
-          </a>
-        )}
-      </Section>
-
-      <Section title={t('system.database', 'Database')} icon={Database}>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-          <StatCard
-            icon={Database}
-            label={t('system.databaseEngine', 'Database Engine')}
-            value={systemInfo.database.engine}
-            subValue={systemInfo.database.version ? `v${systemInfo.database.version}` : undefined}
-          />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-          <StatCard
-            icon={Archive}
-            label={t('system.totalArchives', 'Total Archives')}
-            value={systemInfo.database.archives}
-          />
-          <StatCard
-            icon={CheckCircle2}
-            label={t('system.completed', 'Completed')}
-            value={systemInfo.database.archives_completed}
-            color="text-green-500"
-          />
-          <StatCard
-            icon={XCircle}
-            label={t('system.failed', 'Failed')}
-            value={systemInfo.database.archives_failed}
-            color="text-red-500"
-          />
-          <StatCard
-            icon={Loader2}
-            label={t('system.printing', 'Printing')}
-            value={systemInfo.database.archives_printing}
-            color="text-yellow-500"
-          />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard
-            icon={Printer}
-            label={t('system.printers', 'Printers')}
-            value={systemInfo.database.printers}
-          />
-          <StatCard
-            icon={Palette}
-            label={t('system.filaments', 'Filaments')}
-            value={systemInfo.database.filaments}
-          />
-          <StatCard
-            icon={FolderKanban}
-            label={t('system.projects', 'Projects')}
-            value={systemInfo.database.projects}
-          />
-          <StatCard
-            icon={Plug}
-            label={t('system.smartPlugs', 'Smart Plugs')}
-            value={systemInfo.database.smart_plugs}
-          />
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-          <StatCard
-            icon={Clock}
-            label={t('system.totalPrintTime', 'Total Print Time')}
-            value={systemInfo.database.total_print_time_formatted}
-          />
-          <StatCard
-            icon={Archive}
-            label={t('system.totalFilament', 'Total Filament Used')}
-            value={`${systemInfo.database.total_filament_kg} kg`}
-            subValue={`${systemInfo.database.total_filament_grams.toLocaleString()} g`}
-          />
-        </div>
-      </Section>
-
-      {/* Database health — engine, mode, pool and the slowest statements.
-          This is also the first UI for GET /system/db-pool, which has existed
-          since #2572 with no client function at all; collect() already carries
-          the pool, so it is rendered here rather than fetched twice. */}
-      {dbHealth && (
-        <Section title={t('system.databaseHealth', 'Database health')} icon={Activity}>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard
-              icon={Database}
-              label={t('system.databaseEngine', 'Database Engine')}
-              value={dbHealth.version ? `${dbHealth.engine} ${dbHealth.version}` : dbHealth.engine}
-              subValue={t(`system.dbMode.${dbHealth.mode}`, dbHealth.mode)}
-            />
-            {dbHealth.size_bytes !== null && (
-              <StatCard
-                icon={HardDrive}
-                label={t('system.databaseSize', 'Database size')}
-                value={formatBytes(dbHealth.size_bytes)}
-              />
-            )}
-            {dbHealth.pool && (
-              <StatCard
-                icon={Plug}
-                label={t('system.connectionPool', 'Connection pool')}
-                value={`${dbHealth.pool.checked_out ?? 0} / ${dbHealth.pool.current_size ?? 0}`}
-                subValue={t('system.poolOverflow', '{{n}} overflow', { n: dbHealth.pool.overflow ?? 0 })}
-              />
-            )}
-            {dbHealth.postgres && (
-              <StatCard
-                icon={Activity}
-                label={t('system.cacheHitRatio', 'Cache hit ratio')}
-                value={
-                  dbHealth.postgres.cache_hit_ratio === null
-                    ? '–'
-                    : `${(dbHealth.postgres.cache_hit_ratio * 100).toFixed(1)}%`
-                }
-                subValue={t('system.deadlocks', '{{n}} deadlocks', { n: dbHealth.postgres.deadlocks })}
-                color={
-                  dbHealth.postgres.cache_hit_ratio !== null && dbHealth.postgres.cache_hit_ratio < 0.9
-                    ? 'text-yellow-500'
-                    : 'text-bambu-green'
-                }
-              />
-            )}
-            {dbHealth.sqlite && (
-              <StatCard
-                icon={Activity}
-                label={t('system.journalMode', 'Journal mode')}
-                value={dbHealth.sqlite.journal_mode ?? '–'}
-                subValue={t('system.walSize', 'WAL {{size}}', {
-                  size: formatBytes(dbHealth.sqlite.wal_bytes ?? 0),
-                })}
-              />
-            )}
-          </div>
-
-          <div className="mt-4">
-            <h3 className="text-sm font-medium text-bambu-gray mb-2">
-              {t('system.slowestStatements', 'Slowest statements')}
-            </h3>
-            {dbHealth.instrumentation.slowest.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-bambu-gray text-xs">
-                      <th className="text-left font-medium py-1">{t('system.statement', 'Statement')}</th>
-                      <th className="text-right font-medium py-1">{t('system.calls', 'Calls')}</th>
-                      <th className="text-right font-medium py-1">{t('system.totalMs', 'Total')}</th>
-                      <th className="text-right font-medium py-1">{t('system.meanMs', 'Mean')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dbHealth.instrumentation.slowest.map((row, i) => (
-                      <tr key={i} className="border-t border-bambu-dark-tertiary">
-                        <td className="py-1 pr-3 font-mono text-xs text-white break-all">{row.statement}</td>
-                        <td className="py-1 text-right text-bambu-gray tabular-nums">{row.count}</td>
-                        <td className="py-1 text-right text-bambu-gray tabular-nums">{Math.round(row.total_ms)} ms</td>
-                        <td className="py-1 text-right text-bambu-gray tabular-nums">{Math.round(row.mean_ms)} ms</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              /* Never an empty table on its own: that would read as "no slow
-                 queries" rather than "nobody was counting". */
-              <p className="text-sm text-bambu-gray">
-                {dbHealth.instrumentation.reason ?? t('system.noSlowStatements', 'Nothing over the threshold yet.')}
-              </p>
-            )}
-          </div>
-
-          {/* What PostgreSQL itself knows about where its space went — the
-              same question pgAdmin answers. Absent on SQLite, where the file
-              IS the database and the storage breakdown already covers it. */}
-          {dbHealth.largest_tables && dbHealth.largest_tables.length > 0 && (
-            <div className="mt-4">
-              <h3 className="text-sm font-medium text-bambu-gray mb-2">
-                {t('system.largestTables', 'Largest tables')}
-              </h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-bambu-gray text-xs">
-                      <th className="text-left font-medium py-1">{t('system.table', 'Table')}</th>
-                      <th className="text-right font-medium py-1">{t('system.tableSize', 'Size')}</th>
-                      <th className="text-right font-medium py-1">{t('system.tableRows', 'Rows')}</th>
-                      <th className="text-right font-medium py-1">{t('system.tableScans', 'Seq / index scans')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dbHealth.largest_tables.map((row) => {
-                      const scan = dbHealth.scans?.find((s) => s.table === row.table);
-                      return (
-                        <tr key={row.table} className="border-t border-bambu-dark-tertiary">
-                          <td className="py-1 pr-3 font-mono text-xs text-white">{row.table}</td>
-                          <td className="py-1 text-right text-bambu-gray tabular-nums">{formatBytes(row.bytes)}</td>
-                          <td className="py-1 text-right text-bambu-gray tabular-nums">
-                            {row.rows.toLocaleString()}
-                          </td>
-                          <td className="py-1 text-right text-bambu-gray tabular-nums">
-                            {scan ? `${scan.seq_scan.toLocaleString()} / ${scan.idx_scan.toLocaleString()}` : '–'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <p className="mt-1 text-xs text-bambu-gray">
-                {t(
-                  'system.tableScansHint',
-                  'A large table read mostly by sequential scans is the shape that wants an index.',
-                )}
-              </p>
-            </div>
-          )}
-
-          {dbHealth.probes_failed.length > 0 && (
-            <p className="mt-3 text-xs text-bambu-gray">
-              {t('system.probesFailed', 'Could not read: {{list}}', {
-                list: dbHealth.probes_failed.join(', '),
-              })}
-            </p>
-          )}
-        </Section>
-      )}
-
-      {/* Connected Printers */}
-      <Section title={t('system.connectedPrinters', 'Connected Printers')} icon={Printer}>
-        <div className="flex items-center gap-4 mb-4">
-          <div className="text-3xl font-bold text-bambu-green">
-            {systemInfo.printers.connected}
-          </div>
-          <div className="text-bambu-gray">
-            {t('system.ofTotal', 'of {{total}} printers connected', {
-              total: systemInfo.printers.total,
-            })}
-          </div>
-        </div>
-        {systemInfo.printers.connected_list.length > 0 ? (
-          <div className="space-y-2">
-            {systemInfo.printers.connected_list.map((printer) => (
-              <div
-                key={printer.id}
-                className="flex items-center justify-between p-3 bg-bambu-dark rounded-lg"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-2 h-2 rounded-full bg-bambu-green" />
-                  <span className="font-medium text-white">{printer.name}</span>
-                </div>
-                <div className="flex items-center gap-4 text-sm text-bambu-gray">
-                  <span>{printer.model}</span>
-                  <span
-                    className={`px-2 py-0.5 rounded ${
-                      printer.state === 'RUNNING'
-                        ? 'bg-bambu-green/20 text-bambu-green'
-                        : printer.state === 'IDLE'
-                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400'
-                        : 'bg-bambu-dark-tertiary'
-                    }`}
-                  >
-                    {printer.state}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-bambu-gray">{t('system.noPrintersConnected', 'No printers connected')}</p>
-        )}
-      </Section>
-
-      {/* Storage */}
-      <Section title={t('system.storage', 'Storage')} icon={HardDrive}>
-        <div className="space-y-4">
-          <div>
-            <div className="flex justify-between text-sm mb-1">
-              <span className="text-bambu-gray">{t('system.diskUsage', 'Disk Usage')}</span>
-              <span className="text-white">
-                {systemInfo.storage.disk_used_formatted} / {systemInfo.storage.disk_total_formatted}
-              </span>
-            </div>
-            <ProgressBar percent={systemInfo.storage.disk_percent_used} color={diskColor} />
-            <p className="text-xs text-bambu-gray mt-1">
-              {systemInfo.storage.disk_free_formatted} {t('system.free', 'free')} (
-              {(100 - systemInfo.storage.disk_percent_used).toFixed(1)}%)
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <StatCard
-              icon={Archive}
-              label={t('system.archiveStorage', 'Archive Storage')}
-              value={systemInfo.storage.archive_size_formatted}
-            />
-            <StatCard
-              icon={Database}
-              label={t('system.databaseSize', 'Database Size')}
-              value={systemInfo.storage.database_size_formatted}
-            />
-            {libraryStats && (
-              <StatCard
-                icon={FolderOpen}
-                label={t('system.fileManagerStorage', 'File Manager')}
-                value={formatBytes(libraryStats.total_size_bytes)}
-                subValue={`${libraryStats.total_files} files, ${libraryStats.total_folders} folders`}
-              />
-            )}
-          </div>
-        </div>
-      </Section>
-
-      {/* System Resources */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Memory */}
-        <Section title={t('system.memory', 'Memory')} icon={MemoryStick}>
-          <div className="space-y-4">
-            <div>
-              <div className="flex justify-between text-sm mb-1">
-                <span className="text-bambu-gray">{t('system.memoryUsage', 'Memory Usage')}</span>
-                <span className="text-white">
-                  {systemInfo.memory.used_formatted} / {systemInfo.memory.total_formatted}
-                </span>
-              </div>
-              <ProgressBar percent={systemInfo.memory.percent_used} color={memoryColor} />
-              <p className="text-xs text-bambu-gray mt-1">
-                {systemInfo.memory.available_formatted} {t('system.available', 'available')}
-              </p>
-            </div>
-          </div>
-        </Section>
-
-        {/* CPU */}
-        <Section title={t('system.cpu', 'CPU')} icon={Cpu}>
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <StatCard
-                icon={Cpu}
-                label={t('system.cores', 'Cores')}
-                value={systemInfo.cpu.count}
-                subValue={`${systemInfo.cpu.count_logical} logical`}
-              />
-              <StatCard
-                icon={Cpu}
-                label={t('system.usage', 'Usage')}
-                value={`${systemInfo.cpu.percent}%`}
-              />
-            </div>
-          </div>
-        </Section>
+        <Button variant="secondary" size="sm" onClick={() => void refresh()} disabled={refreshing}>
+          <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+          {t('common.refresh')}
+        </Button>
       </div>
 
-      {/* System Details */}
-      <Section title={t('system.systemDetails', 'System Details')} icon={Server}>
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          <StatCard
-            icon={Server}
-            label={t('system.os', 'Operating System')}
-            value={systemInfo.system.platform}
-            subValue={systemInfo.system.platform_release}
-          />
-          <StatCard
-            icon={Cpu}
-            label={t('system.architecture', 'Architecture')}
-            value={systemInfo.system.architecture}
-          />
-          <StatCard
-            icon={Server}
-            label={t('system.python', 'Python')}
-            value={systemInfo.system.python_version}
-          />
-          <StatCard
-            icon={Clock}
-            label={t('system.systemUptime', 'System Uptime')}
-            value={systemInfo.system.uptime_formatted}
-          />
-          <StatCard
-            icon={Clock}
-            label={t('system.systemStarted', 'System Started')}
-            value={formatDateTime(systemInfo.system.boot_time, timeFormat)}
-          />
-          <StatCard
-            icon={Server}
-            label={t('system.hostname', 'Hostname')}
-            value={systemInfo.system.hostname}
+      {/* At least a screen tall under the header, like the product page: a tab that is still loading must not
+          shorten the document and move the strip. */}
+      <div className="min-h-[calc(100dvh-var(--app-top,0px))]">
+        <div ref={strip}>
+          <WorkshopTabs
+            idBase={idBase}
+            ariaLabel={t('system.tabs.label')}
+            value={section}
+            items={INFO_SECTIONS.map((value) => ({
+              value,
+              label: (
+                <>
+                  {t(`system.tabs.${value}`)}
+                  {attention.counts[value] > 0 && (
+                    <>
+                      <span aria-hidden="true" className="ml-1.5 inline-block min-w-5 rounded-full bg-amber-100 px-1.5 text-center text-xs font-medium text-amber-800 tabular-nums dark:bg-amber-500/20 dark:text-amber-300">
+                        {attention.counts[value]}
+                      </span>
+                      <span className="sr-only">, {t('system.tabs.problems', { count: attention.counts[value] })}</span>
+                    </>
+                  )}
+                </>
+              ),
+            }))}
+            onChange={(next) => open(next, true)}
+            size="detail"
+            panels="all"
           />
         </div>
-      </Section>
-
-      {diagnosticPrinter && (
-        <ConnectionDiagnosticModal
-          printerId={diagnosticPrinter.id}
-          printerName={diagnosticPrinter.name}
-          onClose={() => setDiagnosticPrinter(null)}
-        />
-      )}
+        {section !== 'support' && canReadLogs && <SupportBundleNotice bundle={bundle} onOpen={() => jump('support')} />}
+        {INFO_SECTIONS.map((value) => (
+          <WorkshopTabPanel key={value} idBase={idBase} value={value} hidden={value !== section} className="pt-4">
+            {visited.has(value) && body(value)}
+          </WorkshopTabPanel>
+        ))}
+      </div>
     </div>
   );
 }

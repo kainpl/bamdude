@@ -1475,7 +1475,7 @@ export function Layout() {
                 </button>
               )}
               <button
-                onClick={() => navigate('/system')}
+                onClick={() => navigate('/system?tab=support')}
                 className="text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-300 font-medium underline ml-2"
               >
                 {t('support.manageLogs', { defaultValue: 'Manage' })}

@@ -1911,8 +1911,6 @@
     "settings.tree.slicerConfiguration",
     "settings.useSlicerApi",
     "settings.useSlicerApiDescription",
-    "slicerHealth.cardOffline",
-    "slicerHealth.cardReady",
     "slicerHealth.checking",
     "slicerHealth.ready",
     "slicerHealth.statusChecking",
