@@ -218,6 +218,7 @@ ALLOWED: dict[str, str] = {
     "services/spoolman_tracking.py::_start_snapshot": ACCOUNTING,
     "services/spoolman_usage_history.py::record_print": ACCOUNTING,
     "services/statistics/aggregate.py::_by_printer": GATED,
+    "services/usage_reprice.py::_estimate_shares": ACCOUNTING,
     "services/usage_reprice.py::reprice": ACCOUNTING,
     "services/usage_tracker.py::_lock_usage_archive": ACCOUNTING,
     "services/usage_tracker.py::_on_print_complete": ACCOUNTING,
