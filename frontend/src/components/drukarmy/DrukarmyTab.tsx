@@ -250,7 +250,9 @@ export function DrukarmyTab() {
           {failed(requests) && <FailureNote text={requests.error?.message ?? ''} onRetry={askAgain} />}
           {shown && (
             <div className={requests.isPlaceholderData ? 'opacity-60' : undefined}>
-              {shown.items.length > 0 ? cards(shown.items, requests.dataUpdatedAt) : <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
+              {cards(shown.items, requests.dataUpdatedAt)}
+              {/* Not on an empty page past the end: the list has requests, and its last page is on its way. */}
+              {shown.total === 0 && <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
             </div>
           )}
           {(page > 1 || (shown?.pages ?? 1) > 1) && (

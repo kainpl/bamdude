@@ -235,10 +235,28 @@ describe('DrukarmyTab', () => {
   it('a page past the end becomes the last one', async () => {
     window.history.replaceState({}, '', '/model-sources?tab=drukarmy&page=12');
     drukarmy({ pages: 3 });
+    let arrive = () => {};
+    const lastPage = new Promise<void>((resolve) => (arrive = resolve));
+    server.use(
+      http.get('/api/v1/drukarmy/requests', async ({ request }) => {
+        if (new URL(request.url).searchParams.get('page') === '3') await lastPage;
+        return undefined;
+      }),
+    );
     render(<DrukarmyTab />);
-    expect(await screen.findByRole('button', { name: 'Case' })).toBeInTheDocument();
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('3');
+    // The empty page is not "nothing found" while the last one is on its way.
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('page')).toBe('3'));
+    expect(screen.getByText('Requests found: 250')).toBeInTheDocument();
     expect(screen.queryByText(/No requests match/)).toBeNull();
+    arrive();
+    expect(await screen.findByRole('button', { name: 'Case' })).toBeInTheDocument();
+  });
+
+  it('a search that finds nothing says so', async () => {
+    drukarmy();
+    server.use(http.get('/api/v1/drukarmy/requests', () => HttpResponse.json({ items: [], total: 0, page: 1, pages: 1 })));
+    render(<DrukarmyTab />);
+    expect(await screen.findByText(/No requests match/)).toBeInTheDocument();
   });
 
   it('filters and requests for you that did not arrive say so, and one Retry brings both', async () => {

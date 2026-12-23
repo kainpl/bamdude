@@ -106,7 +106,7 @@
 ### Fixed
 
 - **A label for a Niimbot M2_H comes out at its design's size.** BamDude drew every label for a BamDude Bridge printer at 203 dpi, and the M2_H prints at 300, so its labels were a third smaller than designed. They are now drawn at the printer's own resolution; the Bridge you have needs no update for this, and labels already waiting in the queue keep the size they were drawn at.
-- **Lists, headings and links look like themselves in an order's notes and a model's description.** They were shown as plain lines, in the notes editor too.
+- **Lists and links look like themselves in an order's notes and a model's description.** They were shown as plain lines, in the notes editor too.
 - **On a phone, the open tab is in view.** A link to a tab further along – on a product, an order or the Information page – opened it with its name out of sight past the edge of the tab strip.
 - **The Prometheus card shows its address without markup.** The text on **Settings › Network** showed the `<code>` tags around the metrics address and the authorization header.
 - **The fix for a known problem is readable in the light theme.** Its text was white on white.
