@@ -40,6 +40,51 @@ def capture():
     return emit, get, samples
 
 
+async def test_print_cost_windows_follow_ended_archives_and_distinguish_missing_from_zero(db_session, shop):
+    now = datetime(2026, 12, 23, 12)
+
+    async def add(age, status="completed", **fields):
+        row, _ = await archive(db_session, shop, status=status, quantities=(2, 1))
+        row.completed_at = now - timedelta(hours=age) if age is not None else None
+        for name, value in fields.items():
+            setattr(row, name, value)
+
+    await add(24, cost=10.75, energy_cost=0, wear_cost=2, wear_printer_cost=1)
+    await add(12, "failed", cost=1.25)
+    await add(10)
+    await add(168, "cancelled", energy_cost=4)
+    await add(720, wear_cost=7)
+    await add(721, cost=999)
+    await add(-1, cost=999)
+    await add(None, cost=999)
+    await add(2, "printing", cost=999)
+    await add(2, deleted_at=now, cost=999)
+    await add(2, extra_data={"dispatch_aborted": True}, cost=999)
+    await db_session.flush()
+    emit, get, samples = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now)
+    assert len(samples) == 27
+    assert get("print_cost_window_prints", window="24h") == 3
+    for component, amount, count in [("filament", 12, 2), ("energy", 0, 1), ("wear", 2, 1), ("total", 14, 2)]:
+        assert get("print_cost_window_amount", window="24h", component=component) == amount
+        assert get("print_cost_window_known_prints", window="24h", component=component) == count
+    assert get("print_cost_window_amount", window="7d", component="total") == 18
+    assert get("print_cost_window_amount", window="30d", component="total") == 25
+
+
+async def test_unpriced_print_is_counted_without_inventing_cost(db_session, shop):
+    now = datetime(2026, 12, 23, 12)
+    row, _ = await archive(db_session, shop, status="completed", quantities=(2, 1))
+    row.completed_at = now
+    await db_session.flush()
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now)
+    assert get("print_cost_window_prints", window="24h") == 1
+    for component in ("filament", "energy", "wear", "total"):
+        assert math.isnan(get("print_cost_window_amount", window="24h", component=component))
+        assert get("print_cost_window_known_prints", window="24h", component=component) == 0
+
+
 async def test_stock_and_rolling_usage_match_existing_accounting(db_session, printer_factory):
     printer = await printer_factory()
     now = datetime(2026, 11, 24, 18)
