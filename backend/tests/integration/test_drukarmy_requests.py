@@ -288,7 +288,7 @@ class TestTheList:
             "skip_dummy": "true",
             "quality_control": "false",
             "page": "3",
-            "per_page": "24",
+            "per_page": "100",  # the ones meant for this person, at once
             "sort": "deadline_date asc",
             "query": "корпус",
             "filament_type": "1,2",

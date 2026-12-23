@@ -49,6 +49,8 @@ from backend.app.utils.image_type import image_type
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 24
+# The requests meant for this person come at once, as on DrukArmy's site.
+FOR_ME_PER_PAGE = 100
 _NOTE_LENGTH = 300
 
 
@@ -75,7 +77,7 @@ def _params(wanted: DrukArmySearch) -> dict[str, str]:
         "special": "false",
         **_SECTIONS[wanted.section],
         "page": str(wanted.page),
-        "per_page": str(PER_PAGE),
+        "per_page": str(FOR_ME_PER_PAGE if wanted.for_me else PER_PAGE),
         "sort": f"{wanted.sort} {'desc' if wanted.descending else 'asc'}",
         "query": wanted.q.strip(),
         "filament_type": _joined(wanted.material),
