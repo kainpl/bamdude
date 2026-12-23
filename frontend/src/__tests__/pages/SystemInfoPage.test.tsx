@@ -304,6 +304,20 @@ describe('SystemInfoPage', () => {
     expect(within(library).getByText('broker_disconnected')).toBeInTheDocument();
   });
 
+  it('background services are three blocks: the worker broker, the workers, the STEP component', async () => {
+    vi.mocked(api.getSystemInfo).mockResolvedValue({
+      ...mockSystemInfo, step_preview: { install_kind: 'docker', choice: 'none', bundle: 'installed' },
+    } as never);
+    show('services');
+    const broker = await serviceRow('Worker broker');
+    const names = ['Model previews', 'Cameras', '3MF analysis', 'Project assembly', 'Library files', 'Part thumbnails'];
+    const workers = await Promise.all(names.map((name) => serviceRow(name)));
+    const step = await serviceRow('STEP preview component');
+    const block = workers[0].parentElement!;
+    expect([...block.children]).toEqual(workers);
+    expect([...block.parentElement!.children]).toEqual([broker.parentElement, block, step.parentElement]);
+  });
+
   it('renders broker restarts, next attempt and blocked members', async () => {
     const next = '2026-12-19T10:00:00+00:00';
     vi.mocked(api.getSystemInfo).mockResolvedValue({

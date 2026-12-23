@@ -8,6 +8,8 @@ import { Code, InfoCard, ServiceRow, type Tone } from './parts';
 import { SERVICE_KEYS } from './serviceKeys';
 
 const TROUBLESHOOTING = 'reference/troubleshooting/';
+/** A block of background services: thin lines between its rows, a stronger one between the blocks. */
+const BLOCK = 'divide-y divide-bambu-dark-tertiary py-3 first:pt-0 last:pb-0';
 
 function DocsLink({ anchor, children }: { anchor: string; children: string }) {
   const { i18n } = useTranslation();
@@ -107,81 +109,90 @@ export function ServicesTab({ info, slicers, zigbee, zigbeeDevices }: {
 
       {info && states && (
         <InfoCard title={t('system.backgroundServices')}>
-          <div className="divide-y divide-bambu-dark-tertiary">
-            <ServiceRow
-              name={t('system.preview.title')}
-              summary={t('system.preview.summary')}
-              tone={states.preview.state === 'ready' ? 'ok' : 'warn'}
-              state={t(`system.preview.states.${states.preview.state}`)}
-              problem={states.preview.problem}
-            >
-              {preview?.reason && <p>{t(`system.preview.reasons.${preview.reason}`)}</p>}
-              <p>{t('system.preview.scope')}</p>
-              {preview?.state !== 'ready' && (
+          <div className="divide-y-2 divide-bambu-gray/40">
+            {/* First: five of the workers below stand on it. */}
+            <div className={BLOCK}>
+              {row('broker', broker?.reason, (
                 <>
-                  <p>{t(preview?.recovery_required ? 'system.preview.manualRecovery' : 'system.preview.checkLogs')}</p>
-                  {preview?.error_type && <p>{t('system.preview.error')}: <Code>{preview.error_type}</Code></p>}
-                  {preview?.runtime_dir && <p>{t('system.preview.directory')}: <Code>{preview.runtime_dir}</Code></p>}
-                  <DocsLink anchor="local-preview-service">{t('system.preview.guide')}</DocsLink>
+                  {broker?.restarts !== undefined && <p>{t('system.workerBroker.restarts')}: {broker.restarts}</p>}
+                  {broker?.reason === 'restarting' && broker.next_attempt_at && (
+                    <p>{t('system.workerBroker.nextAttempt')}: {time(broker.next_attempt_at)}</p>
+                  )}
+                  {broker?.reason === 'restart_paused' && broker.until && (
+                    <p>{t('system.workerBroker.pausedUntil')}: {time(broker.until)}</p>
+                  )}
+                  {broker?.reason === 'restart_blocked' && (
+                    <p className="text-amber-700 dark:text-amber-400">{t('system.workerBroker.blockedBroker')}</p>
+                  )}
+                  {(broker?.blocked?.length ?? 0) > 0 && (
+                    <p className="text-amber-700 dark:text-amber-400">
+                      {t('system.workerBroker.blocked')}:{' '}
+                      {broker!.blocked!.map((name, index) => (
+                        <span key={name}>
+                          {index > 0 && ', '}
+                          <Code>{name}</Code>
+                        </span>
+                      ))}
+                    </p>
+                  )}
                 </>
-              )}
-            </ServiceRow>
-            {info.step_preview && <StepPreviewComponentRow state={info.step_preview} />}
-            {row('camera', camera?.reason, (
-              <>
-                {camera?.next_retry_at && <p>{t('system.cameraWorker.nextRetry')}: {time(camera.next_retry_at)}</p>}
-                {camera?.restart_count !== undefined && <p>{t('system.cameraWorker.restarts')}: {camera.restart_count}</p>}
-              </>
-            ))}
-            {row('broker', broker?.reason, (
-              <>
-                {broker?.restarts !== undefined && <p>{t('system.workerBroker.restarts')}: {broker.restarts}</p>}
-                {broker?.reason === 'restarting' && broker.next_attempt_at && (
-                  <p>{t('system.workerBroker.nextAttempt')}: {time(broker.next_attempt_at)}</p>
+              ))}
+            </div>
+            <div className={BLOCK}>
+              <ServiceRow
+                name={t('system.preview.title')}
+                summary={t('system.preview.summary')}
+                tone={states.preview.state === 'ready' ? 'ok' : 'warn'}
+                state={t(`system.preview.states.${states.preview.state}`)}
+                problem={states.preview.problem}
+              >
+                {preview?.reason && <p>{t(`system.preview.reasons.${preview.reason}`)}</p>}
+                <p>{t('system.preview.scope')}</p>
+                {preview?.state !== 'ready' && (
+                  <>
+                    <p>{t(preview?.recovery_required ? 'system.preview.manualRecovery' : 'system.preview.checkLogs')}</p>
+                    {preview?.error_type && <p>{t('system.preview.error')}: <Code>{preview.error_type}</Code></p>}
+                    {preview?.runtime_dir && <p>{t('system.preview.directory')}: <Code>{preview.runtime_dir}</Code></p>}
+                    <DocsLink anchor="local-preview-service">{t('system.preview.guide')}</DocsLink>
+                  </>
                 )}
-                {broker?.reason === 'restart_paused' && broker.until && (
-                  <p>{t('system.workerBroker.pausedUntil')}: {time(broker.until)}</p>
-                )}
-                {broker?.reason === 'restart_blocked' && (
-                  <p className="text-amber-700 dark:text-amber-400">{t('system.workerBroker.blockedBroker')}</p>
-                )}
-                {(broker?.blocked?.length ?? 0) > 0 && (
-                  <p className="text-amber-700 dark:text-amber-400">
-                    {t('system.workerBroker.blocked')}:{' '}
-                    {broker!.blocked!.map((name, index) => (
-                      <span key={name}>
-                        {index > 0 && ', '}
-                        <Code>{name}</Code>
-                      </span>
-                    ))}
-                  </p>
-                )}
-              </>
-            ))}
-            {row('analysis', info.analysis_worker?.reason)}
-            {row('assembly', info.assembly_worker?.reason)}
-            {row('libraryFile', info.library_file_worker?.reason)}
-            {row('partRender', render?.reason, (
-              <>
-                {render?.runtime && (
-                  <p>{t('system.partRenderWorker.runtime', { version: render.runtime.version, pinnedAt: render.runtime.pinned_at ?? '–' })}</p>
-                )}
-                {render?.queue && (
-                  <p>{t('system.partRenderWorker.queue', { pending: render.queue.pending, failed: render.queue.failed })}</p>
-                )}
-                {render?.last && (
-                  <p>
-                    {t('system.partRenderWorker.last', {
-                      outcome: t(`system.partRenderWorker.outcomes.${render.last.outcome}`, { defaultValue: render.last.outcome }),
-                      seconds: (render.last.elapsed_ms / 1000).toFixed(1),
-                    })}
-                  </p>
-                )}
-                {render?.state !== 'ready' && (
-                  <DocsLink anchor="part-thumbnail-worker">{t('system.partRenderWorker.guide')}</DocsLink>
-                )}
-              </>
-            ), renderReason && <p>{renderReason}</p>)}
+              </ServiceRow>
+              {row('camera', camera?.reason, (
+                <>
+                  {camera?.next_retry_at && <p>{t('system.cameraWorker.nextRetry')}: {time(camera.next_retry_at)}</p>}
+                  {camera?.restart_count !== undefined && <p>{t('system.cameraWorker.restarts')}: {camera.restart_count}</p>}
+                </>
+              ))}
+              {row('analysis', info.analysis_worker?.reason)}
+              {row('assembly', info.assembly_worker?.reason)}
+              {row('libraryFile', info.library_file_worker?.reason)}
+              {row('partRender', render?.reason, (
+                <>
+                  {render?.runtime && (
+                    <p>{t('system.partRenderWorker.runtime', { version: render.runtime.version, pinnedAt: render.runtime.pinned_at ?? '–' })}</p>
+                  )}
+                  {render?.queue && (
+                    <p>{t('system.partRenderWorker.queue', { pending: render.queue.pending, failed: render.queue.failed })}</p>
+                  )}
+                  {render?.last && (
+                    <p>
+                      {t('system.partRenderWorker.last', {
+                        outcome: t(`system.partRenderWorker.outcomes.${render.last.outcome}`, { defaultValue: render.last.outcome }),
+                        seconds: (render.last.elapsed_ms / 1000).toFixed(1),
+                      })}
+                    </p>
+                  )}
+                  {render?.state !== 'ready' && (
+                    <DocsLink anchor="part-thumbnail-worker">{t('system.partRenderWorker.guide')}</DocsLink>
+                  )}
+                </>
+              ), renderReason && <p>{renderReason}</p>)}
+            </div>
+            {info.step_preview && (
+              <div className={BLOCK}>
+                <StepPreviewComponentRow state={info.step_preview} />
+              </div>
+            )}
           </div>
         </InfoCard>
       )}
