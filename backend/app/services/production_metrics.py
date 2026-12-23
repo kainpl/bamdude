@@ -21,13 +21,17 @@ from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spool_usage_history import SERVICE_USAGE_STATUSES, SpoolUsageHistory
 from backend.app.services import auto_stock_spool, inventory_service, order_fulfilment, order_metrics
+from backend.app.services.archive_total_cost import TOTAL_COST_SQL
 from backend.app.services.order_queue import awaiting_auto_row_conditions, live_archive_conditions
+from backend.app.services.statistics import outcomes
+from backend.app.services.statistics.aggregate import TERMINAL_STATUSES
 
 # Bound hydration and series churn. Never present a truncated order as complete.
 MAX_ORDERS = 50
 MAX_LINES = 1000
 MAX_ARCHIVES = 10000
 MAX_PART_ROWS = 100000
+WINDOW_DAYS = {"24h": 1, "7d": 7, "30d": 30}
 
 
 async def stock_metrics(db, emit):
@@ -95,8 +99,9 @@ async def stock_metrics(db, emit):
 async def usage_metrics(db, emit, now):
     # Settlement timestamp, not print start time. Failed attempts still consumed
     # filament. Known service corrections remain a separate signed series.
-    windows = {"24h": 1, "7d": 7, "30d": 30}
-    conditions = {label: SpoolUsageHistory.created_at >= now - timedelta(days=days) for label, days in windows.items()}
+    conditions = {
+        label: SpoolUsageHistory.created_at >= now - timedelta(days=days) for label, days in WINDOW_DAYS.items()
+    }
     kind = case((SpoolUsageHistory.status.in_(SERVICE_USAGE_STATUSES), "service_adjustment"), else_="print")
     rows = await db.execute(
         select(
@@ -107,7 +112,10 @@ async def usage_metrics(db, emit, now):
                 for label, condition in conditions.items()
             ),
         )
-        .where(SpoolUsageHistory.created_at >= now - timedelta(days=30), SpoolUsageHistory.created_at <= now)
+        .where(
+            SpoolUsageHistory.created_at >= now - timedelta(days=max(WINDOW_DAYS.values())),
+            SpoolUsageHistory.created_at <= now,
+        )
         .group_by(SpoolUsageHistory.printer_id, kind)
     )
     totals = {(row[0], row[1]): row[2:] for row in rows}
@@ -118,7 +126,7 @@ async def usage_metrics(db, emit, now):
     for printer_id in [*sorted(printer_ids), None]:
         for category in ("print", "service_adjustment"):
             values = totals.get((printer_id, category), (0, 0, 0))
-            for window, value in zip(windows, values, strict=True):
+            for window, value in zip(WINDOW_DAYS, values, strict=True):
                 emit(
                     "accounted_filament_window_grams",
                     "Signed booked spool-ledger grams by settlement time in a rolling window; gauge, do not rate or increase",
@@ -338,12 +346,66 @@ async def order_metrics_snapshot(db, emit):
                     )
 
 
+async def print_cost_metrics(db, emit, now):
+    """One bounded aggregation by end time. No parts join: wear_cost already includes accessories.
+
+    Keep the archive's amounts, including estimates. An absent charge has no price, even when
+    another component of that print is known. Coverage counts let a reader see partial sums.
+    """
+    components = {
+        "filament": PrintArchive.cost,
+        "energy": PrintArchive.energy_cost,
+        "wear": PrintArchive.wear_cost,
+        "total": TOTAL_COST_SQL,
+    }
+    columns = []
+    for days in WINDOW_DAYS.values():
+        within = PrintArchive.completed_at >= now - timedelta(days=days)
+        columns.append(func.count(case((within, 1))))
+        for amount in components.values():
+            known = case((within, amount))
+            columns.extend((func.sum(known), func.count(known)))
+
+    statement = select(*columns).where(
+        *live_archive_conditions(),
+        PrintArchive.status.in_(TERMINAL_STATUSES),
+        outcomes.not_dispatch_failure(),
+        PrintArchive.completed_at >= now - timedelta(days=max(WINDOW_DAYS.values())),
+        PrintArchive.completed_at <= now,
+    )
+    values = iter((await db.execute(statement)).one())
+    for window in WINDOW_DAYS:
+        emit(
+            "print_cost_window_prints",
+            "Ended print attempts in this rolling window, including failures and cancellations",
+            next(values),
+            window=window,
+        )
+        for component in components:
+            amount, count = next(values), next(values)
+            emit(
+                "print_cost_window_amount",
+                "Known archive costs in configured currency, including estimates, NaN if none known. Total includes all components",
+                float("nan") if amount is None else round(amount, 2),
+                window=window,
+                component=component,
+            )
+            emit(
+                "print_cost_window_known_prints",
+                "Ended prints with this cost recorded, including zero. For total, at least one component is known",
+                count,
+                window=window,
+                component=component,
+            )
+
+
 async def collect_production_metrics(db, emit, manager, *, now=None):
     """Use the caller's read session and existing readers; never flush or commit."""
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     with db.no_autoflush:
         await stock_metrics(db, emit)
         await usage_metrics(db, emit, now)
+        await print_cost_metrics(db, emit, now)
         await queue_metrics(db, emit, manager, now)
         await order_metrics_snapshot(db, emit)
     emit(
