@@ -145,13 +145,14 @@ def code_and_text(
     """A wait's code in the records' form, and the text of THAT code: the pause classifier's label
     when the code is the one it named (``own_code``), else the catalogue's line — a runout found
     among the standing codes is not the code the classifier named, nor is its label that code's."""
+    from backend.app.i18n import current_language
     from backend.app.services import hms_catalogue
 
     code = code.replace("_", "").upper() if code else None
     own = own_code.replace("_", "").upper() if own_code else None
     text = own_label if code is not None and code == own else None
     if code is not None and text is None:
-        text = hms_catalogue.describe(hms_catalogue.device_of(printer_id), code, code)
+        text = hms_catalogue.describe(hms_catalogue.device_of(printer_id), code, code, current_language())
     return code, text[:500] if text else None
 
 

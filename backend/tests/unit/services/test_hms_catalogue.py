@@ -36,30 +36,30 @@ def catalogue(tmp_path, monkeypatch):
 class TestFindingOneDescription:
     def test_the_full_code_is_tried_first(self) -> None:
         """It is lossless. The short code collapses information and can collide."""
-        assert hms_catalogue.describe("20P", "050002000002000B", "0580409C") == "Long form"
+        assert hms_catalogue.describe("20P", "050002000002000B", "0580409C", "en") == "Long form"
 
     def test_the_short_code_is_the_fallback(self) -> None:
-        assert hms_catalogue.describe("20P", "FFFFFFFFFFFFFFFF", "0580409C") == "Short form"
+        assert hms_catalogue.describe("20P", "FFFFFFFFFFFFFFFF", "0580409C", "en") == "Short form"
 
     def test_either_code_may_be_absent(self) -> None:
-        assert hms_catalogue.describe("20P", None, "0580409C") == "Short form"
-        assert hms_catalogue.describe("20P", "050002000002000B", None) == "Long form"
+        assert hms_catalogue.describe("20P", None, "0580409C", "en") == "Short form"
+        assert hms_catalogue.describe("20P", "050002000002000B", None, "en") == "Long form"
 
     def test_an_uncatalogued_code_answers_none(self) -> None:
         """``None``, not ``""`` — the UI shows its own "unrecognised" text, and
         an empty string would render as a blank line instead."""
-        assert hms_catalogue.describe("20P", "DEADBEEFDEADBEEF", "DEADBEEF") is None
+        assert hms_catalogue.describe("20P", "DEADBEEFDEADBEEF", "DEADBEEF", "en") is None
 
     def test_an_unknown_model_does_not_borrow_another_models_text(self) -> None:
         """⚠️ 879 codes mean different things on different machines. Answering
         from a model we happen to have loaded would describe the wrong
         mechanism, confidently."""
-        assert hms_catalogue.describe("ZZZ", "050002000002000B", None) is None
+        assert hms_catalogue.describe("ZZZ", "050002000002000B", None, "en") is None
 
     def test_each_model_gets_its_own_text_for_the_same_code(self) -> None:
         """The reason the catalogue is per model at all."""
-        assert hms_catalogue.describe("20P", "050002000002000B", None) == "Long form"
-        assert hms_catalogue.describe("31B", "050002000002000B", None) == "Another machine, another mechanism"
+        assert hms_catalogue.describe("20P", "050002000002000B", None, "en") == "Long form"
+        assert hms_catalogue.describe("31B", "050002000002000B", None, "en") == "Another machine, another mechanism"
 
 
 class TestLanguage:
@@ -84,17 +84,17 @@ class TestTheWholeCatalogueForOneModel:
         assert result["0580409C"] == "Short form"  # not yet translated
 
     def test_english_alone_is_returned_as_is(self) -> None:
-        assert hms_catalogue.descriptions_for("20P") == {
+        assert hms_catalogue.descriptions_for("20P", "en") == {
             "050002000002000B": "Long form",
             "0580409C": "Short form",
         }
 
     def test_an_unknown_model_is_empty_rather_than_an_error(self) -> None:
-        assert hms_catalogue.descriptions_for("ZZZ") == {}
+        assert hms_catalogue.descriptions_for("ZZZ", "en") == {}
 
 
 def test_a_missing_file_is_cached_as_empty_rather_than_reread_every_call() -> None:
     """The files are ~700 KB each and a farm asks about the same two models all
     day. A miss must not turn into a filesystem hit per error."""
-    hms_catalogue.describe("ZZZ", "AAAA", None)
+    hms_catalogue.describe("ZZZ", "AAAA", None, "en")
     assert ("en", "ZZZ") in hms_catalogue._CATALOGUES

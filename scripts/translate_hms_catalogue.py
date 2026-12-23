@@ -4,11 +4,11 @@ BambuStudio ships sixteen languages and Ukrainian is not among them, so this one
 is ours to make.
 
 ⚠️ **Deduplicate for translation, never for storage.** The stored files stay
-per-model and un-deduplicated — 879 codes carry different text on different
+per-model and un-deduplicated — 1 271 codes carry different text on different
 machines (see ``backend/app/data/hms/README.md``). But the same sentence repeats
-across up to seven models: 36 522 stored strings are 6 378 distinct ones, so
-translating the distinct set and expanding it back costs a fifth of the work for
-an identical result.
+across models: 65 927 stored strings are 8 411 distinct ones, so translating the
+distinct set and expanding it back costs an eighth of the work for an identical
+result.
 
 The translation itself does not happen here. ``--export`` writes every distinct
 string to a work file for a translator — human or machine — and ``--import``
@@ -58,6 +58,19 @@ def load_english() -> dict[str, dict[str, str]]:
     return out
 
 
+def load_translated(catalogues: dict[str, dict[str, str]]) -> dict[str, str]:
+    """``{english: ukrainian}`` of what ``uk/`` already holds.
+
+    Safe to pair by code: the importer drops the Ukrainian of a code whose English changed.
+    """
+    pairs: dict[str, str] = {}
+    for prefix, catalogue in catalogues.items():
+        path = UK_DIR / f"{prefix}.json"
+        ukrainian = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        pairs.update({catalogue[code]: text for code, text in ukrainian.items() if code in catalogue})
+    return pairs
+
+
 def distinct_strings(catalogues: dict[str, dict[str, str]]) -> set[str]:
     """Every different sentence across every model, once."""
     return {text for catalogue in catalogues.values() for text in catalogue.values()}
@@ -102,11 +115,12 @@ def main() -> None:
 
     if args.export:
         strings = sorted(distinct_strings(catalogues))
-        existing: dict[str, str] = {}
+        existing = load_translated(catalogues)
         if WORK_FILE.exists():
             # Keep work already done: a BS refresh adds strings, it does not
             # invalidate the ones already translated.
-            existing = json.loads(WORK_FILE.read_text(encoding="utf-8"))
+            work = json.loads(WORK_FILE.read_text(encoding="utf-8"))
+            existing.update({text: translated for text, translated in work.items() if translated.strip()})
         WORK_FILE.parent.mkdir(parents=True, exist_ok=True)
         WORK_FILE.write_text(
             json.dumps({s: existing.get(s, "") for s in strings}, ensure_ascii=False, indent=1) + "\n",
@@ -122,12 +136,16 @@ def main() -> None:
     if not WORK_FILE.exists():
         raise SystemExit(f"No work file at {WORK_FILE} — run with --export first")
 
-    translations = json.loads(WORK_FILE.read_text(encoding="utf-8"))
+    # What ``uk/`` holds stays: a work file with only the new sentences must not erase the rest.
+    work = json.loads(WORK_FILE.read_text(encoding="utf-8"))
+    translations = load_translated(catalogues) | {text: done for text, done in work.items() if done.strip()}
     UK_DIR.mkdir(parents=True, exist_ok=True)
     result = expand(catalogues, translations)
     for prefix, catalogue in result.items():
         dest = UK_DIR / f"{prefix}.json"
-        dest.write_text(json.dumps(catalogue, ensure_ascii=False, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+        dest.write_text(
+            json.dumps(catalogue, ensure_ascii=False, indent=0, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
         print(f"  {prefix}: {len(catalogue):>5} translated -> {dest.relative_to(REPO_ROOT)}")
     if not result:
         print("  nothing translated yet — fill in the work file first")

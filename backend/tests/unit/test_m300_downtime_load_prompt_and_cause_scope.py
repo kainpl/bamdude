@@ -162,4 +162,4 @@ async def test_the_seed_is_once_and_keeps_the_farms_own_rows(migrated):
 
 def test_every_seeded_code_is_named_by_the_catalogue():
     for pattern in m300.SEED_PATTERNS:
-        assert catalogue_text(pattern), pattern
+        assert catalogue_text(pattern, "en"), pattern

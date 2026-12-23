@@ -42,7 +42,7 @@ def matches(pattern: str, full_code: str) -> bool:
 
 
 @lru_cache(maxsize=512)
-def catalogue_text(pattern: str, lang: str = "en") -> str | None:
+def catalogue_text(pattern: str, lang: str) -> str | None:
     """The HMS catalogue's text of a code ``pattern`` matches, in ``lang`` (English under a missing
     translation): the lowest matching code of the first model, by model prefix, that knows one —
     an example of what the pattern covers. None when no shipped catalogue knows a matching code."""

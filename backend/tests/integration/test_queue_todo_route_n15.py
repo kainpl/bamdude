@@ -338,7 +338,7 @@ class TestAPrintPausedForFilament:
 
         entry = _entries(body, a.id)["filament_runout"]
         assert entry["jobs"] == [{"queue": "printer", "id": row.id, "name": "Bracket", "can_start": False}]
-        assert entry["detail"] == describe("094", RUNOUT, RUNOUT)
+        assert entry["detail"] == describe("094", RUNOUT, RUNOUT, "en")
         uk = (await async_client.get(URL, headers={"X-BamDude-Language": "uk"})).json()
         assert _entries(uk, a.id)["filament_runout"]["detail"] == describe("094", RUNOUT, RUNOUT, "uk")
         (filament,) = entry["filaments"]

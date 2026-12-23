@@ -27,6 +27,7 @@ from backend.app.core.database import get_db
 from backend.app.core.filament_scope import writer_filament_scope
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import request_printer_scope, request_scope_kind
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.models.printer import Printer
@@ -336,7 +337,8 @@ def _enrich_response(item: PrintQueueItem, fresh_shares: frozenset[int] = frozen
         "status": item.status,
         "started_at": item.started_at,
         "completed_at": item.completed_at,
-        "error_message": item.error_message,
+        # Stored as raised, in English; said to this reader in theirs.
+        "error_message": translate_sentence(item.error_message, refusal_language()),
         "created_at": item.created_at,
         "batch_id": item.batch_id,
         # User tracking (Issue #206)
@@ -691,7 +693,6 @@ async def queue_todo(
     key restricted to printers never sees them -- the farm-wide AutoQueue is closed to it (``api_key_scope``).
     """
     from backend.app.core.permissions import Permission as P
-    from backend.app.i18n import api_errors
     from backend.app.models.auto_queue import AutoQueueItem
     from backend.app.models.library import LibraryFile
     from backend.app.models.spool import Spool
@@ -853,7 +854,7 @@ async def queue_todo(
         if own_only:
             printing_query = printing_query.where(PrintQueueItem.created_by_id == user.id)
         printing = {row.queue_id: row for row in (await db.execute(printing_query)).scalars().all()}
-        language = api_errors.refusal_language()
+        language = refusal_language()
         for pid in paused_ids:
             row = printing.get(pid)
             if own_only and row is None and not any(pid in job.printer_ids for job in jobs):

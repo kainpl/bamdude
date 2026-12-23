@@ -1,10 +1,10 @@
 """Ukrainian descriptions, and the deduplication that makes them affordable.
 
 ⚠️ **Deduplicate for TRANSLATION, never for storage.** The stored files stay
-per-model and un-deduplicated — 879 codes carry different text on different
+per-model and un-deduplicated — 1 271 codes carry different text on different
 machines, so a merged catalogue would describe the wrong mechanism. But the same
-sentence repeats across up to seven models: 36 522 stored strings are only 6 378
-distinct ones, so translating the distinct set and expanding it back is a fifth
+sentence repeats across models: 65 927 stored strings are only 8 411
+distinct ones, so translating the distinct set and expanding it back is an eighth
 of the work for an identical result.
 
 BambuStudio ships sixteen languages and Ukrainian is not among them, so this one
@@ -13,6 +13,10 @@ is ours to make.
 
 from __future__ import annotations
 
+import json
+import sys
+
+from scripts import translate_hms_catalogue
 from scripts.translate_hms_catalogue import distinct_strings, expand
 
 
@@ -66,3 +70,26 @@ class TestPuttingThemBack:
         translations = {"Nozzle clogged": "Сопло забите", "Bed not level": "   "}
 
         assert expand(catalogues, translations) == {"20P": {"AAAA": "Сопло забите"}}
+
+
+def test_an_import_of_the_new_sentences_keeps_the_old_translations(tmp_path, monkeypatch) -> None:
+    """A work file with only what a refresh added used to erase everything translated before it."""
+    (tmp_path / "uk").mkdir()
+    (tmp_path / "20P.json").write_text(
+        json.dumps({"AAAA": "Nozzle clogged", "BBBB": "Bed not level"}), encoding="utf-8"
+    )
+    (tmp_path / "uk" / "20P.json").write_text(json.dumps({"AAAA": "Сопло забите"}), encoding="utf-8")
+    work = tmp_path / "work.json"
+    work.write_text(json.dumps({"Bed not level": "Стіл не рівний"}), encoding="utf-8")
+    monkeypatch.setattr(translate_hms_catalogue, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(translate_hms_catalogue, "EN_DIR", tmp_path)
+    monkeypatch.setattr(translate_hms_catalogue, "UK_DIR", tmp_path / "uk")
+    monkeypatch.setattr(translate_hms_catalogue, "WORK_FILE", work)
+    monkeypatch.setattr(sys, "argv", ["translate", "--import"])
+
+    translate_hms_catalogue.main()
+
+    assert json.loads((tmp_path / "uk" / "20P.json").read_text(encoding="utf-8")) == {
+        "AAAA": "Сопло забите",
+        "BBBB": "Стіл не рівний",
+    }

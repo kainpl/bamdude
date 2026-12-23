@@ -660,7 +660,7 @@ class Uplink:
         language its viewer chose, and a farm has no say in that. The catalogue
         is per model and cached; ``device_of`` answers ``""`` for a printer the
         manager has no info on, which ``describe`` turns into ``None`` — never
-        a guess, because 879 codes describe different mechanisms on different
+        a guess, because 1 271 codes describe different mechanisms on different
         machines.
         """
         try:

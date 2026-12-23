@@ -40,8 +40,8 @@ it writes and a test that pins its output shape.
 |---|---|
 | `sync_printer_configs.py` | Re-copies BambuStudio's `resources/printers/*.json` into `backend/app/data/printers/`. Byte-for-byte; a diff means BS changed a model. |
 | `distill_filament_catalog.py` | Builds `backend/app/data/filament_catalog/{bambu,orca}.json` from a BambuStudio / OrcaSlicer checkout. |
-| `import_hms_catalogue.py` | Imports HMS error descriptions into `backend/app/data/hms/`. ⚠️ Fetches the half BambuStudio does not package directly from Bambu — "BS didn't ship it" is not "it doesn't exist". |
-| `translate_hms_catalogue.py` | `--export` collects the untranslated HMS strings, `--import` lays the Ukrainian back in. Reads the catalogue list off the directory, never a hardcoded prefix list. |
+| `import_hms_catalogue.py` | Imports HMS error descriptions into `backend/app/data/hms/`. ⚠️ Bambu's live answer goes over the packaged file for every model; no code we ship is ever removed, and a reworded one loses its Ukrainian until it is translated again. |
+| `translate_hms_catalogue.py` | `--export` collects the untranslated HMS strings, `--import` lays the Ukrainian in beside the existing one. Reads the catalogue list off the directory, never a hardcoded prefix list. |
 | `update_hms_actions.py` | Refreshes `backend/app/data/hms_actions.json` (which buttons an HMS error offers) from Bambu's endpoint. |
 | `extract_slicer_process_schema.py` | Reads a slicer's process tab – options, pages, modes and the rules it greys out or hides options by – from its own C++ sources at the sidecar's release into `frontend/src/data/slicer/<slicer>/`. Development only; see `frontend/src/data/slicer/README.md`. |
 | `extract_slicer_filament_schema.py` | Reads a slicer's Filament tab – options, pages, lines, the override check boxes and the rules it greys out, hides or renames by – from its own C++ sources at the sidecar's release into `frontend/src/data/slicer/<slicer>/filament-*.json`, reusing the process extractor's C++ reading. Development only; see `frontend/src/data/slicer/README.md`. |

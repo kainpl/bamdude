@@ -48,6 +48,7 @@ from backend.app.core.printer_scope import (
 )
 from backend.app.core.timezones import client_timezone, zone_key, zone_named
 from backend.app.core.websocket import ws_manager
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.product import ProductPart
@@ -368,7 +369,7 @@ def archive_to_response(
         # Queue attribution (m019) + verbose error_message twin for failures.
         "queue_id": archive.queue_id,
         "batch_id": archive.batch_id,
-        "error_message": archive.error_message,
+        "error_message": translate_sentence(archive.error_message, refusal_language()),
         "created_at": archive.created_at,
         # User tracking (Issue #206)
         "created_by_id": archive.created_by_id,

@@ -1522,6 +1522,29 @@ class TestQueueRetryEndpoint:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_a_failure_is_read_in_the_readers_language(
+        self, async_client: AsyncClient, queue_item_factory, db_session
+    ):
+        """The reason is stored as it was raised, in English, on the job and on its archive."""
+        from backend.app.models.archive import PrintArchive
+
+        stored = (
+            "The printer refused to start the print and reported no error code. Check the printer's screen, "
+            "then start the job again."
+        )
+        item = await queue_item_factory(status="failed", error_message=stored)
+        archive = await db_session.get(PrintArchive, item.archive_id)
+        archive.error_message = stored
+        await db_session.commit()
+
+        for url in (f"/api/v1/queue/{item.id}", f"/api/v1/archives/{archive.id}"):
+            english = await async_client.get(url, headers={"X-BamDude-Language": "en"})
+            ukrainian = await async_client.get(url, headers={"X-BamDude-Language": "uk"})
+            assert english.json()["error_message"] == stored
+            assert ukrainian.json()["error_message"].startswith("Принтер відмовився починати друк")
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_retry_cancelled_item_flips_to_pending(
         self, async_client: AsyncClient, queue_item_factory, db_session
     ):

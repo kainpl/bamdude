@@ -137,6 +137,6 @@ async def test_the_seed_is_once_and_keeps_the_farms_own_row(migrated):
 
 
 def test_every_seeded_code_is_named_by_the_catalogue():
-    assert catalogue_text("12FF800000020001") == "The filament on the spool holder may be tangled or stuck."
+    assert catalogue_text("12FF800000020001", "en") == "The filament on the spool holder may be tangled or stuck."
     for pattern in m289.SEED_PATTERNS:
-        assert catalogue_text(pattern), pattern
+        assert catalogue_text(pattern, "en"), pattern

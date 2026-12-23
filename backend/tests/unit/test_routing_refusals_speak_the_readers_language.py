@@ -155,7 +155,7 @@ def test_a_busy_git_restore_answers_its_reader(monkeypatch, door, busy, english)
 
 _TRANSLATORS = {"translate_sentence", "translate_detail"}
 
-# Text stored for everyone: the system language, on purpose.
+# Text stored or sent to everyone: the system language, on purpose.
 _STORED = {
     ("backend/app/services/virtual_printer/lifecycle.py", "VPDrainRefused.__init__"): "a Git restore logs str(exc)",
     # G04 · N29: the network sender is a background worker; what it writes into label_jobs.error is
@@ -163,6 +163,8 @@ _STORED = {
     ("backend/app/services/label_sender.py", "bad_settings_text"): "a network label job's stored failure",
     ("backend/app/services/label_sender.py", "failure_text"): "a network label job's stored failure",
     ("backend/app/services/label_sender.py", "interrupted_text"): "a network label job's stored failure",
+    ("backend/app/services/background_dispatch.py", "_in_system_language"): "one broadcast for every viewer",
+    ("backend/app/services/notification_service.py", "NotificationService.on_queue_job_failed"): "a notification",
 }
 
 

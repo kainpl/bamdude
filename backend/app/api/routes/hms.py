@@ -26,7 +26,7 @@ async def get_hms_descriptions(
 
     ⚠️ ``device`` is a model prefix, not a printer id — the same key
     ``hms_actions`` uses. An unknown one answers an empty map rather than
-    another model's text: 879 codes mean different things on different machines.
+    another model's text: 1 271 codes mean different things on different machines.
     """
     return {
         "device": device.upper(),
