@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spool_usage_history import AMS_SYNC_STATUS, RUNOUT_STATUS, SpoolUsageHistory
+from backend.app.services.filament_cost import usage_cost
 from backend.app.services.print_usage_journal import without_stale_refill_runouts
 from backend.app.utils.filament_remaining import usable_remain_percent
 from backend.app.utils.tray_ids import (
@@ -1483,10 +1484,7 @@ async def apply_runout_zero_corrections(
         if tail > 0:
             spool.weight_used = float(label)
             spool.last_used = datetime.now(timezone.utc)
-            cost = None
-            cost_per_kg = spool.cost_per_kg if spool.cost_per_kg is not None else default_filament_cost
-            if cost_per_kg > 0:
-                cost = round((tail / 1000.0) * cost_per_kg, 2)
+            cost = usage_cost(tail, spool.cost_per_kg, default_filament_cost)
             db.add(
                 SpoolUsageHistory(
                     spool_id=spool.id,
@@ -2268,10 +2266,7 @@ async def _on_print_complete(
                     await _warn_if_low_stock(db, spool, printer_id, _global_tray_id(ams_id, tray_id))
 
                     # Calculate cost for this usage
-                    cost = None
-                    cost_per_kg = spool.cost_per_kg if spool.cost_per_kg is not None else default_filament_cost
-                    if cost_per_kg > 0:
-                        cost = round((weight_grams / 1000.0) * cost_per_kg, 2)
+                    cost = usage_cost(weight_grams, spool.cost_per_kg, default_filament_cost)
 
                     # Insert usage history record
                     history = SpoolUsageHistory(
@@ -2348,7 +2343,9 @@ async def _on_print_complete(
             untracked_grams = max(0.0, effective_grams - tracked_grams)
             if untracked_grams > 0 and default_filament_cost > 0:
                 total_cost += (untracked_grams / 1000.0) * default_filament_cost
-            if total_cost > 0:
+            # Free or very cheap spools total 0.00: still this print's cost, not the farm-rate estimate the
+            # archive was created with (upstream #4011). Rows without a price leave that estimate alone.
+            if total_cost > 0 or any(r.get("cost") is not None for r in results):
                 archive.cost = round(total_cost, 2)
             if effective_grams != (archive.filament_used_grams or 0):
                 archive.filament_used_grams = effective_grams
@@ -3040,10 +3037,7 @@ async def _track_from_3mf(
 
                 percent = round(segment_grams / (spool.label_weight or 1000) * 100)
 
-                cost = None
-                cost_per_kg = spool.cost_per_kg if spool.cost_per_kg is not None else default_filament_cost
-                if cost_per_kg > 0:
-                    cost = round((segment_grams / 1000.0) * cost_per_kg, 2)
+                cost = usage_cost(segment_grams, spool.cost_per_kg, default_filament_cost)
 
                 history = SpoolUsageHistory(
                     spool_id=spool.id,
@@ -3303,10 +3297,7 @@ async def _track_from_3mf(
                 await _warn_if_low_stock(db, spool, printer_id, global_tray_id)
 
                 percent = round(segment_grams / (spool.label_weight or 1000) * 100)
-                cost = None
-                cost_per_kg = spool.cost_per_kg if spool.cost_per_kg is not None else default_filament_cost
-                if cost_per_kg > 0:
-                    cost = round((segment_grams / 1000.0) * cost_per_kg, 2)
+                cost = usage_cost(segment_grams, spool.cost_per_kg, default_filament_cost)
 
                 db.add(
                     SpoolUsageHistory(
@@ -3397,10 +3388,7 @@ async def _track_from_3mf(
         percent = round(weight_grams / (spool.label_weight or 1000) * 100)
 
         # Calculate cost for this usage
-        cost = None
-        cost_per_kg = spool.cost_per_kg if spool.cost_per_kg is not None else default_filament_cost
-        if cost_per_kg > 0:
-            cost = round((weight_grams / 1000.0) * cost_per_kg, 2)
+        cost = usage_cost(weight_grams, spool.cost_per_kg, default_filament_cost)
 
         # Insert usage history record
         history = SpoolUsageHistory(

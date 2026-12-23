@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.project import Project
+from backend.app.models.settings import Settings
 from backend.app.models.spool import Spool
 from backend.app.models.spool_usage_history import SpoolUsageHistory
 
@@ -315,3 +316,97 @@ class TestNoPriceChangeMovesNothing:
 
         assert response.json()["rows_changed"] == 1
         assert [r.cost for r in await _fresh(db_session, SpoolUsageHistory, [row_id])] == [0.06]
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+class TestAFreeSpool:
+    """0 /kg is a price (upstream #4011). A print off a free spool used to keep the farm-rate estimate."""
+
+    @pytest.fixture
+    async def booked_before(self, db_session, printer_factory, archive_factory):
+        """100 g off a spool priced 0, as it was booked before: a row with no cost, the estimate at 25 /kg."""
+        db_session.add(Settings(key="default_filament_cost", value="25"))
+        printer = await printer_factory()
+        spool = await _spool(db_session, 0.0, weight_used=100.0)
+        archive = await archive_factory(printer.id, print_name="Free", filament_used_grams=100.0, cost=2.5)
+        row = await _row(db_session, spool, archive, 100.0, None)
+        await db_session.commit()
+        return spool, archive, row
+
+    async def _figures(self, db_session, archive_id, row_id):
+        (archive,) = await _fresh(db_session, PrintArchive, [archive_id])
+        (row,) = await _fresh(db_session, SpoolUsageHistory, [row_id])
+        return archive.cost, row.cost
+
+    async def test_repricing_makes_the_print_free(self, async_client: AsyncClient, db_session, booked_before):
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+
+        preview = (await async_client.post(URL, json={"spool_id": spool_id, "dry_run": True})).json()
+        assert (preview["rows_changed"], preview["archives_changed"]) == (1, 1)
+        assert await self._figures(db_session, archive_id, row_id) == (2.5, None)
+
+        applied = await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+        assert applied.status_code == 200, applied.text
+        assert await self._figures(db_session, archive_id, row_id) == (0.0, 0.0)
+
+        again = (await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})).json()
+        assert (again["rows_changed"], again["archives_changed"]) == (0, 0)
+
+    async def test_a_price_typed_later_replaces_the_estimate_and_is_not_added_to_it(
+        self, async_client: AsyncClient, db_session, booked_before
+    ):
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+        spool.cost_per_kg = 20.0
+        await db_session.commit()
+
+        await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+
+        assert await self._figures(db_session, archive_id, row_id) == (2.0, 2.0)
+
+    async def test_the_grams_no_row_covers_keep_their_share_of_the_estimate(
+        self, async_client: AsyncClient, db_session, booked_before
+    ):
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+        row.weight_used = 60.0
+        await db_session.commit()
+
+        await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+
+        assert await self._figures(db_session, archive_id, row_id) == (1.0, 0.0)
+
+    async def test_a_print_without_any_cost_gets_zero(self, async_client: AsyncClient, db_session, booked_before):
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+        archive.cost = None
+        await db_session.commit()
+
+        await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+
+        assert await self._figures(db_session, archive_id, row_id) == (0.0, 0.0)
+
+    async def test_a_cost_a_person_typed_stays(self, async_client: AsyncClient, db_session, booked_before):
+        spool, archive, row = booked_before
+        spool_id, archive_id, row_id = spool.id, archive.id, row.id
+        archive.cost = 7.0
+        await db_session.commit()
+
+        await async_client.post(URL, json={"spool_id": spool_id, "dry_run": False})
+
+        assert await self._figures(db_session, archive_id, row_id) == (7.0, 0.0)
+
+    async def test_recalculate_costs_reads_a_free_total_as_a_price(
+        self, async_client: AsyncClient, db_session, booked_before
+    ):
+        _spool_row, archive, row = booked_before
+        archive_id, row_id = archive.id, row.id
+        row.cost = 0.0
+        await db_session.commit()
+
+        response = await async_client.post("/api/v1/statistics/recalculate-costs")
+
+        assert response.status_code == 200, response.text
+        assert await self._figures(db_session, archive_id, row_id) == (0.0, 0.0)
