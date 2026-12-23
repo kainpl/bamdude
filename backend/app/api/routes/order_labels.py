@@ -237,7 +237,7 @@ async def preview_order_label_job(
     device = await _load_device(db, body.device_id)
     spec = await resolve_template(db, device, body.template_id, subject="order")
     contexts = await _contexts(request, db, user, creds, [body.order])
-    png, warnings = await draw(render_job_png, spec, contexts[0], **render_options(device))
+    png, warnings = await draw(render_job_png, spec, contexts[0], **render_options(spec, device))
     headers = {"Content-Length": str(len(png)), "Cache-Control": "no-store"}
     if warnings:
         headers.update(warning_headers(warnings))
