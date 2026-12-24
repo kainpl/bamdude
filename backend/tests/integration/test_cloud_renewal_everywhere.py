@@ -329,3 +329,21 @@ async def test_stock_process_lookup_does_not_renew_a_slices_credential(async_cli
     assert not await slicer_presets.is_stock_bambu_process(db_session, user, PresetRef(source="cloud", id="public"))
     assert fake.count("POST", REFRESH) == 0
     assert await _stored(db_session, user.id) == ("acc", "ref", False)
+
+
+async def test_a_filament_preset_names_the_vendor_it_carries(async_client, db_session, bambu):
+    """The spool form's Brand list reads it: a person's own preset is named after the printer as well."""
+    await _sign_in(db_session)
+    own = [
+        {"setting_id": "P1", "name": "A1 Mini Sunlu PETG", "filament_vendor": "Sunlu"},
+        {"setting_id": "P2", "name": "P1S Sunlu PETG", "filament_vendor": ["Sunlu"]},
+        {"setting_id": "P3", "name": "X2D Sunlu PETG", "filament_vendor": None},
+        {"setting_id": "P4", "name": "Sunlu PETG"},
+    ]
+    listing = {**LISTING, "filament": {"private": own, "public": []}}
+    bambu({("GET", SETTINGS): (200, listing)})
+
+    response = await async_client.get("/api/v1/cloud/filaments")
+
+    assert response.status_code == 200, response.text
+    assert [preset["filament_vendor"] for preset in response.json()] == ["Sunlu", "Sunlu", None, None]

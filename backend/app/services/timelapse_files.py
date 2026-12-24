@@ -153,24 +153,30 @@ async def list_timelapse_videos(printer, *, automatic: bool = False) -> tuple[li
 
 async def _list_both_media(printer, *, automatic: bool = False) -> tuple[list[dict], str | None, bool]:
     """``(videos, source, answered)`` — the listing, and whether every medium asked replied."""
-    from backend.app.services.bambu_ftp import LISTING_COMPLETE, LISTING_MISSING, LISTING_SLOW, list_directory_async
+    from backend.app.services.bambu_ftp import LISTING_COMPLETE, LISTING_MISSING, LISTING_SLOW, walk_directories_async
 
     card_answered = True
     card_skipped = automatic and _held_back(printer)
     if card_skipped:
         logger.info("[TIMELAPSE] %s has an FTP retry delay — the automatic scan skips the card", printer.name)
         card_answered = False
-    for directory in () if card_skipped else FTP_TIMELAPSE_DIRS:
+    listings = []
+    if not card_skipped:
         try:
-            listing = await list_directory_async(
-                printer.ip_address, printer.access_code, directory, printer_model=printer.model, prove_missing=True
+            # One session for the whole card, up to the first directory with videos.
+            listings = await walk_directories_async(
+                printer.ip_address,
+                printer.access_code,
+                FTP_TIMELAPSE_DIRS,
+                stop_at=lambda listing: bool(_videos_only(listing.entries)),
+                printer_model=printer.model,
             )
-        except Exception as exc:  # noqa: BLE001 — an error is no answer (G10 CR2), not an empty directory
-            logger.debug("[TIMELAPSE] %s failed on %s: %s", directory, printer.name, exc)
+        except Exception as exc:  # noqa: BLE001 — an error is no answer (G10 CR2), not an empty card
+            logger.debug("[TIMELAPSE] The card walk failed on %s: %s", printer.name, exc)
             card_answered = False
-            continue
+    for listing in listings:
         if listing.status not in (LISTING_COMPLETE, LISTING_MISSING):
-            # ⚠️ Stop the whole FTP leg, not just this directory. The printer's
+            # ⚠️ The walk ended here, not just this directory. The printer's
             # FTP daemon can wedge — a live X2D did, and stayed unreachable
             # until it was restarted — and every remaining directory then costs
             # another full timeout for the same answer. Four of them delayed a
@@ -197,7 +203,7 @@ async def _list_both_media(printer, *, automatic: bool = False) -> tuple[list[di
                 "external": MEDIUM_ANSWERED if card_answered else MEDIUM_UNAVAILABLE,
                 "internal": MEDIUM_NOT_ASKED,
             }
-            return videos, directory, card_answered
+            return videos, listing.path, card_answered
     if card_answered:
         _note_answered(printer)
     card_state = MEDIUM_NOT_ASKED if card_skipped else MEDIUM_ANSWERED if card_answered else MEDIUM_UNAVAILABLE

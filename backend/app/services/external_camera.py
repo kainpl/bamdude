@@ -77,6 +77,22 @@ def capture_in_flight(url: str, camera_type: str, snapshot_url: str | None = Non
     return task is not None and not task.done()
 
 
+async def wait_for_running_capture(url: str, camera_type: str, timeout: float) -> None:
+    """Wait, for at most ``timeout`` s, for one-shot captures reading this very stream (upstream #4063).
+
+    A capture through the camera's own snapshot URL reads another endpoint and holds nothing. The capture is
+    not cancelled: its own callers still want the frame.
+    """
+    running = {
+        task
+        for (its_url, its_type, snapshot_url), task in _inflight_captures.items()
+        if (its_url, its_type) == (url, camera_type) and not snapshot_url and not task.done()
+    }
+    if running:
+        logger.info("Camera live view waits for a one-shot capture to finish")
+        await asyncio.wait(running, timeout=timeout)
+
+
 def _discard_inflight_capture(key: tuple[str, str, str | None], task: "asyncio.Task") -> None:
     """Done-callback: drop the finished task, guarded on identity so a slow task
     cannot evict the successor that registered for the same key. Also retrieves
@@ -918,6 +934,11 @@ async def _stream_mjpeg(url: str) -> AsyncGenerator[bytes, None]:
         logger.error("MJPEG stream error: %s", e)
 
 
+# How long an RTSP session may be silent before it is ended; a known camera's first frame has less
+# (``CameraProfile.rtsp_first_frame_timeout``).
+_RTSP_READ_TIMEOUT = 30.0
+
+
 async def _stream_rtsp(
     url: str,
     fps: int,
@@ -1044,10 +1065,15 @@ async def _stream_rtsp(
             buffer = b""
             jpeg_start = b"\xff\xd8"
             jpeg_end = b"\xff\xd9"
+            # A session that hangs at its start is given up early instead of leaving the view blank.
+            first_frame_timeout = _RTSP_READ_TIMEOUT if profile is None else profile.rtsp_first_frame_timeout
+            delivered = False
 
             while True:
                 try:
-                    chunk = await asyncio.wait_for(process.stdout.read(8192), timeout=30.0)
+                    chunk = await asyncio.wait_for(
+                        process.stdout.read(8192), timeout=_RTSP_READ_TIMEOUT if delivered else first_frame_timeout
+                    )
 
                     if not chunk:
                         break
@@ -1076,10 +1102,11 @@ async def _stream_rtsp(
                             return
                         frame = buffer[: end_idx + 2]
                         buffer = buffer[end_idx + 2 :]
+                        delivered = True
                         yield frame
 
                 except TimeoutError:
-                    logger.warning("RTSP stream read timeout")
+                    logger.warning("RTSP stream read timeout%s", "" if delivered else ", no first frame")
                     break
 
     except asyncio.CancelledError:

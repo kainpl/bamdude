@@ -29,7 +29,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
@@ -47,6 +47,7 @@ from backend.app.schemas.makerworld import (
     MakerWorldImportResponse,
     MakerWorldImportsPage,
     MakerWorldImportsPaginationMeta,
+    MakerWorldLibraryStatusRequest,
     MakerWorldRecentImport,
     MakerWorldResolvedModel,
     MakerWorldResolveRequest,
@@ -364,6 +365,39 @@ async def resolve_url(
         already_imported_library_ids=already_imported,
         already_imported_by_profile_id=already_imported_by_profile,
     )
+
+
+@router.post("/library-status", response_model=dict[str, list[int]])
+async def library_status(
+    body: MakerWorldLibraryStatusRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(makerworld_provider.view_permission),
+):
+    """Which of these models the library already holds: model id → the ids of its files the caller may read.
+
+    Every asked id is in the answer, with an empty list when nothing matches. Read from the database alone,
+    by ``resolve``'s own rule of what belongs to a model: a page of a collection asks about hundreds at once,
+    and MakerWorld answers that many requests with 429 (upstream #3527).
+    """
+    from backend.app.api.routes.library import library_file_name_visible
+    from backend.app.api.routes.library_thumbnail_jobs import request_authority
+
+    held: dict[str, list[int]] = {str(model_id): [] for model_id in body.model_ids}
+    if not held:
+        return held
+    access = await read_access(db, authority=await request_authority(request, current_user))
+    rows = await db.execute(
+        select(LibraryFile.id, LibraryFile.source_url)
+        .where(
+            or_(*(makerworld_provider.source_url_filter(LibraryFile.source_url, model_id) for model_id in held)),
+            library_file_name_visible(access.scope, access.user_id),
+        )
+        .order_by(LibraryFile.id)
+    )
+    for file_id, source_url in rows:
+        held[makerworld_provider.parse_url(source_url).external_id].append(file_id)
+    return held
 
 
 @router.post("/import", response_model=MakerWorldImportResponse)

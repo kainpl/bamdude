@@ -14,6 +14,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 
 from backend.app.services.measurement_buffer import measurement_buffer
+from backend.app.utils.mqtt_connect import wait_until_connected
 from backend.app.utils.paho_teardown import retire_paho_client
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ class MQTTSmartPlugService:
             self.client.loop_start()
 
             # Wait briefly for connection
-            await asyncio.sleep(1.0)
+            await wait_until_connected(lambda: self.connected)
 
             if self.connected:
                 logger.info("MQTT smart plug service connected to %s:%s", self._broker, self._port)

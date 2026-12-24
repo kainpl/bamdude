@@ -6,7 +6,7 @@
  * cache values from overwriting usage-tracked weight data on the backend.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
 import { render } from '../utils';
 import { SpoolFormModal } from '../../components/SpoolFormModal';
@@ -28,6 +28,7 @@ vi.mock('../../api/client', () => ({
     updateSpoolmanInventorySpool: vi.fn().mockResolvedValue({ id: 1 }),
     getFilamentFamilies: vi.fn().mockResolvedValue([]),
     getFilamentInfo: vi.fn().mockResolvedValue({}),
+    getPresetNozzleRange: vi.fn().mockResolvedValue({ nozzle_temp_min: null, nozzle_temp_max: null, source: null }),
     triggerFilamentPresetSync: vi.fn().mockResolvedValue({ queued: true }),
     getSettings: vi.fn().mockResolvedValue({}),
     getUiPreferences: vi.fn().mockResolvedValue({}),
@@ -906,5 +907,50 @@ describe('SpoolFormModal preset identity', () => {
     expect(vi.mocked(api.createSpool).mock.calls[0][0]).toMatchObject({
       filament_family_id: null, slicer_filament: null, slicer_filament_name: null,
     });
+  });
+});
+
+describe('SpoolFormModal brand', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.mocked(api.getColorCatalog).mockResolvedValue([{ id: 1, manufacturer: 'Sunlu', color_name: 'Black', hex_color: '#000000', material: 'PETG', is_default: true }] as never);
+    vi.mocked(api.getCloudStatus).mockResolvedValue({ is_authenticated: true } as never);
+    vi.mocked(api.getFilamentPresets).mockResolvedValue([
+      { setting_id: 'P1', name: 'A1 Mini Sunlu PETG', type: 'filament', version: null, user_id: '1', updated_time: null, is_custom: true, filament_vendor: 'Sunlu' },
+      { setting_id: 'P2', name: 'P1S Sunlu PLA', type: 'filament', version: null, user_id: '1', updated_time: null, is_custom: true, filament_vendor: 'Sunlu Labs' },
+    ]);
+  });
+
+  afterEach(() => {
+    vi.mocked(api.getColorCatalog).mockResolvedValue([]);
+    vi.mocked(api.getCloudStatus).mockResolvedValue({ is_authenticated: false } as never);
+    vi.mocked(api.getFilamentPresets).mockResolvedValue([]);
+    vi.mocked(api.getFilamentFamilies).mockResolvedValue([]);
+  });
+
+  it('lists a brand once and never the name of a preset', async () => {
+    render(<SpoolFormModal isOpen onClose={vi.fn()} currencySymbol="$" />);
+    const brand = screen.getByPlaceholderText('Search brand...');
+    fireEvent.focus(brand);
+    fireEvent.change(brand, { target: { value: 'sunlu' } });
+
+    // The second preset's vendor shows that the presets have reached the list.
+    await screen.findByRole('button', { name: 'Sunlu Labs' });
+    expect(screen.getAllByRole('button', { name: /sunlu/i }).map((entry) => entry.textContent)).toEqual([
+      'Sunlu', 'Sunlu Labs', expect.stringContaining('sunlu'),
+    ]);
+  });
+
+  it('takes the brand of a picked family in the spelling of the list', async () => {
+    vi.mocked(api.getFilamentFamilies).mockResolvedValue([
+      { filament_id: 'GFSNL08', ecosystem: 'bambu', alias: 'SUNLU PETG', vendor: 'SUNLU', filament_type: 'PETG', origin: 'system' },
+    ] as never);
+    render(<SpoolFormModal isOpen onClose={vi.fn()} currencySymbol="$" />);
+    await waitFor(() => expect(api.getColorCatalog).toHaveBeenCalled());
+    fireEvent.click(screen.getByText(/link a filament family/i).closest('button')!);
+    fireEvent.click(await screen.findByRole('option', { name: /SUNLU PETG/ }));
+
+    expect(screen.getByPlaceholderText('Search brand...')).toHaveValue('Sunlu');
   });
 });

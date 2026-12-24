@@ -573,3 +573,13 @@ class TestGetProfile:
         )
         with pytest.raises(OrcaCloudError, match="not found"):
             await svc.get_profile("missing")
+
+
+def test_an_orca_filament_preset_names_the_vendor_it_carries():
+    from backend.app.api.routes.orca_cloud import _orca_to_setting
+
+    def vendor(**content):
+        return _orca_to_setting({"id": "u-1", "name": "X", "content": {"type": "filament", **content}}).filament_vendor
+
+    assert vendor(filament_vendor=["Sunlu"]) == vendor(filament_vendor='"Sunlu"') == "Sunlu"
+    assert vendor(filament_vendor=[""]) is vendor() is None

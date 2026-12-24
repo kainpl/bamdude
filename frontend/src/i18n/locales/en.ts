@@ -2547,6 +2547,8 @@ export default {
       downloadRecovered: '3MF downloaded from printer and attached',
       downloadRetryFailed: 'Retry failed - printer FTP unreachable or file no longer on SD',
       downloadRetryInProgress: 'Another retry is already running for this archive - please wait',
+      printFileAttached: 'Print file attached: {{filename}}',
+      failedAttachPrintFile: 'Failed to attach the print file',
       source3mfRemoved: 'Source 3MF removed',
       failedRemoveSource3mf: 'Failed to remove source 3MF',
       f3dAttached: 'F3D attached: {{filename}}',
@@ -2577,6 +2579,7 @@ export default {
     menu: {
       saveToLibrary: 'Save to library',
       retryDownload: 'Retry 3MF download',
+      attachPrintFile: 'Attach print file',
       print: 'Print',
       schedule: 'Schedule',
       openInBambuStudio: 'Open in Slicer',
@@ -8038,6 +8041,8 @@ export default {
     tabMakerworld: 'MakerWorld',
     tabManyfold: 'Manyfold',
     tabDrukarmy: 'PrintArmy',
+    sharedNoLink: 'What was shared has no link in it.',
+    sharedNoPermission: 'You do not have permission to open MakerWorld links.',
   },
   manyfold: {
     description: 'Browse and search your Manyfold library and import its files to slice and print them.',

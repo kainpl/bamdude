@@ -10,6 +10,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.mixed_filaments import plate_mix_components
 from backend.app.utils.threemf_tools import (
     extract_nozzle_mapping_from_3mf,
@@ -534,8 +535,6 @@ class ThreeMFParser:
     def _parse_3dmodel(self, zf: zipfile.ZipFile):
         """Parse 3D/3dmodel.model for MakerWorld metadata."""
         try:
-            import html
-
             model_path = "3D/3dmodel.model"
             if model_path not in zf.namelist():
                 return
@@ -555,12 +554,7 @@ class ThreeMFParser:
                 # trick `ThreeMFCardParser` uses). Without this a Title like
                 # "Foo & Bar" lands in the DB as raw "Foo &amp; Bar" and React
                 # double-escapes it on render to "Foo &amp;amp; Bar" (#1658).
-                decoded = value.strip()
-                prev = None
-                while prev != decoded:
-                    prev = decoded
-                    decoded = html.unescape(decoded)
-                makerworld_fields[name] = decoded
+                makerworld_fields[name] = unescape_markup(value.strip())
 
             # Check for direct MakerWorld URL in content
             url_pattern = r'https?://makerworld\.com/[^\s<>"\']+/models/(\d+)'

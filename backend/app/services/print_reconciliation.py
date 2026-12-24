@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -42,7 +43,12 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.services import dispatch_phase
 from backend.app.utils.failure_reasons import NO_STATUS_UPDATE, row_class
-from backend.app.utils.filename import derive_remote_filename, recorded_upload_filename, renamed_upload_filename
+from backend.app.utils.filename import (
+    derive_remote_filename,
+    recorded_upload_filename,
+    renamed_upload_filename,
+    unescape_markup,
+)
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -182,12 +188,16 @@ def _subtask_norm(name: str) -> str:
     Four A1 Minis printing the same evening were untouched: their filename
     happens to contain no spaces at all.
 
+    XML entities are decoded for the same reason (upstream #4024): a title with ``&`` is reported as
+    ``&amp;``, and the archive keeps it plain.
+
     Folding is the safe direction. It can only make a match *more* likely, and
     on a false positive :func:`_classify` answers "running" (keep the row) or
     "completed" rather than "uncertain" — none of which invents a completion for
     a print that is still going.
     """
     s = os.path.basename((name or "").strip().replace("\\", "/").rstrip("/"))
+    s = unescape_markup(s)
     for ext in (".gcode.3mf", ".gcode", ".3mf"):
         if s.lower().endswith(ext):
             s = s[: -len(ext)]
@@ -210,6 +220,28 @@ def _legacy_dispatched_subtask(filename: str) -> str:
 def _renamed_upload_filename(archive: PrintArchive) -> str | None:
     uploaded = recorded_upload_filename(getattr(archive, "extra_data", None))
     return renamed_upload_filename(archive.filename, uploaded)
+
+
+def _reported_subtask(archive: PrintArchive) -> str | None:
+    """The name the printer gave when the print began: the file attached later brings names of its own."""
+    extra = archive.extra_data if isinstance(archive.extra_data, dict) else {}
+    name = extra.get("original_subtask")
+    return name if isinstance(name, str) else None
+
+
+def _reported_file_matches(archive: PrintArchive, live_file: str, live_subtask_name: str) -> bool:
+    """The file the printer named when the print began, for a printer that gives no title now.
+
+    With a title the title decides. ``/data/Metadata/plate_N.gcode`` names no print: many firmwares give it to
+    every one.
+    """
+    if (live_subtask_name or "").strip() or not isinstance(archive.extra_data, dict):
+        return False
+    started = archive.extra_data.get("_print_data")
+    name = started.get("filename") if isinstance(started, dict) else None
+    if not isinstance(name, str) or re.fullmatch(r"plate_\d+\.gcode", os.path.basename(name.replace("\\", "/"))):
+        return False
+    return _file_matches(name, live_file)
 
 
 def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -> bool:
@@ -255,7 +287,7 @@ def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -
         return _norm_names_match(_subtask_norm(renamed), live)
     return any(
         _norm_names_match(_subtask_norm(candidate), live)
-        for candidate in (archive.print_name, archive.filename)
+        for candidate in (archive.print_name, archive.filename, _reported_subtask(archive))
         if (candidate or "").strip()
     )
 
@@ -1139,7 +1171,11 @@ async def _reconcile(
             else False
         )
         upload_name = _renamed_upload_filename(archive) or archive.filename or ""
-        file_match = _file_matches(upload_name, live_file) or subtask_match
+        file_match = (
+            _file_matches(upload_name, live_file)
+            or subtask_match
+            or _reported_file_matches(archive, live_file, live_subtask_name)
+        )
         action = _classify(
             live_state,
             file_match=file_match,

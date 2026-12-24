@@ -50,6 +50,11 @@ class CameraProfile:
     rtsp_reconnect_jitter: float = 0.2
     # A reconnect budget is reset only after this many seconds of real frames.
     rtsp_reconnect_stable_seconds: float = 30.0
+    # Seconds a new RTSP session may go without its first frame before it is
+    # ended (upstream #4063). A session opened while another connection held
+    # the camera can hang without output; after the first frame the ordinary
+    # read timeout applies.
+    rtsp_first_frame_timeout: float = 12.0
     # Optional extra ``-input``-side ffmpeg flags inserted before ``-i``.
     # Reserved for future per-model quirks; default is none.
     extra_ffmpeg_input_args: tuple[str, ...] = field(default_factory=tuple)

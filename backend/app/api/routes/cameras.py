@@ -24,8 +24,9 @@ import asyncio
 import logging
 import time
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -432,7 +433,7 @@ async def camera_stream(
                 _forget_frames(camera_id)
 
         viewer.releases.append(unsubscribe)
-        viewer.releases.append(camera_viewers.attach(key, viewer_id))
+        viewer.releases.append(camera_viewers.attach(key, viewer_id, viewer.handle.retire))
         _stream_started.setdefault(camera_id, time.monotonic())
         logger.info("Camera viewer attached to %s (subscribers=%d)", key, broadcaster.subscriber_count)
 
@@ -459,14 +460,20 @@ async def camera_stream(
 @router.post("/{camera_id}/stop")
 async def stop_camera_stream(
     camera_id: int,
+    viewer: Annotated[list[str] | None, Query()] = None,
     _: User | None = RequirePermission(Permission.CAMERA_VIEW),
 ):
     """Take this camera's upstream down — unless somebody is still watching.
 
     A view sends this when it closes, and every view of a camera shares ONE upstream: with another
     viewer attached the stop is skipped, and the upstream goes by itself once the last one has left
-    (the printers' route keeps the same rule, #451).
+    (the printers' route keeps the same rule, #451). ``viewer`` names the streams the closing view opened,
+    and the server ends those itself, as on a printer's camera (upstream #4002).
     """
+    ended = camera_viewers.end_streams(_fanout_key(camera_id), viewer or ())
+    if ended:
+        logger.info("Ended %d camera stream(s) of a closed view on camera %s", ended, camera_id)
+        return {"stopped": 0, "viewer_streams": ended}
     remaining = get_subscriber_count(_fanout_key(camera_id))
     if remaining >= 1:
         logger.info("Skipping camera %s force-shutdown: %d subscriber(s) still attached", camera_id, remaining)

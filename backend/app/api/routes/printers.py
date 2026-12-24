@@ -168,6 +168,7 @@ from backend.app.services.printer_tag_service import (
 )
 from backend.app.services.wled import WLEDResponseError, wled_manager
 from backend.app.utils.fila_switch import extruder_slots_payload, inlet_bindings, switch_ready
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.model_compatibility import compatibility_matrix, effective_model_for_state, model_compatibility
 from backend.app.utils.printer_configs import is_bed_slinger
@@ -5733,6 +5734,11 @@ async def get_printable_objects(
             else:
                 possible_filenames.append(f"{subtask_name}.gcode.3mf")
                 possible_filenames.append(f"{subtask_name}.3mf")
+
+            # A title with "&" can be reported entity-encoded; the card has the plain character.
+            plain = unescape_markup(subtask_name)
+            if plain != subtask_name:
+                possible_filenames.extend([f"{sd_stem(plain)}.gcode.3mf", f"{sd_stem(plain)}.3mf"])
 
             # Also try with spaces converted to underscores (Bambu Studio may normalize filenames)
             if " " in subtask_name:

@@ -6,7 +6,7 @@ import { api, type InventorySpool, type SpoolCatalogEntry } from '../api/client'
 import { Modal } from './Modal';
 import { useToast } from '../contexts/ToastContext';
 import { MATERIALS, KNOWN_VARIANTS } from './spool-form/constants';
-import { buildFilamentOptions, extractBrandsFromPresets } from './spool-form/utils';
+import { buildFilamentOptions, extractBrandsFromPresets, mergeBrands } from './spool-form/utils';
 import { FILAMENT_EFFECT_OPTIONS } from './filamentSwatchHelpers';
 import { formatSpoolDisplayName } from '../utils/spoolName';
 import { Select } from './Select';
@@ -201,7 +201,7 @@ export function BulkEditSpoolsModal({ isOpen, spools, allSpools, catalogEntries,
     const catalogBrands = (colorCatalog ?? []).map((c) => (c.manufacturer ?? '').trim()).filter(Boolean);
     return {
       material: uniq([...MATERIALS, ...distinct((s) => s.material)]),
-      brand: uniq([...presetBrands, ...catalogBrands, ...distinct((s) => s.brand)]),
+      brand: mergeBrands(catalogBrands, distinct((s) => s.brand), presetBrands),
       subtype: uniq([...KNOWN_VARIANTS, ...distinct((s) => s.subtype)]),
       category: uniq(distinct((s) => s.category)),
       storage_location: uniq(distinct((s) => s.storage_location)),

@@ -11,6 +11,8 @@ description: Investigate a BamDude printer farm through its configured read-only
    contract and stop; do not substitute arbitrary REST requests.
 3. Read `bamdude_get_usage_guide` (or `bamdude://guide`) and follow its current
    module list. See [the diagnostic reference](references/diagnostics.md).
+   A tool's own description is one short line: its arguments, rights, fields and
+   traps are in the reference, for report tools in the reports data map.
 4. Use only available, permitted tools. An unavailable module or section is a
    limitation to explain, not a reason to request an administrator's key.
 5. Separate observed facts, timestamps and evidence from hypotheses. State

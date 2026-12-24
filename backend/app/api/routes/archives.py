@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import hashlib
 import io
 import json
@@ -85,9 +86,15 @@ from backend.app.services.archive_write_scope import archive_write_scope, locked
 from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.export import write_archive_export
-from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
+from backend.app.services.library_helpers import (
+    names_carry_sliced_gcode,
+    sliced_gcode_in_3mf,
+    sliced_gcode_members,
+    sliced_plates_in_3mf,
+)
 from backend.app.services.threemf_capabilities import extract_3mf_capabilities
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
+from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.threemf_tools import (
@@ -4486,6 +4493,81 @@ async def upload_source_3mf(
         "source_3mf_path": archive.source_3mf_path,
         "filename": source_filename,
     }
+
+
+@router.post("/{archive_id}/print-file")
+async def attach_print_file(
+    archive_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.ARCHIVES_UPDATE_ALL,
+            Permission.ARCHIVES_UPDATE_OWN,
+        )
+    ),
+):
+    """Complete an archive that has no print file with the sliced 3MF it printed (upstream #4024).
+
+    For a print whose file was not found on the printer, such as one saved there under another name. The
+    archive is filled in as if the file had been found, from the plate the print ran.
+    """
+    from backend.app.api.routes.library import spool_upload
+    from backend.app.services.archive_download_retry import archive_download_retry
+    from backend.app.services.model_import import new_staging_file, staging, storage_full
+
+    user, can_modify_all = auth_result
+    archive = _ensure_archive_visible(await db.get(PrintArchive, archive_id), user, can_modify_all)
+    if archive.file_path:
+        raise HTTPException(409, "This archive already has its print file")
+    plate = archive.plate_index
+    known_hash = archive.source_content_hash or archive.content_hash
+    # The upload may be large and the attach works in sessions of its own.
+    await db.commit()
+
+    filename = _safe_filename(file.filename or "")
+    if not filename.lower().endswith(".3mf"):
+        raise HTTPException(400, "File must be a sliced .3mf file")
+    try:
+        validate_print_filename(filename)
+    except InvalidFilenameError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+        try:
+            await asyncio.to_thread(spool_upload, file.file, staged)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise storage_full() from exc
+            raise
+        plates = await asyncio.to_thread(sliced_plates_in_3mf, staged)
+        if plates is None:
+            raise HTTPException(400, "File is not a readable 3MF")
+        if not plates:
+            raise HTTPException(400, "File is not sliced: it has no G-code")
+        if known_hash and await asyncio.to_thread(ArchiveService.compute_file_hash, staged) != known_hash:
+            raise HTTPException(
+                400, "This archive had its print file before, and this is another one. Give the same file"
+            )
+        if plate is not None and plate not in plates:
+            raise HTTPException(400, f"File has no sliced plate {plate}, the plate this print used")
+        # The very file of the print is taken even so: its bytes are the proof, and the plate stays unknown.
+        if plate is None and len(plates) > 1 and not known_hash:
+            raise HTTPException(
+                400,
+                "File has several sliced plates, and which one this print used is not known. "
+                "Give a file with that plate alone",
+            )
+        status = await archive_download_retry.attach_given_file(archive_id, staged, filename)
+    if status == "already_has_file":
+        raise HTTPException(409, "This archive already has its print file")
+    if status == "in_progress":
+        raise HTTPException(409, "This archive's print file is being fetched from the printer right now")
+    if status == "error":
+        raise HTTPException(404, "Archive not found")
+    if status != "recovered":
+        raise HTTPException(500, "The print file could not be attached")
+    return {"status": "attached", "filename": filename}
 
 
 @router.get("/{archive_id}/source")

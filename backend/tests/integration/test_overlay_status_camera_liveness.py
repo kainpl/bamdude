@@ -99,7 +99,7 @@ async def test_an_overlay_that_names_its_stream_learns_whether_that_one_is_attac
 
     printer = await printer_factory()
     stream(printer.id, uptime=120.0, since_frame=0.2)
-    release = camera_viewers.attach(f"printer-{printer.id}", "obsScene_one_0001")
+    release = camera_viewers.attach(f"printer-{printer.id}", "obsScene_one_0001", lambda: None)
     try:
         mine = await printers.get_overlay_status(printer.id, viewer="obsScene_one_0001", db=db_session)
         ended = await printers.get_overlay_status(printer.id, viewer="obsScene_two_0002", db=db_session)

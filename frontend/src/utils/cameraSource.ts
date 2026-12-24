@@ -78,7 +78,11 @@ export const statusApiPath = (source: CameraSource, viewer?: string): string =>
     viewer ? `?viewer=${encodeURIComponent(viewer)}` : ''
   }`;
 
-export const stopPath = (source: CameraSource): string => `${base(source)}/stop`;
+/** `viewers` are the ids of the streams the closing view opened: the server ends those itself. */
+export function stopPath(source: CameraSource, viewers: readonly string[] = []): string {
+  const query = new URLSearchParams(viewers.map((viewer) => ['viewer', viewer])).toString();
+  return `${base(source)}/stop${query ? `?${query}` : ''}`;
+}
 
 /** The full-page viewer's route for this source. */
 export const viewerPath = (source: CameraSource): string =>

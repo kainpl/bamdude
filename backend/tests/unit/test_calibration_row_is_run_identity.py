@@ -111,6 +111,8 @@ ALLOWED: dict[str, str] = {
     "services/archive_download_retry.py::ArchiveDownloadRetryService.start": RUN,
     "services/archive_download_retry.py::ArchiveDownloadRetryService.retry_printer_archives": RUN,
     "services/archive_download_retry.py::ArchiveDownloadRetryService._do_retry": RUN,
+    "services/archive_download_retry.py::ArchiveDownloadRetryService._attach": RUN,
+    "services/archive_download_retry.py::ArchiveDownloadRetryService.attach_given_file": RUN,
     "services/archive_media.py::_still_shown_elsewhere": FILES,
     "services/archive_parts.py::refresh_archive_parts": FILES,
     "services/archive_purge.py::ArchivePurgeService.empty_trash": TRASH,

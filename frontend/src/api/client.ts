@@ -6724,6 +6724,8 @@ export interface OrcaProfileMeta {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface OrcaProfileListResponse {
@@ -6750,6 +6752,8 @@ export interface SlicerSetting {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface SpoolCatalogEntry {
@@ -14962,6 +14966,12 @@ export const api = {
       recovered: boolean;
       message: string;
     }>(`/archives/${archiveId}/retry-download`, { method: 'POST' }),
+  /** Complete an archive that has no print file with the sliced 3MF it printed. */
+  attachPrintFile: (archiveId: number, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, formData);
+  },
   reprintArchive: (
     archiveId: number,
     printerId: number,

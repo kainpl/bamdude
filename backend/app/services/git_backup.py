@@ -922,6 +922,7 @@ class GitBackupService:
                     "filename": a.filename,
                     "file_size": a.file_size,
                     "print_name": a.print_name,
+                    "plate_index": a.plate_index,
                     "print_time_seconds": a.print_time_seconds,
                     "filament_used_grams": a.filament_used_grams,
                     "filament_type": a.filament_type,

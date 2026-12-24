@@ -67,6 +67,7 @@ class SlicerSetting(BaseModel):
     user_id: str | None = None
     updated_time: str | None = None
     is_custom: bool = False
+    filament_vendor: str | None = None  # filament presets only
 
 
 class SlicerSettingsResponse(BaseModel):
