@@ -65,6 +65,7 @@ class OrcaProfileMeta(BaseModel):
     user_id: str | None = None
     updated_time: str | None = None
     is_custom: bool = True
+    filament_vendor: str | None = None  # filament presets only
 
 
 class OrcaProfileListResponse(BaseModel):
