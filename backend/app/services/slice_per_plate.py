@@ -1,0 +1,97 @@
+"""One file per plate for a slice of all plates (upstream #2818, #3542).
+
+A slice of all plates gives one 3MF with every plate. With ``SliceRequest.one_file_per_plate`` it stands
+for as many slices as the project has plates with something on them: each asks for its own plate, runs
+after the one before it, and is stored by the same door as any other slice. The doors
+(``slice_and_persist``, ``slice_and_persist_as_archive``) and the nozzle preview read the plates here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import zipfile
+from collections.abc import Awaitable, Callable
+from io import BytesIO
+from typing import Any, NamedTuple
+
+from fastapi import HTTPException
+
+from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
+from backend.app.utils.filename import MAX_FILENAME_BYTES
+from backend.app.utils.threemf_tools import ZIP_READ_ERRORS, empty_plates
+
+# What the doors put around a stored name: a timestamp, "_sliced" or the extension.
+_NAME_RESERVE = 24
+
+
+class SlicePart(NamedTuple):
+    """One slice of the request; ``plate_of``: plate N of the project's M, ``None`` for a request left whole."""
+
+    name: str
+    request: Any  # SliceRequest
+    plate_of: tuple[int, int] | None
+
+
+def plates_sliced_apart(source: bytes, name: str, request) -> tuple[list[int], int]:
+    """The plates the request slices on their own, and how many the project has; none when it stays one slice.
+
+    A plate with nothing on it is left out: the slicer refuses it, and there is nothing to print.
+    """
+    if request.plate != 0 or not request.one_file_per_plate or not name.lower().endswith(".3mf"):
+        return [], 0
+    count = count_plates_in_3mf(source)
+    if count <= 1:
+        return [], count
+    try:
+        with zipfile.ZipFile(BytesIO(source)) as zf:
+            empty = empty_plates(zf)
+    except ZIP_READ_ERRORS:
+        return [], count
+    return [plate for plate in range(1, count + 1) if plate not in empty], count
+
+
+def split_by_plate(source: bytes, name: str, request) -> list[SlicePart]:
+    """The slices a request stands for: itself, or one per plate named "<name> - plate N"."""
+    plates, count = plates_sliced_apart(source, name, request)
+    if not plates:
+        return [SlicePart(name, request, None)]
+    stem, extension = name.rsplit(".", 1)
+    parts = []
+    for plate in plates:
+        suffix = f" - plate {plate}.{extension}"
+        # Cut here, so that the cut of a long name never takes the plate's number.
+        room = MAX_FILENAME_BYTES - _NAME_RESERVE - len(suffix.encode())
+        kept = stem.encode()[:room].decode(errors="ignore").rstrip()
+        alone = request.model_copy(update={"plate": plate, "one_file_per_plate": False})
+        parts.append(SlicePart(f"{kept}{suffix}", alone, (plate, count)))
+    return parts
+
+
+async def slice_each_plate(
+    slice_one: Callable[[SlicePart], Awaitable[Any]], source: bytes, name: str, request
+) -> list[Any]:
+    """Run ``slice_one`` for every slice the request stands for, one after another.
+
+    The files made before a plate that fails are complete slices and stay; the refusal names the plate and
+    how many they are.
+    """
+    done: list[Any] = []
+    for part in await asyncio.to_thread(split_by_plate, source, name, request):
+        try:
+            done.append(await slice_one(part))
+        except HTTPException as exc:
+            if part.plate_of is None:
+                raise
+            plate, count = part.plate_of
+            detail = exc.detail
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail.get("error") or detail.get("code") or detail
+            if not done:
+                raise HTTPException(
+                    status_code=exc.status_code, detail=f"Plate {plate} of {count} could not be sliced: {detail}"
+                ) from exc
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"Plate {plate} of {count} could not be sliced (files already saved: {len(done)}): {detail}",
+            ) from exc
+    return done

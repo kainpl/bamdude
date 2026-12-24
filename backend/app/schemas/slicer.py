@@ -166,6 +166,14 @@ class SliceRequest(BaseModel):
             "slices that one plate."
         ),
     )
+    one_file_per_plate: bool = Field(
+        default=False,
+        description=(
+            "Only with ``plate=0`` on a 3MF of several plates: slice each plate on its own and save it as a "
+            'file of its own ("<name> - plate N") instead of one 3MF with every plate (upstream #2818). A '
+            "plate with nothing on it is left out. Ignored for one plate and for a source with a single plate."
+        ),
+    )
     export_3mf: bool = Field(
         default=False,
         description="If true, request a 3MF response with embedded G-code instead of raw G-code.",
@@ -487,6 +495,9 @@ class SliceResponse(BaseModel):
     # user is not looking, with no signal, is exactly what made this
     # unreproducible from the UI.
     external_write_fallback: str | None = None
+    # Every file the slice made, in plate order, when it made one per plate
+    # (``one_file_per_plate``); the fields above are the first one's.
+    library_file_ids: list[int] | None = None
 
 
 class SliceArchiveResponse(BaseModel):
@@ -500,3 +511,5 @@ class SliceArchiveResponse(BaseModel):
     filament_used_g: float
     filament_used_mm: float
     used_embedded_settings: bool = False
+    # As ``SliceResponse.library_file_ids``: every archive the slice made.
+    archive_ids: list[int] | None = None

@@ -7322,6 +7322,8 @@ export interface SliceRequest {
   // is omitted, so legacy single-color clients keep working unchanged.
   filament_presets?: PresetRef[];
   plate?: number;
+  /** With plate 0 on a 3MF of several plates: a file per plate instead of one file with all (#2818). */
+  one_file_per_plate?: boolean;
   export_3mf?: boolean;
   /** The user's own process-setting edits from the settings panel, as a sparse
    * `{option_key: value}` map. Applied after the source's support settings and
@@ -7538,6 +7540,8 @@ export interface SliceResponse {
    * bug impossible to see.
    */
   external_write_fallback?: string | null;
+  /** Every file the slice made, in plate order, when it made one per plate; the fields above are the first one's. */
+  library_file_ids?: number[] | null;
 }
 
 export interface SliceArchiveResponse {
@@ -7547,6 +7551,8 @@ export interface SliceArchiveResponse {
   filament_used_g: number;
   filament_used_mm: number;
   used_embedded_settings: boolean;
+  /** As `library_file_ids`: every archive the slice made. */
+  archive_ids?: number[] | null;
 }
 
 // Background slice-job lifecycle. POST /slice returns 202 + this shape;
@@ -7568,6 +7574,9 @@ export interface SliceJobProgress {
   plate_index: number;
   plate_count: number;
   updated_at: number;
+  /** The plate being sliced and the project's plates, when the server slices them one after another. */
+  multi_plate_index?: number;
+  multi_plate_count?: number;
 }
 
 export interface SliceJobState {

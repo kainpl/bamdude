@@ -322,6 +322,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // Filament selection then covers every project slot (used_in_plate forced
   // true below) since across the whole project every defined slot is used.
   const [sliceAllPlates, setSliceAllPlates] = useState(false);
+  // With all plates: each plate sliced on its own and saved as a file of its own (upstream #2818).
+  const [onePerPlate, setOnePerPlate] = useState(false);
+  const platesApart = sliceAllPlates && onePerPlate;
 
   // The slicer this slice runs on (R7): the only reachable one, else the one a
   // person picked for this source, else the global preference. Only a
@@ -1119,6 +1122,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       // omit otherwise so the backend default applies for STL / single-plate
       // 3MF sources where the concept doesn't apply.
       ...(sliceAllPlates ? { plate: 0 } : selectedPlate != null ? { plate: selectedPlate } : {}),
+      ...(platesApart ? { one_file_per_plate: true } : {}),
       // The slicer this dialog decided on; while it is unknown the global
       // preferred_slicer setting decides on the server.
       ...(sliceSlicer != null ? { slicer: sliceSlicer } : {}),
@@ -1187,8 +1191,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // side or a plate keeps its own map – the plan's word once it has answered;
   // while the next body is asked, the last answer still shown was about
   // another body and does not decide it (while a body settles, it still does).
-  // Arranged, all plates are sliced one by one, each with its own map; a
-  // profile without sides is sent none.
+  // Arranged, or saved as a file per plate, all plates are sliced one by one,
+  // each with its own map; a profile without sides is sent none.
   const allPlatesNote =
     sliceAllPlates &&
     !useEmbedded &&
@@ -1196,6 +1200,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       ? plan.all_plates_note
       : showSidePickers &&
         !autoArrange &&
+        !platesApart &&
         (sidesToSend.some((s) => s !== 0) || (platesQuery.data?.plates ?? []).some((p) => p.manual_filament_map)));
 
   // The Filament tab of each row (G01·Н §12): what a person set there, the slicer each value was
@@ -1598,6 +1603,21 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
               />
               {t('slice.allPlates', 'Slice all plates')}
             </label>
+            {sliceAllPlates && (
+              <label className="flex items-start gap-2 pl-6 text-sm text-bambu-gray cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onePerPlate}
+                  onChange={(e) => setOnePerPlate(e.target.checked)}
+                  disabled={isEnqueuing}
+                  className="accent-bambu-green mt-0.5 cursor-pointer"
+                />
+                <span>
+                  {t('slice.onePerPlate')}
+                  <span className="block text-xs text-bambu-gray/70">{t('slice.onePerPlateHint')}</span>
+                </span>
+              </label>
+            )}
             {!sliceAllPlates && (
               <SlicePlateSelector
                 plates={platesQuery.data.plates}
@@ -2188,7 +2208,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
               {t('slice.enqueuing', 'Submitting slice job…')}
             </>
           ) : (
-            t('slice.action', 'Slice')
+            t(platesApart ? 'slice.actionPerPlate' : 'slice.action')
           )}
         </button>
       </div>

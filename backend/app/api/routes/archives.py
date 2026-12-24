@@ -4969,6 +4969,7 @@ async def slice_archive(
         http_exception_to_job_error,
         slice_dispatch,
     )
+    from backend.app.services.slice_per_plate import slice_each_plate
 
     source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
     request, archive, ingest_authority = source.request, source.archive, source.ingest_authority
@@ -4993,19 +4994,33 @@ async def slice_archive(
                     HTTPException(status_code=404, detail="Archive disappeared during slice")
                 )
             try:
-                response = await slice_and_persist_as_archive(
-                    task_db,
-                    model_bytes=model_bytes,
-                    model_filename=src_filename,
-                    request=request,
-                    source_archive=src_archive,
-                    current_user_id=user_id,
-                    ingest_authority=ingest_authority,
-                    source_proof=source_proof,
-                    job_id=job_id,
+                responses = await slice_each_plate(
+                    lambda part: slice_and_persist_as_archive(
+                        task_db,
+                        model_bytes=model_bytes,
+                        model_filename=part.name,
+                        request=part.request,
+                        source_archive=src_archive,
+                        current_user_id=user_id,
+                        ingest_authority=ingest_authority,
+                        source_proof=source_proof,
+                        job_id=job_id,
+                        plate_of=part.plate_of,
+                    ),
+                    model_bytes,
+                    src_filename,
+                    request,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc
+        response = responses[0]
+        if len(responses) > 1:
+            response = response.model_copy(
+                update={
+                    "archive_ids": [r.archive_id for r in responses],
+                    "used_embedded_settings": any(r.used_embedded_settings for r in responses),
+                }
+            )
         return response.model_dump()
 
     await db.commit()

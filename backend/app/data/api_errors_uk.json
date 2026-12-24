@@ -1118,6 +1118,8 @@
   "Plate not found in this line's product": "Плиту не знайдено у виробі цього рядка замовлення",
   "Plate {} gcode not found in 3MF": "G-code плити {} не знайдено в 3MF",
   "Plate {} not found in this archive": "Плиту {} не знайдено в цьому архіві",
+  "Plate {} of {} could not be sliced (files already saved: {}): {}": "Плиту {} із {} не вдалося нарізати (уже збережено файлів: {}): {}",
+  "Plate {} of {} could not be sliced: {}": "Плиту {} із {} не вдалося нарізати: {}",
   "Plate {}: {}": "Плита {}: {}",
   "Plate {}: {} The slicer says: \"{}\"": "Плита {}: {} Слайсер каже: «{}»",
   "plates_remaining cannot exceed plate_capacity": "Залишок пластин не може перевищувати місткість змінювача",

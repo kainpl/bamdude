@@ -142,6 +142,22 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
       // no progress yet (queued/Initializing) or sidecar is older without
       // --pipe support.
       const hasUseful = progress && progress.stage && progress.total_percent > 0;
+      if (phase === 'running' && hasUseful && (progress.multi_plate_count ?? 0) > 1 && progress.multi_plate_index) {
+        // Sliced one after another: each plate's progress runs from nothing to the end again.
+        showPersistentToast(
+          toastIdFor(job.id),
+          t('slice.runningWithProgressPlate', {
+            plate: progress.multi_plate_index,
+            total: progress.multi_plate_count,
+            name: prettifyFilename(job.sourceName),
+            stage: progress.stage,
+            percent: Math.min(100, Math.max(0, Math.round(progress.total_percent))),
+            elapsed: elapsedStr,
+          }),
+          'loading',
+        );
+        return;
+      }
       if (phase === 'running' && hasUseful) {
         showPersistentToast(
           toastIdFor(job.id),
@@ -261,9 +277,14 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
         // also takes a reprint right (the Archives page's Schedule), and a re-sliced archive is its slicer's, so
         // either reprint right covers it.
         const result = state.result;
+        // One file per plate (upstream #2818): the toast names the source, so it says how many files there are, and
+        // offers none of them to the queue – the result's own id is only the first plate's.
+        const files =
+          (result && ('library_file_ids' in result ? result.library_file_ids : 'archive_ids' in result ? result.archive_ids : null))
+            ?.length ?? 1;
         const can = hasPermissionRef.current;
         const target: PrintTarget | null =
-          !result || !can('queue:create')
+          !result || files > 1 || !can('queue:create')
             ? null
             : job.kind === 'archive'
               ? 'archive_id' in result && result.archive_id && (can('archives:reprint_own') || can('archives:reprint_all'))
@@ -295,7 +316,9 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
           );
         } else {
           showToast(
-            t('slice.completedToast', 'Sliced {{name}}', { name: prettifyFilename(job.sourceName) }),
+            files > 1
+              ? t('slice.completedFilesToast', { name: prettifyFilename(job.sourceName), count: files })
+              : t('slice.completedToast', 'Sliced {{name}}', { name: prettifyFilename(job.sourceName) }),
             'success',
             options,
           );

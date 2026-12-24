@@ -203,6 +203,7 @@ from backend.app.services.slice_output_check import (
     unresolved_filament_message,
     unresolved_filament_slots,
 )
+from backend.app.services.slice_per_plate import plates_sliced_apart, slice_each_plate
 from backend.app.services.slicer_3mf_pad import (
     AddedFilament,
     pad_project_filaments,
@@ -3667,6 +3668,7 @@ async def _run_slicer_with_fallback(
     credential_snapshots=None,
     target_printer_id: int | None = None,
     stop: Literal["plan", "mixes"] | None = None,
+    plate_of: tuple[int, int] | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3690,6 +3692,9 @@ async def _run_slicer_with_fallback(
     for the slice as designed) – the Slice dialog's plan preview asks the same plan, after the
     same preparation, as the slice it previews; ``"mixes"`` returns the file's
     :class:`MixFacts` before the plan (G01·Н §11): no printer state, no CLI.
+
+    ``plate_of``: ``(N, M)`` when this slice is plate N of the project's M, sliced one after
+    another into files of their own (``services/slice_per_plate``) – the progress names it.
     """
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
@@ -3921,6 +3926,8 @@ async def _run_slicer_with_fallback(
         progress_request_id = str(uuid4())
 
         def _on_progress(snapshot: dict) -> None:
+            if plate_of is not None:
+                snapshot = {**snapshot, "multi_plate_index": plate_of[0], "multi_plate_count": plate_of[1]}
             _dispatch.set_progress(job_id, snapshot)
 
         progress_callback = _on_progress
@@ -3989,11 +3996,15 @@ async def _run_slicer_with_fallback(
             else await asyncio.to_thread(project_filament_count, primary_bytes) or None
         )
     adds_slots = file_mixes is None and file_slots is not None and len(filament_jsons) > file_slots
+    # The preview of a slice into one file per plate: each plate is planned alone, as it will be sliced.
+    apart: list[int] = []
+    if stop == "plan" and is_3mf and not embedded_mode:
+        apart, _ = await asyncio.to_thread(plates_sliced_apart, primary_bytes, model_filename, request)
     # What the process preset resolves to: the plate's slots read it, a project with mixes takes
     # its sublayer value from it on every slice with profiles, of one plate or all, and an added
     # slot stays when the settings print with it.
     preset_values: dict | None = None
-    if is_3mf and not embedded_mode and (request.plate != 0 or file_mixes is not None or adds_slots):
+    if is_3mf and not embedded_mode and (request.plate != 0 or apart or file_mixes is not None or adds_slots):
         preset_values = await _resolved_process_values(service, presets["process"])
     # A slot added to a project without mixes (G01·Н §13, upstream #3826): one nothing prints with
     # is dropped with its side and settings, before the plate and the nozzle plan read the lists;
@@ -4039,6 +4050,11 @@ async def _run_slicer_with_fallback(
         # Both read the whole 3MF: in a thread.
         filament_jsons, used_slots = await asyncio.to_thread(_plate_filaments, presets["process"], filament_jsons)
         plan_slots = {plate: used_slots}
+    elif apart:
+        plan_slots = await asyncio.to_thread(
+            _plates_printed, primary_bytes, 0, presets["process"], preset_values, slot_map
+        )
+        plan_slots = {plate: slots for plate, slots in plan_slots.items() if plate in apart}
 
     # Cross-class slice-all (#1493): plate=0 (all plates) + a class crossing →
     # ``--slice 0 --arrange`` would consolidate every plate onto one bed
@@ -4187,7 +4203,9 @@ async def _run_slicer_with_fallback(
             from backend.app.services.slice_nozzle_plan import build_plan
             from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
 
-            if use_cross_class_slice_all:
+            if apart:
+                plan_plates = apart
+            elif use_cross_class_slice_all:
                 plan_plates = list(range(1, await asyncio.to_thread(count_plates_in_3mf, primary_bytes) + 1))
             else:
                 plan_plates = [single_plate]
@@ -4500,6 +4518,7 @@ async def slice_and_persist(
     ingest_authority=None,
     source_proof=None,
     folder_actor: FolderActor | None = None,
+    plate_of: tuple[int, int] | None = None,
 ):
     """Slice a model and save the result as a new ``LibraryFile`` in
     ``folder_id`` (same folder as the source by convention).
@@ -4526,6 +4545,7 @@ async def slice_and_persist(
         job_id=job_id,
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
+        plate_of=plate_of,
     )
 
     # The sidecar CLI doesn't render preview thumbnails when fed a bare
@@ -4741,6 +4761,7 @@ async def slice_and_persist_as_archive(
     job_id: int | None = None,
     ingest_authority=None,
     source_proof=None,
+    plate_of: tuple[int, int] | None = None,
 ):
     """Slice a model and save the result as a new ``PrintArchive`` row,
     inheriting printer / makerworld metadata from the source archive —
@@ -4786,6 +4807,7 @@ async def slice_and_persist_as_archive(
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
         target_printer_id=source_archive.printer_id,
+        plate_of=plate_of,
     )
 
     await db.commit()
@@ -4958,8 +4980,11 @@ async def slice_and_persist_as_archive(
         source_content_hash=sliced_hash,
         thumbnail_path=thumbnail_path,
         # Inherit identity from the source archive so the new entry shows up
-        # alongside its sibling in the archives list.
-        print_name=(source_archive.print_name or base_name) + " (re-sliced)",
+        # alongside its sibling in the archives list; one file per plate names
+        # the plate (``base_name`` has it already), or every card reads the same.
+        print_name=(source_archive.print_name or base_name)
+        + (f" - plate {plate_of[0]}" if plate_of and source_archive.print_name else "")
+        + " (re-sliced)",
         print_time_seconds=result.print_time_seconds,
         filament_used_grams=filament_g or None,
         filament_type=new_filament_type,
@@ -5354,21 +5379,39 @@ async def slice_library_file(
     async def _run(job_id: int):
         async with async_session() as task_db:
             try:
-                response = await slice_and_persist(
-                    task_db,
-                    model_bytes=model_bytes,
-                    model_filename=model_filename,
-                    folder_id=folder_id,
-                    extra_metadata={"sliced_from_library_file_id": source_lib_file_id},
-                    request=request,
-                    current_user_id=user_id,
-                    job_id=job_id,
-                    ingest_authority=ingest_authority,
-                    source_proof=source_proof,
-                    folder_actor=folder_actor,
+                responses = await slice_each_plate(
+                    lambda part: slice_and_persist(
+                        task_db,
+                        model_bytes=model_bytes,
+                        model_filename=part.name,
+                        folder_id=folder_id,
+                        extra_metadata={"sliced_from_library_file_id": source_lib_file_id},
+                        request=part.request,
+                        current_user_id=user_id,
+                        job_id=job_id,
+                        ingest_authority=ingest_authority,
+                        source_proof=source_proof,
+                        folder_actor=folder_actor,
+                        plate_of=part.plate_of,
+                    ),
+                    model_bytes,
+                    model_filename,
+                    request,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc
+        response = responses[0]
+        if len(responses) > 1:
+            response = response.model_copy(
+                update={
+                    "library_file_ids": [r.library_file_id for r in responses],
+                    "used_embedded_settings": any(r.used_embedded_settings for r in responses),
+                    # A share can go away between two plates: any file stored elsewhere is said.
+                    "external_write_fallback": next(
+                        (r.external_write_fallback for r in responses if r.external_write_fallback), None
+                    ),
+                }
+            )
         return response.model_dump()
 
     # Who the result is filed for (N56): the folder is decided when it is published.
