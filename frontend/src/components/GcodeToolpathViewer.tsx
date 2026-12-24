@@ -114,6 +114,8 @@ export function GcodeToolpathViewer({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The browser could not create a WebGL context (upstream #3998).
+  const [webglFailed, setWebglFailed] = useState(false);
   const [notSliced, setNotSliced] = useState(false);
   const [parsed, setParsed] = useState<ParsedToolpath | null>(null);
   // The bed the G-code states in its own config comments (upstream #3813), which wins
@@ -270,7 +272,15 @@ export function GcodeToolpathViewer({
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 10000);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Throws when the browser cannot create a WebGL2 context (upstream #3998).
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch (err) {
+      console.error('Toolpath preview: WebGL is unavailable', err);
+      setWebglFailed(true);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.appendChild(renderer.domElement);
@@ -457,6 +467,18 @@ export function GcodeToolpathViewer({
       <div className={`flex flex-col items-center justify-center gap-2 text-bambu-gray ${className}`}>
         <FileWarning className="w-8 h-8" />
         {t('gcodeViewer.notSliced', 'This file has not been sliced yet.')}
+      </div>
+    );
+  }
+
+  if (webglFailed) {
+    return (
+      <div
+        role="alert"
+        className={`flex flex-col items-center justify-center gap-2 px-6 text-center text-bambu-gray ${className}`}
+      >
+        <FileWarning className="w-8 h-8" />
+        {t('modelViewer.webglUnavailable')}
       </div>
     );
   }

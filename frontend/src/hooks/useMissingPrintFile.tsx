@@ -7,6 +7,7 @@ import { api, type Archive } from '../api/client';
 import type { ContextMenuItem } from '../components/ContextMenu';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { forgetSliceSource } from '../utils/sliceSourceQueries';
 
 /**
  * The two ways to complete an archive that has no print file: ask the printer once more, or give the sliced
@@ -35,6 +36,7 @@ export function useMissingPrintFile(archive: Archive): { menuItems: ContextMenuI
     mutationFn: (file: File) => api.attachPrintFile(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.printFileAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {

@@ -69,6 +69,7 @@ import { SelectionBox } from '../components/SelectionBox';
 import { MakerWorldIcon } from '../components/BrandIcons';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { api } from '../api/client';
+import { forgetSliceSource } from '../utils/sliceSourceQueries';
 import { openInSlicer, type SlicerType } from '../utils/slicer';
 import { printerLabel, comparePrinterLike } from '../utils/printerLabel';
 import { getArchiveStatusBadge } from '../utils/archiveStatus';
@@ -317,6 +318,7 @@ function ArchiveCard({
     mutationFn: (file: File) => api.uploadSource3mf(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {
@@ -328,6 +330,7 @@ function ArchiveCard({
     mutationFn: () => api.deleteSource3mf(archive.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfRemoved'));
     },
     onError: (error: Error) => {
@@ -1802,6 +1805,7 @@ function ArchiveListRow({
     mutationFn: (file: File) => api.uploadSource3mf(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {
@@ -1813,6 +1817,7 @@ function ArchiveListRow({
     mutationFn: () => api.deleteSource3mf(archive.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfRemoved'));
     },
     onError: (error: Error) => {

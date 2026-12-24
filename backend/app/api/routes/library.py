@@ -210,7 +210,11 @@ from backend.app.services.slicer_3mf_pad import (
     slot_count_for_slice,
 )
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
-from backend.app.services.threemf_capabilities import extract_3mf_capabilities
+from backend.app.services.threemf_capabilities import (
+    PRINTED_3MF_WITHOUT_MODEL_DETAIL,
+    extract_3mf_capabilities,
+    printed_3mf_without_model,
+)
 from backend.app.services.threemf_card import CARD_PICTURE_CATEGORIES, ThreeMFCardParser, content_type_for
 from backend.app.utils.filename import (
     MAX_FILENAME_BYTES,
@@ -220,6 +224,7 @@ from backend.app.utils.filename import (
 )
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.mixed_filaments import SlotMap, renumbered_slot_settings, with_plate_mixes
+from backend.app.utils.plate_colours import recoloured_plates
 from backend.app.utils.printer_models import canonical_printer_model
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 from backend.app.utils.slicer_strings import first_slicer_string
@@ -4543,7 +4548,13 @@ async def slice_and_persist(
     # Slicer job updates have their own commits; this is the source-read owner
     # boundary. Never hold its connection through the local preview service.
     await db.commit()
-    sliced_bytes = await sliced_preview(db, sliced_bytes, model_bytes=model_bytes, source=preview_source)
+    sliced_bytes = await sliced_preview(
+        db,
+        sliced_bytes,
+        model_bytes=model_bytes,
+        source=preview_source,
+        redraw=await preview_disk(recoloured_plates, sliced_bytes, model_bytes),
+    )
 
     # ⚠️ ``model_filename`` can be built from the source's embedded
     # ``print_name``, which is free text. Managed storage names the file after
@@ -4778,7 +4789,8 @@ async def slice_and_persist_as_archive(
     )
 
     await db.commit()
-    result = result._replace(content=await sliced_preview(db, result.content))
+    redraw = await preview_disk(recoloured_plates, result.content, model_bytes)
+    result = result._replace(content=await sliced_preview(db, result.content, redraw=redraw))
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     printer_folder = str(source_archive.printer_id) if source_archive.printer_id is not None else "unassigned"
@@ -4817,7 +4829,8 @@ async def slice_and_persist_as_archive(
     # Thumbnail for the new archive card. Priority: (1) the source archive's
     # own ``plate_{N}.png`` (the GUI render of the plate being re-sliced —
     # closest to "what's printing"; with --arrange the layout may differ
-    # slightly but objects/colours match), else (2) the ThreeMFParser fallback
+    # slightly but objects/colours match) – unless this slice changed what it
+    # shows (``redraw``) –, else (2) the ThreeMFParser fallback
     # on the sliced output. BS CLI often leaves the per-plate preview empty on
     # a re-slice, so without (1) the card falls through to unrelated cover art
     # (#1493 follow-up). Failures don't fail the slice.
@@ -4826,7 +4839,9 @@ async def slice_and_persist_as_archive(
     parsed_metadata: dict = {}
 
     src_3mf_path = app_settings.base_dir / source_archive.file_path
-    source_plate_bytes = await preview_disk(_read_3mf_entry, src_3mf_path, f"Metadata/plate_{plate_num}.png")
+    source_plate_bytes = None
+    if plate_num not in redraw:
+        source_plate_bytes = await preview_disk(_read_3mf_entry, src_3mf_path, f"Metadata/plate_{plate_num}.png")
     if source_plate_bytes:
         thumb_dest = archive_dir / "thumbnail.png"
         thumb_dest.write_bytes(source_plate_bytes)
@@ -5262,6 +5277,9 @@ async def _library_slice_source(
     # before the background task runs.
     await db.commit()
     model_bytes = await preview_disk(src_path.read_bytes)
+    # A print file from Studio or the printer has no model left to slice (upstream #4065).
+    if await asyncio.to_thread(printed_3mf_without_model, model_bytes):
+        raise HTTPException(status_code=400, detail=PRINTED_3MF_WITHOUT_MODEL_DETAIL)
 
     # JWT user wins; fall back to the API key's owner so a cloud-scoped key
     # spends *that* user's token (#1182). The id is what the bg task needs —

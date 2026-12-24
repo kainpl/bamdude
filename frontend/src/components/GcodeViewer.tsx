@@ -50,6 +50,8 @@ export function GcodeViewer({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The browser could not create a WebGL context (upstream #3998).
+  const [webglFailed, setWebglFailed] = useState(false);
   const [notSliced, setNotSliced] = useState(false);
   // Layer range — start..end so the slider can crop both top + bottom
   // (gcode-preview supports both `startLayer` and `endLayer`). When
@@ -96,17 +98,28 @@ export function GcodeViewer({
     const hasMultiColor = filamentColors && filamentColors.length > 1;
     const primaryColor = filamentColors?.[0] || '#00ae42';
 
-    const preview = new WebGLPreview({
-      canvas,
-      buildVolume,
-      backgroundColor: bgColorForTheme(theme),
-      extrusionColor: hasMultiColor ? filamentColors : primaryColor,
-      disableGradient: true,
-      lineHeight: 0.2,
-      lineWidth: 2,
-      renderTravel: showTravels,
-      renderExtrusion: true,
-    });
+    // gcode-preview makes its renderer here, which throws without WebGL (upstream #3998).
+    let preview: WebGLPreview;
+    try {
+      preview = new WebGLPreview({
+        canvas,
+        buildVolume,
+        backgroundColor: bgColorForTheme(theme),
+        extrusionColor: hasMultiColor ? filamentColors : primaryColor,
+        disableGradient: true,
+        lineHeight: 0.2,
+        lineWidth: 2,
+        renderTravel: showTravels,
+        renderExtrusion: true,
+      });
+    } catch (err) {
+      console.error('G-code preview: WebGL is unavailable', err);
+      initRef.current = false; // nothing was made: the next file tries again
+      setLoading(false);
+      setWebglFailed(true);
+      return;
+    }
+    setWebglFailed(false);
     previewRef.current = preview;
     gcodeBedRef.current = null;
     appliedVolumeRef.current = volumeKey;
@@ -384,7 +397,7 @@ export function GcodeViewer({
   }, [exportFilename, startLayer, endLayer]);
 
   const downloadProgress = totalBytes ? Math.round((downloadBytes / totalBytes) * 100) : null;
-  const hasRange = !loading && !error && !notSliced && totalLayers > 0;
+  const hasRange = !loading && !error && !webglFailed && !notSliced && totalLayers > 0;
 
   return (
     <div className={`relative flex flex-col h-full ${className}`}>
@@ -429,7 +442,13 @@ export function GcodeViewer({
           </div>
         )}
 
-        {error && !notSliced && (
+        {webglFailed && (
+          <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80 px-6 text-center">
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">{t('modelViewer.webglUnavailable')}</p>
+          </div>
+        )}
+
+        {error && !notSliced && !webglFailed && (
           <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
             <div className="text-center text-red-700 dark:text-red-400">
               <p className="text-sm">{t('gcodeViewer.loadFailed')}</p>

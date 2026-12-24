@@ -9,7 +9,8 @@ import re
 import time
 from dataclasses import asdict, dataclass
 
-VERSION = 3  # one constant for Command, ready and launch; 2 = STEP role/kind + cad descriptor; 3 = view_mesh
+# one constant for Command, ready and launch; 2 = STEP role/kind + cad descriptor; 3 = view_mesh; 4 = redraw
+VERSION = 4
 QUEUE_LIMIT = 8
 QUEUE_SECONDS = 10
 ACTIVE_SECONDS = 120
@@ -68,6 +69,8 @@ JSON_BYTES = 16 * 1024
 LOG_BYTES = 64 * 1024
 TTL_SECONDS = 900
 TERMINAL_LIMIT = 256
+#: a sliced attempt's plates to redraw: how many it may name, and the highest plate number
+REDRAW_PLATES = 512
 ROLES = frozenset({"mesh", "sliced", "source_png", "document", "preview", "checkpoint", "output", "view_mesh"})
 OPERATIONS = frozenset({"ready", "run", "status", "cancel", "checkpoint-receipt", "shutdown"})
 KINDS = frozenset({"stl", "obj", "3mf", "png", "step", "stp", "pdf"})
@@ -233,6 +236,8 @@ class Command:
     manifest: tuple[Artifact, ...]
     # STEP only: {manifest_digest, bundle_key} — the bundle the service may hand the child, never a path
     cad: dict | None = None
+    # sliced only: the plates whose picture the slice made stale, drawn anew from the model (ascending)
+    redraw: tuple[int, ...] = ()
 
     @classmethod
     def parse(cls, data: dict, generation: str, epoch: str) -> Command:
@@ -278,12 +283,29 @@ class Command:
             )
         ):
             raise PreviewError("protocol_error")
-        return cls(**{**data, "manifest": manifest, "cad": dict(cad) if cad is not None else None})
+        redraw = data["redraw"]
+        if (
+            not isinstance(redraw, list)
+            or len(redraw) > REDRAW_PLATES
+            or any(type(plate) is not int or not 1 <= plate <= REDRAW_PLATES for plate in redraw)
+            or redraw != sorted(set(redraw))
+            or (redraw and not any(x.role == "sliced" for x in manifest))
+        ):
+            raise PreviewError("protocol_error")
+        return cls(
+            **{
+                **data,
+                "manifest": manifest,
+                "cad": dict(cad) if cad is not None else None,
+                "redraw": tuple(redraw),
+            }
+        )
 
     def wire(self, operation: str | None = None) -> dict:
         return {
             **asdict(self),
             "manifest": [item.wire() for item in self.manifest],
+            "redraw": list(self.redraw),
             "operation": operation or self.operation,
         }
 

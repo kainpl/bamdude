@@ -407,6 +407,16 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     staleTime: 60_000,
   });
 
+  // An archive with no source project, whose print file kept only the G-code, has nothing to slice (upstream
+  // #4065): the server's own answer, the one its slice door refuses by. Unknown – the door decides.
+  const archiveCapabilitiesQuery = useQuery({
+    queryKey: ['sliceArchiveCapabilities', source.id],
+    queryFn: () => api.getArchiveCapabilities(source.id),
+    enabled: source.kind === 'archive',
+    staleTime: 60_000,
+  });
+  const noModel = source.kind === 'archive' && archiveCapabilitiesQuery.data?.sliceable === false;
+
   const isMultiPlate =
     !!platesQuery.data?.is_multi_plate && (platesQuery.data?.plates?.length ?? 0) > 1;
   // Single-plate / non-3MF / fetch failure: skip the picker, default to plate 1
@@ -1143,6 +1153,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // where a spool sits): asked only with the right to read printers.
   const previewWanted =
     !useEmbedded &&
+    !noModel &&
     hasPermission('printers:read') &&
     profileExtruders != null &&
     (profileExtruders.count > 1 || profileExtruders.sides.some((s) => flowsOffered(s.classes, sidecarVersion).length > 1));
@@ -1158,6 +1169,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // The mix preview (G01·Н §11): for a project with mixes, on any profile and with the file's own
   // settings – the swatch, the broken-mix check and the sublayer notes come from it alone.
   const mixPreviewBody: SliceRequest | null =
+    !noModel &&
     projectMixes.length > 0 &&
     filamentReqsQuery.isSuccess &&
     selectionSendable() &&
@@ -1420,7 +1432,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     selectionSendable() &&
     filamentReqsQuery.isSuccess &&
     (!isMultiPlate || sliceAllPlates || selectedPlate != null) &&
-    !mixBroken;
+    !mixBroken &&
+    !noModel;
   const isEnqueuing = enqueueMutation.isPending;
 
   // The settings panel's slot pickers (supports, regions, the prime tower): the rows by the profile
@@ -1557,6 +1570,15 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     >
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {noModel && (
+          <div
+            role="status"
+            className="flex items-start gap-2 text-sm rounded-md border p-2 border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200"
+          >
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="min-w-0 break-words">{t('slice.archiveNoModel')}</span>
+          </div>
+        )}
         {/* Inline plate picker for multi-plate sources. Visually mirrors
             ``PrintModal/PlateSelector`` so the slice + print flows feel
             consistent (vertical paginator strip + big details card).

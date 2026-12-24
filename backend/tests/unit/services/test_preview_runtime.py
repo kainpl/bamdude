@@ -499,6 +499,23 @@ async def test_real_obj_and_source_checkpoint_preserve_gcode(local_runtime, tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_plate_named_to_redraw_is_drawn_anew_in_its_colour(local_runtime):
+    """Main names the plate, the service hands it on, the child draws it – the whole chain, once."""
+    from PIL import Image
+
+    from backend.tests.unit.services.test_plate_thumbnail_colour_4065 import _image, _sliced
+
+    sliced = _sliced([(1, "#0056B8", 2.0)], with_image=True)
+    async with local_runtime.attempt({"sliced": (sliced, "3mf")}, redraw=[1]) as result:
+        assert result.outcome == "ok"
+        picture = Image.open(io.BytesIO(_image(result.files["output"].read_bytes()))).convert("RGB")
+    tones = [p for p in picture.getdata() if max(p) - min(p) > 25]
+    assert tones and sum(p[2] for p in tones) > sum(p[1] for p in tones)
+    async with local_runtime.attempt({"sliced": (sliced, "3mf")}) as result:
+        assert _image(result.files["output"].read_bytes()) == _image(sliced)
+
+
+@pytest.mark.asyncio
 async def test_a_cancel_before_any_command_leaves_the_healthy_service_running(local_runtime, monkeypatch):
     """A STEP job's Cancel can land while its input is still being copied or sent — before the service was told
     anything. Nothing of it runs there, so there is nothing to prove ended and no reason to retire a healthy

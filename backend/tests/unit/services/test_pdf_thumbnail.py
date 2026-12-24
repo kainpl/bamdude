@@ -160,6 +160,7 @@ def _command(*refs):
         "deadline_monotonic_ns": 123,
         "manifest": [],
         "cad": None,
+        "redraw": [],
     }
     value["manifest"] = [
         {"role": role, "key": f"{value['attempt_id']}_{role}", "kind": kind, "size": 10, "digest": "a" * 64}

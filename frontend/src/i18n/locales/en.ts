@@ -8509,6 +8509,7 @@ export default {
     failed: 'Slice failed',
     failedTitle: 'Slice failed',
     allPlates: 'Slice all plates',
+    archiveNoModel: 'This archive has only the printed file, and it has no 3D model: the slicer that made it kept only the G-code. Attach the original project with “Upload Source 3MF”, then slice again.',
     sidecarPicker: 'Slice with',
     platePicker: {
       label: 'Pick a plate to slice',
@@ -14865,6 +14866,7 @@ export default {
     filamentCount_other: '{{count}} filaments',
     eta: 'ETA {{minutes}} min',
     noPreview: 'No preview available for this file',
+    webglUnavailable: 'The 3D preview needs WebGL, and this browser could not start it. Turn on hardware acceleration in the browser settings, close other tabs with 3D views, and open the preview again.',
     pagination: {
       pageOf: 'Page {{current}} of {{total}}',
       prev: 'Prev',

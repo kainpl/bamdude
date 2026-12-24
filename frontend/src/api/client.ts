@@ -14855,6 +14855,8 @@ export const api = {
       has_model: boolean;
       has_gcode: boolean;
       has_source: boolean;
+      // false – the file a slice would take is a print file without a 3D model; the slice door refuses it
+      sliceable: boolean;
       build_volume: { x: number; y: number; z: number };
       filament_colors: string[];
     }>(`/archives/${id}/capabilities`),

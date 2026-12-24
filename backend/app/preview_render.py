@@ -106,7 +106,11 @@ def main():
 
             source = root / "sliced.3mf"
             validate(source, "3mf", deadline)
-            (root / "output.3mf").write_bytes(inject_plate_thumbnails_if_missing(source.read_bytes()))
+            (root / "output.3mf").write_bytes(
+                inject_plate_thumbnails_if_missing(
+                    source.read_bytes(), redraw=request.get("redraw", ()), deadline=deadline
+                )
+            )
             validate(root / "output.3mf", "3mf", deadline)
             result["outcome"] = "ok"
         else:

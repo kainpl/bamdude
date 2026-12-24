@@ -7,7 +7,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +38,7 @@ from backend.app.services.preview_protocol import (
     QUARANTINE_ATTEMPTS,
     QUEUE_LIMIT,
     QUEUE_SECONDS,
+    REDRAW_PLATES,
     ROLES,
     STAGES,
     STAGING_BYTES,
@@ -545,7 +546,7 @@ class PreviewRuntime:
                 detail.get("code"),
             )
 
-    def _command(self, operation="ready", manifest=(), attempt_id=None, deadline=None, cad=None):
+    def _command(self, operation="ready", manifest=(), attempt_id=None, deadline=None, cad=None, redraw=()):
         self.sequence += 1
         return Command(
             VERSION,
@@ -557,6 +558,7 @@ class PreviewRuntime:
             deadline or time.monotonic_ns() + int(CONTROL_SECONDS * 1e9),
             tuple(manifest),
             cad,
+            tuple(redraw),
         )
 
     async def _launch(self, attempt: int | None = None):
@@ -774,6 +776,7 @@ class PreviewRuntime:
         on_hand_off: Callable[[], None] | None = None,
         publication=None,
         publication_optional: bool = False,
+        redraw: Collection[int] = (),
     ):
         """One owned preview attempt. ``priority`` defaults from the kind (sliced high, STL/OBJ normal, STEP low);
         a revoked low ends as the INTERNAL outcome ``preempted`` (no files, no publication) — its caller requeues it,
@@ -789,7 +792,9 @@ class PreviewRuntime:
         was taken. Nothing waits for a pause inside the slot (Codex A-r3): a paused gate (a backup copying the
         pictures) DEFERS the attempt — at entry before anything is read, at the hand-off through the ordinary proof
         of end — and its owner retries after the pause. ``publication_optional`` (slicing, whose own output needs no
-        publication right): a paused or closed gate hands the result off WITHOUT a lease — usable, not publishable."""
+        publication right): a paused or closed gate hands the result off WITHOUT a lease — usable, not publishable.
+
+        ``redraw`` (slicing only): the plates whose picture is drawn anew even though the file carries one."""
         kind = _inputs_kind(inputs)
         result = PreviewResult(kind=kind)
         priority = priority or PRIORITY_BY_KIND[kind]
@@ -927,7 +932,8 @@ class PreviewRuntime:
                         if sum(x.size for x in manifest) > ATTEMPT_BYTES:
                             raise PreviewError("resource_limit")
                         await put(transfer_store, path, ref, deadline, revoke=ticket.revoke)
-                    command = self._command("run", manifest, attempt_id, deadline, cad)
+                    plates = sorted(plate for plate in set(redraw) if 1 <= plate <= REDRAW_PLATES)
+                    command = self._command("run", manifest, attempt_id, deadline, cad, plates)
                     logger.info("Preview attempt start attempt=%s kind=%s%s", attempt_id, kind, owner)
 
                     async def receive_files(items, *, final: bool = False, claim=None):

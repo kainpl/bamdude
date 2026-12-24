@@ -668,6 +668,9 @@ export function ModelViewer({
   const themeRef = useRef(theme);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The browser could not create a WebGL context (upstream #3998): the preview says
+  // so instead of the renderer's throw taking the whole page down.
+  const [webglFailed, setWebglFailed] = useState(false);
   const [parsedData, setParsedData] = useState<Parsed3MFData | null>(null);
   const [stlGeometry, setStlGeometry] = useState<THREE.BufferGeometry | null>(null);
   // OBJ uses its own loader path that returns a fully-built Group (with
@@ -703,7 +706,17 @@ export function ModelViewer({
     // ``canvas.toDataURL()`` reliably — without it the buffer is cleared
     // post-swap and the export comes back blank on most GPUs. The perf
     // cost is negligible for a viewer that's not doing heavy animation.
-    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // Throws when the browser cannot create a WebGL2 context: hardware acceleration
+    // off, too many live contexts (upstream #3998).
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    } catch (err) {
+      console.error('3D preview: WebGL is unavailable', err);
+      setWebglFailed(true);
+      return;
+    }
+    setWebglFailed(false);
     renderer.setSize(width, height);
     renderer.setPixelRatio(window.devicePixelRatio);
     container.appendChild(renderer.domElement);
@@ -1161,19 +1174,23 @@ export function ModelViewer({
     <div className={`relative ${className}`}>
       <div ref={containerRef} className="w-full h-full min-h-[400px]" />
 
-      {loading && (
+      {loading && !webglFailed && (
         <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
           <Loader2 className="w-8 h-8 text-bambu-green animate-spin" />
         </div>
       )}
 
-      {error && (
+      {webglFailed ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80 px-6 text-center">
+          <p role="alert" className="text-red-700 dark:text-red-400">{t('modelViewer.webglUnavailable')}</p>
+        </div>
+      ) : error && (
         <div className="absolute inset-0 flex items-center justify-center bg-bambu-dark/80">
           <p className="text-red-700 dark:text-red-400">{error}</p>
         </div>
       )}
 
-      {!loading && !error && (
+      {!loading && !error && !webglFailed && (
         <div className="absolute bottom-4 right-4 flex gap-2">
           <Button
             variant="secondary"

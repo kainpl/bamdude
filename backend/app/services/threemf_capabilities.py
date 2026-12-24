@@ -18,6 +18,7 @@ config field.
 
 from __future__ import annotations
 
+import io
 import json
 import zipfile
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ import defusedxml.ElementTree as ET
 
 from backend.app.services.library_helpers import names_carry_sliced_gcode
 from backend.app.utils.mixed_filaments import plate_mix_components, slice_info_mix_colours
-from backend.app.utils.threemf_tools import extract_build_volume_from_3mf, slice_filament_is_used
+from backend.app.utils.threemf_tools import ZIP_READ_ERRORS, extract_build_volume_from_3mf, slice_filament_is_used
 
 # X1/P1/A1 family default. Matches the slicer's curr_bed_type fallback —
 # a sensible "if we couldn't read it, assume the most common Bambu" guess.
@@ -65,18 +66,62 @@ class ThreeMfCapabilities:
         return self.has_mesh_in_primary or self.has_mesh_in_source
 
 
+PRINTED_3MF_WITHOUT_MODEL_DETAIL = (
+    "This file is a print file without a 3D model: the slicer that made it kept only the G-code. "
+    "It cannot be sliced again. Slice the original project file instead."
+)
+PRINTED_ARCHIVE_WITHOUT_MODEL_DETAIL = (
+    "This archive has only the printed file, which has no 3D model: the slicer that made it kept only the "
+    "G-code. Attach the original project file with Upload Source 3MF, then slice again."
+)
+
+
+def _part_has_mesh(zf: zipfile.ZipFile, name: str) -> bool:
+    """Whether one ``.model`` entry carries geometry: read up to the first vertex, never held whole."""
+    with zf.open(name) as part:
+        tail = b""
+        while chunk := part.read(256 * 1024):
+            window = tail + chunk
+            if b"<vertex" in window or b"<mesh" in window:
+                return True
+            tail = chunk[-8:]
+    return False
+
+
 def _file_has_mesh_data(zf: zipfile.ZipFile, names: list[str]) -> bool:
     """Look for any ``.model`` entry that carries actual geometry."""
     for name in names:
         if not name.endswith(".model"):
             continue
         try:
-            content = zf.read(name).decode("utf-8")
+            if _part_has_mesh(zf, name):
+                return True
         except Exception:  # noqa: BLE001 — corrupt entries shouldn't break the probe
             continue
-        if "<vertex" in content or "<mesh" in content:
-            return True
     return False
+
+
+def printed_3mf_without_model(source: bytes | Path) -> bool:
+    """Whether ``source`` is a sliced 3MF that carries no 3D model (upstream #4065).
+
+    A print file saved by Bambu Studio or downloaded from a printer keeps the
+    plate G-code but empties ``3D/3dmodel.model`` (no objects, an empty
+    ``<build/>``). The slicer reports such a file as "empty", so it cannot be
+    sliced again; only the original project file can. False for anything that
+    is not a sliced 3MF, that still has a mesh in any model part, or that
+    cannot be read: the slicer answers for those, as it always did.
+
+    The slice doors refuse by it, and the archive's capabilities tell the
+    Slice dialog the same (``sliceable``).
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as zf:
+            names = zf.namelist()
+            return names_carry_sliced_gcode(names) and not any(
+                _part_has_mesh(zf, name) for name in names if name.endswith(".model")
+            )
+    except (*ZIP_READ_ERRORS, KeyError, RuntimeError):
+        return False
 
 
 def _parse_project_settings(zf: zipfile.ZipFile, names: list[str]) -> tuple[dict, list[str]]:

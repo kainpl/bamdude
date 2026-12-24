@@ -32,12 +32,15 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 import zipfile
 from array import array
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from backend.app.services.preview_protocol import FACE_LIMIT
+from backend.app.utils.plate_colours import single_filament_plates
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +56,15 @@ _PLATE_PNG_SMALL_SIZE = 128
 # thumbnails — same Bambu green on the same dark background.
 _BAMBU_GREEN = "#00AE42"
 _BACKGROUND_COLOR = "#1a1a1a"
+
+# Lowest relative luminance a model colour is drawn with. Black or near-black
+# filament on the dark background would leave an empty square, so such colours
+# are lifted towards grey; the hue stays (upstream #4065).
+_MIN_MODEL_LUMINANCE = 0.15
+
+# A plate is redrawn only while this much of the attempt is left: the child ends
+# at its deadline with nothing, and an old picture is better than none at all.
+_REDRAW_RESERVE_NS = 30 * 10**9
 
 # Past this many faces, after decimation and with every instance counted, the
 # thumbnail is skipped. This renders in the preview child, whose contract caps
@@ -84,14 +96,23 @@ _MODEL_ROOT = "3D/3dmodel.model"
 _PLATE_GCODE_RE = re.compile(r"^Metadata/plate_(\d+)\.gcode$")
 
 
-def inject_plate_thumbnails_if_missing(threemf_bytes: bytes) -> bytes:
+def inject_plate_thumbnails_if_missing(
+    threemf_bytes: bytes, *, redraw: Collection[int] = (), deadline: int | None = None
+) -> bytes:
     """Return ``threemf_bytes`` with ``plate_N.png`` injected for every
-    plate that's missing one.
+    plate that's missing one, and drawn anew for every plate of ``redraw``.
 
-    No-op fast path when every plate already has a thumbnail — the input
-    bytes are returned verbatim (same object identity), so the common
-    case of a desktop-Studio-sliced 3MF flowing through this function
-    is essentially free.
+    No-op fast path when every plate already has a thumbnail and none is to be
+    redrawn — the input bytes are returned verbatim (same object identity), so
+    the common case of a desktop-Studio-sliced 3MF flowing through this
+    function is essentially free.
+
+    ``redraw`` names the plates whose picture, carried over from the source,
+    shows what this slice changed: an object that was moved or copied, or the
+    colour of the plate's one filament (upstream #3978, #4065). Each is drawn
+    from its own objects, and a plate whose objects cannot be told from
+    ``model_settings.config`` keeps the picture it has. A plate printed with
+    one filament is drawn in that filament's colour, any other in Bambu green.
 
     On any failure the input bytes are returned unchanged. A missing
     thumbnail is a visual degradation; failing the slice would be worse.
@@ -100,8 +121,10 @@ def inject_plate_thumbnails_if_missing(threemf_bytes: bytes) -> bytes:
         with zipfile.ZipFile(io.BytesIO(threemf_bytes), "r") as zf:
             names = set(zf.namelist())
             missing = _missing_plate_ids(names)
-            if not missing:
+            wanted = [plate for plate in _plate_ids(names) if plate in redraw]
+            if not missing and not wanted:
                 return threemf_bytes
+            colours = {plate: colour for plate, (_slot, colour) in single_filament_plates(zf).items()}
             if _MODEL_ROOT not in names:
                 logger.debug(
                     "plate_thumbnail: sliced 3MF has no 3D/3dmodel.model — skipping (plates %s)",
@@ -112,24 +135,118 @@ def inject_plate_thumbnails_if_missing(threemf_bytes: bytes) -> bytes:
         logger.warning("plate_thumbnail: input is not a readable zip: %s", exc)
         return threemf_bytes
 
+    drawn = _render_plates(threemf_bytes, wanted, colours, deadline)
+    missing = [plate for plate in missing if plate not in drawn]
+    if not drawn and not missing:
+        return threemf_bytes
     try:
-        large_png, small_png = _render_model_thumbnails(threemf_bytes)
+        if missing:
+            drawn |= _render_missing(threemf_bytes, missing, colours)
     except Exception as exc:
         logger.warning(
             "plate_thumbnail: render failed, returning sliced 3MF without injected thumbs: %s",
             exc,
             exc_info=True,
         )
-        return threemf_bytes
 
-    if large_png is None or small_png is None:
+    if not drawn:
         return threemf_bytes
 
     try:
-        return _inject_pngs(threemf_bytes, missing, large_png, small_png)
+        return _inject_pngs(threemf_bytes, drawn, replace=set(wanted))
     except (zipfile.BadZipFile, OSError) as exc:
         logger.warning("plate_thumbnail: zip re-pack failed: %s", exc)
         return threemf_bytes
+
+
+def _render_missing(
+    threemf_bytes: bytes, missing: list[int], colours: dict[int, str]
+) -> dict[int, tuple[bytes, bytes]]:
+    """One render for every plate without a picture.
+
+    The whole model, in the plates' colour when they all share one: a render
+    per plate would cost a whole-model parse each. A single one is drawn from
+    its own objects when they are known — a file sliced for one plate still
+    holds every plate's model.
+    """
+    shared = {colours.get(plate, _BAMBU_GREEN) for plate in missing}
+    colour = shared.pop() if len(shared) == 1 else _BAMBU_GREEN
+    own = _plate_instance_indices(threemf_bytes).get(missing[0]) if len(missing) == 1 else None
+    large, small = _render_model_thumbnails(threemf_bytes, instance_indexes=own or None, colour=colour)
+    return dict.fromkeys(missing, (large, small)) if large is not None and small is not None else {}
+
+
+def _render_plates(
+    threemf_bytes: bytes, plates: list[int], colours: dict[int, str], deadline: int | None
+) -> dict[int, tuple[bytes, bytes]]:
+    """Each plate of ``plates`` from its own objects; one that cannot be drawn is left out."""
+    assignments = _plate_instance_indices(threemf_bytes) if plates else {}
+    drawn: dict[int, tuple[bytes, bytes]] = {}
+    for plate in plates:
+        indexes = assignments.get(plate)
+        if not indexes:
+            logger.debug("plate_thumbnail: the objects of plate %s are not known; keeping its image", plate)
+            continue
+        if deadline is not None and deadline - time.monotonic_ns() < _REDRAW_RESERVE_NS:
+            logger.warning("plate_thumbnail: no time left to redraw plate %s and the ones after it", plate)
+            break
+        try:
+            large, small = _render_model_thumbnails(
+                threemf_bytes, instance_indexes=indexes, colour=colours.get(plate, _BAMBU_GREEN)
+            )
+        except Exception as exc:
+            logger.warning("plate_thumbnail: redraw of plate %s failed, keeping its image: %s", plate, exc)
+            continue
+        if large is not None and small is not None:
+            drawn[plate] = (large, small)
+    return drawn
+
+
+def _plate_ids(names: set[str]) -> list[int]:
+    """Every plate that has a G-code payload."""
+    return sorted(int(match.group(1)) for name in names if (match := _PLATE_GCODE_RE.match(name)))
+
+
+def _plate_instance_indices(threemf_bytes: bytes) -> dict[int, set[int]]:
+    """``plate → build item positions``, from ``model_settings.config``.
+
+    ``instance_id`` counts the build items of one object id. A plate with an
+    instance that names no build item is left out: an ambiguous map must never
+    draw one plate's objects on another's picture. A file without the config
+    has no plates of its own – every build item is its one plate.
+    """
+    from lxml import etree
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(threemf_bytes)) as zf:
+            build = _parse_model_file(zf, _MODEL_ROOT)[1]
+            if "Metadata/model_settings.config" not in zf.namelist():
+                return {plate: set(range(len(build))) for plate in _plate_ids(set(zf.namelist()))}
+            parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+            root = etree.fromstring(zf.read("Metadata/model_settings.config"), parser)
+
+        seen: dict[str, int] = defaultdict(int)
+        positions: dict[tuple[str, int], int] = {}
+        for index, (_ref, object_id, _matrix) in enumerate(build):
+            positions[(object_id, seen[object_id])] = index
+            seen[object_id] += 1
+
+        plates: dict[int, set[int]] = {}
+        for plate in root.iter("plate"):
+            values = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
+            try:
+                plate_id = int(values.get("plater_id") or values.get("plate_id") or "")
+                indexes = set()
+                for instance in plate.findall("model_instance"):
+                    pair = {m.get("key"): m.get("value") for m in instance.findall("metadata")}
+                    indexes.add(positions[(pair["object_id"], int(pair["instance_id"]))])
+            except (KeyError, TypeError, ValueError):
+                continue
+            plates[plate_id] = indexes
+        return plates
+    except (zipfile.BadZipFile, OSError, KeyError, ValueError, etree.Error) as exc:
+        logger.debug("plate_thumbnail: could not map plates to model instances: %s", exc)
+        return {}
 
 
 def _missing_plate_ids(names: set[str]) -> list[int]:
@@ -152,13 +269,15 @@ def _missing_plate_ids(names: set[str]) -> list[int]:
     return sorted(plate_ids)
 
 
-def _render_model_thumbnails(threemf_bytes: bytes) -> tuple[bytes | None, bytes | None]:
+def _render_model_thumbnails(
+    threemf_bytes: bytes, *, instance_indexes: set[int] | None = None, colour: str = _BAMBU_GREEN
+) -> tuple[bytes | None, bytes | None]:
     """Render an isometric view of the 3MF's model at both plate sizes.
 
-    Returns (large, small) PNG bytes, or (None, None) if the model
-    couldn't be loaded or is over the face ceiling. Bambu green on a dark
-    background, from stl_thumbnail's camera and light, so this output
-    blends into BamDude's existing library/archive cards.
+    ``instance_indexes`` limits it to those build items. Returns (large, small)
+    PNG bytes, or (None, None) if the model couldn't be loaded or is over the
+    face ceiling. On a dark background, from stl_thumbnail's camera and light,
+    so this output blends into BamDude's existing library/archive cards.
     """
     # Local imports so a `import backend.app.services.plate_thumbnail` from
     # an environment without matplotlib/trimesh doesn't fail at import time —
@@ -187,7 +306,7 @@ def _render_model_thumbnails(threemf_bytes: bytes) -> tuple[bytes | None, bytes 
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     with zipfile.ZipFile(io.BytesIO(threemf_bytes), "r") as zf:
-        placed = _load_plate_geometry(zf, trimesh, _repair_winding)
+        placed = _load_plate_geometry(zf, trimesh, _repair_winding, instance_indexes=instance_indexes)
     if placed is None:
         return None, None
     vertices, faces = placed
@@ -206,8 +325,9 @@ def _render_model_thumbnails(threemf_bytes: bytes) -> tuple[bytes | None, bytes 
     # which keeps such a plate rendering flat instead of failing.
     shade_kw = _shade_kwargs(poly3d, LightSource)
 
-    large = _render_at_size(poly3d, _PLATE_PNG_SIZE, plt, Poly3DCollection, shade_kw)
-    small = _render_at_size(poly3d, _PLATE_PNG_SMALL_SIZE, plt, Poly3DCollection, shade_kw)
+    colour = _visible_colour(colour)
+    large = _render_at_size(poly3d, _PLATE_PNG_SIZE, plt, Poly3DCollection, shade_kw, colour)
+    small = _render_at_size(poly3d, _PLATE_PNG_SMALL_SIZE, plt, Poly3DCollection, shade_kw, colour)
     return large, small
 
 
@@ -335,8 +455,10 @@ def _parse_model_file(zf: zipfile.ZipFile, path: str) -> tuple[dict[str, _Object
     return objects, build
 
 
-def _load_plate_geometry(zf: zipfile.ZipFile, trimesh, repair_winding):
+def _load_plate_geometry(zf: zipfile.ZipFile, trimesh, repair_winding, *, instance_indexes: set[int] | None = None):
     """The plate as one (vertices, faces) pair, every instance placed, within budget.
+
+    ``instance_indexes`` limits it to those build items (their positions).
 
     Not ``trimesh.load``: its 3MF reader re-parses a ``p:path`` component's file
     for EVERY component that references it and appends the meshes again each
@@ -381,8 +503,9 @@ def _load_plate_geometry(zf: zipfile.ZipFile, trimesh, repair_winding):
         for ref, child_id, child_matrix in obj.components:
             place(ref or path, child_id, matrix @ child_matrix, depth + 1, trail | {key})
 
-    for ref, object_id, matrix in build:
-        place(ref or _MODEL_ROOT, object_id, matrix, 0, frozenset())
+    for index, (ref, object_id, matrix) in enumerate(build):
+        if instance_indexes is None or index in instance_indexes:
+            place(ref or _MODEL_ROOT, object_id, matrix, 0, frozenset())
 
     if count > _MAX_PLACEMENTS:
         logger.info("plate_thumbnail: over %d placed parts, skipping the thumbnail", _MAX_PLACEMENTS)
@@ -462,14 +585,34 @@ def _load_plate_geometry(zf: zipfile.ZipFile, trimesh, repair_winding):
     return np.vstack(all_vertices), np.vstack(all_faces)
 
 
-def _render_at_size(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict) -> bytes:
+def _visible_colour(colour: str) -> str:
+    """``colour`` lightened just enough to stand out from the dark background."""
+    rgb = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+
+    def luminance(channels: list[float]) -> float:
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    if luminance(rgb) >= _MIN_MODEL_LUMINANCE:
+        return colour
+    low, high = 0.0, 1.0
+    for _ in range(20):
+        mid = (low + high) / 2
+        if luminance([c + (1 - c) * mid for c in rgb]) < _MIN_MODEL_LUMINANCE:
+            low = mid
+        else:
+            high = mid
+    return "#" + "".join(f"{round((c + (1 - c) * high) * 255):02X}" for c in rgb)
+
+
+def _render_at_size(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict, colour: str) -> bytes:
     try:
-        return _render_figure(poly3d, size, plt, Poly3DCollection, shade_kw)
+        return _render_figure(poly3d, size, plt, Poly3DCollection, shade_kw, colour)
     finally:
         plt.close("all")
 
 
-def _render_figure(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict) -> bytes:
+def _render_figure(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict, colour: str) -> bytes:
     """Render the prepared poly3d collection to an in-memory PNG."""
     # Read at render time, not bound at import: see the note on the shared
     # camera in ``_render_model_thumbnails``.
@@ -485,8 +628,8 @@ def _render_figure(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict) -> 
     ax.add_collection3d(
         Poly3DCollection(
             poly3d,
-            facecolors=_BAMBU_GREEN,
-            edgecolors=_BAMBU_GREEN,
+            facecolors=colour,
+            edgecolors=colour,
             linewidths=0.1,
             alpha=0.9,
             **shade_kw,
@@ -514,25 +657,28 @@ def _render_figure(poly3d, size: int, plt, Poly3DCollection, shade_kw: dict) -> 
     return buf.getvalue()
 
 
-def _inject_pngs(
-    threemf_bytes: bytes,
-    plate_ids: list[int],
-    large_png: bytes,
-    small_png: bytes,
-) -> bytes:
+def _inject_pngs(threemf_bytes: bytes, drawn: dict[int, tuple[bytes, bytes]], *, replace: set[int]) -> bytes:
     """Copy every entry from the input zip to a new one, then append the
     plate PNGs. Re-pack rather than mutate-in-place because zipfile doesn't
-    support adding entries to an existing archive read from bytes."""
+    support adding entries to an existing archive read from bytes. An entry
+    that is there stays, except on a plate of ``replace``."""
+    pictures = {
+        name: (plate, png)
+        for plate, (large, small) in drawn.items()
+        for name, png in ((f"Metadata/plate_{plate}.png", large), (f"Metadata/plate_{plate}_small.png", small))
+    }
     out_buf = io.BytesIO()
     with (
         zipfile.ZipFile(io.BytesIO(threemf_bytes), "r") as src,
         zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as dst,
     ):
+        kept = set()
         for item in src.infolist():
+            if item.filename in pictures and pictures[item.filename][0] in replace:
+                continue
+            kept.add(item.filename)
             dst.writestr(item, src.read(item.filename))
-        for n in plate_ids:
-            if f"Metadata/plate_{n}.png" not in src.namelist():
-                dst.writestr(f"Metadata/plate_{n}.png", large_png)
-            if f"Metadata/plate_{n}_small.png" not in src.namelist():
-                dst.writestr(f"Metadata/plate_{n}_small.png", small_png)
+        for name, (_plate, png) in pictures.items():
+            if name not in kept:
+                dst.writestr(name, png)
     return out_buf.getvalue()

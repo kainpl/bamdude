@@ -291,12 +291,15 @@ class Service:
         rss_limit: int = RSS_BYTES,
         job_memory: int | None = None,
         fail_on_error: bool = True,
+        redraw: tuple[int, ...] = (),
     ) -> dict:
         """One disposable child, watched every 50 ms against the aggregate RSS of its owned tree (guardian
         included) and the attempt's staging bytes; the deadline is the attempt's ABSOLUTE one, never reset. A
         watchdog stop is the parent's own decision (resource_limit); a child that ends without a result is
         render_failed, whatever memory it was near."""
         payload = bootstrap or {"root": str(root), "operation": operation, "kind": kind, "deadline": deadline}
+        if redraw:
+            payload["redraw"] = list(redraw)
 
         async def spawn():
             self.child = await disk(
@@ -474,7 +477,7 @@ class Service:
                 if decode(receipt.data).get("outcome") != "ok":
                     raise PreviewError("canceled")
                 await disk(shutil.copyfile, root / "checkpoint.3mf", root / "sliced.3mf")
-                await self.render(root, "plates", deadline)
+                await self.render(root, "plates", deadline, redraw=command.redraw)
                 await publish("output", "3mf")
             elif command.kind == "step":
                 converted = await self.step(root, command, transfer_store, progress)

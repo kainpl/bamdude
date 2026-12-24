@@ -92,7 +92,11 @@ from backend.app.services.library_helpers import (
     sliced_gcode_members,
     sliced_plates_in_3mf,
 )
-from backend.app.services.threemf_capabilities import extract_3mf_capabilities
+from backend.app.services.threemf_capabilities import (
+    PRINTED_ARCHIVE_WITHOUT_MODEL_DETAIL,
+    extract_3mf_capabilities,
+    printed_3mf_without_model,
+)
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
 from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
 from backend.app.utils.http import build_content_disposition
@@ -3385,9 +3389,11 @@ async def get_archive_capabilities(
             source_path = candidate
 
     try:
-        caps = extract_3mf_capabilities(primary_path=file_path, source_path=source_path)
+        caps = await asyncio.to_thread(extract_3mf_capabilities, primary_path=file_path, source_path=source_path)
     except zipfile.BadZipFile as exc:
         raise HTTPException(400, "Invalid 3MF file") from exc
+    # What the slice doors would say of the file they take (``_archive_slice_source``).
+    printed_only = await asyncio.to_thread(printed_3mf_without_model, source_path or file_path)
 
     # 3D-model tab is only meaningful when an unsliced source 3MF is
     # available and contains mesh data. The sliced container's embedded
@@ -3400,6 +3406,7 @@ async def get_archive_capabilities(
         "has_model": has_model,
         "has_gcode": caps.has_gcode,
         "has_source": source_path is not None,
+        "sliceable": not printed_only,
         "build_volume": caps.build_volume,
         "filament_colors": caps.filament_colors,
     }
@@ -4931,7 +4938,11 @@ async def _archive_slice_source(
         f"{archive.print_name.strip()}{src_ext}" if archive.print_name and archive.print_name.strip() else raw_filename
     )
 
-    model_bytes = src_path.read_bytes()
+    model_bytes = await asyncio.to_thread(src_path.read_bytes)
+    # Without a source project the printed file is all there is, and a print file from
+    # Studio or the printer has no model to slice (upstream #4065).
+    if await asyncio.to_thread(printed_3mf_without_model, model_bytes):
+        raise HTTPException(status_code=400, detail=PRINTED_ARCHIVE_WITHOUT_MODEL_DETAIL)
     user_id = current_user.id if current_user else None
     return _ArchiveSliceSource(request, archive, ingest_authority, model_bytes, src_filename, user_id)
 

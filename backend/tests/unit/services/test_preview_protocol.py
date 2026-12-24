@@ -32,6 +32,7 @@ def command():
         "deadline_monotonic_ns": 123,
         "manifest": [],
         "cad": None,
+        "redraw": [],
     }
 
 
@@ -63,6 +64,32 @@ def test_roundtrip():
 def test_closed_envelope(change):
     with pytest.raises(PreviewError):
         Command.parse({**command(), **change}, "a", "b")
+
+
+def test_a_sliced_attempt_names_its_plates_to_redraw():
+    value = command()
+    value["manifest"] = [mesh(value, "3mf", role="sliced")]
+    value["redraw"] = [1, 7]
+    parsed = Command.parse(decode(encode(value)), "a", "b")
+    assert parsed.redraw == (1, 7)
+    assert parsed.wire() == value
+
+
+@pytest.mark.parametrize(
+    "redraw", [None, {}, [0], [-1], [True], ["1"], [1.0], [2, 1], [1, 1], [513], [1] * 600], ids=lambda v: repr(v)[:12]
+)
+def test_the_plates_to_redraw_are_closed(redraw):
+    value = command()
+    value["manifest"] = [mesh(value, "3mf", role="sliced")]
+    with pytest.raises(PreviewError):
+        Command.parse({**value, "redraw": redraw}, "a", "b")
+
+
+def test_only_a_sliced_attempt_redraws_plates():
+    value = command()
+    value["manifest"] = [mesh(value, "stl")]
+    with pytest.raises(PreviewError):
+        Command.parse({**value, "redraw": [1]}, "a", "b")
 
 
 def test_artifact_cannot_address_another_attempt():
@@ -100,8 +127,8 @@ async def test_service_failed_cleanup_cannot_leave_permanent_busy():
     assert await service.command(Command.parse(value, "a", "b")) == {"outcome": "ok"}
 
 
-def test_version_three_is_the_contract():
-    assert VERSION == 3  # 3 = a STEP attempt's view_mesh output
+def test_version_four_is_the_contract():
+    assert VERSION == 4  # 3 = a STEP attempt's view_mesh output, 4 = a sliced attempt's plates to redraw
     assert "cad_unavailable" in OUTCOMES
     assert STAGES == ("snapshot", "cad_import", "transfer", "mesh", "mesh_write", "png", "publish")
 
