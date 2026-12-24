@@ -213,6 +213,39 @@ def test_the_printer_that_has_the_spools_gives_the_rack():
     assert rack_of([standard, with_tpu], needs, filaments=filaments).printer_id == 3
 
 
+@pytest.mark.parametrize(
+    ("colour", "first", "second"),
+    [
+        ("F72323FF", [spool(1, RED, material="PETG")], [spool(5, RED)]),
+        ("F72323FF", [spool(1, WHITE)], [spool(5, RED)]),
+        (RED, [spool(1, RED, variant="GFA01")], [spool(5, RED, variant="GFA00")]),
+        (RED, [spool(1, RED, block="manual_feed")], [spool(5, RED)]),
+        ("55B688FF", [spool(1, "55B687FF")], [spool(5, "55B688FF")]),
+    ],
+    ids=["none of the material", "a farther colour", "another profile", "one that waits for a hand", "a shade off"],
+)
+def test_of_two_printers_the_one_whose_spool_suits_best_gives_the_rack(colour, first, second):
+    """Cut for the other one's hotends, High Flow, the job waited on both or printed the worse spool."""
+    high_flow, standard = h3c(1, [(0.4, HF)] * 9, first), h3c(2, [(0.4, STD)] * 9, second)
+    for printers in ([high_flow, standard], [standard, high_flow]):
+        rack = rack_of(printers, [PLA_NEEDS], filaments=[pla(colour, "GFA00")])
+        assert (rack.printer_id, rack.filaments) == (2, (5,))
+
+
+@pytest.mark.parametrize(
+    "petg",
+    [[], [spool(2, BLUE, material="PETG", block="manual_feed")]],
+    ids=["no spool of the material", "another colour that waits for a hand"],
+)
+def test_a_printer_with_every_material_comes_before_one_with_a_filaments_own_colour(petg):
+    """The router gives the other one nothing at all: a filament of the plate has no tray there."""
+    red_only = h3c(1, [(0.4, HF)] * 9, [spool(1, RED), *petg])
+    both = h3c(2, [(0.4, STD)] * 9, [spool(3, WHITE), spool(4, WHITE, material="PETG")])
+    needs, filaments = [PLA_NEEDS] * 2, [pla(RED), SpoolFilament("PETG", color_match_key(GREEN))]
+    rack = rack_of([red_only, both], needs, filaments=filaments)
+    assert (rack.printer_id, rack.filaments) == (2, (3, 4))
+
+
 def test_a_spool_on_a_hotend_that_cannot_print_it_places_nothing():
     rack = cut_for([h3c(1, REPORT, [spool(8, RED), spool(9, RED)])], RED)
     assert rack.filaments == (1,) and rack.by_spool == frozenset()

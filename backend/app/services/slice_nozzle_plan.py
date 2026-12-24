@@ -556,12 +556,12 @@ class _Hotends:
 
     #: Those it can be printed from.
     fit: tuple[int, ...]
-    #: Of them, those a spool of it feeds; ``by_hand``: none does so before a person steps in.
+    #: Of them, those a spool of it feeds.
     spool: tuple[int, ...]
-    by_hand: bool
-    #: Of them, those the router will print it from: its own spool's, else those the spools of its
-    #: material nearest its colour feed.
+    #: Of them, those the spools that suit it best feed: its own, else its material's nearest colour.
     near: tuple[int, ...]
+    #: How well those suit it (``_spool_rank``); None with no spool of its material on a ``fit`` one.
+    rank: tuple | None
 
 
 def _is_its_colour(filament: SpoolFilament, colour: str | None) -> bool:
@@ -594,8 +594,18 @@ def _hotends_for(rack: HotendRack, printer: PrinterNozzles, want, filament: Spoo
             ranked.setdefault(_spool_rank(filament, source), set()).add(position)
     best = min(ranked, default=None)
     near = tuple(sorted(ranked[best])) if best is not None else ()
-    own = best is not None and not best[0]
-    return _Hotends(fit=fit, spool=near if own else (), by_hand=own and best[1], near=near)
+    return _Hotends(fit=fit, spool=near if best is not None and not best[0] else (), near=near, rank=best)
+
+
+def _printer_rank(seen: Sequence[_Hotends], printed: Sequence[int]) -> tuple[int, ...]:
+    """How a printer's rack suits the printed filaments, the best first: a hotend for the most of
+    them, a spool for the most, then how well those spools suit them. Without either the printer
+    prints none of the plate, whatever else it holds – and a spool of another colour that waits for
+    a hand is none."""
+    none = (True, True, False, 0, False)
+    ranks = [(not hotends.fit, *(hotends.rank or none)) for hotends in (seen[slot - 1] for slot in printed)]
+    rows = [(no_hotend, other and by_hand, other, by_hand, *rest) for no_hotend, other, by_hand, *rest in ranks]
+    return tuple(map(sum, zip(*rows, strict=True)))
 
 
 def _place_filaments(
@@ -605,9 +615,9 @@ def _place_filaments(
     feeds, so that is the one to cut it for.
 
     A filament with no spool there is cut for the flow of the hotend the nearest colour of its
-    material feeds, else for the flow most hotends are: the router takes the nearest colour, and
-    only from hotends of the flow the file was cut for. Of that flow it takes a hotend of its own
-    where the plates allow it – two on one hotend are purged between.
+    material feeds, else for the flow most hotends are: the router prints it only from hotends of
+    the flow the file was cut for. Of that flow it takes a hotend of its own where the plates allow
+    it – two on one hotend are purged between.
 
     The filaments no plate is known to print come last, beside all of them (a slice of every plate
     does not know its support filament); one with no hotend takes ``first``: the slicer refuses a
@@ -653,11 +663,11 @@ def plan_rack(
     """The rack one slice is told about and the hotend each filament is cut for; None for any
     printer without a direct rack.
 
-    The printer: the one with a hotend for the most filaments, then the one with their spools,
-    then the first. ``needs``: per filament the flows its profile has settings for, empty when
-    not known. The slicer slices a filament whose hotend is not there for Standard and says
-    nothing, so a farm with the TPU285 hotend on one H3C gets that H3C's rack for a TPU 2.85 mm
-    slice; then the hotends are left to the slicer. ``plates``: the filaments each plate prints."""
+    The printer: the one whose rack suits the filaments best (``_printer_rank``), then the first.
+    ``needs``: per filament the flows its profile has settings for, empty when not known. The
+    slicer slices a filament whose hotend is not there for Standard and says nothing, so a farm
+    with the TPU285 hotend on one H3C gets that H3C's rack for a TPU 2.85 mm slice; when no rack
+    has it, the hotends are left to the slicer. ``plates``: the filaments each plate prints."""
     if profile is None or not profile.direct_rack or slicer == "orcaslicer":
         return None
     want = profile.diameters[0]
@@ -679,11 +689,7 @@ def plan_rack(
         seen = [
             _hotends_for(rack, printer, want, filament, need) for filament, need in zip(filaments, needs, strict=True)
         ]
-        rank = (
-            sum(not seen[slot - 1].fit for slot in printed),
-            sum(not seen[slot - 1].spool for slot in printed),
-            sum(seen[slot - 1].by_hand for slot in printed),
-        )
+        rank = _printer_rank(seen, printed)
         if best is None or rank < best[0]:
             best = (rank, rack, seen)
     if best is None:
@@ -786,20 +792,19 @@ def _spool_sides(
 ) -> set[int] | None:
     """The sides the matching spools sit on, on every printer; None when a matching spool names no nozzle."""
     side_of = {mqtt: extruder for extruder, mqtt in enumerate(profile.physical_map, start=1)}
+    matching = [
+        source
+        for printer in printers
+        for source in printer.sources
+        if filament_types_compatible(source.material, filament.material) and _is_its_colour(filament, source.rule_color)
+    ]
+    # The very same colour first, on whichever printer: the router ranks the printers by it too.
+    same = [source for source in matching if color_match_key(source.rule_color) == filament.colour_key]
     sides: set[int] = set()
-    for printer in printers:
-        matching = [
-            source
-            for source in printer.sources
-            if filament_types_compatible(source.material, filament.material)
-            and _is_its_colour(filament, source.rule_color)
-        ]
-        # The very same colour first, as the router has it.
-        same = [source for source in matching if color_match_key(source.rule_color) == filament.colour_key]
-        for source in same or matching:
-            if not source.nozzles:
-                return None
-            sides.update(side_of.get(n, -1) for n in source.nozzles)
+    for source in same or matching:
+        if not source.nozzles:
+            return None
+        sides.update(side_of.get(n, -1) for n in source.nozzles)
     return sides
 
 

@@ -101,6 +101,16 @@ def test_a_colour_no_eye_tells_apart_is_the_spools():
     assert plan([SpoolFilament("PLA", "00000000")], printer(1, spool("PLA", "000000FF", RIGHT))).sent is None
 
 
+@pytest.mark.parametrize("profile", [H2D, H2C], ids=["H2D", "H2C"])
+def test_the_very_same_colour_on_one_printer_comes_before_a_shade_on_another(profile):
+    """The shade cancelled the side, and the job then waited on both printers."""
+    green = SpoolFilament("PLA", "55B688")
+    one = h2c if profile is H2C else printer
+    farm = [one(1, spool("PLA", "55B688FF", RIGHT)), one(2, spool("PLA", "55B687FF", LEFT))]
+    assert plan([green], *farm, profile=profile).sent == (2,)
+    assert plan([green], *reversed(farm), profile=profile).sent == (2,)
+
+
 def test_support_spool_matches_gfs02_plain_pla_does_not():
     support = SpoolFilament("PLA-S", RED)
     farm = (printer(1, spool("PLA-S", RED, RIGHT)), printer(2, spool("PLA", RED, LEFT, sid=1)))
