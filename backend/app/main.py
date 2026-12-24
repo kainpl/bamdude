@@ -8800,7 +8800,8 @@ async def _recover_running_print(printer_id: int, data: dict):
             # itself, and the plate-gate release keys off the printer.
             claimed = await _adopt_running_print(printer_id, data, logger, still_current=recovery_current) is not None
         else:
-            from backend.app.services.print_execution import decide_start, publish_start
+            from backend.app.services.print_execution import decide_start, durable_id, publish_start
+            from backend.app.services.print_observation import run_id
 
             async with async_session() as db:
                 from backend.app.models.archive import PrintArchive
@@ -8833,7 +8834,10 @@ async def _recover_running_print(printer_id: int, data: dict):
                 archive = await db.get(PrintArchive, live.archive_id)
                 if archive is None or archive.recovery_identity != claim_result.archive_identity:
                     return
-                _bind_print_file_analysis_context(printer_id, archive)
+                # The id we sent with the job, echoed by the printer, proves the run; a name does not.
+                live_id = run_id(data.get("subtask_id"))
+                proven = live_id is not None and durable_id(archive) == live_id
+                _bind_print_file_analysis_context(printer_id, archive, origin="exact_subtask" if proven else "observed")
             claimed = True
         if claimed and recovery_current() and printer_manager.is_awaiting_plate_clear(printer_id):
             from backend.app.services.plate_hold import clear_held_row
