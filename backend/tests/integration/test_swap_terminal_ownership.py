@@ -10,6 +10,9 @@ completed; an empty one is not.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from backend.app import main
@@ -103,6 +106,49 @@ async def test_exact_rebound_terminal_keeps_authority(make_rig):
     await complete(rig)
 
     assert gate_armed(rig) is False
+
+
+async def restart_mid_print(rig, archive_id: int, monkeypatch, *, sent: str | None, live: str) -> None:
+    """BamDude comes back while the run prints: nothing is bound, only the rows and the printer's report remain."""
+    if sent is not None:
+        async with rig.db() as db:
+            row = await db.get(PrintArchive, archive_id)
+            row.extra_data = {**(row.extra_data or {}), "dispatch_intent": {"version": 1, "submission_id": sent}}
+            await db.commit()
+    monkeypatch.setattr(rig.manager, "get_status", lambda _id: SimpleNamespace(state="RUNNING", subtask_id=live))
+    for name in (
+        "_restore_usage_tracking_session",
+        "_seed_runout_detector_from_journal",
+        "_capture_timelapse_baseline_at_start",
+    ):
+        monkeypatch.setattr(main, name, AsyncMock())
+    await main.on_print_running_observed(
+        rig.printer_id, {"subtask_name": "job", "filename": "/data/Metadata/plate_1.gcode", "subtask_id": live}
+    )
+
+
+@pytest.mark.parametrize(
+    ("sent", "live", "status", "clears"),
+    [
+        pytest.param("81", "81", "completed", True, id="same_id"),
+        pytest.param("81", "81", "failed", False, id="same_id_failed"),
+        pytest.param("81", "81", "cancelled", False, id="same_id_cancelled"),
+        pytest.param("81", "0", "completed", False, id="printer_reports_no_id"),
+        pytest.param(None, "81", "completed", False, id="no_id_recorded"),
+        pytest.param("80", "81", "completed", False, id="another_run"),
+    ],
+)
+async def test_restart_mid_print_clears_only_the_run_its_id_proves(sent, live, status, clears, make_rig, monkeypatch):
+    rig = await make_rig()
+    archive_id, _item = await an_execution(rig, fact=True, bound=False)
+    spend_plate = AsyncMock()
+    monkeypatch.setattr("backend.app.services.plate_changer.spend_plate", spend_plate)
+    await restart_mid_print(rig, archive_id, monkeypatch, sent=sent, live=live)
+
+    await complete(rig, {"status": status, "subtask_id": live, "subtask_name": "job", "filename": "job.gcode.3mf"})
+
+    assert gate_armed(rig) is (not clears)
+    assert spend_plate.await_count == int(clears), "a baked clear spends one plate, a kept gate none"
 
 
 async def test_a_live_external_start_is_a_proven_origin(make_rig):
