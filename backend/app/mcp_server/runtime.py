@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from starlette.responses import JSONResponse, Response
 
 from backend.app.mcp_server.auth import authenticate
+from backend.app.mcp_server.camera_frames import CameraFrames
 from backend.app.mcp_server.config import McpConfig, is_loopback_host, read_config
 from backend.app.mcp_server.limits import (
     CALLS_PER_MINUTE_PER_KEY,
@@ -35,6 +36,7 @@ class McpRuntime:
         self._requests: set[asyncio.Task] = set()
         self._auth_tasks: set[asyncio.Task] = set()
         self._db_tasks: set[asyncio.Task] = set()
+        self.camera_frames = CameraFrames()
         self._key_calls: dict[str, int] = {}
         self._rate: OrderedDict[str, deque] = OrderedDict()
         self._connected: OrderedDict[str, datetime] = OrderedDict()
@@ -120,9 +122,10 @@ class McpRuntime:
             ready.set()
 
     async def _drain(self):
-        for task in tuple(self._requests):
+        captures = self.camera_frames.running()
+        for task in (*self._requests, *captures):
             task.cancel()
-        pending = self._requests | self._auth_tasks | self._db_tasks
+        pending = self._requests | self._auth_tasks | self._db_tasks | captures
         if pending:
             _, remaining = await asyncio.wait(pending, timeout=10)
             return not remaining

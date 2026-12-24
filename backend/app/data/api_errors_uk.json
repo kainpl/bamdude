@@ -810,6 +810,7 @@
   "material is required when spoolman_filament_id is not provided": "material обовʼязковий, якщо не вказано spoolman_filament_id",
   "Maximum 5 archives can be compared at once": "Одночасно можна порівняти щонайбільше 5 архівів",
   "MCP access requires an owning user": "Доступ до MCP потребує ключа з власником",
+  "MCP camera access requires MCP access": "Доступ MCP до камери потребує доступу до MCP",
   "MCP log access requires MCP access": "Читання логів через MCP потребує доступу до MCP",
   "MCP personal data access requires MCP access": "Доступ MCP до персональних даних потребує доступу до MCP",
   "MCP readers have not stopped; retry restore after they finish": "Читання MCP ще не завершилися; повторіть відновлення після їх завершення",

@@ -56,6 +56,8 @@ class APIKey(Base):
     # Personal data over MCP (customer contacts, private customers, recipients) is its own
     # opt-in on top of the owner's screen right (m283, spec mcp-reports).
     can_read_mcp_personal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # A camera picture over MCP leaves for the assistant's provider: its own opt-in too (m324).
+    can_read_mcp_camera: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Narrowly-scoped opt-in for ``POST /settings/electricity-price`` so
     # Home-Assistant dynamic-tariff integrations can update
     # ``energy_cost_per_kwh`` via API key. Does NOT grant general

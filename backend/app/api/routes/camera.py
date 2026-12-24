@@ -812,6 +812,14 @@ async def camera_snapshot(
     _check_printer_identity(request, printer)
     bind_printer(request, printer)
 
+    return await take_snapshot(printer, poll)
+
+
+async def take_snapshot(printer, poll: int | None = None) -> Response:
+    """The snapshot of ``printer`` for a caller already let to its camera: this route's, and an assistant's
+    over MCP (``mcp_server/tools/camera``). 503 without a picture, with ``Retry-After`` while a live view
+    starts."""
+    printer_id = printer.id
     # The light for the whole answer — buffered, cached or fresh — so a
     # poller keeps it on between two frames. The capture requests below do
     # NOT name the printer: this lease already waited for the light.

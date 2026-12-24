@@ -1,5 +1,6 @@
 """SDK handlers for the base module, using the canonical packaged guidance."""
 
+import base64
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from backend.app.mcp_server.limits import (
     CONCURRENT_CALLS_PER_KEY,
     CONCURRENT_CALLS_PER_PROCESS,
 )
-from backend.app.mcp_server.tools import Tool, diagnostics, orders, reports
+from backend.app.mcp_server.tools import Tool, camera, diagnostics, orders, reports
 from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.farm_diagnostics.contracts import ReadResult
 from backend.app.services.queue_sources import current_epoch
@@ -39,8 +40,18 @@ TOOLS = (
 )
 REGISTERED_MODULES = ["base", "diagnostics", "orders"]
 ERROR_CODES = frozenset(
-    {"forbidden", "not_found", "invalid_cursor", "state_changed", "busy", "log_changed", "range_too_large"}
+    {
+        "forbidden",
+        "not_found",
+        "invalid_cursor",
+        "state_changed",
+        "busy",
+        "log_changed",
+        "range_too_large",
+        *camera.MESSAGES,
+    }
 )
+RETRYABLE = frozenset({"busy", "state_changed", "camera_starting"})
 REPORT_LIMITS = {
     "rows_page_max": 100,
     "groups_page_max": 500,
@@ -59,15 +70,20 @@ async def farm_currency() -> str:
 
 
 def enabled_modules() -> list[str]:
-    return list(dict.fromkeys([*REGISTERED_MODULES, *reports.modules()]))
+    return list(dict.fromkeys([*REGISTERED_MODULES, *reports.modules(), "camera"]))
 
 
 def readers():
-    return (*diagnostics.TOOLS, *orders.TOOLS, *reports.TOOLS)
+    return (*diagnostics.TOOLS, *orders.TOOLS, *reports.TOOLS, *camera.TOOLS)
 
 
 def visible(granted):
-    return (*diagnostics.visible(granted), *orders.visible(granted), *reports.visible(granted))
+    return (
+        *diagnostics.visible(granted),
+        *orders.visible(granted),
+        *reports.visible(granted),
+        *camera.visible(granted),
+    )
 
 
 def tool_names() -> frozenset[str]:
@@ -124,8 +140,8 @@ def create_server():
                             {
                                 "code": code,
                                 "request_id": request_id,
-                                "message": code.replace("_", " "),
-                                "retryable": code in {"busy", "state_changed"},
+                                "message": camera.MESSAGES.get(code) or code.replace("_", " "),
+                                "retryable": code in RETRYABLE,
                             }
                         ),
                     )
@@ -143,7 +159,7 @@ def create_server():
             return error("state_changed")
         if tool not in TOOLS:
             try:
-                reader = orders if tool in orders.TOOLS else reports if tool in reports.TOOLS else diagnostics
+                reader = next((module for module in (orders, reports, camera) if tool in module.TOOLS), diagnostics)
                 result = await reader.read(
                     tool.name, granted, arguments, request_id, owner=scope["bamdude_mcp_runtime"]
                 )
@@ -154,8 +170,16 @@ def create_server():
                 return error("source_unavailable")
             if granted.epoch != current_epoch():
                 return error("state_changed")
+            pictures = []
+            if reader is camera:
+                result, jpeg = result
+                pictures = [
+                    types.ImageContent(
+                        type="image", data=base64.b64encode(jpeg).decode("ascii"), mime_type="image/jpeg"
+                    )
+                ]
             return types.CallToolResult(
-                content=[types.TextContent(type="text", text=result.model_dump_json())],
+                content=[types.TextContent(type="text", text=result.model_dump_json()), *pictures],
                 structured_content=result.model_dump(mode="json"),
             )
         if tool.name == "bamdude_get_capabilities":
@@ -169,6 +193,7 @@ def create_server():
                 "skill_contract": 1,
                 "orders_contract": 1,
                 "reports_contract": 1,
+                "camera_contract": 1,
                 "enabled_modules": enabled_modules(),
                 "tool_names": [item.name for item in (*TOOLS, *visible(granted))],
                 "auth": "api_key",
@@ -181,6 +206,11 @@ def create_server():
                     "parts_per_line": 100,
                 },
                 "report_limits": REPORT_LIMITS,
+                "camera_limits": {
+                    "max_size_default": camera.MAX_SIZE_DEFAULT,
+                    "max_size_max": camera.MAX_SIZE_MAX,
+                    "image_bytes_max": camera.IMAGE_BYTES_MAX,
+                },
                 # The Workshop's prices are in it; a UI preference, readable without settings:read.
                 "currency": currency,
                 "limits": {

@@ -122,6 +122,7 @@ async def test_sdk_base_over_real_socket(async_client, runtime, mode):
                 "stock",
                 "customers",
                 "maintenance",
+                "camera",
             ]
             assert data["orders_contract"] == 1
             assert data["reports_contract"] == 1
