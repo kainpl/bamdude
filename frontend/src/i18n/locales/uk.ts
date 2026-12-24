@@ -8648,7 +8648,7 @@ export default {
       plannedSide: 'Бік: {{side}} ({{reason}})',
       // Хотенд H3C чи P3C, під який ріжеться філамент; {{flow}} – клас потоку, {{reason}} – як вище.
       plannedHotend: 'PrintTool {{hotend}}: {{flow}} ({{reason}})',
-      plannedHotendNoSpool: 'Потік: {{flow}} (відповідної котушки не завантажено)',
+      plannedHotendNoSpool: 'Потік: {{flow}} (на цій стійці немає відповідної котушки)',
       reason: {
         plate: 'карта плити',
         size: 'розмір сопла',

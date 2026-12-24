@@ -344,7 +344,7 @@ describe('SliceModal – the flow and side pickers', () => {
   it("an H3C's filament with no spool there says only the flow it is cut for", async () => {
     serve({ extruders: H3C, plan: onHotend(null) });
     open();
-    const line = 'Flow: High Flow (no matching spool loaded)';
+    const line = 'Flow: High Flow (no matching spool on this rack)';
     expect(await screen.findByText(line, {}, { timeout: 3000 })).toBeInTheDocument();
   });
 

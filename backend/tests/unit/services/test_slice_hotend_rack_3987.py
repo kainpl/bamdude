@@ -246,6 +246,70 @@ def test_a_printer_with_every_material_comes_before_one_with_a_filaments_own_col
     assert (rack.printer_id, rack.filaments) == (2, (3, 4))
 
 
+def test_the_nearest_colour_of_one_filament_comes_before_the_profile_of_another():
+    """Cut for the printer with its own profile of red, the job printed the white parts red."""
+    own_profile = h3c(1, [(0.4, HF)] * 9, [spool(1, RED, variant="GFA00"), spool(2, "000000FF", variant="GFA00")])
+    near_white = h3c(2, [(0.4, STD)] * 9, [spool(1, RED, variant="GFL99"), spool(2, "F5F5F0FF", variant="GFL99")])
+    filaments = [pla(RED, "GFA00"), pla(WHITE, "GFA00")]
+    for printers in ([own_profile, near_white], [near_white, own_profile]):
+        assert rack_of(printers, [PLA_NEEDS] * 2, filaments=filaments).printer_id == 2
+
+
+# --- every plate in one slice ------------------------------------------------------------------
+
+
+def flows_of(rack):
+    return [rack.volume_types[hotend - 1] for hotend in rack.filaments]
+
+
+PETG_WHITE = SpoolFilament("PETG", color_match_key(WHITE))
+
+
+def test_each_plate_is_cut_for_the_printer_that_prints_it():
+    """A plate is a job of its own and can go to another printer than the one whose rack is sent: cut
+    for the flow most hotends of that rack are, the PETG plate waited on both."""
+    with_pla = h3c(1, MOSTLY_HF, [spool(6, RED)])
+    with_petg = h3c(2, [(0.4, STD)] * 9, [spool(2, WHITE, material="PETG")])
+    for printers in ([with_pla, with_petg], [with_petg, with_pla]):
+        rack = rack_of(printers, [PLA_NEEDS] * 2, filaments=[pla(RED), PETG_WHITE], plates=[{1}, {2}])
+        assert flows_of(rack) == ["Standard", "Standard"]
+        assert rack.by_spool == {rack.printer_id}
+
+
+def test_the_rack_sent_has_the_flows_of_every_plates_printer():
+    """High Flow for the one plate, Standard for the other: only the second printer's rack has both."""
+    with_pla = h3c(1, [(0.4, HF)] * 9, [spool(1, RED)])
+    with_petg = h3c(2, IN_TURN, [spool(2, WHITE, material="PETG")])
+    for printers in ([with_pla, with_petg], [with_petg, with_pla]):
+        rack = rack_of(printers, [PLA_NEEDS] * 2, filaments=[pla(RED), PETG_WHITE], plates=[{1}, {2}])
+        assert (rack.printer_id, flows_of(rack), rack.by_spool) == (2, ["High Flow", "Standard"], {2})
+
+
+def test_a_filament_two_plates_print_keeps_one_flow_and_both_plates_print():
+    """Its spools are on both printers; the second plate's other filament is on one of them only."""
+    first = h3c(1, IN_TURN, [spool(1, RED), spool(2, RED)])
+    second = h3c(2, [(0.4, STD)] * 9, [spool(1, RED), spool(2, WHITE, material="PETG")])
+    rack = rack_of([first, second], [PLA_NEEDS] * 2, filaments=[pla(RED), PETG_WHITE], plates=[{1}, {1, 2}])
+    assert flows_of(rack) == ["Standard", "Standard"]
+
+
+def test_the_plate_with_the_most_filaments_decides_the_flow_of_a_shared_one():
+    """The plate of the red alone prints on either printer, the one with the PETG only on the second."""
+    first = h3c(1, IN_TURN, [spool(2, RED)])
+    second = h3c(2, IN_TURN, [spool(3, "F72323FF"), spool(1, WHITE, material="PETG")])
+    filaments = [pla(RED), PETG_WHITE]
+    for plates in ([{1}, {1, 2}], [{1, 2}, {1}]):
+        rack = rack_of([first, second], [PLA_NEEDS] * 2, filaments=filaments, plates=plates)
+        assert flows_of(rack) == ["High Flow", "High Flow"]
+
+
+def test_a_filament_no_plate_is_known_to_print_is_cut_for_its_spool_on_another_printer():
+    with_pla = h3c(1, MOSTLY_HF, [spool(6, RED)])
+    with_petg = h3c(2, [(0.4, STD)] * 9, [spool(2, WHITE, material="PETG")])
+    rack = rack_of([with_pla, with_petg], [PLA_NEEDS] * 2, filaments=[pla(RED), PETG_WHITE], plates=[{1}, {1}])
+    assert (rack.printer_id, flows_of(rack)) == (1, ["Standard", "Standard"])
+
+
 def test_a_spool_on_a_hotend_that_cannot_print_it_places_nothing():
     rack = cut_for([h3c(1, REPORT, [spool(8, RED), spool(9, RED)])], RED)
     assert rack.filaments == (1,) and rack.by_spool == frozenset()
