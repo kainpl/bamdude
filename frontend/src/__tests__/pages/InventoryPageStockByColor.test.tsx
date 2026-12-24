@@ -89,4 +89,21 @@ describe('InventoryPage – stock by color', () => {
     await waitFor(() => expect(tableRows(panel)).toEqual([['PLA Basic', 'Black', '2', '700g']]));
     expect(asked).toBe(0);
   });
+
+  it('keeps Spoolman colors without a name apart, not under their subtype', async () => {
+    spoolman = 'true';
+    // Spoolman has no color name: the subtype arrives in its place, marked.
+    const unnamed = { subtype: 'Matte', color_name: 'Matte', color_name_is_synthesized: true };
+    server.use(http.get('/api/v1/spoolman/inventory/spools', () => HttpResponse.json([
+      spool({ id: 1, ...unnamed, rgba: 'A1B2C3FF', weight_used: 300 }),
+      spool({ id: 2, ...unnamed, rgba: '3C2B1AFF', weight_used: 600 }),
+    ])));
+    render(<InventoryPageRouter />);
+    expect((await screen.findAllByText('700g')).length).toBeGreaterThan(0);
+    const { panel } = await openPanel();
+    await waitFor(() => expect(tableRows(panel)).toEqual([
+      ['PLA Matte', '#A1B2C3', '1', '700g'],
+      ['PLA Matte', '#3C2B1A', '1', '400g'],
+    ]));
+  });
 });

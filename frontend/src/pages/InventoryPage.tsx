@@ -1821,7 +1821,11 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     const rows = spoolmanMode
       ? spools?.filter((s) => !s.archived_at).map(spoolColorStockRow)
       : stockByColorQuery.data;
-    return rows ? stockByColor(rows, (row) => resolveSpoolColorName(row.color_name, row.rgba, row.color_name_is_synthesized)) : null;
+    // A synthesized name is the spool's subtype, not a color: as a key it would
+    // add up every matte spool whose hex the catalog does not know.
+    return rows
+      ? stockByColor(rows, (row) => resolveSpoolColorName(row.color_name_is_synthesized ? null : row.color_name, row.rgba))
+      : null;
   }, [showStockByColor, spoolmanMode, spools, stockByColorQuery.data, colorCatalogVersion]);
 
   // Filtering pipeline — SPOOLMAN MODE ONLY since task 4 (2026-08-29): the

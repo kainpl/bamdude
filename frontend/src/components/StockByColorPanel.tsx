@@ -53,7 +53,7 @@ export function StockByColorPanel({ id, rows, failed = false, onClose }: StockBy
                   </td>
                   <td className="py-1.5 pr-4">
                     <span
-                      className="inline-flex items-center gap-2 text-bambu-gray"
+                      className="inline-flex items-center align-middle gap-2 text-bambu-gray"
                       data-hint={row.brands.length ? t('inventory.stockByColor.brands', { brands: row.brands.join(', ') }) : undefined}
                     >
                       <FilamentSwatch
