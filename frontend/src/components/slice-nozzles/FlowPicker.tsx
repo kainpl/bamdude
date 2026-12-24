@@ -28,11 +28,13 @@ function plannedText(t: TFunction, planned: PlannedExtruder): string {
   const source =
     planned.source === 'printer'
       ? t('slice.nozzles.source.printer', { printer })
-      : planned.source === 'unread'
-        ? t('slice.nozzles.source.unread', { printer })
-        : planned.source === 'standard' && printer
-          ? t('slice.nozzles.source.standardForPrinter', { printer })
-          : t(`slice.nozzles.source.${planned.source}`);
+      : planned.source === 'rack'
+        ? t('slice.nozzles.source.rack', { printer })
+        : planned.source === 'unread'
+          ? t('slice.nozzles.source.unread', { printer })
+          : planned.source === 'standard' && printer
+            ? t('slice.nozzles.source.standardForPrinter', { printer })
+            : t(`slice.nozzles.source.${planned.source}`);
   return planned.flow ? t('slice.nozzles.planned', { flow: flowLabel(t, planned.flow), source }) : source;
 }
 

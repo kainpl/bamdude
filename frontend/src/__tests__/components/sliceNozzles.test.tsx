@@ -310,6 +310,32 @@ describe('SliceModal – the flow and side pickers', () => {
     expect(screen.getByText('Standard – the profile has no variant for the nozzle on H2D Farm')).toBeInTheDocument();
   });
 
+  it("an H3C's extruder says whose rack the slicer picks a hotend from", () => {
+    rtlRender(
+      <FlowPicker
+        extruders={[{ extruder: 1, side: 'rack', classes: ['Standard', 'High Flow', 'TPU285'], default: 'Standard' }]}
+        sidecarVersion={8}
+        value={[null]}
+        onChange={() => undefined}
+        planned={[{ extruder: 1, side: null, flow: null, source: 'rack', printer_id: 3, printer_name: 'H3C Farm' }]}
+      />,
+    );
+    expect(screen.getByText("the slicer picks from the hotends on H3C Farm's rack")).toBeInTheDocument();
+  });
+
+  it("an H2C's one filament says its side and why, with nothing to pick", async () => {
+    const h2c: SliceProfileExtruders = {
+      ...DUAL,
+      rack: true,
+      sides: [DUAL.sides[0], { ...DUAL.sides[1], side: 'rack' }],
+    };
+    serve({ extruders: h2c, plan: { ...PLAN, filaments: [{ index: 1, side: 2, reason: 'spool' }] } });
+    open();
+
+    expect(await screen.findByText('Side: Right (loaded spool)', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /^Side/ })).toBeNull();
+  });
+
   it('sidecar 2 hides side and flow pickers', async () => {
     const sent = serve({ sidecarVersion: 2 });
     open();

@@ -7874,7 +7874,6 @@ export default {
       exportToJson: 'Export to JSON',
       fileImported: 'Settings imported from file',
       importFromJson: 'Import from JSON',
-      invalidJson: 'Invalid JSON file',
       invalidJsonFile: 'Invalid JSON file format',
       manageTemplatesHint: 'Manage templates in Profiles → Templates',
       noOverridesToSave: 'No overrides to save as template',
@@ -8497,6 +8496,7 @@ export default {
       source: {
         person: 'your pick',
         printer: 'as on {{printer}}',
+        rack: "the slicer picks from the hotends on {{printer}}'s rack",
         project: "the project's",
         profile: "the profile's default",
         standard: 'no usable variant, so Standard',
@@ -8512,6 +8512,8 @@ export default {
       autoSide: 'Auto – {{side}}',
       // {{reason}} is one of the reasons below.
       autoSideReason: 'Auto – {{side}} ({{reason}})',
+      // A side with nothing to pick (H2C); {{reason}} as above.
+      plannedSide: 'Side: {{side}} ({{reason}})',
       reason: {
         plate: "the plate's map",
         size: 'nozzle size',

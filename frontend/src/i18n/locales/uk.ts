@@ -8003,7 +8003,6 @@ export default {
       exportToJson: 'Експорт у JSON',
       fileImported: 'Налаштування імпортовано з файлу',
       importFromJson: 'Імпорт з JSON',
-      invalidJson: 'Невірний JSON-файл',
       invalidJsonFile: 'Невірний формат JSON-файлу',
       manageTemplatesHint: 'Керуйте шаблонами в Профілі → Шаблони',
       noOverridesToSave: 'Немає перевизначень для збереження як шаблон',
@@ -8629,6 +8628,7 @@ export default {
       source: {
         person: 'ваш вибір',
         printer: 'як на {{printer}}',
+        rack: 'слайсер вибирає з хотендів на стійці {{printer}}',
         project: 'з проєкту',
         profile: 'типовий для профілю',
         standard: 'придатного варіанта немає, тож стандартний',
@@ -8644,6 +8644,8 @@ export default {
       autoSide: 'Авто – {{side}}',
       // {{reason}} – одна з причин нижче.
       autoSideReason: 'Авто – {{side}} ({{reason}})',
+      // Бік, який не вибирають (H2C); {{reason}} – як вище.
+      plannedSide: 'Бік: {{side}} ({{reason}})',
       reason: {
         plate: 'карта плити',
         size: 'розмір сопла',

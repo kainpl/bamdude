@@ -489,7 +489,8 @@ class SlicePlanExtruder(BaseModel):
     side: Literal["left", "right"] | None
     #: The flow name sent; None when no list is sent.
     flow: str | None
-    source: Literal["person", "printer", "project", "profile", "standard", "unread", "outdated", "none"]
+    #: ``rack``: the slicer picks from the hotends on that printer's direct rack.
+    source: Literal["person", "printer", "rack", "project", "profile", "standard", "unread", "outdated", "none"]
     printer_id: int | None = None
     printer_name: str | None = None
 

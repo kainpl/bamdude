@@ -25,11 +25,14 @@ import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import httpx
 
 from backend.app.services.slicer_cli_refusals import compose_refusal, constant_name
+
+if TYPE_CHECKING:
+    from backend.app.services.slice_nozzle_plan import HotendRack
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +182,10 @@ _shared_http_client: httpx.AsyncClient | None = None
 #      older sidecar takes 16).
 #   7  a CLI refusal answered by its number (``cli_refused``), translated by
 #      our sentence; an older sidecar's refusal keeps the text rules.
-REQUIRED_SIDECAR_VERSION = 7
+#   8  the hotends of a direct rack (H3C, P3C), Bambu Studio only: a filament
+#      is put on a hotend of the flow it needs; an older sidecar is sent none
+#      and slices for the extruder's one flow.
+REQUIRED_SIDECAR_VERSION = 8
 
 # ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's
 # version with THESE, never with REQUIRED_SIDECAR_VERSION — that one moves on
@@ -191,6 +197,8 @@ SIDECAR_ALL_FLOWS_VERSION = 5
 #: The sidecar renumbers a project's filament slots (``filamentRemap``) and exports the 3MF without
 #: slicing it (``noSlice``); an older one ignores both and slices (G01·Н §14).
 SIDECAR_REMAP_VERSION = 6
+#: The sidecar takes a direct rack's hotends (``extruderNozzle*``); an older one drops them silently.
+SIDECAR_RACK_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -1054,13 +1062,14 @@ class SlicerApiService:
         on_progress: Callable[[dict], None] | None = None,
         filament_map: list[int] | None = None,
         nozzle_volume_type: list[str] | None = None,
+        hotend_rack: "HotendRack | None" = None,
         name_plate: bool = False,
     ) -> SliceResult:
         """``POST /slice`` with model + printer/process/filament profiles.
 
-        ``filament_map`` (slicer extruder per filament, from 1) and ``nozzle_volume_type``
-        (a flow name per extruder) come from the nozzle plan
-        (``services/slice_nozzle_plan``); None sends no field.
+        ``filament_map`` (slicer extruder per filament, from 1), ``nozzle_volume_type``
+        (a flow name per extruder) and ``hotend_rack`` (a direct rack's hotends, in place of
+        the flow) come from the nozzle plan (``services/slice_nozzle_plan``); None sends no field.
 
         ``filament_profile_jsons`` is plate-slot-ordered: index 0 is the
         profile for slot 1, etc. Single-color callers pass a one-element
@@ -1120,6 +1129,10 @@ class SlicerApiService:
             data["filamentMap"] = ",".join(str(entry) for entry in filament_map)
         if nozzle_volume_type is not None:
             data["nozzleVolumeType"] = ",".join(nozzle_volume_type)
+        if hotend_rack is not None:
+            data["extruderNozzleCount"] = str(len(hotend_rack.volume_types))
+            data["extruderNozzleVolumeType"] = ",".join(hotend_rack.volume_types)
+            data["extruderNozzleDiameter"] = ",".join(hotend_rack.diameters)
 
         # When the caller supplied a request_id, kick off a parallel poller
         # that reads the sidecar's --pipe-fed progress endpoint and surfaces

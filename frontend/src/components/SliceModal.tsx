@@ -75,7 +75,7 @@ import { usePresetFilters } from './slicing-setup/usePresetFilters';
 import { useSavePipeline } from './slicing-setup/useSavePipeline';
 import { useSlicerChoice } from './slicing-setup/useSlicerChoice';
 import { FlowPicker } from './slice-nozzles/FlowPicker';
-import { SidePicker } from './slice-nozzles/SidePicker';
+import { PlannedSide, SidePicker } from './slice-nozzles/SidePicker';
 import {
   SIDECAR_MAP_FLOW_VERSION,
   flowsOffered,
@@ -2167,6 +2167,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                         closed={side !== 0 && (plan?.closed_sides ?? []).includes(side)}
                         disabled={isEnqueuing}
                       />
+                    )}
+                    {!showSidePickers && !useEmbedded && isUsed && profileExtruders?.count === 2 && (
+                      <PlannedSide planned={plan?.filaments.find((f) => f.index === idx + 1)} />
                     )}
                     {/* The row's Filament tab (G01·Н §12): none for a slot the slice does not print, none
                         with the file's own settings. */}

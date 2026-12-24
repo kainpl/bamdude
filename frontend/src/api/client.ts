@@ -7207,7 +7207,8 @@ export interface SlicePlanPreview {
     extruder: number;
     side: 'left' | 'right' | null;
     flow: string | null;
-    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
+    /** `rack`: the slicer picks from the hotends on that printer's direct rack. */
+    source: 'person' | 'printer' | 'rack' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
     printer_id: number | null;
     printer_name: string | null;
   }[];

@@ -9,6 +9,23 @@ import type { FilamentSide } from './nozzleRequest';
 type PlannedFilament = SlicePlanPreview['filaments'][number];
 
 /**
+ * The side the plan put an H2C's one printed filament on, and why (upstream #4074). Nothing is
+ * picked there: a side by hand is only for a two-extruder profile without a rack.
+ */
+export function PlannedSide({ planned }: { planned?: PlannedFilament }) {
+  const { t } = useTranslation();
+  if (!planned?.side || !planned.reason || planned.reason === 'person') return null;
+  return (
+    <p className="text-xs text-bambu-gray/70">
+      {t('slice.nozzles.plannedSide', {
+        side: planned.side === 1 ? t('slice.nozzles.sideLeft') : t('slice.nozzles.sideRight'),
+        reason: t(`slice.nozzles.reason.${planned.reason}`),
+      })}
+    </p>
+  );
+}
+
+/**
  * One filament's side on a two-extruder profile without a rack (G01·П1 §11): Auto, or the
  * slicer extruder on the printer's left or right. Auto says the side the plan chose and why; a
  * side the person picked that the plan found closed is warned about.

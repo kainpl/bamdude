@@ -4305,6 +4305,8 @@ async def _run_slicer_with_fallback(
             fields["filament_map"] = filament_map
         if plan is not None and plan.flow is not None:
             fields["nozzle_volume_type"] = list(plan.flow)
+        if plan is not None and plan.rack is not None:
+            fields["hotend_rack"] = plan.rack
         return fields
 
     async def _with_map_retry(plan_plate: int, **kwargs):
@@ -5120,6 +5122,8 @@ def _plan_preview(plan) -> SlicePlanPreview:
         if plan.flow is not None:
             source, printer_id = plan.flow_sources[extruder - 1] if plan.flow_sources else ("person", None)
             flow = plan.flow[extruder - 1]
+        elif plan.rack is not None:
+            source, printer_id, flow = "rack", plan.rack.printer_id, None
         else:
             source, printer_id, flow = "none", None, None
         extruders.append(

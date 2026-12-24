@@ -226,8 +226,30 @@ async def test_archive_preview_plans_from_its_printer(
     assert {e["printer_id"] for e in response.json()["extruders"]} == {second.id}
 
 
+async def test_an_h2cs_one_filament_shows_the_side_it_was_put_on():
+    from types import SimpleNamespace
+
+    from backend.app.api.routes.library import _plan_preview
+    from backend.app.services.slice_nozzle_plan import MapDecision, profile_extruders
+    from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2C_VALUES
+
+    decision = MapDecision((1, 2), frozenset({"spool"}), frozenset(), None, True, True, (), (None, "spool"))
+    plan = SimpleNamespace(
+        profile=profile_extruders(H2C_VALUES),
+        flow=None,
+        flow_sources=(),
+        rack=None,
+        printer_names={},
+        maps={1: decision},
+        explicit_flow=False,
+    )
+    preview = _plan_preview(plan)
+    assert [(f.side, f.reason) for f in preview.filaments] == [(1, None), (2, "spool")]
+    assert preview.closed_sides == [] and preview.all_plates_note is False
+
+
 async def test_the_answer_takes_every_source_the_plan_names():
     from backend.app.schemas.slicer import SlicePlanExtruder
 
-    for source in ("person", "printer", "project", "profile", "standard", "unread", "outdated", "none"):
+    for source in ("person", "printer", "rack", "project", "profile", "standard", "unread", "outdated", "none"):
         SlicePlanExtruder(extruder=1, side=None, flow="Standard", source=source)

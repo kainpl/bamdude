@@ -165,5 +165,5 @@ async def test_the_slice_methods_pass_the_plate_and_whether_to_name_it(method):
     assert str(caught.value) == f"Plate 4: {SENTENCE}"
 
 
-def test_the_farm_asks_for_sidecar_7():
-    assert REQUIRED_SIDECAR_VERSION == 7
+def test_the_farm_asks_for_a_sidecar_that_answers_refusals_by_number():
+    assert REQUIRED_SIDECAR_VERSION >= 7

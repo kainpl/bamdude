@@ -192,10 +192,73 @@ def test_nothing_sent_without_map_or_decision():
     assert plan_filament_map(H2D, [pla_red], None, {}, 1, {1: {1}}, [h2d_04_04_no_spools]).sent is None
 
 
-def test_no_map_for_a_rack_or_a_single_extruder():
-    assert plan([pla_red], h2d_red_left, profile=H2C).sent is None
+def test_no_map_for_a_direct_rack_or_a_single_extruder():
     assert plan([pla_red], h2d_red_left, profile=H3C).sent is None
     assert plan([pla_red], h2d_red_left, profile=None).sent is None
+
+
+# --- an H2C: one filament on its spool's side (upstream #4074) ----------------------------
+
+
+def h2c(pid, *sources, left=0.4, docks=(0.4, 0.4)):
+    return PrinterNozzles(
+        pid, {LEFT: Hotend(left, "standard")}, tuple(Hotend(d, "standard") for d in docks), tuple(sources)
+    )
+
+
+red_right, red_left = spool("PLA", RED, RIGHT), spool("PLA", RED, LEFT)
+
+
+def test_one_filament_goes_to_the_h2cs_side_its_spool_is_on():
+    d = plan([pla_red], h2c(1, red_right), profile=H2C)
+    assert d.sent == (2,) and d.reasons == ("spool",)
+    assert d.retry is None and d.retry_allowed and d.embedded_retry_allowed
+    assert plan([pla_red], h2c(1, red_left), profile=H2C).sent == (1,)
+
+
+def test_a_spool_on_both_sides_or_none_leaves_the_h2c_to_the_slicer():
+    assert plan([pla_red], h2c(1, red_left, red_right), profile=H2C).sent is None
+    assert plan([pla_red], h2c(1, red_left), h2c(2, red_right), profile=H2C).sent is None
+    assert plan([f1], h2c(1, red_right), profile=H2C).sent is None
+    assert plan([SpoolFilament(None, RED)], h2c(1, red_right), profile=H2C).sent is None
+    assert plan([SpoolFilament("PLA", "")], h2c(1, spool("PLA", "", RIGHT)), profile=H2C).sent is None
+
+
+def test_several_filaments_on_an_h2c_are_not_placed():
+    """A rack hotend per filament cannot be named in the print command."""
+    d = plan([pla_red, f1], h2c(1, red_right), profile=H2C)
+    assert d.sent is None and d.reasons == (None, None)
+
+
+def test_the_one_filament_an_h2cs_plate_prints_is_placed():
+    # A project of three filaments; the plate prints the second.
+    d = plan([f1, pla_red, f2], h2c(1, red_right), profile=H2C, used={1: {2}, 2: {1, 3}})
+    assert d.sent == (1, 2, 1) and d.reasons == (None, "spool", None)
+    # Every plate at once: only when they all print the same one.
+    assert plan([f1, pla_red], h2c(1, red_right), profile=H2C, plate=0, used={1: {2}, 2: {2}}).sent == (1, 2)
+    assert plan([f1, pla_red], h2c(1, red_right), profile=H2C, plate=0, used={1: {2}, 2: {1}}).sent is None
+    assert plan([f1, pla_red], h2c(1, red_right), profile=H2C, plate=0, used={1: {2}, 2: None}).sent is None
+
+
+def test_an_h2cs_plate_with_its_own_map_keeps_it():
+    assert plan([pla_red], h2c(1, red_right), profile=H2C, manual={1: [1]}).sent is None
+    assert plan([pla_red], h2c(1, red_right), profile=H2C, manual={2: [1]}).sent == (2,)
+    assert plan([pla_red], h2c(1, red_right), profile=H2C, plate=0, manual={2: [1]}).sent is None
+
+
+def test_a_side_of_another_nozzle_size_takes_no_filament_on_an_h2c():
+    assert plan([pla_red], h2c(1, red_right, docks=(0.6, 0.6)), profile=H2C).sent is None
+    assert plan([pla_red], h2c(1, red_left, left=0.6), profile=H2C).sent is None
+    # One dock of the size is enough, and a size not read closes nothing.
+    assert plan([pla_red], h2c(1, red_right, docks=(0.6, 0.4)), profile=H2C).sent == (2,)
+    assert plan([pla_red], h2c(1, red_right, docks=(0.6, None)), profile=H2C).sent == (2,)
+    assert plan([pla_red], h2c(1, red_right, docks=()), profile=H2C).sent == (2,)
+
+
+def test_a_side_is_still_not_picked_by_hand_on_an_h2c():
+    with pytest.raises(HTTPException) as raised:
+        plan([pla_red], h2c(1, red_right), profile=H2C, requested=[2])
+    assert raised.value.status_code == 422
 
 
 # --- plate 0 (§9) ---------------------------------------------------------------------
@@ -259,3 +322,5 @@ def test_used_extruders_follow_the_sent_map():
     assert used_extruders(nothing, H2D, {1}) == frozenset({1, 2})
     assert used_extruders(nothing, H2C, {1}) == frozenset({1, 2})
     assert used_extruders(nothing, H3C, {1}) == frozenset({1})
+    # A rack counts as used only when the filament is on it: its flow is then the slice's.
+    assert used_extruders(plan([pla_red], h2c(1, red_right), profile=H2C), H2C, {1}) == frozenset({2})
