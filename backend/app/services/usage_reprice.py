@@ -11,7 +11,8 @@ costs every print from that spool tenfold, and re-summing stored rows cannot
 fix it. This module rewrites the cost of the usage rows of ONE spool and / or
 ONE period at the spool's current price, and moves each archive by exactly the
 difference of its rows — so another spool's share, and the default-rate share,
-stay as they were recorded.
+stay as they were recorded. A row that gets its first cost here is the one
+case that replaces a default-rate share (``_estimate_shares``).
 
 ⚠️ It is the only writer of ``SpoolUsageHistory.cost`` outside the usage
 tracker, and it uses the tracker's rate rule (``filament_cost.usage_cost``).
@@ -100,6 +101,56 @@ def _booked_at_this_price(grams: float | None, booked: float, spool_price, defau
     return round(low, 2) <= round(booked, 2) <= round(high, 2)
 
 
+async def _estimate_shares(db: AsyncSession, first_priced: dict[int, float], default_rate: float) -> dict[int, float]:
+    """What the farm rate already charged, per archive, for grams whose rows get their first cost now.
+
+    A print whose rows had no cost kept the estimate it was created with, its whole weight at the farm rate (a
+    spool priced 0 was booked that way before upstream #4011). Its rows' new cost REPLACES that share of the
+    estimate; added on top, the print would pay for the same grams twice. The estimate is what the print costs
+    beside its priced rows, so a print of two such spools is corrected one spool at a time. Only a figure that
+    IS the farm rate over the grams no row priced is read so, to the cents its roundings can move it (a stopped
+    print's was rounded twice): a figure a person typed is theirs, and a rate changed since leaves the cost
+    unrecognisable. Asked before any row is rewritten.
+    """
+    if not first_priced or default_rate <= 0:
+        return {}
+    priced = {
+        archive_id: (count, cost, grams)
+        for archive_id, count, cost, grams in await db.execute(
+            select(
+                SpoolUsageHistory.archive_id,
+                func.count(),
+                func.sum(SpoolUsageHistory.cost),
+                func.sum(SpoolUsageHistory.weight_used),
+            )
+            .where(
+                SpoolUsageHistory.archive_id.in_(first_priced),
+                SpoolUsageHistory.cost.is_not(None),
+                SpoolUsageHistory.print_contribution_filter(),
+            )
+            .group_by(SpoolUsageHistory.archive_id)
+        )
+    }
+    shares: dict[int, float] = {}
+    rows = await db.execute(
+        select(PrintArchive.id, PrintArchive.cost, PrintArchive.filament_used_grams).where(
+            PrintArchive.id.in_(first_priced)
+        )
+    )
+    for archive_id, cost, grams in rows:
+        count, priced_cost, priced_grams = priced.get(archive_id, (0, 0.0, 0.0))
+        unpriced_grams = (grams or 0.0) - (priced_grams or 0.0)
+        if cost is None or unpriced_grams <= 0:
+            continue
+        estimate = cost - priced_cost
+        # A cent for the estimate's own two roundings; per priced row, its cost's and its grams' (0.1 g).
+        slack = 0.0101 + count * (0.005 + 0.05 * default_rate / 1000.0)
+        if estimate <= 0 or abs(estimate - unpriced_grams * default_rate / 1000.0) > slack:
+            continue
+        shares[archive_id] = estimate * min(1.0, first_priced[archive_id] / unpriced_grams)
+    return shares
+
+
 async def reprice(
     db: AsyncSession,
     *,
@@ -148,9 +199,11 @@ async def reprice(
         query = query.with_for_update(of=SpoolUsageHistory).execution_options(populate_existing=True)
     selected = (await db.execute(query)).all()
 
-    # What each archive's rows cost before and after. "No cost" and 0.00 are
-    # the same money, so a row moves only when the figure does.
+    # What each archive's rows cost before and after. 0.00 is a price (a free
+    # spool) and "no cost" is none, so a row moves between the two as well.
     deltas: dict[int, float] = {}
+    writes: list[tuple[SpoolUsageHistory, float | None]] = []
+    first_priced: dict[int, float] = {}  # archive -> grams of its rows that had no cost and have one now
     for row, spool_price in selected:
         result.rows += 1
         before = row.cost
@@ -159,15 +212,25 @@ async def reprice(
             after = before
         result.cost_before += before or 0.0
         result.cost_after += after or 0.0
-        if round(after or 0.0, 2) == round(before or 0.0, 2):
+        if (after is None) == (before is None) and round(after or 0.0, 2) == round(before or 0.0, 2):
             continue
         result.rows_changed += 1
         if row.archive_id is not None:
             deltas[row.archive_id] = deltas.get(row.archive_id, 0.0) + (after or 0.0) - (before or 0.0)
-        if apply:
-            row.cost = after
+            if before is None:
+                first_priced[row.archive_id] = first_priced.get(row.archive_id, 0.0) + (row.weight_used or 0.0)
+        writes.append((row, after))
 
-    moved = {archive_id: delta for archive_id, delta in deltas.items() if round(delta, 2) != 0}
+    estimated = await _estimate_shares(db, first_priced, default_rate)
+    if apply:
+        for row, after in writes:
+            row.cost = after
+    moved = {
+        archive_id: delta - estimated.get(archive_id, 0.0)
+        for archive_id, delta in deltas.items()
+        # A print whose only news is a free row still gets a cost when it had none.
+        if round(delta - estimated.get(archive_id, 0.0), 2) != 0 or archive_id in first_priced
+    }
     if moved:
         archives = (
             (await db.execute(select(PrintArchive).where(PrintArchive.id.in_(moved)).order_by(PrintArchive.id)))

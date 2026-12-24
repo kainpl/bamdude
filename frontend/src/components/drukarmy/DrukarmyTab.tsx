@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Loader2, Search, Settings, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, Loader2, Search, Settings, SlidersHorizontal } from 'lucide-react';
 
 import { api, ApiError, type DrukArmyRequest, type DrukArmySection } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,7 +22,8 @@ const SECTIONS: DrukArmySection[] = ['engineering', 'medical', 'mockups', 'inter
 const SORTS = ['priority', 'created_at', 'progress', 'deadline_date'] as const;
 /** The route's own cap on the search words. */
 const SEARCH_MAX = 200;
-const PAGE_MAX = 10000;
+/** How far below the screen the end of the list may still be when the next requests are asked for. */
+const NEAR_END = '800px 0px';
 /** DrukArmy itself answers from a cache of ten minutes. */
 const FRESH_MS = 5 * 60 * 1000;
 /** Refusals only a new connection cures. */
@@ -55,10 +56,11 @@ function ConnectNote({ text }: { text: string }) {
 
 /**
  * DrukArmy's print requests open to the person whose account is connected: their sections,
- * search and filters, and a request's details. Nothing is taken or changed here.
+ * search and filters, and a request's details. The list grows as it is scrolled.
+ * Nothing is taken or changed here.
  *
  * The place lives in the address, under the names the server takes: a reload, Back and a
- * shared link keep the section, the search, the filters, the page and the open request.
+ * shared link keep the section, the search, the filters and the open request.
  */
 export function DrukarmyTab() {
   const { t, i18n } = useTranslation();
@@ -67,27 +69,25 @@ export function DrukarmyTab() {
   const query = (address.get('q') ?? '').trim().slice(0, SEARCH_MAX);
   const sort = SORTS.find((id) => id === address.get('sort')) ?? 'priority';
   const ascending = address.get('descending') === 'false';
-  const page = Math.min(numberFrom(address.get('page')) ?? 1, PAGE_MAX);
   const chosen = chosenFilters(address);
   const openId = numberFrom(address.get('request'));
 
-  /** Another place: what is empty leaves the address, and any change but the page's own starts at page 1. */
-  const goTo = (place: Record<string, string | string[] | null>, options?: { replace: boolean }) =>
+  /** Another place: what is empty leaves the address. */
+  const goTo = (place: Record<string, string | string[] | null>) =>
     setAddress((previous) => {
       const next = new URLSearchParams(previous);
-      if (!('request' in place)) next.delete('page');
       for (const [key, value] of Object.entries(place)) {
         next.delete(key);
         for (const entry of Array.isArray(value) ? value : [value]) if (entry) next.append(key, entry);
       }
       return next;
-    }, options);
+    });
 
   const [searchInput, setSearchInput] = useState(query);
   useEffect(() => setSearchInput(query), [query]);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const search = new URLSearchParams({ section, sort, page: String(page), descending: String(!ascending) });
+  const search = new URLSearchParams({ section, sort, descending: String(!ascending) });
   if (query) search.set('q', query);
   for (const key of FILTER_KEYS) for (const value of chosen[key]) search.append(key, value);
   const filterCount = FILTER_KEYS.reduce((sum, key) => sum + chosen[key].length, 0);
@@ -98,17 +98,24 @@ export function DrukarmyTab() {
   // Another account, or the same one connected anew, is another list.
   const connection = status.data?.connected ? status.data.connected_at ?? 'connected' : null;
   const read = { enabled: connection !== null, retry: false, staleTime: FRESH_MS } as const;
-  const requests = useQuery({
+  const requests = useInfiniteQuery({
     ...read,
     queryKey: ['drukarmyRequests', connection, search.toString()],
-    queryFn: () => api.drukarmyRequests(search),
+    queryFn: ({ pageParam }) => {
+      const part = new URLSearchParams(search);
+      part.set('page', String(pageParam));
+      return api.drukarmyRequests(part);
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
     placeholderData: keepPreviousData,
   });
+  const mineSearch = new URLSearchParams(search);
+  mineSearch.set('for_me', 'true');
   const forMe = useQuery({
     ...read,
-    enabled: read.enabled && page === 1,
-    queryKey: ['drukarmyRequests', connection, search.toString(), 'forMe'],
-    queryFn: () => api.drukarmyRequests(new URLSearchParams([...search, ['for_me', 'true']])),
+    queryKey: ['drukarmyRequests', connection, mineSearch.toString()],
+    queryFn: () => api.drukarmyRequests(mineSearch),
   });
   const filters = useQuery({
     ...read,
@@ -117,12 +124,22 @@ export function DrukarmyTab() {
     placeholderData: keepPreviousData,
   });
 
-  // A list shorter than the address remembers: its last page, not an empty one.
-  const lastPage = requests.isPlaceholderData ? undefined : requests.data?.pages;
+  // Watched anew after every page: an end still in sight asks for the next, a refused one waits for Retry.
+  const listEnd = useRef<HTMLDivElement>(null);
+  const { fetchNextPage } = requests;
+  const loaded = requests.data?.pages.length;
+  const canGrow = requests.hasNextPage && !requests.isFetching && !requests.isError && !requests.isPlaceholderData;
   useEffect(() => {
-    if (lastPage !== undefined && page > lastPage) goTo({ page: lastPage > 1 ? String(lastPage) : null }, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `goTo` is a new function every time
-  }, [lastPage, page]);
+    if (!canGrow || !listEnd.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage({ cancelRefetch: false });
+      },
+      { rootMargin: NEAR_END },
+    );
+    observer.observe(listEnd.current);
+    return () => observer.disconnect();
+  }, [canGrow, loaded, fetchNextPage]);
 
   if (status.data === undefined) {
     return status.isError && !status.isFetching ? (
@@ -143,22 +160,34 @@ export function DrukarmyTab() {
     if (words === query) void requests.refetch();
     else goTo({ q: words });
   };
+  // Typing is not a search yet, an emptied box is: it shows the whole list again.
+  const typeSearch = (text: string) => {
+    setSearchInput(text);
+    if (!text && query) goTo({ q: null });
+  };
   const failed = (query: { isError: boolean; isFetching: boolean }) => query.isError && !query.isFetching;
   /** One Retry asks again for everything that failed. */
   const askAgain = () => {
-    for (const query of [requests, forMe, filters]) if (query.isError) void query.refetch();
+    if (requests.isFetchNextPageError) void fetchNextPage();
+    else if (requests.isError) void requests.refetch();
+    for (const query of [forMe, filters]) if (query.isError) void query.refetch();
   };
+  // Six cards in a row at most: none is narrower than a sixth of the row (6.01 leaves room for rounding).
   const cards = (items: DrukArmyRequest[], readAt: number) => (
-    <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))]">
+    <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(max(min(100%,16rem),calc((100%-5rem)/6.01)),1fr))]">
       {items.map((request) => (
         <RequestCard key={request.id} request={request} readAt={readAt} dateFormat={dateFormat} onOpen={() => goTo({ request: String(request.id) })} />
       ))}
     </div>
   );
-  const shown = requests.data;
-  const mine = page === 1 ? forMe.data?.items ?? [] : [];
+  const mine = forMe.data?.items ?? [];
   // One note is enough when nothing answered.
-  const mineFailed = page === 1 && failed(forMe) && !requests.isError;
+  const mineFailed = failed(forMe) && !requests.isError;
+  const total = requests.data?.pages.at(-1)?.total;
+  // Every request once: DrukArmy's list may move between two reads, and, as on its own site,
+  // what is meant for this person stands above and is not repeated.
+  const listed = new Map(requests.data?.pages.flatMap(({ items }) => items).map((request) => [request.id, request]));
+  for (const { id } of mine) listed.delete(id);
 
   return (
     <div className="space-y-4">
@@ -197,7 +226,7 @@ export function DrukarmyTab() {
               type="search"
               value={searchInput}
               maxLength={SEARCH_MAX}
-              onChange={(event) => setSearchInput(event.target.value)}
+              onChange={(event) => typeSearch(event.target.value)}
               placeholder={t('drukarmyRequests.searchPlaceholder')}
               aria-label={t('drukarmyRequests.searchLabel')}
               className="w-full pl-9 pr-3 py-2 bg-bambu-dark-secondary border border-bambu-dark-tertiary rounded-lg text-white placeholder-bambu-gray focus:border-bambu-green focus:outline-none"
@@ -249,28 +278,20 @@ export function DrukarmyTab() {
             </section>
           )}
           <p role="status" className="flex items-center gap-2 text-sm text-bambu-gray min-h-5">
-            {shown && t('drukarmyRequests.found', { count: shown.total })}
-            {requests.isFetching && <Loader2 className="w-4 h-4 animate-spin" />}
+            {total !== undefined && t('drukarmyRequests.found', { count: total })}
+            {requests.isFetching && !requests.isFetchingNextPage && <Loader2 className="w-4 h-4 animate-spin" />}
           </p>
-          {failed(requests) && <FailureNote text={requests.error?.message ?? ''} onRetry={askAgain} />}
-          {shown && (
+          {failed(requests) && !requests.isFetchNextPageError && <FailureNote text={requests.error?.message ?? ''} onRetry={askAgain} />}
+          {total !== undefined && (
             <div className={requests.isPlaceholderData ? 'opacity-60' : undefined}>
-              {cards(shown.items, requests.dataUpdatedAt)}
-              {/* Not on an empty page past the end: the list has requests, and its last page is on its way. */}
-              {shown.total === 0 && <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
+              {cards([...listed.values()], requests.dataUpdatedAt)}
+              {total === 0 && <p className="text-bambu-gray">{t('drukarmyRequests.nothing')}</p>}
             </div>
           )}
-          {(page > 1 || (shown?.pages ?? 1) > 1) && (
-            <div className="flex items-center justify-center gap-3 pr-14 text-sm text-bambu-gray">
-              <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => goTo({ page: page > 2 ? String(page - 1) : null })} aria-label={t('common.previousPage')}>
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-              <span>{t('common.pageOf', { page, total: Math.max(shown?.pages ?? page, page) })}</span>
-              <Button size="sm" variant="secondary" disabled={!shown || page >= shown.pages} onClick={() => goTo({ page: String(page + 1) })} aria-label={t('common.nextPage')}>
-                <ChevronRight className="w-4 h-4" />
-              </Button>
-            </div>
-          )}
+          <div ref={listEnd} className="flex justify-center">
+            {requests.isFetchingNextPage && <Loader2 className="w-6 h-6 animate-spin text-bambu-gray" />}
+            {failed(requests) && requests.isFetchNextPageError && <FailureNote text={requests.error?.message ?? ''} onRetry={askAgain} />}
+          </div>
         </div>
       </div>
       {openId !== null && <RequestModal key={openId} id={openId} connection={connection} dateFormat={dateFormat} onClose={() => goTo({ request: null })} />}

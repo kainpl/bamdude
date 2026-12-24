@@ -9,6 +9,7 @@ import type { SmartPlug, SmartPlugCreate, SmartPlugUpdate, DiscoveredTasmotaDevi
 import { Button } from './Button';
 import { Modal } from './Modal';
 import { Select } from './Select';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 interface AddSmartPlugModalProps {
   plug?: SmartPlug | null;
@@ -1518,6 +1519,7 @@ export function AddSmartPlugModal({ plug, onClose }: AddSmartPlugModalProps) {
             <label className="block text-sm text-bambu-gray mb-1">{t('smartPlugs.ipAddress')}</label>
             <div className="flex gap-2">
               <input
+                {...NO_AUTOFILL}
                 type="text"
                 value={ipAddress}
                 onChange={(e) => {
@@ -1590,6 +1592,7 @@ export function AddSmartPlugModal({ plug, onClose }: AddSmartPlugModalProps) {
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('smartPlugs.username')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -1600,6 +1603,7 @@ export function AddSmartPlugModal({ plug, onClose }: AddSmartPlugModalProps) {
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('smartPlugs.password')}</label>
                 <input
+                  {...NO_AUTOFILL_SECRET}
                   type="password"
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setClearedSecrets(prev => ({ ...prev, password: false })); }}

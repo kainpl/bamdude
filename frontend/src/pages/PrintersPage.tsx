@@ -305,6 +305,7 @@ import { TemperatureModal } from '../components/TemperatureModal';
 import { PandaBreathTile } from '../components/PandaBreathTile';
 import { MotionModal } from '../components/MotionModal';
 import { invalidateQueueViews } from '../utils/queryInvalidation';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 // Color names resolve via getColorName() which reads the backend color_catalog
 // (loaded once at app startup by ColorCatalogProvider). Hardcoded hex/code tables
@@ -2163,6 +2164,7 @@ const PrinterCard = memo(function PrinterCard({
   onUnassignSpoolmanSpool,
   onGetAssignment,
   onUnassignSpool,
+  unassigningSpool = false,
   timeFormat = 'system',
   dateFormat = 'system',
   cameraViewMode = 'window',
@@ -2208,6 +2210,8 @@ const PrinterCard = memo(function PrinterCard({
   spoolAssignments?: SpoolAssignment[];
   onGetAssignment?: (printerId: number, amsId: number, trayId: number) => SpoolAssignment | undefined;
   onUnassignSpool?: (printerId: number, amsId: number, trayId: number) => void;
+  /** An unassign is running, until the assignments without it are loaded. */
+  unassigningSpool?: boolean;
   timeFormat?: 'system' | '12h' | '24h';
   dateFormat?: 'system' | 'us' | 'eu' | 'iso';
   cameraViewMode?: CameraViewMode;
@@ -2344,6 +2348,8 @@ const PrinterCard = memo(function PrinterCard({
   // The controls the user changed in this open: a plan that arrives (or
   // changes) afterwards leaves those alone and fills in the rest.
   const dryingUserEditedRef = useRef(new Set<'temp' | 'hours' | 'filament'>());
+  // What the popover opened with, for a plan that has nothing to recommend.
+  const dryingDefaultsRef = useRef<{ filament: string; temp: number; hours: number } | null>(null);
   const editDryingTemp = (temp: number) => {
     dryingUserEditedRef.current.add('temp');
     setDryingTemp(temp);
@@ -2376,9 +2382,15 @@ const PrinterCard = memo(function PrinterCard({
     // The plan's column (an AMS 3H the AMS-HT presets, an AMS 3P the AMS 2 Pro ones), under the dryer's ceiling.
     const moduleType = dryingPresetColumn(ams.id, ams.ams_type, ams.module_type);
     const ceiling = dryingCeiling(ams.id, ams.ams_type, ams.module_type);
-    setDryingFilament(filType);
-    setDryingTemp(Math.min(ceiling, preset[moduleType] || preset.n3f));
-    setDryingDuration(moduleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours);
+    const defaults = {
+      filament: filType,
+      temp: Math.min(ceiling, preset[moduleType] || preset.n3f),
+      hours: moduleType === 'n3s' ? preset.n3s_hours : preset.n3f_hours,
+    };
+    dryingDefaultsRef.current = defaults;
+    setDryingFilament(defaults.filament);
+    setDryingTemp(defaults.temp);
+    setDryingDuration(defaults.hours);
     setDryingRotateTray(false);
     // Blocked now: go as soon as it can. A parked timer is not drying: a start
     // replaces it.
@@ -3227,6 +3239,15 @@ const PrinterCard = memo(function PrinterCard({
   useEffect(() => {
     if (!dryingPlan) return;
     const edited = dryingUserEditedRef.current;
+    const defaults = dryingDefaultsRef.current;
+    if (dryingPlan.temp == null && defaults) {
+      // Nothing to recommend, as after the only spool it counted was unassigned
+      // (upstream #3975): not that spool's settings, but what the popover opened with.
+      if (!edited.has('temp')) setDryingTemp(defaults.temp);
+      if (!edited.has('hours')) setDryingDuration(defaults.hours);
+      if (!edited.has('filament')) setDryingFilament(defaults.filament);
+      return;
+    }
     const temp = dryingPlan.inlet_safe_temp ?? dryingPlan.temp;
     if (temp != null && !edited.has('temp')) setDryingTemp(clampDryingTemp(temp));
     if (dryingPlan.hours != null && !edited.has('hours')) setDryingDuration(Math.min(DRYING_MAX_HOURS, Math.max(1, Math.round(dryingPlan.hours))));
@@ -4186,9 +4207,17 @@ const PrinterCard = memo(function PrinterCard({
       // Assign where the card's slot offers it: on a loaded slot only while no
       // spool is assigned and the spool has no RFID tag (whose tag decides
       // which spool it is); on a blank slot only while it holds no assigned
-      // spool. Elsewhere the card offers Replace / Unassign instead.
-      const canAssign = assignable && inventoryReady && hasPermission('inventory:update')
-        && (material ? !assigned && !isBambuLabSpool(tray) : !spool);
+      // spool. Elsewhere the card offers Replace / Unassign, and the row
+      // Unassign: as on the card, the built-in inventory leaves an AMS slot
+      // with a read tag to that tag.
+      const canEdit = assignable && inventoryReady && hasPermission('inventory:update');
+      const canAssign = canEdit && (material ? !assigned && !isBambuLabSpool(tray) : !spool);
+      const tagDecides = !!material && !spoolmanEnabled && !bypassTray && isBambuLabSpool(tray);
+      const unassign = !canEdit || tagDecides || !spool
+        ? undefined
+        : spoolmanEnabled
+          ? () => onUnassignSpoolmanSpool?.(spool.id)
+          : () => onUnassignSpool?.(printer.id, assignAmsId, assignTrayId);
       return {
         slot,
         material: notLoaded ? spool!.material : material,
@@ -4213,6 +4242,13 @@ const PrinterCard = memo(function PrinterCard({
                 : { type: '', profile: '', color: '', location },
             })
           : undefined,
+        // The button goes with the assignment: focus moves to the popover, or it
+        // would fall to the page behind it.
+        onUnassign: unassign && (() => {
+          dryingPopoverRef.current?.focus({ preventScroll: true });
+          unassign();
+        }),
+        unassigning: unassigningSpool,
       };
     });
   };
@@ -9206,6 +9242,7 @@ const PrinterCard = memo(function PrinterCard({
                   }}
                   disabled={
                     planLoading
+                    || unassigningSpool
                     || startPending
                     || scheduleDryingMutation.isPending
                     || createDryingRuleMutation.isPending
@@ -9734,6 +9771,7 @@ export function AddPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.ipAddress')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   pattern="(\d{1,3}(\.\d{1,3}){3}|[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*)"
@@ -9749,6 +9787,7 @@ export function AddPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.serialNumber')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   className="w-full px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
@@ -9764,6 +9803,7 @@ export function AddPrinterModal({
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.accessCode')}</label>
                 <div className="relative">
                   <input
+                    {...NO_AUTOFILL_SECRET}
                     type={showAccessCode ? 'text' : 'password'}
                     required
                     className="w-full px-3 py-1.5 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
@@ -10483,6 +10523,7 @@ export function EditPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.ipAddress')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   pattern="(\d{1,3}(\.\d{1,3}){3}|[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*)"
@@ -10509,6 +10550,7 @@ export function EditPrinterModal({
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.accessCode')}</label>
                 <div className="relative">
                   <input
+                    {...NO_AUTOFILL_SECRET}
                     type={showAccessCode ? 'text' : 'password'}
                     className="w-full px-3 py-1.5 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
                     value={form.access_code}
@@ -11247,9 +11289,16 @@ export function PrintersPage() {
   const unassignMutation = useMutation({
     mutationFn: ({ printerId, amsId, trayId }: { printerId: number; amsId: number; trayId: number }) =>
       api.unassignSpool(printerId, amsId, trayId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['spool-assignments'] });
+    onSuccess: (_data, { printerId }) => {
       queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
+      // The drying plan counts a spool assigned to a blank slot, and its key
+      // follows only what the printer reports (upstream #3975).
+      queryClient.invalidateQueries({ queryKey: ['drying-plan', printerId] });
+      // Returned, so it stays pending until the slot no longer shows the spool.
+      return queryClient.invalidateQueries({ queryKey: ['spool-assignments'] });
+    },
+    onError: (error: Error) => {
+      showToast(error.message || t('inventory.unassignFailed'), 'error');
     },
   });
 
@@ -11289,8 +11338,10 @@ export function PrintersPage() {
   const unassignSpoolmanMutation = useMutation({
     mutationFn: (spoolmanSpoolId: number) => api.unassignSpoolmanSlot(spoolmanSpoolId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
       queryClient.invalidateQueries({ queryKey: ['spoolman-inventory-spools'] });
+      // Only the spool is known here, so every printer's drying plan is asked again.
+      queryClient.invalidateQueries({ queryKey: ['drying-plan'] });
+      return queryClient.invalidateQueries({ queryKey: ['spoolman-slot-assignments'] });
     },
     onError: (error: Error) => {
       showToast(error.message || t('inventory.unassignFailed'), 'error');
@@ -11302,6 +11353,7 @@ export function PrintersPage() {
   // defeat the card's React.memo.
   const { mutate: unassignSpoolman } = unassignSpoolmanMutation;
   const { mutate: unassignSpool } = unassignMutation;
+  const unassigningSpool = unassignMutation.isPending || unassignSpoolmanMutation.isPending;
   const handleUnassignSpoolmanSpool = useCallback(
     (spoolId: number) => unassignSpoolman(spoolId),
     [unassignSpoolman],
@@ -12172,6 +12224,7 @@ export function PrintersPage() {
       onUnassignSpoolmanSpool={handleUnassignSpoolmanSpool}
       onGetAssignment={getAssignment}
       onUnassignSpool={handleUnassignSpool}
+      unassigningSpool={unassigningSpool}
       amsThresholds={amsThresholds}
       timeFormat={settings?.time_format || 'system'}
       dateFormat={settings?.date_format || 'system'}
@@ -12213,11 +12266,9 @@ export function PrintersPage() {
             <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
               <input
+                {...NO_AUTOFILL}
                 type="text"
                 name="printer-search"
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('printers.search')}
@@ -12450,6 +12501,7 @@ export function PrintersPage() {
               onUnassignSpoolmanSpool={(spoolId) => unassignSpoolmanMutation.mutate(spoolId)}
               onGetAssignment={getAssignment}
               onUnassignSpool={(pid, aid, tid) => unassignMutation.mutate({ printerId: pid, amsId: aid, trayId: tid })}
+              unassigningSpool={unassigningSpool}
               amsThresholds={settings ? {
                 humidityGood: Number(settings.ams_humidity_good) || 40,
                 humidityFair: Number(settings.ams_humidity_fair) || 60,

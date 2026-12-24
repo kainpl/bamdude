@@ -635,6 +635,17 @@ export function isBambuLabSpool(tray: {
   return false;
 }
 
+/**
+ * Whether a spool's brand names Bambu Lab ("Bambu Lab", "BambuLab", "Bambu").
+ *
+ * For the slot card's badge where no tag was read (upstream #4027): an external
+ * slot has no reader, so the assigned spool's brand is all there is. Never a
+ * reason to treat the slot as RFID-managed – that is `isBambuLabSpool`.
+ */
+export function isBambuLabBrand(brand: string | null | undefined): boolean {
+  return !!brand && /^bambu(\s*lab)?\b/i.test(brand.trim());
+}
+
 export interface AmsTrayLike {
   id: number;
   tray_type: string | null | undefined;

@@ -55,6 +55,7 @@ function McpSettingsContent() {
   const [printerIds, setPrinterIds] = useState<number[]>([]);
   const [logs, setLogs] = useState(false);
   const [personal, setPersonal] = useState(false);
+  const [camera, setCamera] = useState(false);
   const [created, setCreated] = useState<APIKeyCreateResponse | null>(null);
   const [keyId, setKeyId] = useState<number | null>(null);
   const [skillInstalled, setSkillInstalled] = useState(false);
@@ -104,7 +105,7 @@ function McpSettingsContent() {
   });
   const create = useMutation({
     gcTime: 0, // Drop the one-time secret from the mutation cache once reset/unmounted.
-    mutationFn: () => api.createAPIKey({ ...mcpKeyPreset, name: keyName.trim(), printer_ids: allPrinters ? null : printerIds, can_read_mcp_logs: logs, can_read_mcp_personal: personal }),
+    mutationFn: () => api.createAPIKey({ ...mcpKeyPreset, name: keyName.trim(), printer_ids: allPrinters ? null : printerIds, can_read_mcp_logs: logs, can_read_mcp_personal: personal, can_read_mcp_camera: camera }),
     onSuccess: data => {
       setCreated(data);
       setKeyId(data.id);
@@ -185,6 +186,7 @@ function McpSettingsContent() {
           </fieldset>
           <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={logs} onChange={event => setLogs(event.target.checked)} />{t('settings.mcp.logConsent')}</label>
           <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={personal} onChange={event => setPersonal(event.target.checked)} />{t('settings.mcp.personalConsent')}</label>
+          <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={camera} onChange={event => setCamera(event.target.checked)} />{t('settings.mcp.cameraConsent')}</label>
           <Button disabled={!keyName.trim() || (!allPrinters && printerIds.length === 0) || create.isPending} onClick={() => create.mutate()}>{t('settings.mcp.createKey')}</Button>
         </> : <p className="text-sm text-bambu-gray">{t('settings.mcp.askKeyManager')}</p>}
         {created && <div className="space-y-2 rounded-lg border border-bambu-green p-3"><p className="text-sm">{t('settings.apiKeyCopyWarning')}</p><div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all text-sm text-bambu-green">{created.key}</code><CopyButton value={created.key} /></div><Button size="sm" variant="secondary" onClick={() => { setCreated(null); create.reset(); }}>{t('common.dismiss')}</Button></div>}

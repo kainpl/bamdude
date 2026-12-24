@@ -475,10 +475,9 @@ async def recalculate_all_costs(
         .group_by(SpoolUsageHistory.archive_id)
     )
     usage_costs = usage_costs_result.fetchall()
+    # A priced total of 0 is free filament, not a missing price (upstream #4011).
     cost_map = {
-        row[0]: (row[1], float(row[2] or 0))
-        for row in usage_costs
-        if row[0] is not None and row[1] is not None and row[1] > 0
+        row[0]: (row[1], float(row[2] or 0)) for row in usage_costs if row[0] is not None and row[1] is not None
     }
 
     updated = 0

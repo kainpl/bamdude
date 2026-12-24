@@ -160,6 +160,26 @@ describe('QueueTodoList', () => {
     await waitFor(() => expect(refilled).toBe(1));
   });
 
+  it('asks for the SD card and links the printer', () => {
+    render(<QueueTodoList todo={{
+      count: 2,
+      groups: [{ ...TODO.groups[0], entries: [entry('no_card_no_internal'), entry('card_unusable')] }],
+    }} />);
+
+    expect(screen.getByTestId('todo-entry-no_card_no_internal')).toHaveTextContent('Insert an SD card');
+    expect(screen.getByTestId('todo-entry-card_unusable')).toHaveTextContent('Reformat or replace the SD card');
+    expect(screen.getAllByRole('link', { name: 'Open printer' })).toHaveLength(2);
+  });
+
+  it('shows a kind it does not know yet as a plain entry', () => {
+    render(<QueueTodoList todo={{
+      count: 1,
+      groups: [{ ...TODO.groups[0], entries: [entry('something_new' as QueueTodoEntry['kind'])] }],
+    }} />);
+
+    expect(screen.getByTestId('todo-entry-something_new')).toHaveTextContent('To do');
+  });
+
   it('draws nothing for an empty list', () => {
     const { container } = render(<QueueTodoList todo={{ count: 0, groups: [] }} />);
     expect(container).toBeEmptyDOMElement();

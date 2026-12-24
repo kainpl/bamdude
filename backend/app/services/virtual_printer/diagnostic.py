@@ -16,10 +16,12 @@ id + status.
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime
 
 from backend.app.models.virtual_printer import VirtualPrinter
 from backend.app.schemas.printer import DiagnosticCheck
 from backend.app.schemas.virtual_printer import VPDiagnosticResult
+from backend.app.services.virtual_printer import tls_trust
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +83,19 @@ async def _check_port(ip: str, port: int, timeout: float = _PORT_PROBE_TIMEOUT) 
         return True
     except Exception:
         return False
+
+
+def slicer_trust_check(bind_ip: str | None) -> DiagnosticCheck:
+    """Whether the last slicer to come accepted the certificate (upstream #4030); skip when none came."""
+    known = tls_trust.verdict(bind_ip, PORT_MQTT) if bind_ip else None
+    if known is None:
+        return DiagnosticCheck(id="slicer_trust", status="skip")
+    trusted, handshake = known
+    return DiagnosticCheck(
+        id="slicer_trust",
+        status="pass" if trusted else "fail",
+        params={"client": handshake.client, "at": datetime.fromtimestamp(handshake.at, tz=UTC).isoformat()},
+    )
 
 
 async def run_vp_diagnostic(vp: VirtualPrinter, instance) -> VPDiagnosticResult:
@@ -231,13 +246,15 @@ async def run_vp_diagnostic(vp: VirtualPrinter, instance) -> VPDiagnosticResult:
 
     # --- TLS certificate ---
     # When running, the cert chain must exist on disk for the slicer's TLS
-    # handshake to succeed. This is a pass/fail on the file; the localized
-    # detail text reminds the user to import the CA into the slicer.
+    # handshake to succeed. This is a pass/fail on the file, BamDude's side.
     if not running:
         checks.append(DiagnosticCheck(id="certificate", status="skip"))
     else:
         cert_ok = bool(instance and instance.cert_path.exists())
         checks.append(DiagnosticCheck(id="certificate", status="pass" if cert_ok else "fail"))
+
+    # The slicer's side: only a handshake can tell whether it has the CA.
+    checks.append(slicer_trust_check(vp.bind_ip if running else None))
 
     statuses = {c.status for c in checks}
     if "fail" in statuses:

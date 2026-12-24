@@ -1490,6 +1490,16 @@
   "r3": "missing",
   "rule": "A23/W8: the warning's plate_id back-fill is set_committed_value; the claim's plan_fields fixed the plate (A5)"
  },
+ "backend/app/services/print_scheduler.py::PrintScheduler._skip_for_failed_previous_print": {
+  "class": "lane (via _verdict_skip)",
+  "lock": "lane",
+  "owner": "verdict session",
+  "r3": "missing",
+  "rule": "A8 V1: only calls _verdict_skip, for a head on a connected printer and for one judged before a wake",
+  "via": [
+   "print_scheduler.PrintScheduler._verdict_skip"
+  ]
+ },
  "backend/app/services/print_scheduler.py::PrintScheduler._start_print": {
   "class": "helper",
   "lock": "helper",

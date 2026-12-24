@@ -1,5 +1,5 @@
 import { useEffect, useId } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   Stethoscope,
@@ -8,20 +8,60 @@ import {
   AlertTriangle,
   MinusCircle,
   Loader2,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 import {
+  api,
   multiVirtualPrinterApi,
   type VPDiagnosticCheck,
   type VPDiagnosticStatus,
   type VPDiagnosticResult,
 } from '../api/client';
+import { downloadTextFile } from '../utils/clipboard';
+import { formatDateTime, type DateFormat, type TimeFormat } from '../utils/date';
 import { Modal } from './Modal';
+import { useToast } from '../contexts/ToastContext';
 
 function StatusIcon({ status }: { status: VPDiagnosticStatus }) {
   if (status === 'pass') return <CheckCircle2 className="w-5 h-5 text-bambu-green flex-shrink-0" />;
   if (status === 'fail') return <XCircle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />;
   if (status === 'warn') return <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />;
   return <MinusCircle className="w-5 h-5 text-bambu-gray flex-shrink-0" />;
+}
+
+/** For a slicer that does not have the CA yet, or whose trust nobody has seen (upstream #4030). */
+function CaCertificateActions() {
+  const { t, i18n } = useTranslation();
+  const { showToast } = useToast();
+  const download = useMutation({
+    mutationFn: multiVirtualPrinterApi.getCaCertificate,
+    onSuccess: (cert) => downloadTextFile(cert.pem, 'bamdude-virtual-printer-ca.crt', 'application/x-pem-file'),
+    onError: (error: Error) => showToast(error.message, 'error'),
+  });
+  const locale = i18n.resolvedLanguage?.startsWith('uk') ? 'uk/' : '';
+  return (
+    <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
+      <button
+        type="button"
+        onClick={() => download.mutate()}
+        disabled={download.isPending}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-bambu-dark-secondary border border-bambu-dark-tertiary text-white hover:border-bambu-gray disabled:opacity-50 transition-colors"
+      >
+        {download.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+        {t('vpDiagnostic.downloadCa')}
+      </button>
+      <a
+        href={`https://docs.bamdude.top/${locale}features/virtual-printer/#install-script`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 text-bambu-green hover:underline"
+      >
+        {t('vpDiagnostic.installGuide')}
+        <ExternalLink className="w-3 h-3" />
+      </a>
+    </div>
+  );
 }
 
 /**
@@ -53,6 +93,12 @@ export function VirtualPrinterDiagnosticModal({
 
   const result = diagnose.data;
 
+  const { data: preferences } = useQuery({
+    queryKey: ['ui-preferences'],
+    queryFn: api.getUiPreferences,
+    staleTime: 60_000,
+  });
+
   const overallClass =
     result?.overall === 'ok'
       ? 'bg-bambu-green/10 border-bambu-green/30 text-bambu-green'
@@ -61,15 +107,21 @@ export function VirtualPrinterDiagnosticModal({
         : 'bg-red-50 dark:bg-red-500/10 border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-300';
 
   const renderCheck = (check: VPDiagnosticCheck) => {
+    const at = typeof check.params.at === 'string' && formatDateTime(
+      check.params.at,
+      (preferences?.time_format ?? 'system') as TimeFormat,
+      (preferences?.date_format ?? 'system') as DateFormat,
+    );
     const detail = t(`vpDiagnostic.check.${check.id}.${check.status}`, {
       ...check.params,
+      ...(at ? { at } : {}),
       defaultValue: '',
     });
     return (
       <li
         key={check.id}
         className={`flex items-start gap-3 bg-bambu-dark rounded-lg px-4 py-2.5 ${
-          check.status === 'skip' ? 'opacity-60' : ''
+          check.status === 'skip' && check.id !== 'slicer_trust' ? 'opacity-60' : ''
         }`}
       >
         <div className="mt-0.5">
@@ -80,6 +132,7 @@ export function VirtualPrinterDiagnosticModal({
             {t(`vpDiagnostic.check.${check.id}.title`, check.params)}
           </div>
           {detail && <div className="text-xs text-bambu-gray mt-0.5">{detail}</div>}
+          {check.id === 'slicer_trust' && check.status !== 'pass' && <CaCertificateActions />}
         </div>
       </li>
     );

@@ -22,6 +22,9 @@ WaitCode = Literal[
     "maintenance",
     # A swap printer's plate changer has no plate left: its queue holds until a refill (upstream #3575).
     "plate_changer_empty",
+    # The printer takes no print for want of a usable SD card: its queue holds until it has one (upstream #3993).
+    "no_card_no_internal",
+    "card_unusable",
     # «Loaded filament first» (G02 N12): no tray for the job's filament, or a planned spool too short for it.
     "filament_wait",
     "filament_short",

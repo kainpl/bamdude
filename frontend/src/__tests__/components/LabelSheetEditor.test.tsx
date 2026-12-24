@@ -71,6 +71,13 @@ describe('LabelSheetEditor', () => {
     expect(screen.getAllByText(/A4 · 3×7/).length).toBe(2);
   });
 
+  it('offers a 4 × 6 inch page and names the paper as its list does', async () => {
+    await show([AVERY, { ...MINE, page_size: '4x6', cols: 2, rows: 4 }]);
+
+    expect(screen.getByRole('option', { name: '4 × 6″' })).toHaveValue('4x6');
+    expect(screen.getByText(/4 × 6″ · 2×4/)).toBeInTheDocument();
+  });
+
   it('lets you correct a seeded one', async () => {
     // ⚠️ This used to be refused, and the reversal is deliberate: Avery's
     // published numbers are what they are, and somebody who measures their own

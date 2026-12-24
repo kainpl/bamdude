@@ -30,6 +30,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Select } from './Select';
 import { ConfirmModal } from './ConfirmModal';
 import { OverlayLogoControls } from './OverlayLogoControls';
+import { NO_AUTOFILL } from '../utils/noAutofill';
 import {
   DEFAULT_OVERLAY_CHOICES,
   OVERLAY_CANVAS,
@@ -112,14 +113,10 @@ function canMaskText(): boolean {
 function secretField(masksText: boolean, shown: boolean) {
   return {
     type: masksText || shown ? 'text' : 'password',
-    autoComplete: 'off',
+    ...NO_AUTOFILL,
     autoCorrect: 'off',
     autoCapitalize: 'off',
     spellCheck: false,
-    'data-1p-ignore': true,
-    'data-lpignore': 'true',
-    'data-bwignore': true,
-    'data-form-type': 'other',
     className:
       'min-w-0 flex-1 px-3 py-2 bg-bambu-dark rounded-md text-white border border-bambu-dark-tertiary focus:border-bambu-green focus:outline-none font-mono text-xs'
       + (masksText && !shown ? ' [-webkit-text-security:disc]' : ''),

@@ -23,13 +23,13 @@ from pathlib import Path
 
 from .lifecycle import (
     TLS_CLOSE_GRACE,
-    TLS_HANDSHAKE_TIMEOUT,
     Activities,
     Connections,
     Teardown,
     VPDrainRefused,
     close_writer,
 )
+from .tls_trust import tls_handler
 
 logger = logging.getLogger(__name__)
 
@@ -243,14 +243,17 @@ class TLSProxy:
             self._server_ssl_context = self._create_server_ssl_context()
             self._client_ssl_context = self._create_client_ssl_context()
 
-            # Start server with TLS
+            # The handshake runs in tls_handler, so a refused certificate is seen (upstream #4030).
             self._server = await asyncio.start_server(
-                self._handle_client,
+                tls_handler(
+                    self._server_ssl_context,
+                    self._handle_client,
+                    self.bind_address,
+                    self.listen_port,
+                    f"{self.name} proxy",
+                ),
                 self.bind_address,
                 self.listen_port,
-                ssl=self._server_ssl_context,
-                ssl_handshake_timeout=TLS_HANDSHAKE_TIMEOUT,
-                ssl_shutdown_timeout=TLS_CLOSE_GRACE,
             )
 
             if self.activities.closed:
@@ -433,7 +436,9 @@ class TLSProxy:
         performs the replacement only on PUBLISH payloads, and re-encodes
         the remaining-length field to match the new size.
 
-        Incomplete packets are buffered and returned for the next call.
+        Only whole packets are emitted. An incomplete tail -- the header byte alone, a part of the
+        remaining length or of the body -- stays in ``buffer`` untouched until a later read
+        completes it, so a read boundary never drops or invents a byte (upstream #4012).
 
         Args:
             extra_replacements: Additional (old, new) byte pairs to replace
@@ -443,89 +448,44 @@ class TLSProxy:
         """
         buffer.extend(data)
 
-        # Check if any replacement target exists in the buffer
-        has_target = old_ip in buffer
-        if not has_target and extra_replacements:
-            has_target = any(old in buffer for old, _new in extra_replacements)
-
-        if not has_target:
-            # Fast path: no IP in buffer, but we still need to check for
-            # incomplete packets at the end that might contain a partial IP.
-            # For safety, try to parse and emit only complete packets.
-            result = bytearray()
-            pos = 0
-            length = len(buffer)
-
-            while pos < length:
-                packet_start = pos
-                if pos + 1 >= length:
-                    break
-                pos += 1  # header byte
-
-                # Parse remaining length
-                remaining_length = 0
-                multiplier = 1
-                length_bytes = 0
-                while pos < length:
-                    encoded_byte = buffer[pos]
-                    pos += 1
-                    remaining_length += (encoded_byte & 0x7F) * multiplier
-                    multiplier *= 128
-                    length_bytes += 1
-                    if (encoded_byte & 0x80) == 0:
-                        break
-                    if length_bytes >= 4:
-                        break
-
-                if pos + remaining_length > length:
-                    # Incomplete - keep in buffer
-                    new_buffer = bytearray(buffer[packet_start:])
-                    return bytes(result), new_buffer
-
-                pos += remaining_length
-                result.extend(buffer[packet_start:pos])
-
-            # All complete
-            buffer.clear()
-            return bytes(result) if result else bytes(data), buffer
-
-        # Buffer contains old_ip - parse packets and rewrite
         result = bytearray()
         pos = 0
         length = len(buffer)
 
         while pos < length:
             packet_start = pos
-
-            if pos >= length:
-                break
             header_byte = buffer[pos]
-            pos += 1
+            body_start = pos + 1
 
             # Remaining length: variable-length encoding (1-4 bytes)
             remaining_length = 0
             multiplier = 1
             length_bytes = 0
-            while pos < length:
-                encoded_byte = buffer[pos]
-                pos += 1
+            length_complete = False
+            while body_start < length and length_bytes < 4:
+                encoded_byte = buffer[body_start]
+                body_start += 1
                 remaining_length += (encoded_byte & 0x7F) * multiplier
                 multiplier *= 128
                 length_bytes += 1
                 if (encoded_byte & 0x80) == 0:
-                    break
-                if length_bytes >= 4:
+                    length_complete = True
                     break
 
-            # Check if we have enough data for the full packet
-            if pos + remaining_length > length:
-                # Incomplete packet - keep in buffer for next call
-                new_buffer = bytearray(buffer[packet_start:])
-                return bytes(result), new_buffer
+            if not length_complete:
+                if length_bytes == 4:
+                    # No MQTT length (4 bytes at most): passed on as it is, never held for ever.
+                    result.extend(buffer[packet_start:])
+                    pos = length
+                # Otherwise only the header byte or a part of the length has arrived.
+                break
+
+            if body_start + remaining_length > length:
+                break  # The body is not all here yet
 
             packet_type = (header_byte >> 4) & 0x0F
-            packet_body = buffer[pos : pos + remaining_length]
-            pos += remaining_length
+            packet_body = buffer[body_start : body_start + remaining_length]
+            pos = body_start + remaining_length
 
             # Only rewrite PUBLISH packets (type 3)
             needs_rewrite = packet_type == 3 and (
@@ -557,7 +517,7 @@ class TLSProxy:
                 # Pass through unchanged
                 result.extend(buffer[packet_start:pos])
 
-        buffer.clear()
+        del buffer[:pos]
         return bytes(result), buffer
 
     async def _forward(

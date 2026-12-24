@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, screen, waitFor, fireEvent } from '@testing-library/react';
 import { render } from '../utils';
 import { SpoolFormModal } from '../../components/SpoolFormModal';
 import type { InventorySpool, ThreeDfpFilament } from '../../api/client';
@@ -190,6 +190,27 @@ describe('SpoolFormModal + 3D Filament Profiles', () => {
       label_weight: 1000,
       core_weight: 210,
       slicer_filament: 'GFA01',
+    });
+    await waitFor(() => expect(api.setThreedfpSpoolLink).toHaveBeenCalledWith('inventory', 99, 101));
+  });
+
+  it('saves the link of a lookup that answers in the same moment as the save', async () => {
+    let answerLookup: (value: { results: ThreeDfpFilament[] }) => void = () => undefined;
+    let answerCreate: (value: { id: number }) => void = () => undefined;
+    vi.mocked(api.threedfpLookup).mockReturnValue(new Promise((resolve) => { answerLookup = resolve; }));
+    vi.mocked(api.createSpool).mockReturnValueOnce(new Promise((resolve) => { answerCreate = resolve as typeof answerCreate; }) as never);
+    render(<SpoolFormModal isOpen={true} onClose={vi.fn()} currencySymbol="$" />);
+    await lookUp('101');
+    clickAdd();
+    await waitFor(() => expect(api.createSpool).toHaveBeenCalledTimes(1));
+
+    // Both answers land before React renders again: the save must not read the
+    // link from the render that sent it.
+    await act(async () => {
+      answerLookup({ results: [JADE] });
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+      answerCreate({ id: 99 });
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
     });
     await waitFor(() => expect(api.setThreedfpSpoolLink).toHaveBeenCalledWith('inventory', 99, 101));
   });

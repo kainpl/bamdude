@@ -111,6 +111,21 @@ describe('LoginPage OIDC Remember Me', () => {
     await waitFor(() => expect(window.location.hash).toBe('#auto-idp'));
   });
 
+  it('keeps an autologin sign-in when its provider says so (upstream #4082)', async () => {
+    const choices: (string | null)[] = [];
+    server.use(
+      http.get('/api/v1/auth/advanced-auth/status', () =>
+        HttpResponse.json({ ...ssoStatus, autologin_provider_id: providerId, autologin_remember: true })),
+      http.get(`/api/v1/auth/oidc/authorize/${providerId}`, ({ request }) => {
+        choices.push(new URL(request.url).searchParams.get('remember_me'));
+        return HttpResponse.json({ auth_url: '#kept-idp' });
+      }),
+    );
+    render(<LoginPage />);
+    await waitFor(() => expect(choices).toEqual(['true']));
+    await waitFor(() => expect(window.location.hash).toBe('#kept-idp'));
+  });
+
   it('retains a safe router deep link through manual SSO authorization', async () => {
     window.history.replaceState({ usr: { from: { pathname: '/printers/7', search: '?panel=camera' } } }, '', '/login');
     server.use(http.get(`/api/v1/auth/oidc/authorize/${providerId}`, () => HttpResponse.json({ auth_url: '#deep-idp' })));

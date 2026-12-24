@@ -30,6 +30,19 @@ A tool is listed and answered only when its screen's rights are the key's (`REQU
 
 A customer's contacts and notes, a private customer's name (and search by it), and a dispatch note's recipient name, phone, delivery details and waybill reach an assistant only when the key has its separate **Allow personal data** opt-in (`can_read_mcp_personal`, m283) and its owner holds the screen's right — customers read, or for a recipient customers read or stock move. Only `mcp_reads/common.personal` asks both; every reader that touches such a field calls it in the same function (`test_personal_fields_go_through_common`; a maintenance note is the operator's text about a printer and is the named exception). A customer's name is personal for every kind except `company` (`common.is_company`): the kinds are `company`, `regular` and `private`, and a check against any other value would never fire. Without the opt-in a customer is named by its code, and the result's warnings name what was withheld (`personal_data_hidden`), so a missing value is never read as an empty one. The opt-in widens no right and is off on every existing key. Vault: `40-invariants/inv-mcp-reports-reuse-screen-arithmetic.md`.
 
+## A camera picture over MCP needs the key's own opt-in, asked again after the capture
+
+`bamdude_get_camera_snapshot` (upstream #3986) hands one picture of a printer's camera to an assistant. A picture shows the room around the printer and leaves for the assistant's provider, so it is its own choice on the key – **Allow camera pictures**, `can_read_mcp_camera` (m324), off for every key that existed – above the printer scope and the owner's `camera:view`. The tool is listed only with all three. A capture can take seconds, so the right is read again after it, before the picture goes out: a key switched off meanwhile gets no picture.
+
+- **The frame is the camera page's.** `routes/camera.take_snapshot` answers the route and the tool alike: the live view's own frame, a seconds-old one, or a new capture. A watched camera is never dialled a second time, and the chamber light follows the setting it follows everywhere. The tool sends the printer no command of its own.
+- **A capture may outlive the call.** The call waits seven seconds (both the server and the installed connectors give it ten), then answers `camera_starting`, retryable. The capture goes on in `runtime.camera_frames`; the next call for the same source joins it and takes its frame. A frame nobody fetches is dropped, and the runtime's drain cancels what runs.
+- **The answer has a size.** The server and the connectors people already installed refuse an answer over 128 KiB. The JPEG is written at a lower quality, then smaller, until it fits (`image_reduced_to_fit`); the limit is not raised, because an old connector would then drop the picture.
+- **Text in the picture is untrusted data**, like filenames and notes; the answer says so.
+
+⚠️ `tools/list` with every tool allowed is itself close to the same 128 KiB. A new tool needs its schemas weighed first.
+
+Guards: `test_mcp_camera_snapshot.py`, `test_mcp_key_opt_in.py`. Vault: `40-invariants/inv-mcp-camera-needs-its-own-opt-in.md`.
+
 ## MCP HTTP setup is an explicit transport-risk opt-in, not an authority change
 
 HTTPS remains the default outside loopback. Enabling HTTP requires both request-only acknowledgements; local connectors require their own opt-in and keep HTTPS verification enabled. Settings update and reset serialize policy reads, validation and writes in one database transaction, including when no setting row exists, so a concurrent stale save cannot undo revocation. SDK Host/Origin allowlists stay aligned with the outer gate while DNS rebinding protection remains enabled. Vault: `40-invariants/inv-mcp-authority-is-request-local.md`.

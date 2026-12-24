@@ -12,8 +12,8 @@ Six fixed templates:
 - ``box_40x30``  — 40×30 mm single label, common DK/Brother roll size and a
   good fit for filament-bag/storage-bin labels (#809 follow-up). Roomy
   layout — swatch, QR, full text column with hex code.
-- ``box_62x29``  — 62×29 mm single label, sized for Brother PT/QL and Dymo
-  generic small labels. One label per page.
+- ``box_62x29``  — 62×29 mm single label, the size of Brother's DK-11209.
+  One label per page.
 - ``avery_5160`` — US Letter sheet, 25.4×66.7 mm × 30 per sheet.
 - ``avery_l7160`` — A4 sheet, 38.1×63.5 mm × 21 per sheet.
 
@@ -768,7 +768,12 @@ PAGE_SIZES_MM: dict[str, tuple[float, float]] = {
     "A4": (210.0, 297.0),
     "A5": (148.0, 210.0),
     "letter": (215.9, 279.4),
+    # Portrait 4 × 6 inch thermal stock (upstream #4069).
+    "4x6": (101.6, 152.4),
 }
+
+#: The same papers as a refusal names them, in any language.
+PAGE_NAMES: dict[str, str] = {"A4": "A4", "A5": "A5", "letter": "US Letter", "4x6": "4 × 6″"}
 
 
 def page_size_points(name: str) -> tuple[float, float]:

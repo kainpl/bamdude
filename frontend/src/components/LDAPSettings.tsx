@@ -11,6 +11,7 @@ import { Button } from './Button';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Select } from './Select';
+import { NO_AUTOFILL } from '../utils/noAutofill';
 
 const SECURITY_PORT_MAP: Record<string, string> = {
   starttls: '389',
@@ -266,6 +267,7 @@ function LDAPSettingsContent() {
               </label>
               {settings?.ldap_server_url_opaque ? <SecretInput value={form.ldap_server_url} action={urlAction}
                 configured onActionChange={setUrlAction} onChange={value => setForm({ ...form, ldap_server_url: value })} /> : <input
+                {...NO_AUTOFILL}
                 type="text"
                 className={inputClasses}
                 placeholder="ldaps://ldap.example.com:636"
@@ -308,6 +310,7 @@ function LDAPSettingsContent() {
                 {t('settings.ldap.bindDn') || 'Bind DN (Service Account)'}
               </label>
               <input
+                {...NO_AUTOFILL}
                 type="text"
                 className={inputClasses}
                 placeholder="cn=service-account,ou=service,dc=example,dc=com"

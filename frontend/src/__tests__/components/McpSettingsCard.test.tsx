@@ -67,6 +67,21 @@ describe('McpSettingsCard', () => {
     expect(payload?.can_read_mcp_logs).toBe(false);
   });
 
+  it('sends the camera opt-in only when its consent is ticked', async () => {
+    let payload: Record<string, unknown> | undefined;
+    server.use(http.post('/api/v1/api-keys/', async ({ request }) => { payload = await request.json() as Record<string, unknown>; return HttpResponse.json(key); }));
+    const user = userEvent.setup();
+    render(<McpSettingsCard />);
+    const consent = await screen.findByLabelText(/Also allow camera pictures/);
+    expect(consent).not.toBeChecked();
+    await user.click(await screen.findByLabelText('P1S test'));
+    await user.click(consent);
+    await user.click(screen.getByRole('button', { name: 'Create diagnostic key' }));
+    await screen.findByText(key.key);
+    expect(payload?.can_read_mcp_camera).toBe(true);
+    expect(payload?.can_read_mcp_personal).toBe(false);
+  });
+
   it('dismisses the one-time key and releases its mutation-cache copy', async () => {
     server.use(http.post('/api/v1/api-keys/', () => HttpResponse.json(key)));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });

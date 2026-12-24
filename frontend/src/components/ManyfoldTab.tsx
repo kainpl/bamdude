@@ -593,6 +593,11 @@ export function ManyfoldTab() {
     if (words === query && page === 1) void models.refetch();
     else goTo({ q: words, page: 1 });
   };
+  // Typing is not a search yet, an emptied box is: it shows the whole catalogue again.
+  const typeSearch = (text: string) => {
+    setSearchInput(text);
+    if (!text && query) goTo({ q: '', page: 1 });
+  };
 
   return (
     <div className="space-y-4">
@@ -603,7 +608,7 @@ export function ManyfoldTab() {
           <input
             type="search"
             value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
+            onChange={(event) => typeSearch(event.target.value)}
             placeholder={t('manyfold.searchPlaceholder')}
             aria-label={t('manyfold.searchPlaceholder')}
             maxLength={200}

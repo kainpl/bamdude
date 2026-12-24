@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { CircleCheck, CirclePause, Loader2, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
+import { CircleCheck, CirclePause, ListTodo, Loader2, MemoryStick, Palette, Play, PowerOff, ShieldAlert, SquareStack } from 'lucide-react';
 import { api } from '../api/client';
 import type { QueueTodo, QueueTodoEntry, QueueTodoFilament, QueueTodoGroup, QueueTodoJob, QueueTodoKind } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -19,6 +19,8 @@ const KIND_ICON: Record<QueueTodoKind, ComponentType<{ className?: string }>> = 
   filament_runout: CirclePause,
   plate_clear: PlateClearedIcon,
   plate_changer_empty: SquareStack,
+  no_card_no_internal: MemoryStick,
+  card_unusable: MemoryStick,
   load_filament: Palette,
   start_staged: Play,
   sensor_interlock: ShieldAlert,
@@ -29,6 +31,8 @@ const KIND_TEXT_KEY: Record<QueueTodoKind, string> = {
   filament_runout: 'queueTodo.kind.filamentRunout',
   plate_clear: 'queueTodo.kind.plateClear',
   plate_changer_empty: 'queueTodo.kind.plateChangerEmpty',
+  no_card_no_internal: 'queueTodo.kind.noSdCard',
+  card_unusable: 'queueTodo.kind.sdCardUnusable',
   load_filament: 'queueTodo.kind.loadFilament',
   start_staged: 'queueTodo.kind.startStaged',
   sensor_interlock: 'queueTodo.kind.sensorInterlock',
@@ -153,7 +157,9 @@ function EntryRow({ group, entry, onNavigate, onOpenQueue }: {
   onOpenQueue?: () => void;
 }) {
   const { t } = useTranslation();
-  const Icon = KIND_ICON[entry.kind];
+  // A kind this page does not know yet, from a server updated while the tab was open, is a plain entry, never a
+  // crash of the whole list (upstream #3993).
+  const Icon = KIND_ICON[entry.kind] ?? ListTodo;
   const jobs = entry.jobs;
   const modelPrinters = entry.kind === 'load_filament' && group.printer_id == null ? entry.printers : [];
   // Every filament of the entry is loaded but too little: a spool to replace, not one to load.
@@ -204,7 +210,7 @@ function EntryRow({ group, entry, onNavigate, onOpenQueue }: {
               ))}
             </>
           ) : (
-            t(shortOnly ? 'queueTodo.kind.replaceSpool' : KIND_TEXT_KEY[entry.kind])
+            t(shortOnly ? 'queueTodo.kind.replaceSpool' : KIND_TEXT_KEY[entry.kind] ?? 'queueTodo.title')
           )}
         </div>
         {(entry.kind === 'sensor_interlock' || entry.kind === 'filament_runout') && entry.detail && (

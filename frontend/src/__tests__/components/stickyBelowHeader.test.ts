@@ -19,6 +19,7 @@ const OWN_SCROLL_BOX: Record<string, string> = {
   'components/ContextMenu.tsx': 'inside the menu',
   'components/SpoolCatalogSettings.tsx': 'thead in a max-h overflow box',
   'components/SpoolCsvImportModal.tsx': 'thead in the dialog body',
+  'components/StockByColorPanel.tsx': 'thead in a max-h overflow box',
   'pages/ProfilesPage.tsx': 'thead in an overflow-y-auto box',
 };
 

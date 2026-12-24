@@ -771,6 +771,95 @@ class TestCostAggregation:
         assert archive.cost == 5.00
 
     @pytest.mark.asyncio
+    async def test_a_free_spool_makes_the_print_free(self):
+        """A spool priced 0 replaces the farm-rate estimate with 0.00 (upstream #4011)."""
+        spool = _make_spool(spool_id=1, label_weight=1000, cost_per_kg=0.0)
+        assignment = _make_assignment(spool_id=1)
+        archive = _make_archive(archive_id=10)
+        archive.cost = 0.25  # the estimate the archive was created with
+        archive.filament_used_grams = 10.0
+        archive.print_name = "TestPrint"
+        archive.printer_id = 1
+
+        _active_sessions[1] = PrintSession(
+            printer_id=1,
+            print_name="TestPrint",
+            started_at=datetime.now(timezone.utc),
+            tray_remain_start={(0, 0): 80},
+            tray_now_at_start=0,
+        )
+
+        printer_manager = MagicMock()
+        printer_manager.get_status.return_value = SimpleNamespace(
+            raw_data={"ams": [{"id": 0, "tray": [{"id": 0, "remain": 70}]}]},
+            progress=100,
+            layer_num=50,
+            tray_now=0,
+        )
+
+        # Build mock db that returns proper scalars for the aggregation queries
+        responses = []
+        # 1. select(PrintArchive) → archive
+        responses.append(("scalar_one_or_none", archive))
+        # 2. select(PrintQueueItem) → None
+        responses.append(("scalar_one_or_none", None))
+        # 3. select(SpoolAssignment) → assignment
+        responses.append(("scalar_one_or_none", assignment))
+        # 4. select(Spool) → spool
+        responses.append(("scalar_one_or_none", spool))
+        # 5. cost aggregation: select archive to update cost
+        responses.append(("scalar_one_or_none", archive))
+
+        db = AsyncMock()
+        call_count = [0]
+
+        async def mock_execute(*args, **kwargs):
+            idx = call_count[0]
+            call_count[0] += 1
+            result = MagicMock()
+            if idx < len(responses):
+                method, value = responses[idx]
+                if method == "scalar":
+                    result.scalar.return_value = value
+                    result.scalar_one_or_none.return_value = value
+                else:
+                    result.scalar_one_or_none.return_value = value
+                    result.scalar.return_value = value
+            else:
+                result.scalar_one_or_none.return_value = None
+                result.scalar.return_value = None
+            return result
+
+        db.execute = mock_execute
+
+        from backend.app.models.archive import PrintArchive
+
+        db.get = AsyncMock(side_effect=lambda model, *a, **kw: archive if model is PrintArchive else None)
+
+        filament_usage = [{"slot_id": 1, "used_g": 10.0, "type": "PLA", "color": "#FF0000"}]
+
+        with (
+            patch("backend.app.core.config.settings") as mock_settings,
+            patch("backend.app.api.routes.settings.get_setting", return_value="25.0"),
+            patch("backend.app.utils.threemf_tools.extract_filament_usage_from_3mf", return_value=filament_usage),
+        ):
+            mock_settings.base_dir = MagicMock()
+            mock_path = MagicMock()
+            mock_path.exists.return_value = True
+            mock_settings.base_dir.__truediv__ = MagicMock(return_value=mock_path)
+
+            results = await on_print_complete(
+                printer_id=1,
+                data={"status": "completed"},
+                printer_manager=printer_manager,
+                db=db,
+                archive_id=10,
+            )
+
+        assert [r["cost"] for r in results] == [0.0]
+        assert archive.cost == 0.0
+
+    @pytest.mark.asyncio
     async def test_archive_cost_set_when_spool_has_cost(self):
         """archive.cost is set from spool usage when cost data exists."""
         spool = _make_spool(spool_id=1, label_weight=1000, cost_per_kg=25.0)

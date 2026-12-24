@@ -2229,6 +2229,7 @@ def _extract_filament_data_from_mqtt(data: dict, ams_mapping: list[int] | None =
     if not isinstance(ams_units, list) or not ams_units:
         return result
 
+    from backend.app.models.archive import PrintArchive
     from backend.app.services.usage_tracker import _global_tray_id
 
     # Map global tray id → (type, color), addressed as the print's ams_mapping
@@ -2271,16 +2272,14 @@ def _extract_filament_data_from_mqtt(data: dict, ams_mapping: list[int] | None =
     # Comma + space, each material once — the form every other writer of the
     # column uses (a two-slot PLA job is "PLA", not "PLA,PLA").
     types_joined = ", ".join(dict.fromkeys(f[0] for f in filaments))
-    # Column limits per backend/app/models/archive.py: filament_type=50,
-    # filament_color=50 (upstream's column is 200 — ours is 50, or PostgreSQL
-    # raises on a long multi-filament color string). Whole colours only: a
-    # string cut at 50 characters ended in half a colour.
+    # Cut at the columns' own length, or PostgreSQL refuses the row. Whole
+    # colours only: a string cut at its length ended in half a colour.
     colors: list[str] = []
     for color in (f[1] for f in filaments):
-        if color and len(",".join([*colors, color])) <= 50:
+        if color and len(",".join([*colors, color])) <= PrintArchive.filament_color.type.length:
             colors.append(color)
     if types_joined:
-        result["filament_type"] = types_joined[:50]
+        result["filament_type"] = types_joined[: PrintArchive.filament_type.type.length]
     if colors:
         result["filament_color"] = ",".join(colors)
     return result
@@ -7032,7 +7031,6 @@ async def _on_print_start_impl(printer_id: int, data: dict):
                                     client.state.printable_objects = printable_objects
                                     client.state.printable_objects_bbox_all = bbox_all
                                     client.state.printable_objects_approximate = approximate
-                                    client.state.skipped_objects = []  # Reset skipped objects for new print
                                     # Gate the Skip-Objects UI button. Derived straight from the
                                     # 3MF (not archive.extra_data, which this slicer-start path
                                     # doesn't populate) — otherwise the button stayed disabled

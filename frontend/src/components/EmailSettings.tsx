@@ -13,6 +13,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Select } from './Select';
+import { NO_AUTOFILL } from '../utils/noAutofill';
 
 const SECURITY_PORT_MAP: Record<string, number> = {
   starttls: 587,
@@ -293,6 +294,7 @@ function EmailSettingsContent() {
                     {t('settings.email.username') || 'Username'}
                   </label>
                   <input
+                    {...NO_AUTOFILL}
                     type="text"
                     value={smtpSettings.smtp_username || ''}
                     onChange={(e) => setSMTPSettings({ ...smtpSettings, smtp_username: e.target.value })}

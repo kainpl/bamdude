@@ -1,11 +1,11 @@
 """The queue's «To do» list: what each waiting job needs a person for (upstream #3615, G02 N15).
 
 Two sources, neither parsed from ``waiting_reason`` text: the printers' live state (a print paused for
-filament, a plate to clear, an empty plate changer, a sensor interlock, a failed power-on) and the jobs' own
-state (staged for a manual start, plus the structured filament holds the two schedulers record beside the
-words they write). The jobs come from both queues: a printer queue's rows belong to their printer, an
-AutoQueue job to «Any <model>» until it is placed. This module holds the shared records and the pure part of the list; the route gathers
-the inputs.
+filament, a plate to clear, an empty plate changer, no usable SD card, a sensor interlock, a failed power-on)
+and the jobs' own state (staged for a manual start, plus the structured filament holds the two schedulers
+record beside the words they write). The jobs come from both queues: a printer queue's rows belong to their
+printer, an AutoQueue job to «Any <model>» until it is placed. This module holds the shared records and the
+pure part of the list; the route gathers the inputs.
 """
 
 from __future__ import annotations
@@ -14,10 +14,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from backend.app.services import filament_first
+from backend.app.utils.printer_storage import REASON_CARD_UNUSABLE, REASON_NO_CARD_NO_INTERNAL
 
 KIND_FILAMENT_RUNOUT = "filament_runout"
 KIND_PLATE_CLEAR = "plate_clear"
 KIND_PLATE_CHANGER_EMPTY = "plate_changer_empty"
+# No usable SD card (upstream #3993): the hold's own code (``print_storage_hold``) is the entry's kind.
+KIND_NO_SD_CARD = REASON_NO_CARD_NO_INTERNAL
+KIND_SD_CARD_UNUSABLE = REASON_CARD_UNUSABLE
 KIND_SENSOR_INTERLOCK = "sensor_interlock"
 KIND_POWER_ON_FAILED = "power_on_failed"
 KIND_LOAD_FILAMENT = "load_filament"
@@ -29,6 +33,8 @@ _KIND_ORDER = (
     KIND_FILAMENT_RUNOUT,
     KIND_PLATE_CLEAR,
     KIND_PLATE_CHANGER_EMPTY,
+    KIND_NO_SD_CARD,
+    KIND_SD_CARD_UNUSABLE,
     KIND_SENSOR_INTERLOCK,
     KIND_POWER_ON_FAILED,
     KIND_LOAD_FILAMENT,
@@ -215,13 +221,15 @@ def build_todo(
     power_failed_ids: Iterable[int],
     plate_changer_empty: Mapping[int, int | None] | None = None,
     paused_for_filament: Mapping[int, PausedForFilament] | None = None,
+    storage_holds: Mapping[int, str] | None = None,
 ) -> dict:
     """The response of ``GET /queue/todo``.
 
     ``jobs`` are the visible pending jobs in queue order (the printer queues' rows, then the AutoQueue's);
     ``printers`` maps the visible printer ids to their names; ``holds`` maps a job's key to its filament
     holds. Printer entries need a waiting job that could go to that printer. ``plate_changer_empty`` maps the
-    printers whose plate changer has no plate left to their capacity (G02 N14). ``paused_for_filament`` are the
+    printers whose plate changer has no plate left to their capacity (G02 N14), ``storage_holds``
+    those without a usable SD card to the hold's code (upstream #3993). ``paused_for_filament`` are the
     printers whose print stands paused for filament: listed with that print, or with the jobs behind it when
     there is no row to name, and -- unlike the other printer entries -- with nothing waiting too: the print
     itself does. Their groups come first.
@@ -292,6 +300,7 @@ def build_todo(
     printer_kinds: list[tuple[str, int, str | None]] = []
     printer_kinds += [(KIND_PLATE_CLEAR, pid, None) for pid in plate_clear_ids]
     printer_kinds += [(KIND_PLATE_CHANGER_EMPTY, pid, None) for pid in (plate_changer_empty or {})]
+    printer_kinds += [(code, pid, None) for pid, code in (storage_holds or {}).items()]
     printer_kinds += [(KIND_SENSOR_INTERLOCK, pid, reason) for pid, reason in interlock.items()]
     printer_kinds += [(KIND_POWER_ON_FAILED, pid, None) for pid in power_failed_ids]
     for kind, pid, detail in printer_kinds:

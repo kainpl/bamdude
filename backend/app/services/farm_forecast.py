@@ -42,6 +42,7 @@ from backend.app.services.order_deadlines import eta_is_late
 from backend.app.services.order_filing import priority_rank
 from backend.app.services.order_queue import awaiting_auto_row_conditions
 from backend.app.services.plan_engine import FleetCapacity, FleetMachine, OrderPlan, plan_for_orders
+from backend.app.services.print_storage_hold import storage_hold
 from backend.app.services.printer_manager import printer_manager
 from backend.app.services.printer_occupancy import row_holds_printer, scheduled_for_later
 from backend.app.services.queue_times import print_time_for_row
@@ -1068,12 +1069,14 @@ async def load_snapshot(
         paused = bool(is_paused) or queue_status == "paused"
         # A swap printer whose plate changer is empty takes no work until a refill (N14): as a halted queue.
         plates_empty = plate_changer.reads_empty(printer_id, swap_mode_enabled, plate_capacity, plates_remaining)
+        # So does a connected printer without a usable SD card (upstream #3993).
+        no_work = plates_empty or storage_hold(printer_id, model) is not None
         machines[printer_id] = MachineState(
             printer_id=printer_id,
             model=printer_manager.effective_model_for(printer_id, model),
-            accepts_new_work=accepts_auto and not paused and not plates_empty,
+            accepts_new_work=accepts_auto and not paused and not no_work,
             queue_paused=accepts_auto and paused,
-            queue_halted=paused or queue_status == "error" or plates_empty,
+            queue_halted=paused or queue_status == "error" or no_work,
             plate_clear_seconds=float(gap),
             waiting_seconds=float(waiting),
             stagger_interval_seconds=(int(interval_minutes) * 60) if interval_minutes else None,

@@ -986,6 +986,7 @@ class APIKeyAuthority:
     notifications_send_allowed: bool = False
     mcp_logs_allowed: bool = False
     mcp_personal_allowed: bool = False
+    mcp_camera_allowed: bool = False
     capture: FrozenAuthority | None = None
 
 
@@ -1073,6 +1074,7 @@ async def _read_key_authority(capture, key_hash):
             mcp_allowed=bool(key.can_access_mcp),
             mcp_logs_allowed=bool(key.can_read_mcp_logs),
             mcp_personal_allowed=bool(key.can_read_mcp_personal),
+            mcp_camera_allowed=bool(key.can_read_mcp_camera),
             capture=principal.capture,
         )
     return authority

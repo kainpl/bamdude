@@ -9,6 +9,7 @@ export const mcpKeyPreset = {
   can_access_mcp: true,
   can_read_mcp_logs: false,
   can_read_mcp_personal: false,
+  can_read_mcp_camera: false,
   can_manage_library: false,
   can_manage_inventory: false,
   can_manage_maintenance: false,

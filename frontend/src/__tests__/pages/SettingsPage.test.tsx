@@ -589,7 +589,10 @@ describe('SettingsPage', () => {
       }
     });
 
-    it('the personal-data grant needs MCP and falls with it', async () => {
+    it.each([
+      ['personal-data', /Allow personal data/, 'can_read_mcp_personal'],
+      ['camera', /Allow camera pictures/, 'can_read_mcp_camera'],
+    ])('the %s grant needs MCP and falls with it', async (_name, label, scope) => {
       const user = userEvent.setup();
       let submitted: Record<string, unknown> | undefined;
       server.use(http.post('/api/v1/api-keys/', async ({ request }) => {
@@ -600,7 +603,7 @@ describe('SettingsPage', () => {
       const tab = (await screen.findAllByText('API Keys')).map((element) => element.closest('button')).find(Boolean);
       await user.click(tab!);
       await user.click(await screen.findByRole('button', { name: 'Create Key' }));
-      const personal = screen.getByRole('checkbox', { name: /Allow personal data/ });
+      const personal = screen.getByRole('checkbox', { name: label });
       const mcp = screen.getByRole('checkbox', { name: /MCP access|Allow MCP/ });
       expect(personal).toBeDisabled();
       await user.click(mcp);
@@ -613,7 +616,7 @@ describe('SettingsPage', () => {
       await user.click(personal);
       await user.click(screen.getAllByRole('button', { name: 'Create Key' }).at(-1)!);
       await waitFor(() => expect(submitted).toBeDefined());
-      expect(submitted).toMatchObject({ can_access_mcp: true, can_read_mcp_personal: true });
+      expect(submitted).toMatchObject({ can_access_mcp: true, [scope]: true });
     });
 
     it('can switch to API Keys tab', async () => {

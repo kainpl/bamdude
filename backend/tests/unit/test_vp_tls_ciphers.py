@@ -23,7 +23,7 @@ context that accepts a slicer connection:
 
 import ssl
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -32,6 +32,7 @@ from backend.app.services.virtual_printer.certificate import CertificateService
 from backend.app.services.virtual_printer.ftp_server import VirtualPrinterFTPServer
 from backend.app.services.virtual_printer.mqtt_server import SimpleMQTTServer
 from backend.app.services.virtual_printer.tcp_proxy import TLSProxy
+from backend.app.services.virtual_printer.tls_trust import tls_handler
 
 REQUIRED_CIPHERS = ("AES256-GCM-SHA384", "AES128-GCM-SHA256")
 
@@ -135,14 +136,18 @@ class TestMqttServerTlsCiphers:
 
         captured: dict[str, ssl.SSLContext] = {}
 
-        async def _capture(*_args, ssl=None, **_kwargs):
-            captured["ctx"] = ssl
-            return _CaptureFakeServer()
+        # The handshake runs in tls_handler (upstream #4030): the context is the one handed to it.
+        def _capture_tls(context, *args):
+            captured["ctx"] = context
+            return tls_handler(context, *args)
 
-        with patch("asyncio.start_server", _capture):
+        with (
+            patch("asyncio.start_server", AsyncMock(return_value=_CaptureFakeServer())),
+            patch("backend.app.services.virtual_printer.mqtt_server.tls_handler", _capture_tls),
+        ):
             await server.start()
         try:
-            assert "ctx" in captured, "asyncio.start_server was not invoked"
+            assert "ctx" in captured, "tls_handler was not given the server context"
             _assert_required_ciphers(captured["ctx"], "mqtt_server.start")
         finally:
             await server.stop()

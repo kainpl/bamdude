@@ -22,7 +22,9 @@ import zipfile
 import pytest
 
 from backend.app.services.calib_3mf_builder import build_calibration_3mf
+from backend.app.services.calib_pa_line import bed_bbox_for_model
 from backend.app.services.calibration_constants import CaliMode
+from backend.app.utils.printer_models import KNOWN_MODELS
 
 
 def _bake(spec: dict) -> bytes:
@@ -215,3 +217,8 @@ def test_pa_line_bake_rejects_invalid_spec_shape():
 
     with pytest.raises(ValidationError):
         _bake(_spec(start=0.1, end=0.05))
+
+
+def test_every_model_has_a_bed():
+    """N8 is a code Bambu Studio names without a machine profile, so its plate is not known."""
+    assert {model for model in KNOWN_MODELS if bed_bbox_for_model(model) is None} == {"N8"}

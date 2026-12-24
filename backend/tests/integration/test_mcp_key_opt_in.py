@@ -152,3 +152,47 @@ async def test_m283_adds_personal_column_default_false(tmp_path):
             assert (await conn.execute(text("SELECT can_read_mcp_personal FROM api_keys"))).scalar_one() == 0
     finally:
         await engine.dispose()
+
+
+# --- the camera opt-in (upstream #3986) -----------------------------------------------------------
+
+
+async def test_the_camera_opt_in_is_off_by_default_and_needs_mcp(async_client):
+    created = await async_client.post("/api/v1/api-keys/", json={"name": "assistant", "can_access_mcp": True})
+    assert created.status_code == 200, created.text
+    assert created.json()["can_read_mcp_camera"] is False
+    assert (await auth.resolve_api_key_authority(None, created.json()["key"])).mcp_camera_allowed is False
+
+    refused = await async_client.post("/api/v1/api-keys/", json={"name": "invalid", "can_read_mcp_camera": True})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == "MCP camera access requires MCP access"
+    plain = await async_client.post("/api/v1/api-keys/", json={"name": "plain"})
+    refused = await async_client.patch(f"/api/v1/api-keys/{plain.json()['id']}", json={"can_read_mcp_camera": True})
+    assert refused.status_code == 400, refused.text
+
+
+async def test_turning_mcp_off_turns_the_camera_off(async_client):
+    created = await async_client.post("/api/v1/api-keys/", json={"name": "assistant", "can_access_mcp": True})
+    key_id, key = created.json()["id"], created.json()["key"]
+    changed = await async_client.patch(f"/api/v1/api-keys/{key_id}", json={"can_read_mcp_camera": True})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["can_read_mcp_camera"] is True
+    assert (await auth.resolve_api_key_authority(None, key)).mcp_camera_allowed is True
+    changed = await async_client.patch(f"/api/v1/api-keys/{key_id}", json={"can_access_mcp": False})
+    assert changed.json()["can_read_mcp_camera"] is False
+    assert (await auth.resolve_api_key_authority(None, key)).mcp_camera_allowed is False
+
+
+async def test_m324_adds_the_camera_column_default_false(tmp_path):
+    from backend.app.migrations import m324_mcp_camera_opt_in as migration
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE api_keys (id INTEGER PRIMARY KEY, can_access_mcp BOOLEAN)"))
+            await conn.execute(text("INSERT INTO api_keys VALUES (1, 1)"))
+            await migration.upgrade(conn)
+            await migration.upgrade(conn)
+            assert (await conn.execute(text("SELECT can_read_mcp_camera FROM api_keys"))).scalar_one() == 0
+    finally:
+        await engine.dispose()

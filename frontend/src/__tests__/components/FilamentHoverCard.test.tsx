@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, getByHint } from '../utils';
 import { FilamentHoverCard, EmptySlotHoverCard } from '../../components/FilamentHoverCard';
+import { isBambuLabBrand } from '../../utils/amsHelpers';
 import { setColorCatalog, __resetColorCatalogForTests } from '../../utils/colors';
 
 const baseFilamentData = {
@@ -39,9 +40,41 @@ function renderWithHover(ui: React.ReactElement) {
   return result;
 }
 
+describe('isBambuLabBrand', () => {
+  it('knows the brand, not a word that starts like it', () => {
+    expect(['Bambu Lab', ' BAMBU LAB ', 'BambuLab', 'Bambu'].map(isBambuLabBrand)).toEqual([true, true, true, true]);
+    expect(['Bambuddy spools', 'Sunlu', '', null, undefined].map(isBambuLabBrand)).toEqual([false, false, false, false, false]);
+  });
+});
+
 describe('FilamentHoverCard', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  // Without a read tag the assigned spool's brand says whose spool it is (upstream #4027).
+  describe('vendor badge', () => {
+    const spool = (brand: string | null) => ({
+      id: 41, material: 'TPU', brand, color_name: 'Black', rgba: '000000FF', displayName: 'TPU 90A',
+    });
+    it.each([
+      ['an untagged slot with a Bambu Lab spool', 'Generic', spool('Bambu Lab'), 'BBL'],
+      ["an untagged slot with another maker's spool", 'Generic', spool('Polymaker'), 'GEN'],
+      ['an untagged slot with a spool of no brand', 'Generic', spool(null), 'GEN'],
+      ['an untagged slot with no spool, whatever its preset', 'Generic', null, 'GEN'],
+      ['a read tag, whatever the assigned spool', 'Bambu Lab', spool('Polymaker'), 'BBL'],
+    ] as const)('%s', async (_name, vendor, assignedSpool, expected) => {
+      renderWithHover(
+        <FilamentHoverCard
+          data={{ ...baseFilamentData, vendor, profile: 'Bambu TPU 90A', trayUuid: null }}
+          inventory={{ assignedSpool }}
+        >
+          <div>trigger</div>
+        </FilamentHoverCard>
+      );
+      vi.advanceTimersByTime(100);
+      expect(await screen.findByText(/^(BBL|GEN)$/)).toHaveTextContent(expected);
+    });
   });
 
   describe('fill level display', () => {

@@ -1,11 +1,11 @@
 """Tests for _extract_filament_data_from_mqtt (#1533 + #1533 follow-up).
 
-BamDude adaptation note: our ``PrintArchive.filament_color`` column is
-``String(50)`` (upstream's is 200), so the helper truncates colours to 50 —
-these tests pin that tighter limit.
+The helper cuts what it writes at the columns' own length, whole colours only: every filament of a print fits
+(m322, upstream C21).
 """
 
 from backend.app.main import _extract_filament_data_from_mqtt
+from backend.app.models.archive import PrintArchive
 
 
 def _ams_unit(unit_id: int, trays: list[dict]) -> dict:
@@ -108,21 +108,27 @@ class TestExtractFilamentDataFromMqtt:
         assert _extract_filament_data_from_mqtt(data, ams_mapping=[5, 6]) == {}
 
     def test_color_truncation_at_our_column_limit(self):
-        """Our filament_color column is String(50) — long multi-color prints
-        must not exceed it (BamDude divergence from upstream's 200)."""
-        trays = [_tray(i, "PLA", f"{i:06X}") for i in range(4)]
-        data = {"ams": {"ams": [_ams_unit(u, trays) for u in range(8)]}}
-        result = _extract_filament_data_from_mqtt(data)
-        assert "filament_color" in result
-        assert len(result["filament_color"]) <= 50
+        """A print may name one slot often: whatever the mapping holds, the column does."""
+        trays = [_tray(i, "PLA", f"{i:06X}FF") for i in range(4)]
+        data = {"ams": {"ams": [_ams_unit(0, trays)]}}
+        result = _extract_filament_data_from_mqtt(data, ams_mapping=[0, 1, 2, 3] * 40)
+        colors = result["filament_color"].split(",")
+        assert len(result["filament_color"]) <= PrintArchive.filament_color.type.length
+        assert all(len(c) == 7 and c.startswith("#") for c in colors)
+
+    def test_every_colour_of_a_print_from_three_units_is_kept(self):
+        units = [_ams_unit(u, [_tray(i, "PLA", f"{u * 4 + i + 1:06X}FF") for i in range(4)]) for u in range(3)]
+        result = _extract_filament_data_from_mqtt({"ams": {"ams": units}}, ams_mapping=list(range(12)))
+        assert result["filament_color"].split(",") == [f"#{i + 1:06X}" for i in range(12)]
 
     def test_type_truncation_at_column_limit(self):
-        """filament_type column is String(50). Many filaments must truncate."""
-        trays = [_tray(i, "PETG-CF", "AABBCC") for i in range(4)]
-        data = {"ams": {"ams": [_ams_unit(u, trays) for u in range(4)]}}
+        """Many long material names must not exceed the column."""
+        data = {
+            "ams": {"ams": [_ams_unit(u, [_tray(i, f"PETG-{u}{i}" * 4, None) for i in range(4)]) for u in range(8)]}
+        }
         result = _extract_filament_data_from_mqtt(data)
         assert "filament_type" in result
-        assert len(result["filament_type"]) <= 50
+        assert len(result["filament_type"]) <= PrintArchive.filament_type.type.length
 
     def test_color_missing_only_emits_type(self):
         data = {"ams": {"ams": [_ams_unit(0, [_tray(0, "PLA", None)])]}}
@@ -185,7 +191,7 @@ class TestStoredAsTheArchiveStoresColours:
         trays = [_tray(i, "PLA", f"{i:06X}FF") for i in range(4)]
         data = {"ams": {"ams": [_ams_unit(u, trays) for u in range(4)]}}
         colors = _extract_filament_data_from_mqtt(data)["filament_color"].split(",")
-        assert len(colors) == 6
+        assert len(colors) == 16
         assert all(len(c) == 7 and c.startswith("#") for c in colors)
 
     def test_an_ams_ht_is_its_own_global_id(self):

@@ -2,14 +2,20 @@
  * Tests for the VirtualPrinterDiagnosticModal component.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils';
 import { VirtualPrinterDiagnosticModal } from '../../components/VirtualPrinterDiagnosticModal';
-import type { VPDiagnosticResult } from '../../api/client';
+import { downloadTextFile } from '../../utils/clipboard';
+import type { VPDiagnosticCheck, VPDiagnosticResult } from '../../api/client';
+
+vi.mock('../../utils/clipboard', async (importActual) => ({
+  ...await importActual<typeof import('../../utils/clipboard')>(),
+  downloadTextFile: vi.fn(),
+}));
 
 const problemResult: VPDiagnosticResult = {
   vp_id: 3,
@@ -71,5 +77,47 @@ describe('VirtualPrinterDiagnosticModal', () => {
     await screen.findByText(/set up correctly/);
     await user.click(screen.getByText('Close'));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  // Upstream #4030: a slicer without the CA shows only "code=-1".
+  describe('whether the slicer trusts the certificate', () => {
+    beforeEach(() => vi.mocked(downloadTextFile).mockClear());
+
+    function show(check: Partial<VPDiagnosticCheck>) {
+      setupDiagnostic({
+        ...problemResult,
+        overall: check.status === 'fail' ? 'problems' : 'ok',
+        checks: [{ id: 'slicer_trust', status: 'skip', params: {}, ...check }],
+      });
+      render(<VirtualPrinterDiagnosticModal vpId={3} vpName="Garage VP" onClose={() => {}} />);
+    }
+
+    it('names the computer that refused it and offers the CA certificate there', async () => {
+      server.use(http.get('*/virtual-printers/ca-certificate', () =>
+        HttpResponse.json({ pem: 'PEM', fingerprint_sha256: 'AB' })));
+      show({ status: 'fail', params: { client: '10.0.0.7', at: '2026-12-24T10:15:00+00:00' } });
+
+      const detail = await screen.findByText(/10\.0\.0\.7/);
+      expect(detail).toHaveTextContent(/code=-1/);
+      expect(detail).toHaveTextContent(/2026/);
+      expect(detail).not.toHaveTextContent('2026-12-24T10');
+      expect(screen.getByRole('link', { name: /guide/i })).toHaveAttribute(
+        'href', 'https://docs.bamdude.top/features/virtual-printer/#install-script');
+      await userEvent.setup().click(screen.getByRole('button', { name: /CA certificate/ }));
+      await waitFor(() => expect(downloadTextFile).toHaveBeenCalledWith(
+        'PEM', 'bamdude-virtual-printer-ca.crt', 'application/x-pem-file'));
+    });
+
+    it('says it cannot tell before a slicer came, and still offers the certificate', async () => {
+      show({});
+      expect(await screen.findByText(/cannot tell yet/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /CA certificate/ })).toBeInTheDocument();
+    });
+
+    it('offers nothing to install when the slicer accepted it', async () => {
+      show({ status: 'pass', params: { client: '10.0.0.7', at: '2026-12-24T10:15:00+00:00' } });
+      expect(await screen.findByText(/10\.0\.0\.7/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /CA certificate/ })).toBeNull();
+    });
   });
 });

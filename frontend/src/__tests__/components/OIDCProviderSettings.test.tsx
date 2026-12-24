@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
 import { render } from '../utils';
@@ -36,6 +37,32 @@ function serveProviders(providers: unknown[]) {
     http.get('/api/v1/auth/groups', () => HttpResponse.json([])),
   );
 }
+
+describe('OIDCProviderSettings – keeping autologin sign-ins (upstream #4082)', () => {
+  it('is offered for the autologin provider and saved with the edit', async () => {
+    serveProviders([{ ...BASE, id: 9, name: 'Beta', is_autologin: true, autologin_remember: false }]);
+    let sent: Record<string, unknown> | undefined;
+    server.use(http.put('/api/v1/auth/oidc/providers/9', async ({ request }) => {
+      sent = await request.json() as Record<string, unknown>;
+      return HttpResponse.json({ ...BASE, id: 9, name: 'Beta', ...sent });
+    }));
+    const user = userEvent.setup();
+    render(<OIDCProviderSettings />);
+    await user.click(await screen.findByTestId('edit-provider-9'));
+    await user.click(screen.getByText('Keep autologin sign-ins'));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(sent).toMatchObject({ is_autologin: true, autologin_remember: true }));
+  });
+
+  it('is not offered for a provider without autologin', async () => {
+    serveProviders([{ ...BASE, id: 9, name: 'Beta' }]);
+    const user = userEvent.setup();
+    render(<OIDCProviderSettings />);
+    await user.click(await screen.findByTestId('edit-provider-9'));
+    expect(screen.getByText('Autologin')).toBeInTheDocument();
+    expect(screen.queryByText('Keep autologin sign-ins')).toBeNull();
+  });
+});
 
 describe('OIDCProviderSettings – env-managed lock', () => {
   it('marks the env-managed provider and withholds its controls', async () => {

@@ -2821,6 +2821,44 @@ class TestMqttIpRewrite:
         assert b"10.0.0.1" in combined
         assert b"192.168.1.100" not in combined
 
+    @pytest.mark.parametrize("with_ip", [True, False], ids=["ip", "no-ip"])
+    def test_a_read_boundary_never_drops_or_invents_bytes(self, with_ip):
+        """Cut after any byte -- one byte into a packet included -- the stream comes out whole (#4012)."""
+        from backend.app.services.virtual_printer.tcp_proxy import TLSProxy
+
+        old_ip, new_ip = b"192.168.1.100", b"10.0.0.1"
+        # Over 127 bytes: a remaining length of two bytes has a boundary inside it.
+        payload = b'{"ip":"' + (old_ip if with_ip else b"none") + b'","pad":"' + b"x" * 150 + b'"}'
+        ping = self._build_mqtt_pingreq()
+        stream = ping + self._build_mqtt_publish("device/status", payload) + ping
+        expected = ping + self._build_mqtt_publish("device/status", payload.replace(old_ip, new_ip)) + ping
+
+        for cut in range(1, len(stream)):
+            first, buf = TLSProxy._rewrite_mqtt_ip(stream[:cut], old_ip, new_ip, bytearray())
+            second, buf = TLSProxy._rewrite_mqtt_ip(stream[cut:], old_ip, new_ip, buf)
+            assert first + second == expected, cut
+            assert not buf, cut
+
+    def test_one_byte_reads_keep_the_stream_whole(self):
+        from backend.app.services.virtual_printer.tcp_proxy import TLSProxy
+
+        stream = self._build_mqtt_pingreq() + self._build_mqtt_publish("t", b'{"ip":"192.168.1.100"}')
+        out, buf = b"", bytearray()
+        for i in range(len(stream)):
+            part, buf = TLSProxy._rewrite_mqtt_ip(stream[i : i + 1], b"192.168.1.100", b"10.0.0.1", buf)
+            out += part
+        assert out == self._build_mqtt_pingreq() + self._build_mqtt_publish("t", b'{"ip":"10.0.0.1"}')
+        assert not buf
+
+    def test_a_malformed_length_passes_through(self):
+        """More than four length bytes is no MQTT packet: passed on, never held for ever."""
+        from backend.app.services.virtual_printer.tcp_proxy import TLSProxy
+
+        broken = b"\x30\xff\xff\xff\xff\x01tail"
+        result, buf = TLSProxy._rewrite_mqtt_ip(broken, b"192.168.1.100", b"10.0.0.1", bytearray())
+        assert result == broken
+        assert not buf
+
     def test_multiple_packets_in_one_chunk(self):
         """Multiple MQTT packets in a single chunk are all processed."""
         from backend.app.services.virtual_printer.tcp_proxy import TLSProxy

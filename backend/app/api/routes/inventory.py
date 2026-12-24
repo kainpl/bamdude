@@ -63,6 +63,7 @@ from backend.app.schemas.forecast import (
 from backend.app.schemas.location import LocationCreate, LocationResponse, LocationUpdate
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.spool import (
+    InventoryColorStat,
     InventoryStatsResponse,
     PresetNozzleRangeResponse,
     SpoolAssignmentCreate,
@@ -2057,6 +2058,15 @@ async def inventory_stats(
     ``filteredSpools``).
     """
     return InventoryStatsResponse(**await inventory_service.inventory_stats(db))
+
+
+@router.get("/stats/by-color", response_model=list[InventoryColorStat])
+async def inventory_stock_by_color(
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.INVENTORY_READ),
+) -> list[InventoryColorStat]:
+    """What is left of each colour, opened from the *By material* card (upstream #3284). Unfiltered, like the card."""
+    return [InventoryColorStat(**row) for row in await inventory_service.stock_by_color(db)]
 
 
 # ── CSV import / export (#1576) ──────────────────────────────────────────────

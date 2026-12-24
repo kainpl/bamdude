@@ -14,8 +14,8 @@ current scheduler tick, pick the printer whose queue the item should join:
    item was queued with, and the same one dispatch asks again.
 6. Satisfies ``filament_overrides``: when an override has
    ``force_color_match=True``, the printer must have the type and the colour
-   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot — and the same ``tray_info_idx`` when both
-   sides carry one, so PLA Basic/Matte/Silk are not interchangeable.
+   (one no eye tells apart counts, ``forced_colors_match``, #3763) in some loaded slot. Whether another
+   profile of the same material will do is the item's own «allow base material match», not this flag.
    Without the flag, color matches are counted as a preference and the
    highest-scoring printer wins.
 
@@ -81,6 +81,7 @@ from backend.app.services.filament_requirements import PrintRequirementsCache
 from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
 from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
 from backend.app.services.offline_feed import offline_nozzle_mismatch, offline_shortfall
+from backend.app.services.previous_print_gate import blocking_failure_queue_ids
 from backend.app.services.print_scheduler import scheduler
 from backend.app.services.printer_location_service import load_tree, path_of, subtree_ids
 from backend.app.services.printer_manager import printer_manager
@@ -269,7 +270,7 @@ async def printers_for_item(
     *,
     halted: list[Printer] | None = None,
     headers: dict[int, str | None] | None = None,
-    plates_empty: list[Printer] | None = None,
+    held: list[tuple[Printer, str]] | None = None,
 ) -> tuple[list[Printer], str, str]:
     """Every printer this item is allowed to run on, before any readiness is asked.
 
@@ -292,8 +293,10 @@ async def printers_for_item(
     otherwise qualify are appended to it, never returned.
 
     ⚠️ **A swap printer whose plate changer is empty gets no work either** (upstream #3575, G02 N14): like a
-    halted queue, until a person refills the changer (``plate_changer.is_empty``). ``plates_empty``, when given,
-    receives them for the waiting reason; never returned -- so nothing wakes one either.
+    halted queue, until a person refills the changer (``plate_changer.is_empty``). **Nor does a connected printer
+    without a usable SD card** (upstream #3993, ``print_storage_hold``): every upload to it is refused. ``held``,
+    when given, receives both kinds with the reason for the job's wait; never returned -- so nothing wakes one
+    either.
 
     ``headers``, when given, receives each candidate printer's queue header incarnation (``recovery_identity``) from
     this very read (G03 B, A25): a placement lands only in the header its eligibility judged, never in a header
@@ -362,8 +365,9 @@ async def printers_for_item(
     setting = await db.scalar(select(Settings.value).where(Settings.key == "auto_queue_compatible_models"))
     allow_compatible = isinstance(setting, str) and setting.lower() == "true"
     from backend.app.services import plate_changer
+    from backend.app.services.print_storage_hold import storage_hold
 
-    exact, compatible, stopped, emptied = [], [], [], []
+    exact, compatible, stopped = [], [], []
     for printer, queue_status, is_paused, queue_identity in result.all():
         if headers is not None:
             headers[printer.id] = queue_identity
@@ -374,16 +378,17 @@ async def printers_for_item(
             continue
         if is_paused or queue_status in HALTED_QUEUE_STATUSES:
             stopped.append(printer)
-        elif plate_changer.is_empty(printer):
-            emptied.append(printer)
+        elif (
+            hold := plate_changer.EMPTY if plate_changer.is_empty(printer) else storage_hold(printer.id, printer.model)
+        ):
+            if held is not None:
+                held.append((printer, hold))
         elif verdict == "exact":
             exact.append(printer)
         else:
             compatible.append(printer)
     if halted is not None:
         halted.extend(stopped)
-    if plates_empty is not None:
-        plates_empty.extend(emptied)
     printers = exact + compatible
     return printers, normalized_model, location_suffix
 
@@ -403,6 +408,8 @@ async def offline_candidates_for(
     ⚠️ A printer **awaiting plate-clear acknowledgement is excluded**. Waking it
     buys nothing: it boots into IDLE and is held by that gate anyway. The flag
     is ours and persisted, so it is readable while the printer is still off.
+    So is a printer whose last print failed, for a job that runs only after a
+    successful one: the router refuses it switched on as well (upstream #3965).
 
     **In the printer order** (C01, upstream #3480 / #2915): exact-model printers before compatible
     ones, as ``printers_for_item`` lists them, and inside each group by ``pick_order``, then the
@@ -417,6 +424,9 @@ async def offline_candidates_for(
         for p in printers
         if p.id not in busy_printers and not _pm.is_connected(p.id) and not _pm.is_awaiting_plate_clear(p.id)
     ]
+    if candidates and item.require_previous_success:
+        failed = await blocking_failure_queue_ids(db, [p.id for p in candidates])
+        candidates = [p for p in candidates if p.id not in failed]
     if len(candidates) > 1:
         if pick_order is None:
             pick_order = await read_pick_order(db, now=datetime.now(timezone.utc))
@@ -500,10 +510,9 @@ async def find_eligible_printer(
     """
     if item.target_model:
         stopped: list[Printer] = []
-        printers, normalized_model, location_suffix = await printers_for_item(
-            db, item, halted=stopped, plates_empty=stopped
-        )
-        if not printers and not stopped:
+        waiting: list[tuple[Printer, str]] = []
+        printers, normalized_model, location_suffix = await printers_for_item(db, item, halted=stopped, held=waiting)
+        if not printers and not stopped and not waiting:
             reason = t(
                 routing_language(),
                 "filament_routing",
@@ -526,14 +535,14 @@ async def find_eligible_printer(
     # The printers whose queue is halted are no candidates (G03 E-3), but the job's waiting
     # reason names each of them: the operator's Resume is what would let them take it.
     halted: list[Printer] = []
-    emptied: list[Printer] = []
+    held: list[tuple[Printer, str]] = []
     headers: dict[int, str | None] = {}
     printers, normalized_model, location_suffix = await printers_for_item(
-        db, item, halted=halted, headers=headers, plates_empty=emptied
+        db, item, halted=halted, headers=headers, held=held
     )
     halted_ids = {printer.id for printer in halted}
-    emptied_ids = {printer.id for printer in emptied}
-    if not printers and not halted and not emptied:
+    held_codes = {printer.id: code for printer, code in held}
+    if not printers and not halted and not held:
         reason = t(
             routing_language(),
             "filament_routing",
@@ -617,7 +626,7 @@ async def find_eligible_printer(
             )
         )
 
-    for printer in [*printers, *halted, *emptied]:
+    for printer in [*printers, *halted, *(printer for printer, _code in held)]:
         verdict = model_compatibility(req.model, printer_manager.effective_model_for(printer.id, printer.model))
         if verdict not in ("exact", "compatible"):
             refuse(printer, "model_mismatch", routing_detail("model_mismatch")["message"], {"file_model": req.model})
@@ -626,9 +635,9 @@ async def find_eligible_printer(
             # Before "busy": a halted queue with rows left in it is first of all halted.
             refuse(printer, "queue_halted", routing_detail("queue_halted")["message"])
             continue
-        if printer.id in emptied_ids:
-            # Like a halted queue: only a person's refill gives it work again (N14).
-            refuse(printer, "plate_changer_empty", routing_detail("plate_changer_empty")["message"])
+        if hold := held_codes.get(printer.id):
+            # Like a halted queue: only a person gives it work again -- a refill (N14) or an SD card (#3993).
+            refuse(printer, hold, routing_detail(hold)["message"])
             continue
         if printer.id in busy_printers:
             code = (exclusion_reasons or {}).get(printer.id, "printer_busy")

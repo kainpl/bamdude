@@ -23,7 +23,8 @@ import ssl
 import struct
 from pathlib import Path
 
-from .lifecycle import TLS_CLOSE_GRACE, TLS_HANDSHAKE_TIMEOUT, Activities, Connections, close_writer
+from .lifecycle import Activities, Connections, close_writer
+from .tls_trust import tls_handler
 
 logger = logging.getLogger(__name__)
 
@@ -112,16 +113,13 @@ class BindServer:
             for port in BIND_PORTS:
                 use_tls = port == BIND_PORT_TLS and tls_ctx is not None
                 try:
+                    # The handshake runs in tls_handler, so a refused certificate is seen (upstream #4030).
                     server = await asyncio.start_server(
-                        self._handle_client,
+                        tls_handler(tls_ctx, self._handle_client, self.bind_address, port, f"[{self.name}] Bind server")
+                        if use_tls
+                        else self._handle_client,
                         self.bind_address,
                         port,
-                        ssl=tls_ctx if use_tls else None,
-                        **(
-                            {"ssl_handshake_timeout": TLS_HANDSHAKE_TIMEOUT, "ssl_shutdown_timeout": TLS_CLOSE_GRACE}
-                            if use_tls
-                            else {}
-                        ),
                     )
                     self._servers.append(server)
                     if self.activities.closed:

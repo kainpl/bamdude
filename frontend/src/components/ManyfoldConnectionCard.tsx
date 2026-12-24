@@ -11,6 +11,7 @@ import { Button } from './Button';
 import { Card, CardContent, CardHeader } from './Card';
 import { SecretInput } from './SecretInput';
 import { useManyfoldRefusal } from './manyfoldRefusal';
+import { NO_AUTOFILL } from '../utils/noAutofill';
 
 const SECRET_KEY = 'manyfold_client_secret';
 /** The server's refusal to keep a stored secret for a changed address or client ID. */
@@ -203,10 +204,10 @@ export function ManyfoldConnectionCard() {
         <div>
           <label htmlFor="manyfold-url" className="block text-sm text-bambu-gray mb-1">{t('manyfold.url')}</label>
           <input
+            {...NO_AUTOFILL}
             id="manyfold-url"
             type="text"
             inputMode="url"
-            autoComplete="off"
             spellCheck={false}
             maxLength={300}
             value={url}
@@ -219,9 +220,9 @@ export function ManyfoldConnectionCard() {
         <div>
           <label htmlFor="manyfold-client-id" className="block text-sm text-bambu-gray mb-1">{t('manyfold.clientId')}</label>
           <input
+            {...NO_AUTOFILL}
             id="manyfold-client-id"
             type="text"
-            autoComplete="off"
             spellCheck={false}
             maxLength={255}
             value={clientId}

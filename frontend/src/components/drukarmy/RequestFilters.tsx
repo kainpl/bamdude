@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 
-import type { DrukArmyRequestFilters } from '../../api/client';
+import { api, type DrukArmyRequestFilters } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../Button';
 import { Collapsible } from '../Collapsible';
 import { FILTER_KEYS, SIZE_MAX, type ChosenFilters, type FilterKey } from './filterKeys';
@@ -12,7 +14,6 @@ interface Option {
   value: string;
   label: string;
   count?: number | null;
-  disabled?: boolean;
 }
 
 /** A size typed here goes to the address on Enter or on leaving the field. */
@@ -59,16 +60,17 @@ export function RequestFilters({
 }) {
   const { t } = useTranslation();
   const label = useLabels();
+  const { hasPermission } = useAuth();
+  const printers = useQuery({ queryKey: ['printers'], queryFn: api.getPrinters, enabled: hasPermission('printers:read') });
 
-  const box = (key: FilterKey, { value, label: text, count, disabled }: Option) => {
+  const box = (key: FilterKey, { value, label: text, count }: Option) => {
     const values = chosen[key];
     const checked = values.includes(value);
     return (
-      <label key={value} className={`flex items-center gap-2 text-sm ${disabled && !checked ? 'text-bambu-gray' : 'text-white'}`}>
+      <label key={value} className="flex items-center gap-2 text-sm text-white">
         <input
           type="checkbox"
           checked={checked}
-          disabled={disabled && !checked}
           onChange={() => onChange(key, checked ? values.filter((entry) => entry !== value) : [...values, value])}
         />
         <span className="min-w-0 break-words">{text}</span>
@@ -76,9 +78,9 @@ export function RequestFilters({
       </label>
     );
   };
-  const group = (title: string, content: ReactNode) => (
+  const group = (title: string, content: ReactNode, hint?: string) => (
     <fieldset className="space-y-1.5">
-      <legend className="text-sm font-medium text-bambu-gray mb-1.5">{title}</legend>
+      <legend className="text-sm font-medium text-bambu-gray mb-1.5" data-hint={hint}>{title}</legend>
       {content}
     </fieldset>
   );
@@ -102,9 +104,10 @@ export function RequestFilters({
   ];
 
   const materials = withChosen('material', (available?.materials ?? []).map(({ id, name, count }) => ({ value: String(id), label: name, count })));
-  const printerTypes = withChosen(
-    'printer_type',
-    (available?.printer_types ?? []).map(({ name, count, available: owned }) => ({ value: name, label: name, count, disabled: !owned })),
+  const farm = (printers.data ?? []).filter((printer) => printer.is_active && !printer.archived);
+  const models = withChosen(
+    'printer_model',
+    [...new Set(farm.map(({ model }) => model).filter((model) => model !== null))].sort().map((value) => ({ value, label: value })),
   );
   const regions = withChosen('region', (available?.regions ?? []).map((value) => ({ value, label: value })));
 
@@ -121,8 +124,6 @@ export function RequestFilters({
         </p>
       )}
       {materials.length > 0 && group(t('drukarmyRequests.facts.material'), materials.map((option) => box('material', option)))}
-      {printerTypes.length > 0 &&
-        group(t('drukarmyRequests.filters.printerType'), printerTypes.map((option) => box('printer_type', option)))}
       {group(
         t('drukarmyRequests.filters.modelSize'),
         <div className="flex items-center gap-2">
@@ -131,6 +132,12 @@ export function RequestFilters({
           <SizeInput value={chosen.size_max[0] ?? ''} label={t('drukarmyRequests.filters.to')} onCommit={(value) => onChange('size_max', value ? [value] : [])} />
         </div>,
       )}
+      {models.length > 0 &&
+        group(
+          t('drukarmyRequests.filters.fitsPrinter'),
+          models.map((option) => box('printer_model', option)),
+          t('drukarmyRequests.filters.fitsPrinterHint'),
+        )}
       {group(
         t('drukarmyRequests.facts.difficulty'),
         DRUKARMY_DIFFICULTIES.map((value) => box('difficulty', { value, label: label.difficulty(value) })),

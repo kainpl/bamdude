@@ -981,6 +981,32 @@ async def inventory_stats(db: AsyncSession) -> dict[str, Any]:
     }
 
 
+async def stock_by_color(db: AsyncSession) -> list[dict[str, Any]]:
+    """What is left on the live spools per material, subtype, stored colour and brand (upstream #3284).
+
+    The colour columns go out raw, as :func:`spool_facets` sends them: which name a spool
+    shows is decided with the colour catalogue the page holds, so the page adds up the rows
+    of one name. The weight is the stats card's own expression, so the rows add up to it.
+    """
+    identity = (
+        Spool.material,
+        Spool.subtype,
+        Spool.brand,
+        Spool.color_name,
+        Spool.rgba,
+        Spool.extra_colors,
+        Spool.effect_type,
+    )
+    remaining = func.sum(net_weight_expr()).label("remaining_g")
+    rows = await db.execute(
+        select(*identity, func.count(Spool.id).label("count"), remaining)
+        .where(Spool.archived_at.is_(None))
+        .group_by(*identity)
+        .order_by(remaining.desc(), func.min(Spool.id))
+    )
+    return [dict(row._mapping) for row in rows]
+
+
 # ── Grouped mode — "group similar spools" server-side (task 3, 2026-08-29) ──
 #
 # ``group_similar=true`` turns the paged list's rows into GROUPS. The group

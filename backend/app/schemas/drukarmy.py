@@ -76,7 +76,6 @@ class DrukArmySearch(BaseModel):
     # The requests addressed to the person's groups or printers.
     for_me: bool = False
     material: list[Annotated[int, Field(ge=0)]] = Field([], max_length=50)
-    printer_type: list[Literal["FDM", "SLA"]] = []
     difficulty: list[Literal["unknown", "easy", "normal", "hard"]] = []
     nozzle: list[Literal["0.2", "0.4", "0.6", "0.8"]] = []
     color: list[
@@ -105,6 +104,8 @@ class DrukArmySearch(BaseModel):
     no_post_processing: bool = False
     size_min: int | None = Field(None, ge=0, le=10000)
     size_max: int | None = Field(None, ge=0, le=10000)
+    # Models of printers: what fits the largest of them.
+    printer_model: list[Annotated[str, Field(max_length=50)]] = Field([], max_length=50)
 
 
 class DrukArmyText(BaseModel):
@@ -210,17 +211,8 @@ class DrukArmyMaterial(BaseModel):
     count: int | None = None
 
 
-class DrukArmyPrinterType(BaseModel):
-    """``available``: the person has such a printer in their DrukArmy profile."""
-
-    name: str
-    count: int | None = None
-    available: bool
-
-
 class DrukArmyRequestFilters(BaseModel):
     materials: list[DrukArmyMaterial]
-    printer_types: list[DrukArmyPrinterType]
     regions: list[str]
     # Requests in each section; a section without a number is not in it.
     counts: dict[DrukArmySection, int]

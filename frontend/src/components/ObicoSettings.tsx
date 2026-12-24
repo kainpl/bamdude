@@ -14,6 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import { Select } from './Select';
 import { ObicoHistoryPanel } from './ObicoHistoryPanel';
 import { useAuth } from '../contexts/AuthContext';
+import { NO_AUTOFILL } from '../utils/noAutofill';
 
 type TestResult = { ok: boolean; message: string } | null;
 
@@ -209,6 +210,7 @@ export function ObicoSettings() {
                 {settings?.obico_ml_url_opaque ? <SecretInput value={mlUrl} action={urlAction} configured
                   onActionChange={value => editConnection(() => setUrlAction(value))}
                   onChange={value => editConnection(() => setMlUrl(value))} disabled={!canConfigure} /> : <input
+                  {...NO_AUTOFILL}
                   type="text"
                   value={mlUrl}
                   onChange={(e) => editConnection(() => setMlUrl(e.target.value))}

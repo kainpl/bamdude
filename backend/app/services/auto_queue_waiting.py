@@ -56,6 +56,9 @@ ACTIONABLE_REASONS = frozenset(
         "queue_halted",
         # A swap printer's plate changer is empty: only a person's refill helps (upstream #3575).
         "plate_changer_empty",
+        # The printer takes no print for want of a usable SD card: a person puts one in (upstream #3993).
+        "no_card_no_internal",
+        "card_unusable",
         # A direct rack (H3C, P3C): Bambu Studio's blocking statuses, each needing a person
         # (a hotend installed, a tool put back, the docks calibrated, a hand to feed or
         # unload a PrintTool, a re-slice, a job re-created).

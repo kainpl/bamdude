@@ -8,7 +8,8 @@ interface PasswordFieldProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
-  autoComplete?: string;
+  /** Always an account's own password: any other secret takes `NO_AUTOFILL_SECRET` (`utils/noAutofill`). */
+  autoComplete?: 'current-password' | 'new-password';
   required?: boolean;
   id?: string;
   autoFocus?: boolean;
@@ -20,6 +21,8 @@ interface PasswordFieldProps {
   showRules?: boolean;
   /** When given and different from `value`, the field says they do not match. */
   mustMatch?: string;
+  /** A shown password is hidden again whenever this changes: a sign-in that failed leaves the form open. */
+  concealOn?: string;
   // ⚠️ `required` is the HTML attribute only — it deliberately draws no
   // asterisk. Forms in this codebase mark their own required fields (the
   // advanced-auth user dialog puts a red `*` in the label itself), and a
@@ -58,10 +61,16 @@ export function PasswordField({
   autoFocus,
   showRules,
   mustMatch,
+  concealOn,
 }: PasswordFieldProps) {
   const { t } = useTranslation();
   const [revealed, setRevealed] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [seenConcealOn, setSeenConcealOn] = useState(concealOn);
+  if (seenConcealOn !== concealOn) {
+    setSeenConcealOn(concealOn);
+    setRevealed(false);
+  }
   const generatedId = useId();
   const inputId = id ?? generatedId;
 

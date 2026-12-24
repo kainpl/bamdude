@@ -262,11 +262,14 @@ _BED_BBOX_BY_MODEL: dict[str, tuple[float, float, float, float]] = {
     "X1C": (0.0, 0.0, 256.0, 256.0),
     "X1E": (0.0, 0.0, 256.0, 256.0),
     "X2D": (0.0, 0.0, 256.0, 256.0),
-    # 350 × 320 mm plate (H2D family, per BS resources/printers/H2D.json)
+    "P3C": (0.0, 0.0, 256.0, 256.0),
+    # The large plates (``printable_area`` of BS resources/profiles/BBL/machine)
     "H2D": (0.0, 0.0, 350.0, 320.0),
     "H2D Pro": (0.0, 0.0, 350.0, 320.0),
-    "H2C": (0.0, 0.0, 350.0, 320.0),
-    "H2S": (0.0, 0.0, 350.0, 320.0),
+    "H2S": (0.0, 0.0, 340.0, 320.0),
+    "H2C": (0.0, 0.0, 330.0, 320.0),
+    "H3C": (0.0, 0.0, 330.0, 320.0),
+    "A2L": (0.0, 0.0, 330.0, 320.0),
 }
 
 

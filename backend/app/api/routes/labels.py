@@ -66,7 +66,12 @@ from backend.app.services.label_gate import (
     warning_headers,
 )
 from backend.app.services.label_renderer import render_template_pdf, render_template_sheet_pdf
-from backend.app.services.label_seed import BUILTIN_SHEETS, BUILTIN_TEMPLATES, sheet_cell_template
+from backend.app.services.label_seed import (
+    BUILTIN_SHEETS,
+    BUILTIN_TEMPLATES,
+    DYMO_TEMPLATES,
+    sheet_cell_template,
+)
 from backend.app.services.label_template import LabelSheetSpec, LabelTemplateSpec, fits_within, resolve
 from backend.app.services.spoolman import get_spoolman_client
 from backend.app.utils.http import build_content_disposition
@@ -75,8 +80,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["labels"])
 
-#: The four names that describe a single label.
-_LABEL_NAMES = ("ams_holder_74x33", "ams_holder_75x55", "box_40x30", "box_62x29")
+#: The names that describe a single label.
+_LABEL_NAMES = ("ams_holder_74x33", "ams_holder_75x55", "box_40x30", "box_62x29", "dymo_11352", "dymo_99012")
 #: The two that describe a page of them.
 _SHEET_NAMES = ("avery_5160", "avery_l7160")
 
@@ -99,7 +104,7 @@ class LabelSpoolEntry(BaseModel):
 
 class LabelRequest(BaseModel):
     spools: list[LabelSpoolEntry] = Field(..., min_length=1, max_length=MAX_LABELS_PER_REQUEST)
-    #: One of the six names this endpoint has always taken. Kept as a literal
+    #: One of the names of the shipped designs and sheets. Kept as a literal
     #: so a typo is still refused before anything is loaded.
     template: (
         Literal[
@@ -107,6 +112,8 @@ class LabelRequest(BaseModel):
             "ams_holder_75x55",
             "box_40x30",
             "box_62x29",
+            "dymo_11352",
+            "dymo_99012",
             "avery_5160",
             "avery_l7160",
         ]
@@ -130,7 +137,7 @@ class LabelRequest(BaseModel):
         """
         if self.template and self.template_id is not None:
             raise ValueError("name either 'template' or 'template_id', not both")
-        # ⚠️ Two of the six names ARE sheets, so a name beside a sheet id is a
+        # ⚠️ Two of the names ARE sheets, so a name beside a sheet id is a
         # request that answers "which paper" twice — and the quiet outcome is
         # a batch printed on the wrong one. Ask by id if you want to choose.
         if self.template and self.sheet_id is not None:
@@ -213,7 +220,7 @@ async def _resolve_design(db: AsyncSession, body: LabelRequest) -> tuple[LabelTe
                 "elements": row.elements or [],
             }
             if row is not None
-            else dict(next(t for t in BUILTIN_TEMPLATES if t["builtin_key"] == body.template))
+            else dict(next(t for t in (*BUILTIN_TEMPLATES, *DYMO_TEMPLATES) if t["builtin_key"] == body.template))
         )
         raw.pop("builtin_key", None)
         return checked_design(raw), None

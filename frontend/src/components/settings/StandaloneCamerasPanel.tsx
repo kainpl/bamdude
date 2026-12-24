@@ -18,6 +18,7 @@ import { ConfirmModal } from '../ConfirmModal';
 import { PrinterLocationSelect } from '../PrinterLocationSelect';
 import { useToast } from '../../contexts/ToastContext';
 import { Select } from '../Select';
+import { NO_AUTOFILL_SECRET } from '../../utils/noAutofill';
 
 /** Value plus the label key the printers' external camera select already uses:
  *  the same four sources, so they must read the same in both lists. */
@@ -197,9 +198,9 @@ export function StandaloneCamerasPanel() {
         </label>
         <div className="flex gap-2">
           <input
+            {...NO_AUTOFILL_SECRET}
             id={`${idPrefix}-url`}
             type="password"
-            autoComplete="new-password"
             placeholder={
               stored?.url_configured ? t('settings.cameraCredentialStored') : value.camera_type === 'usb'
                 ? t('settings.cameraPlaceholderUsb')
@@ -223,9 +224,9 @@ export function StandaloneCamerasPanel() {
         <div>
           <label className={label} htmlFor={`${idPrefix}-snapshot`}>{t('settings.cameraSnapshotUrl')}</label>
           <input
+            {...NO_AUTOFILL_SECRET}
             id={`${idPrefix}-snapshot`}
             type="password"
-            autoComplete="new-password"
             disabled={busy}
             placeholder={stored?.snapshot_url_configured ? t('settings.cameraCredentialStored') : t('settings.cameraSnapshotUrlPlaceholder')}
             value={value.snapshot_url ?? ''}

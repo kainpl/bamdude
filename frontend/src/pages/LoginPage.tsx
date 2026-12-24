@@ -258,7 +258,7 @@ export function LoginPage() {
     const timeoutPromise = new Promise<never>((_resolve, reject) =>
       setTimeout(() => reject(new Error('autologin timeout')), 5000),
     );
-    Promise.race([api.getOIDCAuthorizeUrl(providerId, false), timeoutPromise])
+    Promise.race([api.getOIDCAuthorizeUrl(providerId, advancedAuthStatus.autologin_remember ?? false), timeoutPromise])
       .then((result) => {
         if (oidcReturnRef.current) return;  // a late authorize URL after the ban is dropped
         window.location.href = (result as { auth_url: string }).auth_url;
@@ -750,6 +750,7 @@ export function LoginPage() {
               onChange={setPassword}
               placeholder={t('login.passwordPlaceholder')}
               autoComplete="current-password"
+              concealOn={loginMutation.status}
               required
             />
 

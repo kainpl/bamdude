@@ -5,7 +5,7 @@ not available until the server explicitly advertises that module. Package
 installation alone does not prove a working MCP connection or grant permission.
 
 Create a separate MCP diagnostic key in BamDude Settings, choose its printers,
-and keep log access off unless needed. Your own permissions still apply. Enter
+and keep log access and camera pictures off unless needed. Your own permissions still apply. Enter
 the key in the client's protected configuration, never in chat or a package.
 Data returned to the assistant may be sent to your chosen model provider.
 
