@@ -2099,6 +2099,7 @@ export default {
       spoolInSlot: '{{spool}} in slot {{slot}}',
       spoolSlot: '{{spool}} (slot {{slot}})',
       clickToAssign: 'Click to assign a spool',
+      unassignSpool: 'Unassign {{spool}}',
       slotEmpty: 'Empty',
       notLoaded: 'not loaded',
       notLoadedTitle: 'Not loaded: the printer reports this slot empty, but drying still counts the assigned spool',
@@ -4700,7 +4701,7 @@ export default {
     newName: 'New sheet',
     name: 'Name',
     pageSize: 'Paper',
-    page: { A4: 'A4', A5: 'A5', letter: 'US Letter' },
+    page: { A4: 'A4', A5: 'A5', letter: 'US Letter', '4x6': '4 × 6″' },
     field: {
       cols: 'Across',
       rows: 'Down',
@@ -13220,6 +13221,15 @@ export default {
     rightNozzle: 'Right Nozzle',
     profilesSelected: 'calibration profile(s) selected',
     // Stats & enhanced table
+    stockByColor: {
+      open: 'By color',
+      title: 'Stock by color',
+      empty: 'No active spools.',
+      loadFailed: 'Could not load the stock by color.',
+      spools: 'Spools',
+      remaining: 'Remaining',
+      brands: 'Brands: {{brands}}',
+    },
     totalInventory: 'Total Inventory',
     totalConsumed: 'Total Consumed',
     byMaterial: 'By Material',

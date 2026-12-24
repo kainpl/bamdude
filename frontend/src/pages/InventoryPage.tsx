@@ -48,7 +48,8 @@ import { useColorCatalogVersion } from '../hooks/useColorCatalogVersion';
 import { getCurrencySymbol } from '../utils/currency';
 import { formatDateInput, parseUTCDate, type DateFormat } from '../utils/date';
 import { formatSlotLabel, isAmsHtUnit } from '../utils/amsHelpers';
-import { aggregateGroupSpool } from '../utils/inventoryGrouping';
+import { aggregateGroupSpool, spoolColorStockRow, stockByColor } from '../utils/inventoryGrouping';
+import { StockByColorPanel } from '../components/StockByColorPanel';
 import { parseSpoolLabel } from '../utils/spoolLabel';
 import {
   loadFilters,
@@ -1206,6 +1207,15 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     enabled: serverMode,
   });
 
+  // What is left of each color, opened from the By Material card (upstream
+  // #3284). Under the spool prefix, so whatever refreshes the card refreshes it.
+  const [showStockByColor, setShowStockByColor] = useState(false);
+  const stockByColorQuery = useQuery({
+    queryKey: ['inventory-spools', 'stock-by-color'],
+    queryFn: api.getStockByColor,
+    enabled: serverMode && showStockByColor,
+  });
+
   // The full spool SET — every row, both tabs, slim (no k_profiles fat).
   // Fetched ONLY while a surface that needs every spool OBJECT is open, never
   // on a plain visit:
@@ -1803,6 +1813,16 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
     if (!stats) return [];
     return Object.entries(stats.byMaterial).sort((a, b) => b[1].weight - a[1].weight);
   }, [stats]);
+
+  const colorStock = useMemo(() => {
+    // Names come from the color catalog, which the linter cannot follow (#3090).
+    void colorCatalogVersion;
+    if (!showStockByColor) return null;
+    const rows = spoolmanMode
+      ? spools?.filter((s) => !s.archived_at).map(spoolColorStockRow)
+      : stockByColorQuery.data;
+    return rows ? stockByColor(rows, (row) => resolveSpoolColorName(row.color_name, row.rgba, row.color_name_is_synthesized)) : null;
+  }, [showStockByColor, spoolmanMode, spools, stockByColorQuery.data, colorCatalogVersion]);
 
   // Filtering pipeline — SPOOLMAN MODE ONLY since task 4 (2026-08-29): the
   // local inventory sends every one of these predicates to the server as
@@ -2533,6 +2553,17 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
                 </span>
               ))}
             </div>
+            {stats.totalSpools > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowStockByColor((open) => !open)}
+                aria-expanded={showStockByColor}
+                aria-controls="stock-by-color"
+                className="text-xs text-bambu-green hover:underline mt-2"
+              >
+                {t('inventory.stockByColor.open')}
+              </button>
+            )}
           </div>
 
           {/* Total Consumed */}
@@ -2631,6 +2662,15 @@ function InventoryPage({ spoolmanMode = false, spoolmanModeReady = true, spoolma
             </div>
           </div>
         </div>
+      )}
+
+      {stats && !statsLoading && showStockByColor && (
+        <StockByColorPanel
+          id="stock-by-color"
+          rows={colorStock}
+          failed={!spoolmanMode && !stockByColorQuery.data && stockByColorQuery.isError}
+          onClose={() => setShowStockByColor(false)}
+        />
       )}
 
       {/* Toolbar: list/history search + view toggle. Forecast owns its own

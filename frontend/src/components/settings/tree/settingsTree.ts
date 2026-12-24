@@ -319,7 +319,7 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
             keywords: 'label template design editor sticker niimbot barcode qr code placeholder print printer bridge cassette',
           }),
           section('filament', 'card-label-sheets', 'labelSheets.title', {
-            keywords: 'sheet sheets avery paper page grid columns rows margin gap label stickers a4 a5 letter',
+            keywords: 'sheet sheets avery paper page grid columns rows margin gap label stickers a4 a5 letter 4x6 thermal',
           }),
           section('filament', 'card-label-devices', 'labelDevices.title', {
             keywords: 'label printer device niimbot bridge',

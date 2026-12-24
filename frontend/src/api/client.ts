@@ -10438,6 +10438,19 @@ export interface InventoryMaterialStat {
   remaining_g: number;
 }
 
+/** What is left of one material, subtype, stored color and brand: `GET /inventory/stats/by-color`, live spools only. */
+export interface InventoryColorStat {
+  material: string;
+  subtype: string | null;
+  brand: string | null;
+  color_name: string | null;
+  rgba: string | null;
+  extra_colors: string | null;
+  effect_type: string | null;
+  count: number;
+  remaining_g: number;
+}
+
 /** GET /inventory/stats (task 5) — the stats bar, aggregated server-side.
  *  Scopes differ per field, exactly as the client memo it replaced had them:
  *  `total_spools` counts every row (archived included — it is the "Reset all
@@ -10535,6 +10548,8 @@ export type SpoolLabelTemplate =
   | 'ams_holder_75x55'
   | 'box_40x30'
   | 'box_62x29'
+  | 'dymo_11352'
+  | 'dymo_99012'
   | 'avery_5160'
   | 'avery_l7160';
 
@@ -10652,7 +10667,7 @@ export interface LabelPlaceholder {
   example: string;
 }
 
-export type LabelPageSize = 'A4' | 'A5' | 'letter';
+export type LabelPageSize = 'A4' | 'A5' | 'letter' | '4x6';
 
 /** A page geometry before it has an id. */
 export interface LabelSheetInput {
@@ -16528,6 +16543,7 @@ export const api = {
   /** The stats bar, aggregated server-side (task 5). Farm-wide and
    *  unfiltered — the memo it replaced read the whole feed, not the filter. */
   getInventoryStats: () => request<InventoryStats>('/inventory/stats'),
+  getStockByColor: () => request<InventoryColorStat[]>('/inventory/stats/by-color'),
   getSpool: (id: number, labelKey?: string) =>
     request<InventorySpool>(`/inventory/spools/${id}${labelKey ? `?label_key=${encodeURIComponent(labelKey)}` : ''}`),
   // ── CSV import/export (#1576) ────────────────────────────────────────────

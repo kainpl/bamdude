@@ -25,7 +25,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { Select } from '../Select';
 
-const PAGE_SIZES: LabelPageSize[] = ['A4', 'A5', 'letter'];
+const PAGE_SIZES: LabelPageSize[] = ['A4', 'A5', 'letter', '4x6'];
 
 /** How long typing has to pause before the server is asked about the draft. */
 const CHECK_DEBOUNCE_MS = 350;
@@ -260,7 +260,7 @@ export function LabelSheetEditor() {
               >
                 <span className="block truncate">{row.name}</span>
                 <span className="block text-xs opacity-70">
-                  {row.page_size} · {row.cols}×{row.rows}
+                  {t(`labelSheets.page.${row.page_size}`, { defaultValue: row.page_size })} · {row.cols}×{row.rows}
                   {row.is_builtin ? ` · ${t('labelSheets.builtin')}` : ''}
                 </span>
                 {/* A geometry can stop fitting without anyone editing it, so the

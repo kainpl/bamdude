@@ -58,9 +58,13 @@ interface Mount {
   assignments?: unknown[];
   /** What the AMS reports after each stop, in turn (the last repeats); idle by default. */
   stopStates?: Record<string, unknown>[];
+  /** What the plan answers once the spool is unassigned. */
+  planAfterUnassign?: unknown;
+  /** Refuse the unassign with this sentence. */
+  unassignRefused?: string;
 }
 
-function mount({ ams = {}, plan, planGate, assignments = [], stopStates = [{ dry_time: 0, dry_status: 0 }] }: Mount = {}) {
+function mount({ ams = {}, plan, planGate, assignments = [], stopStates = [{ dry_time: 0, dry_status: 0 }], planAfterUnassign, unassignRefused }: Mount = {}) {
   const posted: string[] = [];
   const statusOf = (over: Record<string, unknown>) => ({
     connected: true, state: 'IDLE', progress: 0, layer_num: 0, total_layers: 0,
@@ -69,6 +73,7 @@ function mount({ ams = {}, plan, planGate, assignments = [], stopStates = [{ dry
     ams_switch_inlet: {}, extruder_slots: {}, ams: [unit(over)],
   });
   let current = statusOf(ams);
+  let held = assignments;
   server.use(
     http.get('/api/v1/printers/', () => HttpResponse.json([printer])),
     http.get('/api/v1/printers/:id/status', () => HttpResponse.json(current)),
@@ -76,13 +81,19 @@ function mount({ ams = {}, plan, planGate, assignments = [], stopStates = [{ dry
       HttpResponse.json(Object.fromEntries(new URL(request.url).searchParams.getAll('ids').map((id) => [id, current])))),
     http.get('/api/v1/queue/', () => HttpResponse.json([])),
     http.get('/api/v1/spoolman/status', () => HttpResponse.json({ enabled: false, connected: false })),
-    http.get('/api/v1/inventory/assignments', () => HttpResponse.json(assignments)),
+    http.get('/api/v1/inventory/assignments', () => HttpResponse.json(held)),
+    http.delete('/api/v1/inventory/assignments/:printer/:ams/:tray', ({ params }) => {
+      posted.push(`unassign ${params.printer} ${params.ams} ${params.tray}`);
+      if (unassignRefused) return HttpResponse.json({ detail: unassignRefused }, { status: 409 });
+      held = [];
+      return HttpResponse.json({ status: 'deleted' });
+    }),
     http.get('/api/v1/scheduled-dryings', () => HttpResponse.json([])),
     http.get('/api/v1/drying-schedules', () => HttpResponse.json({ server_timezone: 'UTC', schedules: [] })),
     ...(plan
       ? [http.get('/api/v1/printers/1/ams/0/drying-plan', async () => {
           if (planGate) await planGate;
-          return HttpResponse.json(plan);
+          return HttpResponse.json(held.length === 0 && planAfterUnassign ? planAfterUnassign : plan);
         })]
       : []),
     http.post('/api/v1/printers/1/drying/start', ({ request }) => {
@@ -245,8 +256,72 @@ describe('PrintersPage – the drying popover', () => {
     expect(await popover.findByTestId('drying-slot-not-loaded-3')).toHaveTextContent('not loaded');
     expect(popover.getByTestId('drying-slot-3')).toHaveTextContent('PETG HF Grey');
     expect(popover.getByTestId('drying-slot-dried-3')).toHaveTextContent('2d ago');
-    // An assigned spool is replaced on the card, not from the popover.
+    // An assigned spool's row offers Unassign, not the assign dialog.
     expect(popover.getByTestId('drying-slot-3').tagName).toBe('DIV');
+  });
+
+  // The wrong spool in a dryer slot is taken off where the drying is planned (upstream #3975).
+  describe('Unassign', () => {
+    const assignment = (tray: number) => [{
+      id: 5, spool_id: 9, printer_id: 1, ams_id: 0, tray_id: tray,
+      spool: {
+        id: 9, material: 'PETG', brand: 'Acme', subtype: 'HF', color_name: 'Grey', rgba: '858585FF',
+        label_weight: 1000, weight_used: 0,
+      },
+    }];
+    const PETG_PLAN = {
+      ...PLAN, temp: 65, inlet_safe_temp: null, hours: 9, filament: 'PETG', pull_out_slots: [], limiting_slots: [3], longest_slots: [3],
+      trays: [planTray(3, { material: 'PETG', name: null, temp: 65, hours: 9, assigned_not_loaded: true })],
+    };
+    const NOTHING = { ...PETG_PLAN, temp: null, hours: null, filament: null, limiting_slots: [], longest_slots: [], trays: [] };
+    const blank = { tray: [{ id: 0, ...empty }, { id: 1, ...empty }, { id: 2, ...empty }, { id: 3, ...empty }] };
+
+    it('takes the spool off, keeps the popover open and drops its settings', async () => {
+      const posted = mount({ ams: blank, plan: PETG_PLAN, planAfterUnassign: NOTHING, assignments: assignment(3) });
+      const popover = await openStart();
+      await waitFor(() => expect(popover.getByRole('spinbutton', { name: 'Temperature' })).toHaveValue(65));
+      fireEvent.click(await popover.findByRole('button', { name: 'Unassign PETG HF Grey' }));
+      await waitFor(() => expect(posted).toEqual(['unassign 1 0 3']));
+      await waitFor(() => expect(popover.getByTestId('drying-slot-3')).toHaveTextContent('Empty'));
+      expect(popover.getByTestId('drying-slot-3').tagName).toBe('BUTTON');
+      // Not the PETG's 65 °C for 9 hours: what the popover opened with (PLA).
+      await waitFor(() => expect(popover.getByRole('spinbutton', { name: 'Temperature' })).toHaveValue(45));
+      expect(popover.getByRole('spinbutton', { name: 'Duration' })).toHaveValue(12);
+      expect(screen.getByTestId('ams-drying-popover')).toHaveFocus();
+    });
+
+    it('is offered on a loaded slot without a tag, and not where a read tag decides', async () => {
+      mount({ plan: PLAN, assignments: assignment(0) });
+      const popover = await openStart();
+      expect(await popover.findByTestId('drying-slot-unassign-0')).toBeEnabled();
+      expect(popover.queryByTestId('drying-slot-unassign-1')).toBeNull();
+    });
+
+    it('is not offered for a spool with a read tag', async () => {
+      mount({
+        ams: { tray: [{ id: 0, ...loaded, tray_uuid: 'A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4' }, { id: 1, ...loaded }] },
+        plan: PLAN, assignments: assignment(0),
+      });
+      const popover = await openStart();
+      expect(await popover.findByTestId('drying-slot-0')).toBeInTheDocument();
+      await popover.findByTestId('drying-slot-temp-0');
+      expect(popover.queryByTestId('drying-slot-unassign-0')).toBeNull();
+    });
+
+    it('is not offered over a running cycle', async () => {
+      mount({ ams: RUNNING, assignments: assignment(0) });
+      const popover = await openStatus();
+      expect(popover.getByTestId('drying-slot-0')).toBeInTheDocument();
+      expect(popover.queryByTestId('drying-slot-unassign-0')).toBeNull();
+    });
+
+    it('says why when it is refused, and the spool stays', async () => {
+      mount({ plan: PLAN, assignments: assignment(0), unassignRefused: 'The slot is printing' });
+      const popover = await openStart();
+      fireEvent.click(await popover.findByTestId('drying-slot-unassign-0'));
+      expect(await screen.findByText('The slot is printing')).toBeInTheDocument();
+      await waitFor(() => expect(popover.getByTestId('drying-slot-unassign-0')).toBeEnabled());
+    });
   });
 
   it('the card says a spool in an empty dryer slot is not loaded', async () => {

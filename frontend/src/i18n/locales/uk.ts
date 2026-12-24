@@ -2127,6 +2127,7 @@ export default {
       spoolInSlot: '{{spool}} у слоті {{slot}}',
       spoolSlot: '{{spool}} (слот {{slot}})',
       clickToAssign: 'Натисніть, щоб призначити котушку',
+      unassignSpool: 'Зняти призначення: {{spool}}',
       slotEmpty: 'Порожньо',
       notLoaded: 'не заправлена',
       notLoadedTitle: 'Не заправлена: принтер бачить цей слот порожнім, але сушіння враховує призначену котушку',
@@ -4782,7 +4783,7 @@ export default {
     newName: 'Новий аркуш',
     name: 'Назва',
     pageSize: 'Папір',
-    page: { A4: 'A4', A5: 'A5', letter: 'US Letter' },
+    page: { A4: 'A4', A5: 'A5', letter: 'US Letter', '4x6': '4 × 6″' },
     field: {
       cols: 'У ряд',
       rows: 'Рядів',
@@ -13563,6 +13564,15 @@ export default {
     rightNozzle: 'Праве сопло',
     profilesSelected: 'калібрувальних профілів вибрано',
     // Stats & enhanced table
+    stockByColor: {
+      open: 'За кольором',
+      title: 'Залишок за кольором',
+      empty: 'Немає активних котушок.',
+      loadFailed: 'Не вдалося завантажити залишок за кольором.',
+      spools: 'Котушок',
+      remaining: 'Залишилось',
+      brands: 'Бренди: {{brands}}',
+    },
     totalInventory: 'Загальний інвентар',
     totalConsumed: 'Загально використано',
     byMaterial: 'За матеріалом',
