@@ -116,15 +116,14 @@ describe('LocalProfilesView', () => {
     });
   });
 
-  it('parses vendor from name when filament_vendor is null', async () => {
+  it('takes no vendor from the name when the preset carries none', async () => {
     render(<LocalProfilesView />);
 
     await waitFor(() => {
       expect(screen.getByText('eSUN PETG @Bambu Lab H2D')).toBeInTheDocument();
     });
 
-    // eSUN should be parsed from the name
-    expect(screen.getByText('eSUN')).toBeInTheDocument();
+    expect(screen.queryByText('eSUN')).not.toBeInTheDocument();
   });
 
   it('filters presets by search query', async () => {

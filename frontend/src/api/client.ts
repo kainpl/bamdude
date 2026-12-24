@@ -6724,6 +6724,8 @@ export interface OrcaProfileMeta {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface OrcaProfileListResponse {
@@ -6750,6 +6752,8 @@ export interface SlicerSetting {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface SpoolCatalogEntry {

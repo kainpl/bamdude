@@ -1,7 +1,6 @@
 """Unit tests for OrcaSlicer profile import service.
 
-Tests _guess_profile_type, _parse_material_from_name, _parse_vendor_from_name,
-and extract_core_fields.
+Tests _guess_profile_type, _parse_material_from_name and extract_core_fields.
 """
 
 import json
@@ -203,48 +202,6 @@ class TestParseMaterialFromName:
         assert _parse_material_from_name("PVA Support for PLA @BBL X1C") == "PLA"
 
 
-class TestParseVendorFromName:
-    """Tests for _parse_vendor_from_name()."""
-
-    def test_overture_vendor(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        assert _parse_vendor_from_name("Overture PLA Matte @BBL X1C") == "Overture"
-
-    def test_esun_vendor(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        assert _parse_vendor_from_name("eSUN PETG @Bambu Lab H2D") == "eSUN"
-
-    def test_bambu_vendor(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        assert _parse_vendor_from_name("Bambu PLA Basic @BBL X1C") == "Bambu"
-
-    def test_devil_design_vendor(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        assert _parse_vendor_from_name("Devil Design PLA @Bambu Lab X1 Carbon") == "Devil Design"
-
-    def test_no_vendor_process_name(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        assert _parse_vendor_from_name("# 0.20mm Standard @BBL X1C") is None
-
-    def test_strips_at_suffix(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        # Should strip @BBL X1C before parsing
-        result = _parse_vendor_from_name("Azurefilm PLA Wood @Bambu Lab H2D 0.4 nozzle")
-        assert result == "Azurefilm"
-
-    def test_single_char_vendor_rejected(self):
-        from backend.app.services.orca_profiles import _parse_vendor_from_name
-
-        # Vendor must be >1 char
-        assert _parse_vendor_from_name("X PLA") is None
-
-
 class TestExtractCoreFields:
     """Tests for extract_core_fields()."""
 
@@ -265,6 +222,12 @@ class TestExtractCoreFields:
 
         core = extract_core_fields({"filament_vendor": ["Bambu Lab"]})
         assert core["filament_vendor"] == "Bambu Lab"
+
+    @pytest.mark.parametrize("vendor", [[""], [], ["(Undefined)"], '"(Undefined)"', None])
+    def test_no_filament_vendor(self, vendor):
+        from backend.app.services.orca_profiles import extract_core_fields
+
+        assert "filament_vendor" not in extract_core_fields({"filament_vendor": vendor})
 
     def test_nozzle_temp_from_array(self):
         from backend.app.services.orca_profiles import extract_core_fields
