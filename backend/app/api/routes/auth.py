@@ -1150,9 +1150,11 @@ async def get_advanced_auth_status(db: AsyncSession = Depends(get_auth_db)):
     # Autologin provider must be both flagged AND enabled — disabling a provider
     # should not silently keep redirecting visitors to it.
     autologin = await db.execute(
-        select(OIDCProvider.id).where(OIDCProvider.is_autologin.is_(True), OIDCProvider.is_enabled.is_(True)).limit(1)
+        select(OIDCProvider.id, OIDCProvider.autologin_remember)
+        .where(OIDCProvider.is_autologin.is_(True), OIDCProvider.is_enabled.is_(True))
+        .limit(1)
     )
-    autologin_provider_id = autologin.scalar_one_or_none()
+    autologin_provider_id, autologin_remember = autologin.first() or (None, False)
 
     return {
         "advanced_auth_enabled": advanced_auth_enabled,
@@ -1162,6 +1164,8 @@ async def get_advanced_auth_status(db: AsyncSession = Depends(get_auth_db)):
         ),
         "local_login_enabled": local_login_enabled,
         "autologin_provider_id": autologin_provider_id,
+        # Whether the login page asks to keep an autologin sign-in past the tab (upstream #4082).
+        "autologin_remember": autologin_remember,
     }
 
 

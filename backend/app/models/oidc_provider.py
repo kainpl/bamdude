@@ -156,6 +156,9 @@ class OIDCProvider(Base):
     # invariant: at most one provider carries this — create/update clear it on every
     # other row. Recovery: /login?fallback=local + BAMDUDE_LOCAL_LOGIN=true.
     is_autologin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Upstream #4082: an autologin sign-in is kept like a ticked Remember Me, until the session policy
+    # ends it. Off keeps it for the tab only, which is what a shared computer needs.
+    autologin_remember: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # #2593: this row is declared by BAMDUDE_OIDC_* and rewritten on every boot,
     # so the UI shows it read-only and the API refuses writes to it — an edit
     # would be reverted at the next restart anyway. Removing the variables

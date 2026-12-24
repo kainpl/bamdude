@@ -1342,6 +1342,7 @@ async def create_oidc_provider(
         icon_etag=icon_etag,
         default_group_id=body.default_group_id,
         is_autologin=body.is_autologin,
+        autologin_remember=body.autologin_remember,
         group_claim=body.group_claim,
         group_mapping=body.group_mapping,
     )
@@ -1349,12 +1350,11 @@ async def create_oidc_provider(
     # ORM object so any future code path that bypasses Pydantic validation
     # (direct ORM use, scripts) still hits the same gate.
     _enforce_auto_link_safety(provider)
-    db.add(provider)
-    # #1589: at most one provider may be the autologin target. When a new one is
-    # created with the flag set, clear it on all others first so the session
-    # still satisfies the invariant after add.
+    # #1589: at most one provider may be the autologin target. Cleared on the others BEFORE the new row
+    # joins the session: the statement autoflushes, and would clear the new provider's own flag too.
     if body.is_autologin:
         await db.execute(update(OIDCProvider).where(OIDCProvider.is_autologin.is_(True)).values(is_autologin=False))
+    db.add(provider)
     await db.commit()
     await db.refresh(provider)
     return OIDCProviderResponse.model_validate(provider)

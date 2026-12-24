@@ -470,6 +470,7 @@ class OIDCProviderCreate(BaseModel):
     # (#1173). NULL → callback falls back to "Viewers".
     default_group_id: int | None = None
     is_autologin: bool = False  # #1589 — at most one provider may carry this
+    autologin_remember: bool = False  # upstream #4082
     # N07: the claim with the IdP groups and ``{"<IdP group>": <group id>}``. An empty
     # mapping means no sync. Ids are strict integers 1..2³¹ − 1, checked before any
     # query; their existence is checked under the policy lock at write time.
@@ -546,6 +547,7 @@ class OIDCProviderUpdate(IgnoresNullForRequiredColumns):
     icon_url: str | None = None
     default_group_id: int | None = None
     is_autologin: bool | None = None  # #1589
+    autologin_remember: bool | None = None  # upstream #4082
     # N07: absent or null leaves the stored value — a damaged mapping included; ``{}`` clears.
     group_claim: str | None = Field(default=None, max_length=64)
     group_mapping: Any = None
@@ -630,6 +632,7 @@ class OIDCProviderResponse(BaseModel):
     has_icon: bool = False
     default_group_id: int | None = None
     is_autologin: bool = False  # #1589
+    autologin_remember: bool = False  # upstream #4082
     # #2593: declared by BAMDUDE_OIDC_* and rewritten on every boot, so the UI
     # renders it read-only and the API refuses writes. Exposed rather than
     # inferred client-side: the environment is not visible to the browser.
