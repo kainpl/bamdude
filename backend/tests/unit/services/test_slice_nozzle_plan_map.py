@@ -92,6 +92,15 @@ def test_the_colour_must_match_by_its_key():
     assert plan([pla_red], printer(1, spool("PLA", "00FF00", LEFT))).sent is None
 
 
+def test_a_colour_no_eye_tells_apart_is_the_spools():
+    """The router's own rule for a forced colour (#3763); the very same colour still comes first."""
+    green = SpoolFilament("PLA", "55B688")
+    assert plan([green], printer(1, spool("PLA", "55B687FF", RIGHT))).sent == (2,)
+    both = printer(1, spool("PLA", "55B687FF", LEFT), spool("PLA", "55B688FF", RIGHT, sid=1))
+    assert plan([green], both).sent == (2,)
+    assert plan([SpoolFilament("PLA", "00000000")], printer(1, spool("PLA", "000000FF", RIGHT))).sent is None
+
+
 def test_support_spool_matches_gfs02_plain_pla_does_not():
     support = SpoolFilament("PLA-S", RED)
     farm = (printer(1, spool("PLA-S", RED, RIGHT)), printer(2, spool("PLA", RED, LEFT, sid=1)))

@@ -29,12 +29,14 @@ from fastapi import HTTPException
 
 from backend.app.core import printer_scope
 from backend.app.schemas.slicer import NozzleFlowName
-from backend.app.utils.color_utils import color_match_key
+from backend.app.services.filament_routing import color_quality
+from backend.app.utils.color_utils import color_match_key, forced_colors_match
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
 from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
 from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model, normalize_model_name
 
 if TYPE_CHECKING:
+    from backend.app.services.printer_feed_snapshot import FeedSource
     from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
@@ -508,6 +510,8 @@ class SpoolFilament:
     material: str | None
     #: ``color_match_key`` of the slot's colour after the request's and the 3MF's colours.
     colour_key: str
+    #: The filament id of its profile, as routing asks a tray's (``tray_info_idx``); None when unread.
+    variant: str | None = None
 
 
 @dataclass(frozen=True)
@@ -555,8 +559,26 @@ class _Hotends:
     #: Of them, those a spool of it feeds; ``by_hand``: none does so before a person steps in.
     spool: tuple[int, ...]
     by_hand: bool
-    #: Of them, those a spool of its material feeds, whatever its colour.
-    material: tuple[int, ...]
+    #: Of them, those the router will print it from: its own spool's, else those the spools of its
+    #: material nearest its colour feed.
+    near: tuple[int, ...]
+
+
+def _is_its_colour(filament: SpoolFilament, colour: str | None) -> bool:
+    """Whether a spool's colour is the filament's: the same, or one no eye tells from it, as a
+    forced colour match has it (``forced_colors_match``, #3763) – but a clear spool is not a black one."""
+    wanted, seen = filament.colour_key, color_match_key(colour)
+    return bool(wanted) and (wanted == seen or (wanted[6:] == seen[6:] and forced_colors_match(wanted, seen)))
+
+
+def _spool_rank(filament: SpoolFilament, source: FeedSource) -> tuple:
+    """How a spool of its material suits a filament, the best first, as the router ranks the trays:
+    its own colour, a tray the printer feeds by itself, its own profile (another one is refused
+    where the job's owner asks for that), then the nearest colour."""
+    own = _is_its_colour(filament, source.rule_color)
+    other_profile = bool(filament.variant and source.rule_variant and source.rule_variant != filament.variant)
+    distance = -color_quality(filament.colour_key, source.rule_color)
+    return not own, source.feed_block is not None, own and other_profile, distance, other_profile
 
 
 def _hotends_for(rack: HotendRack, printer: PrinterNozzles, want, filament: SpoolFilament, need) -> _Hotends:
@@ -565,36 +587,31 @@ def _hotends_for(rack: HotendRack, printer: PrinterNozzles, want, filament: Spoo
         for position, (name, size) in enumerate(zip(rack.volume_types, rack.diameters, strict=True), start=1)
         if same_size(size, want) and (not need or name in need)
     )
-    near = [
-        (source.rack_addr + 1, source)
-        for source in (printer.sources if filament.material is not None else ())
-        if source.rack_addr is not None
-        and source.rack_addr + 1 in fit
-        and filament_types_compatible(source.material, filament.material)
-    ]
-    own = [
-        (position, source.feed_block)
-        for position, source in near
-        if filament.colour_key and color_match_key(source.rule_color) == filament.colour_key
-    ]
-    fed = {position for position, block in own if block is None}
-    return _Hotends(
-        fit=fit,
-        spool=tuple(sorted(fed or {position for position, _block in own})),
-        by_hand=bool(own) and not fed,
-        material=tuple(sorted({position for position, _source in near})),
-    )
+    ranked: dict[tuple, set[int]] = {}
+    for source in printer.sources if filament.material is not None else ():
+        position = source.rack_addr + 1 if source.rack_addr is not None else None
+        if position in fit and filament_types_compatible(source.material, filament.material):
+            ranked.setdefault(_spool_rank(filament, source), set()).add(position)
+    best = min(ranked, default=None)
+    near = tuple(sorted(ranked[best])) if best is not None else ()
+    own = best is not None and not best[0]
+    return _Hotends(fit=fit, spool=near if own else (), by_hand=own and best[1], near=near)
 
 
 def _place_filaments(
     rack: HotendRack, seen: Sequence[_Hotends], plates: Sequence[set[int]], first: int
 ) -> tuple[int, ...]:
     """A hotend per filament, from 1. A direct rack prints a filament from the hotend its tray
-    feeds, so that is the one to cut it for. A filament with no spool there takes a hotend of its
-    own where the plates allow it – two on one hotend are purged between – with the flow a spool
-    of its material has, else the flow most hotends are. The filaments no plate is known to print
-    come last, beside all of them (a slice of every plate does not know its support filament); one
-    with no hotend takes ``first``: the slicer refuses a list with a gap."""
+    feeds, so that is the one to cut it for.
+
+    A filament with no spool there is cut for the flow of the hotend the nearest colour of its
+    material feeds, else for the flow most hotends are: the router takes the nearest colour, and
+    only from hotends of the flow the file was cut for. Of that flow it takes a hotend of its own
+    where the plates allow it – two on one hotend are purged between.
+
+    The filaments no plate is known to print come last, beside all of them (a slice of every plate
+    does not know its support filament); one with no hotend takes ``first``: the slicer refuses a
+    list with a gap."""
     flows = Counter(rack.volume_types[position - 1] for position in {p for h in seen for p in h.fit})
     placed: dict[int, int] = {}
     printed = set().union(*plates) if plates else set()
@@ -606,20 +623,20 @@ def _place_filaments(
     for slot in sorted((n for n, hotends in enumerate(seen, start=1) if hotends.fit), key=order):
         hotends = seen[slot - 1]
         beside = (set().union(*(plate for plate in plates if slot in plate)) or printed) - {slot}
-        near = {rack.volume_types[position - 1] for position in hotends.material}
+        near = {rack.volume_types[position - 1] for position in hotends.near}
+        open_to = hotends.spool or [p for p in hotends.fit if not near or rack.volume_types[p - 1] in near]
 
-        def rank(position: int, hotends=hotends, beside=beside, near=near) -> tuple:
+        def rank(position: int, hotends=hotends, beside=beside) -> tuple:
             name = rack.volume_types[position - 1]
             return (
                 sum(placed.get(other) == position for other in beside),
-                name not in near,
-                position not in hotends.material,
+                position not in hotends.near,
                 -flows[name],
                 name != STANDARD,
                 position,
             )
 
-        placed[slot] = min(hotends.spool or hotends.fit, key=rank)
+        placed[slot] = min(open_to, key=rank)
     return tuple(placed.get(slot, first) for slot in range(1, len(seen) + 1))
 
 
@@ -683,7 +700,8 @@ def plan_rack(
     by_spool = frozenset(slot for slot, hotends in enumerate(seen, start=1) if hotends.spool)
     for slot in printed:
         position = placed[slot - 1]
-        why = "its spool's" if slot in by_spool else "no spool of it on the rack"
+        near = "the flow of its material's nearest colour" if seen[slot - 1].near else "no spool of its material"
+        why = "its spool's" if slot in by_spool else near
         log.append(f"filament {slot}: hotend {position}, {rack.volume_types[position - 1]} ({why})")
     return replace(rack, filaments=placed, by_spool=by_spool)
 
@@ -770,11 +788,15 @@ def _spool_sides(
     side_of = {mqtt: extruder for extruder, mqtt in enumerate(profile.physical_map, start=1)}
     sides: set[int] = set()
     for printer in printers:
-        for source in printer.sources:
-            if not filament_types_compatible(source.material, filament.material):
-                continue
-            if color_match_key(source.rule_color) != filament.colour_key:
-                continue
+        matching = [
+            source
+            for source in printer.sources
+            if filament_types_compatible(source.material, filament.material)
+            and _is_its_colour(filament, source.rule_color)
+        ]
+        # The very same colour first, as the router has it.
+        same = [source for source in matching if color_match_key(source.rule_color) == filament.colour_key]
+        for source in same or matching:
             if not source.nozzles:
                 return None
             sides.update(side_of.get(n, -1) for n in source.nozzles)
@@ -1105,15 +1127,16 @@ async def _spool_filament(service, filament_json: str, colour: str | None) -> Sp
     except SlicerApiUnavailableError:
         values = None
     material = None
+    variant = _first(values.get("filament_id")) if isinstance(values, dict) else None
     if isinstance(values, dict) and _first(values.get("filament_type")):
-        material = routing_filament_type(_first(values.get("filament_type")), _first(values.get("filament_id")))
+        material = routing_filament_type(_first(values.get("filament_type")), variant)
     else:
         from backend.app.services.orca_profiles import _parse_material_from_name
 
         name = data.get("name") or data.get("inherits")
         if isinstance(name, str) and not _SUPPORT_WORD.search(name):
             material = _parse_material_from_name(name)
-    return SpoolFilament(material or None, colour_key)
+    return SpoolFilament(material or None, colour_key, variant or None)
 
 
 async def _filament_flows(service, filament_json: str, printer_values: dict | None) -> frozenset[str]:

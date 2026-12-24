@@ -47,9 +47,17 @@ REPORT = [(0.4, STD)] * 7 + [(0.4, TPU), (0.2, STD)]
 RED, GREEN, BLUE, WHITE = "FF0000FF", "00FF00FF", "0000FFFF", "FFFFFFFF"
 
 
-def spool(dock, colour, material="PLA", block=None):
+def spool(dock, colour, material="PLA", block=None, variant=None):
     """A spool whose tray feeds the hotend of ``dock``, counted from 1 as the dialog counts them."""
-    return FeedSource(id=100 + dock, kind="ams", material=material, color=colour, rack_addr=dock - 1, feed_block=block)
+    return FeedSource(
+        id=100 + dock,
+        kind="ams",
+        material=material,
+        color=colour,
+        variant=variant,
+        rack_addr=dock - 1,
+        feed_block=block,
+    )
 
 
 def h3c(printer_id, hotends, spools=()):
@@ -57,8 +65,8 @@ def h3c(printer_id, hotends, spools=()):
     return PrinterNozzles(printer_id, {}, tuple(p for p in positions if p), tuple(spools), positions)
 
 
-def pla(colour):
-    return SpoolFilament("PLA", color_match_key(colour))
+def pla(colour, variant=None):
+    return SpoolFilament("PLA", color_match_key(colour), variant)
 
 
 def rack_of(printers, needs=(ANY,), profile=H3C, slicer="bambu_studio", log=None, filaments=None, plates=None):
@@ -236,6 +244,67 @@ def test_a_spool_of_the_material_in_another_colour_says_more_than_the_count():
     assert rack.filaments == (1,) and rack.by_spool == frozenset()
 
 
+#: Docks 1 to 5 High Flow, 6 to 8 Standard, dock 9 TPU285.
+MOSTLY_HF = [(0.4, HF)] * 5 + [(0.4, STD)] * 3 + [(0.4, TPU)]
+
+
+@pytest.mark.parametrize(
+    ("colour", "loaded"), [("55B688FF", "55B687FF"), ("FE0000FF", RED)], ids=["a catalogue's rounding", "one step off"]
+)
+def test_a_spool_no_eye_tells_from_the_filaments_colour_is_its_spool(colour, loaded):
+    """As a forced colour match takes it (#3763). Cut for High Flow, the job printed the white spool or waited."""
+    trays = [spool(1, WHITE), spool(5, "333333FF"), spool(6, loaded)]
+    rack = cut_for([h3c(1, MOSTLY_HF, trays)], colour)
+    assert rack.filaments == (6,) and rack.by_spool == {1}
+
+
+def test_the_very_same_colour_comes_before_one_no_eye_tells_apart():
+    trays = [spool(1, "55B687FF"), spool(6, "55B688FF")]
+    assert cut_for([h3c(1, MOSTLY_HF, trays)], "55B688FF").filaments == (6,)
+
+
+def test_a_clear_spool_is_not_a_black_one():
+    trays = [spool(1, "000000FF"), spool(6, "00000000")]
+    rack = cut_for([h3c(1, MOSTLY_HF, trays)], "00000000")
+    assert rack.filaments == (6,) and rack.by_spool == {1}
+    assert cut_for([h3c(1, MOSTLY_HF, trays[:1])], "00000000").by_spool == frozenset()
+
+
+def test_without_its_spool_a_filament_is_cut_for_the_nearest_colour():
+    """The router prints it from the nearest colour of its material, on the hotends it was cut for."""
+    trays = [spool(1, WHITE), spool(5, "333333FF"), spool(6, RED)]
+    rack = cut_for([h3c(1, MOSTLY_HF, trays)], "F72323FF")
+    assert rack.filaments == (6,) and rack.by_spool == frozenset()
+    # One that waits for a hand is nobody's nearest while the printer feeds another.
+    trays[2] = spool(6, RED, block="manual_feed")
+    assert cut_for([h3c(1, MOSTLY_HF, trays)], "F72323FF").filaments == (5,)
+
+
+def test_filaments_near_one_spool_are_cut_for_its_flow_each_on_its_own_hotend():
+    """No other hotend holds their material, so a hotend of another flow would leave the job waiting."""
+    rack = cut_for([h3c(1, IN_TURN, [spool(3, WHITE)])], RED, GREEN)
+    assert rack.filaments == (3, 1)
+    # The only hotend of that flow: shared, and purged between.
+    assert cut_for([h3c(1, ONE_HF, [spool(1, WHITE)])], RED, GREEN).filaments == (1, 1)
+
+
+def test_of_two_spools_of_one_colour_the_filaments_own_profile_is_taken():
+    """With another profile not allowed, the job cut for the other one waited (``variant_mismatch``)."""
+    matte, basic = spool(2, RED, variant="GFA01"), spool(6, RED, variant="GFA00")
+    needs = [PLA_NEEDS]
+    printer = h3c(1, MOSTLY_HF, [matte, basic])
+    assert rack_of([printer], needs, filaments=[pla(RED, "GFA00")]).filaments == (6,)
+    assert rack_of([printer], needs, filaments=[pla(RED, "GFA01")]).filaments == (2,)
+    # A profile that is only one shade off still comes before another profile's exact colour.
+    printer = h3c(1, MOSTLY_HF, [matte, spool(6, "FE0000FF", variant="GFA00")])
+    assert rack_of([printer], needs, filaments=[pla(RED, "GFA00")]).filaments == (6,)
+    # Another profile is still its spool while its own is not there, or waits for a hand.
+    waits = spool(6, RED, variant="GFA00", block="manual_feed")
+    for trays in ([matte], [matte, waits]):
+        rack = rack_of([h3c(1, MOSTLY_HF, trays)], needs, filaments=[pla(RED, "GFA00")])
+        assert rack.filaments == (2,) and rack.by_spool == {1}
+
+
 def test_filaments_with_no_spools_share_a_hotend_only_when_no_plate_prints_both():
     standard = h3c(1, [(0.4, STD)] * 9)
     assert cut_for([standard], RED, GREEN).filaments == (1, 2)
@@ -354,6 +423,14 @@ async def test_the_slice_reads_where_its_spools_sit(db_session, printer_factory)
         (4, "Standard", "spool"),
         (1, "High Flow", None),
     ]
+
+
+async def test_the_slice_knows_its_filaments_profiles(db_session, printer_factory):
+    printer = await printer_factory(name="h3c", model="H3C")
+    manager = RackManager()
+    manager.add(printer.id, MOSTLY_HF, [spool(2, RED, variant="GFA01"), spool(6, RED, variant="GFA00")])
+    result = await plan(db_session, rack_service(), manager, filaments=[filament(family="GFA00")])
+    assert result.rack.filaments == (6,) and result.rack.by_spool == {1}
 
 
 async def test_an_archives_own_printer_gives_the_rack(db_session, farm):
