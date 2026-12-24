@@ -382,3 +382,45 @@ class TestInventoryStatsPermissions:
         token = await _limited_token("statsnoperms", [])
         rsp = await async_client.get(URL, headers={"Authorization": f"Bearer {token}"})
         assert rsp.status_code == 403, rsp.text
+
+
+# ── What is left of each colour (N04, upstream #3284) ────────────────────────
+
+
+COLOR_URL = f"{URL}/by-color"
+
+
+class TestStockByColor:
+    async def test_the_same_colour_is_one_row_per_brand_and_swatch(self, async_client: AsyncClient, db_session):
+        black = {"subtype": "Basic", "color_name": "Black", "rgba": "000000FF"}
+        await _spool(db_session, **black, brand="Bambu Lab", weight_used=200.0)
+        await _spool(db_session, **black, brand="Bambu Lab", weight_used=1400.0)
+        await _spool(db_session, **black, brand="Polymaker")
+        await _spool(db_session, **{**black, "subtype": "Matte"}, brand="Bambu Lab", weight_used=400.0)
+        await _spool(db_session, **black, brand="Bambu Lab", archived_at=_naive(NOW))
+
+        rsp = await async_client.get(COLOR_URL)
+        assert rsp.status_code == 200, rsp.text
+        rows = rsp.json()
+        assert [
+            (r["material"], r["subtype"], r["color_name"], r["brand"], r["count"], r["remaining_g"]) for r in rows
+        ] == [
+            ("PLA", "Basic", "Black", "Polymaker", 1, 1000.0),
+            # An over-used spool is empty, never negative stock.
+            ("PLA", "Basic", "Black", "Bambu Lab", 2, 800.0),
+            ("PLA", "Matte", "Black", "Bambu Lab", 1, 600.0),
+        ]
+        assert rows[0]["rgba"] == "000000FF"
+        assert rows[0]["extra_colors"] is None and rows[0]["effect_type"] is None
+
+    async def test_it_adds_up_to_the_card(self, async_client: AsyncClient, db_session):
+        await _seed_farm(db_session)
+        rows = (await async_client.get(COLOR_URL)).json()
+        stats = (await async_client.get(URL)).json()
+        assert sum(r["count"] for r in rows) == stats["active_spools"]
+        assert sum(r["remaining_g"] for r in rows) == pytest.approx(stats["total_weight_g"])
+
+    async def test_it_needs_the_inventory_right(self, async_client: AsyncClient):
+        token = await _limited_token("no-inventory-colours", [])
+        rsp = await async_client.get(COLOR_URL, headers={"Authorization": f"Bearer {token}"})
+        assert rsp.status_code == 403

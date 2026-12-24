@@ -169,11 +169,32 @@ BUILTIN_TEMPLATES: list[dict[str, Any]] = [
         "Box label 62 × 29",
         62.0,
         29.0,
-        "Single label per page; sized for Brother PT/QL and Dymo small labels.",
+        "Single label per page; the size of Brother DK-11209 labels.",
     ),
 ]
 
-#: The other two names describe a page, not a label.
+#: DYMO LabelWriter die-cut labels, printed as a PDF through the DYMO driver (m323,
+#: upstream #4032). Their names print like the four above, but they stay out of
+#: ``BUILTIN_TEMPLATES``: m146's seed inserts that list.
+DYMO_TEMPLATES: list[dict[str, Any]] = [
+    _builtin(
+        "dymo_11352",
+        "DYMO 11352 54 × 25",
+        54.0,
+        25.0,
+        "Single label per page; DYMO return address labels. Print through the DYMO driver with label 11352 selected.",
+    ),
+    _builtin(
+        "dymo_99012",
+        "DYMO 99012 / 99013 89 × 36",
+        89.0,
+        36.0,
+        "Single label per page; DYMO large address labels, white or transparent. "
+        "Print through the DYMO driver with label 99012 selected.",
+    ),
+]
+
+#: The Avery names describe a page, not a label.
 #:
 #: ⚠️ No template is named here. A sheet that pointed at one would make that
 #: design undeletable and weld one paper geometry to one layout; it states its
@@ -440,6 +461,7 @@ ORDER_TEMPLATE: dict[str, Any] = {
 __all__ = [
     "BUILTIN_SHEETS",
     "BUILTIN_TEMPLATES",
+    "DYMO_TEMPLATES",
     "NETWORK_STARTER_TEMPLATE",
     "ORDER_TEMPLATE",
     "STARTER_TEMPLATES",

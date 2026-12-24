@@ -405,6 +405,24 @@ class InventoryMaterialStat(BaseModel):
     remaining_g: float
 
 
+class InventoryColorStat(BaseModel):
+    """What is left of one material, subtype, stored colour and brand – live spools only.
+
+    The colour is as stored: its display name comes from the colour catalogue, which the
+    page holds, and the page adds up the rows that show one name.
+    """
+
+    material: str
+    subtype: str | None
+    brand: str | None
+    color_name: str | None
+    rgba: str | None
+    extra_colors: str | None
+    effect_type: str | None
+    count: int
+    remaining_g: float
+
+
 class InventoryStatsResponse(BaseModel):
     """``GET /inventory/stats`` — the five stat cards, aggregated in SQL
     (task 5, 2026-08-29 forecast-server-side).

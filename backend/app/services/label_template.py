@@ -493,7 +493,7 @@ class LabelSheetSpec(BaseModel):
     """
 
     name: str = Field(min_length=1, max_length=120)
-    page_size: Literal["A4", "A5", "letter"]
+    page_size: Literal["A4", "A5", "letter", "4x6"]
     cell_width_mm: float = Field(gt=0)
     cell_height_mm: float = Field(gt=0)
     cols: int = Field(gt=0)
@@ -741,18 +741,19 @@ def sheet_overflow(sheet: LabelSheetSpec) -> list[str]:
     which is the same class of wrong as accepting ones that do not, only
     quieter.
     """
-    from backend.app.services.label_renderer import PAGE_SIZES_MM
+    from backend.app.services.label_renderer import PAGE_NAMES, PAGE_SIZES_MM
 
     page_w, page_h = PAGE_SIZES_MM[sheet.page_size]
+    page = PAGE_NAMES[sheet.page_size]
     problems: list[str] = []
 
     used_w = sheet.margin_left_mm + sheet.cols * sheet.cell_width_mm + (sheet.cols - 1) * sheet.gap_x_mm
     if used_w > page_w + FIT_TOLERANCE_MM:
-        problems.append(LABEL_GEOMETRY_MESSAGES["grid_wide"].format(f"{used_w:.1f}", sheet.page_size, f"{page_w:.1f}"))
+        problems.append(LABEL_GEOMETRY_MESSAGES["grid_wide"].format(f"{used_w:.1f}", page, f"{page_w:.1f}"))
 
     used_h = sheet.margin_top_mm + sheet.rows * sheet.cell_height_mm + (sheet.rows - 1) * sheet.gap_y_mm
     if used_h > page_h + FIT_TOLERANCE_MM:
-        problems.append(LABEL_GEOMETRY_MESSAGES["grid_high"].format(f"{used_h:.1f}", sheet.page_size, f"{page_h:.1f}"))
+        problems.append(LABEL_GEOMETRY_MESSAGES["grid_high"].format(f"{used_h:.1f}", page, f"{page_h:.1f}"))
 
     return problems
 
