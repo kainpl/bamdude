@@ -5603,6 +5603,8 @@ export interface APIKey {
   can_read_mcp_logs?: boolean;
   /** Personal data over MCP (m283) — on top of the owner's screen right. */
   can_read_mcp_personal?: boolean;
+  /** Camera pictures over MCP (m324) — on top of the owner's camera right. */
+  can_read_mcp_camera?: boolean;
   /** Narrowly-scoped opt-in for POST /settings/electricity-price so HA
    *  dynamic-tariff integrations can update energy_cost_per_kwh. Does NOT
    *  grant general SETTINGS_UPDATE. Default false. */
@@ -5656,6 +5658,8 @@ export interface APIKeyCreate {
   can_read_mcp_logs?: boolean;
   /** Personal data over MCP (m283) — on top of the owner's screen right. */
   can_read_mcp_personal?: boolean;
+  /** Camera pictures over MCP (m324) — on top of the owner's camera right. */
+  can_read_mcp_camera?: boolean;
   can_update_energy_cost?: boolean;
   can_send_notifications?: boolean;
   can_manage_library?: boolean;
@@ -5682,6 +5686,8 @@ export interface APIKeyUpdate {
   can_read_mcp_logs?: boolean;
   /** Personal data over MCP (m283) — on top of the owner's screen right. */
   can_read_mcp_personal?: boolean;
+  /** Camera pictures over MCP (m324) — on top of the owner's camera right. */
+  can_read_mcp_camera?: boolean;
   can_update_energy_cost?: boolean;
   can_send_notifications?: boolean;
   can_manage_library?: boolean;
@@ -12597,6 +12603,8 @@ export interface OIDCProvider {
   // #1589: when true, the LoginPage redirects unauthenticated visitors
   // straight to this provider on mount. At most one provider may carry this.
   is_autologin: boolean;
+  /** Keep an autologin sign-in past the tab (upstream #4082). */
+  autologin_remember?: boolean;
   // #2593: declared by BAMDUDE_OIDC_* and rewritten on every boot. The row is
   // read-only here and the API answers 409 to any write — the environment is
   // not visible to the browser, so the server has to say so.
@@ -12624,6 +12632,7 @@ export interface OIDCProviderCreate {
   icon_url?: string | null;
   default_group_id?: number | null;
   is_autologin?: boolean;  // #1589
+  autologin_remember?: boolean;
   group_claim?: string;
   /** Omitted: the stored mapping stays as it is (a damaged one included); {} turns sync off. */
   group_mapping?: Record<string, number>;
@@ -12752,6 +12761,8 @@ export interface AdvancedAuthStatus {
   // #1589: when set, LoginPage redirects to this provider's authorize URL on
   // mount unless ?fallback=local is in the URL or the redirect times out.
   autologin_provider_id: number | null;
+  /** An autologin sign-in is kept like a ticked Remember Me (upstream #4082). */
+  autologin_remember?: boolean;
 }
 
 export interface LDAPStatus {
@@ -20321,7 +20332,8 @@ export interface VPDiagnosticCheck {
     | 'port_mqtt'
     | 'port_bind'
     | 'privileged_ports'
-    | 'certificate';
+    | 'certificate'
+    | 'slicer_trust';
   status: VPDiagnosticStatus;
   params: Record<string, string | number>;
 }

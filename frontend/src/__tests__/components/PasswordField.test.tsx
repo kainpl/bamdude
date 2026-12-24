@@ -42,6 +42,19 @@ describe('PasswordField', () => {
     expect(input).toHaveAttribute('type', 'password');
   });
 
+  it('hides a shown password when its conceal value changes, and only then', async () => {
+    const user = userEvent.setup();
+    const field = (attempt: string, value = 'hunter2') =>
+      <PasswordField label="Password" value={value} onChange={vi.fn()} concealOn={attempt} />;
+    const { rerender } = render(field('idle'));
+    const input = screen.getByLabelText('Password');
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
+    rerender(field('idle', 'hunter22'));
+    expect(input).toHaveAttribute('type', 'text');
+    rerender(field('error'));
+    expect(input).toHaveAttribute('type', 'password');
+  });
+
   describe('requirements', () => {
     it('lists every rule, not only the first one blocking', () => {
       // Being told "at least 8 characters", typing eight and only then hearing

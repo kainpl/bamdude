@@ -46,6 +46,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { formatDateTime as fmtDateTime, formatRelativeTime, type DateFormat, type TimeFormat } from '../utils/date';
 import { Select } from './Select';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 type GitProvider = 'github' | 'gitlab' | 'gitea' | 'forgejo';
 
@@ -677,6 +678,7 @@ function GitBackupSettingsContent() {
                     {t('backup.repositoryUrl')}
                   </label>
                   <input
+                    {...NO_AUTOFILL}
                     type="text"
                     value={repoUrl}
                     onChange={(e) => { editConnection(() => setRepoUrl(e.target.value)); setTestResult(null); setSaveError(null); }}
@@ -697,6 +699,7 @@ function GitBackupSettingsContent() {
                     {t('backup.personalAccessToken')} {config?.has_token && <span className="text-green-700 dark:text-green-400">{t('backup.tokenSaved')}</span>}
                   </label>
                   <input
+                    {...NO_AUTOFILL_SECRET}
                     type="password"
                     value={accessToken}
                     onChange={(e) => { editConnection(() => setAccessToken(e.target.value)); setTestResult(null); setSaveError(null); }}

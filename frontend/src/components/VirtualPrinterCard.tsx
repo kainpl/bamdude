@@ -17,6 +17,7 @@ import { Select } from './Select';
 import { modelCompatibility } from '../utils/modelCompatibility';
 import { VirtualPrinterNozzleFields } from './VirtualPrinterNozzleFields';
 import { isDualNozzleModel } from '../utils/printerCapabilities';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 type LocalMode = 'print_queue' | 'auto_queue' | 'file_manager' | 'proxy';
 type DisplayMode = 'print_queue' | 'file_manager' | 'proxy';
@@ -801,6 +802,7 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                   <>
                     <div className="relative">
                       <input
+                        {...NO_AUTOFILL_SECRET}
                         type={showAccessCode ? 'text' : 'password'}
                         value={inheritedAccessCode}
                         readOnly
@@ -824,6 +826,7 @@ export function VirtualPrinterCard({ printer, models, modelSerialPrefixes = {}, 
                     <div className="flex gap-2">
                       <div className="relative flex-1">
                         <input
+                          {...NO_AUTOFILL_SECRET}
                           type={showAccessCode ? 'text' : 'password'}
                           value={localAccessCode}
                           onChange={(e) => setLocalAccessCode(e.target.value)}

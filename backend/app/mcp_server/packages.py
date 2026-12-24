@@ -98,6 +98,7 @@ def skill_archive(root: Path = SKILL_ROOT) -> tuple[bytes, str]:
         "supported_modules": enabled_modules(),
         "orders_contract": 1,
         "reports_contract": 1,
+        "camera_contract": 1,
         "sha256": {name: hashlib.sha256(content).hexdigest() for name, content in contents.items()},
     }
     contents["manifest.json"] = json.dumps(manifest, sort_keys=True).encode()

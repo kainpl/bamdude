@@ -33,6 +33,7 @@ Choose the relevant route in [the diagnostic reference](references/diagnostics.m
 | H2S completed archive, queue still printing | Explain the addressed issue and each policy blocker; never bypass them. |
 | Runout on the reported final layer | Read the archive's feed/accounting timeline; runout does not prove a physically empty spool. |
 | Missing print energy | Inspect persisted energy for one printer and a bounded period. |
+| How does the print look now | One camera picture of that printer, if `camera_contract=1` and the tool is advertised. |
 | Old photo or Telegram delivery | Inspect camera evidence; use opt-in logs only for the missing event. |
 | Worker or service failure | Read local health if permitted; distinguish one worker from the whole farm. |
 

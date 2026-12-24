@@ -34,6 +34,7 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
     can_access_mcp: false,
     can_read_mcp_logs: false,
     can_read_mcp_personal: false,
+    can_read_mcp_camera: false,
     can_manage_library: true,
     can_manage_inventory: true,
     can_manage_maintenance: true,
@@ -67,6 +68,7 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
       can_access_mcp: boolean;
       can_read_mcp_logs: boolean;
       can_read_mcp_personal: boolean;
+      can_read_mcp_camera: boolean;
       can_manage_library: boolean;
       can_manage_inventory: boolean;
       can_manage_maintenance: boolean;
@@ -217,7 +219,7 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
                     <div className="space-y-2">
                       <label className="flex items-center gap-3 cursor-pointer">
                         <input type="checkbox" className="accent-bambu-green w-4 h-4" checked={newAPIKeyPermissions.can_access_mcp}
-                          onChange={(e) => setNewAPIKeyPermissions(prev => ({ ...prev, can_access_mcp: e.target.checked, can_read_mcp_logs: e.target.checked && prev.can_read_mcp_logs, can_read_mcp_personal: e.target.checked && prev.can_read_mcp_personal }))} />
+                          onChange={(e) => setNewAPIKeyPermissions(prev => ({ ...prev, can_access_mcp: e.target.checked, can_read_mcp_logs: e.target.checked && prev.can_read_mcp_logs, can_read_mcp_personal: e.target.checked && prev.can_read_mcp_personal, can_read_mcp_camera: e.target.checked && prev.can_read_mcp_camera }))} />
                         <div><span className="text-white">{t('settings.mcpAccess')}</span><p className="text-xs text-bambu-gray">{t('settings.mcpAccessDescription')}</p></div>
                       </label>
                       <label className="flex items-center gap-3 cursor-pointer">
@@ -231,6 +233,12 @@ export function ApiKeysPage({ onOpenCard }: { onOpenCard: (cardId: string) => vo
                           checked={newAPIKeyPermissions.can_read_mcp_personal}
                           onChange={(e) => setNewAPIKeyPermissions(prev => ({ ...prev, can_read_mcp_personal: e.target.checked }))} />
                         <div><span className="text-white">{t('settings.mcpPersonal')}</span><p className="text-xs text-bambu-gray">{t('settings.mcpPersonalDescription')}</p></div>
+                      </label>
+                      <label className="flex items-center gap-3 cursor-pointer">
+                        <input type="checkbox" className="accent-bambu-green w-4 h-4" disabled={!newAPIKeyPermissions.can_access_mcp}
+                          checked={newAPIKeyPermissions.can_read_mcp_camera}
+                          onChange={(e) => setNewAPIKeyPermissions(prev => ({ ...prev, can_read_mcp_camera: e.target.checked }))} />
+                        <div><span className="text-white">{t('settings.mcpCamera')}</span><p className="text-xs text-bambu-gray">{t('settings.mcpCameraDescription')}</p></div>
                       </label>
                       <label className="flex items-center gap-3 cursor-pointer">
                         <input

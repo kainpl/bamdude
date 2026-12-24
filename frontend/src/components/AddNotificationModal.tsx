@@ -13,6 +13,7 @@ import { photoEventRows, useEventLabel, useProviderEvents } from './providerEven
 import { Select } from './Select';
 import { notificationSecretFields } from './notificationCredentials';
 import { isNotifyPushOnlyTarget, isNotifyPhotoUnsupported } from '../utils/notify';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 interface ConfigField {
   key: string;
@@ -572,6 +573,7 @@ export function AddNotificationModal({ provider, onClose }: AddNotificationModal
                 />
               ) : (
                 <input
+                  {...(notificationSecretFields(providerType, provider).includes(field.key) ? NO_AUTOFILL_SECRET : NO_AUTOFILL)}
                   id={`notification-config-${field.key}`}
                   list={field.suggestions ? `notification-config-${field.key}-suggestions` : undefined}
                   pattern={field.pattern}

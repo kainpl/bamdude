@@ -30,8 +30,9 @@ test('build products are deterministic, self-contained and share the canonical s
     assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
     const files = unzipSync(bytes);
     const contract = JSON.parse(Buffer.from(files['bamdude-contract.json']));
-    assert.deepEqual(contract.modules, ['base', 'diagnostics', 'orders', 'prints', 'filament', 'catalog', 'stock', 'customers', 'maintenance']);
+    assert.deepEqual(contract.modules, ['base', 'diagnostics', 'orders', 'prints', 'filament', 'catalog', 'stock', 'customers', 'maintenance', 'camera']);
     assert.equal(contract.reports_contract, 1);
+    assert.equal(contract.camera_contract, 1);
     assert.equal(contract.skill_contract, 1);
     assert.equal(contract.diagnostic_contract, 1);
     assert.ok(Object.keys(files).every(path => !path.startsWith('/') && !path.includes('..') && !path.includes('\\')));

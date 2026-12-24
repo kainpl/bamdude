@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { DrukarmySettings } from '../../components/DrukarmySettings';
 import { CloudLinkSettings } from '../../components/settings/CloudLinkSettings';
 import { useSettingsDraft } from './settingsDraftContext';
+import { NO_AUTOFILL } from '../../utils/noAutofill';
 
 export function NetworkPage() {
   const queryClient = useQueryClient();
@@ -323,6 +324,7 @@ export function NetworkPage() {
                         configured onActionChange={action => setSecretActions(previous => ({ ...previous, ha_url: action }))}
                         onChange={value => updateSetting('ha_url', value)}
                         disabled={!isAdmin || !hasPermission('settings:update') || localSettings.ha_url_from_env} /> : <input
+                        {...NO_AUTOFILL}
                         type="text"
                         value={localSettings.ha_url ?? ''}
                         onChange={(e) => updateSetting('ha_url', e.target.value)}
@@ -524,7 +526,7 @@ export function NetworkPage() {
                     <label className="block text-sm text-bambu-gray mb-1">
                       {t('settings.usernameOptional')}
                     </label>
-                    <input disabled={!isAdmin || !hasPermission('settings:update')}
+                    <input {...NO_AUTOFILL} disabled={!isAdmin || !hasPermission('settings:update')}
                       type="text"
                       value={localSettings.mqtt_username ?? ''}
                       onChange={(e) => updateSetting('mqtt_username', e.target.value)}

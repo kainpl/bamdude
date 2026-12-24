@@ -336,3 +336,21 @@ test('a larger stdio response envelope returns an error and keeps the connection
   send({ id: 3, method: 'tools/list' });
   assert.equal((await read()).result.tools.length, 2);
 });
+
+test('a camera picture of the largest size the server sends reaches the host unchanged', async t => {
+  const farm = await fixture(t);
+  const name = 'bamdude_get_camera_snapshot';
+  farm.state.tools = [...tools, { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }];
+  // IMAGE_BYTES_MAX of backend/app/mcp_server/tools/camera.py.
+  const picture = { type: 'image', data: Buffer.alloc(84 * 1024, 7).toString('base64'), mimeType: 'image/jpeg' };
+  const facts = { data: { printer_id: 1, warnings: 'w'.repeat(2000) } };
+  farm.state.handler = (_, response, body) => {
+    if (body?.params?.name !== name) return false;
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: body.id,
+      result: { content: [{ type: 'text', text: JSON.stringify(facts) }, picture], structuredContent: facts } }));
+    return true;
+  };
+  const { client: host } = await client(t, farm);
+  const result = await host.callTool({ name, arguments: { printer_id: 1 } });
+  assert.deepEqual(result.content[1], picture);
+});

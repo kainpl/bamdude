@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { SecretAction } from '../api/client';
 import { Select } from './Select';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 export function SecretInput({ value, action = 'keep', configured = false, disabled = false, onChange, onActionChange }: {
   value: string;
@@ -20,7 +21,7 @@ export function SecretInput({ value, action = 'keep', configured = false, disabl
       <option value="replace">{t('settings.credentials.replace')}</option>
       <option value="clear">{t('settings.credentials.clear')}</option>
     </Select>
-    {action === 'replace' && <input type="password" autoComplete="new-password" aria-label={t('settings.credentials.replacement')}
+    {action === 'replace' && <input {...NO_AUTOFILL_SECRET} type="password" aria-label={t('settings.credentials.replacement')}
       value={value} disabled={disabled} onChange={event => onChange(event.target.value)}
       className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white disabled:opacity-50" />}
   </div>;

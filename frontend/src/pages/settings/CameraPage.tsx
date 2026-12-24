@@ -16,6 +16,7 @@ import { StreamOverlayBuilder } from '../../components/StreamOverlayBuilder';
 import { useToast } from '../../contexts/ToastContext';
 import { useState, useRef } from 'react';
 import { useSettingsDraft } from './settingsDraftContext';
+import { NO_AUTOFILL_SECRET } from '../../utils/noAutofill';
 
 export function CameraPage() {
   const queryClient = useQueryClient();
@@ -269,8 +270,8 @@ export function CameraPage() {
                               />
                             ) : (
                               <input
+                                {...NO_AUTOFILL_SECRET}
                                 type="password"
-                                autoComplete="new-password"
                                 aria-label={t('settings.cameraPlaceholderUrl')}
                                 placeholder={printer.external_camera_url_configured ? t('settings.cameraCredentialStored') : t('settings.cameraPlaceholderUrl')}
                                 value={localCameraUrls[printer.id] ?? ''}
@@ -333,8 +334,8 @@ export function CameraPage() {
                                 <label className="text-xs text-bambu-gray">{t('settings.cameraSnapshotUrl', 'Snapshot URL (optional)')}</label>
                                 <div className="flex gap-2">
                                   <input
+                                    {...NO_AUTOFILL_SECRET}
                                     type="password"
-                                    autoComplete="new-password"
                                     placeholder={t('settings.cameraSnapshotUrlPlaceholder', 'http://192.168.1.61:1984/api/frame.jpeg?src=printer')}
                                     value={localSnapshotUrls[printer.id] ?? ''}
                                     onChange={(e) => handleSnapshotUrlChange(printer.id, e.target.value)}

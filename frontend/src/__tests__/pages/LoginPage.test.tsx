@@ -117,6 +117,22 @@ describe('LoginPage', () => {
       });
     });
 
+    // Upstream #4003: the password is shown to be checked, not to stay on the screen.
+    it('hides a shown password again after a failed login', async () => {
+      const user = userEvent.setup();
+      server.use(http.post('/api/v1/auth/login', () =>
+        HttpResponse.json({ detail: 'Incorrect username or password' }, { status: 401 })));
+      render(<LoginPage />);
+      await user.type(await screen.findByLabelText(/Username/i), 'someone');
+      const field = screen.getByLabelText(/^Password$/i);
+      await user.type(field, 'wrong');
+      await user.click(screen.getByRole('button', { name: 'Show password' }));
+      expect(field).toHaveAttribute('type', 'text');
+      await user.click(screen.getByRole('button', { name: /Sign in/i }));
+      await waitFor(() => expect(field).toHaveAttribute('type', 'password'));
+      expect(field).toHaveValue('wrong');
+    });
+
     it('shows loading state during login', async () => {
       const user = userEvent.setup();
       let resolveLogin: () => void;

@@ -305,6 +305,7 @@ import { TemperatureModal } from '../components/TemperatureModal';
 import { PandaBreathTile } from '../components/PandaBreathTile';
 import { MotionModal } from '../components/MotionModal';
 import { invalidateQueueViews } from '../utils/queryInvalidation';
+import { NO_AUTOFILL, NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 
 // Color names resolve via getColorName() which reads the backend color_catalog
 // (loaded once at app startup by ColorCatalogProvider). Hardcoded hex/code tables
@@ -9800,6 +9801,7 @@ export function AddPrinterModal({
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.accessCode')}</label>
                 <div className="relative">
                   <input
+                    {...NO_AUTOFILL_SECRET}
                     type={showAccessCode ? 'text' : 'password'}
                     required
                     className="w-full px-3 py-1.5 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
@@ -10545,6 +10547,7 @@ export function EditPrinterModal({
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.accessCode')}</label>
                 <div className="relative">
                   <input
+                    {...NO_AUTOFILL_SECRET}
                     type={showAccessCode ? 'text' : 'password'}
                     className="w-full px-3 py-1.5 pr-10 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
                     value={form.access_code}
@@ -12260,11 +12263,9 @@ export function PrintersPage() {
             <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bambu-gray/50" />
               <input
+                {...NO_AUTOFILL}
                 type="text"
                 name="printer-search"
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('printers.search')}
