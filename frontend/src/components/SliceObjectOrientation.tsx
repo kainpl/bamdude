@@ -80,7 +80,7 @@ export default function SliceObjectOrientation({
   const [objects, setObjects] = useState<EditableModelObject[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [mode, setMode] = useState<'rotate' | 'move'>('rotate');
-  const [slicedUrl, setSlicedUrl] = useState<string | null>(null);
+  const [sliced, setSliced] = useState<Blob | null>(null);
   const [previewPending, setPreviewPending] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -90,7 +90,6 @@ export default function SliceObjectOrientation({
   useEffect(() => {
     if (previewSignature === null) return;
     const controller = new AbortController();
-    let url: string | null = null;
     const timer = window.setTimeout(async () => {
       setPreviewPending(true);
       try {
@@ -99,9 +98,7 @@ export default function SliceObjectOrientation({
           source.kind === 'libraryFile'
             ? await api.previewLibraryGeometry(source.id, body, controller.signal)
             : await api.previewArchiveGeometry(source.id, body, controller.signal);
-        if (controller.signal.aborted) return;
-        url = URL.createObjectURL(blob);
-        setSlicedUrl(url);
+        if (!controller.signal.aborted) setSliced(blob);
       } catch (error) {
         if (!controller.signal.aborted) setPreviewError(error instanceof Error ? error.message : String(error));
       } finally {
@@ -111,8 +108,7 @@ export default function SliceObjectOrientation({
     return () => {
       window.clearTimeout(timer);
       controller.abort();
-      if (url) URL.revokeObjectURL(url);
-      setSlicedUrl(null);
+      setSliced(null);
       setPreviewPending(false);
       setPreviewError(null);
     };
@@ -144,6 +140,10 @@ export default function SliceObjectOrientation({
 
   const rotationLocked = disabled || autoOrient;
   const movementLocked = disabled || autoArrange;
+  // The handles do what is still a person's; the choice made is back when the option goes.
+  const canMove = !movementLocked || rotationLocked;
+  const canRotate = !rotationLocked || movementLocked;
+  const handles = mode === 'move' ? (canMove ? 'move' : 'rotate') : canRotate ? 'rotate' : 'move';
   const edited = Object.keys(rotations).length > 0 || Object.keys(positions).length > 0;
   const selected = shownObjects.find((object) => object.instanceIndex === selectedIndex);
   const rotation = (selected && rotations[selected.instanceIndex]) ?? ZERO_ROTATION;
@@ -184,24 +184,27 @@ export default function SliceObjectOrientation({
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="relative min-h-[400px] overflow-hidden rounded-md border border-bambu-dark-tertiary bg-bambu-dark">
-          <ModelViewer
-            url={slicedUrl ?? modelUrl}
-            fileType={slicedUrl ? '3mf' : fileType}
-            buildVolume={(slicedUrl ? previewBed : layoutBed) ?? undefined}
-            theme={resolvedMode}
-            selectedPlateId={sliceAllPlates ? null : selectedPlateId}
-            geometryEditing={!slicedUrl}
-            rotationEditing={!slicedUrl && !rotationLocked && mode === 'rotate'}
-            positionEditing={!slicedUrl && !movementLocked && mode === 'move'}
-            objectRotations={slicedUrl || autoOrient ? undefined : rotations}
-            objectPositions={slicedUrl || autoArrange ? undefined : positions}
-            selectedInstanceIndex={selectedIndex}
-            onSelectInstance={setSelectedIndex}
-            onObjectRotationChange={changeRotation}
-            onObjectPositionChange={changePosition}
-            onEditableObjectsChange={setObjects}
-            className="h-[400px]"
-          />
+          <div className="absolute inset-0">
+            <ModelViewer
+              url={modelUrl}
+              content={sliced}
+              fileType={sliced ? '3mf' : fileType}
+              buildVolume={(sliced ? previewBed : layoutBed) ?? undefined}
+              theme={resolvedMode}
+              selectedPlateId={sliceAllPlates ? null : selectedPlateId}
+              geometryEditing={!sliced}
+              rotationEditing={!sliced && !rotationLocked && handles === 'rotate'}
+              positionEditing={!sliced && !movementLocked && handles === 'move'}
+              objectRotations={sliced || autoOrient ? undefined : rotations}
+              objectPositions={sliced || autoArrange ? undefined : positions}
+              selectedInstanceIndex={selectedIndex}
+              onSelectInstance={setSelectedIndex}
+              onObjectRotationChange={changeRotation}
+              onObjectPositionChange={changePosition}
+              onEditableObjectsChange={setObjects}
+              className="h-full"
+            />
+          </div>
           {previewPending && (
             <div
               role="status"
@@ -239,7 +242,8 @@ export default function SliceObjectOrientation({
                     : 'border-bambu-dark-tertiary text-bambu-gray hover:text-white'
                 }`}
               >
-                {objectLabel(object)} <span className="text-bambu-gray">#{object.instanceIndex + 1}</span>
+                {objectLabel(object)}
+                {object.name && <span className="text-bambu-gray"> #{object.instanceIndex + 1}</span>}
                 {(hasRotation(rotations[object.instanceIndex]) || hasPosition(positions[object.instanceIndex])) && (
                   <span className="ml-1 text-bambu-green" role="img" aria-label={t('slice.orientation.edited')}>
                     ●
@@ -260,10 +264,10 @@ export default function SliceObjectOrientation({
                   {(['rotate', 'move'] as const).map((choice) => (
                     <Button
                       key={choice}
-                      variant={mode === choice ? 'primary' : 'secondary'}
+                      variant={handles === choice ? 'primary' : 'secondary'}
                       size="sm"
                       disabled={choice === 'rotate' ? rotationLocked : movementLocked}
-                      aria-pressed={mode === choice}
+                      aria-pressed={handles === choice}
                       onClick={() => setMode(choice)}
                     >
                       {t(choice === 'rotate' ? 'slice.orientation.modeRotate' : 'slice.orientation.modeMove')}

@@ -124,6 +124,7 @@
 
 ### Fixed
 
+- **The Slice dialog offers every plate of an assembled project.** A project of several plates made by **Assemble project** has no plate pictures yet, so the dialog showed no plates and sliced only the first one. Now you pick a plate or slice all of them.
 - **A project with an empty plate can be sliced whole.** With **Slice all plates**, a plate with nothing on it made the slicer refuse the entire project. BamDude now slices the plates that have objects and leaves the empty ones out.
 - **Auto-arrange works on every plate of a project sliced as designed.** With **Slice all plates** and the file's own settings, the arrange did not reach each plate; now every plate is arranged on its own bed.
 - **The 3D viewer draws a plain 3MF's assemblies, and no part twice.** A 3MF whose parts are assembled inside one model file – most CAD programs save it so – showed nothing or only some of its parts, and a part file holding several objects was drawn whole for each of them.

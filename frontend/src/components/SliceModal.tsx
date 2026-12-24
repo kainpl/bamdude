@@ -416,7 +416,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     queryKey: ['slicePlates', source.kind, source.id],
     queryFn: async () => {
       if (source.kind === 'libraryFile') {
-        return api.getLibraryFilePlates(source.id);
+        return api.getLibraryFilePlates(source.id, true);
       }
       return api.getArchivePlates(source.id);
     },

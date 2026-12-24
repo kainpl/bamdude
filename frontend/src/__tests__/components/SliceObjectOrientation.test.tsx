@@ -3,6 +3,7 @@
  * an automatic option locks only what the slicer then decides, and its result is shown exactly as sliced.
  */
 import { act, fireEvent, render, screen, waitFor } from '../utils';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SliceObjectOrientation from '../../components/SliceObjectOrientation';
@@ -19,6 +20,7 @@ interface ViewerProps {
   rotationEditing: boolean;
   positionEditing: boolean;
   buildVolume?: { x: number; y: number; z: number };
+  content?: Blob | null;
   selectedInstanceIndex: number | null;
   onSelectInstance: (index: number) => void;
   onObjectRotationChange: (index: number, rotation: RotationAngles) => void;
@@ -190,25 +192,21 @@ describe('SliceObjectOrientation', () => {
     expect(screen.getByRole('button', { name: 'Rotate' })).toBeDisabled();
     expect(viewerMock.props!.geometryEditing).toBe(true);
     expect(viewerMock.props!.rotationEditing).toBe(false);
-    expect(viewerMock.props!.positionEditing).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
-    expect(viewerMock.props!.rotationEditing).toBe(false);
+    // the handles are at once what is still a person's
     expect(viewerMock.props!.positionEditing).toBe(true);
     expect(screen.getByLabelText('X shift in millimeters')).toBeEnabled();
   });
 
-  it('loads the actual preview and revokes its blob URL when replaced or closed', async () => {
+  it('shows what the slicer made, handed over as a file: the CSP of the page lets nothing fetch a blob address', async () => {
     vi.useFakeTimers();
-    const createObjectURL = vi.fn(() => 'blob:slicer-preview');
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
     const previewBody: SliceRequest = {
       printer_preset: { source: 'local', id: '1' },
       process_preset: { source: 'local', id: '2' },
       filament_presets: [{ source: 'local', id: '3' }],
       auto_arrange: true,
     };
-    apiMocks.previewLibraryGeometry.mockResolvedValue(new Blob(['actual-3mf']));
+    const made = new Blob(['actual-3mf']);
+    apiMocks.previewLibraryGeometry.mockResolvedValue(made);
     const initialRotations = { 0: { x: 0, y: 0, z: 90 } };
     const initialPositions = { 0: { x: 10, y: -4 } };
     const view = render(<Harness
@@ -228,7 +226,8 @@ describe('SliceObjectOrientation', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(800); });
     vi.useRealTimers();
-    await waitFor(() => expect(viewerMock.props!.url).toBe('blob:slicer-preview'));
+    await waitFor(() => expect(viewerMock.props!.content).toBe(made));
+    expect(viewerMock.props!.url).toBe('/model');
     expect(viewerMock.props!.fileType).toBe('3mf');
     expect(viewerMock.props!.geometryEditing).toBe(false);
     expect(viewerMock.props!.rotationEditing).toBe(false);
@@ -241,8 +240,10 @@ describe('SliceObjectOrientation', () => {
       expect.any(AbortSignal),
     );
 
-    view.unmount();
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:slicer-preview');
+    // As soon as the option is off, the file itself is back, with the edits.
+    view.rerender(<Harness filename="one.stl" initialRotations={initialRotations} />);
+    expect(viewerMock.props!.content).toBeNull();
+    expect(viewerMock.props!.geometryEditing).toBe(true);
   });
 
   it('keeps automatic translation controls disabled while rotation remains editable', () => {
@@ -280,6 +281,19 @@ describe('SliceObjectOrientation', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('turns the handles to what is still a person\'s when an option takes the other', async () => {
+    const user = userEvent.setup();
+    const view = render(<Harness />);
+    act(() => viewerMock.props!.onEditableObjectsChange(instances));
+    await user.click(screen.getByRole('button', { name: 'Move' }));
+    expect(viewerMock.props!.positionEditing).toBe(true);
+    view.rerender(<Harness autoArrange />);
+    expect(viewerMock.props!.rotationEditing).toBe(true);
+    expect(screen.getByRole('button', { name: 'Rotate' })).toHaveAttribute('aria-pressed', 'true');
+    view.rerender(<Harness />);
+    expect(viewerMock.props!.positionEditing).toBe(true);
+  });
+
   it('says so when the slicer will move the plate onto another bed', () => {
     const view = render(<Harness />);
     expect(screen.queryByText(/laid out for a bed/)).toBeNull();
@@ -292,12 +306,11 @@ describe('SliceObjectOrientation', () => {
 
   it('ignores a stale preview response after an options change', async () => {
     vi.useFakeTimers();
-    const createObjectURL = vi.fn(() => 'blob:new-preview');
-    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    const fresh = new Blob(['fresh-preview']);
     let resolveSlow: ((blob: Blob) => void) | undefined;
     apiMocks.previewLibraryGeometry
       .mockImplementationOnce(() => new Promise<Blob>((resolve) => { resolveSlow = resolve; }))
-      .mockResolvedValueOnce(new Blob(['fresh-preview']));
+      .mockResolvedValueOnce(fresh);
     const firstBody: SliceRequest = {
       printer_preset: { source: 'local', id: '1' },
       process_preset: { source: 'local', id: '2' },
@@ -312,10 +325,8 @@ describe('SliceObjectOrientation', () => {
     expect(apiMocks.previewLibraryGeometry.mock.calls[0][2].aborted).toBe(true);
 
     resolveSlow!(new Blob(['stale-preview']));
-    await view.rerender(<Harness autoArrange previewBody={secondBody} />);
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect((await createObjectURL.mock.results[0].value) === 'blob:new-preview').toBe(true);
-    expect(viewerMock.props!.url).toBe('blob:new-preview');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(viewerMock.props!.content).toBe(fresh);
     view.unmount();
   });
 });

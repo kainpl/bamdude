@@ -626,4 +626,20 @@ describe('ModelViewer object editing (upstream #3971)', () => {
     await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
     for (const [objects] of onObjects.mock.calls) expect(objects).toHaveLength(1);
   });
+
+  it('draws a 3MF already in hand without asking for one', async () => {
+    const zip = new JSZip();
+    zip.file('3D/3dmodel.model', `<model><resources><object id="1"><mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="7" y="0" z="0"/><vertex x="0" y="3" z="0"/>
+      </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>
+      <build><item objectid="1"/></build></model>`);
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    const data = await zip.generateAsync({ type: 'arraybuffer' });
+    const content = Object.assign(new Blob([data]), { arrayBuffer: async () => data });
+    render(<ModelViewer url="/source.stl" fileType="3mf" content={content} />);
+    await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
+    expect(new THREE.Box3().setFromObject(previewMesh()).getSize(new THREE.Vector3()).x).toBe(7);
+    expect(fetched).not.toHaveBeenCalled();
+  });
 });

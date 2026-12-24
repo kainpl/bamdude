@@ -18732,8 +18732,9 @@ export const api = {
     }>(`/background-dispatch/${jobId}`, {
       method: 'DELETE',
     }),
-  getLibraryFilePlates: (fileId: number) =>
-    request<LibraryFilePlatesResponse>(`/library/files/${fileId}/plates`),
+  // `projectPlates`: also the plates only the project's own settings name, for the Slice dialog.
+  getLibraryFilePlates: (fileId: number, projectPlates = false) =>
+    request<LibraryFilePlatesResponse>(`/library/files/${fileId}/plates${projectPlates ? '?project_plates=true' : ''}`),
   getLibraryGroupingMetadata: (ids: number[]) =>
     request<LibraryGroupingMetadata[]>(`/library/grouping-metadata?ids=${ids.join(',')}`),
 

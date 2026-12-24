@@ -69,3 +69,42 @@ async def test_a_project_that_names_no_filament_answers_an_empty_list(async_clie
 
     assert response.status_code == 200, response.text
     assert response.json()["embedded_filaments"] == []
+
+
+def _two_plate_project() -> bytes:
+    """A project never sliced and without pictures, as *Assemble project* writes one: only its settings name the
+    plates, the third of which is empty."""
+    plates = "".join(
+        f'<plate><metadata key="plater_id" value="{index}"/><metadata key="plater_name" value="{name}"/>{objects}</plate>'
+        for index, name, objects in (
+            (1, "", '<model_instance><metadata key="object_id" value="2"/></model_instance>'),
+            (2, "Lids", '<model_instance><metadata key="object_id" value="4"/></model_instance>'),
+            (3, "", ""),
+        )
+    )
+    objects = "".join(
+        f'<object id="{i}"><metadata key="name" value="{n}"/></object>' for i, n in ((2, "Jar"), (4, "Lid"))
+    )
+    buffer = io.BytesIO(_project({}))
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr("Metadata/model_settings.config", f"<config>{objects}{plates}</config>")
+    return buffer.getvalue()
+
+
+async def test_the_slice_dialog_sees_the_plates_only_the_project_settings_name(
+    async_client, db_session, tmp_path, monkeypatch
+):
+    """Without them the dialog offered no plate and sliced the first one alone. The other readers keep one entry
+    for such a file: a product's plate and an order's are built on it."""
+    row = await _library_file(db_session, tmp_path, monkeypatch, _two_plate_project())
+    url = f"/api/v1/library/files/{row.id}/plates"
+
+    asked = (await async_client.get(url, params={"project_plates": "true"})).json()
+    plain = (await async_client.get(url)).json()
+
+    assert asked["is_multi_plate"] is True
+    assert [(p["index"], p["name"], p["objects"], p["thumbnail_url"]) for p in asked["plates"]] == [
+        (1, "Jar", ["Jar"], None),
+        (2, "Lids", ["Lid"], None),
+    ]
+    assert plain["plates"] == [] and plain["is_multi_plate"] is False

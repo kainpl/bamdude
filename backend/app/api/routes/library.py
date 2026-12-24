@@ -6409,6 +6409,7 @@ async def get_library_grouping_metadata(
 @router.get("/files/{file_id}/plates")
 async def get_library_file_plates(
     file_id: int,
+    project_plates: bool = False,
     db: AsyncSession = Depends(get_db),
     auth_result: tuple[User | None, bool] = Depends(
         require_ownership_permission(
@@ -6421,6 +6422,9 @@ async def get_library_file_plates(
 
     Returns a list of plates with their index, name, thumbnail availability,
     and filament requirements. For single-plate exports, returns a single plate.
+
+    ``project_plates`` (the Slice dialog) also names the plates of a project that only its settings know: an
+    unsliced one without pictures. The others leave it out – products and orders hold such a file as one plate.
     """
     user, can_read_all = auth_result
 
@@ -6526,7 +6530,7 @@ async def get_library_file_plates(
         from backend.app.services.archive import parse_plates_from_3mf
 
         with zipfile.ZipFile(file_path, "r") as zf:
-            raw_plates = parse_plates_from_3mf(zf)
+            raw_plates = parse_plates_from_3mf(zf, project_plates=project_plates)
         for p in raw_plates:
             plates.append(
                 {

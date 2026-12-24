@@ -39,6 +39,9 @@ interface BuildVolume {
 
 interface ModelViewerProps {
   url: string;
+  /** A 3MF already in hand, drawn instead of `url`. Never pass it as a `blob:` address: the page's own CSP
+   *  (`connect-src 'self'`) lets nothing fetch one. */
+  content?: Blob | null;
   fileType?: string;
   buildVolume?: BuildVolume;
   filamentColors?: string[];
@@ -846,6 +849,7 @@ function gridColorsForTheme(theme: 'light' | 'dark'): { major: number; minor: nu
 
 export function ModelViewer({
   url,
+  content = null,
   fileType,
   buildVolume = { x: 256, y: 256, z: 256 },
   filamentColors,
@@ -1085,11 +1089,13 @@ export function ModelViewer({
           setLoading(false);
         });
     } else if (normalizedType === '3mf') {
-      fetch(url, { headers, signal })
-        .then((res) => {
-          if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
-          return res.arrayBuffer();
-        })
+      const reads = content
+        ? content.arrayBuffer()
+        : fetch(url, { headers, signal }).then((res) => {
+            if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
+            return res.arrayBuffer();
+          });
+      reads
         .then(parse3MF)
         .then((parsed) => {
           if (signal.aborted) return;
@@ -1171,7 +1177,7 @@ export function ModelViewer({
     // up to date by the effect below, so a bed that arrives later (upstream #3813)
     // does not reload the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, fileType, maxTriangles, t, i18n]);
+  }, [url, content, fileType, maxTriangles, t, i18n]);
 
   // --- The bed follows the build volume without reloading the model (upstream #3813) --
   // Declared before the placement effect, which moves the new grid and plate to
@@ -1460,7 +1466,7 @@ export function ModelViewer({
       orbit.enabled = true;
     };
     // the scene, the camera and the canvas are made anew with the file
-  }, [gizmoMode, url, fileType, maxTriangles, t]);
+  }, [gizmoMode, url, content, fileType, maxTriangles, t]);
 
   // Live theme sync — flip scene background + grid colours without
   // recreating the renderer so the user's camera position is preserved.

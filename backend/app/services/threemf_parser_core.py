@@ -1124,7 +1124,23 @@ def read_total_layers(zf: zipfile.ZipFile, gcode_path: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
+def _plates_with_objects(zf: zipfile.ZipFile) -> list[int]:
+    """The plates of a project that hold objects, by its own settings; ``[]`` for one plate or none."""
+    if "Metadata/model_settings.config" not in zf.namelist():
+        return []
+    try:
+        plates = read_model_settings(zf).findall(".//plate")
+    except Exception:  # noqa: BLE001 — a settings file that does not parse names no plate
+        return []
+    indices = set()
+    for plate in plates:
+        number = plate.find("metadata[@key='plater_id']")
+        if number is not None and (number.get("value") or "").isdigit() and plate.find("model_instance") is not None:
+            indices.add(int(number.get("value") or 0))
+    return sorted(indices) if len(indices) > 1 else []
+
+
+def parse_plates_from_3mf(zf: zipfile.ZipFile, *, project_plates: bool = False) -> list[dict]:
     """Build the full per-plate metadata list for one 3MF.
 
     Returns a list of dicts ready for the ``/library/files/{id}/plates`` /
@@ -1146,7 +1162,9 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
         ``exclude_object`` (file-global, copied per-plate).
 
     Returns ``[]`` when the 3MF has no recognisable plate metadata
-    (corrupt / source-only without slicing).
+    (corrupt / source-only without slicing). With ``project_plates``, a project
+    whose plates only ``model_settings.config`` names (*Assemble project* writes
+    no pictures) answers those that hold objects, when they are several.
     """
     namelist = zf.namelist()
 
@@ -1178,6 +1196,8 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                 continue
             seen.add(idx)
             plate_indices.append(idx)
+        if not plate_indices and project_plates:
+            plate_indices = _plates_with_objects(zf)
 
     if not plate_indices:
         return []

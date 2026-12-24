@@ -42,10 +42,11 @@ interface Setup {
 
 function serve({ plates = 1, target = 'Bambu Lab P1S 0.4 nozzle', madeFor = target, archive }: Setup = {}) {
   const slices: Array<Record<string, unknown>> = [];
-  const platesAnswer = () =>
+  const platesAnswer = ({ request }: { request: Request }) =>
     HttpResponse.json({
       filename: archive?.filename ?? 'Multi.3mf',
-      is_multi_plate: plates > 1,
+      // The plates only the project's settings name are answered when they are asked for.
+      is_multi_plate: plates > 1 && (!!archive || new URL(request.url).searchParams.get('project_plates') === 'true'),
       plates: Array.from({ length: plates }, (_, i) => ({ index: i + 1, name: `Plate ${i + 1}`, objects: [], filaments: [] })),
       design_overrides: [],
       embedded_printer: madeFor,
