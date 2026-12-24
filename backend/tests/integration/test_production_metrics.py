@@ -390,3 +390,68 @@ async def test_unknown_quality_is_valid_prometheus_nan(committing_client, db_ses
     families = list(text_string_to_metric_families(response.text))
     defects = next(f for f in families if f.name == "bamdude_order_recorded_defective_pieces")
     assert math.isnan(defects.samples[0].value)
+
+
+async def test_loss_windows_distinguish_defects_bookings_and_unbooked_estimates(db_session, shop):
+    from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
+
+    now = datetime(2026, 12, 24, 12)
+
+    async def add(status, grams, cost, age=1, **fields):
+        a, _ = await archive(db_session, shop, status=status, quantities=(2, 1))
+        a.quantity = 3
+        a.filament_used_grams = grams
+        a.cost = cost
+        a.completed_at = now - timedelta(hours=age)
+        for key, value in fields.items():
+            setattr(a, key, value)
+        return a
+
+    await add("completed", 30, 6, 24, defective_count=1, outcome_checked_at=None)
+    await add("completed", 12, 0, defective_count=3, outcome_checked_at=now)
+    await add("completed", 99, 20)
+    failed = await add("failed", 11, 2, failure_reason=None, defective_count=3)
+    stopped = await add("cancelled", 6, 1)
+    spool = Spool(material="PETG", label_weight=1000)
+    db_session.add(spool)
+    await db_session.flush()
+    for grams in (5, 6):
+        db_session.add(SpoolUsageHistory(archive_id=failed.id, spool_id=spool.id, weight_used=grams))
+    db_session.add(
+        SpoolmanUsageHistory(
+            archive_id=stopped.id, spoolman_spool_id=1, weight_used=6, source_token="past", created_at=now
+        )
+    )
+    await add("aborted", 75, 15)
+    await add("cancelled", 18, 4, 168)
+    await add("failed", None, 6, 720)
+    await add("failed", 99, 44, failure_reason="dispatchUploadFailed")
+    await add("failed", 99, 44, is_calibration=True)
+    await add("failed", 99, 44, deleted_at=now)
+    await add("failed", 99, 44, extra_data={"dispatch_aborted": True})
+    await add("failed", 99, 44, -1)
+    await add("failed", 99, 44, 721)
+    await add("printing", 99, 44)
+    await add("completed", 9, None, 48, defective_count=2)
+    await db_session.flush()
+    emit, get, samples = capture()
+    await production_metrics.print_loss_metrics(db_session, emit, now)
+    assert len(samples) == 45
+
+    def loss(reason, basis, window="24h"):
+        return tuple(
+            get("print_loss_window_" + key, reason=reason, basis=basis, window=window)
+            for key in ("prints", "grams", "cost")
+        )
+
+    assert loss("defect", "item_share") == (2, 22, 2)
+    assert loss("failure", "booked") == (1, 11, 2)
+    assert loss("stopped", "booked") == (1, 6, 1)
+    assert loss("failure", "full_plate") == (1, 75, 15)
+    assert loss("stopped", "full_plate") == (0, 0, 0)
+    assert loss("stopped", "full_plate", "7d") == (1, 18, 4)
+    assert loss("defect", "item_share", "7d")[:2] == (3, 28)
+    assert math.isnan(loss("defect", "item_share", "7d")[2])
+    count, weight, price = loss("failure", "full_plate", "30d")
+    assert (count, price) == (2, 21)
+    assert math.isnan(weight)
