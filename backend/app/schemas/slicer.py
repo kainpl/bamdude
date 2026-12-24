@@ -207,6 +207,17 @@ class SliceRequest(BaseModel):
             "silently."
         ),
     )
+    copies: int = Field(
+        default=1,
+        ge=1,
+        le=100,
+        description=(
+            "3MF only: how many copies of the plate to print on one bed (upstream #3865). Above 1, every object "
+            "on the plate is repeated in the file the slicer gets (painting, modifiers and per-object settings "
+            "kept) and the slicer arranges them, whatever ``auto_arrange`` says; the slice fails when they do not "
+            "fit. One plate only, so not with ``plate=0``, and at most 400 objects with the copies."
+        ),
+    )
     # Bed plate override (sidecar maps to ``--curr-bed-type``). Mirrors the
     use_embedded_settings: bool = Field(
         default=False,
@@ -398,6 +409,8 @@ class SliceRequest(BaseModel):
             raise ValueError(MAP_LENGTH_REFUSAL)
         if self.use_embedded_settings and (self.nozzle_volume_type is not None or any(self.filament_map or ())):
             raise ValueError(EMBEDDED_NOZZLE_REFUSAL)
+        if self.copies > 1 and self.plate == 0:
+            raise ValueError("copies need one plate: pick a plate instead of slicing all of them")
         return self
 
 

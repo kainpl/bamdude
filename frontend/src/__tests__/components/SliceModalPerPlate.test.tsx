@@ -1,7 +1,7 @@
 /**
- * «One file per plate» under «Slice all plates» (upstream #2818): offered only for a project of several
- * plates sliced whole, and sent only with it. The nozzle preview is asked for it too – sliced one by one,
- * each plate keeps its own filament map.
+ * How much of a project one slice makes. «One file per plate» under «Slice all plates» (upstream #2818):
+ * offered only for a project of several plates sliced whole, and sent only with it. «Copies of the plate»
+ * (upstream #3865): for a 3MF's one plate, arranged by the slicer.
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -71,7 +71,7 @@ function serve(plates: number) {
   return slices;
 }
 
-function open() {
+function open(filename = 'Multi.3mf') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const Providers = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
@@ -86,7 +86,7 @@ function open() {
       </BrowserRouter>
     </QueryClientProvider>
   );
-  render(<SliceModal source={{ kind: 'libraryFile', id: 1, filename: 'Multi.3mf' }} onClose={() => undefined} />, {
+  render(<SliceModal source={{ kind: 'libraryFile', id: 1, filename }} onClose={() => undefined} />, {
     wrapper: Providers,
   });
 }
@@ -142,5 +142,65 @@ describe('SliceModal – one file per plate', () => {
     await ready(/^Slice$/);
     expect(screen.queryByLabelText('Slice all plates')).toBeNull();
     expect(perPlate()).toBeNull();
+  });
+});
+
+describe('SliceModal – copies of the plate', () => {
+  const copies = () => screen.findByLabelText(/^Copies of the plate/, undefined, { timeout: 5000 });
+  const arrange = () => screen.getByRole('checkbox', { name: /^Auto-arrange on the bed/ });
+  const slice = async (user: ReturnType<typeof userEvent.setup>) => {
+    await ready(/^Slice$/);
+    await user.click(screen.getByRole('button', { name: 'Slice' }));
+  };
+
+  it('sends the number, and shows the arrange the copies need as on', async () => {
+    const slices = serve(1);
+    const user = userEvent.setup();
+    open();
+    await user.clear(await copies());
+    await user.type(await copies(), '4');
+
+    expect(arrange()).toBeChecked();
+    expect(arrange()).toBeDisabled();
+    await slice(user);
+
+    await waitFor(() => expect(slices).toHaveLength(1));
+    expect(slices[0].copies).toBe(4);
+  });
+
+  it('sends nothing for one copy, and leaves the arrange to the person', async () => {
+    const slices = serve(1);
+    const user = userEvent.setup();
+    open();
+    await copies();
+    expect(arrange()).not.toBeChecked();
+    expect(arrange()).toBeEnabled();
+    await slice(user);
+
+    await waitFor(() => expect(slices).toHaveLength(1));
+    expect(slices[0]).not.toHaveProperty('copies');
+  });
+
+  it('is off for all plates, and its number stays for one', async () => {
+    const slices = serve(2);
+    const user = userEvent.setup();
+    open();
+    await user.clear(await copies());
+    await user.type(await copies(), '3');
+    await user.click(await allPlates());
+    expect(await copies()).toBeDisabled();
+    expect(arrange()).not.toBeChecked();
+    await slice(user);
+
+    await waitFor(() => expect(slices).toHaveLength(1));
+    expect(slices[0]).toMatchObject({ plate: 0 });
+    expect(slices[0]).not.toHaveProperty('copies');
+  });
+
+  it('is not offered for an STL, which has no plate', async () => {
+    serve(1);
+    open('Part.stl');
+    await screen.findByRole('checkbox', { name: /^Auto-arrange on the bed/ });
+    expect(screen.queryByLabelText(/^Copies of the plate/)).toBeNull();
   });
 });

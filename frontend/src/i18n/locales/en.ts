@@ -8367,6 +8367,8 @@ export default {
       forbidden: 'These filters need the right to view printers, so every profile is shown.',
       stale: 'The printers could not be read again. The lists are still narrowed by the last answer, which may be out of date.',
     },
+    copies: 'Copies of the plate',
+    copiesHint: 'Everything on the plate is repeated this many times on one bed, and the slicer arranges the copies. Painting, modifiers and object settings are kept.',
     autoOrient: 'Auto-orient objects',
     autoOrientHint: 'Let the slicer rotate each object onto its best-scoring orientation. Overrides how the model was laid out.',
     useEmbedded: "Use the file's built-in settings",

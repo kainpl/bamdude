@@ -187,6 +187,7 @@ from backend.app.services.mix_edits import (
     restore_after_remap,
 )
 from backend.app.services.order_filing import order_candidates, resolve_link
+from backend.app.services.plate_copies import PlateCopiesError, repeat_plate
 from backend.app.services.plate_summaries import cached_plates, plate_summary, split_types
 from backend.app.services.preview_artifacts import disk as preview_disk
 from backend.app.services.process_overrides import apply_process_overrides
@@ -3860,6 +3861,18 @@ async def _run_slicer_with_fallback(
         # A mix tuned in the dialog (G01·Н §10), for this slice only: into the copy every path
         # slices – profiles, as designed and the crash fallback alike – never the file.
         primary_bytes, mixes_edited = await asyncio.to_thread(apply_mix_edits, primary_bytes, list(request.mix_edits))
+    if request.copies > 1 and stop is None:
+        # Copies of the plate (upstream #3865), into the copy every path slices. They lie on top of each
+        # other until the slicer arranges them, which is forced on below; no preview asks about them.
+        if not is_3mf:
+            raise HTTPException(
+                status_code=400,
+                detail='Copies are for 3MF files. Use "Assemble project" to put several copies of a model on a plate.',
+            )
+        try:
+            primary_bytes = await asyncio.to_thread(repeat_plate, primary_bytes, request.plate or 1, request.copies)
+        except PlateCopiesError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if is_3mf:
         # #1881: preserve the source 3MF's support configuration on top of
         # the picked process preset. Bambu's shipped process presets set
@@ -3957,14 +3970,14 @@ async def _run_slicer_with_fallback(
     # ⚠️ UNION, not replacement: the cross-class case is a correctness measure
     # (the source's coordinate layout lands in the target's dead zone without
     # it), and a user who did not tick the box must not switch it off.
-    arrange = cross_class_arrange or request.auto_arrange
+    arrange = cross_class_arrange or request.auto_arrange or request.copies > 1
 
     # The arrange added for a class crossing can fail on its own (upstream #3945): the X2D's second
     # extruder stops 20.5 mm short of the left edge, so a 240 mm object from an A1 has no room in the
     # area both extruders reach and the CLI gives up "auto-arranging object(s)", while the object's own
     # position slices and prints. That slice is retried as laid out. An arrange the user ticked is
-    # theirs, so its failure is reported.
-    arrange_forced = cross_class_arrange and not request.auto_arrange
+    # theirs, so its failure is reported; copies need theirs, as laid out they are stacked.
+    arrange_forced = cross_class_arrange and not request.auto_arrange and request.copies == 1
 
     async def _keep_layout_if_arrange_fails(slice_call, **kwargs):
         try:
@@ -4353,6 +4366,16 @@ async def _run_slicer_with_fallback(
             # source file's original printer and hide the real problem — surface
             # the CLI's own reason instead. Only genuine sidecar/CLI crashes
             # (no rejection marker) fall through to the embedded-settings retry.
+            if request.copies > 1 and _arrange_failed(exc):
+                # The slicer says no more than that it could not arrange: with copies that is their number.
+                logger.info("%d copies of plate %d were not arranged: %s", request.copies, single_plate, exc)
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"The slicer could not arrange {request.copies} copies on the plate: they may not all fit. "
+                        "Try fewer copies."
+                    ),
+                ) from exc
             if isinstance(exc, SlicerCliRefusal):
                 # The sidecar (7) named the CLI's number: a refusal of the content, always.
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -4505,6 +4528,14 @@ async def _run_slicer_with_fallback(
     return result, used_embedded_settings
 
 
+async def _plates_to_redraw(request, sliced: bytes, source: bytes) -> list[int]:
+    """The plates whose picture, carried over from the source, shows what this slice changed."""
+    plates = set(await preview_disk(recoloured_plates, sliced, source))
+    if request.copies > 1:
+        plates.add(request.plate or 1)
+    return sorted(plates)
+
+
 async def slice_and_persist(
     db: AsyncSession,
     *,
@@ -4573,7 +4604,7 @@ async def slice_and_persist(
         sliced_bytes,
         model_bytes=model_bytes,
         source=preview_source,
-        redraw=await preview_disk(recoloured_plates, sliced_bytes, model_bytes),
+        redraw=await _plates_to_redraw(request, sliced_bytes, model_bytes),
     )
 
     # ⚠️ ``model_filename`` can be built from the source's embedded
@@ -4811,7 +4842,7 @@ async def slice_and_persist_as_archive(
     )
 
     await db.commit()
-    redraw = await preview_disk(recoloured_plates, result.content, model_bytes)
+    redraw = await _plates_to_redraw(request, result.content, model_bytes)
     result = result._replace(content=await sliced_preview(db, result.content, redraw=redraw))
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

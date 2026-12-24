@@ -7333,6 +7333,8 @@ export interface SliceRequest {
    * Unions with the automatic cross-nozzle-class arrange rather than
    * replacing it — an unticked box cannot switch that one off. */
   auto_arrange?: boolean;
+  /** 3MF only (#3865): copies of the one plate on the bed, repeated by the backend and arranged by the slicer. */
+  copies?: number;
   /** Run the slicer's auto-orientation pass, rotating each object onto its
    * best-scoring orientation. User-driven only; nothing turns it on by
    * itself, since rotating a deliberately laid-out model is not a change to

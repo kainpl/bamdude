@@ -155,6 +155,8 @@ FORWARDED_EXCEPTIONS = frozenset(
         "SlicerPresetUnresolvedError",
         "SlicerApiUnavailableError",
         "SlicerApiServerError",
+        # Copies of a plate (services/plate_copies): the slice answers ``detail=str(exc)``.
+        "PlateCopiesError",
         "OIDCIconError",
         # services/scheduled_drying: the routes answer ``detail=str(exc)``.
         "DryingRefused",

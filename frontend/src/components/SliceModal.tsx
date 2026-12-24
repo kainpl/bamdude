@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 
 import { Modal } from './Modal';
+import { NumberInput } from './NumberInput';
 import SlicerSettingsPanel, { type FilamentChoice } from './SlicerSettingsPanel';
 import type { SettingValue } from '../types/slicerSettings';
 import { useSlicerHealth, type SlicerKind } from '../hooks/useSlicerHealth';
@@ -325,6 +326,11 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // With all plates: each plate sliced on its own and saved as a file of its own (upstream #2818).
   const [onePerPlate, setOnePerPlate] = useState(false);
   const platesApart = sliceAllPlates && onePerPlate;
+  // Copies of the plate on one bed (upstream #3865), of a 3MF's one plate: the backend repeats its objects and
+  // the slicer arranges them, so the arrange is on, and shown as on, with more than one.
+  const [copies, setCopies] = useState(1);
+  const canCopy = /\.3mf$/i.test(source.filename);
+  const copying = canCopy && !sliceAllPlates && copies > 1;
 
   // The slicer this slice runs on (R7): the only reachable one, else the one a
   // person picked for this source, else the global preference. Only a
@@ -1399,7 +1405,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       const sending = data ? settle(data) : null;
       // The rows' Filament tabs, judged by the same slicer's tab (G01·Н §12).
       const filament = filamentWork && panelSlicer !== null ? await loadSlicerFilamentData(panelSlicer) : null;
-      const body = { ...sliceBody(data, sending), ...filamentFields(filament) };
+      const body = { ...sliceBody(data, sending), ...filamentFields(filament), ...(copying ? { copies } : {}) };
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }
@@ -1725,9 +1731,9 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
             <label className="flex items-start gap-2 text-sm text-bambu-gray cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={autoArrange}
+                checked={autoArrange || copying}
                 onChange={(e) => setAutoArrange(e.target.checked)}
-                disabled={isEnqueuing}
+                disabled={isEnqueuing || copying}
                 className="accent-bambu-green mt-0.5 cursor-pointer"
               />
               <span>
@@ -1748,6 +1754,23 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                 <span className="block text-xs text-bambu-gray/70">{t('slice.autoOrientHint')}</span>
               </span>
             </label>
+            {canCopy && (
+              <label className="flex items-start gap-2 text-sm text-bambu-gray select-none">
+                <NumberInput
+                  value={copies}
+                  onChange={setCopies}
+                  min={1}
+                  max={100}
+                  integer
+                  disabled={isEnqueuing || sliceAllPlates}
+                  className="w-16 px-2 py-0.5 rounded bg-bambu-dark border border-bambu-dark-tertiary text-white text-sm disabled:opacity-50"
+                />
+                <span>
+                  {t('slice.copies')}
+                  <span className="block text-xs text-bambu-gray/70">{t('slice.copiesHint')}</span>
+                </span>
+              </label>
+            )}
             {canUseEmbedded && (
               <label className="flex items-start gap-2 text-sm text-bambu-gray cursor-pointer select-none">
                 <input
