@@ -161,6 +161,7 @@ FORWARDED_EXCEPTIONS = frozenset(
         "ObjectRotationError",
         "ModelLayoutError",
         "ObjectOffBedError",
+        "_NothingOnPlateError",
         "OIDCIconError",
         # services/scheduled_drying: the routes answer ``detail=str(exc)``.
         "DryingRefused",
