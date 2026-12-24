@@ -60,7 +60,7 @@ def _three_mf(
 
 
 def test_only_the_mesh_itself_is_read_vertex_by_vertex(monkeypatch):
-    """The other walks over a document – object types, the build list – take it without its mesh."""
+    """The other walks over a document – its build list, object types, the edit – take it without its mesh."""
     from backend.app.services import model_orientation
 
     seen: list[bytes] = []
@@ -73,7 +73,7 @@ def test_only_the_mesh_itself_is_read_vertex_by_vertex(monkeypatch):
 
     apply_object_rotations(source, "objects.3mf", [ObjectRotation(instance_index=1, z=90)])
 
-    assert len(seen) == 2
+    assert len(seen) == 3
     assert all(b"<vertex " not in xml and b"<triangle " not in xml for xml in seen)
     assert all(xml.count(b"<object ") == 2 and b"<build>" in xml for xml in seen)
 

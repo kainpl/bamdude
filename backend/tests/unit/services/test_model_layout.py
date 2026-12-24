@@ -921,8 +921,8 @@ def _settings(model: bytes) -> dict:
 
 @pytest.mark.parametrize("old, new", [(256, 180), (180, 350)])
 @pytest.mark.parametrize("plate", [0, 1, 4])
-def test_every_plate_lands_on_the_new_beds_grid(old, new, plate):
-    """The slicer counts the plates by the bed the file names, also those that are not sliced."""
+def test_a_sliced_plate_lands_on_the_new_beds_grid(old, new, plate):
+    """The slicer counts the plates by the bed the file names."""
     model = _plates([[(90, 90)]] * 5, bed=old)
     before = _on_plates(model, old)
 
@@ -930,7 +930,8 @@ def test_every_plate_lands_on_the_new_beds_grid(old, new, plate):
 
     # A larger bed keeps the place against the middle; on a smaller one a lone object is the middle.
     expected = [[x + (new - old) / 2, y + (new - old) / 2] if new > old else [new / 2, new / 2] for x, y in before]
-    np.testing.assert_allclose(_on_plates(result, new), expected, atol=1e-3)
+    sliced = slice(None) if plate == 0 else slice(plate - 1, plate)
+    np.testing.assert_allclose(_on_plates(result, new)[sliced], expected[sliced], atol=1e-3)
 
 
 def test_the_copy_names_the_new_bed_and_nothing_else_of_the_printer():
@@ -977,17 +978,45 @@ def test_two_nozzles_middle_is_what_both_reach_only_for_bambu_studio(by_reach, e
     np.testing.assert_allclose(move, [*expected, 0])
 
 
-def test_a_plate_that_is_not_sliced_never_stops_the_slice():
-    """Its spread-out objects have no room on the small bed: they go out of the way of the other plates."""
+@pytest.mark.parametrize("new", [180, 350])
+def test_a_plate_that_is_not_sliced_is_set_aside_unmeasured(new, monkeypatch):
+    """No slicer keeps it in the result: it neither stops the slice nor costs the time its mesh takes."""
     model = _plates([[(90, 90)], [(1, 90), (255, 90)], [(90, 90)]], bed=256)
+    real, read = model_layout._item_bounds, []
+    monkeypatch.setattr(model_layout, "_item_bounds", lambda r, i, *a, **k: read.append(i) or real(r, i, *a, **k))
 
-    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=1, printer=_printer(180))
+    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(new)), plate=1, printer=_printer(new))
 
-    places = _on_plates(result, 180)
-    assert places[0] == [90, 90] and places[3] == [90, 90]
-    assert all(x < -1000 for x, _y in places[1:3])
-    with pytest.raises(ObjectOffBedError, match="Plate 2"):
-        lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=0, printer=_printer(180))
+    assert set(read) <= {0}
+    monkeypatch.setattr(model_layout, "_item_bounds", real)
+    places = _on_plates(result, new)
+    assert places[0] == ([90, 90] if new == 180 else [138, 139])
+    assert all(x < -1000 for x, _y in places[1:])
+
+
+def test_an_object_that_prints_nothing_is_no_reason_to_refuse():
+    """Made of modifiers only: the slicer passes it over too."""
+    parts = _assembly_with_nonprinted_parts()
+    assert model_layout._three_mf_instances(parts, None, whole_plates=True)
+    out = BytesIO()
+    with zipfile.ZipFile(BytesIO(parts)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "Metadata/model_settings.config":
+                data = data.replace(b'subtype="normal_part"', b'subtype="modifier_part"')
+            target.writestr(info, data)
+    assert model_layout._three_mf_instances(out.getvalue(), None, whole_plates=True) == []
+
+
+def test_the_copy_names_the_new_printers_head():
+    """A plate printed object by object is laid out anew by the slicer when the file names another head."""
+    old = {"extruder_clearance_height_to_rod": "34", "extruder_clearance_radius": "57"}
+    new = {"extruder_clearance_height_to_rod": "25", "extruder_clearance_max_radius": "73"}
+    model = _plates([[(90, 90)]], bed=256, settings=old)
+
+    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=1, printer=_printer(180, **new))
+
+    assert {key: value for key, value in _settings(result).items() if "clearance" in key} == new
 
 
 def test_an_object_no_plate_lists_goes_with_the_plate_it_stands_on():

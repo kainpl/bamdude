@@ -91,7 +91,8 @@ async def printer_values(service, printer_json: str) -> dict:
         own = None
     own = own if isinstance(own, dict) else {}
     bed = bed_shape_from_profile(own)
-    if bed is not None and (bed.height is not None or not own.get("inherits")):
+    complete = bed is not None and bed.height is not None and "extruder_clearance_height_to_rod" in own
+    if complete or (bed is not None and not own.get("inherits")):
         return own
     resolved = (await service.resolve_profile(printer_json, "machine")).values
     return {**resolved, "name": own.get("name") or resolved.get("name")} if isinstance(resolved, dict) else own
@@ -174,7 +175,7 @@ async def laid_out(
 
     Raises ``PlacementError``.
     """
-    from backend.app.services.model_layout import BedChange, lay_out_for_bed, validate_model_layout
+    from backend.app.services.model_layout import BedChange, lay_out_for_bed, name_the_head, validate_model_layout
 
     is_3mf = model_filename.lower().endswith(".3mf")
     if not edits and not other_printer:
@@ -247,6 +248,8 @@ async def laid_out(
                     "printer's. Turn on auto-arrange."
                 ) from exc
             logger.warning("The plates of %s are not checked against the new bed: %s", model_filename, exc)
+    elif other_printer and any(moves(edit) for edit in edits):
+        model_bytes = await asyncio.to_thread(name_the_head, model_bytes, printer)
     return model_bytes, model_filename
 
 

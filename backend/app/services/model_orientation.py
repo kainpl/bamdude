@@ -270,6 +270,18 @@ def _pivot_adjustment(points: np.ndarray, rotation: ObjectRotation) -> tuple[np.
     return matrix, float(low[2] - rotated[:, 2].min())
 
 
+def rewritten(archive: zipfile.ZipFile, documents: dict[str, bytes]) -> bytes:
+    """A copy of the package with ``documents`` in place of its own.
+
+    For the slicer alone, so packed fast rather than small: a large project takes seconds either way.
+    """
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for info in archive.infolist():
+            target.writestr(info, documents.get(info.filename) or archive.read(info), compresslevel=1)
+    return out.getvalue()
+
+
 class _ThreeMFRotator:
     """``sliced``: a file with G-code may be read too – its plates only change beds, no object of it is edited."""
 
@@ -292,11 +304,11 @@ class _ThreeMFRotator:
         if not self.main_path:
             raise ObjectRotationError("The 3MF has no 3D model document")
         try:
-            root_objects, self.build = _parse_model_file(self.archive, self.main_path)
+            model_xml = self.archive.read(self.main_path)
+            # The build list alone; the meshes of this document are read when an object's bounds are asked for.
+            _objects, self.build = _parse_model_file(self.archive, self.main_path, _without_meshes(model_xml))
         except (KeyError, ValueError, *_UNREADABLE_ZIP) as exc:
             raise ObjectRotationError(f"Could not read 3MF model document {self.main_path}") from exc
-        self.documents[self.main_path] = root_objects
-        model_xml = self.archive.read(self.main_path)
         self.document_units_per_mm = _model_units_per_mm(model_xml)
         self.units_per_mm[self.main_path] = self.document_units_per_mm
         self.placements_seen = 0
@@ -542,11 +554,7 @@ class _ThreeMFRotator:
         return {index for index, item in enumerate(items) if re.search(rb"""\bprintable\s*=\s*["']0["']""", item)}
 
     def _rewritten(self, documents: dict[str, bytes]) -> bytes:
-        out = BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
-            for info in self.archive.infolist():
-                target.writestr(info, documents.get(info.filename) or self.archive.read(info))
-        return out.getvalue()
+        return rewritten(self.archive, documents)
 
 
 def _rotate_binary_stl(model_bytes: bytes, rotation: ObjectRotation) -> bytes | None:

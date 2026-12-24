@@ -372,8 +372,8 @@ def _transform(attr: str | None):
     return matrix
 
 
-def _parse_model_file(zf: zipfile.ZipFile, path: str) -> tuple[dict[str, _Object3MF], list]:
-    """Every object in one model file, and its build items (root file only).
+def _parse_model_file(zf: zipfile.ZipFile, path: str, xml: bytes | None = None) -> tuple[dict[str, _Object3MF], list]:
+    """Every object in one model file, and its build items (root file only). ``xml``: read this in its place.
 
     Streamed straight out of the zip and each element dropped as soon as it is
     read, so memory holds the numbers collected rather than the file or an XML
@@ -398,7 +398,7 @@ def _parse_model_file(zf: zipfile.ZipFile, path: str) -> tuple[dict[str, _Object
     components: list = []
     checked_doctype = False
 
-    with zf.open(path) as source:
+    with zf.open(path) if xml is None else io.BytesIO(xml) as source:
         parse = etree.iterparse(
             source,
             events=("end",),

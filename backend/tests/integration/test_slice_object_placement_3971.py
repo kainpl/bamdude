@@ -65,6 +65,17 @@ def settings_of(model_bytes: bytes) -> dict:
         return json.loads(zf.read("Metadata/project_settings.config"))
 
 
+def with_settings(source: bytes, **settings) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "Metadata/project_settings.config":
+                data = json.dumps(json.loads(data) | settings)
+            dst.writestr(info, data)
+    return out.getvalue()
+
+
 class Slicer(Sidecar):
     """``bed``: the side of the printer preset's bed, or None when the preset does not resolve.
 
@@ -330,6 +341,51 @@ async def test_a_renumbered_copy_is_moved_from_the_files_own_bed(slicer, x):
     )
 
     assert placed(model)[0][9:] == [x, x, 0]
+
+
+@pytest.mark.parametrize("slicer", ["bambu_studio", "orcaslicer"])
+@pytest.mark.parametrize("moved", [True, False])
+async def test_a_moved_object_stays_on_a_plate_printed_object_by_object(slicer, moved):
+    """Beds of one size, heads of two: the slicer lays such a plate out anew when the file names the old head.
+
+    Without a move that is the slicer's business; with one the place is the person's.
+    """
+    from backend.app.schemas.slicer import ObjectRotation
+    from backend.app.services.object_placement import apply_edits, laid_out
+
+    source = with_settings(project([(50, 50)], bed=256), extruder_clearance_height_to_rod="34")
+    edits = [ObjectRotation(instance_index=0, translate_x_mm=5 if moved else 0, z=90)]
+    printer = {"name": A1, "printable_area": square(256), "extruder_clearance_height_to_rod": "25"}
+    model, _name = await laid_out(
+        await apply_edits(source, "m.3mf", edits),
+        source_bytes=source,
+        service=Slicer(bed=256),
+        slicer=slicer,
+        model_filename="m.3mf",
+        edits=edits,
+        plate=1,
+        printer_json=json.dumps(printer),
+        process_json="{}",
+        process_values=None,
+        filament_jsons=["{}"],
+        slots={1: {1}},
+        other_printer=True,
+    )
+
+    assert settings_of(model)["extruder_clearance_height_to_rod"] == ("25" if moved else "34")
+    assert settings_of(model)["printer_model"] == H2D
+
+
+async def test_a_custom_preset_is_asked_for_what_it_does_not_say():
+    """A preset of one's own states what it changes: the rest of the bed is its parent's."""
+    from backend.app.services.object_placement import printer_values
+
+    own = {"name": "Mine", "inherits": H2D, "printable_area": square(256), "printable_height": "200"}
+
+    values = await printer_values(Slicer(bed=350), json.dumps(own))
+
+    assert values["name"] == "Mine"
+    assert values["printable_area"] == square(350)  # as the stand-in resolves it
 
 
 # --- A 3MF that is not a project of the slicer: the slicer lays its objects out by itself ----------

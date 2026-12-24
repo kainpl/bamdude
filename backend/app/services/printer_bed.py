@@ -25,6 +25,16 @@ BED_KEYS = (
     "extruder_printable_height",
 )
 
+# What they say of the room the head needs. A plate printed object by object is laid out anew by both slicers
+# when the file names another printer's (Bambu Studio's names, then OrcaSlicer's own).
+HEAD_KEYS = (
+    "extruder_clearance_height_to_rod",
+    "extruder_clearance_height_to_lid",
+    "extruder_clearance_max_radius",
+    "extruder_clearance_dist_to_rod",
+    "extruder_clearance_radius",
+)
+
 
 @dataclass(frozen=True)
 class BedShape:
