@@ -42,22 +42,6 @@ function parseMaterialFromName(name: string): string | null {
   return null;
 }
 
-// Extract vendor from preset name (text before the material type)
-function parseVendorFromName(name: string): string | null {
-  // Strip printer/nozzle suffix first (e.g. "@BBL X1C")
-  const clean = name.replace(/@.+$/, '').trim();
-  const upper = clean.toUpperCase();
-  for (const mat of MATERIAL_TYPES) {
-    const idx = upper.indexOf(mat);
-    if (idx > 0) {
-      const vendor = clean.slice(0, idx).trim();
-      // Skip if vendor looks like a generic prefix (e.g., "Generic", "Bambu")
-      if (vendor && vendor.length > 1) return vendor;
-    }
-  }
-  return null;
-}
-
 function PresetCard({
   preset,
   onDelete,
@@ -75,8 +59,8 @@ function PresetCard({
   // Resolve material type: DB field → parse from name
   const material = preset.filament_type || parseMaterialFromName(preset.name);
 
-  // Resolve vendor: DB field → parse from name
-  const vendor = preset.filament_vendor || parseVendorFromName(preset.name);
+  // Only what the preset carries: its name often starts with a printer, not a vendor
+  const vendor = preset.filament_vendor;
 
   // Parse colour for swatch - try explicit colour, then fall back to material type
   let colourHex: string | null = null;
@@ -126,7 +110,7 @@ function PresetCard({
                   {material}
                 </span>
               )}
-              {/* 3) Vendor - fallback to name parsing */}
+              {/* 3) Vendor */}
               {vendor && (
                 <span className="text-xs text-bambu-gray">{vendor}</span>
               )}

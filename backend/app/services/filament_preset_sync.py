@@ -24,7 +24,7 @@ from backend.app.models.user import User
 from backend.app.models.user_filament import UserFilamentFamily, UserFilamentPreset
 from backend.app.services import cloud_credentials
 from backend.app.utils import filament_catalog as catalog
-from backend.app.utils.slicer_strings import first_slicer_string
+from backend.app.utils.slicer_strings import first_slicer_string, preset_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,8 @@ async def _upsert_family(
     )
     if existing:
         existing.orphaned = False
+        if vendor and not existing.vendor:
+            existing.vendor = vendor  # its first preset named none
         return False
     db.add(
         UserFilamentFamily(
@@ -244,7 +246,7 @@ async def sync_bambu_presets_for_user(db: AsyncSession, user: User | None) -> Sy
             "name": row.get("name") or "",
             "family_filament_id": row.get("filament_id"),  # pre-resolved by the cloud
             "base_ref": row.get("base_id"),
-            "vendor": row.get("filament_vendor"),
+            "vendor": preset_vendor(row.get("filament_vendor")),
             "filament_type": row.get("filament_type"),
             "nozzle_temp_min": temps[0] if len(temps) > 0 else None,
             "nozzle_temp_max": temps[1] if len(temps) > 1 else None,
@@ -364,7 +366,7 @@ async def sync_orca_presets_for_user(db: AsyncSession, user: User | None) -> Syn
             "name": profile.get("name") or content.get("name") or "",
             "family_filament_id": _orca_family_id(content, siblings),
             "base_ref": content.get("inherits") or None,
-            "vendor": _scalar(content.get("filament_vendor")),
+            "vendor": preset_vendor(content.get("filament_vendor")),
             "filament_type": _scalar(content.get("filament_type")),
             "nozzle_temp_min": _int_or_none(_scalar(content.get("nozzle_temperature_range_low"))),
             "nozzle_temp_max": _int_or_none(_scalar(content.get("nozzle_temperature_range_high"))),
@@ -433,7 +435,7 @@ async def absorb_local_preset(db: AsyncSession, preset) -> None:
         "name": preset.name,
         "family_filament_id": str(fid) if fid else None,
         "base_ref": content.get("inherits") or None,
-        "vendor": _scalar(content.get("filament_vendor")) or preset.filament_vendor,
+        "vendor": preset_vendor(content.get("filament_vendor")),
         "filament_type": _scalar(content.get("filament_type")) or preset.filament_type,
         "nozzle_temp_min": preset.nozzle_temp_min,
         "nozzle_temp_max": preset.nozzle_temp_max,

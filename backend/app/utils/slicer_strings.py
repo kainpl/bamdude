@@ -31,6 +31,20 @@ def first_slicer_string(raw: object) -> str | None:
     return next((s.strip() for s in slicer_strings(raw)), None)
 
 
+# Both slicers' default of ``filament_vendor``: a filament nobody gave a vendor.
+UNDEFINED_VENDOR = "(Undefined)"
+
+
+def preset_vendor(raw: object) -> str | None:
+    """The vendor a filament preset's ``filament_vendor`` names, or None.
+
+    Never read from the preset's name: a person names their own after the
+    printer as well ("A1 Mini Sunlu PETG").
+    """
+    vendor = first_slicer_string(raw)
+    return None if vendor == UNDEFINED_VENDOR else vendor
+
+
 def unescape_strings_cstyle(text: str) -> list[str] | None:
     """Port of OrcaSlicer's ``unescape_strings_cstyle`` (libslic3r/Config.cpp).
 

@@ -61,7 +61,7 @@ from backend.app.services.orca_cloud import (
     OrcaCloudError,
     OrcaCloudService,
 )
-from backend.app.utils.slicer_strings import first_slicer_string
+from backend.app.utils.slicer_strings import preset_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +124,7 @@ def _orca_to_setting(orca_profile: dict) -> OrcaProfileMeta | None:
         # Every profile that lives in the user's Orca Cloud account is by
         # definition user-authored; bundled defaults aren't synced.
         is_custom=True,
-        filament_vendor=first_slicer_string(content.get("filament_vendor")),
+        filament_vendor=preset_vendor(content.get("filament_vendor")),
     )
 
 

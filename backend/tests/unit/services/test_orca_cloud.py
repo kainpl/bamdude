@@ -582,4 +582,4 @@ def test_an_orca_filament_preset_names_the_vendor_it_carries():
         return _orca_to_setting({"id": "u-1", "name": "X", "content": {"type": "filament", **content}}).filament_vendor
 
     assert vendor(filament_vendor=["Sunlu"]) == vendor(filament_vendor='"Sunlu"') == "Sunlu"
-    assert vendor(filament_vendor=[""]) is vendor() is None
+    assert vendor(filament_vendor=[""]) is vendor(filament_vendor=["(Undefined)"]) is vendor() is None

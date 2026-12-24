@@ -61,7 +61,7 @@ from backend.app.services.bambu_cloud_credentials import (  # noqa: F401
     renew_or_invalidate,
 )
 from backend.app.utils.filament_ids import filament_id_to_setting_id
-from backend.app.utils.slicer_strings import first_slicer_string
+from backend.app.utils.slicer_strings import preset_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -532,7 +532,7 @@ async def get_slicer_settings(
                         user_id=s.get("user_id"),
                         updated_time=s.get("updated_time"),
                         is_custom=True,
-                        filament_vendor=first_slicer_string(s.get("filament_vendor")),
+                        filament_vendor=preset_vendor(s.get("filament_vendor")),
                     )
                 )
             # Public (default) presets
@@ -546,7 +546,7 @@ async def get_slicer_settings(
                         user_id=s.get("user_id"),
                         updated_time=s.get("updated_time"),
                         is_custom=False,
-                        filament_vendor=first_slicer_string(s.get("filament_vendor")),
+                        filament_vendor=preset_vendor(s.get("filament_vendor")),
                     )
                 )
             setattr(result, our_type, parsed)

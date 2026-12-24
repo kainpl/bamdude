@@ -339,6 +339,7 @@ async def test_a_filament_preset_names_the_vendor_it_carries(async_client, db_se
         {"setting_id": "P2", "name": "P1S Sunlu PETG", "filament_vendor": ["Sunlu"]},
         {"setting_id": "P3", "name": "X2D Sunlu PETG", "filament_vendor": None},
         {"setting_id": "P4", "name": "Sunlu PETG"},
+        {"setting_id": "P5", "name": "My PETG", "filament_vendor": "(Undefined)"},
     ]
     listing = {**LISTING, "filament": {"private": own, "public": []}}
     bambu({("GET", SETTINGS): (200, listing)})
@@ -346,4 +347,4 @@ async def test_a_filament_preset_names_the_vendor_it_carries(async_client, db_se
     response = await async_client.get("/api/v1/cloud/filaments")
 
     assert response.status_code == 200, response.text
-    assert [preset["filament_vendor"] for preset in response.json()] == ["Sunlu", "Sunlu", None, None]
+    assert [preset["filament_vendor"] for preset in response.json()] == ["Sunlu", "Sunlu", None, None, None]
