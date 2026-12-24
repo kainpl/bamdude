@@ -38,6 +38,7 @@ async function fixture(t, tls) {
     let result;
     if (body.method === 'initialize') result = {
       protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: 'BamDude', version: 'test' },
+      ...(state.instructions ? { instructions: state.instructions } : {}),
     };
     else if (body.method === 'tools/list') result = { tools: state.tools ?? tools };
     else if (body.method === 'tools/call') result = {
@@ -109,6 +110,13 @@ test('non-loopback HTTP requires literal opt-in without weakening TLS or endpoin
   for (const url of ['http://user:pass@farm.lan/mcp', 'http://farm.lan/mcp?key=x', 'http://farm.lan/mcp#x', 'http://farm.lan/other', 'file:///mcp']) {
     assert.throws(() => configuration({ ...optedIn, BAMDUDE_MCP_URL: url }), /invalid_endpoint/);
   }
+});
+
+test('the server\'s instructions reach the host, and a server without any is accepted', async t => {
+  const farm = await fixture(t);
+  assert.equal((await client(t, farm)).client.getInstructions(), undefined);
+  farm.state.instructions = 'Read the guide first.';
+  assert.equal((await client(t, farm)).client.getInstructions(), 'Read the guide first.');
 });
 
 test('real stdio host discovers tools, calls guide and reads resource/prompt; two keys stay separate', async t => {

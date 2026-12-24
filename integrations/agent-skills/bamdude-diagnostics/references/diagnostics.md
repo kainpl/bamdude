@@ -29,6 +29,52 @@ expose only `/mcp`, without the BamDude UI or REST API.
 To disconnect fully: revoke the key in BamDude first, remove the plugin or
 extension from the client next, and optionally disable MCP in BamDude.
 
+## The tools
+
+The tool list says in one line what each tool reads; this guide says how to use
+it. `bamdude_get_capabilities` names the tools this key has, the contracts, the
+limits and the currency. `bamdude_get_usage_guide` returns this guide, and with
+`section="reports"` the reports data map, which describes the tools for prints,
+filament, products, orders, stock, customers and maintenance figures.
+
+| Tool | Arguments | Rights and use |
+| --- | --- | --- |
+| `bamdude_get_farm_overview` | `limit`, `cursor` | `printers:read`. Cached state of printers and queues; asks no hardware. |
+| `bamdude_inspect_printer` | `printer_id` | `printers:read`; its queue needs `queue:read_all`, its plugs `smart_plugs:read`. Takes no picture. |
+| `bamdude_get_system_health` | none | `system:read`, a key without a printer limit. Runs no active probe. |
+| `bamdude_get_print_timeline` | `archive_id`, optional `from`, `to` | `printers:read`, `archives:read_all`. |
+| `bamdude_inspect_energy` | `printer_id`, `from`, `to` (at most 31 days) | `printers:read`, `archives:read_all`, `smart_plugs:read`, `stats:read`. |
+| `bamdude_get_period_summary` | `from`, `to` (at most 31 days), `timezone`, optional `printer_ids` | `printers:read`, `archives:read_all`, `stats:read`. |
+| `bamdude_list_state_issues` | optional `printer_id` | `system:read`, `printers:read`, `queue:read_all`, `archives:read_all`. |
+| `bamdude_explain_recovery` | `printer_id`, `kind`, `target_id`, optional `action` | The same four rights. `kind` and `target_id` come from a listed issue. Creates no preview. |
+| `bamdude_read_logs` | `from`, `to` (at most 1 day), optional `component`, `level`, `search` (literal) | `settings:read`, `printers:read`, the key's log opt-in, no printer limit. |
+| `bamdude_search_orders`, `bamdude_get_order_progress`, `bamdude_get_order_work` | see *Orders and production progress* | see there |
+| `bamdude_get_camera_snapshot` | `printer_id`, optional `max_size` | `printers:read`, `camera:view`, the key's camera opt-in; see *Look at a printer now*. |
+
+`from` and `to` need an offset; `to` is exclusive. A page takes `limit` (at most
+100) and the `cursor` of the page before it, with the same other arguments.
+
+## Reading an answer
+
+Every tool answers with the same envelope. `data` holds the figures.
+
+- `contract_version`, `request_id`, `generated_at`; `collection_started_at` and
+  `collection_finished_at` bound the read.
+- `coverage`: `complete`, `missing` (what was left out, by code), `truncated`.
+- `next_cursor`: the next page, null on the last one. `warnings`: codes to respect.
+- `evidence`: what the facts rest on. Each has an `id`, its `source`,
+  `observed_at` (null when unknown), `collected_at` (when BamDude read it, not
+  when it happened), `freshness` (`fresh`, `stale`, `unknown`) and `coverage`.
+- `findings`: what the server itself noticed. Each has a `code`, `severity`
+  (`info`, `warning`, `error`), `certainty` (`observed`, `inferred`,
+  `insufficient_evidence`), `evidence_ids`, an `explanation`,
+  `missing_evidence` and `next_steps`. A step has an `action_kind` (`observe`,
+  `open_ui`, `ask_operator`), an `explanation` and sometimes a `ui_link`.
+  A finding that is not `observed` is a hypothesis. No findings is not proof
+  that nothing is wrong.
+
+A refusal carries a `code`, a `message` and `retryable`.
+
 ## Diagnose
 
 Read capabilities before every investigation. The base module supplies only

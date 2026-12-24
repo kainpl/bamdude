@@ -29,17 +29,15 @@ class OrderWorkInput(PageInput):
 
 
 TOOLS = (
-    Tool(
-        "bamdude_search_orders", "Find orders by literal name or order code; no filename inference.", SearchOrdersInput
-    ),
+    Tool("bamdude_search_orders", "Find orders by name or code (OR-…).", SearchOrdersInput),
     Tool(
         "bamdude_get_order_progress",
-        "Read an order's canonical plan, QC provenance, stock receipts and remaining quantities. Whole-order access required.",
+        "One order's plan, checked output, stock receipts and what remains.",
         OrderProgressInput,
     ),
     Tool(
         "bamdude_get_order_work",
-        "Read order-linked running claims and pending work in both queues; claims are not physical print proof.",
+        "Running and queued jobs, of one order or of the farm.",
         OrderWorkInput,
     ),
 )
