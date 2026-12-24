@@ -184,6 +184,14 @@ def _local_name(element: etree._Element) -> str:
     return etree.QName(element).localname if isinstance(element.tag, str) else ""
 
 
+_MESH_BODY = re.compile(rb"(<((?:[\w.-]+:)?(?:vertices|triangles))\b[^>]*(?<!/)>).*?(</\2\s*>)", re.DOTALL)
+
+
+def _without_meshes(model_xml: bytes) -> bytes:
+    """The document with empty meshes: a walk that asks nothing of them takes seconds less per million vertices."""
+    return _MESH_BODY.sub(rb"\1\3", model_xml)
+
+
 def _model_object_types(archive: zipfile.ZipFile, path: str) -> dict[str, str]:
     """Read 3MF object types without changing the thumbnail parser's semantics.
 
@@ -193,7 +201,7 @@ def _model_object_types(archive: zipfile.ZipFile, path: str) -> dict[str, str]:
     """
     object_types: dict[str, str] = {}
     stream = etree.iterparse(
-        BytesIO(archive.read(path)),
+        BytesIO(_without_meshes(archive.read(path))),
         events=("end",),
         resolve_entities=False,
         no_network=True,
@@ -263,10 +271,12 @@ def _pivot_adjustment(points: np.ndarray, rotation: ObjectRotation) -> tuple[np.
 
 
 class _ThreeMFRotator:
-    def __init__(self, archive: zipfile.ZipFile):
+    """``sliced``: a file with G-code may be read too – its plates only change beds, no object of it is edited."""
+
+    def __init__(self, archive: zipfile.ZipFile, *, sliced: bool = False):
         self.archive = archive
         self.names = set(archive.namelist())
-        if any(name.lower().endswith(".gcode") for name in self.names):
+        if not sliced and any(name.lower().endswith(".gcode") for name in self.names):
             raise ObjectRotationError(
                 "This 3MF is already sliced, so its objects cannot be turned or moved. Use the project it was sliced from."
             )
@@ -432,7 +442,7 @@ class _ThreeMFRotator:
         build = None
         try:
             stream = etree.iterparse(
-                BytesIO(source),
+                BytesIO(_without_meshes(source)),
                 events=("end",),
                 resolve_entities=False,
                 no_network=True,

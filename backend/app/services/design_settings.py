@@ -223,6 +223,25 @@ def file_slicer(zf: zipfile.ZipFile) -> str | None:
     return None
 
 
+def slicers_keeping_places(zf: zipfile.ZipFile) -> list[str]:
+    """The slicers that leave a 3MF's objects where the file puts them.
+
+    A slicer does it for a project of its own kind, told by the model's metadata; the objects of any other
+    3MF – a CAD program's – it lays out itself, whatever place the file gives them. Bambu Studio knows its own
+    mark alone, OrcaSlicer both.
+    """
+    model = _head(zf, _MODEL)
+    if model is None or "<resources" not in model:
+        return ["bambu_studio", "orcaslicer"]  # not said: the slicer decides, as before
+    marks = dict(re.findall(r'<metadata\b[^>]*?\bname="([^"]*)"[^>]*>([^<]*)', model.split("<resources", 1)[0]))
+    application = marks.get("Application", "")
+    if application.startswith("BambuStudio-"):
+        return ["bambu_studio", "orcaslicer"]
+    if application.startswith("OrcaSlicer-") or marks.get("OrcaSlicer"):
+        return ["orcaslicer"]
+    return []
+
+
 def overrides_from_config(config: Any) -> list[DesignOverride]:
     """``extract_design_process_overrides`` on an already-parsed config dict."""
     if not isinstance(config, dict):

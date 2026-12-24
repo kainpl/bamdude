@@ -83,7 +83,12 @@ from backend.app.services import (
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
-from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
+from backend.app.services.design_settings import (
+    filament_overrides_from_config,
+    file_slicer,
+    overrides_from_config,
+    slicers_keeping_places,
+)
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.export import write_archive_export
 from backend.app.services.library_helpers import (
@@ -3764,6 +3769,8 @@ async def get_archive_plates(
     design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
+    # The slicers that leave the objects where the file puts them; another one places them itself (#3971).
+    places_kept_by: list[str] | None = None
     # The bed the file was prepared for, for the preview grid (upstream #3813).
     build_volume: dict[str, float] | None = None
     try:
@@ -3783,6 +3790,7 @@ async def get_archive_plates(
                     design_overrides = []
                     design_filament_overrides = {}
             design_slicer = file_slicer(zf)
+            places_kept_by = slicers_keeping_places(zf)
     except Exception:
         pass
     # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
@@ -3828,6 +3836,7 @@ async def get_archive_plates(
             "design_overrides": design_overrides,
             "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
+            "places_kept_by": places_kept_by,
         }
 
     # Slow path: open ZIP + parse. Used for archives created before m023 ran.
@@ -3869,6 +3878,7 @@ async def get_archive_plates(
         "design_overrides": design_overrides,
         "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
+        "places_kept_by": places_kept_by,
     }
 
 

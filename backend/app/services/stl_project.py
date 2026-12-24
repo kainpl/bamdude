@@ -14,6 +14,8 @@ from xml.sax.saxutils import quoteattr
 
 import numpy as np
 
+from backend.app.services.printer_bed import BED_KEYS
+
 _CONTENT_TYPES = (
     '<?xml version="1.0" encoding="UTF-8"?>\n'
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -29,16 +31,7 @@ _RELS = (
 )
 # What the project says of the printer: Bambu Studio crashes on a project that names none, and a bed other
 # than the slice's own would have the plate moved.
-_PRINTER_KEYS = (
-    "printable_area",
-    "printable_height",
-    "bed_exclude_area",
-    "extruder_printable_area",
-    "extruder_printable_height",
-    "printer_model",
-    "printer_variant",
-    "nozzle_diameter",
-)
+_PRINTER_KEYS = (*BED_KEYS, "printer_model", "printer_variant", "nozzle_diameter")
 
 
 def _mesh_xml(vertices: np.ndarray, faces: np.ndarray) -> str:

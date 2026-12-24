@@ -90,7 +90,8 @@ async def printer_values(service, printer_json: str) -> dict:
     except json.JSONDecodeError:
         own = None
     own = own if isinstance(own, dict) else {}
-    if bed_shape_from_profile(own) is not None:
+    bed = bed_shape_from_profile(own)
+    if bed is not None and (bed.height is not None or not own.get("inherits")):
         return own
     resolved = (await service.resolve_profile(printer_json, "machine")).values
     return {**resolved, "name": own.get("name") or resolved.get("name")} if isinstance(resolved, dict) else own
@@ -142,15 +143,11 @@ def prime_towers(
     return towers
 
 
-def _slicer_moves_plates(slicer: str, printer: dict, process_values: dict | None) -> bool:
-    """Whether the slicer puts the plates on the new bed itself (``model_layout.BedChange``)."""
-    if slicer != "bambu_studio":
-        return True
-    if process_values is None:
-        return False
-    made_for = process_values.get("compatible_printers")
-    names = {printer.get(key) for key in ("name", "inherits", "printer_settings_id")}
-    return not (isinstance(made_for, list) and names & set(made_for))
+def _slicer_keeps_places(model_bytes: bytes, slicer: str) -> bool:
+    from backend.app.services.design_settings import slicers_keeping_places
+
+    with zipfile.ZipFile(BytesIO(model_bytes)) as archive:
+        return slicer in slicers_keeping_places(archive)
 
 
 async def laid_out(
@@ -182,8 +179,18 @@ async def laid_out(
     is_3mf = model_filename.lower().endswith(".3mf")
     if not edits and not other_printer:
         return model_bytes, model_filename
+    if is_3mf and not await asyncio.to_thread(_slicer_keeps_places, model_bytes, slicer):
+        # The slicer lays the objects out by itself: no place in the file means anything to it.
+        if any(moves(edit) for edit in edits):
+            raise ModelLayoutError(
+                "This 3MF is not a project of the chosen slicer, so the slicer places its objects itself and a move "
+                "would be lost. Reset the moves, or save the file as a project in the slicer first."
+            )
+        return model_bytes, model_filename
     project = await asyncio.to_thread(project_settings, model_bytes) if is_3mf else {}
-    source_bed = bed_shape_from_profile(project)
+    # The bed the objects were laid out on: the copy with renumbered filaments already names the new printer's.
+    source_project = await asyncio.to_thread(project_settings, source_bytes) if is_3mf else {}
+    source_bed = bed_shape_from_profile(source_project)
     printer = project if printer_json is None else await printer_values(service, printer_json)
     bed = bed_shape_from_profile(printer)
     if edits and bed is None:
@@ -203,9 +210,15 @@ async def laid_out(
         )
 
     change: BedChange | None = None
-    slicer_moves = _slicer_moves_plates(slicer, printer, process_values)
+    # A copy that already names the new bed gives no slicer a reason to move its plates.
+    slicer_moves = slicer != "bambu_studio" and bed_shape_from_profile(project) == source_bed
     if other_printer and bed is not None and source_bed is not None:
-        change = BedChange(source_bed, bed, prime_towers(project, slots, process_json, process_values))
+        change = BedChange(
+            source_bed,
+            bed,
+            prime_towers(project, slots, process_json, process_values),
+            by_reach=slicer == "bambu_studio",
+        )
         if not slicer_moves and not change.resizes:
             change = None  # Bambu Studio leaves the plate as it is, and it is on the bed
     if edits:
@@ -220,10 +233,10 @@ async def laid_out(
             source_bed_bounds=source_bed.bounds if source_bed else None,
             edited_instance_indices={edit.instance_index for edit in edits},
         )
-    if change is not None:
+    if change is not None and change.resizes:
         try:
             model_bytes = await asyncio.to_thread(
-                lay_out_for_bed, model_bytes, change, plate=plate, move=not slicer_moves
+                lay_out_for_bed, model_bytes, change, plate=plate, printer=None if slicer_moves else printer
             )
         except ObjectOffBedError:
             raise

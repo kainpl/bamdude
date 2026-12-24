@@ -16,6 +16,15 @@ _BED_POINT = re.compile(r"^\s*(\S+)x(\S+)\s*$")
 
 Bounds = tuple[float, float, float, float]
 
+# What a printer's profile, and a project made for it, say of the bed.
+BED_KEYS = (
+    "printable_area",
+    "printable_height",
+    "bed_exclude_area",
+    "extruder_printable_area",
+    "extruder_printable_height",
+)
+
 
 @dataclass(frozen=True)
 class BedShape:

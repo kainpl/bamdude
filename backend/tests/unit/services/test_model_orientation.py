@@ -59,6 +59,25 @@ def _three_mf(
     return out.getvalue()
 
 
+def test_only_the_mesh_itself_is_read_vertex_by_vertex(monkeypatch):
+    """The other walks over a document – object types, the build list – take it without its mesh."""
+    from backend.app.services import model_orientation
+
+    seen: list[bytes] = []
+    real = model_orientation._without_meshes
+    monkeypatch.setattr(model_orientation, "_without_meshes", lambda xml: seen.append(real(xml)) or seen[-1])
+    source = _three_mf(
+        f"<resources>{_object_mesh('1')}{_object_mesh('2')}</resources>"
+        '<build><item objectid="1"/><item objectid="2"/></build>'
+    )
+
+    apply_object_rotations(source, "objects.3mf", [ObjectRotation(instance_index=1, z=90)])
+
+    assert len(seen) == 2
+    assert all(b"<vertex " not in xml and b"<triangle " not in xml for xml in seen)
+    assert all(xml.count(b"<object ") == 2 and b"<build>" in xml for xml in seen)
+
+
 def _build_items(source: bytes) -> list[ET.Element]:
     with zipfile.ZipFile(BytesIO(source)) as archive:
         root = ET.fromstring(archive.read("3D/3dmodel.model"))

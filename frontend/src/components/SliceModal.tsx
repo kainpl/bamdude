@@ -845,7 +845,13 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   const madeFor = objectsType === '3mf' ? printerPresetModel(embeddedPrinter, printerParents)?.model : null;
   const madeWith = printerPresetModel(selectedPrinterName, printerParents)?.model;
   const crossesNozzleClass = !!madeFor && !!madeWith && isDualNozzleModel(madeFor) !== isDualNozzleModel(madeWith);
-  const arrangesSource = autoArrange || crossesNozzleClass;
+  // A 3MF that is no project of the slicer (a CAD program's): the slicer places its objects by itself.
+  const placesKeptBy = platesQuery.data?.places_kept_by;
+  const placedBySlicer =
+    objectsType === '3mf' &&
+    !!placesKeptBy &&
+    (placesKeptBy.length === 0 || (panelSlicer !== null && !placesKeptBy.includes(panelSlicer)));
+  const arrangesSource = autoArrange || crossesNozzleClass || placedBySlicer;
   const effectiveArrange = arrangesSource || copying;
 
   // The toggle is offered only when the source carries embedded settings (a
@@ -1769,6 +1775,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
                         autoOrient={autoOrient}
                         autoArrange={effectiveArrange}
                         copiesPlacement={copying && !arrangesSource}
+                        placedBySlicer={placedBySlicer}
                         disabled={isEnqueuing}
                         onRotationsChange={setRotations}
                         onPositionsChange={setPositions}

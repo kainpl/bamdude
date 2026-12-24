@@ -38,9 +38,10 @@ interface Setup {
   target?: string;
   madeFor?: string | null;
   archive?: { has_source: boolean; sliceable: boolean; filename?: string };
+  keptBy?: string[] | null;
 }
 
-function serve({ plates = 1, target = 'Bambu Lab P1S 0.4 nozzle', madeFor = target, archive }: Setup = {}) {
+function serve({ plates = 1, target = 'Bambu Lab P1S 0.4 nozzle', madeFor = target, archive, keptBy }: Setup = {}) {
   const slices: Array<Record<string, unknown>> = [];
   const platesAnswer = ({ request }: { request: Request }) =>
     HttpResponse.json({
@@ -49,6 +50,7 @@ function serve({ plates = 1, target = 'Bambu Lab P1S 0.4 nozzle', madeFor = targ
       is_multi_plate: plates > 1 && (!!archive || new URL(request.url).searchParams.get('project_plates') === 'true'),
       plates: Array.from({ length: plates }, (_, i) => ({ index: i + 1, name: `Plate ${i + 1}`, objects: [], filaments: [] })),
       design_overrides: [],
+      places_kept_by: keptBy,
       embedded_printer: madeFor,
       build_volume: { x: 256, y: 256, z: 250 },
     });
@@ -238,6 +240,32 @@ describe('SliceModal – single objects', () => {
     // the box is the person's: the server's own arrange is not sent for it
     expect(editor.props!.previewRequest).not.toHaveProperty('auto_arrange');
     expect(editor.props!.previewRequest).not.toHaveProperty('object_rotations');
+  });
+
+  it('locks the moves of a file whose objects the slicer places itself, and shows where it puts them', async () => {
+    const slices = serve({ keptBy: [] });
+    const user = userEvent.setup();
+    open();
+    await openEditor(user);
+    await waitFor(() => expect(editor.props!.placedBySlicer).toBe(true));
+    act(() => {
+      editor.props!.onRotationsChange({ 0: { x: 0, y: 15, z: 0 } });
+      editor.props!.onPositionsChange({ 0: { x: 8, y: 4 } });
+    });
+    const turned = [{ instance_index: 0, x: 0, y: 15, z: 0 }];
+    await waitFor(() => expect(editor.props!.previewRequest).toMatchObject({ object_rotations: turned }));
+    await user.click(sliceButton());
+    await waitFor(() => expect(slices).toHaveLength(1));
+    expect(slices[0].object_rotations).toEqual(turned);
+    expect(slices[0]).not.toHaveProperty('auto_arrange');
+  });
+
+  it.each([[['bambu_studio', 'orcaslicer']], [null]])('leaves the moves of a project free (%s)', async (keptBy) => {
+    serve({ keptBy });
+    const user = userEvent.setup();
+    open();
+    await openEditor(user);
+    expect(editor.props).toMatchObject({ placedBySlicer: false, autoArrange: false, previewRequest: null });
   });
 
   it('locks the moves for copies, which the preview does not show', async () => {

@@ -119,6 +119,7 @@ from backend.app.services.design_settings import (
     record_filament_changes,
     record_process_changes,
     shift_design_overrides,
+    slicers_keeping_places,
 )
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.entity_codes import code_for
@@ -6470,6 +6471,8 @@ async def get_library_file_plates(
     design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
+    # The slicers that leave the objects where the file puts them; another one places them itself (#3971).
+    places_kept_by: list[str] | None = None
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             build_volume = extract_build_volume_from_3mf(zf)
@@ -6488,6 +6491,7 @@ async def get_library_file_plates(
                     design_overrides = []
                     design_filament_overrides = {}
             design_slicer = file_slicer(zf)
+            places_kept_by = slicers_keeping_places(zf)
     except Exception:
         pass
     # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
@@ -6525,6 +6529,7 @@ async def get_library_file_plates(
             "design_overrides": design_overrides,
             "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
+            "places_kept_by": places_kept_by,
         }
 
     # Slow path: open ZIP + parse. Used for files uploaded before m023 ran,
@@ -6562,6 +6567,7 @@ async def get_library_file_plates(
         "design_overrides": design_overrides,
         "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
+        "places_kept_by": places_kept_by,
     }
 
 

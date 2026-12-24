@@ -60,6 +60,11 @@ def placed(model_bytes: bytes) -> list[list[float]]:
     return [[round(float(v), 3) for v in text.split()] for text in found]
 
 
+def settings_of(model_bytes: bytes) -> dict:
+    with zipfile.ZipFile(io.BytesIO(model_bytes)) as zf:
+        return json.loads(zf.read("Metadata/project_settings.config"))
+
+
 class Slicer(Sidecar):
     """``bed``: the side of the printer preset's bed, or None when the preset does not resolve.
 
@@ -260,24 +265,132 @@ async def test_bambu_studio_gets_the_plate_on_the_new_bed(db_session, bed, x, y)
 
 
 async def test_every_plate_keeps_its_place_in_the_project(db_session):
-    """The slicer counts the plates by the bed they were laid out on: plate 2 begins at 420 mm."""
+    """The slicer counts the plates by the bed the file names, the new one: plate 2 begins at 307.2 mm."""
     sidecar = Slicer(bed=256)
 
     with on_x2d():
         await cut(db_session, sidecar, project([(300, 50), (430, 50)], [[(2, 0)], [(2, 1)]]), plate=0)
 
-    assert [item[9:] for item in placed(sidecar.calls[0]["model_bytes"])] == [[123, 123, 0], [543, 123, 0]]
+    assert [item[9:] for item in placed(sidecar.calls[0]["model_bytes"])] == [[123, 123, 0], [430.2, 123, 0]]
 
 
-@pytest.mark.parametrize("slicer, made_for", [("orcaslicer", None), ("bambu_studio", ["Bambu Lab A1 mini 0.4 nozzle"])])
-async def test_a_slicer_that_moves_the_plates_itself_gets_them_as_they_are(db_session, slicer, made_for):
-    sidecar = Slicer(bed=256, made_for=made_for)
+async def test_orcaslicer_moves_the_plates_itself_and_gets_them_as_they_are(db_session):
+    sidecar = Slicer(bed=256)
     source = project([(300, 50)])
 
     with on_x2d():
-        await cut(db_session, sidecar, source, plate=1, slicer=slicer)
+        await cut(db_session, sidecar, source, plate=1, slicer="orcaslicer")
 
     assert placed(sidecar.calls[0]["model_bytes"]) == placed(source)
+
+
+async def test_a_process_for_other_printers_changes_nothing_of_that(db_session):
+    """Bambu Studio would move the plates itself then; the copy already names the new bed, so it has nothing to do."""
+    sidecar = Slicer(bed=256, made_for=["Bambu Lab A1 mini 0.4 nozzle"])
+
+    with on_x2d():
+        await cut(db_session, sidecar, project([(300, 50)]), plate=1)
+
+    assert placed(sidecar.calls[0]["model_bytes"])[0][9:] == [123, 123, 0]
+    assert settings_of(sidecar.calls[0]["model_bytes"])["printable_area"] == square(256)
+
+
+async def test_a_sliced_file_is_sliced_again_for_another_bed(db_session):
+    """The usual «slice again» of an archive: its file carries the old G-code."""
+    buf = io.BytesIO(project([(300, 50)]))
+    with zipfile.ZipFile(buf, "a") as zf:
+        zf.writestr("Metadata/plate_1.gcode", "G0\n")
+    sidecar = Slicer(bed=256)
+
+    with on_x2d():
+        await cut(db_session, sidecar, buf.getvalue(), name="m.gcode.3mf", plate=1)
+
+    assert placed(sidecar.calls[0]["model_bytes"])[0][9:] == [123, 123, 0]
+
+
+@pytest.mark.parametrize("slicer, x", [("bambu_studio", 97), ("orcaslicer", 97)])
+async def test_a_renumbered_copy_is_moved_from_the_files_own_bed(slicer, x):
+    """The slicer's renumbering names the new bed and leaves the objects: no slicer moves the plate after it."""
+    from backend.app.services.object_placement import laid_out
+
+    model, _name = await laid_out(
+        project([(50, 50)], bed=350),
+        source_bytes=project([(50, 50)], bed=256),
+        service=Slicer(bed=350),
+        slicer=slicer,
+        model_filename="m.3mf",
+        edits=[],
+        plate=1,
+        printer_json=json.dumps({"name": H2D, "printable_area": square(350), "printable_height": "325"}),
+        process_json="{}",
+        process_values=None,
+        filament_jsons=["{}"],
+        slots={1: {1}},
+        other_printer=True,
+    )
+
+    assert placed(model)[0][9:] == [x, x, 0]
+
+
+# --- A 3MF that is not a project of the slicer: the slicer lays its objects out by itself ----------
+
+
+def marked(source: bytes, application: str | None) -> bytes:
+    """The project with another ``Application`` in its model, or none."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "3D/3dmodel.model":
+                mark = f'<metadata name="Application">{application}</metadata>' if application else ""
+                data, count = re.subn(rb'<metadata name="Application">[^<]*</metadata>', mark.encode(), data)
+                assert count == 1
+            dst.writestr(info, data)
+    return out.getvalue()
+
+
+NOT_ITS_PROJECT = [(None, "bambu_studio"), (None, "orcaslicer"), ("OrcaSlicer-2.5.4", "bambu_studio")]
+
+
+@pytest.mark.parametrize("application, slicer", NOT_ITS_PROJECT)
+async def test_a_move_nobody_would_keep_is_refused(db_session, application, slicer):
+    said = await refusal(
+        db_session,
+        Slicer(),
+        marked(project(), application),
+        plate=1,
+        slicer=slicer,
+        object_rotations=[{"instance_index": 0, "translate_x_mm": 5}],
+    )
+
+    assert "is not a project of the chosen slicer" in said
+
+
+@pytest.mark.parametrize("application, slicer", NOT_ITS_PROJECT)
+async def test_its_objects_are_turned_wherever_the_file_puts_them(db_session, application, slicer):
+    """A CAD file has them around the origin, off every bed: that place is nobody's."""
+    sidecar = Slicer()
+    source = marked(project([(-5, -5), (400, 0)]), application)
+
+    await cut(db_session, sidecar, source, plate=1, slicer=slicer, object_rotations=[{"instance_index": 0, "z": 90}])
+
+    assert placed(sidecar.calls[0]["model_bytes"])[0][:4] == [0, 1, 0, -1]
+
+
+async def test_orcaslicer_keeps_the_places_of_its_own_project(db_session):
+    sidecar = Slicer()
+    source = marked(project(), "OrcaSlicer-2.5.4")
+
+    await cut(
+        db_session,
+        sidecar,
+        source,
+        plate=1,
+        slicer="orcaslicer",
+        object_rotations=[{"instance_index": 0, "translate_x_mm": 5}],
+    )
+
+    assert placed(sidecar.calls[0]["model_bytes"])[0][9:] == [55, 50, 0]
 
 
 @pytest.mark.parametrize("slicer", ["orcaslicer", "bambu_studio"])

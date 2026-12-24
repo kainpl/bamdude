@@ -8397,6 +8397,7 @@ export default {
       autoOrientLocked: 'The slicer turns the objects itself while "Auto-orient objects" is on. Your angles are kept, but not used.',
       autoOrientMoveLocked: 'What room an object needs is known only after the slicer has turned it. Your shifts are kept, but not used.',
       autoArrangeLocked: 'The slicer places the objects itself while it arranges the bed. Your shifts are kept, but not used.',
+      notItsProjectLocked: 'This file is not a project of the chosen slicer, so the slicer places its objects itself. Your shifts are kept, but not used.',
       copiesLocked: 'The slicer places the copies when it slices. Your shifts are not used with more than one copy.',
       previewUpdating: 'Asking the slicer for a preview…',
       previewFailed: 'The slicer made no preview: {{error}}',

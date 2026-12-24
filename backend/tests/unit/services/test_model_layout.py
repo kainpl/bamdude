@@ -800,6 +800,14 @@ def test_the_prime_tower_is_centred_with_the_objects():
     np.testing.assert_allclose(change.offset(2, low, high), [90 - 110, 90 - 35, 0])
 
 
+def _area(side: int) -> list[str]:
+    return ["0x0", f"{side}x0", f"{side}x{side}", f"0x{side}"]
+
+
+def _printer(side: int, **fields) -> dict:
+    return {"printable_area": _area(side), **fields}
+
+
 def _project(transforms: list[str], settings: dict, attributes: str = "") -> bytes:
     import json
 
@@ -827,7 +835,7 @@ def test_the_tower_moves_with_its_plate_and_stays_on_the_bed():
     tower = (150.0, 200.0, 185.0, 235.0)
     change = BedChange(_shape(256), _shape(180), {1: tower})
 
-    result = lay_out_for_bed(model, change, plate=None, move=True)
+    result = lay_out_for_bed(model, change, plate=None, printer=_printer(180))
 
     after = _three_mf_instances(result, None)[0]
     moved = after.low - before.low
@@ -836,25 +844,27 @@ def test_the_tower_moves_with_its_plate_and_stays_on_the_bed():
     np.testing.assert_allclose([float(x), float(y)], [150 + moved[0], 200 + moved[1]], atol=1e-3)
 
     # A tower that is not in the plate's middle – no colour change is known of – is kept on the bed.
-    (x,), (y,) = _tower(lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=None, move=True))
+    (x,), (y,) = _tower(lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=None, printer=_printer(180)))
     assert float(x) <= 180 and float(y) <= 180
 
 
 def test_a_plate_the_slicer_moves_itself_is_only_checked():
     model = _project([_translation(200, 200)], {})
-    assert lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=None, move=False) is model
+    assert lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=None, printer=None) is model
 
 
-@pytest.mark.parametrize("move", [True, False])
-def test_an_object_beside_the_new_bed_is_refused(move):
+@pytest.mark.parametrize("moved_by_us", [True, False])
+def test_an_object_beside_the_new_bed_is_refused(moved_by_us):
     model = _project([_translation(5, 5), _translation(245, 5)], {})
     with pytest.raises(ObjectOffBedError, match="Plate 1: object #1 has no room on the bed"):
-        lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=None, move=move)
+        lay_out_for_bed(
+            model, BedChange(_shape(256), _shape(180)), plate=None, printer=_printer(180) if moved_by_us else None
+        )
 
 
 def test_what_is_not_printed_is_no_object_to_lose_and_no_neighbour():
     spread = _project([_translation(5, 5), _translation(245, 5)], {}, ' printable="0"')
-    lay_out_for_bed(spread, BedChange(_shape(256), _shape(180)), plate=None, move=False)
+    lay_out_for_bed(spread, BedChange(_shape(256), _shape(180)), plate=None, printer=None)
 
     source = _project([_translation(50, 50), _translation(100, 50)], {}, ' printable="0"')
     onto = apply_object_rotations(source, "objects.3mf", [ObjectRotation(instance_index=1, translate_x_mm=-50)])
@@ -870,3 +880,140 @@ def test_a_file_sliced_before_3898_tells_the_plate_of_an_edited_object():
         entries={"Metadata/model_settings.config": _UNESCAPED_MODEL_SETTINGS},
     )
     assert edited_plates(model, [ObjectRotation(instance_index=0, z=90)]) == {1}
+
+
+# --- The copy Bambu Studio gets says the new printer's bed, and stands on its grid of plates --------
+
+
+def _plates(places: list[list[tuple[float, float]]], *, bed: int, settings: dict | None = None) -> bytes:
+    """2 mm cubes at the places of each plate, on the grid of a ``bed``-sided bed."""
+    import json
+
+    transforms, plates = [], []
+    for number, on_plate in enumerate(places, start=1):
+        origin = model_layout._plate_origin(number, len(places), (0, 0, bed, bed))
+        plates.append((number, [("1", len(transforms) + i) for i in range(len(on_plate))]))
+        transforms += [_translation(origin[0] + x, origin[1] + y) for x, y in on_plate]
+    items = "".join(f'<item objectid="1" transform="{t}"/>' for t in transforms)
+    return _three_mf(
+        f"<resources>{_object_mesh('1')}</resources><build>{items}</build>",
+        entries={
+            "Metadata/model_settings.config": _plate_settings(plates),
+            "Metadata/project_settings.config": json.dumps(
+                {"printable_area": _area(bed), "printer_model": "Old", **(settings or {})}
+            ).encode(),
+        },
+    )
+
+
+def _on_plates(model: bytes, bed: int, plate: int = 0) -> list[list[float]]:
+    """The middle of each object on its plate, read by the grid of a ``bed``-sided bed."""
+    found = _three_mf_instances(model, plate, source_bed_bounds=(0, 0, bed, bed), whole_plates=True)
+    return [[round(float(v), 3) for v in ((one.low + one.high) / 2)[:2]] for one in found]
+
+
+def _settings(model: bytes) -> dict:
+    import json
+
+    with zipfile.ZipFile(BytesIO(model)) as archive:
+        return json.loads(archive.read("Metadata/project_settings.config"))
+
+
+@pytest.mark.parametrize("old, new", [(256, 180), (180, 350)])
+@pytest.mark.parametrize("plate", [0, 1, 4])
+def test_every_plate_lands_on_the_new_beds_grid(old, new, plate):
+    """The slicer counts the plates by the bed the file names, also those that are not sliced."""
+    model = _plates([[(90, 90)]] * 5, bed=old)
+    before = _on_plates(model, old)
+
+    result = lay_out_for_bed(model, BedChange(_shape(old), _shape(new)), plate=plate, printer=_printer(new))
+
+    # A larger bed keeps the place against the middle; on a smaller one a lone object is the middle.
+    expected = [[x + (new - old) / 2, y + (new - old) / 2] if new > old else [new / 2, new / 2] for x, y in before]
+    np.testing.assert_allclose(_on_plates(result, new), expected, atol=1e-3)
+
+
+def test_the_copy_names_the_new_bed_and_nothing_else_of_the_printer():
+    old = {"bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"], "printable_height": "256", "layer_height": "0.2"}
+    model = _plates([[(90, 90)]], bed=256, settings=old)
+
+    result = lay_out_for_bed(
+        model,
+        BedChange(_shape(256), _shape(350)),
+        plate=1,
+        printer=_printer(350, printable_height="325", extruder_printable_area=["a", "b"], printer_model="New"),
+    )
+
+    assert _settings(result) == {
+        "printable_area": _area(350),
+        "printable_height": "325",
+        "extruder_printable_area": ["a", "b"],
+        "printer_model": "Old",
+        "layer_height": "0.2",
+    }
+
+
+def test_a_sliced_file_changes_beds_and_still_takes_no_edits():
+    """Slicing an archive's file again for another printer is ordinary work; turning its objects is not."""
+    from backend.app.services.model_orientation import ObjectRotationError
+
+    out = BytesIO(_plates([[(90, 90)]], bed=256))
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr("Metadata/plate_1.gcode", "G0\n")
+
+    moved = lay_out_for_bed(out.getvalue(), BedChange(_shape(256), _shape(350)), plate=1, printer=_printer(350))
+
+    assert _settings(moved)["printable_area"] == _area(350)
+    with pytest.raises(ObjectRotationError, match="already sliced"):
+        apply_object_rotations(out.getvalue(), "m.3mf", [ObjectRotation(instance_index=0, z=90)])
+
+
+@pytest.mark.parametrize("by_reach, expected", [(True, (0, 0)), (False, (10, 0))])
+def test_two_nozzles_middle_is_what_both_reach_only_for_bambu_studio(by_reach, expected):
+    """H2C and H2D: beds of 330 and 350 mm, and both nozzles reach 25 … 325 on either."""
+    old = _shape(330, 320, shared_centre=(175.0, 160.0))
+    new = _shape(350, 320, shared_centre=(175.0, 160.0))
+    move = BedChange(old, new, by_reach=by_reach).offset(1, np.zeros(3), np.ones(3))
+    np.testing.assert_allclose(move, [*expected, 0])
+
+
+def test_a_plate_that_is_not_sliced_never_stops_the_slice():
+    """Its spread-out objects have no room on the small bed: they go out of the way of the other plates."""
+    model = _plates([[(90, 90)], [(1, 90), (255, 90)], [(90, 90)]], bed=256)
+
+    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=1, printer=_printer(180))
+
+    places = _on_plates(result, 180)
+    assert places[0] == [90, 90] and places[3] == [90, 90]
+    assert all(x < -1000 for x, _y in places[1:3])
+    with pytest.raises(ObjectOffBedError, match="Plate 2"):
+        lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=0, printer=_printer(180))
+
+
+def test_an_object_no_plate_lists_goes_with_the_plate_it_stands_on():
+    import json
+
+    items = "".join(f'<item objectid="1" transform="{_translation(x, 90)}"/>' for x in (90, 120, 900))
+    model = _three_mf(
+        f"<resources>{_object_mesh('1')}</resources><build>{items}</build>",
+        entries={
+            "Metadata/model_settings.config": _plate_settings([(1, [("1", 0)])]),
+            "Metadata/project_settings.config": json.dumps({"printable_area": _area(256)}).encode(),
+        },
+    )
+
+    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(350)), plate=1, printer=_printer(350))
+
+    places = [float(item.get("transform").split()[9]) for item in _build_items(result)]
+    assert places[:2] == [137, 167]
+    assert places[2] < -1000
+
+
+def test_a_larger_bed_needs_no_geometry(monkeypatch):
+    """Reading a large mesh takes tens of seconds, and here nothing depends on it."""
+    model = _plates([[(90, 90)]], bed=256)
+    monkeypatch.setattr(model_layout, "_item_bounds", lambda *_a, **_k: pytest.fail("the mesh was read"))
+
+    change = BedChange(_shape(256), _shape(350))
+    assert lay_out_for_bed(model, change, plate=1, printer=None) is model
+    assert lay_out_for_bed(model, change, plate=1, printer=_printer(350)) != model

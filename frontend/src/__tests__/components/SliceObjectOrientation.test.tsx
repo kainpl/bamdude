@@ -48,6 +48,7 @@ interface HarnessProps {
   autoOrient?: boolean;
   autoArrange?: boolean;
   copiesPlacement?: boolean;
+  placedBySlicer?: boolean;
   previewBody?: SliceRequest | null;
   filename?: string;
   initialRotations?: ObjectRotationMap;
@@ -62,6 +63,7 @@ function Harness({
   autoOrient = false,
   autoArrange = false,
   copiesPlacement = false,
+  placedBySlicer = false,
   previewBody = null,
   filename = 'copies.3mf',
   initialRotations = {},
@@ -88,6 +90,7 @@ function Harness({
         autoOrient={autoOrient}
         autoArrange={autoArrange}
         copiesPlacement={copiesPlacement}
+        placedBySlicer={placedBySlicer}
         onRotationsChange={setRotations}
         onPositionsChange={setPositions}
         previewRequest={previewBody}
@@ -277,6 +280,14 @@ describe('SliceObjectOrientation', () => {
 
     view.rerender(<Harness autoArrange />);
     expect(screen.getByText(/places the objects itself/)).toBeInTheDocument();
+  });
+
+  it('says why the shifts of a file that is no project of the slicer are not used', () => {
+    render(<Harness autoArrange placedBySlicer />);
+    act(() => viewerMock.props!.onEditableObjectsChange(instances));
+    expect(screen.getByText(/not a project of the chosen slicer/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled();
+    expect(screen.getByLabelText('X rotation in degrees')).toBeEnabled();
   });
 
   it('keeps the model and its edits in view when the preview is refused', async () => {

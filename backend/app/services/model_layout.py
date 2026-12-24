@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from io import BytesIO
 
@@ -21,7 +21,7 @@ import numpy as np
 
 from backend.app.services.model_orientation import _ThreeMFRotator
 from backend.app.services.object_placement import ModelLayoutError, ObjectOffBedError, ObjectRotationError
-from backend.app.services.printer_bed import BedShape, Bounds
+from backend.app.services.printer_bed import BED_KEYS, BedShape, Bounds
 from backend.app.utils.threemf_tools import repair_model_settings_xml
 
 _EPSILON_MM = 1e-6
@@ -187,50 +187,76 @@ def _plate_origin(
 class BedChange:
     """A project made for one printer's bed, cut for another's: where its plates go.
 
-    The rule both slicers have (``translate_models``): a plate goes to the middle of a bed that is
+    The slicers' own rule (``translate_models``), which differs in one point, ``by_reach``: a plate goes to the middle of a bed that is
     smaller, lower or has another area to keep clear, and with the middle of the old bed onto a larger
-    one. OrcaSlicer always moves the plates so. Bambu Studio does it only for a process that is not
+    one. OrcaSlicer moves the plates so by itself. Bambu Studio does it only for a process that is not
     made for the new printer; for the usual slice ``lay_out_for_bed`` moves them.
 
     ``towers``: the prime tower of the plates that print one, on its plate; it moves with the objects.
+    ``by_reach``: Bambu Studio's middle of a bed is that of the area every nozzle reaches, OrcaSlicer's
+    that of the whole bed.
     """
 
     source: BedShape
     target: BedShape
     towers: Mapping[int, Bounds] = field(default_factory=dict)
+    by_reach: bool = False
 
     @property
     def resizes(self) -> bool:
         return any(abs(old - new) > _EPSILON_MM for old, new in zip(self.source.size, self.target.size, strict=True))
 
+    @property
+    def centres(self) -> bool:
+        """Whether each plate goes to the middle of the bed by what stands on it."""
+        old, new = self.source, self.target
+        if old.height is not None and new.height is not None and old.height > new.height + _EPSILON_MM:
+            return True
+        if any(a > b + _EPSILON_MM for a, b in zip(old.size, new.size, strict=True)):
+            return True
+        return not self.resizes and bool(new.exclude_area) and new.exclude_area != old.exclude_area
+
+    @property
+    def keeps_every_object(self) -> bool:
+        """Whether what stood on the old bed is on the new one wherever it stood: nothing has to be measured."""
+        if self.centres:
+            return False
+        move = self._between_middles()
+        old, new = self.source.bounds, self.target.bounds
+        return all(
+            old[axis] + move[axis] >= new[axis] - _EPSILON_MM
+            and old[axis + 2] + move[axis] <= new[axis + 2] + _EPSILON_MM
+            for axis in (0, 1)
+        )
+
+    def _between_middles(self) -> np.ndarray:
+        def middle(bed: BedShape, axis: int) -> float:
+            if self.by_reach and bed.shared_centre is not None:
+                return bed.bounds[axis] + bed.shared_centre[axis]
+            return (bed.bounds[axis] + bed.bounds[axis + 2]) / 2
+
+        if not self.resizes:
+            return np.zeros(3)
+        return np.array([middle(self.target, axis) - middle(self.source, axis) for axis in (0, 1)] + [0.0])
+
     def offset(self, plate_id: int, low: np.ndarray, high: np.ndarray) -> np.ndarray:
         """The move of a plate whose objects take ``low`` … ``high`` on the old bed."""
-        old, new = self.source, self.target
-        lower = old.height is not None and new.height is not None and old.height > new.height + _EPSILON_MM
-        if lower or any(a > b + _EPSILON_MM for a, b in zip(old.size, new.size, strict=True)):
-            middle = True
-        elif self.resizes:
-            middle = False
-        elif new.exclude_area and new.exclude_area != old.exclude_area:
-            middle = True
-        else:
-            return np.zeros(3)
+        if not self.centres:
+            return self._between_middles()
+        new = self.target
         move = np.zeros(3)
         for axis in (0, 1):
             width = new.size[axis]
             centre = width / 2
-            if middle:
-                start, end = float(low[axis]), float(high[axis])
-                if tower := self.towers.get(plate_id):
-                    start, end = min(start, tower[axis]), max(end, tower[axis + 2])
-                clear = new.exclude_size[axis]
-                if new.shared_centre is not None:
-                    centre = new.shared_centre[axis]
-                elif clear > 0 and end - start <= width - clear:
-                    centre = (width + clear) / 2
-                move[axis] = new.bounds[axis] + centre - (start + end) / 2
-            else:
-                move[axis] = new.bounds[axis] + centre - (old.bounds[axis] + old.bounds[axis + 2]) / 2
+            start, end = float(low[axis]), float(high[axis])
+            if tower := self.towers.get(plate_id):
+                start, end = min(start, tower[axis]), max(end, tower[axis + 2])
+            clear = new.exclude_size[axis]
+            if new.shared_centre is not None:
+                centre = new.shared_centre[axis]
+            elif clear > 0 and end - start <= width - clear:
+                centre = (width + clear) / 2
+            move[axis] = new.bounds[axis] + centre - (start + end) / 2
         return move
 
 
@@ -266,18 +292,45 @@ def _target_normalized_instances(instances: list[_InstanceBounds], change: BedCh
     ]
 
 
-def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None, move: bool) -> bytes:
-    """The project with its plates put on the new bed; ``move`` false: only checked, the slicer moves them.
+def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None, printer: dict | None) -> bytes:
+    """The project laid out for the new bed. ``printer``: the new printer's resolved profile, or None where the
+    slicer moves the plates itself and they are only checked.
 
     An object that would stand wholly beside the bed refuses the slice: both slicers leave it out of the
     G-code without a word, and still list it among the plate's objects.
 
+    The copy says the new bed in its settings and has the grid of plates that goes with it. The slicer reads
+    both by the bed the file names: with the old one it would leave what stands past the old edge out of the
+    file's list of objects, and a large bed over a small one's grid would reach the next plate's objects.
+
     Raises ``ObjectOffBedError``; ``ModelLayoutError`` when the geometry cannot be read.
     """
-    instances = _three_mf_instances(model_bytes, plate, source_bed_bounds=change.source.bounds, whole_plates=True)
+    if printer is None and change.keeps_every_object:
+        return model_bytes
+    instances: list[_InstanceBounds] = []
+    if not change.keeps_every_object:
+        # Every plate is moved, also the ones that are not sliced: the grid is one for them all.
+        instances = _three_mf_instances(
+            model_bytes,
+            plate if printer is None else 0,
+            source_bed_bounds=change.source.bounds,
+            whole_plates=True,
+        )
+    sliced_plate = None if plate == 0 else (plate or 1)
     min_x, min_y, max_x, max_y = change.target.bounds
+    gap_x, gap_y = ((_PLATE_STRIDE_FACTOR - 1) * side for side in change.target.size)
+    in_the_way: set[int] = set()
     for instance in _target_normalized_instances(instances, change):
-        if (
+        if sliced_plate not in (None, instance.plate_id):
+            # Of a plate that is not sliced only what would reach another plate's bed matters.
+            if (
+                instance.low[0] < min_x - gap_x
+                or instance.low[1] < min_y - gap_y
+                or instance.high[0] > max_x + gap_x
+                or instance.high[1] > max_y + gap_y
+            ):
+                in_the_way.add(instance.instance_index)
+        elif (
             instance.high[0] <= min_x
             or instance.high[1] <= min_y
             or instance.low[0] >= max_x
@@ -287,25 +340,73 @@ def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None,
                 f"Plate {instance.plate_id}: object #{instance.instance_index + 1} has no room on the bed of the "
                 "selected printer and would not be printed. Turn on auto-arrange or choose a larger printer."
             )
-    moves = _plate_moves(instances, change)
-    if not move or not any(offset.any() for offset in moves.values()):
+    if printer is None:
         return model_bytes
-    shifts = {
-        instance.instance_index: (float(moves[instance.plate_id][0]), float(moves[instance.plate_id][1]))
-        for instance in instances
-    }
-    if len(shifts) != len(instances):
-        raise ModelLayoutError("An object of this project stands on more than one plate")
     try:
         with zipfile.ZipFile(BytesIO(model_bytes)) as archive:
-            rotator = _ThreeMFRotator(archive)
+            rotator = _ThreeMFRotator(archive, sliced=True)
+            assignments = _plate_assignments(archive, rotator)
+            moves = {plate_id: change.offset(plate_id, np.zeros(3), np.zeros(3)) for plate_id in assignments}
+            if change.centres:
+                moves = {plate_id: np.zeros(3) for plate_id in assignments} | _plate_moves(instances, change)
+            shifts = _grid_shifts(rotator, assignments, change, moves, in_the_way)
             settings = json.loads(archive.read(_PROJECT_SETTINGS_PATH))
             _move_towers(settings, change, moves)
+            for key in BED_KEYS:
+                if key in printer:
+                    settings[key] = printer[key]
+                else:
+                    settings.pop(key, None)
             return rotator.shift(shifts, {_PROJECT_SETTINGS_PATH: json.dumps(settings, ensure_ascii=False).encode()})
     except ModelLayoutError:
         raise
     except Exception as exc:
         raise ModelLayoutError(f"Could not move the plates of this project: {exc}") from exc
+
+
+def _grid_shifts(
+    rotator: _ThreeMFRotator,
+    assignments: dict[int, set[int]],
+    change: BedChange,
+    moves: dict[int, np.ndarray],
+    in_the_way: set[int],
+) -> dict[int, tuple[float, float]]:
+    """How far each build item goes: with its plate, onto the new bed's grid of plates.
+
+    What stands beside the plates, and what is ``in_the_way``, goes out of the grid: the new beds are elsewhere,
+    and one of them could come to lie under it.
+    """
+    count = len(assignments)
+    by_plate: dict[int, tuple[float, float]] = {}
+    shifts: dict[int, tuple[float, float]] = {}
+    for plate_id, indexes in assignments.items():
+        move = (
+            moves[plate_id]
+            + _plate_origin(plate_id, count, change.target.bounds)
+            - _plate_origin(plate_id, count, change.source.bounds)
+        )
+        by_plate[plate_id] = (float(move[0]), float(move[1]))
+        for index in indexes:
+            if index in shifts:
+                raise ModelLayoutError("An object of this project stands on more than one plate")
+            shifts[index] = by_plate[plate_id]
+    aside = (-10 * (math.ceil(math.sqrt(count)) + 1) * max(*change.source.size, *change.target.size), 0.0)
+    budget = _NeighbourVertexBudget()
+    for index in set(range(len(rotator.build))) - shifts.keys():
+        # Listed on no plate: the slicer goes by where it stands.
+        on = _standing_on(_item_bounds(rotator, index, budget, bounds_only=True), assignments, change.source.bounds)
+        shifts[index] = by_plate[on] if on is not None else aside
+    return shifts | dict.fromkeys(in_the_way, aside)
+
+
+def _standing_on(bounds: tuple[np.ndarray, np.ndarray] | None, plates: Collection[int], bed: Bounds) -> int | None:
+    if bounds is None:
+        return None
+    for plate_id in plates:
+        low, high = (corner - _plate_origin(plate_id, len(plates), bed) for corner in bounds)
+        if low[0] < bed[2] and low[1] < bed[3] and high[0] > bed[0] and high[1] > bed[1]:
+            return plate_id
+    return None
 
 
 def _move_towers(settings: dict, change: BedChange, moves: dict[int, np.ndarray]) -> None:
@@ -353,6 +454,33 @@ def _edited_three_mf_instances(placed_bytes: bytes, source_bytes: bytes) -> set[
         raise ModelLayoutError(f"Could not compare 3MF build items for layout validation: {exc}") from exc
 
 
+def _item_bounds(
+    rotator: _ThreeMFRotator, index: int, budget: _NeighbourVertexBudget, *, bounds_only: bool
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """A build item's printed bounds in the project's space, in millimetres; None when it prints nothing."""
+    reference, object_id, transform = rotator.build[index]
+    placements: list[tuple[np.ndarray, np.ndarray]] = []
+    low = np.full(3, np.inf)
+    high = np.full(3, -np.inf)
+    # Applies the complete build/component transforms with model_orientation._apply_transform.
+    rotator._collect_placements(
+        rotator._child_path(rotator.main_path, reference),
+        object_id,
+        rotator._reference_transform(rotator.main_path, reference, transform),
+        frozenset(),
+        placements,
+        low,
+        high,
+        part_types=rotator.part_types.get(object_id),
+        count_expanded_vertices=not bounds_only,
+        bounds_only=bounds_only,
+        bounds_vertex_budget=budget.charge,
+    )
+    if not placements:
+        return None
+    return low / rotator.document_units_per_mm, high / rotator.document_units_per_mm
+
+
 def _three_mf_instances(
     model_bytes: bytes,
     plate: int | None,
@@ -367,7 +495,7 @@ def _three_mf_instances(
     budget = neighbour_vertex_budget or _NeighbourVertexBudget()
     try:
         with zipfile.ZipFile(BytesIO(model_bytes)) as archive:
-            rotator = _ThreeMFRotator(archive)
+            rotator = _ThreeMFRotator(archive, sliced=whole_plates)
             assignments = _plate_assignments(archive, rotator)
             selected = _selected_plates(assignments, plate)
             if plate != 0:
@@ -420,36 +548,13 @@ def _three_mf_instances(
                     raise ModelLayoutError(f"Plate {plate_id} contains no object instances to validate")
                 for index in sorted(indexes - hidden):
                     if index not in cache:
-                        reference, object_id, transform = rotator.build[index]
-                        document_path = rotator._child_path(rotator.main_path, reference)
-                        transform = rotator._reference_transform(rotator.main_path, reference, transform)
-                        placements: list[tuple[np.ndarray, np.ndarray]] = []
                         bounds_only = whole_plates or (
                             edited_instance_indices is not None and index not in edited_instance_indices
                         )
-                        low = np.full(3, np.inf)
-                        high = np.full(3, -np.inf)
-                        rotator._collect_placements(
-                            document_path,
-                            object_id,
-                            transform,
-                            frozenset(),
-                            placements,
-                            low,
-                            high,
-                            part_types=rotator.part_types.get(object_id),
-                            count_expanded_vertices=not bounds_only,
-                            bounds_only=bounds_only,
-                            bounds_vertex_budget=budget.charge,
-                        )
-                        if not placements:
+                        bounds = _item_bounds(rotator, index, budget, bounds_only=bounds_only)
+                        if bounds is None:
                             raise ModelLayoutError(f"Plate {plate_id}: object #{index + 1} contains no vertices")
-                        # _collect_placements applies the complete build/component
-                        # transforms with model_orientation._apply_transform.
-                        cache[index] = (
-                            low / rotator.document_units_per_mm,
-                            high / rotator.document_units_per_mm,
-                        )
+                        cache[index] = bounds
                     low_mm, high_mm = cache[index]
                     instances.append(_checked_instance(plate_id, index, low_mm, high_mm))
 

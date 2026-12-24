@@ -45,6 +45,8 @@ interface SliceObjectOrientationProps {
   /** The moves are locked by copies of the plate, which the slicer lays out when it slices and the preview
    *  does not show (upstream #3865). */
   copiesPlacement?: boolean;
+  /** The moves are locked because the file is no project of the slicer, which places its objects itself. */
+  placedBySlicer?: boolean;
   disabled?: boolean;
   onRotationsChange: (rotations: ObjectRotationMap) => void;
   onPositionsChange: (positions: ObjectPositionMap) => void;
@@ -70,6 +72,7 @@ export default function SliceObjectOrientation({
   autoOrient,
   autoArrange,
   copiesPlacement = false,
+  placedBySlicer = false,
   disabled = false,
   onRotationsChange,
   onPositionsChange,
@@ -336,7 +339,13 @@ export default function SliceObjectOrientation({
                 <p className="text-xs text-bambu-gray">{t('slice.orientation.position')}</p>
                 {autoArrange ? (
                   <p className="text-xs text-bambu-gray">
-                    {t(copiesPlacement ? 'slice.orientation.copiesLocked' : 'slice.orientation.autoArrangeLocked')}
+                    {t(
+                      copiesPlacement
+                        ? 'slice.orientation.copiesLocked'
+                        : placedBySlicer
+                          ? 'slice.orientation.notItsProjectLocked'
+                          : 'slice.orientation.autoArrangeLocked',
+                    )}
                   </p>
                 ) : autoOrient ? (
                   <p className="text-xs text-bambu-gray">{t('slice.orientation.autoOrientMoveLocked')}</p>
