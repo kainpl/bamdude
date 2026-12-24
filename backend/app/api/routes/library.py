@@ -15,7 +15,7 @@ import shutil
 import unicodedata
 import uuid
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -4299,23 +4299,32 @@ async def _run_slicer_with_fallback(
             _with_global_slot_keys, presets["process"], primary_bytes, preset_values, slot_map
         )
 
-    def _nozzle_fields(filament_map: list[int] | None) -> dict:
+    def _nozzle_fields(filament_map: list[int] | None, *, own_hotends: bool = False) -> dict:
         fields: dict = {}
         if filament_map is not None:
             fields["filament_map"] = filament_map
         if plan is not None and plan.flow is not None:
             fields["nozzle_volume_type"] = list(plan.flow)
         if plan is not None and plan.rack is not None:
-            fields["hotend_rack"] = plan.rack
+            fields["hotend_rack"] = replace(plan.rack, filaments=None) if own_hotends else plan.rack
         return fields
 
     async def _with_map_retry(plan_plate: int, **kwargs):
         """Slice with the plan's map; a map only the spools placed is retried as the plate's
-        own (upstream ``map_was_planned``), never one a person or a nozzle size decided."""
+        own (upstream ``map_was_planned``), never one a person or a nozzle size decided. The
+        hotends of a direct rack are placed by spools alone: the retry leaves them to the slicer."""
         sent = plan.map_for(plan_plate) if plan is not None else None
         try:
             return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent))
         except SlicerApiServerError as exc:
+            if plan is not None and plan.rack is not None and plan.rack.filaments is not None:
+                logger.warning(
+                    "The slicer failed %s with the filaments on hotends %s (%s); retrying with its own choice",
+                    model_filename,
+                    plan.rack.filaments,
+                    exc,
+                )
+                return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent, own_hotends=True))
             if plan is None or not plan.retry_allowed(plan_plate):
                 raise
             retry = plan.retry_map(plan_plate)
@@ -5140,10 +5149,14 @@ def _plan_preview(plan) -> SlicePlanPreview:
 
     decisions = [plan.maps[plate] for plate in sorted(plan.maps)]
     filaments = []
-    for index in range(max((len(d.reasons) for d in decisions), default=0)):
+    hotends = (plan.rack.filaments if plan.rack is not None else None) or ()
+    for index in range(max([len(hotends), *(len(d.reasons) for d in decisions)])):
         # A per-plate loop has a map per plate: a filament shows the side they all agree on.
         sides = {d.sent[index] if d.sent is not None else None for d in decisions}
-        reasons = {d.reasons[index] for d in decisions}
+        reasons = {d.reasons[index] for d in decisions if index < len(d.reasons)}
+        hotend = hotends[index] if index < len(hotends) else None
+        if hotend is not None:
+            reasons = {"spool" if index + 1 in plan.rack.by_spool else None}
         # Where its typed filament settings go: the slice's own rule, so the tab shows that variant.
         written = slot_sides(plan, index + 1)
         filaments.append(
@@ -5152,6 +5165,8 @@ def _plan_preview(plan) -> SlicePlanPreview:
                 side=sides.pop() if len(sides) == 1 else None,
                 reason=reasons.pop() if len(reasons) == 1 else None,
                 sides=sorted(written) if written is not None else None,
+                hotend=hotend,
+                hotend_flow=plan.rack.volume_types[hotend - 1] if hotend is not None else None,
             )
         )
     every_plate = plan.maps.get(0)

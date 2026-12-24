@@ -455,6 +455,12 @@ function PresetListItem({
 const isSettings = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** The settings in a preset's parsed JSON – the whole preset, as Download writes it, or its settings alone. */
+const settingsIn = (parsed: unknown): Record<string, unknown> | null => {
+  const settings = isSettings(parsed) && parsed.setting ? parsed.setting : parsed;
+  return isSettings(settings) ? settings : null;
+};
+
 // Format JSON for display, converting escaped newlines to real newlines in string values
 function formatJsonForDisplay(obj: unknown, indent = 0): string {
   const spaces = '  '.repeat(indent);
@@ -1532,9 +1538,9 @@ function CreatePresetModal({
   const handleJsonChange = (text: string) => {
     setJsonText(text);
     try {
-      const parsed: unknown = JSON.parse(text);
-      if (!isSettings(parsed)) throw new Error(t('profiles.presets.invalidJsonFile'));
-      setSettingsObj(withBase(parsed));
+      const settings = settingsIn(JSON.parse(text));
+      if (!settings) throw new Error(t('profiles.presets.invalidJsonFile'));
+      setSettingsObj(withBase(settings));
       setJsonError(null);
     } catch (e) {
       setJsonError((e as Error).message);
@@ -1546,9 +1552,8 @@ function CreatePresetModal({
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const parsed: unknown = JSON.parse(event.target?.result as string);
-        const settings = isSettings(parsed) && parsed.setting ? parsed.setting : parsed;
-        if (!isSettings(settings)) throw new Error('not a preset');
+        const settings = settingsIn(JSON.parse(event.target?.result as string));
+        if (!settings) throw new Error('not a preset');
         const merged = withBase({ ...settingsObj, ...settings });
         setSettingsObj(merged);
         setJsonText(JSON.stringify(merged, null, 2));
@@ -1576,7 +1581,12 @@ function CreatePresetModal({
         : presetType === 'print' ? 'print_settings_id' : 'printer_settings_id';
       finalSettings[settingsIdKey] = `"${name}"`;
 
-      const data: SlicerSettingCreate = { type: presetType, name, base_id: baseId, setting: finalSettings };
+      // A file may name another parent than the picked base: the id says the same one, where the
+      // account lists it. A lost preset is created again on the base it had.
+      const parents = lost ? [] : presetsOfType.filter(p => p.name === finalSettings.inherits);
+      const parentId = parents.some(p => p.setting_id === baseId) ? baseId : (parents[0]?.setting_id ?? baseId);
+
+      const data: SlicerSettingCreate = { type: presetType, name, base_id: parentId, setting: finalSettings };
       if (lost?.token) data.replaces_token = lost.token;
       return api.createCloudSetting(data);
     },

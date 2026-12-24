@@ -399,6 +399,54 @@ _CHOICE_LISTS = frozenset(
     }
 )
 
+#: The settings that hold a list of strings (``coStrings`` there). Studio splits them at the ``;``,
+#: whatever is in them: the AMS types of ``filament_dev_ams_drying_ams_limitations`` look like numbers.
+_STRING_LISTS = frozenset(
+    {
+        "compatible_machine_expression_group",
+        "compatible_printers",
+        "compatible_prints",
+        "compatible_process_expression_group",
+        "default_filament_colour",
+        "default_filament_profile",
+        "different_settings_to_system",
+        "extruder_ams_count",
+        "extruder_colour",
+        "extruder_nozzle_stats",
+        "extruder_nozzle_stats_new",
+        "extruder_variant_list",
+        "filament_colour",
+        "filament_colour_type",
+        "filament_dev_ams_drying_ams_limitations",
+        "filament_dev_value_count",
+        "filament_diameter_map",
+        "filament_end_gcode",
+        "filament_extruder_variant",
+        "filament_ids",
+        "filament_mixed_components",
+        "filament_mixed_gradient_curve",
+        "filament_mixed_gradient_range",
+        "filament_mixed_sublayer_ratios",
+        "filament_multi_colour",
+        "filament_prime_tower_speed_factor_curve",
+        "filament_settings_id",
+        "filament_start_gcode",
+        "filament_type",
+        "filament_vendor",
+        "inherits_group",
+        "post_process",
+        "preset_names",
+        "print_compatible_printers",
+        "print_extruder_variant",
+        "printer_extruder_variant",
+        "upward_compatible_machine",
+        "volumetric_speed_coefficients",
+    }
+)
+
+#: The settings with a list of points per extruder (``coPointsGroups``), split at the ``#``.
+_POINT_GROUPS = frozenset({"extruder_printable_area"})
+
 
 def _studio_quote(text: str) -> str:
     """One element of a string list as Studio's ``escape_strings_cstyle`` writes it."""
@@ -416,8 +464,14 @@ def _studio_value(key: str, value: object) -> str | None:
         return "1" if value else "0"
     if isinstance(value, list):
         items = ["nil" if item is None else _studio_value(key, item) or "" for item in value]
-        if key in _CHOICE_LISTS or (items and all(_COMMA_ELEMENT.fullmatch(item) for item in items)):
-            return ",".join(items)
+        if key in _POINT_GROUPS:
+            return "#".join(item.strip() for item in items)
+        # A setting neither list names is of numbers, flags or points – or a newer Studio's: its
+        # values tell.
+        if key in _CHOICE_LISTS or (
+            key not in _STRING_LISTS and items and all(_COMMA_ELEMENT.fullmatch(item.strip()) for item in items)
+        ):
+            return ",".join(item.strip() for item in items)
         if items == [""]:
             return '""'
         return ";".join(_studio_quote(item) for item in items)

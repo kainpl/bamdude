@@ -90,7 +90,9 @@ export function findPresetByName(
 // blindly taking list[0] (#1325). Among equally compatible presets the file
 // keeps its quality (upstream #4085): the same process under this printer's
 // name ("0.16mm High Quality @BBL X1C" → "… @BBL H3C") in any tier, then the
-// layer height nearest the file's.
+// layer height nearest the one the file's process is named with, in any tier
+// too. A file that names none keeps to the tiers: the first with a preset for
+// the printer, nearest 0.20 mm.
 export function pickProcessDefault(
   by: UnifiedPresetsResponse,
   printerName: string | null,
@@ -104,14 +106,16 @@ export function pickProcessDefault(
   });
   if (preferred) return preferred;
   const baseName = processBaseName(preferredName);
-  const height = layerHeightOf(preferredName) ?? DEFAULT_LAYER_HEIGHT_MM;
+  const height = layerHeightOf(preferredName);
   for (const wanted of ['match', 'unknown'] as const) {
     const candidates = presetTiersForPrinter(printerSource).map((tier) =>
       by[tier].process.filter((p) => presetCompatibility(p, 'process', printerName, compatIndex) === wanted),
     );
     const chosen =
       (baseName ? candidates.flat().find((p) => processBaseName(p.name) === baseName) : undefined) ??
-      preferLayerHeight(candidates.find((list) => list.length > 0) ?? [], height);
+      (height !== null
+        ? preferLayerHeight(candidates.flat(), height)
+        : preferLayerHeight(candidates.find((list) => list.length > 0) ?? [], DEFAULT_LAYER_HEIGHT_MM));
     if (chosen) return { source: chosen.source, id: chosen.id };
   }
   return pickDefault(by, 'process');

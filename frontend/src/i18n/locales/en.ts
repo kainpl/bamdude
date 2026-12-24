@@ -8496,7 +8496,7 @@ export default {
       source: {
         person: 'your pick',
         printer: 'as on {{printer}}',
-        rack: "the slicer picks from the hotends on {{printer}}'s rack",
+        rack: "the hotends on {{printer}}'s rack",
         project: "the project's",
         profile: "the profile's default",
         standard: 'no usable variant, so Standard',
@@ -8514,6 +8514,9 @@ export default {
       autoSideReason: 'Auto – {{side}} ({{reason}})',
       // A side with nothing to pick (H2C); {{reason}} as above.
       plannedSide: 'Side: {{side}} ({{reason}})',
+      // The hotend of an H3C or P3C a filament is cut for; {{flow}} is a flow class, {{reason}} as above.
+      plannedHotend: 'PrintTool {{hotend}}: {{flow}} ({{reason}})',
+      plannedHotendNoSpool: 'Flow: {{flow}} (no matching spool loaded)',
       reason: {
         plate: "the plate's map",
         size: 'nozzle size',

@@ -310,7 +310,7 @@ describe('SliceModal – the flow and side pickers', () => {
     expect(screen.getByText('Standard – the profile has no variant for the nozzle on H2D Farm')).toBeInTheDocument();
   });
 
-  it("an H3C's extruder says whose rack the slicer picks a hotend from", () => {
+  it("an H3C's extruder says whose rack it is sliced for", () => {
     rtlRender(
       <FlowPicker
         extruders={[{ extruder: 1, side: 'rack', classes: ['Standard', 'High Flow', 'TPU285'], default: 'Standard' }]}
@@ -320,7 +320,32 @@ describe('SliceModal – the flow and side pickers', () => {
         planned={[{ extruder: 1, side: null, flow: null, source: 'rack', printer_id: 3, printer_name: 'H3C Farm' }]}
       />,
     );
-    expect(screen.getByText("the slicer picks from the hotends on H3C Farm's rack")).toBeInTheDocument();
+    expect(screen.getByText("the hotends on H3C Farm's rack")).toBeInTheDocument();
+  });
+
+  const H3C: SliceProfileExtruders = {
+    ...DUAL,
+    count: 1,
+    rack: true,
+    direct_rack: true,
+    sides: [{ extruder: 1, side: 'rack', classes: ['Standard', 'High Flow', 'TPU285'], default: 'Standard' }],
+  };
+  const onHotend = (reason: 'spool' | null) => ({
+    ...PLAN,
+    filaments: [{ index: 1, side: null, reason, hotend: 4, hotend_flow: 'High Flow' }],
+  });
+
+  it("an H3C's filament says the hotend its spool feeds", async () => {
+    serve({ extruders: H3C, plan: onHotend('spool') });
+    open();
+    expect(await screen.findByText('PrintTool 4: High Flow (loaded spool)', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("an H3C's filament with no spool there says only the flow it is cut for", async () => {
+    serve({ extruders: H3C, plan: onHotend(null) });
+    open();
+    const line = 'Flow: High Flow (no matching spool loaded)';
+    expect(await screen.findByText(line, {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("an H2C's one filament says its side and why, with nothing to pick", async () => {

@@ -3,6 +3,9 @@
 An H3C and a P3C are one slicer extruder with nine or seven hotends. Told the rack, Bambu
 Studio puts each filament on a hotend it can print from (TPU 2.85 mm only on the TPU285 one);
 without it the slice is for one Standard hotend, and no tray of a TPU285 hotend matches it.
+On a direct rack the tray decides the hotend, so each filament is cut for the hotend its spool
+feeds: left alone the CLI takes the first hotend that can print a filament, and a rack of
+Standard and High Flow hotends then printed another colour (review r1).
 Measured on the 02.09.02.65 CLI: ``research-artifacts/v141-g01-2026-12-24``.
 """
 
@@ -16,15 +19,18 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.api.routes.library import _plan_preview
+from backend.app.services.printer_feed_snapshot import FeedSource
 from backend.app.services.slice_nozzle_plan import (
     Hotend,
     HotendRack,
     PrinterNozzles,
+    SpoolFilament,
     plan_rack,
     profile_extruders,
     read_printer_nozzles,
 )
 from backend.app.services.slicer_api import SIDECAR_RACK_VERSION, SlicerApiService
+from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import RackHotend
 from backend.tests.unit.services.test_slice_nozzle_plan_build import Service, filament, plan, request
 from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2C_VALUES, H2D_VALUES, H3C_VALUES, X1C_VALUES
@@ -38,13 +44,38 @@ TPU_NEEDS = frozenset({"TPU285"})
 REPORT = [(0.4, STD)] * 7 + [(0.4, TPU), (0.2, STD)]
 
 
-def h3c(printer_id, hotends):
+RED, GREEN, BLUE, WHITE = "FF0000FF", "00FF00FF", "0000FFFF", "FFFFFFFF"
+
+
+def spool(dock, colour, material="PLA", block=None):
+    """A spool whose tray feeds the hotend of ``dock``, counted from 1 as the dialog counts them."""
+    return FeedSource(id=100 + dock, kind="ams", material=material, color=colour, rack_addr=dock - 1, feed_block=block)
+
+
+def h3c(printer_id, hotends, spools=()):
     positions = tuple(None if h is None else Hotend(*h) for h in hotends)
-    return PrinterNozzles(printer_id, {}, tuple(p for p in positions if p), (), positions)
+    return PrinterNozzles(printer_id, {}, tuple(p for p in positions if p), tuple(spools), positions)
 
 
-def rack_of(printers, needs=(ANY,), profile=H3C, slicer="bambu_studio", log=None):
-    return plan_rack(profile, printers, needs, slicer=slicer, log=log if log is not None else [])
+def pla(colour):
+    return SpoolFilament("PLA", color_match_key(colour))
+
+
+def rack_of(printers, needs=(ANY,), profile=H3C, slicer="bambu_studio", log=None, filaments=None, plates=None):
+    return plan_rack(
+        profile,
+        printers,
+        filaments or [SpoolFilament(None, "")] * len(needs),
+        needs,
+        plates or [set(range(1, len(needs) + 1))],
+        slicer=slicer,
+        log=log if log is not None else [],
+    )
+
+
+def cut_for(printers, *colours, **kwargs):
+    """The rack of a slice of PLA in ``colours``."""
+    return rack_of(printers, [PLA_NEEDS] * len(colours), filaments=[pla(c) for c in colours], **kwargs)
 
 
 # --- what is read ------------------------------------------------------------------------
@@ -85,6 +116,7 @@ def test_the_reports_rack_goes_out_in_rack_order():
         printer_id=4,
         volume_types=("Standard",) * 7 + ("TPU285", "Standard"),
         diameters=("0.4",) * 8 + ("0.2",),
+        filaments=(1,),
     )
 
 
@@ -136,6 +168,104 @@ def test_no_rack_with_the_needed_hotend_takes_the_first_and_says_so():
     assert any("filament 2" in line and "TPU285" in line for line in log)
 
 
+# --- the hotend of each filament -------------------------------------------------------------
+
+#: Dock 1 High Flow, dock 8 TPU285, the rest Standard.
+ONE_HF = [(0.4, HF)] + [(0.4, STD)] * 6 + [(0.4, TPU), (0.4, STD)]
+#: High Flow and Standard in turn, dock 9 TPU285.
+IN_TURN = [(0.4, HF), (0.4, STD)] * 4 + [(0.4, TPU)]
+
+
+def test_a_filament_is_cut_for_the_hotend_its_spool_feeds():
+    """The CLI alone takes dock 1, High Flow, and the job then printed the white spool there."""
+    rack = cut_for([h3c(1, ONE_HF, [spool(1, WHITE), spool(2, RED)])], RED)
+    assert rack.filaments == (2,) and rack.by_spool == {1}
+
+
+def test_every_filament_of_a_slice_keeps_its_own_spools_hotend():
+    printer = h3c(1, IN_TURN, [spool(2, RED), spool(4, GREEN), spool(6, BLUE), spool(1, WHITE)])
+    assert cut_for([printer], RED, GREEN, BLUE).filaments == (2, 4, 6)
+    assert cut_for([printer], BLUE, WHITE, RED).filaments == (6, 1, 2)
+
+
+def test_two_spools_one_hotend_feeds_are_cut_for_that_one():
+    """An AMS on one hotend: the slicer then purges between the colours."""
+    trays = [spool(3, RED), spool(3, GREEN)]
+    rack = cut_for([h3c(1, [(0.4, STD)] * 9, trays)], RED, GREEN)
+    assert rack.filaments == (3, 3) and rack.by_spool == {1, 2}
+
+
+def test_the_printer_that_has_the_spools_gives_the_rack():
+    high_flow, standard = h3c(1, [(0.4, HF)] * 9, [spool(1, WHITE)]), h3c(2, [(0.4, STD)] * 9, [spool(5, RED)])
+    rack = cut_for([high_flow, standard], RED)
+    assert (rack.printer_id, rack.filaments) == (2, (5,))
+    # A hotend for every filament comes first: no spool makes up for a missing TPU285 one.
+    with_tpu = h3c(3, REPORT)
+    needs, filaments = [PLA_NEEDS, TPU_NEEDS], [pla(RED), SpoolFilament("TPU", "")]
+    assert rack_of([standard, with_tpu], needs, filaments=filaments).printer_id == 3
+
+
+def test_a_spool_on_a_hotend_that_cannot_print_it_places_nothing():
+    rack = cut_for([h3c(1, REPORT, [spool(8, RED), spool(9, RED)])], RED)
+    assert rack.filaments == (1,) and rack.by_spool == frozenset()
+
+
+def test_a_spool_the_printer_feeds_by_itself_comes_before_one_that_waits_for_a_hand():
+    trays = [spool(2, RED, block="manual_feed"), spool(4, RED)]
+    assert cut_for([h3c(1, IN_TURN, trays)], RED).filaments == (4,)
+    assert cut_for([h3c(1, IN_TURN, trays[:1])], RED).filaments == (2,)
+    # On two printers as on one.
+    waits, feeds = h3c(1, IN_TURN, trays[:1]), h3c(2, IN_TURN, trays[1:])
+    assert cut_for([waits, feeds], RED).printer_id == 2
+
+
+@pytest.mark.parametrize(
+    ("hotends", "dock"),
+    [(ONE_HF, 2), ([(0.4, STD)] + [(0.4, HF)] * 8, 2), (IN_TURN, 2)],
+    ids=["mostly Standard", "mostly High Flow", "as many of each"],
+)
+def test_a_filament_with_no_spool_there_is_cut_for_what_most_hotends_are(hotends, dock):
+    rack = cut_for([h3c(1, hotends)], RED)
+    assert rack.filaments == (dock,) and rack.by_spool == frozenset()
+
+
+def test_a_spool_of_the_material_in_another_colour_says_more_than_the_count():
+    """The job goes to a tray of the material, so it is cut for the hotend of one."""
+    trays = [spool(1, WHITE), spool(2, WHITE, material="ABS")]
+    rack = cut_for([h3c(1, ONE_HF, trays)], RED)
+    assert rack.filaments == (1,) and rack.by_spool == frozenset()
+
+
+def test_filaments_with_no_spools_share_a_hotend_only_when_no_plate_prints_both():
+    standard = h3c(1, [(0.4, STD)] * 9)
+    assert cut_for([standard], RED, GREEN).filaments == (1, 2)
+    assert cut_for([standard], RED, GREEN, plates=[{1}, {2}]).filaments == (1, 1)
+    # One more filament than hotends: the slicer purges between two of them.
+    assert sorted(cut_for([standard], *[RED] * 10).filaments) == [1, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+
+def test_a_filament_no_plate_prints_still_has_a_hotend_of_the_size():
+    """The CLI refuses a map with a hole in it."""
+    printer = h3c(1, [None, (0.2, STD), *IN_TURN[2:]], [spool(4, GREEN)])
+    rack = cut_for([printer], RED, GREEN, plates=[{2}])
+    assert rack.filaments == (6, 4) and rack.by_spool == {2}
+    # With no hotend of its flow either.
+    needs, filaments = [frozenset({"TPU High Flow"}), PLA_NEEDS], [pla(RED), pla(GREEN)]
+    assert rack_of([printer], needs, filaments=filaments, plates=[{2}]).filaments == (3, 4)
+
+
+def test_a_filament_no_plate_is_known_to_print_keeps_its_spools_hotend():
+    """A slice of every plate reads the plates' objects, not which slot the support prints from."""
+    printer = h3c(1, IN_TURN, [spool(2, RED), spool(4, WHITE)])
+    rack = cut_for([printer], RED, WHITE, plates=[{1}, {1}])
+    assert rack.filaments == (2, 4) and rack.by_spool == {1, 2}
+
+
+def test_a_filament_without_its_hotend_leaves_the_choice_to_the_slicer():
+    rack = rack_of([h3c(1, [(0.4, STD)] * 9, [spool(2, RED)])], [PLA_NEEDS, TPU_NEEDS], filaments=[pla(RED), pla(RED)])
+    assert rack is not None and rack.filaments is None and rack.by_spool == frozenset()
+
+
 def test_only_a_direct_rack_on_bambu_studio_is_sent():
     assert rack_of([h3c(1, REPORT)], slicer="orcaslicer") is None
     for values in (H2C_VALUES, H2D_VALUES, X1C_VALUES):
@@ -152,7 +282,7 @@ class RackManager:
     def __init__(self):
         self.snapshots = {}
 
-    def add(self, printer_id, hotends):
+    def add(self, printer_id, hotends, spools=()):
         listed = tuple(
             RackHotend(addr=addr, exists=h is not None, diameter=h and h[0], flow=(h and h[1]) or "")
             for addr, h in enumerate(hotends)
@@ -162,7 +292,7 @@ class RackManager:
             nozzle_diameters={},
             rack=SimpleNamespace(hotends=listed),
             layout=SimpleNamespace(direct_rack=True),
-            sources=(),
+            sources=tuple(spools),
         )
 
     def peek_status(self, printer_id):
@@ -208,6 +338,22 @@ async def test_a_slice_for_an_h3c_takes_the_rack_with_the_filaments_hotend(db_se
     assert result.flow is None and result.flow_sources == ()
     assert (await plan(db_session, rack_service(), manager)).rack.printer_id == first.id
     assert any(f"printer {second.id}" in line for line in result.log)
+
+
+async def test_the_slice_reads_where_its_spools_sit(db_session, printer_factory):
+    printer = await printer_factory(name="h3c", model="H3C")
+    manager = RackManager()
+    manager.add(printer.id, IN_TURN, [spool(1, WHITE), spool(4, RED)])
+    result = await plan(
+        db_session, rack_service(), manager, filaments=[filament(colour="#FF0000"), filament(colour="#00FF00")]
+    )
+    # Red on its spool's hotend; green has none and is cut for a hotend of the loaded PLA.
+    assert result.rack.filaments == (4, 1) and result.rack.by_spool == {1}
+    preview = _plan_preview(result)
+    assert [(f.hotend, f.hotend_flow, f.reason) for f in preview.filaments] == [
+        (4, "Standard", "spool"),
+        (1, "High Flow", None),
+    ]
 
 
 async def test_an_archives_own_printer_gives_the_rack(db_session, farm):
@@ -282,11 +428,14 @@ async def test_the_sidecar_is_sent_one_entry_per_hotend():
         "filament_profile_jsons": [filament()],
     }
     await service.slice_with_profiles(
-        **kwargs, hotend_rack=HotendRack(1, ("Standard", "TPU285", "Standard"), ("0.4", "0.4", "0.2"))
+        **kwargs, hotend_rack=HotendRack(1, ("Standard", "TPU285", "Standard"), ("0.4", "0.4", "0.2"), (2, 1))
     )
     assert b'name="extruderNozzleCount"\r\n\r\n3\r\n' in seen["body"]
     assert b'name="extruderNozzleVolumeType"\r\n\r\nStandard,TPU285,Standard\r\n' in seen["body"]
     assert b'name="extruderNozzleDiameter"\r\n\r\n0.4,0.4,0.2\r\n' in seen["body"]
+    assert b'name="filamentNozzleMap"\r\n\r\n2,1\r\n' in seen["body"]
     assert b"nozzleVolumeType" not in seen["body"]
+    await service.slice_with_profiles(**kwargs, hotend_rack=HotendRack(1, ("Standard",), ("0.4",)))
+    assert b"extruderNozzleCount" in seen["body"] and b"filamentNozzleMap" not in seen["body"]
     await service.slice_with_profiles(**kwargs)
     assert b"extruderNozzle" not in seen["body"]

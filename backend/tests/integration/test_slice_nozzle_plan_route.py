@@ -194,6 +194,19 @@ async def test_a_direct_racks_hotends_go_in_place_of_the_flow(db_session, printe
     assert "hotend_rack" not in named.calls[0] and named.calls[0]["nozzle_volume_type"] == ["TPU285"]
 
 
+async def test_a_slice_that_fails_on_its_spools_hotends_is_left_to_the_slicer(db_session, printer_factory):
+    """The spools placed the filaments, no person did: the rack goes again without the hotends."""
+    printer = await printer_factory(name="h3c", model="H3C")
+    manager = RackManager()
+    manager.add(printer.id, REPORT)
+    source = source_3mf(model="Bambu Lab H3C")
+    sidecar = RackSidecar(health=(True, 8), failures=["crash"])
+    await run(db_session, slice_request(plate=1), sidecar, source=source, manager=manager)
+    first, second = (call["hotend_rack"] for call in sidecar.calls)
+    assert first.filaments == (1,) and second.filaments is None
+    assert second.volume_types == first.volume_types and sidecar.embedded == []
+
+
 async def test_plate_zero_one_map_for_all_plates(db_session):
     source = source_3mf(plates={1: "2 1", 2: "2 2"}, filaments=2)
     sidecar = Sidecar()

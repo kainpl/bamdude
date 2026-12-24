@@ -527,6 +527,31 @@ class TestPresetValuesAsStudioStrings:
             "extruder_type": "Direct Drive,Bowden",
         }
 
+    def test_the_settings_type_joins_a_list_not_what_its_values_look_like(self):
+        """Studio splits a string list at ``;``, a list of points at ``,`` and the areas of two
+        extruders at ``#``: joined otherwise it reads one value, or none."""
+        from backend.app.services.bambu_cloud import studio_setting_strings
+
+        assert studio_setting_strings(
+            {
+                "filament_dev_ams_drying_ams_limitations": ["1", "0", "2", "3"],
+                "filament_diameter_map": ["0.4", "0.4"],
+                "extruder_printable_area": ["0x0,256x0,256x256,0x256", "25x0,256x0"],
+                # As the stock X2D profile has it.
+                "printable_area": ["0x0", "256x0", "256x256", "0x256 "],
+                # A setting this table does not know, by its values.
+                "a_newer_setting": ["1", "2"],
+                "a_newer_name": ["one", "2 b"],
+            }
+        ) == {
+            "filament_dev_ams_drying_ams_limitations": "1;0;2;3",
+            "filament_diameter_map": "0.4;0.4",
+            "extruder_printable_area": "0x0,256x0,256x256,0x256#25x0,256x0",
+            "printable_area": "0x0,256x0,256x256,0x256",
+            "a_newer_setting": "1,2",
+            "a_newer_name": 'one;"2 b"',
+        }
+
     @pytest.mark.asyncio
     async def test_a_create_sends_only_strings_and_leaves_the_callers_values_alone(self):
         cloud = _signed_in()

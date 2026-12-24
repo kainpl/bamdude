@@ -1068,8 +1068,8 @@ class SlicerApiService:
         """``POST /slice`` with model + printer/process/filament profiles.
 
         ``filament_map`` (slicer extruder per filament, from 1), ``nozzle_volume_type``
-        (a flow name per extruder) and ``hotend_rack`` (a direct rack's hotends, in place of
-        the flow) come from the nozzle plan (``services/slice_nozzle_plan``); None sends no field.
+        (a flow name per extruder) and ``hotend_rack`` (a direct rack's hotends and the
+        one each filament is cut for, in place of the flow) come from the nozzle plan (``services/slice_nozzle_plan``); None sends no field.
 
         ``filament_profile_jsons`` is plate-slot-ordered: index 0 is the
         profile for slot 1, etc. Single-color callers pass a one-element
@@ -1133,6 +1133,8 @@ class SlicerApiService:
             data["extruderNozzleCount"] = str(len(hotend_rack.volume_types))
             data["extruderNozzleVolumeType"] = ",".join(hotend_rack.volume_types)
             data["extruderNozzleDiameter"] = ",".join(hotend_rack.diameters)
+            if hotend_rack.filaments is not None:
+                data["filamentNozzleMap"] = ",".join(str(hotend) for hotend in hotend_rack.filaments)
 
         # When the caller supplied a request_id, kick off a parallel poller
         # that reads the sidecar's --pipe-fed progress endpoint and surfaces

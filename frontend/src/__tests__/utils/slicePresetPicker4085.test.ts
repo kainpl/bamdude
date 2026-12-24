@@ -82,6 +82,22 @@ describe('pickProcessDefault for a file prepared for another printer (#4085)', (
     expect(pick).toEqual(std('0.16mm Optimal @BBL H3C'));
   });
 
+  it("a source's own preset of another height does not stand in the way of a nearer one", () => {
+    const presets = processes([
+      ['0.16mm Optimal @BBL H3C', H3C],
+      ['0.20mm Standard @BBL H3C', H3C],
+    ]);
+    const mine = (name: string) =>
+      ({ id: name, name, source: 'local', compatible_printers: [H3C] }) as UnifiedPreset;
+    presets.local.process = [mine('0.08mm Mine')];
+    const from = (name: string | null) => pickProcessDefault(presets, H3C, index, name);
+    expect(from('0.16mm High Quality @BBL X1C')).toEqual(std('0.16mm Optimal @BBL H3C'));
+    // One as near is the source's own, and a file that says no height keeps to the sources' order.
+    expect(from(null)).toEqual({ source: 'local', id: '0.08mm Mine' });
+    presets.local.process = [mine('0.16mm Mine')];
+    expect(from('0.16mm High Quality @BBL X1C')).toEqual({ source: 'local', id: '0.16mm Mine' });
+  });
+
   it('a file process that fits the printer is kept', () => {
     const pick = pickProcessDefault(processes(BUNDLE), X1C, index, '0.16mm High Quality @BBL X1C');
     expect(pick).toEqual(std('0.16mm High Quality @BBL X1C'));

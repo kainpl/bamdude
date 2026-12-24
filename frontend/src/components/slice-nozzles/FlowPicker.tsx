@@ -3,24 +3,11 @@ import { useTranslation } from 'react-i18next';
 
 import type { NozzleFlowName, SlicePlanPreview, SliceProfileExtruder } from '../../api/client';
 import { Select } from '../Select';
+import { flowLabel } from './flowLabel';
 import { flowsOffered } from './nozzleRequest';
 
 type TFunction = ReturnType<typeof useTranslation>['t'];
 type PlannedExtruder = SlicePlanPreview['extruders'][number];
-
-const CLASS_KEYS: Record<string, string> = {
-  Standard: 'standard',
-  'High Flow': 'highFlow',
-  'TPU High Flow': 'tpuHighFlow',
-  TPU285: 'tpu285',
-  'E3D High Flow': 'e3dHighFlow',
-};
-
-/** A flow class's name as the dialog says it; a name it does not know is said as it came. */
-function flowLabel(t: TFunction, name: string): string {
-  const key = CLASS_KEYS[name];
-  return key ? t(`slice.nozzles.class.${key}`) : name;
-}
 
 /** What the plan puts on one extruder and where that came from, as the server answered it. */
 function plannedText(t: TFunction, planned: PlannedExtruder): string {

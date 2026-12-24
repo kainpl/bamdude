@@ -111,6 +111,47 @@ describe('ProfilesPage: a preset file in New Preset', () => {
     expect((await create(user)).inherits).toBe(BASE.name);
   });
 
+  // What this window's own Download writes, and the preset details show.
+  const WHOLE = {
+    name: 'My PETG',
+    type: 'filament',
+    base_id: 'GFSG00',
+    setting: { inherits: OTHER.name, nozzle_temperature: ['235'] },
+  };
+
+  it('reads a whole preset pasted into the JSON tab as an uploaded one', async () => {
+    const user = await openNewPreset();
+    await user.selectOptions(baseSelect(), 'GFSA00');
+
+    await user.click(within(dialog()).getByRole('button', { name: 'JSON' }));
+    fireEvent.change(editor(), { target: { value: JSON.stringify(WHOLE) } });
+
+    const setting = await create(user);
+    expect(setting.nozzle_temperature).toEqual(['235']);
+    expect(setting.inherits).toBe(OTHER.name);
+    expect(setting.setting).toBeUndefined();
+  });
+
+  it("sends the id of the parent the file names, not the picked base's", async () => {
+    const user = await openNewPreset();
+    await user.selectOptions(baseSelect(), 'GFSA00');
+    await upload(user, WHOLE);
+    await screen.findByText('Settings imported from file');
+
+    expect((await create(user)).inherits).toBe(OTHER.name);
+    expect(created!.base_id).toBe('GFSG00');
+  });
+
+  it("keeps the picked base's id for a parent the account does not list", async () => {
+    const user = await openNewPreset();
+    await user.selectOptions(baseSelect(), 'GFSA00');
+    await upload(user, { ...PRESET_FILE, inherits: 'Generic PETG @BBL X2D' });
+    await screen.findByText('Settings imported from file');
+
+    await create(user);
+    expect(created!.base_id).toBe('GFSA00');
+  });
+
   it('keeps the imported values when a base is picked afterwards, and when it is changed', async () => {
     const user = await openNewPreset();
 

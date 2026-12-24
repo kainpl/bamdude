@@ -505,6 +505,10 @@ class SlicePlanFilament(BaseModel):
     #: The slicer extruders a filament setting typed for it is written for (G01·Н §12): the
     #: sent maps' and an allowed retry's sides, on every plate; ``None`` – any (the slicer picks).
     sides: list[int] | None = None
+    #: A direct rack's hotend it is cut for, from 1, and that hotend's flow; None – no such rack,
+    #: or the slicer picks.
+    hotend: int | None = None
+    hotend_flow: str | None = None
 
 
 class SlicePlanPreview(BaseModel):

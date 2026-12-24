@@ -8628,7 +8628,7 @@ export default {
       source: {
         person: 'ваш вибір',
         printer: 'як на {{printer}}',
-        rack: 'слайсер вибирає з хотендів на стійці {{printer}}',
+        rack: 'хотенди зі стійки {{printer}}',
         project: 'з проєкту',
         profile: 'типовий для профілю',
         standard: 'придатного варіанта немає, тож стандартний',
@@ -8646,6 +8646,9 @@ export default {
       autoSideReason: 'Авто – {{side}} ({{reason}})',
       // Бік, який не вибирають (H2C); {{reason}} – як вище.
       plannedSide: 'Бік: {{side}} ({{reason}})',
+      // Хотенд H3C чи P3C, під який ріжеться філамент; {{flow}} – клас потоку, {{reason}} – як вище.
+      plannedHotend: 'PrintTool {{hotend}}: {{flow}} ({{reason}})',
+      plannedHotendNoSpool: 'Потік: {{flow}} (відповідної котушки не завантажено)',
       reason: {
         plate: 'карта плити',
         size: 'розмір сопла',
