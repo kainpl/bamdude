@@ -4,9 +4,44 @@ import { useTranslation } from 'react-i18next';
 
 import type { SlicePlanPreview } from '../../api/client';
 import { Select } from '../Select';
+import { flowLabel } from './flowLabel';
 import type { FilamentSide } from './nozzleRequest';
 
 type PlannedFilament = SlicePlanPreview['filaments'][number];
+
+/**
+ * The side the plan put an H2C's one printed filament on, and why (upstream #4074). Nothing is
+ * picked there: a side by hand is only for a two-extruder profile without a rack.
+ */
+export function PlannedSide({ planned }: { planned?: PlannedFilament }) {
+  const { t } = useTranslation();
+  if (!planned?.side || !planned.reason || planned.reason === 'person') return null;
+  return (
+    <p className="text-xs text-bambu-gray/70">
+      {t('slice.nozzles.plannedSide', {
+        side: planned.side === 1 ? t('slice.nozzles.sideLeft') : t('slice.nozzles.sideRight'),
+        reason: t(`slice.nozzles.reason.${planned.reason}`),
+      })}
+    </p>
+  );
+}
+
+/**
+ * The hotend of an H3C or P3C a filament is cut for (upstream #3987): the one its spool feeds,
+ * or, with no such spool for that flow on the rack sent, only the flow.
+ */
+export function PlannedHotend({ planned }: { planned?: PlannedFilament }) {
+  const { t } = useTranslation();
+  if (!planned?.hotend || !planned.hotend_flow) return null;
+  const flow = flowLabel(t, planned.hotend_flow);
+  return (
+    <p className="text-xs text-bambu-gray/70">
+      {planned.reason === 'spool'
+        ? t('slice.nozzles.plannedHotend', { hotend: planned.hotend, flow, reason: t('slice.nozzles.reason.spool') })
+        : t('slice.nozzles.plannedHotendNoSpool', { flow })}
+    </p>
+  );
+}
 
 /**
  * One filament's side on a two-extruder profile without a rack (G01·П1 §11): Auto, or the

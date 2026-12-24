@@ -19,8 +19,9 @@ from pydantic import ValidationError
 
 from backend.app.services.printer_feed_snapshot import FeedSource
 from backend.app.services.slicer_api import ResolvedProfile, SlicerApiServerError, SliceResult
+from backend.tests.unit.services.test_slice_hotend_rack_3987 import REPORT, RackManager
 from backend.tests.unit.services.test_slice_nozzle_plan_build import Manager
-from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2D_VALUES
+from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2D_VALUES, H3C_VALUES
 
 H2D_PRINTER = {"name": "Bambu Lab H2D 0.4 nozzle", "printer_model": "Bambu Lab H2D", "from": "User"}
 ARRANGE_FAILED = "Slicer CLI exit 235: An error occurred when auto-arranging object(s)."
@@ -165,6 +166,45 @@ async def test_plate_n_sends_map_and_flow(db_session, right_spool):
     [call] = sidecar.calls
     assert call["filament_map"] == [2]
     assert call["nozzle_volume_type"] == ["Standard", "High Flow"]
+
+
+class RackSidecar(Sidecar):
+    async def resolve_profile(self, profile_json, category):
+        if category == "machine":
+            return ResolvedProfile(H3C_VALUES, "ok")
+        return await super().resolve_profile(profile_json, category)
+
+
+async def test_a_direct_racks_hotends_go_in_place_of_the_flow(db_session, printer_factory):
+    """An H3C sliced with no word about its rack is one Standard hotend (upstream #3987)."""
+    printer = await printer_factory(name="h3c", model="H3C")
+    manager = RackManager()
+    manager.add(printer.id, REPORT)
+    source = source_3mf(model="Bambu Lab H3C")
+    sidecar = RackSidecar(health=(True, 8))
+    await run(db_session, slice_request(plate=1), sidecar, source=source, manager=manager)
+    [call] = sidecar.calls
+    assert call["hotend_rack"].volume_types == ("Standard",) * 7 + ("TPU285", "Standard")
+    assert "nozzle_volume_type" not in call and "filament_map" not in call
+    older = RackSidecar(health=(True, 7))
+    await run(db_session, slice_request(plate=1), older, source=source, manager=manager)
+    assert "hotend_rack" not in older.calls[0]
+    named = RackSidecar(health=(True, 8))
+    await run(db_session, slice_request(plate=1, nozzle_volume_type=["TPU285"]), named, source=source, manager=manager)
+    assert "hotend_rack" not in named.calls[0] and named.calls[0]["nozzle_volume_type"] == ["TPU285"]
+
+
+async def test_a_slice_that_fails_on_its_spools_hotends_is_left_to_the_slicer(db_session, printer_factory):
+    """The spools placed the filaments, no person did: the rack goes again without the hotends."""
+    printer = await printer_factory(name="h3c", model="H3C")
+    manager = RackManager()
+    manager.add(printer.id, REPORT)
+    source = source_3mf(model="Bambu Lab H3C")
+    sidecar = RackSidecar(health=(True, 8), failures=["crash"])
+    await run(db_session, slice_request(plate=1), sidecar, source=source, manager=manager)
+    first, second = (call["hotend_rack"] for call in sidecar.calls)
+    assert first.filaments == (1,) and second.filaments is None
+    assert second.volume_types == first.volume_types and sidecar.embedded == []
 
 
 async def test_plate_zero_one_map_for_all_plates(db_session):

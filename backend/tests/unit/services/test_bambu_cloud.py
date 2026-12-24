@@ -353,3 +353,276 @@ class TestSlicerSettingVersionParam:
             assert url.endswith("/v1/iot-service/api/slicer/setting/PFUS992454068158eb")
             params = mock_delete.call_args.kwargs.get("params") or {}
             assert params.get("version"), "delete_setting must send ?version=… to avoid 400"
+
+
+def _signed_in() -> BambuCloudService:
+    cloud = BambuCloudService()
+    cloud.access_token = "test-token"
+    return cloud
+
+
+def _answer(status: int, body) -> MagicMock:
+    response = MagicMock()
+    response.status_code = status
+    response.content = b"x"
+    response.json.return_value = body
+    return response
+
+
+class TestPresetFailureReason:
+    """A refused preset request says why (upstream #4001).
+
+    Bambu Cloud does not always put its reason under ``message`` or ``error``. A New Preset
+    that failed with 422 showed a bare "HTTP 422", and nothing was logged, so the cause could
+    not be found.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_without_a_message_is_reported_and_logged_with_its_body(self, caplog):
+        from backend.app.services.bambu_cloud import BambuCloudError
+
+        cloud = _signed_in()
+        body = {"code": 3, "detail": "base preset version mismatch"}
+        with (
+            patch.object(cloud._client, "post", new_callable=AsyncMock, return_value=_answer(422, body)),
+            caplog.at_level("WARNING", logger="backend.app.services.bambu_cloud"),
+            pytest.raises(BambuCloudError) as exc,
+        ):
+            await cloud.create_setting("filament", "My PLA", "GFSL96_06", {"inherits": "x"})
+
+        assert "422" in str(exc.value) and "base preset version mismatch" in str(exc.value)
+        assert exc.value.status_code == 422
+        assert "base preset version mismatch" in caplog.text and "create" in caplog.text
+        assert "test-token" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_bambus_own_message_stands_alone_and_its_body_is_logged(self, caplog):
+        from backend.app.services.bambu_cloud import BambuCloudError
+
+        cloud = _signed_in()
+        body = {"message": "Name already exists", "code": 7}
+        with (
+            patch.object(cloud._client, "post", new_callable=AsyncMock, return_value=_answer(400, body)),
+            caplog.at_level("WARNING", logger="backend.app.services.bambu_cloud"),
+            pytest.raises(BambuCloudError) as exc,
+        ):
+            await cloud.create_setting("filament", "My PLA", "GFSL96_06", {})
+
+        assert str(exc.value) == "Failed to create setting: Name already exists"
+        assert '"code": 7' in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_save_and_a_delete_report_the_body_too(self):
+        from backend.app.services.bambu_cloud import BambuCloudError
+
+        cloud = _signed_in()
+        refused = _answer(422, {"detail": "preset is locked"})
+        with (
+            patch.object(cloud._client, "post", new_callable=AsyncMock, return_value=refused),
+            pytest.raises(BambuCloudError) as exc,
+        ):
+            await cloud._post_setting({"type": "filament", "setting": {}})
+        assert "preset is locked" in str(exc.value) and exc.value.status_code == 422
+
+        with (
+            patch.object(cloud._client, "delete", new_callable=AsyncMock, return_value=refused),
+            pytest.raises(BambuCloudError) as exc,
+        ):
+            await cloud.delete_setting("PFUS1")
+        assert "preset is locked" in str(exc.value)
+
+    @pytest.mark.asyncio
+    async def test_a_body_that_is_no_json_or_empty_leaves_the_status(self):
+        from backend.app.services.bambu_cloud import BambuCloudError
+
+        cloud = _signed_in()
+        unreadable = _answer(422, None)
+        unreadable.json.side_effect = ValueError("no json")
+        for response in (unreadable, _answer(422, {}), _answer(422, None)):
+            with (
+                patch.object(cloud._client, "delete", new_callable=AsyncMock, return_value=response),
+                pytest.raises(BambuCloudError) as exc,
+            ):
+                await cloud.delete_setting("PFUS1")
+            assert str(exc.value) == "Failed to delete setting: HTTP 422"
+
+    @pytest.mark.asyncio
+    async def test_a_long_body_is_cut(self):
+        from backend.app.services.bambu_cloud import BambuCloudError
+
+        cloud = _signed_in()
+        long = _answer(422, {"detail": "x" * 9000})
+        with (
+            patch.object(cloud._client, "delete", new_callable=AsyncMock, return_value=long),
+            pytest.raises(BambuCloudError) as exc,
+        ):
+            await cloud.delete_setting("PFUS1")
+        assert len(str(exc.value)) < 600
+
+
+class TestPresetValuesAsStudioStrings:
+    """Bambu Cloud only takes preset values as strings (upstream #4001, measured there against
+    the live API): a list, a number, a bool or a null answers 422 "Invalid input parameters", and
+    the same values written the way Studio writes them (``ConfigOption::serialize``) are stored.
+    """
+
+    def test_values_are_written_as_studio_writes_them(self):
+        from backend.app.services.bambu_cloud import studio_setting_strings
+
+        assert studio_setting_strings(
+            {
+                "nozzle_temperature": ["220", "220"],
+                "filament_flow_ratio": [0.98, 0.95],
+                "filament_extruder_variant": ["Direct Drive Standard", "Direct Drive High Flow"],
+                "filament_type": ["PLA"],
+                "enable_pressure_advance": True,
+                "slow_down_layer_time": 8,
+                "filament_start_gcode": ['; start "x"\nG1\\'],
+                "bed_shape": ["0x0", "256x0"],
+                "infill_density": ["15%", "20%"],
+                "filament_retraction_length": [None, "1"],
+                "filament_ramming_volumetric_speed": [-1, 1e-05],
+                "filament_wipe": [True, False],
+                "filament_notes": None,
+                "compatible_printers": [],
+                "compatible_prints_condition": [""],
+                "filament_settings_id": '"My PLA"',
+                "inherits": "Generic PLA Silk @BBL X2D 0.4 nozzle",
+            }
+        ) == {
+            "nozzle_temperature": "220,220",
+            "filament_flow_ratio": "0.98,0.95",
+            "filament_extruder_variant": '"Direct Drive Standard";"Direct Drive High Flow"',
+            "filament_type": "PLA",
+            "enable_pressure_advance": "1",
+            "slow_down_layer_time": "8",
+            "filament_start_gcode": '"; start \\"x\\"\\nG1\\\\"',
+            "bed_shape": "0x0,256x0",
+            "infill_density": "15%,20%",
+            "filament_retraction_length": "nil,1",
+            "filament_ramming_volumetric_speed": "-1,1e-05",
+            "filament_wipe": "1,0",
+            "compatible_printers": "",
+            "compatible_prints_condition": '""',
+            # A string is written already and goes as it is.
+            "filament_settings_id": '"My PLA"',
+            "inherits": "Generic PLA Silk @BBL X2D 0.4 nozzle",
+        }
+
+    def test_a_list_of_choices_is_joined_by_commas_unquoted(self):
+        """An enum list reads back split at the commas: quoted or joined by ``;`` it is no choice."""
+        from backend.app.services.bambu_cloud import studio_setting_strings
+
+        assert studio_setting_strings(
+            {
+                "filament_z_hop_types": ["Auto Lift", "nil"],
+                "cooling_slowdown_logic": ["uniform_cooling", "uniform_cooling"],
+                "nozzle_volume_type": ["Standard", "High Flow"],
+                "extruder_type": ["Direct Drive", "Bowden"],
+            }
+        ) == {
+            "filament_z_hop_types": "Auto Lift,nil",
+            "cooling_slowdown_logic": "uniform_cooling,uniform_cooling",
+            "nozzle_volume_type": "Standard,High Flow",
+            "extruder_type": "Direct Drive,Bowden",
+        }
+
+    def test_the_settings_type_joins_a_list_not_what_its_values_look_like(self):
+        """Studio splits a string list at ``;``, a list of points at ``,`` and the areas of two
+        extruders at ``#``: joined otherwise it reads one value, or none."""
+        from backend.app.services.bambu_cloud import studio_setting_strings
+
+        assert studio_setting_strings(
+            {
+                "filament_dev_ams_drying_ams_limitations": ["1", "0", "2", "3"],
+                "filament_diameter_map": ["0.4", "0.4"],
+                "extruder_printable_area": ["0x0,256x0,256x256,0x256", "25x0,256x0"],
+                # As the stock X2D profile has it.
+                "printable_area": ["0x0", "256x0", "256x256", "0x256 "],
+                # A setting this table does not know, by its values.
+                "a_newer_setting": ["1", "2"],
+                "a_newer_name": ["one", "2 b"],
+            }
+        ) == {
+            "filament_dev_ams_drying_ams_limitations": "1;0;2;3",
+            "filament_diameter_map": "0.4;0.4",
+            "extruder_printable_area": "0x0,256x0,256x256,0x256#25x0,256x0",
+            "printable_area": "0x0,256x0,256x256,0x256",
+            "a_newer_setting": "1,2",
+            "a_newer_name": 'one;"2 b"',
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_create_sends_only_strings_and_leaves_the_callers_values_alone(self):
+        cloud = _signed_in()
+        setting = {"nozzle_temperature": [225, 225], "enable_pressure_advance": False}
+        with patch.object(
+            cloud._client, "post", new_callable=AsyncMock, return_value=_answer(200, {"setting_id": "PFUSnew"})
+        ) as post:
+            await cloud.create_setting("filament", "My PLA", "GFSL96_06", setting)
+
+        sent = post.call_args.kwargs["json"]["setting"]
+        assert sent["nozzle_temperature"] == "225,225" and sent["enable_pressure_advance"] == "0"
+        assert all(isinstance(value, str) for value in sent.values())
+        assert setting == {"nozzle_temperature": [225, 225], "enable_pressure_advance": False}
+
+    @pytest.mark.asyncio
+    async def test_an_edit_and_the_restore_after_a_refused_one_send_only_strings(self):
+        from backend.app.services.bambu_cloud import BambuCloudUpdateFailed
+
+        cloud = _signed_in()
+        current = {
+            "type": "filament",
+            "name": "My PLA",
+            "version": "2.9.0.89",
+            "base_id": "GFSL96_06",
+            "setting": {"nozzle_temperature": ["220", "220"]},
+        }
+        with (
+            patch.object(cloud, "get_setting_detail", new_callable=AsyncMock, return_value=current),
+            patch.object(cloud, "get_slicer_settings", new_callable=AsyncMock, return_value={}),
+            patch.object(cloud, "delete_setting", new_callable=AsyncMock),
+            patch.object(
+                cloud._client,
+                "post",
+                new_callable=AsyncMock,
+                side_effect=[_answer(422, {"message": "no"}), _answer(200, {"setting_id": "PFUSback"})],
+            ) as post,
+            pytest.raises(BambuCloudUpdateFailed) as failed,
+        ):
+            await cloud.update_setting("PFUSold", setting={"filament_flow_ratio": [0.97, 0.97]})
+
+        assert failed.value.restored_setting_id == "PFUSback"
+        edit, restore = (call.kwargs["json"]["setting"] for call in post.call_args_list)
+        assert edit["filament_flow_ratio"] == "0.97,0.97" and restore["nozzle_temperature"] == "220,220"
+        assert all(isinstance(value, str) for sent in (edit, restore) for value in sent.values())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("stored", "name"),
+        [
+            (["My Preset"], "My Preset"),
+            (["", "Second"], "Second"),
+            ([], "Asked"),
+            (None, "Asked"),
+            ('"Quoted"', "Quoted"),
+        ],
+    )
+    async def test_an_edit_takes_the_name_a_studio_file_holds_as_a_list(self, stored, name):
+        """A preset file holds its name as ``["My Preset"]``; pasted into Edit it ended the request
+        with an AttributeError before the cloud was asked."""
+        cloud = _signed_in()
+        current = {"type": "filament", "name": "Old", "version": "2.9.0.89", "base_id": "GFSL96_06", "setting": {}}
+        with (
+            patch.object(cloud, "get_setting_detail", new_callable=AsyncMock, return_value=current),
+            patch.object(cloud, "get_slicer_settings", new_callable=AsyncMock, return_value={}),
+            patch.object(cloud, "delete_setting", new_callable=AsyncMock),
+            patch.object(
+                cloud._client, "post", new_callable=AsyncMock, return_value=_answer(200, {"setting_id": "PFUSnew"})
+            ) as post,
+        ):
+            await cloud.update_setting("PFUSold", name="Asked", setting={"filament_settings_id": stored})
+
+        payload = post.call_args.kwargs["json"]
+        assert payload["name"] == name
+        assert payload["setting"]["filament_settings_id"] == f'"{name}"'

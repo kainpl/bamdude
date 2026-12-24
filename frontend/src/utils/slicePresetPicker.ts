@@ -13,8 +13,9 @@
 // - The backend does NOT dedup tiers, so each helper walks all four and the
 //   caller relies on the order, not a single merged list.
 // - `pickProcessDefault` honours a 3MF's embedded process preset when it exists
-//   and isn't printer-incompatible; otherwise prefers a match-on-printer pick,
-//   then unknown-compat, then plain priority.
+//   and isn't printer-incompatible; otherwise the same process of the selected
+//   printer (#4085), then the layer height nearest the file's – a match-on-printer
+//   pick before unknown-compat – then plain priority.
 // - `pickFilamentForSlot` partitions candidates into compatible/unknown vs
 //   mismatch buckets and only consults the mismatch bucket when the compatible
 //   bucket is empty (#1851).
@@ -83,10 +84,15 @@ export function findPresetByName(
 
 // Process default: honour the process preset the 3MF was prepared with
 // (preferredName) when it's available and not incompatible with the selected
-// printer; otherwise the first preset compatible with the printer in tier
-// order, then the first whose compatibility is merely unknown, then plain
-// priority. Keeps the pre-pick honest with both the embedded config and the
-// printer filter instead of blindly taking list[0] (#1325).
+// printer; otherwise the presets compatible with the printer, then those whose
+// compatibility is merely unknown, then plain priority. Keeps the pre-pick
+// honest with both the embedded config and the printer filter instead of
+// blindly taking list[0] (#1325). Among equally compatible presets the file
+// keeps its quality (upstream #4085): the same process under this printer's
+// name ("0.16mm High Quality @BBL X1C" → "… @BBL H3C") in any tier, then the
+// layer height nearest the one the file's process is named with, in any tier
+// too. A file that names none keeps to the tiers: the first with a preset for
+// the printer, nearest 0.20 mm.
 export function pickProcessDefault(
   by: UnifiedPresetsResponse,
   printerName: string | null,
@@ -99,17 +105,27 @@ export function pickProcessDefault(
     keep: (p) => presetCompatibility(p, 'process', printerName, compatIndex) !== 'mismatch',
   });
   if (preferred) return preferred;
-  const tiers = presetTiersForPrinter(printerSource);
+  const baseName = processBaseName(preferredName);
+  const height = layerHeightOf(preferredName);
   for (const wanted of ['match', 'unknown'] as const) {
-    for (const tier of tiers) {
-      const candidates = by[tier].process.filter(
-        (p) => presetCompatibility(p, 'process', printerName, compatIndex) === wanted,
-      );
-      const chosen = preferDefaultLayerHeight(candidates);
-      if (chosen) return { source: chosen.source, id: chosen.id };
-    }
+    const candidates = presetTiersForPrinter(printerSource).map((tier) =>
+      by[tier].process.filter((p) => presetCompatibility(p, 'process', printerName, compatIndex) === wanted),
+    );
+    const chosen =
+      (baseName ? candidates.flat().find((p) => processBaseName(p.name) === baseName) : undefined) ??
+      (height !== null
+        ? preferLayerHeight(candidates.flat(), height)
+        : preferLayerHeight(candidates.find((list) => list.length > 0) ?? [], DEFAULT_LAYER_HEIGHT_MM));
+    if (chosen) return { source: chosen.source, id: chosen.id };
   }
   return pickDefault(by, 'process');
+}
+
+/** A process preset's name without the printer it is for: "0.16mm High Quality" of
+ *  "0.16mm High Quality @BBL X1C"; null for a name that says no printer. */
+function processBaseName(name: string | null | undefined): string | null {
+  const at = name?.indexOf(' @') ?? -1;
+  return name && at > 0 ? name.slice(0, at).trim().toLowerCase() : null;
 }
 
 /** The listing narrowed to the presets `keep` lets through, one slot at a time. */
@@ -141,10 +157,12 @@ export function pickPrinterFallback(
 
 /**
  * A field's process pick (spec slicing-setup R5): a usable file process from
- * the whole catalogue; then `pickProcessDefault` over the field's pick offer,
- * accepted only when it fits the printer; then `pickProcessDefault` over the
- * whole catalogue — or, with `fittingOnly` (calibration), over the presets
- * that are not a mismatch only, and nothing when none is.
+ * the whole catalogue; then, for a file made for another printer, the same
+ * process of this one (upstream #4085), the offer's before the catalogue's;
+ * then `pickProcessDefault` over the field's pick offer, accepted only when it
+ * fits the printer; then `pickProcessDefault` over the whole catalogue — or,
+ * with `fittingOnly` (calibration), over the presets that are not a mismatch
+ * only, and nothing when none is.
  */
 export function pickProcessForField(
   by: UnifiedPresetsResponse,
@@ -161,14 +179,22 @@ export function pickProcessForField(
   if (fileRef && fits(findPreset(by, fileRef, 'process'))) return fileRef;
   const named = findPresetByName(by, 'process', opts?.file?.name, { source: opts?.printerSource, keep: fits });
   if (named) return named;
+  const fileName = opts?.file?.name ?? findPreset(by, fileRef ?? null, 'process')?.name ?? null;
+  const pick = (listing: UnifiedPresetsResponse) =>
+    pickProcessDefault(listing, printerName, compatIndex, fileName, opts?.printerSource);
   const offered = narrowed(by, 'process', pickKeep);
-  const fromOffer = pickProcessDefault(offered, printerName, compatIndex, null, opts?.printerSource);
-  if (fromOffer && fits(findPreset(offered, fromOffer, 'process'))) return fromOffer;
-  if (opts?.fittingOnly) {
-    const fitting = narrowed(by, 'process', (p) => fits(p));
-    return pickProcessDefault(fitting, printerName, compatIndex, null, opts.printerSource);
+  const baseName = processBaseName(fileName);
+  if (baseName) {
+    const sameProcess = (p: UnifiedPreset) => fits(p) && processBaseName(p.name) === baseName;
+    for (const listing of [offered, by]) {
+      const namesakes = narrowed(listing, 'process', sameProcess);
+      const same = pick(namesakes);
+      if (same) return same;
+    }
   }
-  return pickProcessDefault(by, printerName, compatIndex, null, opts?.printerSource);
+  const fromOffer = pick(offered);
+  if (fromOffer && fits(findPreset(offered, fromOffer, 'process'))) return fromOffer;
+  return pick(opts?.fittingOnly ? narrowed(by, 'process', (p) => fits(p)) : by);
 }
 
 /**
@@ -203,6 +229,11 @@ const DEFAULT_LAYER_HEIGHT_MM = 0.2;
 // Leading "<n>mm" on a process preset name — "0.20mm Standard @BBL X1C".
 const PROCESS_LAYER_HEIGHT = /^\s*([\d.]+)\s*mm\b/i;
 
+function layerHeightOf(name: string | null | undefined): number | null {
+  const height = Number.parseFloat(PROCESS_LAYER_HEIGHT.exec(name ?? '')?.[1] ?? '');
+  return Number.isFinite(height) && height > 0 ? height : null;
+}
+
 /**
  * The best of a set of process presets that are all equally compatible
  * (upstream e9daa212, #2982).
@@ -211,23 +242,22 @@ const PROCESS_LAYER_HEIGHT = /^\s*([\d.]+)\s*mm\b/i;
  * alphabetical, and Bambu's naming puts the finest layer height first: the
  * auto-pick landed on `0.08mm Extra Fine` for an X1C and `0.06mm Fine` for an
  * A1 mini — correct presets, the slowest the slicer ships. The height nearest
- * 0.2mm wins; ties go to the coarser (faster) height, then to the earlier
- * name. A name with no readable height sorts last but stays eligible — an
- * imported "My Draft" must be pickable when it is the only candidate.
+ * the target (the file's own, else 0.2mm) wins; ties go to the coarser (faster)
+ * height, then to the earlier name. A name with no readable height sorts last
+ * but stays eligible — an imported "My Draft" must be pickable when it is the
+ * only candidate.
  */
-function preferDefaultLayerHeight(candidates: UnifiedPreset[]): UnifiedPreset | null {
+function preferLayerHeight(candidates: UnifiedPreset[], target: number): UnifiedPreset | null {
   let best: UnifiedPreset | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
   let bestHeight = Number.NEGATIVE_INFINITY;
   for (const p of candidates) {
-    const match = PROCESS_LAYER_HEIGHT.exec(p.name);
-    const height = match ? Number.parseFloat(match[1]) : Number.NaN;
-    const usable = Number.isFinite(height) && height > 0;
-    const distance = usable ? Math.abs(height - DEFAULT_LAYER_HEIGHT_MM) : Number.POSITIVE_INFINITY;
-    if (best == null || distance < bestDistance || (distance === bestDistance && usable && height > bestHeight)) {
+    const height = layerHeightOf(p.name);
+    const distance = height === null ? Number.POSITIVE_INFINITY : Math.abs(height - target);
+    if (best == null || distance < bestDistance || (distance === bestDistance && height !== null && height > bestHeight)) {
       best = p;
       bestDistance = distance;
-      bestHeight = usable ? height : Number.NEGATIVE_INFINITY;
+      bestHeight = height ?? Number.NEGATIVE_INFINITY;
     }
   }
   return best;

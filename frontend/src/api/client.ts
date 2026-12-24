@@ -7207,7 +7207,8 @@ export interface SlicePlanPreview {
     extruder: number;
     side: 'left' | 'right' | null;
     flow: string | null;
-    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
+    /** `rack`: the hotends of that printer's direct rack, one per filament in `filaments`. */
+    source: 'person' | 'printer' | 'rack' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
     printer_id: number | null;
     printer_name: string | null;
   }[];
@@ -7220,6 +7221,9 @@ export interface SlicePlanPreview {
     side: number | null;
     reason: 'person' | 'plate' | 'size' | 'spool' | null;
     sides?: number[] | null;
+    /** A direct rack's hotend it is cut for (from 1) and that hotend's flow; `null` – the slicer picks. */
+    hotend?: number | null;
+    hotend_flow?: string | null;
   }[];
   /** Slicer extruders a printer has at another nozzle size than the profile's. */
   closed_sides: number[];
