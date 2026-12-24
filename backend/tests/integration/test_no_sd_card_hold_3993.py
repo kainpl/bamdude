@@ -131,6 +131,28 @@ class TestThePrintersOwnQueue:
         assert await codes(SDCARD_NONE) == [NO_CARD] * 3
         assert await codes(SDCARD_NORMAL) == [None] * 3
 
+    async def test_a_hold_that_ended_during_a_print_leaves_the_next_job_too(
+        self, db_session, printer_factory, dispatcher
+    ):
+        printer, _ = await _make_printer_with_queue(db_session, printer_factory, model="P1S")
+        waiting = PrintQueueItem(
+            queue_id=printer.id,
+            position=2,
+            waiting_reason="Plate changer empty",
+            waiting_reason_code="plate_changer_empty",
+        )
+        db_session.add_all([PrintQueueItem(queue_id=printer.id, position=1, status="printing"), waiting])
+        await db_session.commit()
+        printer_id, item_id = printer.id, waiting.id
+
+        elig, sched = _patch_printer_manager({printer_id}, {printer_id: _status(SDCARD_NORMAL)})
+        with elig, sched:
+            await dispatcher.check_queue()
+        await db_session.rollback()
+
+        code = await db_session.scalar(select(PrintQueueItem.waiting_reason_code).where(PrintQueueItem.id == item_id))
+        assert code is None
+
 
 class TestTheAutoQueue:
     async def test_places_the_job_on_the_printer_with_a_card(

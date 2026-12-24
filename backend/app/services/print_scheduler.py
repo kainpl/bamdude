@@ -1003,6 +1003,9 @@ class PrintScheduler:
 
                 # Skip if printer already busy this iteration (after the head: A14)
                 if printer_id in busy_printers:
+                    if item.waiting_reason_code in _PRINTER_HOLD_CODES:
+                        # A hold that ended while a print runs: its row says so now, not once the print is over.
+                        await self._wait(db, item, None, None)
                     continue
 
                 # Check if printer is idle
