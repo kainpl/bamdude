@@ -7292,6 +7292,15 @@ export interface GitRestoreResponse {
   results: Record<string, GitRestoreCategoryResult>;
 }
 
+export interface ObjectRotationEdit {
+  instance_index: number;
+  x: number;
+  y: number;
+  z: number;
+  translate_x_mm?: number;
+  translate_y_mm?: number;
+}
+
 export interface SliceRequest {
   // "Slice as designed" (upstream #2611). 3MF only: slice using the file's
   // embedded project_settings.config (the designer's own wall count, infill,
@@ -7333,6 +7342,10 @@ export interface SliceRequest {
    * Unions with the automatic cross-nozzle-class arrange rather than
    * replacing it — an unticked box cannot switch that one off. */
   auto_arrange?: boolean;
+  /** Single objects turned and moved for this slice (#3971), each named by its build item's place in the
+   * file (0 – an STL), in printer axes: degrees about X, then Y, then Z, and millimetres from where it stood.
+   * The slicer's own orienting overrides the angles, its arranging the moves. */
+  object_rotations?: ObjectRotationEdit[];
   /** 3MF only (#3865): copies of the one plate on the bed, repeated by the backend and arranged by the slicer. */
   copies?: number;
   /** Run the slicer's auto-orientation pass, rotating each object onto its
@@ -18895,6 +18908,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // What the slicer makes of the objects with this body: its own 3MF, kept nowhere.
+  previewLibraryGeometry: async (fileId: number, body: SliceRequest, signal?: AbortSignal): Promise<Blob> =>
+    (await postForFile(`/library/files/${fileId}/geometry-preview`, body, signal)).blob(),
+  previewArchiveGeometry: async (archiveId: number, body: SliceRequest, signal?: AbortSignal): Promise<Blob> =>
+    (await postForFile(`/archives/${archiveId}/geometry-preview`, body, signal)).blob(),
   getSliceJob: (jobId: number) =>
     request<SliceJobState>(`/slice-jobs/${jobId}`),
   // "Assemble project" — dense layout of STL / OBJ models into project 3MFs, no slicer involved.

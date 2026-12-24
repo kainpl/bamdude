@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { loadBoundedStl, ViewMeshLoadError } from '../utils/boundedStl';
@@ -11,6 +12,24 @@ import JSZip from 'jszip';
 import { Loader2, RotateCcw, ZoomIn, ZoomOut, Box, Grid3x3, Download } from 'lucide-react';
 import { Button } from './Button';
 import { getAuthToken } from '../api/client';
+import {
+  applyManualTransforms,
+  editableInstances,
+  keepHeight,
+  manualPosition,
+  prepareEditableInstances,
+  printedModelBounds,
+  type EditableModelObject,
+} from '../utils/editableModel';
+import {
+  anglesFromViewerQuaternion,
+  ZERO_POSITION,
+  ZERO_ROTATION,
+  type ObjectPosition,
+  type ObjectPositionMap,
+  type ObjectRotationMap,
+  type RotationAngles,
+} from '../utils/objectRotation';
 
 interface BuildVolume {
   x: number;
@@ -37,7 +56,27 @@ interface ModelViewerProps {
   /** Told why the STL did not load: a refused response with its closed code (`{detail: {error}}`), or a body
    *  the bound refused (status 200, code `too_large` / `malformed`). */
   onLoadFailure?: (failure: { status: number; code: string | null }) => void;
+  /** The Slice dialog's editor of single objects (upstream #3971). Keeps each build item an object of its
+   *  own and draws the edits below, with or without a gizmo. */
+  geometryEditing?: boolean;
+  /** The selected object has a gizmo that turns it. */
+  rotationEditing?: boolean;
+  /** The selected object has a gizmo that moves it over the bed. */
+  positionEditing?: boolean;
+  /** The edits, by the build item's index in the file, in printer axes. */
+  objectRotations?: ObjectRotationMap;
+  objectPositions?: ObjectPositionMap;
+  selectedInstanceIndex?: number | null;
+  onSelectInstance?: (index: number) => void;
+  onObjectRotationChange?: (index: number, rotation: RotationAngles) => void;
+  onObjectPositionChange?: (index: number, position: ObjectPosition) => void;
+  /** Told the file's objects once it is read. */
+  onEditableObjectsChange?: (objects: EditableModelObject[]) => void;
 }
+
+// One identity, so an edit effect does not run on every render of a viewer without edits.
+const NO_ROTATIONS: ObjectRotationMap = Object.freeze({});
+const NO_POSITIONS: ObjectPositionMap = Object.freeze({});
 
 interface MeshData {
   vertices: number[];
@@ -45,6 +84,27 @@ interface MeshData {
   // A component's own placement inside its object, applied with the build item's (upstream #3674).
   componentTransform?: THREE.Matrix4;
   extruder: number; // Per-mesh extruder index for coloring
+  /** False for auxiliary volumes: visible, but absent from slicing bounds. */
+  printable?: boolean;
+}
+
+// Keep in step with model_orientation.py's printed-placement filter. An
+// explicit normal/custom part type wins over the 3MF object type; an unconfigured
+// component uses the core 3MF default of type="model".
+const NON_PRINTED_PART_TYPES = new Set(['modifier_part', 'negative_part', 'support_enforcer', 'support_blocker']);
+const MAX_COMPONENT_DEPTH = 64;
+// Keep in step with model_orientation.py's total expanded-placement budget.
+const MAX_COMPONENT_PLACEMENTS = 20_000;
+const YIELD_EVERY_N_COMPONENT_PLACEMENTS = 64;
+// Thrown past MAX_COMPONENT_PLACEMENTS; the viewer shows it translated.
+class ComponentLimitError extends Error {
+  constructor() {
+    super(`The 3MF exceeds the ${MAX_COMPONENT_PLACEMENTS.toLocaleString('en-US')}-component placement safety limit`);
+    this.name = 'ComponentLimitError';
+  }
+}
+function isPrintablePart(partType: string | null, objectType: string | null): boolean {
+  return partType != null ? !NON_PRINTED_PART_TYPES.has(partType) : (objectType ?? 'model') === 'model';
 }
 
 interface ObjectData {
@@ -55,7 +115,10 @@ interface ObjectData {
 }
 
 interface BuildItem {
+  // Raw zero-based <build><item> position, including shared-object copies.
+  instanceIndex: number;
   objectId: string;
+  name: string | null;
   transform: THREE.Matrix4;
   extruder?: number; // Can override object's extruder
   plateId?: number | null;
@@ -105,9 +168,22 @@ function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
   return matrix;
 }
 
-async function parseMeshFromDoc(doc: Document, defaultExtruder: number = 0): Promise<MeshData[]> {
+async function parseMeshFromDoc(
+  doc: Document,
+  defaultExtruder = 0,
+  printable = true,
+  objectId?: string,
+): Promise<MeshData[]> {
   const meshes: MeshData[] = [];
-  const meshElements = doc.getElementsByTagName('mesh');
+  const owner = objectId === undefined
+    ? doc
+    : Array.from(doc.getElementsByTagName('object'))
+      .find(object => object.getAttribute('id') === objectId);
+  const meshElements = owner === undefined
+    ? []
+    : objectId === undefined
+      ? Array.from(owner.getElementsByTagName('mesh'))
+      : Array.from(owner.children).filter(child => child.localName === 'mesh');
 
   for (let j = 0; j < meshElements.length; j++) {
     const meshEl = meshElements[j];
@@ -141,7 +217,7 @@ async function parseMeshFromDoc(doc: Document, defaultExtruder: number = 0): Pro
     }
 
     if (vertices.length > 0 && triangles.length > 0) {
-      meshes.push({ vertices, triangles, extruder: defaultExtruder });
+      meshes.push({ vertices, triangles, extruder: defaultExtruder, printable });
     }
   }
   return meshes;
@@ -177,23 +253,34 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   const plateBounds = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
   const plateOffsets = new Map<number, { offsetX: number; offsetY: number }>();
   const parser = new DOMParser();
+  const modelFiles = new Map<string, Promise<Document | null>>();
 
-  // Helper to load and parse a model file from the zip
-  async function loadModelFile(path: string): Promise<Document | null> {
+  // Cache immutable document reads, including in-flight reads, for this parse
+  // only. Visitors retain their own transforms, flags and cloned ancestry sets.
+  function loadModelFile(path: string): Promise<Document | null> {
     // Normalize path (remove leading slash)
     const normalizedPath = path.startsWith('/') ? path.slice(1) : path;
-    const file = zip.files[normalizedPath];
-    if (!file) return null;
-    const content = await file.async('string');
-    return parser.parseFromString(content, 'application/xml');
+    let modelFile = modelFiles.get(normalizedPath);
+    if (!modelFile) {
+      modelFile = (async () => {
+        const file = zip.files[normalizedPath];
+        if (!file) return null;
+        const content = await file.async('string');
+        return parser.parseFromString(content, 'application/xml');
+      })();
+      modelFiles.set(normalizedPath, modelFile);
+    }
+    return modelFile;
   }
 
   // Parse model_settings.config to get extruder assignments
   // Maps: object ID -> default extruder, and (object ID, part ID) -> part-specific extruder
   const extruderMapById = new Map<string, number>();
   const partExtruderMap = new Map<string, number>(); // Key: "objectId:partId"
+  const partTypeMap = new Map<string, string>(); // Same root-object/direct-component key
   const objectNameById = new Map<string, string>();
-  const plateAssignmentsByObjectId = new Map<string, number>();
+  const plateAssignmentsByObjectId = new Map<string, Set<number>>();
+  const plateAssignmentsByInstance = new Map<string, number>();
   const modelSettingsFile = zip.files['Metadata/model_settings.config'];
   if (modelSettingsFile) {
     try {
@@ -230,6 +317,8 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
           const partEl = partElements[j];
           const partId = partEl.getAttribute('id');
           if (!partId) continue;
+          // Bambu defaults a declared part without a subtype to a printed one.
+          partTypeMap.set(`${objectId}:${partId}`, partEl.getAttribute('subtype') || 'normal_part');
 
           // Look for extruder in part's direct children
           const partMetadata = Array.from(partEl.children).filter(
@@ -284,16 +373,23 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
 
         const modelInstances = plateEl.getElementsByTagName('model_instance');
         for (let j = 0; j < modelInstances.length; j++) {
-          const instanceEl = modelInstances[j];
-          const instanceMetadata = instanceEl.getElementsByTagName('metadata');
-          for (let k = 0; k < instanceMetadata.length; k++) {
-            const metaEl = instanceMetadata[k];
-            if (metaEl.getAttribute('key') === 'object_id') {
-              const value = metaEl.getAttribute('value');
-              if (value) {
-                plateAssignmentsByObjectId.set(value, plateId);
-              }
-            }
+          const values = new Map<string, string>();
+          for (const metaEl of Array.from(modelInstances[j].children)) {
+            if (metaEl.tagName !== 'metadata') continue;
+            const key = metaEl.getAttribute('key');
+            const value = metaEl.getAttribute('value');
+            if (key && value != null) values.set(key, value);
+          }
+          const objectId = values.get('object_id');
+          if (!objectId) continue;
+          const legacyPlates = plateAssignmentsByObjectId.get(objectId) ?? new Set<number>();
+          legacyPlates.add(plateId);
+          plateAssignmentsByObjectId.set(objectId, legacyPlates);
+          const instanceId = Number.parseInt(values.get('instance_id') ?? '', 10);
+          if (Number.isFinite(instanceId)) {
+            // instance_id is the zero-based occurrence of this object ID in
+            // the raw build list, not the build item's global index.
+            plateAssignmentsByInstance.set(`${objectId}:${instanceId}`, plateId);
           }
         }
       }
@@ -303,7 +399,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   }
 
   // Parse plate_*.json for plate assignments by object name (source-only / unsliced files)
-  const plateAssignmentsByName = new Map<string, number>();
+  const plateAssignmentsByName = new Map<string, number | null>();
   const plateJsonNames = Object.keys(zip.files).filter(
     (name) => name.startsWith('Metadata/plate_') && name.endsWith('.json')
   );
@@ -318,7 +414,13 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
       const objectsList = json.bbox_objects ?? [];
       for (const entry of objectsList) {
         if (entry?.name) {
-          plateAssignmentsByName.set(entry.name, plateIndex);
+          const previous = plateAssignmentsByName.get(entry.name);
+          // A repeated object name can refer to more than one build item.
+          // Equal assignments are safe; differing plates are ambiguous.
+          plateAssignmentsByName.set(
+            entry.name,
+            previous === undefined || previous === plateIndex ? plateIndex : null,
+          );
         }
       }
       if (Array.isArray(json.bbox_all) && json.bbox_all.length >= 4) {
@@ -355,19 +457,80 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   const mainDoc = await loadModelFile(mainModelPath);
   if (!mainDoc) return { objects, buildItems, plateBounds, plateOffsets };
 
+  // Per-parse state shared by direct and recursive references. Shared objects
+  // must be expanded once per placement, so depth alone cannot bound DAG fan-out.
+  let componentPlacementsSeen = 0;
+
+  // A component's Bambu subtype applies only at that direct reference. Nested
+  // generic components use their own object type, exactly as the backend's
+  // recursive placement traversal does. Auxiliary meshes stay visible with
+  // printable=false; they just cannot move the manual editor's printed bounds.
+  async function collectExternalObject(
+    doc: Document,
+    objectId: string,
+    extruder: number,
+    partType: string | null,
+    inheritedPrintable: boolean,
+    ancestry: Set<Element>,
+  ): Promise<MeshData[]> {
+    componentPlacementsSeen += 1;
+    if (componentPlacementsSeen > MAX_COMPONENT_PLACEMENTS) {
+      throw new ComponentLimitError();
+    }
+    // Bound timer overhead as well as total work. Direct and nested placements
+    // share this batching counter, so high fan-out still yields to the browser.
+    if (componentPlacementsSeen % YIELD_EVERY_N_COMPONENT_PLACEMENTS === 0) {
+      await nextTick();
+    }
+    const objectElement = Array.from(doc.getElementsByTagName('object'))
+      .find(object => object.getAttribute('id') === objectId);
+    if (!objectElement || ancestry.has(objectElement) || ancestry.size >= MAX_COMPONENT_DEPTH) return [];
+    const printable = inheritedPrintable && isPrintablePart(partType, objectElement.getAttribute('type'));
+    const meshes = await parseMeshFromDoc(doc, extruder, printable, objectId);
+    const nextAncestry = new Set(ancestry).add(objectElement);
+
+    for (const component of Array.from(objectElement.getElementsByTagName('component'))) {
+      const childId = component.getAttribute('objectid');
+      if (!childId) continue;
+      const extPath = component.getAttribute('p:path')
+        || component.getAttributeNS('http://schemas.microsoft.com/3dmanufacturing/production/2015/06', 'path');
+      const childDoc = extPath ? await loadModelFile(extPath) : doc;
+      if (!childDoc) continue;
+      const children = await collectExternalObject(
+        childDoc,
+        childId,
+        extruder,
+        null,
+        printable,
+        nextAncestry,
+      );
+      const placement = parseTransform3MF(component.getAttribute('transform'));
+      for (const child of children) {
+        const componentTransform = placement.clone();
+        if (child.componentTransform) componentTransform.multiply(child.componentTransform);
+        meshes.push({ ...child, componentTransform });
+      }
+    }
+    return meshes;
+  }
+
   // Parse objects - Bambu Studio uses components to reference external files
   const objectElements = mainDoc.getElementsByTagName('object');
   for (let i = 0; i < objectElements.length; i++) {
     // Yield once per top-level object so the modal stays interactive
-    // throughout the parse (#1412). Inner loops yield on their own.
+    // throughout the parse (#1412). Inner vertex/triangle/component
+    // loops yield on their own. See nextTick() comment near the top.
     if (i > 0) {
       await nextTick();
     }
     const objEl = objectElements[i];
     const objectId = objEl.getAttribute('id');
     if (!objectId) continue;
+    if (!objectNameById.has(objectId) && objEl.getAttribute('name')) {
+      objectNameById.set(objectId, objEl.getAttribute('name')!);
+    }
 
-    const objectPlateId = parsePlateIdFromAttributes(objEl) ?? plateAssignmentsByObjectId.get(objectId) ?? null;
+    const objectPlateId = parsePlateIdFromAttributes(objEl);
 
     // Get default extruder from model_settings.config map, falling back to attribute or default
     let defaultExtruder = extruderMapById.get(objectId) ?? -1;
@@ -412,39 +575,44 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
       }
 
       if (vertices.length > 0 && triangles.length > 0) {
-        meshes.push({ vertices, triangles, extruder: defaultExtruder });
+        meshes.push({
+          vertices,
+          triangles,
+          extruder: defaultExtruder,
+          printable: isPrintablePart(null, objEl.getAttribute('type')),
+        });
       }
     }
 
     // Check for component references (Bambu Studio style)
     const componentElements = objEl.getElementsByTagName('component');
     for (let j = 0; j < componentElements.length; j++) {
-      // Yield before each component — each triggers another async file load +
-      // DOM parse + vertex/triangle iteration. Multi-colour "parted" statues
-      // from MakerWorld can have dozens; without this the chain runs as one
-      // long synchronous burst and freezes the modal close button (#1412).
-      await nextTick();
+      // collectExternalObject yields in bounded batches of admitted placements.
       const compEl = componentElements[j];
       // p:path attribute contains the external file reference
       const extPath = compEl.getAttribute('p:path') || compEl.getAttributeNS('http://schemas.microsoft.com/3dmanufacturing/production/2015/06', 'path');
       // objectid in component corresponds to part id in model_settings
       const compObjectId = compEl.getAttribute('objectid');
 
-      if (extPath) {
-        const extDoc = await loadModelFile(extPath);
-        if (extDoc) {
-          // Look up per-part extruder, falling back to object's default
-          const partKey = compObjectId ? `${objectId}:${compObjectId}` : null;
-          const compExtruder = partKey ? (partExtruderMap.get(partKey) ?? defaultExtruder) : defaultExtruder;
+      // Without a path the component is an object of this very file (a plain 3MF).
+      const componentDoc = extPath ? await loadModelFile(extPath) : mainDoc;
+      if (!componentDoc || !compObjectId) continue;
 
-          const extMeshes = await parseMeshFromDoc(extDoc, compExtruder);
-
-          // Applied with the build item's transform when the geometry is made.
-          const componentTransform = parseTransform3MF(compEl.getAttribute('transform'));
-          for (const mesh of extMeshes) {
-            meshes.push({ ...mesh, componentTransform });
-          }
-        }
+      // The part's own extruder, falling back to the object's default
+      const partKey = `${objectId}:${compObjectId}`;
+      const componentMeshes = await collectExternalObject(
+        componentDoc,
+        compObjectId,
+        partExtruderMap.get(partKey) ?? defaultExtruder,
+        partTypeMap.get(partKey) ?? null,
+        isPrintablePart(null, objEl.getAttribute('type')),
+        new Set(),
+      );
+      const placement = parseTransform3MF(compEl.getAttribute('transform'));
+      for (const mesh of componentMeshes) {
+        const componentTransform = placement.clone();
+        if (mesh.componentTransform) componentTransform.multiply(mesh.componentTransform);
+        meshes.push({ ...mesh, componentTransform });
       }
     }
 
@@ -457,17 +625,38 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   const buildElements = mainDoc.getElementsByTagName('build');
   if (buildElements.length > 0) {
     const itemElements = buildElements[0].getElementsByTagName('item');
+    const occurrencesByObjectId = new Map<string, number>();
+    const totalOccurrences = new Map<string, number>();
+    for (const itemEl of Array.from(itemElements)) {
+      const objectId = itemEl.getAttribute('objectid');
+      if (objectId) totalOccurrences.set(objectId, (totalOccurrences.get(objectId) ?? 0) + 1);
+    }
     for (let i = 0; i < itemElements.length; i++) {
       const itemEl = itemElements[i];
       const objectId = itemEl.getAttribute('objectid');
       if (!objectId) continue;
 
+      const instanceId = occurrencesByObjectId.get(objectId) ?? 0;
+      occurrencesByObjectId.set(objectId, instanceId + 1);
       const transform = parseTransform3MF(itemEl.getAttribute('transform'));
       const itemPlateId = parsePlateIdFromAttributes(itemEl);
       const objectPlateId = objects.get(objectId)?.plateId ?? null;
+      const legacyPlates = plateAssignmentsByObjectId.get(objectId);
+      const unambiguousObjectPlateId = totalOccurrences.get(objectId) === 1 && legacyPlates?.size === 1
+        ? [...legacyPlates][0]
+        : null;
+      const settingsPlateId = plateAssignmentsByInstance.get(`${objectId}:${instanceId}`)
+        ?? unambiguousObjectPlateId
+        ?? null;
       const objectName = objectNameById.get(objectId);
       const namePlateId = objectName ? plateAssignmentsByName.get(objectName) ?? null : null;
-      buildItems.push({ objectId, transform, plateId: itemPlateId ?? objectPlateId ?? namePlateId ?? null });
+      buildItems.push({
+        instanceIndex: i,
+        objectId,
+        name: objectName ?? null,
+        transform,
+        plateId: itemPlateId ?? settingsPlateId ?? objectPlateId ?? namePlateId ?? null,
+      });
     }
   }
 
@@ -526,12 +715,19 @@ function disposeGroup(group: THREE.Group) {
   });
 }
 
+/** The build items of the plate; all of them when the file assigns none to it. */
+function activeBuildItems({ buildItems }: Parsed3MFData, selectedPlateId: number | null): BuildItem[] {
+  if (selectedPlateId == null) return buildItems;
+  const onPlate = buildItems.filter((item) => item.plateId === selectedPlateId);
+  return onPlate.length > 0 ? onPlate : buildItems;
+}
+
 function buildModelGroup(
   parsedData: Parsed3MFData,
   selectedPlateId: number | null,
   filamentColors?: string[],
 ): THREE.Group {
-  const { objects, buildItems } = parsedData;
+  const { objects } = parsedData;
   const group = new THREE.Group();
 
   // Create materials for each extruder color
@@ -550,15 +746,11 @@ function buildModelGroup(
   // Group geometries by extruder index (using per-mesh extruder)
   const geometriesByExtruder = new Map<number, THREE.BufferGeometry[]>();
 
-  const hasPlateAssignments = buildItems.some((item) => item.plateId != null);
-  const plateFilteredItems = selectedPlateId == null || !hasPlateAssignments
-    ? buildItems
-    : buildItems.filter((item) => item.plateId === selectedPlateId);
-  const activeBuildItems = plateFilteredItems.length > 0 ? plateFilteredItems : buildItems;
+  const items = activeBuildItems(parsedData, selectedPlateId);
 
   // If we have build items, use them for positioning
-  if (activeBuildItems.length > 0) {
-    for (const item of activeBuildItems) {
+  if (items.length > 0) {
+    for (const item of items) {
       const objectData = objects.get(item.objectId);
       if (!objectData) continue;
 
@@ -614,6 +806,32 @@ function buildModelGroup(
   return group;
 }
 
+/** A group per build item, to be selected, turned and moved on its own. */
+function buildEditableModelGroup(
+  parsedData: Parsed3MFData,
+  selectedPlateId: number | null,
+  filamentColors?: string[],
+): THREE.Group {
+  const root = new THREE.Group();
+  for (const item of activeBuildItems(parsedData, selectedPlateId)) {
+    const objectData = parsedData.objects.get(item.objectId);
+    if (!objectData) continue;
+    const instance = new THREE.Group();
+    instance.userData.instanceIndex = item.instanceIndex;
+    for (const meshData of objectData.meshes) {
+      const extruder = item.extruder ?? meshData.extruder;
+      const mesh = new THREE.Mesh(
+        createGeometryFromMesh(meshData, item.transform),
+        new THREE.MeshPhongMaterial({ color: new THREE.Color(filamentColors?.[extruder] || '#00ae42'), shininess: 30 }),
+      );
+      mesh.userData.printable = meshData.printable !== false;
+      instance.add(mesh);
+    }
+    root.add(instance);
+  }
+  return root;
+}
+
 const WIREFRAME_KEY = 'bd-model-wireframe';
 
 function bgColorForTheme(theme: 'light' | 'dark'): number {
@@ -637,8 +855,26 @@ export function ModelViewer({
   className = '',
   maxTriangles,
   onLoadFailure,
+  geometryEditing = false,
+  rotationEditing = false,
+  positionEditing = false,
+  objectRotations = NO_ROTATIONS,
+  objectPositions = NO_POSITIONS,
+  selectedInstanceIndex = null,
+  onSelectInstance,
+  onObjectRotationChange,
+  onObjectPositionChange,
+  onEditableObjectsChange,
 }: ModelViewerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const editable = geometryEditing || rotationEditing || positionEditing;
+  const editorRef = useRef({ selectedInstanceIndex, onSelectInstance, onObjectRotationChange, onObjectPositionChange, onEditableObjectsChange });
+  useEffect(() => {
+    editorRef.current = { selectedInstanceIndex, onSelectInstance, onObjectRotationChange, onObjectPositionChange, onEditableObjectsChange };
+  });
+  const instancesRef = useRef(new Map<number, THREE.Group>());
+  const gizmoRef = useRef<TransformControls | null>(null);
+  const draggingRef = useRef(false);
   const onLoadFailureRef = useRef(onLoadFailure);
   useEffect(() => {
     onLoadFailureRef.current = onLoadFailure;
@@ -806,12 +1042,12 @@ export function ModelViewer({
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // A bounded read owns its request: closing the viewer or changing the file aborts it, and a late result is
-    // never applied (spec step-3d-viewer-mesh §8).
-    const bounded = maxTriangles != null ? new AbortController() : null;
+    // A read belongs to its file: closing the viewer or changing the file aborts it, and a late result is
+    // never applied (spec step-3d-viewer-mesh §8; upstream #3971).
+    const reading = new AbortController();
+    const signal = reading.signal;
 
-    if (normalizedType === 'stl' && bounded && maxTriangles != null) {
-      const signal = bounded.signal;
+    if (normalizedType === 'stl' && maxTriangles != null) {
       loadBoundedStl(url, headers, maxTriangles, signal)
         .then((buffer) => {
           if (signal.aborted) return;
@@ -830,12 +1066,13 @@ export function ModelViewer({
           setLoading(false);
         });
     } else if (normalizedType === 'stl') {
-      fetch(url, { headers })
+      fetch(url, { headers, signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.arrayBuffer();
         })
         .then((buffer) => {
+          if (signal.aborted) return;
           const loader = new STLLoader();
           const geometry = loader.parse(buffer);
           geometry.computeVertexNormals();
@@ -843,24 +1080,31 @@ export function ModelViewer({
           setStlGeometry(geometry);
         })
         .catch((err) => {
+          if (signal.aborted) return;
           setError(err.message);
           setLoading(false);
         });
     } else if (normalizedType === '3mf') {
-      fetch(url, { headers })
+      fetch(url, { headers, signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.arrayBuffer();
         })
         .then(parse3MF)
         .then((parsed) => {
+          if (signal.aborted) return;
           if (parsed.objects.size === 0) {
             throw new Error(t('modelViewer.errors.noMeshes'));
           }
           setParsedData(parsed);
         })
         .catch((err) => {
-          setError(err.message);
+          if (signal.aborted) return;
+          setError(
+            err instanceof ComponentLimitError
+              ? t('modelViewer.errors.tooManyComponents', { limit: MAX_COMPONENT_PLACEMENTS.toLocaleString(i18n.language) })
+              : err.message,
+          );
           setLoading(false);
         });
     } else if (normalizedType === 'obj') {
@@ -868,12 +1112,13 @@ export function ModelViewer({
       // ready-to-mount Group. We re-orient X/Z like the STL path
       // (90° around X) so the model lands on the bed instead of
       // standing on its side.
-      fetch(url, { headers })
+      fetch(url, { headers, signal })
         .then((res) => {
           if (!res.ok) throw new Error(t('modelViewer.errors.failedToLoad'));
           return res.text();
         })
         .then((text) => {
+          if (signal.aborted) return;
           const loader = new OBJLoader();
           const group = loader.parse(text);
           group.rotation.x = -Math.PI / 2;
@@ -881,6 +1126,7 @@ export function ModelViewer({
           setObjGroup(group);
         })
         .catch((err) => {
+          if (signal.aborted) return;
           setError(err.message);
           setLoading(false);
         });
@@ -906,7 +1152,7 @@ export function ModelViewer({
     resizeObserver.observe(container);
 
     return () => {
-      bounded?.abort();
+      reading.abort();
       window.removeEventListener('resize', handleResize);
       resizeObserver.disconnect();
       cancelAnimationFrame(animationId);
@@ -925,7 +1171,7 @@ export function ModelViewer({
     // up to date by the effect below, so a bed that arrives later (upstream #3813)
     // does not reload the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, fileType, maxTriangles, t]);
+  }, [url, fileType, maxTriangles, t, i18n]);
 
   // --- The bed follows the build volume without reloading the model (upstream #3813) --
   // Declared before the placement effect, which moves the new grid and plate to
@@ -960,6 +1206,7 @@ export function ModelViewer({
     if (!parsedData && !stlGeometry && !objGroup) return;
 
     if (modelGroupRef.current) {
+      gizmoRef.current?.detach();
       sceneRef.current.remove(modelGroupRef.current);
       disposeGroup(modelGroupRef.current);
     }
@@ -972,7 +1219,15 @@ export function ModelViewer({
       const material = new THREE.MeshPhongMaterial({ color: new THREE.Color(materialColor), shininess: 30, wireframe });
       const mesh = new THREE.Mesh(stlGeometry!, material);
       group = new THREE.Group();
-      group.add(mesh);
+      if (editable) {
+        // An STL is its one build item, number 0.
+        const instance = new THREE.Group();
+        instance.userData.instanceIndex = 0;
+        instance.add(mesh);
+        group.add(instance);
+      } else {
+        group.add(mesh);
+      }
     } else if (isObjModel) {
       // OBJLoader returns a Group with default Phong materials. Tint
       // every mesh with the primary filament colour so the OBJ blends
@@ -990,8 +1245,11 @@ export function ModelViewer({
         }
       });
     } else {
-      group = buildModelGroup(parsedData!, selectedPlateId ?? null, filamentColors);
+      const build = editable ? buildEditableModelGroup : buildModelGroup;
+      group = build(parsedData!, selectedPlateId ?? null, filamentColors);
     }
+    if (editable) prepareEditableInstances(group);
+    instancesRef.current = editable ? editableInstances(group) : new Map();
     modelGroupRef.current = group;
     sceneRef.current.add(group);
 
@@ -1015,8 +1273,8 @@ export function ModelViewer({
     const box = new THREE.Box3().setFromObject(group);
     const center = box.getCenter(new THREE.Vector3());
 
-    // Always place models on the build plate (Y=0)
-    group.position.y = -box.min.y;
+    // Always place models on the build plate (Y=0): what is printed of them, where that is known.
+    group.position.y = -(editable ? printedModelBounds(group) : box).min.y;
 
     // Plate-bound positioning only applies when we have a parsed 3MF
     // with build items + offsets. STL and OBJ don't carry plate info so
@@ -1087,7 +1345,122 @@ export function ModelViewer({
     // materials still pick up the current ``wireframe`` value via closure
     // so the first render is already correct.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsedData, stlGeometry, objGroup, selectedPlateId, filamentColors, volume]);
+  }, [parsedData, stlGeometry, objGroup, selectedPlateId, filamentColors, volume, editable]);
+
+  // The file's objects, for the editor's list. Nothing is told while a file loads: the list and the
+  // selection stay as they are when the viewer goes back to a file it has shown.
+  useEffect(() => {
+    if (!editable) return;
+    if (parsedData) {
+      editorRef.current.onEditableObjectsChange?.(
+        parsedData.buildItems.map(({ instanceIndex, name, plateId }) => ({ instanceIndex, name, plateId: plateId ?? null })),
+      );
+    } else if (stlGeometry) {
+      editorRef.current.onEditableObjectsChange?.([{ instanceIndex: 0, name: null, plateId: null }]);
+    }
+  }, [editable, parsedData, stlGeometry]);
+
+  // The edits move the groups: nothing is read or built again for an angle.
+  useEffect(() => {
+    if (!editable || draggingRef.current) return;
+    for (const [index, instance] of instancesRef.current) {
+      applyManualTransforms(instance, objectRotations[index] ?? ZERO_ROTATION, objectPositions[index] ?? ZERO_POSITION);
+      instance.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshPhongMaterial) {
+          child.material.emissive.set(index === selectedInstanceIndex ? '#17452b' : '#000000');
+        }
+      });
+    }
+    const selected = selectedInstanceIndex == null ? undefined : instancesRef.current.get(selectedInstanceIndex);
+    if (selected) gizmoRef.current?.attach(selected);
+    else gizmoRef.current?.detach();
+  }, [
+    editable,
+    objectRotations,
+    objectPositions,
+    selectedInstanceIndex,
+    // every one of these builds the groups anew
+    parsedData,
+    stlGeometry,
+    selectedPlateId,
+    filamentColors,
+    volume,
+  ]);
+
+  // The gizmo of the selected object, and a click on the model that selects another one.
+  const gizmoMode = positionEditing ? 'translate' : rotationEditing ? 'rotate' : null;
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const renderer = rendererRef.current;
+    const orbit = controlsRef.current;
+    if (!gizmoMode || !scene || !camera || !renderer || !orbit) return;
+
+    const canvas = renderer.domElement;
+    const gizmo = new TransformControls(camera, canvas);
+    gizmo.setMode(gizmoMode);
+    gizmo.setSpace('world');
+    gizmo.setRotationSnap(THREE.MathUtils.degToRad(1));
+    // An object is moved over the bed, never off it: the viewer's Y is the printer's Z.
+    if (gizmoMode === 'translate') gizmo.showY = false;
+    const helper = gizmo.getHelper();
+    scene.add(helper);
+    gizmoRef.current = gizmo;
+    const index = editorRef.current.selectedInstanceIndex;
+    let attached = index == null ? undefined : instancesRef.current.get(index);
+    if (attached) gizmo.attach(attached);
+
+    const report = () => {
+      attached = gizmo.object instanceof THREE.Group ? gizmo.object : undefined;
+      const instanceIndex = attached?.userData.instanceIndex;
+      if (!attached || typeof instanceIndex !== 'number') return;
+      keepHeight(attached);
+      if (gizmoMode === 'translate') {
+        editorRef.current.onObjectPositionChange?.(instanceIndex, manualPosition(attached));
+      } else {
+        editorRef.current.onObjectRotationChange?.(instanceIndex, anglesFromViewerQuaternion(attached.quaternion));
+      }
+    };
+    const onDragging = (event: { value: unknown }) => {
+      draggingRef.current = Boolean(event.value);
+      orbit.enabled = !draggingRef.current;
+      if (!draggingRef.current) report();
+    };
+    gizmo.addEventListener('dragging-changed', onDragging);
+    gizmo.addEventListener('objectChange', report);
+
+    const raycaster = new THREE.Raycaster();
+    const onPointerDown = (event: PointerEvent) => {
+      // a pointer on one of the gizmo's own axes starts a drag
+      if (event.button !== 0 || draggingRef.current || gizmo.axis) return;
+      const root = modelGroupRef.current;
+      const rect = canvas.getBoundingClientRect();
+      if (!root || rect.width === 0 || rect.height === 0) return;
+      raycaster.setFromCamera(
+        new THREE.Vector2(
+          ((event.clientX - rect.left) / rect.width) * 2 - 1,
+          -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        ),
+        camera,
+      );
+      const hit = raycaster.intersectObject(root, true)[0]?.object.parent?.userData.instanceIndex;
+      if (typeof hit === 'number') editorRef.current.onSelectInstance?.(hit);
+    };
+    canvas.addEventListener('pointerdown', onPointerDown);
+
+    return () => {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      gizmo.removeEventListener('dragging-changed', onDragging);
+      gizmo.removeEventListener('objectChange', report);
+      gizmo.detach();
+      scene.remove(helper);
+      gizmo.dispose();
+      gizmoRef.current = null;
+      draggingRef.current = false;
+      orbit.enabled = true;
+    };
+    // the scene, the camera and the canvas are made anew with the file
+  }, [gizmoMode, url, fileType, maxTriangles, t]);
 
   // Live theme sync — flip scene background + grid colours without
   // recreating the renderer so the user's camera position is preserved.

@@ -1,5 +1,5 @@
-import { AlertTriangle, Cog, Loader2, Plus, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Box, ChevronDown, Cog, Loader2, Plus, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 
@@ -37,6 +37,7 @@ import { buildParentsBySource, buildPrinterParents } from '../utils/printerPrese
 import {
   buildCompatibilityIndex,
   presetCompatibility,
+  printerPresetModel,
   type PrinterCompatibilityIndex,
 } from '../utils/slicerPrinterMatch';
 import {
@@ -49,6 +50,9 @@ import {
   pickProcessForField,
   statesDifferentMaterial,
 } from '../utils/slicePresetPicker';
+import { hasPosition, hasRotation, type ObjectPositionMap, type ObjectRotationMap } from '../utils/objectPlacement';
+import { bedOfPrinterValues } from '../utils/printerBed';
+import { isDualNozzleModel } from '../utils/printerCapabilities';
 import { BedPlateSelect } from './slicing-setup/BedPlateSelect';
 import SliceFilamentSettings, { FilamentSettingsButton } from './slice-filament/SliceFilamentSettings';
 import { filamentVariantView, printerVariants, type FilamentVariantView } from './slice-filament/variants';
@@ -80,6 +84,9 @@ import {
   type FilamentSide,
 } from './slice-nozzles/nozzleRequest';
 import { useSlicePlanPreview } from './slice-nozzles/useSlicePlanPreview';
+
+// Most slices never open the editor of objects: three.js is loaded with it.
+const SliceObjectOrientation = lazy(() => import('./SliceObjectOrientation'));
 
 export type SliceSource =
   // `assembled`: the file was written by "Assemble project" (the list row's
@@ -810,6 +817,37 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     [],
   );
 
+  // Single objects turned and moved for this slice (upstream #3971), by the build item's index in the file,
+  // whatever plate it stands on: a slice of all plates carries the edits of each.
+  const [rotations, setRotations] = useState<ObjectRotationMap>({});
+  const [positions, setPositions] = useState<ObjectPositionMap>({});
+  const [objectsOpen, setObjectsOpen] = useState(false);
+  const objectsId = useId();
+  const editedObjects = [...new Set([...Object.keys(rotations), ...Object.keys(positions)].map(Number))].sort((a, b) => a - b);
+  // The file the slice takes, whose build items the edits name. An archive's display name need not have an
+  // extension; the plates' answer has the file's. A STEP is meshed by the slicer: it has no objects yet.
+  const slicedName = source.kind === 'archive' ? (platesQuery.data?.filename ?? '') : source.filename;
+  // Which file an archive is sliced from is the capabilities' answer; until it is there nothing is offered.
+  const sourceKnown = source.kind === 'libraryFile' || (archiveCapabilitiesQuery.data !== undefined && !noModel);
+  const objectsType = !sourceKnown ? null : /\.3mf$/i.test(slicedName) ? '3mf' : /\.stl$/i.test(slicedName) ? 'stl' : null;
+  const objectsUrl =
+    source.kind === 'libraryFile'
+      ? api.getLibraryFileDownloadUrl(source.id)
+      : archiveCapabilitiesQuery.data?.has_source
+        ? api.getSource3mfDownloadUrl(source.id)
+        : api.getArchiveDownload(source.id);
+  const targetBed = useMemo(
+    () => (printerValuesQuery.data?.resolved ? bedOfPrinterValues(printerValuesQuery.data.values) : null),
+    [printerValuesQuery.data],
+  );
+  // The server arranges a 3MF by itself when the picked printer has another number of nozzles than the one
+  // it was made for; a printer either side does not know changes nothing, there as here.
+  const madeFor = objectsType === '3mf' ? printerPresetModel(embeddedPrinter, printerParents)?.model : null;
+  const madeWith = printerPresetModel(selectedPrinterName, printerParents)?.model;
+  const crossesNozzleClass = !!madeFor && !!madeWith && isDualNozzleModel(madeFor) !== isDualNozzleModel(madeWith);
+  const arrangesSource = autoArrange || crossesNozzleClass;
+  const effectiveArrange = arrangesSource || copying;
+
   // The toggle is offered only when the source carries embedded settings (a
   // real project 3MF, not an STL) AND the picked printer matches the design's
   // target model. The match gate is load-bearing: honouring embedded settings
@@ -1157,6 +1195,27 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     };
   };
 
+  // Outside `sliceBody`: neither the plan nor the mixes ask where an object stands.
+  const placementFields: Pick<SliceRequest, 'object_rotations'> = (() => {
+    const edits = editedObjects.flatMap((index) => {
+      // An arrange places the objects, also the one a change of nozzle class brings: the moves are left out.
+      // The server takes a move as deliberate and would not lay such a plate out as it was (#3945).
+      const moved = !effectiveArrange && hasPosition(positions[index]);
+      if (!moved && !hasRotation(rotations[index])) return [];
+      const { x, y, z } = rotations[index] ?? { x: 0, y: 0, z: 0 };
+      return [
+        {
+          instance_index: index,
+          x,
+          y,
+          z,
+          ...(moved ? { translate_x_mm: positions[index].x, translate_y_mm: positions[index].y } : {}),
+        },
+      ];
+    });
+    return edits.length > 0 ? { object_rotations: edits } : {};
+  })();
+
   // The plan's preview: asked for a profile with something to say about its
   // nozzles, with the body the slice would send – once the panel's data is in,
   // as the slice waits for it. Its answer is printer facts (names, nozzles,
@@ -1405,7 +1464,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
       const sending = data ? settle(data) : null;
       // The rows' Filament tabs, judged by the same slicer's tab (G01·Н §12).
       const filament = filamentWork && panelSlicer !== null ? await loadSlicerFilamentData(panelSlicer) : null;
-      const body = { ...sliceBody(data, sending), ...filamentFields(filament), ...(copying ? { copies } : {}) };
+      const body = { ...sliceBody(data, sending), ...filamentFields(filament), ...placementFields, ...(copying ? { copies } : {}) };
       if (source.kind === 'libraryFile') {
         return api.sliceLibraryFile(source.id, body);
       }
@@ -1446,6 +1505,13 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
     !mixBroken &&
     !noModel;
   const isEnqueuing = enqueueMutation.isPending;
+
+  // The slicer's own look at the objects it turns or arranges, asked while the editor is open: the slice's
+  // body, but always one file, and without the copies, which are laid out for the slice only.
+  const placementPreview: SliceRequest | null =
+    objectsOpen && (autoOrient || arrangesSource) && isReady && (panelSlicer === null || panelData !== null)
+      ? { ...sliceBody(panelData, settled), ...placementFields, one_file_per_plate: undefined }
+      : null;
 
   // The settings panel's slot pickers (supports, regions, the prime tower): the rows by the profile
   // picked for them, then the project's mixes, which the panel offers where the slicer's own GUI
@@ -1656,6 +1722,61 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
         {data && (
           <>
             <PresetListStatus catalogue={catalogue} disabled={isEnqueuing} />
+            {objectsType && (
+              <div className="rounded-lg border border-bambu-dark-tertiary bg-bambu-dark/40">
+                <button
+                  type="button"
+                  onClick={() => setObjectsOpen((open) => !open)}
+                  aria-expanded={objectsOpen}
+                  aria-controls={objectsId}
+                  disabled={isEnqueuing}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-white disabled:opacity-50"
+                >
+                  <Box className="h-4 w-4 shrink-0 text-bambu-gray" aria-hidden="true" />
+                  <span className="min-w-0">{t('slice.orientation.disclosure')}</span>
+                  {editedObjects.length > 0 && (
+                    <span className="ml-auto shrink-0 text-xs text-bambu-gray">
+                      {t('slice.orientation.editCount', { count: editedObjects.length })}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-bambu-gray transition-transform ${editedObjects.length > 0 ? '' : 'ml-auto'} ${objectsOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {objectsOpen && (
+                  <div id={objectsId} className="border-t border-bambu-dark-tertiary p-3">
+                    <Suspense
+                      fallback={
+                        <div className="flex items-center gap-2 text-sm text-bambu-gray" role="status">
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          {t('common.loading')}
+                        </div>
+                      }
+                    >
+                      <SliceObjectOrientation
+                        source={source}
+                        modelUrl={objectsUrl}
+                        fileType={objectsType}
+                        sourceBed={platesQuery.data?.build_volume}
+                        previewBed={targetBed}
+                        selectedPlateId={selectedPlate}
+                        sliceAllPlates={sliceAllPlates}
+                        rotations={rotations}
+                        positions={positions}
+                        autoOrient={autoOrient}
+                        autoArrange={effectiveArrange}
+                        copiesPlacement={copying && !arrangesSource}
+                        disabled={isEnqueuing}
+                        onRotationsChange={setRotations}
+                        onPositionsChange={setPositions}
+                        previewRequest={placementPreview}
+                      />
+                    </Suspense>
+                  </div>
+                )}
+              </div>
+            )}
             {/* Two columns once there is room for them. The left keeps
                 the "what am I slicing with" decisions together; the right
                 gives the process-settings panel a column of its own, which
