@@ -27,6 +27,7 @@ NUMERIC_FIELDS = {
     ("archives", "file_size"): FieldRule("integer", 2147483647, False, 0),
     ("archives", "print_time_seconds"): FieldRule("integer", 2147483647),
     ("archives", "total_layers"): FieldRule("integer", 2147483647),
+    ("archives", "plate_index"): FieldRule("integer", 2147483647),
     ("archives", "bed_temperature"): FieldRule("integer", 2147483647),
     ("archives", "nozzle_temperature"): FieldRule("integer", 2147483647),
     ("archives", "quantity"): FieldRule("integer", 10000, False, 1),

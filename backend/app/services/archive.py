@@ -76,6 +76,7 @@ class _PreparedArchiveAttach:
     metadata: dict
     plates_payload: list | None
     printable_objects: dict | None
+    sliced_plates: set[int]
 
 
 class _AttachPreparationStale(RuntimeError):
@@ -139,6 +140,7 @@ def _prepare_archive_attach_file(
             metadata=metadata,
             plates_payload=plates_payload,
             printable_objects=printable_objects if isinstance(printable_objects, dict) else None,
+            sliced_plates=sliced_plate_indices_in_3mf(staged_file),
         )
     except BaseException:
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -1704,6 +1706,12 @@ class ArchiveService:
             # ⚠️ Backfill only. A value already on the row came from the live
             # MQTT state — what the printer is actually running — and the
             # container, which holds several plates, cannot overrule that.
+            # ⚠️ Nor may the container choose one for an archive that had this file before: with several sliced
+            # plates the parser's answer is the first of them, a guess beside the weight the print really had.
+            if known_hash is not None and archive.plate_index is None:
+                sliced = prepared.sliced_plates if prepared is not None else sliced_plate_indices_in_3mf(source_file)
+                if len(sliced) > 1:
+                    parser_plate_number = None
             if archive.plate_index is None and parser_plate_number is not None:
                 archive.plate_index = parser_plate_number
 
@@ -1869,6 +1877,9 @@ class ArchiveService:
                 thumbnail_path = None
 
             if known_hash is not None:
+                if archive.plate_index is None:  # the rest describes a plate, and nobody named this print's
+                    metadata = {key: metadata[key] for key in ("plates", "is_multi_plate") if key in metadata}
+                    thumbnail_path = None
                 extra = {**swap_compatibility.strip_reserved(metadata), **(archive.extra_data or {})}
                 for key in ("no_3mf_available", "no_3mf_reason", "download_retry_count", "download_next_retry"):
                     extra.pop(key, None)

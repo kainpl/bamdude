@@ -228,6 +228,18 @@ def _reported_subtask(archive: PrintArchive) -> str | None:
     return name if isinstance(name, str) else None
 
 
+def _reported_file_matches(archive: PrintArchive, live_file: str, live_subtask_name: str) -> bool:
+    """The file the printer named when the print began, for a printer that gives no title now.
+
+    With a title the title decides: many firmwares name every print ``/data/Metadata/plate_N.gcode``.
+    """
+    if (live_subtask_name or "").strip() or not isinstance(archive.extra_data, dict):
+        return False
+    started = archive.extra_data.get("_print_data")
+    name = started.get("filename") if isinstance(started, dict) else None
+    return isinstance(name, str) and _file_matches(name, live_file)
+
+
 def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -> bool:
     """True when the archive's print identity matches the printer's current
     ``subtask_name`` — a fallback for firmware that hides the real filename.
@@ -1155,7 +1167,11 @@ async def _reconcile(
             else False
         )
         upload_name = _renamed_upload_filename(archive) or archive.filename or ""
-        file_match = _file_matches(upload_name, live_file) or subtask_match
+        file_match = (
+            _file_matches(upload_name, live_file)
+            or subtask_match
+            or _reported_file_matches(archive, live_file, live_subtask_name)
+        )
         action = _classify(
             live_state,
             file_match=file_match,

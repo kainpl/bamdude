@@ -4551,7 +4551,8 @@ async def attach_print_file(
             )
         if plate is not None and plate not in plates:
             raise HTTPException(400, f"File has no sliced plate {plate}, the plate this print used")
-        if plate is None and len(plates) > 1:
+        # The very file of the print is taken even so: its bytes are the proof, and the plate stays unknown.
+        if plate is None and len(plates) > 1 and not known_hash:
             raise HTTPException(
                 400,
                 "File has several sliced plates, and which one this print used is not known. "

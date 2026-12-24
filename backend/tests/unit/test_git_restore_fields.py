@@ -91,7 +91,7 @@ def test_numeric_inventory_matches_reviewed_models_and_literal_defaults():
     from backend.app.models.spool_usage_history import SpoolUsageHistory
 
     models = {"archives": PrintArchive, "spools": Spool, "usage": SpoolUsageHistory}
-    assert len(NUMERIC_FIELDS) == 22
+    assert len(NUMERIC_FIELDS) == 23
     for (domain, key), rule in NUMERIC_FIELDS.items():
         column = models[domain].__table__.c[key]
         assert isinstance(column.type, Integer if rule.kind == "integer" else Float)

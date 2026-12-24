@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 
 const LINK = 'https://makerworld.com/en/models/1';
@@ -81,4 +81,14 @@ it('through an identity provider', async () => {
   await openApp('/login#oidc_token=one-time', null);
   await waitFor(() => expect(resolved).toEqual([LINK]), { timeout: 8000 });
   expect(window.location.pathname).toBe('/model-sources');
+}, 30000);
+
+it('a person already signed in does not stay on the form after a refused provider return', async () => {
+  signedIn = true;
+  server.use(http.post('/api/v1/auth/oidc/exchange', async () => {
+    await delay(300);
+    return HttpResponse.json({ detail: 'Invalid or expired OIDC exchange token' }, { status: 401 });
+  }));
+  await openApp('/login#oidc_token=old', 'live');
+  await waitFor(() => expect(window.location.pathname).not.toBe('/login'), { timeout: 8000 });
 }, 30000);

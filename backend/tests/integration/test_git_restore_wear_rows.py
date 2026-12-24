@@ -231,3 +231,16 @@ async def test_a_malformed_row_is_left_out(db_session, printer_factory, archive_
     await _restore(db_session, payload)
 
     assert [(row.units, row.basis) for row in await _rows(db_session)] == [(40.0, "grams")]
+
+
+async def test_the_plate_a_print_ran_comes_back(db_session, printer_factory, archive_factory):
+    """Without it a restored archive cannot say which plate of its file it printed."""
+    printer = await printer_factory()
+    await archive_factory(printer.id, plate_index=2)
+    payload = await _backup(db_session)
+    older = {"archives": [{k: v for k, v in entry.items() if k != "plate_index"} for entry in payload["archives"]]}
+    for bundle, plate in ((payload, 2), ({**payload, **older}, None)):
+        await _drop_archives(db_session)
+        await _restore(db_session, bundle)
+        db_session.expunge_all()
+        assert (await db_session.scalar(select(PrintArchive))).plate_index == plate

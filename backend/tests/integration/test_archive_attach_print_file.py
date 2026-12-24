@@ -34,6 +34,7 @@ def _sliced(plates=(1, 2), *, gcode=True) -> bytes:
         if gcode:
             for n in plates:
                 zf.writestr(f"Metadata/plate_{n}.gcode", "G28\n")
+                zf.writestr(f"Metadata/plate_{n}.png", f"picture {n}")
     return out.getvalue()
 
 
@@ -261,3 +262,51 @@ async def test_the_retry_does_not_store_other_bytes_either(db_session, lost, tmp
     found.write_bytes(_sliced())
     assert not await ArchiveService(db_session).attach_3mf_to_archive(archive_id, found, "found.3mf")
     assert (await _row(db_session, archive_id)).file_path == ""
+
+
+@pytest.mark.parametrize("plates, plate", [((1, 2), None), ((2,), 2)])
+async def test_the_same_file_comes_back_when_the_plate_is_not_known(
+    async_client, db_session, lost, tmp_path, plates, plate
+):
+    """Older rows and older Git backups name no plate: the bytes are proof enough, and the plate is not guessed."""
+    import hashlib
+
+    mine = _sliced(plates)
+    digest = hashlib.sha256(mine).hexdigest()
+    known = {"plate_index": None, "content_hash": digest, "source_content_hash": digest, "extra_data": None}
+    archive_id = (await lost(filament_used_grams=99.0, **known)).id
+    response = await _attach(async_client, archive_id, mine)
+    assert response.status_code == 200, response.text
+    row = await _row(db_session, archive_id)
+    assert (tmp_path / row.file_path).read_bytes() == mine
+    assert (row.plate_index, row.filament_used_grams) == (plate, 99.0)
+    assert [p["index"] for p in row.extra_data["plates"]] == list(plates)
+    assert bool(row.thumbnail_path) == (plate is not None)  # no picture of a plate nobody named
+
+
+async def test_a_running_print_reported_without_a_title_stays_recognised(async_client, db_session, lost):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.services.print_reconciliation import _reconcile
+
+    began = datetime.now(timezone.utc) - timedelta(hours=2)
+    reported = "/sdcard/job.gcode.3mf"
+    row = await lost(
+        status="printing",
+        created_at=began,
+        started_at=began,
+        subtask_id="777",
+        filename=reported,
+        extra_data={"original_subtask": "", "_print_data": {"filename": reported}},
+    )
+    archive_id, printer_id = row.id, row.printer_id
+    assert (await _attach(async_client, archive_id, _sliced(), "my own export.gcode.3mf")).status_code == 200
+    await _row(db_session, archive_id)
+
+    await _reconcile(db_session, printer_id, "RUNNING", reported, "777", "")
+    await db_session.commit()
+    assert (await _row(db_session, archive_id)).status == "printing"
+
+    await _reconcile(db_session, printer_id, "RUNNING", "/sdcard/other.gcode.3mf", "778", "")
+    await db_session.commit()
+    assert (await _row(db_session, archive_id)).status == "cancelled"
