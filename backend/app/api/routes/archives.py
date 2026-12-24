@@ -5039,6 +5039,34 @@ async def slice_archive(
     }
 
 
+@router.post("/{archive_id}/geometry-preview")
+async def preview_archive_geometry(
+    archive_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+):
+    """What the slicer would make of this archive's source with this body: the slice door's rights, source and
+    body (``library.slice_geometry_preview``)."""
+    from backend.app.api.routes.library import slice_geometry_preview
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    target_printer_id = source.archive.printer_id
+    await db.commit()
+    return await slice_geometry_preview(
+        http_request,
+        source=("archive", archive_id),
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+        target_printer_id=target_printer_id,
+    )
+
+
 @router.post("/{archive_id}/slice-mixes", response_model=SliceMixPreview)
 async def slice_mixes_archive(
     archive_id: int,

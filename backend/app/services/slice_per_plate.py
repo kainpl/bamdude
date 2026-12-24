@@ -32,6 +32,19 @@ class SlicePart(NamedTuple):
     plate_of: tuple[int, int] | None
 
 
+def printed_plates(source: bytes) -> tuple[list[int], int]:
+    """The plates of a project with something on them, and how many plates it has."""
+    count = count_plates_in_3mf(source)
+    if not count:
+        return [], 0
+    try:
+        with zipfile.ZipFile(BytesIO(source)) as zf:
+            empty = empty_plates(zf)
+    except ZIP_READ_ERRORS:
+        return [], count
+    return [plate for plate in range(1, count + 1) if plate not in empty], count
+
+
 def plates_sliced_apart(source: bytes, name: str, request) -> tuple[list[int], int]:
     """The plates the request slices on their own, and how many the project has; none when it stays one slice.
 
@@ -39,15 +52,8 @@ def plates_sliced_apart(source: bytes, name: str, request) -> tuple[list[int], i
     """
     if request.plate != 0 or not request.one_file_per_plate or not name.lower().endswith(".3mf"):
         return [], 0
-    count = count_plates_in_3mf(source)
-    if count <= 1:
-        return [], count
-    try:
-        with zipfile.ZipFile(BytesIO(source)) as zf:
-            empty = empty_plates(zf)
-    except ZIP_READ_ERRORS:
-        return [], count
-    return [plate for plate in range(1, count + 1) if plate not in empty], count
+    plates, count = printed_plates(source)
+    return ([] if count <= 1 else plates), count
 
 
 def split_by_plate(source: bytes, name: str, request) -> list[SlicePart]:

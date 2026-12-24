@@ -1055,12 +1055,16 @@ class SlicerApiService:
         filament_map: list[int] | None = None,
         nozzle_volume_type: list[str] | None = None,
         name_plate: bool = False,
+        disable_arrange: bool = False,
     ) -> SliceResult:
         """``POST /slice`` with model + printer/process/filament profiles.
 
         ``filament_map`` (slicer extruder per filament, from 1) and ``nozzle_volume_type``
         (a flow name per extruder) come from the nozzle plan
         (``services/slice_nozzle_plan``); None sends no field.
+
+        ``disable_arrange``: keep the coordinates of the file as they are, where the CLI would
+        centre an STL on the bed by itself (a model moved in the Slice dialog).
 
         ``filament_profile_jsons`` is plate-slot-ordered: index 0 is the
         profile for slot 1, etc. Single-color callers pass a one-element
@@ -1108,7 +1112,7 @@ class SlicerApiService:
             data["plate"] = str(plate)
         if export_3mf:
             data["exportType"] = "3mf"
-        _add_layout_flags(data, arrange=arrange, orient=orient)
+        _add_layout_flags(data, arrange=arrange, orient=orient, disable_arrange=disable_arrange)
         if bed_type is not None:
             # Sidecar's ``SlicingSettings.bedType`` → ``--curr-bed-type`` CLI
             # arg. Empty string falls back to slicer-internal default, so we
@@ -1235,7 +1239,7 @@ class SlicerApiService:
         return _handle_slice_response(response, export_3mf=True, model_size_bytes=len(model_bytes)).content
 
 
-def _add_layout_flags(data: dict[str, str], *, arrange: bool, orient: bool) -> None:
+def _add_layout_flags(data: dict[str, str], *, arrange: bool, orient: bool, disable_arrange: bool = False) -> None:
     """Set the sidecar's ``arrange`` / ``orient`` form fields, but only when on.
 
     ⚠️ An off flag is expressed by OMITTING the field. The sidecar branches on
@@ -1253,9 +1257,15 @@ def _add_layout_flags(data: dict[str, str], *, arrange: bool, orient: bool) -> N
     object onto the best one. ⚠️ Both are user-driven — nothing turns ``orient``
     on by itself, because rotating a deliberately-laid-out model is not a change
     to make silently.
+
+    ``disable_arrange`` sends ``arrange`` present and EMPTY, the one value the
+    sidecar passes on as ``--arrange 0``: without it both slicers put an STL in
+    the middle of the bed by themselves, over a move made by hand.
     """
     if arrange:
         data["arrange"] = "true"
+    elif disable_arrange:
+        data["arrange"] = ""
     if orient:
         data["orient"] = "true"
 

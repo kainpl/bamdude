@@ -186,6 +186,14 @@ from backend.app.services.mix_edits import (
     remapped_slot_count,
     restore_after_remap,
 )
+from backend.app.services.object_placement import (
+    PlacementError,
+    apply_edits,
+    edited_plates,
+    effective_edits,
+    moves,
+    place_and_check,
+)
 from backend.app.services.order_filing import order_candidates, resolve_link
 from backend.app.services.plate_copies import PlateCopiesError, repeat_plate
 from backend.app.services.plate_summaries import cached_plates, plate_summary, split_types
@@ -204,7 +212,7 @@ from backend.app.services.slice_output_check import (
     unresolved_filament_message,
     unresolved_filament_slots,
 )
-from backend.app.services.slice_per_plate import plates_sliced_apart, slice_each_plate
+from backend.app.services.slice_per_plate import plates_sliced_apart, printed_plates, slice_each_plate
 from backend.app.services.slicer_3mf_pad import (
     AddedFilament,
     pad_project_filaments,
@@ -3857,6 +3865,15 @@ async def _run_slicer_with_fallback(
         primary_bytes = await asyncio.to_thread(
             lambda raw: repair_3mf_model_settings(sanitize_project_settings_sentinels(raw)), primary_bytes
         )
+    # Objects turned or moved in the dialog (upstream #3971), for this slice only: into the copy every
+    # path slices, and before the copies of the plate, which repeat the object as it was turned. The
+    # previews stopped on the way ask nothing about where an object stands.
+    placement = effective_edits(request) if stop is None else []
+    if placement:
+        try:
+            primary_bytes = await apply_edits(primary_bytes, model_filename, placement)
+        except PlacementError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if request.mix_edits:
         # A mix tuned in the dialog (G01·Н §10), for this slice only: into the copy every path
         # slices – profiles, as designed and the crash fallback alike – never the file.
@@ -3979,12 +3996,52 @@ async def _run_slicer_with_fallback(
     # theirs, so its failure is reported; copies need theirs, as laid out they are stacked.
     arrange_forced = cross_class_arrange and not request.auto_arrange and request.copies == 1
 
+    async def _checked_placement(placed: bytes) -> bytes:
+        """The edited objects against the bed and their neighbours, where the slicer lays nothing out."""
+        try:
+            return await place_and_check(
+                service=service,
+                source_bytes=model_bytes,
+                placed_bytes=placed,
+                model_filename=model_filename,
+                edits=placement,
+                plate=request.plate,
+                printer_json=None if embedded_mode else presets["printer"],
+                retarget=bool(
+                    not embedded_mode
+                    and not cross_class_arrange
+                    and source_model
+                    and target_model
+                    and source_model != target_model
+                ),
+            )
+        except PlacementError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # An STL moved by hand is sent with the slicer's own centring off, or the move would be undone.
+    keep_coordinates = not is_3mf and not arrange and any(moves(edit) for edit in placement)
+    if placement and not arrange:
+        try:
+            primary_bytes = await _checked_placement(primary_bytes)
+        except SlicerApiUnavailableError as exc:
+            await service.close()
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except BaseException:
+            await service.close()
+            raise
+
     async def _keep_layout_if_arrange_fails(slice_call, **kwargs):
         try:
             return await slice_call(**kwargs)
         except SlicerApiServerError as exc:
             if not (arrange_forced and kwargs.get("arrange") and _arrange_failed(exc)):
                 raise
+            if any(moves(edit) for edit in placement):
+                # The arrange was to take the place of the person's moves; the file as laid out would
+                # bring them back unasked.
+                raise
+            if placement:
+                await _checked_placement(primary_bytes)
             logger.warning(
                 "Automatic arrange for the %s -> %s re-slice failed (%s); slicing the original layout",
                 source_model,
@@ -4069,24 +4126,81 @@ async def _run_slicer_with_fallback(
         )
         plan_slots = {plate: slots for plate, slots in plan_slots.items() if plate in apart}
 
-    # Cross-class slice-all (#1493): plate=0 (all plates) + a class crossing →
-    # ``--slice 0 --arrange`` would consolidate every plate onto one bed
-    # (arrange is project-wide). Slice each plate with --arrange and merge the
-    # per-plate outputs instead. Same-class slice-all uses the native path.
-    # ⚠️ Keyed on the ARRANGE flag itself, not on the cross-class decision: the
-    # project-wide collapse belongs to --arrange, so a user who ticks the box on
-    # a same-class slice-all needs the same per-plate treatment.
-    use_cross_class_slice_all = arrange and request.plate == 0 and request.export_3mf
+    # All plates, sliced one by one and merged, where one ``--slice 0`` cannot do it (#1493):
+    # - arrange is PROJECT-WIDE: one call would lay every plate's objects out on a single bed. Whose
+    #   arrange it is – a class crossing's or a ticked box – and which settings drive the slice change
+    #   nothing about that.
+    # - both slicers refuse the whole project over a plate with nothing on it (upstream #3971). It is
+    #   left out: there is nothing to print on it.
+    printed: list[int] = []
+    slice_each = False
+    if request.plate == 0 and request.export_3mf and is_3mf:
+        printed, plate_count = await asyncio.to_thread(printed_plates, primary_bytes)
+        slice_each = arrange or len(printed) < plate_count
+        if slice_each and not printed:
+            await service.close()
+            raise HTTPException(
+                status_code=400,
+                detail="The project has no plates to slice: nothing stands on any of them, or the file could not be read.",
+            )
 
-    # ⚠️ Arrange is PROJECT-WIDE, so one ``--slice 0 --arrange`` call consolidates
-    # every plate onto a single bed. The per-plate loop below is what makes
-    # arrange safe for a slice-all; the paths that cannot loop — embedded
-    # settings, and the crash fallback — must therefore not send it, or a
-    # multi-plate project silently comes back as one plate.
-    arrange_single_call = arrange and not (request.plate == 0 and request.export_3mf)
-    if arrange and not arrange_single_call and not use_cross_class_slice_all:
-        logger.info(
-            "Slice-all with arrange: not forwarding --arrange on a single-call path (it would merge the plates)"
+    async def _slice_every_plate(slice_call, **kwargs):
+        """``slice_call(plate_num, …)`` for every plate with something on it, merged into one 3MF."""
+        from backend.app.services.slicer_3mf_convert import merge_plate_3mfs
+        from backend.app.services.slicer_api import SliceResult
+
+        logger.info("Slicing %d of %d plates one by one, then merging them", len(printed), plate_count)
+
+        def _plate_progress(plate_num: int):
+            if progress_callback is None:
+                return None
+            return lambda snapshot: progress_callback(
+                {**snapshot, "multi_plate_index": plate_num, "multi_plate_count": plate_count}
+            )
+
+        parts: list[tuple[int, SliceResult]] = []
+        for plate_num in printed:
+            part = await _keep_layout_if_arrange_fails(
+                functools.partial(slice_call, plate_num),
+                # A person sliced every plate: a refusal names the plate it stopped at.
+                name_plate=True,
+                on_progress=_plate_progress(plate_num),
+                **kwargs,
+            )
+            parts.append((plate_num, part))
+        # Rewrites whole zips (the base's repair among them): in a thread. The source gives the pictures
+        # an arranged plate comes back without.
+        merged = await asyncio.to_thread(
+            merge_plate_3mfs, [(n, part.content) for n, part in parts], source_3mf_bytes=kwargs["model_bytes"]
+        )
+        return SliceResult(
+            content=merged,
+            print_time_seconds=sum(part.print_time_seconds for _, part in parts),
+            filament_used_g=sum(part.filament_used_g for _, part in parts),
+            filament_used_mm=sum(part.filament_used_mm for _, part in parts),
+        )
+
+    async def _slice_as_designed(source: bytes):
+        """With the settings of the file itself – no ``--load-settings``."""
+        kwargs = {
+            "model_bytes": source,
+            "model_filename": model_filename,
+            "export_3mf": request.export_3mf,
+            "arrange": arrange,
+            "orient": request.auto_orient,
+            "bed_type": request.bed_type,
+            "request_id": progress_request_id,
+        }
+        if slice_each:
+            return await _slice_every_plate(
+                lambda plate_num, **kw: service.slice_without_profiles(plate=plate_num, **kw), **kwargs
+            )
+        return await _keep_layout_if_arrange_fails(
+            service.slice_without_profiles,
+            plate=request.plate,
+            name_plate=request.plate == 0,
+            on_progress=progress_callback,
+            **kwargs,
         )
 
     # The nozzles the file is cut for (G01·П1) are decided by ONE function, once per slice:
@@ -4195,6 +4309,8 @@ async def _run_slicer_with_fallback(
         """Slice with the plan's map; a map only the spools placed is retried as the plate's
         own (upstream ``map_was_planned``), never one a person or a nozzle size decided."""
         sent = plan.map_for(plan_plate) if plan is not None else None
+        if keep_coordinates:
+            kwargs["disable_arrange"] = True
         try:
             return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent))
         except SlicerApiServerError as exc:
@@ -4214,12 +4330,11 @@ async def _run_slicer_with_fallback(
         if not embedded_mode:
             from backend.app.services.printer_manager import printer_manager
             from backend.app.services.slice_nozzle_plan import build_plan
-            from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
 
             if apart:
                 plan_plates = apart
-            elif use_cross_class_slice_all:
-                plan_plates = list(range(1, await asyncio.to_thread(count_plates_in_3mf, primary_bytes) + 1))
+            elif slice_each:
+                plan_plates = printed
             else:
                 plan_plates = [single_plate]
             plan = await build_plan(
@@ -4265,81 +4380,21 @@ async def _run_slicer_with_fallback(
                 # (walls, infill, …) drive the slice. primary_bytes is already
                 # sentinel-sanitised above, the same bytes the crash-fallback
                 # uses. The resolved presets go unused here.
-                result = await _keep_layout_if_arrange_fails(
-                    service.slice_without_profiles,
-                    model_bytes=primary_bytes,
+                result = await _slice_as_designed(primary_bytes)
+                used_embedded_settings = True
+            elif slice_each:
+                result = await _slice_every_plate(
+                    lambda plate_num, **kwargs: _with_map_retry(plate_num, plate=plate_num, **kwargs),
+                    model_bytes=profile_bytes,
                     model_filename=model_filename,
-                    plate=request.plate,
-                    name_plate=request.plate == 0,
-                    export_3mf=request.export_3mf,
-                    arrange=arrange_single_call,
+                    printer_profile_json=presets["printer"],
+                    process_profile_json=presets["process"],
+                    filament_profile_jsons=filament_jsons,
+                    export_3mf=True,
+                    arrange=arrange,
                     orient=request.auto_orient,
                     bed_type=request.bed_type,
                     request_id=progress_request_id,
-                    on_progress=progress_callback,
-                )
-                used_embedded_settings = True
-            elif use_cross_class_slice_all:
-                from backend.app.services.slicer_3mf_convert import count_plates_in_3mf, merge_plate_3mfs
-                from backend.app.services.slicer_api import SliceResult
-
-                plate_count = count_plates_in_3mf(primary_bytes)
-                if plate_count == 0:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "Couldn't read plate count from the source 3MF for cross-class "
-                            "slice-all. The source may be malformed or missing "
-                            "Metadata/model_settings.config."
-                        ),
-                    )
-                logger.info("Cross-class slice-all: %d plates with --arrange each, then merge", plate_count)
-                per_plate_results: list[tuple[int, SliceResult]] = []
-
-                def _wrap_progress_for_plate(plate_num: int, total: int):
-                    if progress_callback is None:
-                        return None
-
-                    def _cb(snapshot: dict) -> None:
-                        snapshot = dict(snapshot)
-                        snapshot["multi_plate_index"] = plate_num
-                        snapshot["multi_plate_count"] = total
-                        progress_callback(snapshot)
-
-                    return _cb
-
-                for plate_num in range(1, plate_count + 1):
-                    plate_cb = _wrap_progress_for_plate(plate_num, plate_count)
-                    per_plate = await _keep_layout_if_arrange_fails(
-                        functools.partial(_with_map_retry, plate_num),
-                        model_bytes=profile_bytes,
-                        model_filename=model_filename,
-                        printer_profile_json=presets["printer"],
-                        process_profile_json=presets["process"],
-                        filament_profile_jsons=filament_jsons,
-                        plate=plate_num,
-                        # A person sliced every plate: a refusal names the plate it stopped at.
-                        name_plate=True,
-                        export_3mf=True,
-                        arrange=True,
-                        orient=request.auto_orient,
-                        bed_type=request.bed_type,
-                        request_id=progress_request_id,
-                        on_progress=plate_cb,
-                    )
-                    per_plate_results.append((plate_num, per_plate))
-
-                # Rewrites whole zips (the base's repair among them): in a thread.
-                merged_bytes = await asyncio.to_thread(
-                    merge_plate_3mfs,
-                    [(n, r.content) for n, r in per_plate_results],
-                    source_3mf_bytes=profile_bytes,
-                )
-                result = SliceResult(
-                    content=merged_bytes,
-                    print_time_seconds=sum(r.print_time_seconds for _, r in per_plate_results),
-                    filament_used_g=sum(r.filament_used_g for _, r in per_plate_results),
-                    filament_used_mm=sum(r.filament_used_mm for _, r in per_plate_results),
                 )
             else:
                 result = await _keep_layout_if_arrange_fails(
@@ -4431,18 +4486,7 @@ async def _run_slicer_with_fallback(
             # on the same sentinel error (#1201). The SliceModal flags the
             # difference to the user via used_embedded_settings. A file padded for added slots
             # goes as it was: this path loads no filament profile for them to describe (#3826).
-            result = await service.slice_without_profiles(
-                model_bytes=unpadded_bytes if unpadded_bytes is not None else primary_bytes,
-                model_filename=model_filename,
-                plate=request.plate,
-                name_plate=request.plate == 0,
-                export_3mf=request.export_3mf,
-                arrange=arrange_single_call,
-                orient=request.auto_orient,
-                bed_type=request.bed_type,
-                request_id=progress_request_id,
-                on_progress=progress_callback,
-            )
+            result = await _slice_as_designed(unpadded_bytes if unpadded_bytes is not None else primary_bytes)
             used_embedded_settings = True
     except SlicerInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -4531,6 +4575,8 @@ async def _run_slicer_with_fallback(
 async def _plates_to_redraw(request, sliced: bytes, source: bytes) -> list[int]:
     """The plates whose picture, carried over from the source, shows what this slice changed."""
     plates = set(await preview_disk(recoloured_plates, sliced, source))
+    if placement := effective_edits(request):
+        plates |= await preview_disk(edited_plates, source, placement)
     if request.copies > 1:
         plates.add(request.plate or 1)
     return sorted(plates)
@@ -4603,7 +4649,8 @@ async def slice_and_persist(
         db,
         sliced_bytes,
         model_bytes=model_bytes,
-        source=preview_source,
+        # An STL turned for this slice looks different from its library file, whose picture would be taken.
+        source=None if effective_edits(request) else preview_source,
         redraw=await _plates_to_redraw(request, sliced_bytes, model_bytes),
     )
 
@@ -5507,6 +5554,116 @@ async def slice_mixes_library_file(
     )
     return await slice_mix_preview(
         db,
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+    )
+
+
+async def slice_geometry_preview(
+    http_request: Request,
+    *,
+    source: tuple[str, int],
+    model_bytes: bytes,
+    model_filename: str,
+    request,
+    current_user_id: int | None,
+    ingest_authority,
+    target_printer_id: int | None = None,
+) -> Response:
+    """The Slice dialog's exact preview (upstream #3971): what the slicer makes of this body – where it puts and
+    how it turns the objects – as the 3MF it answers with. Nothing is stored and no job is made.
+
+    ``source`` is the kind and id of the row. The caller has passed the slice door and ended its transaction:
+    the slice runs on a session of its own, one preview at a time, shared by callers who ask for the same thing
+    at the same moment, and stops when the last of them leaves.
+    """
+    from backend.app.services.geometry_preview import (
+        GeometryPreviewClosed,
+        GeometryPreviewQueueFull,
+        geometry_preview_cache,
+    )
+
+    if not model_filename.lower().endswith((".stl", ".3mf")):
+        raise HTTPException(status_code=400, detail="Source file must be STL or 3MF")
+    request = request.model_copy(update={"export_3mf": True, "one_file_per_plate": False})
+    key = geometry_preview_cache.key(
+        source_kind=source[0],
+        source_id=source[1],
+        user_id=current_user_id,
+        # Who asks: the presets and printers a slice may read are theirs.
+        scope_key=repr(ingest_authority),
+        model_bytes=model_bytes,
+        model_sha256=await asyncio.to_thread(lambda: hashlib.sha256(model_bytes).hexdigest()),
+        model_filename=model_filename,
+        request=request,
+    )
+
+    async def compute(own_db: AsyncSession) -> bytes:
+        result, _ = await _run_slicer_with_fallback(
+            own_db,
+            model_bytes=model_bytes,
+            model_filename=model_filename,
+            request=request,
+            current_user_id=current_user_id,
+            ingest_authority=ingest_authority,
+            target_printer_id=target_printer_id,
+        )
+        return result.content
+
+    async def left() -> None:
+        while (await http_request.receive()).get("type") != "http.disconnect":
+            pass
+
+    preview = asyncio.ensure_future(geometry_preview_cache.get_or_compute(key, compute))
+    leaving = asyncio.ensure_future(left())
+    try:
+        await asyncio.wait({preview, leaving}, return_when=asyncio.FIRST_COMPLETED)
+        if not preview.done():
+            return Response(status_code=499)  # nobody reads it
+        content, shared = await preview
+    except GeometryPreviewQueueFull as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Too many previews are waiting for the slicer. Try again in a moment.",
+            headers={"Retry-After": "1"},
+        ) from exc
+    except GeometryPreviewClosed as exc:
+        raise HTTPException(503, "Slicing is unavailable during restore") from exc
+    except MixRefusal as refusal:
+        raise refusal.as_json() from refusal
+    finally:
+        # Cancelling this caller's wait stops the slice only when nobody else waits for it.
+        for task in (preview, leaving):
+            if not task.done():
+                task.cancel()
+    return Response(
+        content,
+        media_type="application/vnd.ms-package.3dmanufacturing-3dmodel",
+        headers={"X-Geometry-Preview-Cache": "hit" if shared else "miss"},
+    )
+
+
+@router.post("/files/{file_id}/geometry-preview")
+async def preview_library_file_geometry(
+    file_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
+    api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+):
+    """What the slicer would make of this file with this body: the slice door's rights, file and body
+    (``slice_geometry_preview``)."""
+    source = await _library_slice_source(
+        file_id, request_body, http_request, db, current_user=current_user, api_key_cloud_owner=api_key_cloud_owner
+    )
+    await db.commit()
+    return await slice_geometry_preview(
+        http_request,
+        source=("library_file", file_id),
         model_bytes=source.model_bytes,
         model_filename=source.model_filename,
         request=source.request,

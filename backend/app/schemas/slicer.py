@@ -86,6 +86,24 @@ class MixEdit(BaseModel):
     per_part: bool | None = None
 
 
+class ObjectRotation(BaseModel):
+    """A rotation and a move of one object on the plate, for one slice (upstream #3971).
+
+    ``instance_index`` is the position, from 0, of the object in the ``<build>`` list of the 3MF's
+    ``3D/3dmodel.model`` – copies that share a mesh are told apart by it; an STL has one object, 0.
+    ``x``, ``y``, ``z`` are degrees in the printer's axes, turned in that order about the centre of
+    the printed geometry; the object keeps its height above the bed. ``translate_x_mm`` and
+    ``translate_y_mm`` are millimetres from where the file has it.
+    """
+
+    instance_index: int = Field(ge=0)
+    x: float = Field(default=0, allow_inf_nan=False)
+    y: float = Field(default=0, allow_inf_nan=False)
+    z: float = Field(default=0, allow_inf_nan=False)
+    translate_x_mm: float = Field(default=0, allow_inf_nan=False)
+    translate_y_mm: float = Field(default=0, allow_inf_nan=False)
+
+
 class SliceRequest(BaseModel):
     """Body for ``POST /library/files/{file_id}/slice``.
 
@@ -205,6 +223,16 @@ class SliceRequest(BaseModel):
             "contour, unprintability) and rotate each object onto the best one. Off by default and "
             "user-driven only – rotating a deliberately laid-out model is not a change to make "
             "silently."
+        ),
+    )
+    object_rotations: list[ObjectRotation] = Field(
+        default_factory=list,
+        max_length=1000,
+        description=(
+            "Rotations and moves of single objects on the plate, for this slice only (upstream #3971): the "
+            "library file or the archive does not change. One entry per object. ``auto_orient`` takes the "
+            "rotations' place, ``auto_arrange`` and ``copies`` the moves'. An object left outside the selected "
+            "printer's bed, or on top of another, refuses the slice unless the slicer arranges the plate."
         ),
     )
     copies: int = Field(
@@ -411,6 +439,9 @@ class SliceRequest(BaseModel):
             raise ValueError(EMBEDDED_NOZZLE_REFUSAL)
         if self.copies > 1 and self.plate == 0:
             raise ValueError("copies need one plate: pick a plate instead of slicing all of them")
+        edited = [edit.instance_index for edit in self.object_rotations]
+        if len(set(edited)) != len(edited):
+            raise ValueError("object_rotations takes one entry per object")
         return self
 
 

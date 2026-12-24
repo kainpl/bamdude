@@ -157,6 +157,9 @@ FORWARDED_EXCEPTIONS = frozenset(
         "SlicerApiServerError",
         # Copies of a plate (services/plate_copies): the slice answers ``detail=str(exc)``.
         "PlateCopiesError",
+        # An object turned or moved in the Slice dialog (services/object_placement): the slice job's error.
+        "ObjectRotationError",
+        "ModelLayoutError",
         "OIDCIconError",
         # services/scheduled_drying: the routes answer ``detail=str(exc)``.
         "DryingRefused",

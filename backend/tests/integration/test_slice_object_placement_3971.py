@@ -1,0 +1,429 @@
+"""Objects turned and moved in the Slice dialog, for one slice (upstream #3971).
+
+The edits go into the copy the slicer gets, whichever path slices it; what the slicer lays out by itself
+takes their place; and a place off the bed or on top of another object refuses the slice before the slicer.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import struct
+import zipfile
+from unittest.mock import patch
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from backend.app.api.routes import library as library_routes
+from backend.app.services.slicer_api import ResolvedProfile
+from backend.tests._fixtures.project_3mf import make_project_3mf
+from backend.tests.integration.test_slice_nozzle_plan_route import (
+    ARRANGE_FAILED,
+    Sidecar,
+    slice_request,
+    slicer_patched,
+)
+
+pytestmark = pytest.mark.integration
+
+A1 = "Bambu Lab A1"
+H2D = "Bambu Lab H2D"
+X2D = "Bambu Lab X2D"
+
+
+def square(side: int) -> list[str]:
+    return ["0x0", f"{side}x0", f"{side}x{side}", f"0x{side}"]
+
+
+def project(items=((50, 50), (100, 50)), plates=None, *, model=H2D, bed=350) -> bytes:
+    """10 mm cubes at ``items``, one object placed several times, on plate 1 unless ``plates`` says."""
+    plates = plates or [[(2, i) for i in range(len(items))]]
+    made = make_project_3mf([{"id": 2, "name": "Cube.stl", "items": list(items)}], plates)
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(made)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "Metadata/project_settings.config":
+                settings = {"printer_model": model, "filament_colour": ["#FF0000"]}
+                data = json.dumps(settings | ({"printable_area": square(bed)} if bed else {}))
+            dst.writestr(info, data)
+    return out.getvalue()
+
+
+def placed(model_bytes: bytes) -> list[list[float]]:
+    """The build items' transforms in the file."""
+    with zipfile.ZipFile(io.BytesIO(model_bytes)) as zf:
+        found = re.findall(r'<item [^>]*transform="([^"]+)"', zf.read("3D/3dmodel.model").decode())
+    return [[round(float(v), 3) for v in text.split()] for text in found]
+
+
+class Slicer(Sidecar):
+    """``bed``: the side of the printer preset's bed, or None when the preset does not resolve."""
+
+    def __init__(self, *args, bed: int | None = 350, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.bed = bed
+        self.closed = 0
+
+    async def resolve_profile(self, profile_json, category):
+        if category != "machine":
+            return await super().resolve_profile(profile_json, category)
+        known = (await super().resolve_profile(profile_json, category)).values or {}
+        values = {key: value for key, value in known.items() if key != "printable_area"}
+        return ResolvedProfile(values | ({"printable_area": square(self.bed)} if self.bed else {}), "ok")
+
+    async def close(self):
+        self.closed += 1
+
+
+async def cut(db, sidecar, source=None, *, name="m.3mf", **fields):
+    with slicer_patched(sidecar):
+        return await library_routes._run_slicer_with_fallback(
+            db, model_bytes=source or project(), model_filename=name, request=slice_request(**fields)
+        )
+
+
+async def refusal(db, sidecar, source=None, **fields) -> str:
+    with pytest.raises(HTTPException) as refused:
+        await cut(db, sidecar, source, **fields)
+    assert refused.value.status_code == 400
+    assert sidecar.closed == 1
+    return refused.value.detail
+
+
+async def test_the_slicer_gets_the_object_turned_and_moved(db_session):
+    sidecar = Slicer()
+    source = project()
+
+    await cut(
+        db_session,
+        sidecar,
+        source,
+        plate=1,
+        object_rotations=[{"instance_index": 1, "z": 90, "translate_x_mm": 7, "translate_y_mm": -3}],
+    )
+
+    [call] = sidecar.calls
+    # Turned about its own centre (105, 55): the corner that was at 100, 50 is at 110, 50, then the move.
+    assert placed(call["model_bytes"]) == [
+        [1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 50, 0],
+        [0, 1, 0, -1, 0, 0, 0, 0, 1, 117, 47, 0],
+    ]
+    assert call["arrange"] is False
+    assert not call.get("disable_arrange")
+    assert placed(source)[1][9:] == [100, 50, 0]
+
+
+@pytest.mark.parametrize("embedded", [False, True], ids=["profiles", "as designed"])
+async def test_both_ways_of_slicing_get_the_edit(db_session, embedded):
+    sidecar = Slicer()
+
+    await cut(
+        db_session,
+        sidecar,
+        plate=1,
+        use_embedded_settings=embedded,
+        object_rotations=[{"instance_index": 0, "translate_x_mm": 5}],
+    )
+
+    [call] = sidecar.embedded if embedded else sidecar.calls
+    assert placed(call["model_bytes"])[0][9:] == [55, 50, 0]
+
+
+@pytest.mark.parametrize(
+    "fields, kept",
+    [
+        ({"auto_arrange": True}, [0, 1, 0, -1, 0, 0, 0, 0, 1, 60, 50, 0]),
+        ({"auto_orient": True}, [1, 0, 0, 0, 1, 0, 0, 0, 1, 55, 50, 0]),
+        ({"auto_arrange": True, "auto_orient": True}, [1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 50, 0]),
+    ],
+)
+async def test_what_the_slicer_does_itself_takes_the_edits_place(db_session, fields, kept):
+    sidecar = Slicer()
+
+    await cut(
+        db_session,
+        sidecar,
+        plate=1,
+        object_rotations=[{"instance_index": 0, "z": 90, "translate_x_mm": 5}],
+        **fields,
+    )
+
+    assert placed(sidecar.calls[0]["model_bytes"])[0] == kept
+
+
+async def test_copies_of_a_turned_object_are_turned_too(db_session):
+    """And its move is dropped: the slicer lays the copies out."""
+    sidecar = Slicer()
+
+    await cut(
+        db_session,
+        sidecar,
+        project([(50, 50)]),
+        plate=1,
+        copies=3,
+        object_rotations=[{"instance_index": 0, "z": 90, "translate_x_mm": 900}],
+    )
+
+    [call] = sidecar.calls
+    assert call["arrange"] is True
+    assert placed(call["model_bytes"]) == [[0, 1, 0, -1, 0, 0, 0, 0, 1, 60, 50, 0]] * 3
+
+
+async def test_an_object_moved_off_the_bed_is_refused_before_the_slicer(db_session):
+    sidecar = Slicer(bed=256)
+
+    said = await refusal(
+        db_session,
+        sidecar,
+        project(bed=256),
+        plate=1,
+        object_rotations=[{"instance_index": 1, "translate_x_mm": 200}],
+    )
+
+    assert "object #2 is outside the bed of the selected printer" in said
+    assert sidecar.calls == []
+
+
+async def test_an_object_moved_onto_another_is_refused(db_session):
+    sidecar = Slicer()
+
+    said = await refusal(db_session, sidecar, plate=1, object_rotations=[{"instance_index": 1, "translate_x_mm": -45}])
+
+    assert "objects #1 and #2 may overlap" in said
+    assert sidecar.calls == []
+
+
+async def test_an_unknown_bed_is_a_refusal_and_never_a_guess(db_session):
+    sidecar = Slicer(bed=None)
+
+    said = await refusal(db_session, sidecar, plate=1, object_rotations=[{"instance_index": 0, "z": 45}])
+
+    assert "bed size of the selected printer is not known" in said
+    assert sidecar.calls == []
+
+
+async def test_a_smaller_printer_of_the_same_class_is_checked_as_the_slicer_recentres_it(db_session):
+    """An object at 300 mm of the H2D's bed fits the X2D: Bambu Studio puts the plate in the middle."""
+    sidecar = Slicer(bed=256)
+
+    with patch.object(library_routes, "_preset_printer_model", return_value="X2D"):
+        await cut(db_session, sidecar, project([(300, 50)]), plate=1, object_rotations=[{"instance_index": 0, "z": 90}])
+
+    assert len(sidecar.calls) == 1
+
+
+async def test_another_printer_needs_the_files_own_bed(db_session):
+    sidecar = Slicer(bed=256)
+
+    with patch.object(library_routes, "_preset_printer_model", return_value="X2D"):
+        said = await refusal(
+            db_session, sidecar, project(bed=None), plate=1, object_rotations=[{"instance_index": 0, "z": 90}]
+        )
+
+    assert "does not say what bed" in said
+
+
+async def test_a_later_plate_is_measured_from_its_place_in_the_project(db_session):
+    """Plate 2 of a 350 mm project begins at 420 mm."""
+    sidecar = Slicer()
+    two_plates = project([(50, 50), (470, 50)], [[(2, 0)], [(2, 1)]])
+
+    await cut(db_session, sidecar, two_plates, plate=2, object_rotations=[{"instance_index": 1, "translate_x_mm": 5}])
+
+    assert placed(sidecar.calls[0]["model_bytes"])[1][9:] == [475, 50, 0]
+
+
+# --- An arrange forced for another nozzle class (upstream #3945) ----------------------------------
+
+
+async def test_a_turned_object_keeps_the_retry_of_the_original_layout(db_session):
+    sidecar = Slicer(failures=[ARRANGE_FAILED])
+
+    await cut(
+        db_session, sidecar, project(model=A1, bed=256), plate=1, object_rotations=[{"instance_index": 0, "z": 90}]
+    )
+
+    assert [call["arrange"] for call in sidecar.calls if "filament_map" not in call or call["arrange"] is False][
+        -1:
+    ] == [False]
+    assert placed(sidecar.calls[-1]["model_bytes"])[0][:4] == [0, 1, 0, -1]
+
+
+async def test_a_moved_object_is_never_brought_back_by_that_retry(db_session):
+    sidecar = Slicer(failures=[ARRANGE_FAILED] * 4)
+
+    with pytest.raises(HTTPException) as refused:
+        await cut(
+            db_session,
+            sidecar,
+            project(model=A1, bed=256),
+            plate=1,
+            object_rotations=[{"instance_index": 0, "translate_x_mm": 5}],
+        )
+
+    assert "auto-arranging" in str(refused.value.detail)
+    assert all(call["arrange"] for call in sidecar.calls)
+
+
+async def test_a_turned_object_that_does_not_fit_is_refused_by_that_retry(db_session):
+    sidecar = Slicer(failures=[ARRANGE_FAILED] * 4, bed=52)
+
+    said = await refusal(
+        db_session,
+        sidecar,
+        project([(50, 50)], model=A1, bed=256),
+        plate=1,
+        object_rotations=[{"instance_index": 0, "z": 90}],
+    )
+
+    assert "outside the bed" in said
+    assert all(call["arrange"] for call in sidecar.calls)
+
+
+# --- An STL, which the slicer centres on the bed by itself ----------------------------------------
+
+
+def box_stl(width: float, depth: float, height: float) -> bytes:
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=[width, depth, height])
+    mesh.apply_translation([0, 0, height / 2])
+    return mesh.export(file_type="stl")
+
+
+def stl_bounds(data: bytes) -> list[tuple[float, float]]:
+    points = [
+        struct.unpack_from("<3f", data, 84 + facet * 50 + 12 + corner * 12)
+        for facet in range((len(data) - 84) // 50)
+        for corner in range(3)
+    ]
+    return [(round(min(axis), 3), round(max(axis), 3)) for axis in zip(*points, strict=True)]
+
+
+async def test_a_moved_stl_is_sent_where_it_was_put(db_session):
+    sidecar = Slicer(bed=200)
+
+    await cut(
+        db_session,
+        sidecar,
+        box_stl(80, 40, 10),
+        name="box.stl",
+        object_rotations=[{"instance_index": 0, "translate_x_mm": 25, "translate_y_mm": -15}],
+    )
+
+    [call] = sidecar.calls
+    assert call["disable_arrange"] is True
+    assert stl_bounds(call["model_bytes"]) == [(85, 165), (65, 105), (0, 10)]
+
+
+async def test_a_turned_stl_is_left_to_the_slicers_own_centring(db_session):
+    sidecar = Slicer(bed=200)
+
+    await cut(
+        db_session, sidecar, box_stl(80, 40, 10), name="box.stl", object_rotations=[{"instance_index": 0, "x": 90}]
+    )
+
+    [call] = sidecar.calls
+    assert not call.get("disable_arrange")
+    (_, _), (_, _), (low, high) = stl_bounds(call["model_bytes"])
+    assert (low, high) == (0, 40)
+
+
+# --- The door, the pictures, the previews ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        [{"instance_index": -1}],
+        [{"instance_index": 0, "x": float("inf")}],
+        [{"instance_index": 0, "x": 1}, {"instance_index": 0, "y": 1}],
+        [{"instance_index": n} for n in range(1001)],
+    ],
+)
+def test_what_is_no_edit_is_refused_up_front(edits):
+    with pytest.raises(ValidationError):
+        slice_request(object_rotations=edits)
+
+
+async def test_an_edit_that_changes_nothing_leaves_the_file_alone(db_session):
+    """Also without a known bed: there is nothing to check."""
+    sidecar = Slicer(bed=None)
+    source = project()
+
+    await cut(db_session, sidecar, source, plate=1, object_rotations=[{"instance_index": 0}])
+
+    assert placed(sidecar.calls[0]["model_bytes"]) == placed(source)
+
+
+async def test_an_already_sliced_file_says_where_to_turn_its_objects(db_session):
+    buf = io.BytesIO(project())
+    with zipfile.ZipFile(buf, "a") as zf:
+        zf.writestr("Metadata/plate_1.gcode", "G0\n")
+
+    with pytest.raises(HTTPException) as refused:
+        await cut(db_session, Slicer(), buf.getvalue(), plate=1, object_rotations=[{"instance_index": 0, "z": 90}])
+
+    assert "already sliced" in refused.value.detail
+
+
+async def test_the_plan_preview_does_not_ask_about_the_placement(db_session):
+    """It names nozzles, which no edit changes – and must answer while an object is still off the bed."""
+    sidecar = Slicer()
+
+    with slicer_patched(sidecar):
+        plan = await library_routes._run_slicer_with_fallback(
+            db_session,
+            model_bytes=project(),
+            model_filename="m.3mf",
+            request=slice_request(plate=1, object_rotations=[{"instance_index": 0, "translate_x_mm": 9000}]),
+            stop="plan",
+        )
+
+    assert plan is not None
+
+
+@pytest.mark.parametrize(
+    "fields, drawn",
+    [
+        ({}, [2]),
+        ({"auto_orient": True}, []),
+        ({"auto_arrange": True}, [2]),
+    ],
+)
+async def test_the_picture_of_an_edited_plate_is_drawn_anew(monkeypatch, fields, drawn):
+    monkeypatch.setattr(library_routes, "recoloured_plates", lambda *_: [])
+    two_plates = project([(50, 50), (470, 50)], [[(2, 0)], [(2, 1)]])
+    request = slice_request(plate=0, object_rotations=[{"instance_index": 1, "z": 90}], **fields)
+
+    assert await library_routes._plates_to_redraw(request, b"", two_plates) == drawn
+
+
+async def test_an_stl_has_no_plate_picture_to_draw_anew(monkeypatch):
+    monkeypatch.setattr(library_routes, "recoloured_plates", lambda *_: [])
+    request = slice_request(object_rotations=[{"instance_index": 0, "z": 90}])
+
+    assert await library_routes._plates_to_redraw(request, b"", box_stl(1, 1, 1)) == []
+
+
+async def test_the_refusals_are_said_in_ukrainian(db_session):
+    from backend.app.i18n.api_errors import translate_sentence
+
+    off = [{"instance_index": 1, "translate_x_mm": 400}]
+    onto = [{"instance_index": 1, "translate_x_mm": -45}]
+    missing = [{"instance_index": 7, "z": 1}]
+    for sidecar, source, edits in (
+        (Slicer(), project(), off),
+        (Slicer(), project(), onto),
+        (Slicer(), project(), missing),
+        (Slicer(bed=8), project(), [{"instance_index": 0, "z": 1}]),
+        (Slicer(bed=None), project(), onto),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await cut(db_session, sidecar, source, plate=1, object_rotations=edits)
+        said = refused.value.detail
+        assert translate_sentence(said, "uk") != said, said

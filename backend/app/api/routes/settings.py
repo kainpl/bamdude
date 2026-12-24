@@ -1902,6 +1902,7 @@ async def _restore_backup(
                 from backend.app.services.background_dispatch import background_dispatch
                 from backend.app.services.cloud_credentials import close_admission as close_cloud_admission
                 from backend.app.services.credential_rollout import credential_rollout
+                from backend.app.services.geometry_preview import geometry_preview_cache
                 from backend.app.services.git_backup import git_backup_service
                 from backend.app.services.label_sender import label_sender
                 from backend.app.services.notification_service import notification_service
@@ -1918,6 +1919,7 @@ async def _restore_backup(
                 auth_runtime.close_admission()
                 close_cloud_admission()
                 slice_dispatch.close_admission()
+                geometry_preview_cache.close_admission()
                 library_scan.close_admission()
                 auto_queue_return_runtime.close_admission()
                 # Spoolman deletes AND print charges share one gate and one drain (C047 S35).
@@ -1955,6 +1957,8 @@ async def _restore_backup(
                 if not await label_sender.quiesce_for_restore():
                     raise HTTPException(409, "Label printing has not stopped; restart before restoring")
                 if not await slice_dispatch.quiesce_for_restore():
+                    raise HTTPException(409, "Slicing work has not stopped; restart before restoring")
+                if not await geometry_preview_cache.quiesce_for_restore():
                     raise HTTPException(409, "Slicing work has not stopped; restart before restoring")
                 from backend.app.services.assembly.runtime import assembly_quiesced
 

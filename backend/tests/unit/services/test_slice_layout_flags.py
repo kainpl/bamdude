@@ -93,7 +93,7 @@ class TestBothSlicePathsAcceptThem:
     def test_neither_builds_the_fields_by_hand(self, method):
         source = inspect.getsource(getattr(SlicerApiService, method))
 
-        assert "_add_layout_flags(data, arrange=arrange, orient=orient)" in source
+        assert "_add_layout_flags(data, arrange=arrange, orient=orient" in source
         assert 'data["arrange"]' not in source
 
 
@@ -126,19 +126,7 @@ class TestTheRouteWiring:
         assert "arrange = cross_class_arrange or request.auto_arrange" in self._source()
 
     def test_the_slice_all_loop_is_keyed_on_the_flag_not_the_crossing(self):
-        """The project-wide collapse belongs to --arrange, so a user who ticks
-        the box on a same-class slice-all needs the same per-plate treatment."""
-        assert "use_cross_class_slice_all = arrange and request.plate == 0" in self._source()
-
-    def test_a_single_call_slice_all_does_not_forward_arrange(self):
-        """⚠️ Arrange is project-wide, so one ``--slice 0 --arrange`` call
-        consolidates every plate onto one bed. The paths that cannot loop —
-        embedded settings, and the crash fallback — must not send it."""
-        source = self._source()
-        assert "arrange_single_call = arrange and not (request.plate == 0 and request.export_3mf)" in source
-        assert source.count("arrange=arrange_single_call,") == 2
-
-    def test_orient_reaches_every_path(self):
-        """Unlike arrange it has no plate-consolidation hazard, so it is
-        forwarded verbatim wherever a slice is issued."""
-        assert self._source().count("orient=request.auto_orient,") == 4
+        """⚠️ Arrange is project-wide: one ``--slice 0 --arrange`` call consolidates
+        every plate onto one bed, whoever asked for it and whichever settings slice.
+        What each path sends is in ``test_slice_all_plates_loop_3971.py``."""
+        assert "slice_each = arrange or len(printed) < plate_count" in self._source()

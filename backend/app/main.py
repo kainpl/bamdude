@@ -15118,6 +15118,10 @@ async def _application_lifespan(app: FastAPI):
     )
 
     await _slice_dispatch.shutdown()
+    # The Slice dialog's exact previews run the slicer too, outside the jobs.
+    from backend.app.services.geometry_preview import geometry_preview_cache
+
+    await geometry_preview_cache.quiesce_for_restore(5)
     _set_shared_slicer_http_client_off(None)
     await _shared_slicer_http_client.aclose()
 
