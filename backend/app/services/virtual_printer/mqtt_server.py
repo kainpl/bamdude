@@ -15,8 +15,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .lifecycle import TLS_CLOSE_GRACE, TLS_HANDSHAKE_TIMEOUT, Activities, AdmissionClosed, Connections, close_writer
+from .lifecycle import Activities, AdmissionClosed, Connections, close_writer
 from .sign_in_limit import MAX_ATTEMPTS, SIGN_IN_LIMIT, WINDOW_SECONDS, SignInLimiter
+from .tls_trust import tls_handler
 
 if TYPE_CHECKING:
     from backend.app.services.virtual_printer.mqtt_bridge import MQTTBridge
@@ -271,13 +272,11 @@ class SimpleMQTTServer:
                 except Exception as e:
                     logger.error("MQTT connection handler error: %s", e)
 
+            # The handshake runs in tls_handler, so a refused certificate is seen (upstream #4030).
             self._server = await asyncio.start_server(
-                connection_handler,
+                tls_handler(ssl_context, connection_handler, self.bind_address, self.port, f"{self._log_prefix}MQTT"),
                 self.bind_address,
                 self.port,
-                ssl=ssl_context,
-                ssl_handshake_timeout=TLS_HANDSHAKE_TIMEOUT,
-                ssl_shutdown_timeout=TLS_CLOSE_GRACE,
             )
             if self.activities.closed:
                 self._server.close()

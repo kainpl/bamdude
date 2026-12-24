@@ -23,13 +23,13 @@ from pathlib import Path
 
 from .lifecycle import (
     TLS_CLOSE_GRACE,
-    TLS_HANDSHAKE_TIMEOUT,
     Activities,
     Connections,
     Teardown,
     VPDrainRefused,
     close_writer,
 )
+from .tls_trust import tls_handler
 
 logger = logging.getLogger(__name__)
 
@@ -243,14 +243,17 @@ class TLSProxy:
             self._server_ssl_context = self._create_server_ssl_context()
             self._client_ssl_context = self._create_client_ssl_context()
 
-            # Start server with TLS
+            # The handshake runs in tls_handler, so a refused certificate is seen (upstream #4030).
             self._server = await asyncio.start_server(
-                self._handle_client,
+                tls_handler(
+                    self._server_ssl_context,
+                    self._handle_client,
+                    self.bind_address,
+                    self.listen_port,
+                    f"{self.name} proxy",
+                ),
                 self.bind_address,
                 self.listen_port,
-                ssl=self._server_ssl_context,
-                ssl_handshake_timeout=TLS_HANDSHAKE_TIMEOUT,
-                ssl_shutdown_timeout=TLS_CLOSE_GRACE,
             )
 
             if self.activities.closed:
