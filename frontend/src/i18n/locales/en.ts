@@ -14617,7 +14617,7 @@ export default {
         title: 'The slicer trusts the certificate',
         pass: 'The slicer on {{client}} accepted the certificate and connected ({{at}}).',
         fail: 'The slicer on {{client}} refused the certificate ({{at}}); it shows only "code=-1". Add the BamDude CA certificate to that slicer, check that the clock of its computer is right and restart the slicer.',
-        skip: 'No slicer has connected since this virtual printer started, so BamDude cannot tell. If the slicer shows "code=-1", add the BamDude CA certificate to it.',
+        skip: 'BamDude cannot tell yet: a slicer has to connect to this virtual printer while it is running. If the slicer shows "code=-1", add the BamDude CA certificate to it.',
       },
     },
     downloadCa: 'Download CA certificate',

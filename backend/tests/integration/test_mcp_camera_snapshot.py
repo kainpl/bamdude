@@ -155,6 +155,17 @@ async def test_a_frame_comes_scaled_with_its_facts(async_client, printer_factory
     assert capture.calls == 1  # the later two reused the seconds-old frame, as the page does
 
 
+async def test_a_cameras_own_notes_in_the_file_stay_behind(async_client, printer_factory, runtime, capture):  # noqa: F811
+    printer = await printer_factory()
+    out = BytesIO()
+    Image.new("RGB", (640, 480)).save(out, format="JPEG", comment=b"garage door code 4711")
+    capture.frame = out.getvalue()
+    created = await make_key(async_client)
+    async with live_app() as url:
+        sent = picture(await snapshot(url, created["key"], printer_id=printer.id))
+    assert "comment" not in sent.info
+
+
 async def test_a_small_frame_is_not_enlarged(async_client, printer_factory, runtime, capture):  # noqa: F811
     printer = await printer_factory()
     capture.frame = jpeg(640, 480)

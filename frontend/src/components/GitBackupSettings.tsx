@@ -660,6 +660,7 @@ function GitBackupSettingsContent() {
                       {t('backup.apiBaseUrlLabel')}
                     </label>
                     <input
+                      {...NO_AUTOFILL}
                       type="text"
                       value={apiBaseUrl}
                       onChange={(e) => { editConnection(() => setApiBaseUrl(e.target.value)); setTestResult(null); }}

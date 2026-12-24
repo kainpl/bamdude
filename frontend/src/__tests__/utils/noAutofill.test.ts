@@ -33,10 +33,10 @@ function inputs(text: string): string[] {
   return found;
 }
 
-function inputOf(file: string, value: string): string {
-  const element = inputs(readFileSync(join(SRC, file), 'utf8')).find((candidate) => candidate.includes(value));
-  if (!element) throw new Error(`${file}: no input with ${value}`);
-  return element;
+function inputsOf(file: string, value: string): string[] {
+  const elements = inputs(readFileSync(join(SRC, file), 'utf8')).filter((candidate) => candidate.includes(value));
+  if (elements.length === 0) throw new Error(`${file}: no input with ${value}`);
+  return elements;
 }
 
 describe('password boxes and password managers', () => {
@@ -60,18 +60,22 @@ describe('password boxes and password managers', () => {
   // A manager puts the user name into the text box before the password box.
   it.each([
     ['components/AddSmartPlugModal.tsx', 'value={username}'],
+    ['components/AddSmartPlugModal.tsx', 'value={ipAddress}'],
     ['components/EmailSettings.tsx', 'smtp_username'],
     ['components/GitBackupSettings.tsx', 'value={repoUrl}'],
+    ['components/GitBackupSettings.tsx', 'value={apiBaseUrl}'],
     ['components/LDAPSettings.tsx', 'value={form.ldap_server_url}'],
     ['components/LDAPSettings.tsx', 'value={form.ldap_bind_dn}'],
     ['components/ManyfoldConnectionCard.tsx', 'value={url}'],
     ['components/ManyfoldConnectionCard.tsx', 'value={clientId}'],
     ['components/OIDCProviderSettings.tsx', 'value={form.client_id}'],
     ['components/ObicoSettings.tsx', 'value={mlUrl}'],
+    ['pages/PrintersPage.tsx', 'value={form.ip_address}'],
+    ['pages/PrintersPage.tsx', 'value={form.serial_number}'],
     ['pages/settings/NetworkPage.tsx', "value={localSettings.ha_url ?? ''}"],
     ['pages/settings/NetworkPage.tsx', "value={localSettings.mqtt_username ?? ''}"],
   ])('%s: the box beside a secret is left alone too (%s)', (file, value) => {
-    expect(inputOf(file, value)).toContain('{...NO_AUTOFILL}');
+    for (const element of inputsOf(file, value)) expect(element).toContain('{...NO_AUTOFILL}');
   });
 
   it("carries each manager's own marker, and new-password on a password box", () => {

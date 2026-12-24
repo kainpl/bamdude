@@ -1519,6 +1519,7 @@ export function AddSmartPlugModal({ plug, onClose }: AddSmartPlugModalProps) {
             <label className="block text-sm text-bambu-gray mb-1">{t('smartPlugs.ipAddress')}</label>
             <div className="flex gap-2">
               <input
+                {...NO_AUTOFILL}
                 type="text"
                 value={ipAddress}
                 onChange={(e) => {

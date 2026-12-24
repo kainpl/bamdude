@@ -9771,6 +9771,7 @@ export function AddPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.ipAddress')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   pattern="(\d{1,3}(\.\d{1,3}){3}|[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*)"
@@ -9786,6 +9787,7 @@ export function AddPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.serialNumber')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   className="w-full px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
@@ -10521,6 +10523,7 @@ export function EditPrinterModal({
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.ipAddress')}</label>
                 <input
+                  {...NO_AUTOFILL}
                   type="text"
                   required
                   pattern="(\d{1,3}(\.\d{1,3}){3}|[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*)"

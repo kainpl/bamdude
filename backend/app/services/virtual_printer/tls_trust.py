@@ -2,9 +2,10 @@
 
 A slicer without the BamDude CA (or on a computer with a wrong clock) ends the TLS handshake with an alert
 and shows only ``code=-1``. Inside ``asyncio.start_server(ssl=...)`` that alert is dropped silently: no log
-line, and the connection handler never runs. The slicer-facing listeners therefore accept plain TCP and run
-the handshake here, under the same time limits; the last refusal and the last completed handshake of every
-port are remembered for the setup check.
+line, and the connection handler never runs. The listeners a slicer meets first – discovery (3002), MQTT and
+the proxy mode's MQTT – therefore accept plain TCP and run the handshake here, under the same time limits; the
+last refusal and the last completed handshake of each port are remembered for the setup check. FTPS and the
+camera bridge come after a trusted MQTT session and keep ``ssl=``.
 
 Observation only: nothing here admits, refuses or ends a connection that the listener would have treated
 otherwise. In memory only, and a listener that starts forgets its port: the certificate may be another one.
@@ -45,12 +46,15 @@ class TlsEvent:
 
 _refused: dict[tuple[str, int], TlsEvent] = {}
 _completed: dict[tuple[str, int], TlsEvent] = {}
+# The computers whose refusal the log has named already.
+_named: dict[tuple[str, int], set[str]] = {}
 
 
 def reset() -> None:
     """Forget everything (tests)."""
     _refused.clear()
     _completed.clear()
+    _named.clear()
 
 
 def verdict(bind_address: str, control_port: int) -> tuple[bool, TlsEvent] | None:
@@ -73,10 +77,11 @@ def verdict(bind_address: str, control_port: int) -> tuple[bool, TlsEvent] | Non
 
 
 def _note_refusal(key: tuple[str, int], label: str, client: str, reason: str) -> None:
-    last, done = _refused.get(key), _completed.get(key)
     _refused[key] = TlsEvent(time.time(), client, reason)
-    # A slicer tries again every few seconds: said once, and again after a success or for another computer.
-    again = last is not None and last.client == client and (done is None or done.at < last.at)
+    # A slicer tries again every few seconds: each computer is named once, and again after a success of its own.
+    named = _named.setdefault(key, set())
+    again = client in named
+    named.add(client)
     logger.log(
         logging.DEBUG if again else logging.WARNING,
         "%s: the slicer at %s refused this virtual printer's certificate (%s). It does not trust the BamDude CA, "
@@ -87,6 +92,11 @@ def _note_refusal(key: tuple[str, int], label: str, client: str, reason: str) ->
     )
 
 
+def _note_success(key: tuple[str, int], client: str) -> None:
+    _completed[key] = TlsEvent(time.time(), client)
+    _named.get(key, set()).discard(client)
+
+
 def tls_handler(context: ssl.SSLContext, handler: Handler, bind_address: str, port: int, label: str) -> Handler:
     """A handler for ``start_server`` WITHOUT ``ssl=``: the TLS handshake, then ``handler`` over TLS.
 
@@ -95,6 +105,7 @@ def tls_handler(context: ssl.SSLContext, handler: Handler, bind_address: str, po
     key = (bind_address, port)
     _refused.pop(key, None)
     _completed.pop(key, None)
+    _named.pop(key, None)
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
@@ -112,7 +123,7 @@ def tls_handler(context: ssl.SSLContext, handler: Handler, bind_address: str, po
             with contextlib.suppress(Exception):
                 writer.close()
             return
-        _completed[key] = TlsEvent(time.time(), client)
+        _note_success(key, client)
         await handler(reader, writer)
 
     return handle

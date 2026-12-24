@@ -80,6 +80,7 @@ def fitted(frame: bytes, max_size: int) -> tuple[bytes, int, int, bool] | None:
             source.draft("RGB", (max_size, max_size))
             with ImageOps.exif_transpose(source) as upright:
                 picture = upright.convert("RGB")
+        picture.info.clear()  # a JPEG comment would travel along
         picture.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
         reduced = False
         while True:

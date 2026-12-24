@@ -110,7 +110,7 @@ describe('VirtualPrinterDiagnosticModal', () => {
 
     it('says it cannot tell before a slicer came, and still offers the certificate', async () => {
       show({});
-      expect(await screen.findByText(/No slicer has connected/)).toBeInTheDocument();
+      expect(await screen.findByText(/cannot tell yet/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /CA certificate/ })).toBeInTheDocument();
     });
 

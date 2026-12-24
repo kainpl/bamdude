@@ -21,7 +21,7 @@ A password manager that finds a text box followed by a password box takes the pa
 - **an account's own password** – the shared `components/PasswordField.tsx`, whose `autoComplete` is typed to `current-password` / `new-password`, or `autoComplete="current-password"` / `"one-time-code"` on an input of its own;
 - **a secret that is not a login** – `{...NO_AUTOFILL_SECRET}` from `utils/noAutofill.ts` (the shared `SecretInput` carries it). A bare `new-password` is no answer: a manager offers to generate one there.
 
-The address, user name or client id beside a secret takes `{...NO_AUTOFILL}`. Guard: `noAutofill.test.ts` reads every `<input>` of the source. Vault: `40-invariants/inv-password-box-says-what-it-is.md`.
+The address, user name or client id beside a secret takes `{...NO_AUTOFILL}`. One exception: the overlay builder's token fields are text boxes masked by the browser, and stay `NO_AUTOFILL` in a browser without that masking, where they become password boxes – there `new-password` would offer to generate and store a token (`StreamOverlayBuilder.canMaskText`). Guard: `noAutofill.test.ts` reads every `<input>` of the source. Vault: `40-invariants/inv-password-box-says-what-it-is.md`.
 
 ## The bundle parses on Safari 16.0 (owner, 2026-09-26, audit D12)
 

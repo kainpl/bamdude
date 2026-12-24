@@ -119,6 +119,19 @@ async def test_a_slicer_without_the_ca_is_remembered_and_logged_once(certs, capl
     assert len(said) == 1 and UNKNOWN_CA in said[0] and LOOP in said[0]
 
 
+def test_two_computers_trying_in_turn_are_each_named_once(caplog):
+    key = ("10.0.0.5", 8883)
+    with caplog.at_level(logging.WARNING, logger=tls_trust.logger.name):
+        for _ in range(5):
+            for client in ("10.0.0.7", "10.0.0.8"):
+                tls_trust._note_refusal(key, "MQTT", client, UNKNOWN_CA)
+        assert [r.args[1] for r in caplog.records] == ["10.0.0.7", "10.0.0.8"]
+        tls_trust._note_success(key, "10.0.0.7")  # it has the CA now; refusing again is news
+        for client in ("10.0.0.7", "10.0.0.8"):
+            tls_trust._note_refusal(key, "MQTT", client, UNKNOWN_CA)
+    assert [r.args[1] for r in caplog.records][2:] == ["10.0.0.7"]
+
+
 async def test_a_port_probe_and_plain_data_say_nothing_about_trust(certs, caplog):
     async with serving(server_context(certs.ours)) as port:
         with caplog.at_level(logging.WARNING):
