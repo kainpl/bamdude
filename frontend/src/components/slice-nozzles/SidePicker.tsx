@@ -28,7 +28,7 @@ export function PlannedSide({ planned }: { planned?: PlannedFilament }) {
 
 /**
  * The hotend of an H3C or P3C a filament is cut for (upstream #3987): the one its spool feeds,
- * or, with no such spool on the rack sent, only the flow it is cut for.
+ * or, with no such spool for that flow on the rack sent, only the flow.
  */
 export function PlannedHotend({ planned }: { planned?: PlannedFilament }) {
   const { t } = useTranslation();

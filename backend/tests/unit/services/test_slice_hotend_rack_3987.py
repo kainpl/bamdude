@@ -44,7 +44,7 @@ TPU_NEEDS = frozenset({"TPU285"})
 REPORT = [(0.4, STD)] * 7 + [(0.4, TPU), (0.2, STD)]
 
 
-RED, GREEN, BLUE, WHITE = "FF0000FF", "00FF00FF", "0000FFFF", "FFFFFFFF"
+RED, GREEN, BLUE, WHITE, BLACK = "FF0000FF", "00FF00FF", "0000FFFF", "FFFFFFFF", "000000FF"
 
 
 def spool(dock, colour, material="PLA", block=None, variant=None):
@@ -293,7 +293,28 @@ def test_a_filament_two_plates_print_keeps_one_flow_and_both_plates_print():
     assert flows_of(rack) == ["Standard", "Standard"]
 
 
-def test_the_plate_with_the_most_filaments_decides_the_flow_of_a_shared_one():
+def test_the_plate_one_printer_alone_can_print_decides_the_flow_of_a_shared_filament():
+    """Black and white print on either printer; decided by the first read, the PETG plate waited on both."""
+    either = h3c(1, MOSTLY_HF, [spool(1, BLACK), spool(2, WHITE)])
+    with_petg = h3c(2, MOSTLY_HF, [spool(6, BLACK), spool(7, WHITE), spool(8, WHITE, material="PETG")])
+    filaments = [pla(BLACK), pla(WHITE), PETG_WHITE]
+    for printers in ([either, with_petg], [with_petg, either]):
+        for plates in ([{1, 2}, {1, 3}], [{1, 3}, {1, 2}]):
+            rack = rack_of(printers, [PLA_NEEDS] * 3, filaments=filaments, plates=plates)
+            assert flows_of(rack) == ["Standard"] * 3
+
+
+def test_a_plate_no_printer_can_print_decides_nothing_for_one_that_prints():
+    """The PETG is on one printer, the black on the other: the plate of both waits either way."""
+    with_petg = h3c(1, [(0.4, HF)] * 9, [spool(1, WHITE, material="PETG")])
+    with_black = h3c(2, MOSTLY_HF, [spool(6, BLACK)])
+    filaments = [pla(BLACK), PETG_WHITE]
+    for printers in ([with_petg, with_black], [with_black, with_petg]):
+        for plates in ([{1}, {1, 2}], [{1, 2}, {1}]):
+            assert flows_of(rack_of(printers, [PLA_NEEDS] * 2, filaments=filaments, plates=plates))[0] == "Standard"
+
+
+def test_a_shared_filament_is_cut_for_the_flow_with_which_the_most_plates_print():
     """The plate of the red alone prints on either printer, the one with the PETG only on the second."""
     first = h3c(1, IN_TURN, [spool(2, RED)])
     second = h3c(2, IN_TURN, [spool(3, "F72323FF"), spool(1, WHITE, material="PETG")])

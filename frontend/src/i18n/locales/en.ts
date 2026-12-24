@@ -8516,7 +8516,7 @@ export default {
       plannedSide: 'Side: {{side}} ({{reason}})',
       // The hotend of an H3C or P3C a filament is cut for; {{flow}} is a flow class, {{reason}} as above.
       plannedHotend: 'PrintTool {{hotend}}: {{flow}} ({{reason}})',
-      plannedHotendNoSpool: 'Flow: {{flow}} (no matching spool on this rack)',
+      plannedHotendNoSpool: 'Flow: {{flow}} (no matching spool for this flow on the rack)',
       reason: {
         plate: "the plate's map",
         size: 'nozzle size',

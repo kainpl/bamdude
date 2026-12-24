@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
@@ -628,25 +629,42 @@ def _rack_view(rack: HotendRack, printer: PrinterNozzles, want, filaments: Seque
     return _RackView(rack, hotends, tuple(spools))
 
 
+def _served(views: Sequence[_RackView], plates: Iterable[Sequence[int]], flows: Sequence[frozenset[str]]) -> tuple:
+    """How well ``plates`` are served by ``flows``, each on the printer that suits it best: the fewest
+    of them wait, the most have all their own colours, then as ``_RackView.suits`` says."""
+    best = [min(view.suits(slots, flows) for view in views) for slots in plates]
+    return tuple(map(sum, zip(*((any(rank[:2]), any(rank[:3]), *rank) for rank in best), strict=True)))
+
+
 def _flows_to_cut(
     views: Sequence[_RackView], plates: Iterable[set[int]], flows: Sequence[frozenset[str]]
 ) -> tuple[tuple[int, ...], list[frozenset[str]]]:
     """The flows each filament is cut for, out of ``flows``, and how well the plates are then served.
 
     A plate is a job of its own and prints on the printer that suits it best, so its filaments are
-    cut for the hotends their spools feed there. A filament several plates print is cut once: the
-    plate with the most filaments decides – the fewest printers can print it –, the others take the
-    printer that suits them best with it."""
-    flows, served = list(flows), []
-    for plate in sorted(filter(None, plates), key=len, reverse=True):
-        slots = sorted(plate)
+    cut for the hotends their spools feed there. A filament several plates print is cut once, so its
+    flow is chosen first, for all of them together: decided by one plate, it left another waiting on
+    every printer though one flow served both."""
+    flows, plates = list(flows), [sorted(plate) for plate in plates if plate]
+    hotends = Counter(flow for view in views for flow, positions in view.hotends.items() for _ in positions)
+    printing = Counter(slot for slots in plates for slot in slots)
+    for slot in sorted(slot for slot, count in printing.items() if count > 1):
+        sharing = [slots for slots in plates if slot in slots]
+
+        def cost(flow: str, slot=slot, sharing=sharing) -> tuple:
+            cut = [*flows[: slot - 1], frozenset({flow}), *flows[slot:]]
+            return _served(views, sharing, cut), -hotends[flow], flow != STANDARD, flow
+
+        if flows[slot - 1]:
+            flows[slot - 1] = frozenset({min(flows[slot - 1], key=cost)})
+    served = _served(views, plates, flows)
+    for slots in plates:
         view = min(views, key=lambda view, slots=slots: view.suits(slots, flows))
-        served.append(view.suits(slots, flows))
         for slot in slots:
             positions = view.best(slot, flows[slot - 1])[1]
             fed = {flow for flow, hotends in view.hotends.items() if not set(hotends).isdisjoint(positions)}
             flows[slot - 1] = flows[slot - 1] & (fed or view.hotends.keys()) or flows[slot - 1]
-    return tuple(map(sum, zip(*served, strict=True))), flows
+    return served, flows
 
 
 def _place_filaments(
@@ -757,7 +775,9 @@ def plan_rack(
         position = placed[slot - 1]
         holder = next((v for v in (view, *views) if v.best(slot, flows[slot - 1])[0] is not None), None)
         near = (
-            f"for a spool of its material on printer {holder.rack.printer_id}" if holder else "no spool of its material"
+            f"for a spool of its material on printer {holder.rack.printer_id}"
+            if holder
+            else "no spool of its material on a hotend it can be cut for"
         )
         why = "its spool's" if slot in by_spool else near
         log.append(f"filament {slot}: hotend {position}, {rack.volume_types[position - 1]} ({why})")
