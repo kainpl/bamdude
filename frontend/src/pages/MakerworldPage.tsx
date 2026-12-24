@@ -101,8 +101,13 @@ function useElapsedSeconds(active: boolean): number {
   return elapsed;
 }
 
-/** ``embedded`` renders it as the MakerWorld tab of the Model sources page, which brings its own title. */
-export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}) {
+/** ``embedded`` renders it as the MakerWorld tab of the Model sources page, which brings its own title.
+ *  ``sharedUrl`` is a link handed over in the address: filled in and resolved, no more, then reported taken. */
+export function MakerworldPage({
+  embedded = false,
+  sharedUrl = null,
+  onSharedTaken,
+}: { embedded?: boolean; sharedUrl?: string | null; onSharedTaken?: () => void } = {}) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
@@ -419,6 +424,16 @@ export function MakerworldPage({ embedded = false }: { embedded?: boolean } = {}
     if (!trimmed) return;
     resolveMutation.mutate(trimmed);
   };
+
+  // As if the person had pasted it and pressed Resolve: importing and printing stay theirs to start.
+  useEffect(() => {
+    if (!sharedUrl) return;
+    setActiveTab('import');
+    setUrlInput(sharedUrl);
+    resolveMutation.mutate(sharedUrl);
+    onSharedTaken?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link handed over
+  }, [sharedUrl]);
 
   // Arrow-key navigation for the lightbox. Escape is the shell's (the modal
   // stack closes the topmost, which is this lightbox).

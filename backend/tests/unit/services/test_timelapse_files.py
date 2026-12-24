@@ -24,6 +24,7 @@ from backend.app.services.timelapse_files import (
     read_timelapse_video,
     remove_recording_after_attach,
 )
+from backend.tests.card_walk import walk_over
 from backend.tests.tunnel_fixtures import FakeTunnelServer
 
 
@@ -52,7 +53,7 @@ def _patch(monkeypatch, host: str, port: int, *, ftp: list[dict] | None = None, 
     async def _ftp_listing(ip, code, path, **kwargs):
         return DirectoryListing(path, LISTING_COMPLETE, tuple(ftp or ()))
 
-    monkeypatch.setattr("backend.app.services.bambu_ftp.list_directory_async", _ftp_listing)
+    monkeypatch.setattr("backend.app.services.bambu_ftp.walk_directories_async", walk_over(_ftp_listing))
     monkeypatch.setattr(
         "backend.app.services.printer_manager.printer_manager.get_status",
         lambda _pid: type("S", (), {"print_option_support": {"internal_timelapse": internal}})(),
@@ -410,7 +411,7 @@ class TestFtpThatStopsAnswering:
             return DirectoryListing(path, LISTING_UNAVAILABLE)
 
         with (
-            patch("backend.app.services.bambu_ftp.list_directory_async", new=_never_answers),
+            patch("backend.app.services.bambu_ftp.walk_directories_async", new=walk_over(_never_answers)),
             patch("backend.app.services.timelapse_files._supports_internal_timelapse", return_value=False),
         ):
             videos, source = await list_timelapse_videos(printer)
@@ -433,7 +434,7 @@ class TestFtpThatStopsAnswering:
                 return DirectoryListing(path, LISTING_COMPLETE, ({"name": "clip.mp4", "path": "/record/clip.mp4"},))
             return DirectoryListing(path, LISTING_COMPLETE)
 
-        with patch("backend.app.services.bambu_ftp.list_directory_async", new=_answers):
+        with patch("backend.app.services.bambu_ftp.walk_directories_async", new=walk_over(_answers)):
             videos, source = await list_timelapse_videos(printer)
 
         assert [v["name"] for v in videos] == ["clip.mp4"]
@@ -457,7 +458,7 @@ class TestFtpThatStopsAnswering:
             return DirectoryListing(path, LISTING_UNAVAILABLE)
 
         with (
-            patch("backend.app.services.bambu_ftp.list_directory_async", new=_never_answers),
+            patch("backend.app.services.bambu_ftp.walk_directories_async", new=walk_over(_never_answers)),
             patch("backend.app.services.timelapse_files._supports_internal_timelapse", return_value=True),
             patch("backend.app.services.printer_files.factory.transport_for", return_value=transport),
         ):

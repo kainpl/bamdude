@@ -2587,6 +2587,8 @@ export default {
       downloadRecovered: '3MF завантажено з принтера та прикріплено',
       downloadRetryFailed: 'Не вдалось повторити: FTP принтера недоступний або файла немає на SD',
       downloadRetryInProgress: 'Уже виконується інша спроба для цього архіву - зачекайте',
+      printFileAttached: 'Файл друку додано: {{filename}}',
+      failedAttachPrintFile: 'Не вдалося додати файл друку',
       failedUploadSource3mf: 'Не вдалося завантажити вихідний 3MF',
       source3mfRemoved: 'Вихідний 3MF видалено',
       failedRemoveSource3mf: 'Не вдалося видалити вихідний 3MF',
@@ -2618,6 +2620,7 @@ export default {
     menu: {
       saveToLibrary: 'Зберегти в бібліотеку',
       retryDownload: 'Повторити завантаження 3MF',
+      attachPrintFile: 'Додати файл друку',
       print: 'Друкувати',
       schedule: 'Запланувати',
       openInBambuStudio: 'Відкрити у слайсері',
@@ -8169,6 +8172,8 @@ export default {
     tabMakerworld: 'MakerWorld',
     tabManyfold: 'Manyfold',
     tabDrukarmy: 'ДрукАрмія',
+    sharedNoLink: 'У тому, чим поділилися, немає посилання.',
+    sharedNoPermission: 'У вас немає дозволу відкривати посилання MakerWorld.',
   },
   manyfold: {
     description: 'Переглядайте свою бібліотеку Manyfold, шукайте в ній і імпортуйте файли, щоб нарізати й друкувати їх.',

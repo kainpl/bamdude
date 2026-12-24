@@ -26,6 +26,7 @@ import pytest
 
 from backend.app.services import timelapse_files
 from backend.app.services.timelapse_files import last_listing_answered, list_timelapse_videos, pick_new_recording
+from backend.tests.card_walk import walk_over
 
 
 class _Printer:
@@ -56,7 +57,7 @@ def _card(monkeypatch, *, answered: bool, files: list[dict] | None = None, inter
     async def listing(ip, code, path, **kwargs):
         return DirectoryListing(path, LISTING_COMPLETE if answered else LISTING_UNAVAILABLE, tuple(files or ()))
 
-    monkeypatch.setattr("backend.app.services.bambu_ftp.list_directory_async", listing)
+    monkeypatch.setattr("backend.app.services.bambu_ftp.walk_directories_async", walk_over(listing))
     monkeypatch.setattr(
         "backend.app.services.printer_manager.printer_manager.get_status",
         lambda _pid: type("S", (), {"print_option_support": {"internal_timelapse": internal}})(),

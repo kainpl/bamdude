@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
+from backend.app.utils.filename import unescape_markup
+
 # Folder prefix → category. The first four are what a designer ships and what a
 # product imports; the last two are BambuStudio's own and stay separate so the
 # archive modal can show them without them turning into product attachments.
@@ -161,12 +163,7 @@ def _unescape(value: str) -> str:
     ``\\xa0`` normalisation keeps a ``&nbsp;`` from landing in a searchable
     field as a character nobody can type.
     """
-    decoded = value.strip()
-    previous = None
-    while previous != decoded:
-        previous = decoded
-        decoded = html.unescape(decoded)
-    return decoded.replace("\xa0", " ")
+    return unescape_markup(value.strip()).replace("\xa0", " ")
 
 
 class ThreeMFCardParser:

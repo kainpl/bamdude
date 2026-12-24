@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import zipfile
 from collections.abc import Iterable
 from datetime import datetime
@@ -45,6 +46,16 @@ def sliced_gcode_members(names: Iterable[str]) -> list[str]:
 def names_carry_sliced_gcode(names: Iterable[str]) -> bool:
     """Do these container member names include sliced G-code?"""
     return bool(sliced_gcode_members(names))
+
+
+def sliced_plates_in_3mf(path: str | Path) -> set[int] | None:
+    """The numbers of the plates whose G-code this 3MF carries; ``None`` when it cannot be read."""
+    try:
+        with zipfile.ZipFile(str(path), "r") as zf:
+            members = sliced_gcode_members(zf.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return None
+    return {int(m.group(1)) for m in (re.fullmatch(r"Metadata/plate_(\d+)\.gcode", name) for name in members) if m}
 
 
 def sliced_gcode_in_3mf(path: str | Path) -> bool | None:

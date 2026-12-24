@@ -36,6 +36,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [requiresSetup, setRequiresSetup] = useState(false);
   const [loading, setLoading] = useState(true);
   const hasRedirectedRef = useRef(false);
+  const signedInRef = useRef(false);
+  useEffect(() => {
+    signedInRef.current = user !== null;
+  }, [user]);
   const mountedRef = useRef(true);
 
   const checkAuthStatus = async () => {
@@ -132,6 +136,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const handleInvalidated = () => {
       if (!mountedRef.current) return;
+      // Nobody was signed in yet: the page is opening with a session that ended meanwhile. There is no
+      // signed-in state to drop, and the route's own guard sends the person to /login with the address they
+      // opened, which a hard navigation would lose — a link shared from a phone, a week after the last visit.
+      if (!signedInRef.current) return;
       setUser(null);
       const path = window.location.pathname;
       // /login handles its own flow; /setup is pre-admin bootstrap; standalone

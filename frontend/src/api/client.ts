@@ -14962,6 +14962,12 @@ export const api = {
       recovered: boolean;
       message: string;
     }>(`/archives/${archiveId}/retry-download`, { method: 'POST' }),
+  /** Complete an archive that has no print file with the sliced 3MF it printed. */
+  attachPrintFile: (archiveId: number, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, formData);
+  },
   reprintArchive: (
     archiveId: number,
     printerId: number,

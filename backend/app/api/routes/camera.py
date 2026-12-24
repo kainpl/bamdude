@@ -4,9 +4,9 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -595,7 +595,7 @@ async def _worker_stream_response(
         viewer.releases.append(unsubscribe)
         # THIS viewer, by the correlation id its view sent: removed with it, whatever ends it, so the
         # view's status read can tell its own ended stream from a healthy shared upstream.
-        viewer.releases.append(camera_viewers.attach(fanout_key, viewer_id))
+        viewer.releases.append(camera_viewers.attach(fanout_key, viewer_id, viewer.handle.retire))
         logger.info("Camera worker viewer attached to %s (subscribers=%d)", fanout_key, broadcaster.subscriber_count)
         from backend.app.services import camera_light
 
@@ -744,12 +744,18 @@ async def camera_stream(
 @router.post("/{printer_id}/camera/stop")
 async def stop_camera_stream(
     printer_id: int,
+    viewer: Annotated[list[str] | None, Query()] = None,
     _: User | None = RequirePermission(Permission.CAMERA_VIEW),
 ):
     """Stop active camera streams for a printer.
 
     Called by the frontend on viewer unmount (cam-wall tile, embedded viewer,
     popup window). Accepts both GET and POST (POST for sendBeacon compatibility).
+
+    ``viewer`` names the streams the leaving view opened: the server ends them itself, because Safari keeps
+    an MJPEG ``<img>`` connection open after the element is gone and the view would stay counted for as long
+    as the tab lives (upstream #4002). The upstream then goes by its ordinary grace, unless somebody else
+    watches. Without open streams under those ids this is the stop it always was.
 
     Reference-count guard (#451): every viewer of a printer subscribes to the
     same fan-out broadcaster, so a force-shutdown triggered by ONE leaving
@@ -760,6 +766,10 @@ async def stop_camera_stream(
     HTTP connection actually closes.
     """
     broadcaster_key = f"printer-{printer_id}"
+    ended = camera_viewers.end_streams(broadcaster_key, viewer or ())
+    if ended:
+        logger.info("Ended %d camera stream(s) of a closed view on printer %s", ended, printer_id)
+        return {"stopped": 0, "viewer_streams": ended}
     remaining_subscribers = get_subscriber_count(broadcaster_key)
     if remaining_subscribers >= 1:
         logger.info(

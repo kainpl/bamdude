@@ -42,7 +42,12 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.print_queue import PrintQueueItem
 from backend.app.services import dispatch_phase
 from backend.app.utils.failure_reasons import NO_STATUS_UPDATE, row_class
-from backend.app.utils.filename import derive_remote_filename, recorded_upload_filename, renamed_upload_filename
+from backend.app.utils.filename import (
+    derive_remote_filename,
+    recorded_upload_filename,
+    renamed_upload_filename,
+    unescape_markup,
+)
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -182,12 +187,16 @@ def _subtask_norm(name: str) -> str:
     Four A1 Minis printing the same evening were untouched: their filename
     happens to contain no spaces at all.
 
+    XML entities are decoded for the same reason (upstream #4024): a title with ``&`` is reported as
+    ``&amp;``, and the archive keeps it plain.
+
     Folding is the safe direction. It can only make a match *more* likely, and
     on a false positive :func:`_classify` answers "running" (keep the row) or
     "completed" rather than "uncertain" — none of which invents a completion for
     a print that is still going.
     """
     s = os.path.basename((name or "").strip().replace("\\", "/").rstrip("/"))
+    s = unescape_markup(s)
     for ext in (".gcode.3mf", ".gcode", ".3mf"):
         if s.lower().endswith(ext):
             s = s[: -len(ext)]

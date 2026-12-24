@@ -18,6 +18,9 @@ reasonable periodic cycle:
 3. **Manual** — ``POST /archives/{id}/retry-download`` calls
    :meth:`retry_archive` to attempt a single download for that archive.
 
+A person can also give the file themselves (``POST /archives/{id}/print-file``,
+:meth:`attach_given_file`): the same claim and the same attach, without a printer.
+
 The final attempt before SD cleanup (``on_print_complete``) is inlined
 in ``main.py`` directly (the last-chance block), since it needs to run
 between archive-id resolution and SD-file deletion.
@@ -176,6 +179,87 @@ class ArchiveDownloadRetryService:
             async with self._lock:
                 self._in_progress.discard(archive_id)
 
+    async def attach_given_file(self, archive_id: int, path: Path, filename: str) -> RetryStatus:
+        """Complete an archive that has no 3MF with one a person gave (upstream #4024).
+
+        The caller has checked that the file is this print's and removes ``path`` afterwards. A name a person
+        gave proves nothing about the printer's card, so it finishes no pending swap declaration.
+        """
+        async with self.claim(archive_id) as claimed:
+            if not claimed:
+                return "in_progress"
+            async with async_session() as db:
+                archive = await db.get(PrintArchive, archive_id)
+                if archive is None:
+                    return "error"
+                if archive.file_path:
+                    return "already_has_file"
+                facts = (archive.printer_id, archive.plate_index, archive.recovery_identity)
+            return "recovered" if await self._attach(archive_id, *facts, path, filename) else "failed"
+
+    async def _attach(
+        self,
+        archive_id: int,
+        printer_id: int | None,
+        plate_index: int | None,
+        archive_identity: str | None,
+        path: Path,
+        filename: str,
+        *,
+        received_name: str | None = None,
+    ) -> bool:
+        """Attach ``path`` to the archive and hand what it says to everything that waited for it."""
+        attached_path: str | None = None
+        async with async_session() as db:
+            ok = await ArchiveService(db).attach_3mf_to_archive(
+                archive_id, path, filename, received_name=received_name, expected_identity=archive_identity
+            )
+            if ok and printer_id is not None:
+                # Re-fetch with the freshly-attached file_path + push
+                # printable_objects into MQTT state. This is the missing
+                # bridge that lets the skip-objects modal work for prints
+                # started directly from the printer (chicken-and-egg —
+                # the modal's gate condition needs printable_objects_count
+                # > 0, but until this hook runs, that count stays 0 and
+                # the frontend never asks for objects).
+                refreshed = (
+                    await db.execute(select(PrintArchive).where(PrintArchive.id == archive_id))
+                ).scalar_one_or_none()
+                if refreshed is not None and refreshed.recovery_identity == archive_identity:
+                    from backend.app.services.archive import load_objects_from_archive_into_state
+                    from backend.app.services.layer_projection import notify_current_print_source_ready
+                    from backend.app.services.printer_manager import printer_manager
+
+                    # Only of a print that still runs: the state is the printer's current print, and the
+                    # objects of an earlier one would be offered for skipping on another's plate.
+                    if refreshed.status in ("printing", "paused"):
+                        load_objects_from_archive_into_state(refreshed, printer_id)
+                    notify_current_print_source_ready(printer_manager, printer_id, refreshed)
+                    attached_path = refreshed.file_path
+        if not ok:
+            return False
+        if attached_path:
+            # Spoolman's tracking row was written at print start, without this file: hand it the
+            # figures now, or the print is charged by the remain% change alone. Never fatal.
+            try:
+                from backend.app.services.printer_manager import printer_manager as _printer_manager
+                from backend.app.services.spoolman_tracking import attach_recovered_3mf
+
+                async with async_session() as tracking_db:
+                    await attach_recovered_3mf(
+                        printer_id,
+                        archive_id,
+                        attached_path,
+                        tracking_db,
+                        _printer_manager,
+                        plate_id=plate_index,
+                        archive_identity=archive_identity,
+                    )
+            except Exception as e:  # noqa: BLE001 -- the file is attached; accounting falls back as before
+                logger.warning("Archive %s: Spoolman tracking not updated for its late 3MF: %s", archive_id, e)
+        await ws_manager.send_archive_updated({"id": archive_id, "recovered_3mf": True})
+        return True
+
     async def _do_retry(self, archive_id: int) -> RetryStatus:
         """Inner retry logic — callers should hold the per-archive guard."""
         async with async_session() as db:
@@ -246,61 +330,16 @@ class ArchiveDownloadRetryService:
                         )
                     return "failed"
 
-            attached_path: str | None = None
-            async with async_session() as db2:
-                service = ArchiveService(db2)
-                ok = await service.attach_3mf_to_archive(
-                    archive_id,
-                    temp_path,
-                    downloaded_filename,
-                    received_name=downloaded_filename,
-                    expected_identity=archive_identity,
-                )
-                if ok:
-                    # Re-fetch with the freshly-attached file_path + push
-                    # printable_objects into MQTT state. This is the missing
-                    # bridge that lets the skip-objects modal work for prints
-                    # started directly from the printer (chicken-and-egg —
-                    # the modal's gate condition needs printable_objects_count
-                    # > 0, but until this hook runs, that count stays 0 and
-                    # the frontend never asks for objects).
-                    refreshed = (
-                        await db2.execute(select(PrintArchive).where(PrintArchive.id == archive_id))
-                    ).scalar_one_or_none()
-                    if (
-                        refreshed is not None
-                        and refreshed.recovery_identity == archive_identity
-                        and archive.printer_id is not None
-                    ):
-                        from backend.app.services.archive import load_objects_from_archive_into_state
-                        from backend.app.services.layer_projection import notify_current_print_source_ready
-                        from backend.app.services.printer_manager import printer_manager
-
-                        load_objects_from_archive_into_state(refreshed, archive.printer_id)
-                        notify_current_print_source_ready(printer_manager, archive.printer_id, refreshed)
-                        attached_path = refreshed.file_path
-            if ok and attached_path:
-                # Spoolman's tracking row was written at print start, without this file: hand it the
-                # figures now, or the print is charged by the remain% change alone. Never fatal.
-                try:
-                    from backend.app.services.printer_manager import printer_manager as _printer_manager
-                    from backend.app.services.spoolman_tracking import attach_recovered_3mf
-
-                    async with async_session() as tracking_db:
-                        await attach_recovered_3mf(
-                            archive.printer_id,
-                            archive_id,
-                            attached_path,
-                            tracking_db,
-                            _printer_manager,
-                            plate_id=plate_index,
-                            archive_identity=archive_identity,
-                        )
-                except Exception as e:  # noqa: BLE001 -- the file is attached; accounting falls back as before
-                    logger.warning("Archive retry: Spoolman tracking not updated for archive %s: %s", archive_id, e)
-            if ok:
+            if await self._attach(
+                archive_id,
+                archive.printer_id,
+                plate_index,
+                archive_identity,
+                temp_path,
+                downloaded_filename,
+                received_name=downloaded_filename,
+            ):
                 logger.info("Archive retry: recovered 3MF for archive %s", archive_id)
-                await ws_manager.send_archive_updated({"id": archive_id, "recovered_3mf": True})
                 return "recovered"
             else:
                 logger.warning("Archive retry: attach failed for archive %s", archive_id)

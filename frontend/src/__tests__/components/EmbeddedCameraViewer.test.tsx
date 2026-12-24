@@ -174,7 +174,7 @@ describe('floating window of a standalone camera', () => {
 
     view.unmount();
 
-    expect(calls.filter((call) => call.url.endsWith('/api/v1/cameras/3/stop') && call.method === 'POST')).toHaveLength(1);
+    expect(calls.filter((call) => /\/api\/v1\/cameras\/3\/stop\?viewer=/.test(call.url) && call.method === 'POST')).toHaveLength(1);
   });
 });
 

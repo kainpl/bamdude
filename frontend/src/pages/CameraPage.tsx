@@ -1,19 +1,20 @@
 import { isIdleCameraImage, useCameraImageRef } from '../hooks/useCameraImageRef';
 import { STREAM_STRIKES, strikesAfter, useViewerId } from '../hooks/useCameraStreamRecovery';
+import { useStreamStop } from '../hooks/useStreamStop';
 import { containLimits, useRotatedBox } from '../hooks/useRotatedFit';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, RefreshCw, AlertTriangle, Camera, Maximize, Minimize, WifiOff, ZoomIn, ZoomOut, Stethoscope } from 'lucide-react';
-import { api, getAuthToken, getStreamToken, withStreamToken } from '../api/client';
+import { api, getStreamToken, withStreamToken } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useStreamTokenSync } from '../hooks/useCameraStreamToken';
 import { ChamberLight } from '../components/icons/ChamberLight';
 import { SkipObjectsModal, SkipObjectsIcon } from '../components/SkipObjectsModal';
 import { CameraDiagnoseModal } from '../components/CameraDiagnoseModal';
-import { snapshotPath, stopPath, streamPath, type CameraSource } from '../utils/cameraSource';
+import { snapshotPath, streamPath, type CameraSource } from '../utils/cameraSource';
 import { isHomeScreenApp } from '../utils/standaloneApp';
 
 const MAX_RECONNECT_ATTEMPTS = 5;
@@ -67,6 +68,7 @@ export function CameraPage() {
   // One id per stream opened: the status read asks about THIS viewer, because
   // the upstream is shared with every other view of the camera.
   const viewerId = useViewerId(imageKey);
+  const sendStop = useStreamStop(source, viewerId, streamMode === 'stream');
   const [transitioning, setTransitioning] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
@@ -155,16 +157,12 @@ export function CameraPage() {
   const stopSentRef = useRef(false);
 
   useEffect(() => {
-    const stopUrl = stopPath(source);
     stopSentRef.current = false;
 
     const sendStopOnce = () => {
       if (id > 0 && !stopSentRef.current) {
         stopSentRef.current = true;
-        const headers: Record<string, string> = {};
-        const token = getAuthToken();
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        fetch(stopUrl, { method: 'POST', keepalive: true, headers }).catch(() => {});
+        sendStop();
       }
     };
 
@@ -181,7 +179,7 @@ export function CameraPage() {
       // Send stop signal only once
       sendStopOnce();
     };
-  }, [id, source]);
+  }, [id, sendStop]);
 
   // Auto-hide loading after timeout
   useEffect(() => {
@@ -406,12 +404,7 @@ export function CameraPage() {
   };
 
   const stopStream = () => {
-    if (id > 0) {
-      const headers: Record<string, string> = {};
-      const token = getAuthToken();
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      fetch(stopPath(source), { method: 'POST', headers }).catch(() => {});
-    }
+    if (id > 0) sendStop();
   };
 
   const switchToMode = (newMode: 'stream' | 'snapshot') => {

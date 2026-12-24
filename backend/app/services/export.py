@@ -4,11 +4,12 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.models.archive import PrintArchive
+from backend.app.models.print_queue import PrintQueueItem
 from backend.app.services.archive_list_query import archive_list_order, archive_list_where
 from backend.app.services.archive_total_cost import total_cost
 from backend.app.services.table_export import TableWriter
@@ -39,6 +40,7 @@ class ExportService:
         "printer_id",
         "project_name",
         "filament_type",
+        "filament_color",
         "filament_used_grams",
         "print_time_seconds",
         "layer_height",
@@ -57,6 +59,8 @@ class ExportService:
         "started_at",
         "completed_at",
         "created_at",
+        "created_by_username",
+        "queue_item_id",
     ]
 
     # Field labels for headers
@@ -69,6 +73,7 @@ class ExportService:
         "printer_id": "Printer ID",
         "project_name": "Project",
         "filament_type": "Filament Type",
+        "filament_color": "Filament Colour",
         "filament_used_grams": "Filament (g)",
         "print_time_seconds": "Print Time (s)",
         "layer_height": "Layer Height (mm)",
@@ -87,6 +92,8 @@ class ExportService:
         "started_at": "Started At",
         "completed_at": "Completed At",
         "created_at": "Created At",
+        "created_by_username": "Started By",
+        "queue_item_id": "Queue Item ID",
     }
 
     def __init__(self, db: AsyncSession):
@@ -176,12 +183,16 @@ class ExportService:
 
         return file_bytes, filename, content_type
 
-    def _archive_to_row(self, archive: PrintArchive, fields: list[str]) -> list[Any]:
+    def _archive_to_row(self, archive: PrintArchive, queue_item_id: int | None, fields: list[str]) -> list[Any]:
         """Convert an archive to a row of values."""
         row = []
         for field in fields:
             if field == "project_name":
                 value = archive.project.name if archive.project else None
+            elif field == "created_by_username":
+                value = archive.created_by.username if archive.created_by else None
+            elif field == "queue_item_id":
+                value = queue_item_id
             elif field == "total_cost":
                 # The figure the archive shows; ``cost`` stays the filament (spec archive-total-cost).
                 value = total_cost(archive.cost, archive.energy_cost, archive.wear_cost)
@@ -227,6 +238,24 @@ class ExportService:
         return output.getvalue()
 
 
+def _job_that_printed():
+    """The queue row an archive was printed by, as a column of the export's query.
+
+    ``archive_id`` of a queued job names the print it repeats until it starts, so a row counts only when it
+    has started and is older than the print itself: a repeat is always queued after it.
+    """
+    return (
+        select(func.max(PrintQueueItem.id))
+        .where(
+            PrintQueueItem.archive_id == PrintArchive.id,
+            PrintQueueItem.started_at.is_not(None),
+            PrintQueueItem.created_at <= PrintArchive.created_at,
+        )
+        .correlate(PrintArchive)
+        .scalar_subquery()
+    )
+
+
 async def write_archive_export(
     db: AsyncSession,
     req: "ArchiveExportRequest",
@@ -244,8 +273,8 @@ async def write_archive_export(
     service = ExportService(db)
     fields = req.field_list() or ExportService.DEFAULT_FIELDS
     query = (
-        select(PrintArchive)
-        .options(selectinload(PrintArchive.project))
+        select(PrintArchive, _job_that_printed())
+        .options(selectinload(PrintArchive.project), selectinload(PrintArchive.created_by))
         .where(
             *archive_list_where(
                 req.list_filters(), visible_to_user_id=visible_to_user_id, printer_scope=printer_scope, tz=tz
@@ -256,8 +285,8 @@ async def write_archive_export(
     )
     writer = TableWriter(req, [ExportService.FIELD_LABELS.get(f, f) for f in fields], sheet_title="Archives")
     try:
-        async for archive in await db.stream_scalars(query):
-            writer.write(service._archive_to_row(archive, fields))
+        async for archive, queue_item_id in await db.stream(query):
+            writer.write(service._archive_to_row(archive, queue_item_id, fields))
         path = writer.finish()
     except BaseException:
         writer.discard()

@@ -195,6 +195,7 @@ from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.failure_reasons import OTHER as FAILURE_OTHER, USER_CANCELLED
 from backend.app.utils.filament_remaining import grams_used
 from backend.app.utils.filament_types import support_slot_type
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.print_jobs import is_internal_printer_job
 
 
@@ -5664,7 +5665,7 @@ def _name_after_plate_reject(subtask_name: str, corrected_subtask: str | None, f
     """
     name = corrected_subtask or subtask_name
     if name:
-        return name
+        return unescape_markup(name)
     if not filename:
         return ""
     return filename.split("/")[-1].replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", "")
@@ -6604,7 +6605,7 @@ async def _on_print_start_impl(printer_id: int, data: dict):
         print_name = subtask_name or filename
         if print_name:
             print_name = print_name.split("/")[-1]
-            print_name = print_name.replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", "")
+            print_name = unescape_markup(print_name.replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", ""))
         else:
             print_name = "Unknown Print"
 
@@ -8359,7 +8360,7 @@ async def _adopt_running_print(printer_id: int, data: dict, logger, *, still_cur
         # ``filename`` form as one of its keys.
         print_name = subtask_name or filename
         print_name = print_name.split("/")[-1]
-        print_name = print_name.replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", "")
+        print_name = unescape_markup(print_name.replace(".gcode.3mf", "").replace(".gcode", "").replace(".3mf", ""))
         if not print_name:
             print_name = "Unknown Print"
 

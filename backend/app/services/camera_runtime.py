@@ -467,8 +467,9 @@ def camera_runtime_health() -> dict:
 
 
 #: How long a one-shot capture waits for the first frame of a live view that is still starting (or between
-#: two sessions) before it answers "busy". Never longer than the caller's own timeout.
-LIVE_VIEW_FIRST_FRAME_WAIT = 3.0
+#: two sessions) before it answers "busy". Never longer than the caller's own timeout. A printer's RTSP view
+#: takes several seconds to show its first picture (upstream #4063).
+LIVE_VIEW_FIRST_FRAME_WAIT = 10.0
 
 
 def _live_view_probe(request: CameraCaptureRequest) -> Callable[[], tuple[bool, bytes | None]] | None:
@@ -562,6 +563,10 @@ async def capture(request: CameraCaptureRequest) -> CameraCaptureResult:
     async with camera_light.held(request.printer_id, request.purpose, hold=request.hold) as lease:
         if lease is not None:
             await lease.settle()
+            # The light took its time, and somebody may have opened the live view meanwhile: ask again.
+            watched, live_frame = await frame_from_live_view(request)
+            if watched:
+                return CameraCaptureResult(frame=live_frame, source="live_view")
         return await get_camera_runtime().capture(request)
 
 

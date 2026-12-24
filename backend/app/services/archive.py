@@ -50,7 +50,7 @@ from backend.app.services.threemf_parser_core import (  # noqa: F401 - stable ar
     read_total_layers,
 )
 from backend.app.utils.ffmpeg_output import NO_FFMPEG_OUTPUT, summarize_ffmpeg_stderr
-from backend.app.utils.filename import recorded_upload_filename, renamed_upload_filename
+from backend.app.utils.filename import recorded_upload_filename, renamed_upload_filename, unescape_markup
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -511,13 +511,14 @@ async def find_archive_for_sd_file(
     cover of a running print no longer depends on this match.
     """
     stem = sd_stem(sd_name)
-    stem_us = stem.replace(" ", "_")
+    # The printer can report a title with "&" entity-encoded; the archive and the card carry it plain, and rows
+    # stored before kept the reported spelling (upstream #4024).
+    stems = {stem, unescape_markup(stem)}
     filename_us = func.replace(PrintArchive.filename, " ", "_")
     legacy_match = or_(
-        PrintArchive.print_name == stem,
+        PrintArchive.print_name.in_(stems),
         PrintArchive.filename == sd_name,
-        filename_us == f"{stem_us}.3mf",
-        filename_us == f"{stem_us}.gcode.3mf",
+        filename_us.in_([f"{s.replace(' ', '_')}{ext}" for s in stems for ext in (".3mf", ".gcode.3mf")]),
     )
     intent = PrintArchive.extra_data["dispatch_intent"]
     requested_names = (sd_name, f"{sd_name}.3mf") if as_subtask else (sd_name,)

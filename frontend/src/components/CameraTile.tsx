@@ -1,16 +1,17 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Box, Expand, Flame, RectangleHorizontal, VideoOff, WifiOff } from 'lucide-react';
-import { api, getAuthToken, withStreamToken } from '../api/client';
+import { api, withStreamToken } from '../api/client';
 import { formatDuration, formatETA, type TimeFormat } from '../utils/date';
 import type { QueuePreheat } from '../api/client';
 import { formatCountdown, useSoakSecondsLeft } from '../utils/queuePreheat';
 import type { CamWallControlsMode } from './camWallControls';
 import { useCameraImageRef } from '../hooks/useCameraImageRef';
 import { useCameraStreamRecovery } from '../hooks/useCameraStreamRecovery';
+import { useStreamStop } from '../hooks/useStreamStop';
 import { fillStyle, useRotatedBox } from '../hooks/useRotatedFit';
 import { useConnection } from '../contexts/ConnectionContext';
-import { sourceKey, stopPath, streamPath, type CameraSource } from '../utils/cameraSource';
+import { sourceKey, streamPath, type CameraSource } from '../utils/cameraSource';
 import { CameraSnapshotImage } from './CameraSnapshotImage';
 
 export type CameraTileMode = 'live' | 'snapshot' | 'paused';
@@ -158,6 +159,8 @@ export function CameraTile({
     readHealth: streamToken ? undefined : (viewer) => api.getCameraSourceStatus(source, viewer),
   });
 
+  const sendStop = useStreamStop(source, viewerId, mode === 'live' && connected);
+
   useEffect(() => {
     // A browser can keep the last decoded MJPEG frame after the server closes
     // the stream, without firing img.onerror. Restart that image when the
@@ -193,31 +196,13 @@ export function CameraTile({
     const wasLive = lastModeRef.current === 'live';
     const isLive = mode === 'live';
     lastModeRef.current = mode;
-    if (wasLive && !isLive) {
-      const headers: Record<string, string> = {};
-      const token = getAuthToken();
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      fetch(stopPath(source), {
-        method: 'POST',
-        keepalive: true,
-        headers,
-      }).catch(() => {});
-    }
+    if (wasLive && !isLive) sendStop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, sourceKey(source)]);
 
   useEffect(() => {
     return () => {
-      if (lastModeRef.current === 'live') {
-        const headers: Record<string, string> = {};
-        const token = getAuthToken();
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        fetch(stopPath(source), {
-          method: 'POST',
-          keepalive: true,
-          headers,
-        }).catch(() => {});
-      }
+      if (lastModeRef.current === 'live') sendStop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey(source)]);
