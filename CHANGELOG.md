@@ -116,6 +116,7 @@
 
 ### Fixed
 
+- **A swap print that was running when BamDude restarted clears its own plate again.** A file with its own plate-swap sequence finished with the plate waiting for **Clear plate**, and the printer's queue stood still, whenever BamDude had been restarted during the print. BamDude now recognises the print by the job id it sent and the printer reports back. A print matched only by its name, and a failed or cancelled one, still waits for your answer.
 - **Password managers no longer fill service passwords and tokens with your BamDude login (upstream #3991).** Bitwarden, 1Password, LastPass, Dashlane and the browser took a token or access-code field in the settings, the printer and smart plug forms and the notification channels for a login. These fields, and the address or user name beside them, now tell every manager to leave them alone.
 - **A password shown on the sign-in page is hidden again when the sign-in fails (upstream #4003).**
 - **A new OIDC provider keeps its Autologin.** A provider added with **Autologin** on was saved without it, and the option had to be switched on again by editing the provider.
