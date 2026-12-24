@@ -33,6 +33,7 @@ from backend.app.schemas.slicer import NozzleFlowName
 from backend.app.services.filament_routing import color_quality
 from backend.app.utils.color_utils import color_match_key, forced_colors_match
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
+from backend.app.utils.filament_name_type import filament_type_in_name
 from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
 from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model, normalize_model_name
 
@@ -1234,11 +1235,9 @@ async def _spool_filament(service, filament_json: str, colour: str | None) -> Sp
     if isinstance(values, dict) and _first(values.get("filament_type")):
         material = routing_filament_type(_first(values.get("filament_type")), variant)
     else:
-        from backend.app.services.orca_profiles import _parse_material_from_name
-
         name = data.get("name") or data.get("inherits")
         if isinstance(name, str) and not _SUPPORT_WORD.search(name):
-            material = _parse_material_from_name(name)
+            material = filament_type_in_name(name)
     return SpoolFilament(material or None, colour_key, variant or None)
 
 

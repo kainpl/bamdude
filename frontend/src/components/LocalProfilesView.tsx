@@ -24,23 +24,11 @@ import { AuthoredFamiliesSection } from './AuthoredFamiliesSection';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 
-// Known material types for name-parsing fallback
-const MATERIAL_TYPES = ['PLA', 'PETG', 'PCTG', 'ABS', 'ASA', 'TPU', 'PC', 'PA', 'PVA', 'HIPS', 'PP', 'PET', 'NYLON'];
-
 const FILAMENT_TYPE_COLORS: Record<string, string> = {
   PLA: 'E8E8E8', PETG: '4A90D9', ABS: 'E67E22', ASA: 'D35400',
   TPU: '9B59B6', PC: 'BDC3C7', PA: '2ECC71', NYLON: '2ECC71',
   PVA: 'F1C40F', HIPS: '95A5A6', PP: 'ECF0F1', PET: '3498DB',
 };
-
-// Extract material type from preset name as fallback
-function parseMaterialFromName(name: string): string | null {
-  const upper = name.toUpperCase();
-  for (const mat of MATERIAL_TYPES) {
-    if (new RegExp(`\\b${mat}\\b`).test(upper)) return mat;
-  }
-  return null;
-}
 
 function PresetCard({
   preset,
@@ -56,8 +44,8 @@ function PresetCard({
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
 
-  // Resolve material type: DB field → parse from name
-  const material = preset.filament_type || parseMaterialFromName(preset.name);
+  // The server answers the type, read from the name when the preset states none.
+  const material = preset.filament_type;
 
   // Only what the preset carries: its name often starts with a printer, not a vendor
   const vendor = preset.filament_vendor;
@@ -82,7 +70,9 @@ function PresetCard({
     }
   }
   if (!colourHex && material) {
-    colourHex = FILAMENT_TYPE_COLORS[material.toUpperCase()] || null;
+    // A compound type takes its base's colour: PETG-CF as PETG.
+    const type = material.toUpperCase();
+    colourHex = FILAMENT_TYPE_COLORS[type] || FILAMENT_TYPE_COLORS[type.split('-')[0]] || null;
   }
 
   return (
