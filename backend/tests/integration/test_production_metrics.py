@@ -345,6 +345,9 @@ async def test_metrics_auth_escaping_types_and_no_secret_output(async_client, db
         "print_time_seconds",
         "stock_full_spools",
         "accounted_filament_window_grams",
+        "print_loss_window_prints",
+        "print_loss_window_grams",
+        "print_loss_window_cost",
     ):
         assert f"# TYPE bamdude_{name} gauge" in response.text
     assert format_labels(name='a"b\\c\nd') == '{name="a\\"b\\\\c\\nd"}'
@@ -423,6 +426,10 @@ async def test_loss_windows_distinguish_defects_bookings_and_unbooked_estimates(
         )
     )
     await add("aborted", 75, 15)
+    await add("aborted", 0, 0, stopped_progress=0)
+    await add("cancelled", 8, 2, stopped_progress=25)
+    await add("failed", 3, 1, printer_counted_grams=3)
+    await add("cancelled", 0, 0, 250)
     await add("cancelled", 18, 4, 168)
     await add("failed", None, 6, 720)
     await add("failed", 99, 44, failure_reason="dispatchUploadFailed")
@@ -445,13 +452,14 @@ async def test_loss_windows_distinguish_defects_bookings_and_unbooked_estimates(
         )
 
     assert loss("defect", "item_share") == (2, 22, 2)
-    assert loss("failure", "booked") == (1, 11, 2)
-    assert loss("stopped", "booked") == (1, 6, 1)
-    assert loss("failure", "full_plate") == (1, 75, 15)
-    assert loss("stopped", "full_plate") == (0, 0, 0)
-    assert loss("stopped", "full_plate", "7d") == (1, 18, 4)
+    assert loss("failure", "recorded") == (3, 14, 3)
+    assert loss("stopped", "recorded") == (2, 14, 3)
+    assert loss("failure", "unverified") == (1, 75, 15)
+    assert loss("stopped", "unverified") == (0, 0, 0)
+    assert loss("stopped", "unverified", "7d") == (1, 18, 4)
     assert loss("defect", "item_share", "7d")[:2] == (3, 28)
     assert math.isnan(loss("defect", "item_share", "7d")[2])
-    count, weight, price = loss("failure", "full_plate", "30d")
+    assert math.isnan(loss("stopped", "unverified", "30d")[1])
+    count, weight, price = loss("failure", "unverified", "30d")
     assert (count, price) == (2, 21)
     assert math.isnan(weight)

@@ -440,7 +440,7 @@ async def print_cost_metrics(db, emit, now):
 
 
 async def print_loss_metrics(db, emit, now):
-    """Filament only. Keep a stopped run's unbooked full plate out of booked losses."""
+    """Filament only. Keep an interrupted run's unverified plate estimate separate."""
     # Same evidence as the archive card. Membership, not a join: a print can use many spools.
     booked = PrintArchive.id.in_(
         select(SpoolUsageHistory.archive_id).where(
@@ -449,17 +449,23 @@ async def print_loss_metrics(db, emit, now):
     ) | PrintArchive.id.in_(spoolman_usage_history.archive_ids_with_usage())
     rejected = outcomes.completed() & (PrintArchive.defective_count > 0)
     reason = case((outcomes.completed(), "defect"), (outcomes.physical_failure(), "failure"), else_="stopped")
-    basis = case((outcomes.completed(), "item_share"), (booked, "booked"), else_="full_plate")
+    # printed_weight also settles the run by progress without a spool booking. A legacy
+    # run may have neither progress nor a printer counter, but still have a booking.
+    progress = PrintArchive.stopped_progress
+    recorded = progress.between(0, 100) | PrintArchive.printer_counted_grams.is_not(None) | booked
+    basis = case((outcomes.completed(), "item_share"), (recorded, "recorded"), else_="unverified")
     qty, bad = PrintArchive.quantity, PrintArchive.defective_count
     share = case((~outcomes.completed(), 1.0), ((qty > 0) & (bad <= qty), bad * 1.0 / func.nullif(qty, 0)))
     grams = PrintArchive.filament_used_grams
+    # Zero means unknown except for an observed stop before the first layer.
+    weight = case(((~outcomes.completed()) & (progress == 0), 0.0), (grams > 0, grams))
     # Missing weight and missing price are independent. A free spool is a known price.
     losses = (
         select(
             reason.label("reason"),
             basis.label("basis"),
             PrintArchive.completed_at,
-            (case((grams > 0, grams)) * share).label("grams"),
+            (weight * share).label("grams"),
             (PrintArchive.cost * share).label("cost"),
         )
         .where(
@@ -481,10 +487,10 @@ async def print_loss_metrics(db, emit, now):
     # Stable series, including empty windows. Unknown amounts never look like zero losses.
     for cause, source in (
         ("defect", "item_share"),
-        ("failure", "booked"),
-        ("failure", "full_plate"),
-        ("stopped", "booked"),
-        ("stopped", "full_plate"),
+        ("failure", "recorded"),
+        ("failure", "unverified"),
+        ("stopped", "recorded"),
+        ("stopped", "unverified"),
     ):
         values = groups.get((cause, source))
         for window in WINDOW_DAYS:
@@ -503,7 +509,7 @@ async def print_loss_metrics(db, emit, now):
                 known, total = (next(values), next(values)) if values is not None else (0, None)
                 emit(
                     f"print_loss_window_{suffix}",
-                    description + ". Full plate is an unbooked estimate. NaN if incomplete",
+                    description + ". Unverified estimates may include the full plate. NaN if incomplete",
                     float(total or 0) if known == count else float("nan"),
                     **labels,
                 )
