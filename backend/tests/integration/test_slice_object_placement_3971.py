@@ -573,6 +573,26 @@ async def test_a_moved_object_is_never_brought_back_by_that_retry(db_session):
     assert all(call["arrange"] for call in sidecar.calls)
 
 
+@pytest.mark.parametrize("moved", [True, False])
+async def test_the_retry_with_the_files_own_settings_keeps_a_move(db_session, moved):
+    """The slicer crashed on the presets: the file's own head must not send its by-object plate to an arrange."""
+    sidecar = Slicer(failures=["Slicer process failed (exit code 139)"], bed=256)
+    source = with_settings(project([(50, 50)], bed=256), extruder_clearance_height_to_rod="47.4")
+
+    _result, embedded = await cut(
+        db_session,
+        sidecar,
+        source,
+        slicer="orcaslicer",
+        plate=1,
+        object_rotations=[{"instance_index": 0, "translate_x_mm": 5 if moved else 0, "z": 90}],
+    )
+
+    assert embedded
+    sent = settings_of(sidecar.embedded[-1]["model_bytes"])
+    assert sent["extruder_clearance_height_to_rod"] == ("47.400001525878906" if moved else "47.4")
+
+
 async def test_a_turned_object_that_does_not_fit_is_refused_by_that_retry(db_session):
     sidecar = Slicer(failures=[ARRANGE_FAILED] * 4, bed=8)
 

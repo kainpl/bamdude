@@ -21,7 +21,7 @@ import numpy as np
 
 from backend.app.services.model_orientation import _ThreeMFRotator, rewritten
 from backend.app.services.object_placement import ModelLayoutError, ObjectOffBedError, ObjectRotationError
-from backend.app.services.printer_bed import BED_KEYS, HEAD_KEYS, BedShape, Bounds
+from backend.app.services.printer_bed import BED_KEYS, HEAD_KEYS, BedShape, Bounds, project_settings
 from backend.app.utils.threemf_tools import repair_model_settings_xml
 
 _EPSILON_MM = 1e-6
@@ -367,8 +367,10 @@ def level_the_head(model_bytes: bytes, *, as_designed: bool) -> bytes:
     A slice as designed has no other word on it: each number becomes the one a float holds exactly, as the
     slicer compares the file's float with the double it slices with.
     """
+    settings = project_settings(model_bytes)
+    if not settings:
+        return model_bytes
     with zipfile.ZipFile(BytesIO(model_bytes)) as archive:
-        settings = json.loads(archive.read(_PROJECT_SETTINGS_PATH))
         said = {key: settings[key] for key in HEAD_KEYS if as_designed and key in settings}
         for key, value in said.items():
             try:

@@ -194,6 +194,7 @@ from backend.app.services.object_placement import (
     effective_edits,
     laid_out,
     moves,
+    moves_kept,
 )
 from backend.app.services.order_filing import order_candidates, resolve_link
 from backend.app.services.plate_copies import PlateCopiesError, repeat_plate
@@ -4492,7 +4493,8 @@ async def _run_slicer_with_fallback(
             # on the same sentinel error (#1201). The SliceModal flags the
             # difference to the user via used_embedded_settings. A file padded for added slots
             # goes as it was: this path loads no filament profile for them to describe (#3826).
-            result = await _slice_as_designed(unpadded_bytes if unpadded_bytes is not None else primary_bytes)
+            retry_bytes = unpadded_bytes if unpadded_bytes is not None else primary_bytes
+            result = await _slice_as_designed(await moves_kept(retry_bytes, placement, as_designed=True))
             used_embedded_settings = True
     except SlicerInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
