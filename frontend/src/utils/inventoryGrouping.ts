@@ -60,6 +60,16 @@ export function spoolColorStockRow(s: InventorySpool): ColorStockRow {
   };
 }
 
+/** The hex codes of a color without a name: every stop of a multicolor one, whose `rgba` may be a placeholder. */
+function hexesOf(row: ColorStockRow): string {
+  return (row.extra_colors || row.rgba || '')
+    .split(',')
+    .map((hex) => hex.trim().replace('#', '').slice(0, 6).toUpperCase())
+    .filter(Boolean)
+    .map((hex) => `#${hex}`)
+    .join(' + ');
+}
+
 /**
  * The stock of each color, from rows already summed per stored color and brand.
  *
@@ -76,8 +86,7 @@ export function stockByColor(rows: ColorStockRow[], colorNameOf: (row: ColorStoc
   for (const row of rows) {
     const material = (row.material || '').trim();
     const subtype = (row.subtype || '').trim();
-    const hex = (row.rgba || '').replace('#', '').slice(0, 6).toUpperCase();
-    const colorName = colorNameOf(row)?.trim() || (hex ? `#${hex}` : '');
+    const colorName = colorNameOf(row)?.trim() || hexesOf(row);
     const key = [material, subtype, colorName].map((part) => part.toLowerCase()).join('|');
     materialTotals.set(materialKey(material), (materialTotals.get(materialKey(material)) ?? 0) + row.remaining_g);
     const known = stock.get(key);

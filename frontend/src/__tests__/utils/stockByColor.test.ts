@@ -29,6 +29,16 @@ describe('stockByColor', () => {
     expect(rows.map((r) => r.colorName).sort()).toEqual(['#00AA00', '#AA0000']);
   });
 
+  it('keeps two unnamed multicolor spools apart by all their colors', () => {
+    // Spoolman sends grey for a spool that has only its color stops.
+    const silk = { subtype: 'Silk', color_name: null, rgba: '808080FF' };
+    const rows = stockByColor([
+      row({ ...silk, extra_colors: 'ff0000,0000ff', remaining_g: 500 }),
+      row({ ...silk, extra_colors: 'FFD700,C0C0C0', remaining_g: 200 }),
+    ], () => null);
+    expect(rows.map((r) => [r.colorName, r.remaining])).toEqual([['#FF0000 + #0000FF', 500], ['#FFD700 + #C0C0C0', 200]]);
+  });
+
   it('puts the material with the most left first, whatever its case, then the heaviest colour', () => {
     const rows = stockByColor([
       row({ material: 'PETG', color_name: 'Blue', remaining_g: 1600 }),
