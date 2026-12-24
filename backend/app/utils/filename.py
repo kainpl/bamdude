@@ -10,6 +10,7 @@ boundaries so the failure surfaces with a clear message.
 """
 
 import html
+import re
 
 from backend.app.utils.print_jobs import is_internal_printer_job
 
@@ -20,6 +21,10 @@ INVALID_FILENAME_CHARS = '<>:"/\\|?*'
 MAX_FILENAME_BYTES = 255
 
 
+# Whole entities only: ``html.unescape`` also reads "nuts&notches" as "nuts¬ches".
+_ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
+
+
 def unescape_markup(name: str) -> str:
     """``name`` with its XML entities decoded, however many times they were encoded.
 
@@ -28,7 +33,7 @@ def unescape_markup(name: str) -> str:
     """
     previous = None
     while previous != name:
-        previous, name = name, html.unescape(name)
+        previous, name = name, _ENTITY.sub(lambda m: html.unescape(m.group()), name)
     return name
 
 

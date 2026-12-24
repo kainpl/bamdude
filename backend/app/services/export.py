@@ -241,13 +241,14 @@ class ExportService:
 def _job_that_printed():
     """The queue row an archive was printed by, as a column of the export's query.
 
-    ``archive_id`` of a queued job names the print it repeats until it starts, so a row counts only when it
+    Every print holds a queue row while it runs; only one somebody queued is a job. ``archive_id`` of a queued job names the print it repeats until it starts, so a row counts only when it
     has started and is older than the print itself: a repeat is always queued after it.
     """
     return (
         select(func.max(PrintQueueItem.id))
         .where(
             PrintQueueItem.archive_id == PrintArchive.id,
+            PrintQueueItem.origin == "queue",
             PrintQueueItem.started_at.is_not(None),
             PrintQueueItem.created_at <= PrintArchive.created_at,
         )

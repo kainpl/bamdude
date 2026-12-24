@@ -81,6 +81,10 @@ export function LoginPage() {
     return consumePostLoginRedirect() ?? '/';
   }
 
+  // A sign-in of this page leaves by itself, for the address the person came for. The "already signed in" effect
+  // below must not send them to `/` meanwhile: the user is set before that navigation takes place.
+  const signingInRef = useRef(false);
+
   // Credentials step state
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -106,7 +110,7 @@ export function LoginPage() {
   // by an already-authed user has no pending redirect to honour, and consuming
   // the stash here would swallow a genuine OIDC one.
   useEffect(() => {
-    if (!authLoading && user && step === 'credentials') {
+    if (!authLoading && user && step === 'credentials' && !signingInRef.current) {
       navigate('/', { replace: true });
     }
   }, [authLoading, user, step, navigate]);
@@ -198,6 +202,7 @@ export function LoginPage() {
     }
 
     if (oidcToken) {
+      signingInRef.current = true;
       api.exchangeOIDCToken(oidcToken).then((resp: LoginResponse) => {
         if (resp.requires_2fa && resp.pre_auth_token) {
           // OIDC user has 2FA enabled — redirect to 2FA step
@@ -216,6 +221,7 @@ export function LoginPage() {
           navigate(resolvePostLoginRedirect(), { replace: true });
         }
       }).catch((err: Error) => {
+        signingInRef.current = false;
         oidcReturnRef.current = true;  // N07 S31: no autologin after a refused OIDC attempt
         showToast(err.message || t('login.oidcLoginFailed'), 'error');
         navigate('/login', { replace: true });
@@ -273,7 +279,10 @@ export function LoginPage() {
 
   // --- Step 1: Credentials login ---
   const loginMutation = useMutation({
-    mutationFn: () => login(username, password, rememberMe),
+    mutationFn: () => {
+      signingInRef.current = true;
+      return login(username, password, rememberMe);
+    },
     onSuccess: (resp: LoginResponse) => {
       if (resp.requires_2fa && resp.pre_auth_token) {
         // 2FA required — switch to verification step
@@ -291,6 +300,7 @@ export function LoginPage() {
       }
     },
     onError: (error: Error) => {
+      signingInRef.current = false;
       showToast(error.message || t('login.loginFailed'), 'error');
     },
   });

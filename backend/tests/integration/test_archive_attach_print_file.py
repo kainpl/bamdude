@@ -182,3 +182,82 @@ async def test_only_a_running_prints_objects_reach_the_printer(async_client, los
     archive_id = (await lost(status=status)).id
     assert (await _attach(async_client, archive_id, _sliced())).status_code == 200
     assert seen == [archive_id] * loaded
+
+
+async def test_a_running_print_stays_recognised_under_the_printers_name(async_client, db_session, lost):
+    """The given file has its own name; the run is known by the one the printer reported."""
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.services.print_reconciliation import _reconcile
+
+    began = datetime.now(timezone.utc) - timedelta(hours=2)
+    row = await lost(
+        status="printing",
+        created_at=began,
+        started_at=began,
+        subtask_id="777",
+        extra_data={"original_subtask": "HP &amp; MP", "_print_data": {"filename": "/data/Metadata/plate_2.gcode"}},
+    )
+    archive_id, printer_id = row.id, row.printer_id
+    assert (await _attach(async_client, archive_id, _sliced(), "my own export.gcode.3mf")).status_code == 200
+    await _row(db_session, archive_id)
+
+    await _reconcile(db_session, printer_id, "RUNNING", "/data/Metadata/plate_2.gcode", "777", "HP &amp; MP")
+    await db_session.commit()
+    row = await _row(db_session, archive_id)
+    assert (row.status, row.filename) == ("printing", "my own export.gcode.3mf")
+
+    # Another job on the printer still closes it.
+    await _reconcile(db_session, printer_id, "RUNNING", "/data/Metadata/plate_2.gcode", "778", "Another")
+    await db_session.commit()
+    assert (await _row(db_session, archive_id)).status == "cancelled"
+
+
+async def test_a_file_removed_by_retention_comes_back_only_as_itself(async_client, db_session, lost, tmp_path):
+    """The archive knows its bytes: later prints of the design share the file through that hash."""
+    import hashlib
+
+    mine = _sliced()
+    digest = hashlib.sha256(mine).hexdigest()
+    archive_id = (
+        await lost(
+            status="failed",
+            filename="design.gcode.3mf",
+            print_name="Named by a person",
+            stopped_progress=50.0,
+            filament_used_grams=20.0,
+            filament_type="PETG",
+            cost=1.0,
+            content_hash="b" * 64,  # what a patched dispatch sent
+            source_content_hash=digest,
+            extra_data={"kept": 1},
+        )
+    ).id
+
+    refused = await _attach(async_client, archive_id, _sliced((2,)))
+    assert refused.status_code == 400 and "same file" in refused.json()["detail"], refused.text
+    assert (await _row(db_session, archive_id)).file_path == ""
+
+    response = await _attach(async_client, archive_id, mine, "renamed.3mf")
+    assert response.status_code == 200, response.text
+    row = await _row(db_session, archive_id)
+    assert (tmp_path / row.file_path).read_bytes() == mine
+    assert (row.print_name, row.filename, row.filament_used_grams, row.filament_type, row.cost) == (
+        "Named by a person",
+        "design.gcode.3mf",
+        20.0,
+        "PETG",
+        1.0,
+    )
+    assert (row.content_hash, row.source_content_hash, row.extra_data["kept"]) == ("b" * 64, digest, 1)
+    assert [plate["index"] for plate in row.extra_data["plates"]] == [1, 2]
+
+
+async def test_the_retry_does_not_store_other_bytes_either(db_session, lost, tmp_path):
+    from backend.app.services.archive import ArchiveService
+
+    archive_id = (await lost(content_hash="a" * 64, source_content_hash="a" * 64)).id
+    found = tmp_path / "found.3mf"
+    found.write_bytes(_sliced())
+    assert not await ArchiveService(db_session).attach_3mf_to_archive(archive_id, found, "found.3mf")
+    assert (await _row(db_session, archive_id)).file_path == ""

@@ -16,6 +16,7 @@ class PrintQueueItem(Base):
     # rows (spec workshop-order-queue); measured plan in m191.
     __table_args__ = (
         Index("ix_print_queue_project_status", "project_id", "status"),
+        Index("ix_print_queue_archive", "archive_id"),
         Index("ix_print_queue_swap_declaration_identity", "swap_declaration_identity", unique=True),
     )
 

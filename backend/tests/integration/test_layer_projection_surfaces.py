@@ -155,6 +155,7 @@ async def test_f07b_real_retry_source_ready_updates_an_authorized_grant(live, db
 
     p, a, m, c, upload = live
     a.file_path, a.extra_data = "", {}
+    a.content_hash = a.source_content_hash = None  # a print whose file never came knows no bytes
     await db_session.commit()
     notify_current_print_source_ready(m, p.id, a)
     assert resolve_layer_pair(m, p.id).source == "unknown"

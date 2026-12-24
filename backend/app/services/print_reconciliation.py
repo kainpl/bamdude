@@ -221,6 +221,13 @@ def _renamed_upload_filename(archive: PrintArchive) -> str | None:
     return renamed_upload_filename(archive.filename, uploaded)
 
 
+def _reported_subtask(archive: PrintArchive) -> str | None:
+    """The name the printer gave when the print began: the file attached later brings names of its own."""
+    extra = archive.extra_data if isinstance(archive.extra_data, dict) else {}
+    name = extra.get("original_subtask")
+    return name if isinstance(name, str) else None
+
+
 def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -> bool:
     """True when the archive's print identity matches the printer's current
     ``subtask_name`` — a fallback for firmware that hides the real filename.
@@ -264,7 +271,7 @@ def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -
         return _norm_names_match(_subtask_norm(renamed), live)
     return any(
         _norm_names_match(_subtask_norm(candidate), live)
-        for candidate in (archive.print_name, archive.filename)
+        for candidate in (archive.print_name, archive.filename, _reported_subtask(archive))
         if (candidate or "").strip()
     )
 

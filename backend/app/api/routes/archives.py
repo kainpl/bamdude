@@ -4521,6 +4521,7 @@ async def attach_print_file(
     if archive.file_path:
         raise HTTPException(409, "This archive already has its print file")
     plate = archive.plate_index
+    known_hash = archive.source_content_hash or archive.content_hash
     # The upload may be large and the attach works in sessions of its own.
     await db.commit()
 
@@ -4544,6 +4545,10 @@ async def attach_print_file(
             raise HTTPException(400, "File is not a readable 3MF")
         if not plates:
             raise HTTPException(400, "File is not sliced: it has no G-code")
+        if known_hash and await asyncio.to_thread(ArchiveService.compute_file_hash, staged) != known_hash:
+            raise HTTPException(
+                400, "This archive had its print file before, and this is another one. Give the same file"
+            )
         if plate is not None and plate not in plates:
             raise HTTPException(400, f"File has no sliced plate {plate}, the plate this print used")
         if plate is None and len(plates) > 1:

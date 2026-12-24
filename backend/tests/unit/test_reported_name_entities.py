@@ -15,7 +15,15 @@ from backend.app.utils.filename import unescape_markup
 
 @pytest.mark.parametrize(
     ("reported", "plain"),
-    [("HP &amp;amp; MP", "HP & MP"), ("a &lt;b&gt;", "a <b>"), ("AT&T", "AT&T"), ("Lamp", "Lamp"), ("", "")],
+    [
+        ("HP &amp;amp; MP", "HP & MP"),
+        ("a &lt;b&gt;", "a <b>"),
+        ("AT&T", "AT&T"),
+        ("Lamp", "Lamp"),
+        ("nuts&notches", "nuts&notches"),
+        ("R&#38;D", "R&D"),
+        ("", ""),
+    ],
 )
 def test_every_layer_is_decoded(reported, plain):
     assert unescape_markup(reported) == plain

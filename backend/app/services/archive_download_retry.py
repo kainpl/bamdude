@@ -195,7 +195,8 @@ class ArchiveDownloadRetryService:
                 if archive.file_path:
                     return "already_has_file"
                 facts = (archive.printer_id, archive.plate_index, archive.recovery_identity)
-            return "recovered" if await self._attach(archive_id, *facts, path, filename) else "failed"
+            attached = await self._attach(archive_id, *facts, path, filename, given_by_person=True)
+            return "recovered" if attached else "failed"
 
     async def _attach(
         self,
@@ -207,12 +208,18 @@ class ArchiveDownloadRetryService:
         filename: str,
         *,
         received_name: str | None = None,
+        given_by_person: bool = False,
     ) -> bool:
         """Attach ``path`` to the archive and hand what it says to everything that waited for it."""
         attached_path: str | None = None
         async with async_session() as db:
             ok = await ArchiveService(db).attach_3mf_to_archive(
-                archive_id, path, filename, received_name=received_name, expected_identity=archive_identity
+                archive_id,
+                path,
+                filename,
+                received_name=received_name,
+                expected_identity=archive_identity,
+                given_by_person=given_by_person,
             )
             if ok and printer_id is not None:
                 # Re-fetch with the freshly-attached file_path + push

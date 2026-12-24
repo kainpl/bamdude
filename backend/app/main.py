@@ -10140,7 +10140,10 @@ async def _on_print_complete_impl(
                         )
                         row = archive_row.first()
                         if row is not None:
-                            archive_filename = row[0]
+                            # A person's file (upstream #4024) has a name of its own: on the card it may be
+                            # somebody else's file. The printer's own name below finds the printed one.
+                            if not (row[3] or {}).get("print_file_given"):
+                                archive_filename = row[0]
                             uploaded_filename = recorded_upload_filename(row[3])
                             expected_hashes = archive_hashes(
                                 SimpleNamespace(source_content_hash=row[1], content_hash=row[2])

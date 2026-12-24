@@ -414,18 +414,27 @@ async def test_default_export_names_the_colour_the_person_and_the_job(
     lamp = await archive_factory(
         printer.id, print_name="Lamp", filament_color="#FF0000", created_by_id=person.id, created_at=started
     )
-    await archive_factory(printer.id, print_name="Own print", filament_color=None, created_at=started - timedelta(1))
+    own = await archive_factory(
+        printer.id, print_name="Own print", filament_color=None, created_at=started - timedelta(1)
+    )
     queue = await ensure_printer_queue(db_session, printer.id)
 
-    def job(created: datetime, status: str, started_at: datetime | None) -> PrintQueueItem:
+    def job(created: datetime, status: str, started_at: datetime | None, archive=lamp, **values) -> PrintQueueItem:
         return PrintQueueItem(
-            queue_id=queue.id, archive_id=lamp.id, status=status, created_at=created, started_at=started_at
+            queue_id=queue.id,
+            archive_id=archive.id,
+            status=status,
+            created_at=created,
+            started_at=started_at,
+            **values,
         )
 
     printed = job(started - timedelta(hours=1), "completed", started)
     never_ran = job(started - timedelta(hours=2), "cancelled", None)
     repeat_failed = job(started + timedelta(hours=3), "failed", started + timedelta(hours=4))
-    db_session.add_all([never_ran, printed, repeat_failed])
+    # The row a print started at the printer holds while it runs is no job of the queue.
+    holding = job(own.created_at, "completed", own.created_at, own, origin="external")
+    db_session.add_all([never_ran, printed, repeat_failed, holding])
     await db_session.commit()
 
     response = await async_client.get("/api/v1/archives/export", params={"format": "csv", "sort_by": "date-desc"})
