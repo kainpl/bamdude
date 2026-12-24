@@ -174,7 +174,7 @@ describe('DrukarmyTab', () => {
     // A guide, not a limit: a day long gone looks like any other.
     expect(within(card).getByText(/^Needed around .*2020/)).not.toHaveAttribute('class');
     // 130 of them weigh 130 × 99 g.
-    expect(within(card).getByText(/From 130 pcs · 12\.9/)).toBeInTheDocument();
+    expect(within(card).getByText(/^Minimum batch: 130 pcs · 12\.9/)).toBeInTheDocument();
     // Nothing shipped is no part of the bar; 85 printed, 45 taken, 260 left.
     expect(within(within(card).getByRole('list')).getAllByRole('listitem').map((part) => part.textContent)).toEqual(['85', '45', '260']);
     expect(screen.getByText('Requests found: 250')).toBeInTheDocument();
@@ -255,6 +255,74 @@ describe('DrukarmyTab', () => {
     await waitFor(() => expect(lastList()?.get('size_min')).toBe('120'));
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     await waitFor(() => expect(lastList()?.has('size_min')).toBe(false));
+  });
+
+  it('the weight of the minimum batch goes to the address, and nought is no weight', async () => {
+    drukarmy();
+    render(<DrukarmyTab />);
+    const box = within(await screen.findByRole('group', { name: 'Minimum batch, g' })).getByRole('textbox');
+    fireEvent.change(box, { target: { value: '0' } });
+    fireEvent.blur(box);
+    expect(box).toHaveValue('');
+    fireEvent.change(box, { target: { value: '700' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(lastList()?.get('batch_weight_max')).toBe('700'));
+    expect(asked.filter((search) => search.get('batch_weight_max') === '700').map((search) => search.get('for_me')).sort()).toEqual(['true', null].sort());
+  });
+
+  describe('the filament left on the farm', () => {
+    const left = (material: string, rgba: string, remaining_g: number) => ({
+      material, rgba, remaining_g, subtype: null, brand: null, color_name: null, extra_colors: null, effect_type: null, count: 1,
+    });
+    const picker = () => screen.findByRole('combobox', { name: 'What my filament is enough for' });
+
+    it('fills in the material, the colour and the weight in one step, and takes them back', async () => {
+      drukarmy();
+      server.use(
+        http.get('/api/v1/spoolman/status', () => HttpResponse.json({ enabled: false, connected: false })),
+        http.get('/api/v1/inventory/stats/by-color', () =>
+          HttpResponse.json([left('ABS', '000000FF', 700.6), left('ABS', 'FFFFFFFF', 1700), left('PLA', '000000FF', 900)]),
+        ),
+      );
+      render(<DrukarmyTab />);
+      const pick = await picker();
+      // The section asks for no PLA.
+      expect(within(pick).getAllByRole('option').map((option) => option.textContent)).toEqual([
+        'By the filament I have…', 'ABS – 2.4kg', 'ABS, white – 1.7kg', 'ABS, black – 700g',
+      ]);
+
+      asked = [];
+      fireEvent.change(pick, { target: { value: 'ABS black' } });
+      await waitFor(() => expect(lastList()?.get('batch_weight_max')).toBe('700'));
+      expect(lastList()?.getAll('material')).toEqual(['3']);
+      expect(lastList()?.getAll('color')).toEqual(['black', 'dark', 'any']);
+      expect(asked).toHaveLength(2); // one place, not three: the list and "for you"
+      expect(pick).toHaveDisplayValue('ABS, black – 700g');
+
+      // All of it together: whatever the colour.
+      fireEvent.change(pick, { target: { value: 'ABS ' } });
+      await waitFor(() => expect(lastList()?.get('batch_weight_max')).toBe('2400'));
+      expect(lastList()?.has('color')).toBe(false);
+
+      fireEvent.change(pick, { target: { value: '' } });
+      await waitFor(() => expect(lastList()?.has('batch_weight_max')).toBe(false));
+      expect(lastList()?.has('material')).toBe(false);
+    });
+
+    it('counts the live spools of Spoolman when that is the inventory', async () => {
+      drukarmy();
+      const spool = { ...left('ABS', '000000FF', 0), label_weight: 1000, weight_used: 400, archived_at: null };
+      server.use(
+        http.get('/api/v1/spoolman/status', () => HttpResponse.json({ enabled: true, connected: true })),
+        http.get('/api/v1/spoolman/inventory/spools', () =>
+          HttpResponse.json([{ ...spool, id: 1 }, { ...spool, id: 2, archived_at: '2026-12-01T00:00:00Z' }]),
+        ),
+      );
+      render(<DrukarmyTab />);
+      expect(within(await picker()).getAllByRole('option').map((option) => option.textContent)).toEqual([
+        'By the filament I have…', 'ABS – 600g', 'ABS, black – 600g',
+      ]);
+    });
   });
 
   it('offers each model of the farm once, and asks for what fits it', async () => {

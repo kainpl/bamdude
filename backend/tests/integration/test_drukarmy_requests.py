@@ -296,6 +296,7 @@ class TestTheList:
             no_post_processing=True,
             size_min=0,
             size_max=250,
+            batch_weight_max=700,
         )
         sent = connected.params()
         assert sent == {
@@ -319,10 +320,19 @@ class TestTheList:
             "post_processing_enabled": "false",
             "min_product_size": "0",
             "max_product_size": "250",
+            "max_minimal_fulfillment_weight": "700",
         }
 
     @pytest.mark.parametrize(
-        "params", [{"section": "all"}, {"sort": "id; drop"}, {"color": "pink"}, {"page": 0}, {"size_max": -1}]
+        "params",
+        [
+            {"section": "all"},
+            {"sort": "id; drop"},
+            {"color": "pink"},
+            {"page": 0},
+            {"size_max": -1},
+            {"batch_weight_max": 0},
+        ],
     )
     async def test_nothing_else_is_sent_on(self, async_client, connected, params):
         assert (await async_client.get(f"{API}/requests", params=params)).status_code == 422

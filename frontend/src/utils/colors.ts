@@ -162,7 +162,7 @@ interface Hsl {
 }
 
 /** Parse 6/8-char hex (with or without '#') to HSL, or null if unparseable. */
-function hexToHsl(hex: string | null | undefined): Hsl | null {
+export function hexToHsl(hex: string | null | undefined): Hsl | null {
   if (!hex || hex.length < 6) return null;
   const cleanHex = hex.replace('#', '');
   const r = parseInt(cleanHex.substring(0, 2), 16);

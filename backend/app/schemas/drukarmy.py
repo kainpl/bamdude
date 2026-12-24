@@ -104,6 +104,8 @@ class DrukArmySearch(BaseModel):
     no_post_processing: bool = False
     size_min: int | None = Field(None, ge=0, le=10000)
     size_max: int | None = Field(None, ge=0, le=10000)
+    # Grams: what the whole minimum batch may weigh.
+    batch_weight_max: int | None = Field(None, ge=1, le=1_000_000)
     # Models of printers: what fits the largest of them.
     printer_model: list[Annotated[str, Field(max_length=50)]] = Field([], max_length=50)
 
