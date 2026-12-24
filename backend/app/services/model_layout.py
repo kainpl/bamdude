@@ -32,6 +32,10 @@ _MAX_NEIGHBOUR_VERTICES = 5_000_000
 _PLATE_STRIDE_FACTOR = 1.2  # Bambu PartPlateList::LOGICAL_PART_PLATE_GAP = 1/5
 
 
+class _NothingOnPlateError(ModelLayoutError):
+    """The plate to slice is empty, or the file has no such plate."""
+
+
 class _NeighbourVertexBudget:
     """CPU-work bound for one traversal of the unchanged neighbours."""
 
@@ -142,7 +146,7 @@ def _selected_plates(assignments: dict[int, set[int]], plate: int | None) -> lis
         return [(plate_id, assignments[plate_id]) for plate_id in sorted(assignments)]
     plate_id = 1 if plate is None else plate
     if plate_id not in assignments:
-        raise ModelLayoutError(f"Plate {plate_id} does not exist in the 3MF plate assignments")
+        raise _NothingOnPlateError(f"Plate {plate_id} does not exist in the 3MF plate assignments")
     return [(plate_id, assignments[plate_id])]
 
 
@@ -299,12 +303,14 @@ def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None,
     An object that would stand wholly beside the bed refuses the slice: both slicers leave it out of the
     G-code without a word, and still list it among the plate's objects.
 
-    The copy says the new bed and head in its settings and has the grid of plates that goes with it. The slicer
-    reads both by what the file names: with the old bed it would leave what stands past the old edge out of the
+    The copy says the new bed in its settings, nothing of the head (``HEAD_KEYS``), and has the grid of plates
+    that goes with the bed. The slicer reads both by what the file names: with the old bed it would leave what stands past the old edge out of the
     file's list of objects, and a large bed over a small one's grid would reach the next plate's objects.
 
     A plate that is not sliced is set aside, outside the grid, without a look at its meshes: the slicers leave
     it out of the result, and it can neither refuse the slice nor cost its time.
+
+    A plate that is empty or not in the file is the slicer's to refuse: the model is left as it is.
 
     Raises ``ObjectOffBedError``; ``ModelLayoutError`` when the geometry cannot be read.
     """
@@ -312,7 +318,12 @@ def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None,
         return model_bytes
     instances: list[_InstanceBounds] = []
     if not change.keeps_every_object:
-        instances = _three_mf_instances(model_bytes, plate, source_bed_bounds=change.source.bounds, whole_plates=True)
+        try:
+            instances = _three_mf_instances(
+                model_bytes, plate, source_bed_bounds=change.source.bounds, whole_plates=True
+            )
+        except _NothingOnPlateError:
+            return model_bytes
     min_x, min_y, max_x, max_y = change.target.bounds
     for instance in _target_normalized_instances(instances, change):
         if (
@@ -338,25 +349,37 @@ def lay_out_for_bed(model_bytes: bytes, change: BedChange, *, plate: int | None,
             shifts = _grid_shifts(rotator, assignments, sliced, change, moves)
             settings = json.loads(archive.read(_PROJECT_SETTINGS_PATH))
             _move_towers(settings, change, moves)
-            return rotator.shift(shifts, {_PROJECT_SETTINGS_PATH: _named_for(settings, printer, BED_KEYS + HEAD_KEYS)})
+            bed = {key: printer[key] for key in BED_KEYS if key in printer}
+            return rotator.shift(shifts, {_PROJECT_SETTINGS_PATH: _settings_for(settings, bed, BED_KEYS + HEAD_KEYS)})
+    except _NothingOnPlateError:
+        return model_bytes
     except ModelLayoutError:
         raise
     except Exception as exc:
         raise ModelLayoutError(f"Could not move the plates of this project: {exc}") from exc
 
 
-def name_the_head(model_bytes: bytes, printer: dict) -> bytes:
-    """The project with the room the new printer's head needs in its settings, and nothing else changed.
+def level_the_head(model_bytes: bytes, *, as_designed: bool) -> bytes:
+    """The project with its printer's head (``HEAD_KEYS``) equal to the slice's in the slicer's eyes.
 
-    For a bed of the same size. A plate printed object by object is laid out anew by the slicer when the
-    file names another head, and the place a person picked for an object would be lost.
+    For a bed that stays. A plate printed object by object is laid out anew by the slicer when the two differ,
+    and the place a person picked would be lost. With a printer preset the file has nothing to say of the head.
+    A slice as designed has no other word on it: each number becomes the one a float holds exactly, as the
+    slicer compares the file's float with the double it slices with.
     """
     with zipfile.ZipFile(BytesIO(model_bytes)) as archive:
         settings = json.loads(archive.read(_PROJECT_SETTINGS_PATH))
-        return rewritten(archive, {_PROJECT_SETTINGS_PATH: _named_for(settings, printer, HEAD_KEYS)})
+        said = {key: settings[key] for key in HEAD_KEYS if as_designed and key in settings}
+        for key, value in said.items():
+            try:
+                said[key] = str(float(np.float32(value)))
+            except (TypeError, ValueError):
+                continue  # the slicer's to read, or to refuse
+        return rewritten(archive, {_PROJECT_SETTINGS_PATH: _settings_for(settings, said, HEAD_KEYS)})
 
 
-def _named_for(settings: dict, printer: dict, keys: Collection[str]) -> bytes:
+def _settings_for(settings: dict, printer: dict, keys: Collection[str]) -> bytes:
+    """The project's settings with the printer's word on ``keys``; what it does not say goes."""
     for key in keys:
         if key in printer:
             settings[key] = printer[key]
@@ -506,7 +529,7 @@ def _three_mf_instances(
             if plate != 0:
                 for plate_id, indexes in selected:
                     if not indexes:
-                        raise ModelLayoutError(f"Plate {plate_id} contains no object instances to validate")
+                        raise _NothingOnPlateError(f"Plate {plate_id} contains no object instances to validate")
             if edited_instance_indices is not None:
                 unknown = edited_instance_indices.difference(range(len(rotator.build)))
                 if unknown:
@@ -550,7 +573,7 @@ def _three_mf_instances(
                     # request for one still has no geometry to validate.
                     if plate == 0:
                         continue
-                    raise ModelLayoutError(f"Plate {plate_id} contains no object instances to validate")
+                    raise _NothingOnPlateError(f"Plate {plate_id} contains no object instances to validate")
                 for index in sorted(indexes - hidden):
                     if index not in cache:
                         bounds_only = whole_plates or (

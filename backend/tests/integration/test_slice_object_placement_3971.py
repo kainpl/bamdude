@@ -372,8 +372,48 @@ async def test_a_moved_object_stays_on_a_plate_printed_object_by_object(slicer, 
         other_printer=True,
     )
 
-    assert settings_of(model)["extruder_clearance_height_to_rod"] == ("25" if moved else "34")
+    assert settings_of(model).get("extruder_clearance_height_to_rod") == (None if moved else "34")
     assert settings_of(model)["printer_model"] == H2D
+
+
+@pytest.mark.parametrize("as_designed", [True, False])
+@pytest.mark.parametrize("says_the_head", [True, False])
+async def test_a_move_on_the_files_own_printer_is_kept_object_by_object(as_designed, says_the_head):
+    """OrcaSlicer compares the file's 47.4 as a float with the slice's double: the same head is another one.
+
+    A slice as designed has no other word on the head, so the number stays, as a float holds it.
+    """
+    from backend.app.schemas.slicer import ObjectRotation
+    from backend.app.services.object_placement import apply_edits, laid_out
+
+    source = project([(50, 50)], bed=256)
+    if says_the_head:
+        source = with_settings(source, extruder_clearance_height_to_rod="47.4", extruder_clearance_max_radius="96")
+    edits = [ObjectRotation(instance_index=0, translate_x_mm=5)]
+    model, _name = await laid_out(
+        await apply_edits(source, "m.3mf", edits),
+        source_bytes=source,
+        service=Slicer(bed=256),
+        slicer="orcaslicer",
+        model_filename="m.3mf",
+        edits=edits,
+        plate=1,
+        printer_json=None if as_designed else json.dumps({"name": H2D, "printable_area": square(256)}),
+        process_json="{}",
+        process_values=None,
+        filament_jsons=["{}"],
+        slots={},
+        other_printer=False,
+    )
+
+    head = {key: value for key, value in settings_of(model).items() if "clearance" in key}
+    if as_designed and says_the_head:
+        assert head == {
+            "extruder_clearance_height_to_rod": "47.400001525878906",
+            "extruder_clearance_max_radius": "96.0",
+        }
+    else:
+        assert head == {}
 
 
 async def test_a_custom_preset_is_asked_for_what_it_does_not_say():

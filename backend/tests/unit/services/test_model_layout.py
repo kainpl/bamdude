@@ -1008,15 +1008,30 @@ def test_an_object_that_prints_nothing_is_no_reason_to_refuse():
     assert model_layout._three_mf_instances(out.getvalue(), None, whole_plates=True) == []
 
 
-def test_the_copy_names_the_new_printers_head():
-    """A plate printed object by object is laid out anew by the slicer when the file names another head."""
+def test_the_copy_says_nothing_of_the_head():
+    """A plate printed object by object is laid out anew by the slicer when the file names another head.
+
+    Naming the new one does not help: the slicers compare the file's number as a float with the preset's
+    double, and the 47.4 mm of an H2D is never itself.
+    """
     old = {"extruder_clearance_height_to_rod": "34", "extruder_clearance_radius": "57"}
-    new = {"extruder_clearance_height_to_rod": "25", "extruder_clearance_max_radius": "73"}
+    new = {"extruder_clearance_height_to_rod": "47.4", "extruder_clearance_max_radius": "96"}
     model = _plates([[(90, 90)]], bed=256, settings=old)
 
     result = lay_out_for_bed(model, BedChange(_shape(256), _shape(180)), plate=1, printer=_printer(180, **new))
 
-    assert {key: value for key, value in _settings(result).items() if "clearance" in key} == new
+    assert not [key for key in _settings(result) if "clearance" in key]
+
+
+@pytest.mark.parametrize("new", [180, 350])
+@pytest.mark.parametrize("plate", [2, 9])
+def test_a_plate_with_nothing_on_it_is_the_slicers_to_refuse(new, plate):
+    """It says what is wrong: an empty plate, or a number the file does not have."""
+    model = _plates([[(90, 90)], []], bed=256)
+
+    result = lay_out_for_bed(model, BedChange(_shape(256), _shape(new)), plate=plate, printer=_printer(new))
+
+    assert _on_plates(result, new) is not None
 
 
 def test_an_object_no_plate_lists_goes_with_the_plate_it_stands_on():

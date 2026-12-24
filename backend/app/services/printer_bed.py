@@ -25,8 +25,9 @@ BED_KEYS = (
     "extruder_printable_height",
 )
 
-# What they say of the room the head needs. A plate printed object by object is laid out anew by both slicers
-# when the file names another printer's (Bambu Studio's names, then OrcaSlicer's own).
+# What they say of the room the head needs (Bambu Studio's names, then OrcaSlicer's own). A plate printed object
+# by object is laid out anew by both slicers when the file's numbers are not the preset's, and they compare a
+# float with a double: 47.4 mm is never itself. A file that says none of it is left as it lies.
 HEAD_KEYS = (
     "extruder_clearance_height_to_rod",
     "extruder_clearance_height_to_lid",

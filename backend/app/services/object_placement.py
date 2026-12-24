@@ -175,7 +175,7 @@ async def laid_out(
 
     Raises ``PlacementError``.
     """
-    from backend.app.services.model_layout import BedChange, lay_out_for_bed, name_the_head, validate_model_layout
+    from backend.app.services.model_layout import BedChange, lay_out_for_bed, level_the_head, validate_model_layout
 
     is_3mf = model_filename.lower().endswith(".3mf")
     if not edits and not other_printer:
@@ -248,8 +248,8 @@ async def laid_out(
                     "printer's. Turn on auto-arrange."
                 ) from exc
             logger.warning("The plates of %s are not checked against the new bed: %s", model_filename, exc)
-    elif other_printer and any(moves(edit) for edit in edits):
-        model_bytes = await asyncio.to_thread(name_the_head, model_bytes, printer)
+    elif project and any(moves(edit) for edit in edits):
+        model_bytes = await asyncio.to_thread(level_the_head, model_bytes, as_designed=printer_json is None)
     return model_bytes, model_filename
 
 
