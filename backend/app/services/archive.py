@@ -1857,6 +1857,8 @@ class ArchiveService:
 
             thumbnail_data = metadata.pop("_thumbnail_data", None)
             thumbnail_ext = metadata.pop("_thumbnail_ext", None)
+            if known_hash is not None and archive.plate_index is None:
+                thumbnail_data = None  # the first plate's, and nobody named this print's
             if existing_archive is not None:
                 # File-share branch: the picture lives in the same shared
                 # directory, kept while any row points into it (delete_archive's

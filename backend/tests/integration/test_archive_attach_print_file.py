@@ -87,13 +87,14 @@ async def _row(db_session, archive_id: int) -> PrintArchive:
 
 async def test_the_file_fills_the_archive_from_the_plate_that_ran(async_client, db_session, lost, tmp_path):
     archive_id = (await lost()).id
+    given = _sliced()  # once: a ZIP carries the time it was made
 
-    response = await _attach(async_client, archive_id, _sliced())
+    response = await _attach(async_client, archive_id, given)
 
     assert response.status_code == 200, response.text
     assert response.json() == {"status": "attached", "filename": "HP and MP.gcode.3mf"}
     row = await _row(db_session, archive_id)
-    assert (tmp_path / row.file_path).read_bytes() == _sliced()
+    assert (tmp_path / row.file_path).read_bytes() == given
     assert (row.plate_index, row.filament_used_grams, row.status) == (2, 99.0, "completed")
     assert "no_3mf_available" not in row.extra_data and row.extra_data["_print_data"] == {"a": 1}
     retry_module.ws_manager.send_archive_updated.assert_awaited_once()
@@ -281,7 +282,29 @@ async def test_the_same_file_comes_back_when_the_plate_is_not_known(
     assert (tmp_path / row.file_path).read_bytes() == mine
     assert (row.plate_index, row.filament_used_grams) == (plate, 99.0)
     assert [p["index"] for p in row.extra_data["plates"]] == list(plates)
-    assert bool(row.thumbnail_path) == (plate is not None)  # no picture of a plate nobody named
+    # No picture of a plate nobody named, on the row or on the disk.
+    pictures = list((tmp_path / row.file_path).parent.glob("thumbnail*"))
+    assert bool(row.thumbnail_path) == bool(pictures) == (plate is not None)
+
+
+async def test_a_name_every_print_has_recognises_none(db_session, lost):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.app.services.print_reconciliation import _reconcile
+
+    began = datetime.now(timezone.utc) - timedelta(hours=2)
+    generic = "/data/Metadata/plate_2.gcode"
+    row = await lost(
+        status="printing",
+        created_at=began,
+        started_at=began,
+        filename="found.gcode.3mf",
+        extra_data={"original_subtask": "Lamp", "_print_data": {"filename": generic}},
+    )
+    archive_id, printer_id = row.id, row.printer_id
+    await _reconcile(db_session, printer_id, "FINISH", generic, "", "")
+    await db_session.commit()
+    assert (await _row(db_session, archive_id)).status == "cancelled"
 
 
 async def test_a_running_print_reported_without_a_title_stays_recognised(async_client, db_session, lost):

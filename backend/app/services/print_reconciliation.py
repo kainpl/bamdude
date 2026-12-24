@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -231,13 +232,16 @@ def _reported_subtask(archive: PrintArchive) -> str | None:
 def _reported_file_matches(archive: PrintArchive, live_file: str, live_subtask_name: str) -> bool:
     """The file the printer named when the print began, for a printer that gives no title now.
 
-    With a title the title decides: many firmwares name every print ``/data/Metadata/plate_N.gcode``.
+    With a title the title decides. ``/data/Metadata/plate_N.gcode`` names no print: many firmwares give it to
+    every one.
     """
     if (live_subtask_name or "").strip() or not isinstance(archive.extra_data, dict):
         return False
     started = archive.extra_data.get("_print_data")
     name = started.get("filename") if isinstance(started, dict) else None
-    return isinstance(name, str) and _file_matches(name, live_file)
+    if not isinstance(name, str) or re.fullmatch(r"plate_\d+\.gcode", os.path.basename(name.replace("\\", "/"))):
+        return False
+    return _file_matches(name, live_file)
 
 
 def _name_matches_subtask_exact(archive: PrintArchive, live_subtask_name: str) -> bool:
