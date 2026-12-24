@@ -6,7 +6,9 @@ Handles authentication and profile management with Bambu Lab's cloud services.
 
 import asyncio
 import hashlib
+import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
@@ -353,17 +355,86 @@ def _cloud_json(response):
         _raise_unreachable(response, exc)
 
 
-def _refusal_text(response) -> str:
-    """Bambu's own words for a 4xx, or the bare status when it sent none."""
+#: How much of a refusal's body goes to the person and to the log.
+_REFUSAL_BODY_CHARS = 500
+
+
+def _refusal_text(response, action: str) -> str:
+    """Why Bambu refused ``action`` (a 4xx): its own words, else the status with the body it sent.
+
+    Bambu does not always put the reason under ``message`` or ``error``; a bare "HTTP 422" left
+    nothing to find the cause by (upstream #4001). The log gets the body either way."""
     try:
         data = response.json()
     except Exception:
         data = None
+    body = json.dumps(data, ensure_ascii=False, default=str)[:_REFUSAL_BODY_CHARS] if data else ""
+    logger.warning("Bambu Cloud refused the preset %s: HTTP %s %s", action, response.status_code, body or "(no JSON)")
     if isinstance(data, dict):
         text = data.get("message") or data.get("error")
         if text:
             return str(text)
-    return f"HTTP {response.status_code}"
+    return f"HTTP {response.status_code}: {body}" if body else f"HTTP {response.status_code}"
+
+
+#: An element of a list Bambu Studio joins by commas: a number, a percent, ``nil``, a point.
+_COMMA_ELEMENT = re.compile(r"(?:nil|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?|-?\d+(?:\.\d+)?x-?\d+(?:\.\d+)?)")
+
+#: The settings that hold a list of choices (``coEnums`` in Bambu Studio's PrintConfig.cpp,
+#: 02.09.02.65, and the filament's own copies of them). Studio reads them back split at the
+#: commas, so a quoted or ``;``-joined list is no choice it knows.
+_CHOICE_LISTS = frozenset(
+    {
+        "cooling_slowdown_logic",
+        "default_nozzle_volume_type",
+        "extruder_nozzle_volume_type",
+        "extruder_type",
+        "filament_metal_stickiness",
+        "filament_scarf_seam_type",
+        "filament_z_hop_types",
+        "nozzle_volume_type",
+        "overhang_fan_threshold",
+        "overhang_threshold_participating_cooling",
+        "z_hop_types",
+    }
+)
+
+
+def _studio_quote(text: str) -> str:
+    """One element of a string list as Studio's ``escape_strings_cstyle`` writes it."""
+    if not any(c in text for c in ' \t\\"\r\n'):
+        return text
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+def _studio_value(key: str, value: object) -> str | None:
+    """A preset value as the string Studio sends for it; None leaves it out."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, list):
+        items = ["nil" if item is None else _studio_value(key, item) or "" for item in value]
+        if key in _CHOICE_LISTS or (items and all(_COMMA_ELEMENT.fullmatch(item) for item in items)):
+            return ",".join(items)
+        if items == [""]:
+            return '""'
+        return ";".join(_studio_quote(item) for item in items)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def studio_setting_strings(setting: dict) -> dict[str, str]:
+    """A preset's values as strings, the only form Bambu Cloud takes (upstream #4001).
+
+    It answers 422 "Invalid input parameters" to a preset with any other value. Studio writes each
+    one out (``220,220``, ``"Direct Drive Standard";"Direct Drive High Flow"``); a preset pasted
+    into the JSON editor, imported from a file, applied from a template or pushed from the local
+    ones holds lists and numbers. A string is written already and goes as it is."""
+    written = ((key, _studio_value(key, value)) for key, value in setting.items())
+    return {key: text for key, text in written if text is not None}
 
 
 _shared_http_client: httpx.AsyncClient | None = None
@@ -1134,15 +1205,14 @@ class BambuCloudService:
             raise BambuCloudAuthError("Not authenticated")
 
         # Add timestamp if not present
-        if "updated_time" not in setting:
-            setting["updated_time"] = str(int(time.time()))
+        setting = {"updated_time": str(int(time.time())), **setting}
 
         payload = {
             "type": preset_type,
             "name": name,
             "version": version,
             "base_id": base_id,
-            "setting": setting,
+            "setting": studio_setting_strings(setting),
         }
 
         response = await self._send(
@@ -1153,7 +1223,9 @@ class BambuCloudService:
         if response.status_code in (200, 201):
             return _cloud_json(response)
 
-        raise BambuCloudError(f"Failed to create setting: {_refusal_text(response)}", status_code=response.status_code)
+        raise BambuCloudError(
+            f"Failed to create setting: {_refusal_text(response, 'create')}", status_code=response.status_code
+        )
 
     async def update_setting(self, setting_id: str, name: str | None = None, setting: dict | None = None) -> dict:
         """
@@ -1209,7 +1281,11 @@ class BambuCloudService:
             "printer": "printer_settings_id",
         }.get(preset_type, "filament_settings_id")
 
-        settings_id_value = updated_setting.get(settings_id_key, "")
+        # A preset file holds it as a list, ["My Preset Name"].
+        settings_id_value = updated_setting.get(settings_id_key)
+        if isinstance(settings_id_value, list):
+            settings_id_value = next((entry for entry in settings_id_value if entry), None)
+        settings_id_value = str(settings_id_value) if settings_id_value else ""
         if settings_id_value:
             # Remove surrounding quotes if present (e.g., '"foo"' -> 'foo')
             updated_name = settings_id_value.strip('"')
@@ -1241,7 +1317,7 @@ class BambuCloudService:
             "name": updated_name,
             "version": current.get("version", "2.0.0.0"),
             "base_id": current.get("base_id", ""),
-            "setting": updated_setting,
+            "setting": studio_setting_strings(updated_setting),
         }
         try:
             data = await self._post_setting(payload)
@@ -1362,7 +1438,7 @@ class BambuCloudService:
         if response.status_code in (200, 201):
             data = _cloud_json(response)
             return data if isinstance(data, dict) else {}
-        raise BambuCloudError(_refusal_text(response), status_code=response.status_code)
+        raise BambuCloudError(_refusal_text(response, "save"), status_code=response.status_code)
 
     async def _restore_setting(self, current: dict, preset_type: str, known: frozenset[str] | None) -> str | None:
         """Create a deleted preset again from its detail as it was read; its new id, or None.
@@ -1375,7 +1451,7 @@ class BambuCloudService:
             "name": current.get("name", "Untitled"),
             "version": current.get("version", "2.0.0.0"),
             "base_id": current.get("base_id", ""),
-            "setting": current.get("setting", {}),
+            "setting": studio_setting_strings(current.get("setting") or {}),
         }
         try:
             data = await self._post_setting(payload)
@@ -1422,7 +1498,9 @@ class BambuCloudService:
         if response.status_code in (200, 204):
             return {"success": True, "message": "Setting deleted"}
 
-        raise BambuCloudError(f"Failed to delete setting: {_refusal_text(response)}", status_code=response.status_code)
+        raise BambuCloudError(
+            f"Failed to delete setting: {_refusal_text(response, 'delete')}", status_code=response.status_code
+        )
 
     async def get_devices(self) -> dict:
         """Get list of bound devices."""

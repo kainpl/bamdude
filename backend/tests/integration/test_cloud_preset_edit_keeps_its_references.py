@@ -210,10 +210,10 @@ async def test_a_refused_copy_restores_the_old_preset_and_the_references_follow_
         "lost_token": None,
         "references_left_behind": [],
     }
-    # The second POST is the old preset as it was read before the delete.
+    # The second POST is the old preset as it was read before the delete, its values as strings.
     restored = fake.posted[1]
     assert (restored["name"], restored["base_id"], restored["version"]) == ("Mine", "GFSA00", "2.0.0.1")
-    assert restored["setting"] == ORIGINAL
+    assert restored["setting"] == {**ORIGINAL, "nozzle_temperature": "220"}
     pipeline, spool, pushed = await _read(db_session, ids)
     assert pipeline.printer_preset_id == BACK
     assert json.loads(pipeline.filament_presets_json)[0] == {"source": "cloud", "id": BACK}

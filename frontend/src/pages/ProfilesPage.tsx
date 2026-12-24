@@ -451,6 +451,10 @@ function PresetListItem({
 // PRESET DETAIL MODAL
 // ============================================================================
 
+/** Whether parsed JSON can be a preset's settings: an object, not a list or a bare value. */
+const isSettings = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 // Format JSON for display, converting escaped newlines to real newlines in string values
 function formatJsonForDisplay(obj: unknown, indent = 0): string {
   const spaces = '  '.repeat(indent);
@@ -1337,6 +1341,7 @@ function CreatePresetModal({
   useEffect(() => {
     if (activeTab !== 'json') {
       setJsonText(JSON.stringify(settingsObj, null, 2));
+      setJsonError(null);
     }
   }, [settingsObj, activeTab]);
 
@@ -1380,22 +1385,35 @@ function CreatePresetModal({
     return [...mine.sort(byName), ...builtin.sort(byName)];
   }, [allPresets, presetType, farmPrinters, baseModelsMap]);
 
-  // A new preset starts from the base picked here: only `inherits`, the base's values show as
-  // placeholders. The settings start again only when a base is picked – never because the editor
-  // changed mode (a preset lost to a refused edit turns Save into Create, and the editor is the
-  // last place that holds it) or opened on a preset's own values (an edit, a duplicate). An edit's
-  // base select is locked, so its saved values never start again; the guard below holds that too.
+  // A new preset takes the base picked here as its parent (`inherits`); the base's values show as
+  // placeholders, and what the editor holds stays: a file imported before its base was picked, or
+  // values typed under another one (upstream #4001). The parent is written only when a base is
+  // picked – never because the editor changed mode (a preset lost to a refused edit turns Save into
+  // Create) or opened on a preset's own values (an edit, a duplicate). An edit's base select is
+  // locked, so its parent never changes; the guard below holds that too.
   const valuesFromBase = useRef(initialData?.base_id ?? '');
   const selectedBaseName = availableBasePresets.find(p => p.setting_id === baseId)?.name;
   useEffect(() => {
-    if (!baseId || !selectedBaseName) return;
+    if (!baseId) {
+      // No base is picked any more (it was cleared, or the type changed): a file gets none by itself.
+      valuesFromBase.current = '';
+      setBaseName('');
+      return;
+    }
+    if (!selectedBaseName) return;
     setBaseName(selectedBaseName);
     if (valuesFromBase.current === baseId) return;
     valuesFromBase.current = baseId;
     if (isEditMode) return;
-    setSettingsObj({ inherits: selectedBaseName });
-    setJsonText(JSON.stringify({ inherits: selectedBaseName }, null, 2));
-  }, [baseId, selectedBaseName, isEditMode]);
+    const settings = { ...settingsObj, inherits: selectedBaseName };
+    setSettingsObj(settings);
+    // Text that is no JSON yet stays for the person to finish; Save waits for it.
+    if (!jsonError) setJsonText(JSON.stringify(settings, null, 2));
+  }, [baseId, selectedBaseName, isEditMode, settingsObj, jsonError]);
+
+  // Preset files carry "inherits": "": that is no parent, and the base picked here stays (upstream #4001).
+  const withBase = (settings: Record<string, unknown>): Record<string, unknown> =>
+    !settings.inherits && baseName ? { ...settings, inherits: baseName } : settings;
 
   // Build dynamic fields list: merge API definitions with discovered fields from user presets
   const dynamicFields = useMemo(() => {
@@ -1514,12 +1532,33 @@ function CreatePresetModal({
   const handleJsonChange = (text: string) => {
     setJsonText(text);
     try {
-      const parsed = JSON.parse(text);
-      setSettingsObj(parsed);
+      const parsed: unknown = JSON.parse(text);
+      if (!isSettings(parsed)) throw new Error(t('profiles.presets.invalidJsonFile'));
+      setSettingsObj(withBase(parsed));
       setJsonError(null);
     } catch (e) {
       setJsonError((e as Error).message);
     }
+  };
+
+  // A preset file, uploaded or dropped: the full preset or its settings only, over what the editor holds.
+  const importPresetFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed: unknown = JSON.parse(event.target?.result as string);
+        const settings = isSettings(parsed) && parsed.setting ? parsed.setting : parsed;
+        if (!isSettings(settings)) throw new Error('not a preset');
+        const merged = withBase({ ...settingsObj, ...settings });
+        setSettingsObj(merged);
+        setJsonText(JSON.stringify(merged, null, 2));
+        setJsonError(null);
+        showToast(t('profiles.presets.fileImported'));
+      } catch {
+        showToast(t('profiles.presets.invalidJsonFile'), 'error');
+      }
+    };
+    reader.readAsText(file);
   };
 
   // Handle file drop
@@ -1527,23 +1566,7 @@ function CreatePresetModal({
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files[0];
-    if (file && file.name.endsWith('.json')) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        try {
-          const content = event.target?.result as string;
-          const parsed = JSON.parse(content);
-          // Handle both full preset format and settings-only format
-          const settings = parsed.setting || parsed;
-          setSettingsObj(prev => ({ ...prev, ...settings }));
-          setJsonText(JSON.stringify({ ...settingsObj, ...settings }, null, 2));
-          showToast(t('profiles.presets.fileImported'));
-        } catch {
-          showToast(t('profiles.presets.invalidJsonFile'), 'error');
-        }
-      };
-      reader.readAsText(file);
-    }
+    if (file && file.name.endsWith('.json')) importPresetFile(file);
   };
 
   const createMutation = useMutation({
@@ -1830,7 +1853,9 @@ function CreatePresetModal({
             <div className="text-xs text-bambu-gray">
               <p className="flex items-center gap-1">
                 <Check className="w-3 h-3 text-bambu-green" />
-                {t('profiles.presets.inheritsFrom')} <span className="text-white">{baseName}</span>
+                {t('profiles.presets.inheritsFrom')}{' '}
+                {/* A file may name a parent of its own; that is what the preset inherits from. */}
+                <span className="text-white">{String(settingsObj.inherits || baseName)}</span>
                 {isLoadingBasePreset && (
                   <Loader2 className="w-3 h-3 animate-spin ml-1" />
                 )}
@@ -1910,20 +1935,9 @@ function CreatePresetModal({
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) {
-                const reader = new FileReader();
-                reader.onload = (event) => {
-                  try {
-                    const parsed = JSON.parse(event.target?.result as string);
-                    const settings = parsed.setting || parsed;
-                    setSettingsObj(prev => ({ ...prev, ...settings }));
-                    showToast(t('profiles.presets.fileImported'));
-                  } catch {
-                    showToast(t('profiles.presets.invalidJson'), 'error');
-                  }
-                };
-                reader.readAsText(file);
-              }
+              // The same file may be picked again after a change.
+              e.target.value = '';
+              if (file) importPresetFile(file);
             }}
           />
         </div>
