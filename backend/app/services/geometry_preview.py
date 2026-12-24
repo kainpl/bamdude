@@ -68,6 +68,8 @@ class GeometryPreviewCache:
         self._session_factory = session_factory
         self._max_pending = max_pending
         self._pending: dict[str, _PendingPreview] = {}
+        # Every run until its end, one whose last caller has left among them: it still holds its session.
+        self._running: set[asyncio.Task[bytes]] = set()
         # The shared sidecar handles one expensive slicer invocation at a time.
         # Queued tasks are still tracked in _pending and count toward its bound.
         self._run_gate = asyncio.Semaphore(1)
@@ -145,8 +147,10 @@ class GeometryPreviewCache:
 
             job = _PendingPreview(asyncio.create_task(self._execute(compute)))
             self._pending[key] = job
+            self._running.add(job.task)
 
             def discard(completed: asyncio.Task[bytes]) -> None:
+                self._running.discard(completed)
                 # Mark exceptions retrieved even if every waiter disconnects at
                 # the same time the task fails. Awaiters still receive them.
                 if not completed.cancelled():
@@ -179,7 +183,7 @@ class GeometryPreviewCache:
     async def quiesce_for_restore(self, seconds: float = 30.0) -> bool:
         """Stop every preview and prove their ends: each owns a database session. Stays closed."""
         self.close_admission()
-        tasks = {job.task for job in self._pending.values()}
+        tasks = set(self._running)
         self.clear()
         if not tasks:
             return True

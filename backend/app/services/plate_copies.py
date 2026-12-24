@@ -36,6 +36,9 @@ MAX_PLATE_COPIES = 100
 # Build items on the repeated plate, whatever the copies count: every one is a
 # full object for the slicer to arrange and slice.
 MAX_PLATE_ITEMS = 400
+# The objects of a repeated plate are numbered from here (see ``repeat_plate``). Under 2^24: a slicer's
+# picture for picking objects holds the number as a colour.
+FIRST_OBJECT_NUMBER = 1_000_000
 
 _PLATE = re.compile(r"<plate>.*?</plate>", re.S)
 _PLATE_INSTANCE = re.compile(
@@ -79,8 +82,11 @@ def repeat_plate(data: bytes, plate: int, copies: int) -> bytes:
         names = zf.namelist()
         if MODEL_PATH not in names:
             raise PlateCopiesError(f"Copies need a 3MF file: {MODEL_PATH} is missing")
-        model = zf.read(MODEL_PATH).decode("utf-8")
-        settings = zf.read(MODEL_SETTINGS_PATH).decode("utf-8") if MODEL_SETTINGS_PATH in names else None
+        try:
+            model = zf.read(MODEL_PATH).decode("utf-8")
+            settings = zf.read(MODEL_SETTINGS_PATH).decode("utf-8") if MODEL_SETTINGS_PATH in names else None
+        except UnicodeDecodeError as exc:
+            raise PlateCopiesError("Copies need a 3MF whose model is written in UTF-8") from exc
 
         # The build section closes the file; searched from the end because a
         # 3MF with inline meshes has all of them before it.
@@ -116,8 +122,21 @@ def repeat_plate(data: bytes, plate: int, copies: int) -> bytes:
                 f"at most {MAX_PLATE_ITEMS}"
             )
 
+        # The slicers keep the number of one instance of an object and give the others numbers of their own,
+        # counted from low ones up: an original with such a number would share it with a copy, and one of the
+        # two would not be counted. Numbers far above what a slice counts to stay apart.
+        numbers = [int(v) for v in re.findall(r'key="identify_id" value="(\d+)"', settings or "")]
+        identify_id = max([FIRST_OBJECT_NUMBER, *numbers])
+        repeated = target
+
+        def _renumbered(match: re.Match[str]) -> str:
+            nonlocal identify_id
+            identify_id += 1
+            return f"{match[1]}{identify_id}"
+
+        if target is not None:
+            repeated = re.sub(r'(key="identify_id" value=")\d+', _renumbered, target)
         counts = {oid: len(tags) for oid, tags in items.items()}
-        identify_id = max((int(v) for v in re.findall(r'key="identify_id" value="(\d+)"', settings or "")), default=0)
         new_items: list[str] = []
         new_instances: list[str] = []
         for _ in range(copies - 1):
@@ -136,9 +155,9 @@ def repeat_plate(data: bytes, plate: int, copies: int) -> bytes:
         # Appended to the build: an instance index counts an object's items in
         # order, so the existing indexes, on this plate and the others, hold.
         model = model[:end] + " " + "\n  ".join(new_items) + "\n " + model[end:]
-        if settings is not None and target is not None:
-            close = target.rfind("</plate>")
-            settings = settings.replace(target, target[:close] + "".join(new_instances) + "  " + target[close:], 1)
+        if settings is not None and target is not None and repeated is not None:
+            close = repeated.rfind("</plate>")
+            settings = settings.replace(target, repeated[:close] + "".join(new_instances) + "  " + repeated[close:], 1)
 
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zo:

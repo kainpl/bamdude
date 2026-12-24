@@ -191,8 +191,8 @@ from backend.app.services.object_placement import (
     apply_edits,
     edited_plates,
     effective_edits,
+    laid_out,
     moves,
-    place_and_check,
 )
 from backend.app.services.order_filing import order_candidates, resolve_link
 from backend.app.services.plate_copies import PlateCopiesError, repeat_plate
@@ -3996,41 +3996,40 @@ async def _run_slicer_with_fallback(
     # theirs, so its failure is reported; copies need theirs, as laid out they are stacked.
     arrange_forced = cross_class_arrange and not request.auto_arrange and request.copies == 1
 
-    async def _checked_placement(placed: bytes) -> bytes:
-        """The edited objects against the bed and their neighbours, where the slicer lays nothing out."""
+    # The project was made for another printer model, whose bed may differ.
+    other_printer = bool(
+        is_3mf and not embedded_mode and source_model and target_model and source_model != target_model
+    )
+
+    async def _laid_out(model: bytes, plate: int | None) -> tuple[bytes, str]:
+        """The model as it goes to a slicer that arranges nothing (``object_placement.laid_out``)."""
+        if not placement and not other_printer:
+            return model, model_filename
+        values, slots = preset_values, {}
+        if other_printer:
+            if values is None:
+                values = await _resolved_process_values(service, presets["process"])
+            slots = await asyncio.to_thread(_plates_printed, model, plate, presets["process"], values, slot_map)
         try:
-            return await place_and_check(
-                service=service,
+            return await laid_out(
+                model,
                 source_bytes=model_bytes,
-                placed_bytes=placed,
+                service=service,
+                slicer=chosen,
                 model_filename=model_filename,
                 edits=placement,
-                plate=request.plate,
+                plate=plate,
                 printer_json=None if embedded_mode else presets["printer"],
-                retarget=bool(
-                    not embedded_mode
-                    and not cross_class_arrange
-                    and source_model
-                    and target_model
-                    and source_model != target_model
-                ),
+                process_json=presets["process"],
+                process_values=values,
+                filament_jsons=filament_jsons,
+                slots=slots,
+                other_printer=other_printer,
             )
         except PlacementError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # An STL moved by hand is sent with the slicer's own centring off, or the move would be undone.
-    keep_coordinates = not is_3mf and not arrange and any(moves(edit) for edit in placement)
-    if placement and not arrange:
-        try:
-            primary_bytes = await _checked_placement(primary_bytes)
-        except SlicerApiUnavailableError as exc:
-            await service.close()
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        except BaseException:
-            await service.close()
-            raise
-
-    async def _keep_layout_if_arrange_fails(slice_call, **kwargs):
+    async def _keep_layout_if_arrange_fails(slice_call, *, layout_plate: int | None, **kwargs):
         try:
             return await slice_call(**kwargs)
         except SlicerApiServerError as exc:
@@ -4040,8 +4039,7 @@ async def _run_slicer_with_fallback(
                 # The arrange was to take the place of the person's moves; the file as laid out would
                 # bring them back unasked.
                 raise
-            if placement:
-                await _checked_placement(primary_bytes)
+            kwargs["model_bytes"], _ = await _laid_out(kwargs["model_bytes"], layout_plate)
             logger.warning(
                 "Automatic arrange for the %s -> %s re-slice failed (%s); slicing the original layout",
                 source_model,
@@ -4132,12 +4130,12 @@ async def _run_slicer_with_fallback(
     #   nothing about that.
     # - both slicers refuse the whole project over a plate with nothing on it (upstream #3971). It is
     #   left out: there is nothing to print on it.
-    printed: list[int] = []
+    filled_plates: list[int] = []
     slice_each = False
     if request.plate == 0 and request.export_3mf and is_3mf:
-        printed, plate_count = await asyncio.to_thread(printed_plates, primary_bytes)
-        slice_each = arrange or len(printed) < plate_count
-        if slice_each and not printed:
+        filled_plates, plate_count = await asyncio.to_thread(printed_plates, primary_bytes)
+        slice_each = arrange or len(filled_plates) < plate_count
+        if slice_each and not filled_plates:
             await service.close()
             raise HTTPException(
                 status_code=400,
@@ -4149,7 +4147,7 @@ async def _run_slicer_with_fallback(
         from backend.app.services.slicer_3mf_convert import merge_plate_3mfs
         from backend.app.services.slicer_api import SliceResult
 
-        logger.info("Slicing %d of %d plates one by one, then merging them", len(printed), plate_count)
+        logger.info("Slicing %d of %d plates one by one, then merging them", len(filled_plates), plate_count)
 
         def _plate_progress(plate_num: int):
             if progress_callback is None:
@@ -4159,9 +4157,10 @@ async def _run_slicer_with_fallback(
             )
 
         parts: list[tuple[int, SliceResult]] = []
-        for plate_num in printed:
+        for plate_num in filled_plates:
             part = await _keep_layout_if_arrange_fails(
                 functools.partial(slice_call, plate_num),
+                layout_plate=plate_num,
                 # A person sliced every plate: a refusal names the plate it stopped at.
                 name_plate=True,
                 on_progress=_plate_progress(plate_num),
@@ -4197,6 +4196,7 @@ async def _run_slicer_with_fallback(
             )
         return await _keep_layout_if_arrange_fails(
             service.slice_without_profiles,
+            layout_plate=request.plate,
             plate=request.plate,
             name_plate=request.plate == 0,
             on_progress=progress_callback,
@@ -4309,8 +4309,6 @@ async def _run_slicer_with_fallback(
         """Slice with the plan's map; a map only the spools placed is retried as the plate's
         own (upstream ``map_was_planned``), never one a person or a nozzle size decided."""
         sent = plan.map_for(plan_plate) if plan is not None else None
-        if keep_coordinates:
-            kwargs["disable_arrange"] = True
         try:
             return await service.slice_with_profiles(**kwargs, **_nozzle_fields(sent))
         except SlicerApiServerError as exc:
@@ -4334,7 +4332,7 @@ async def _run_slicer_with_fallback(
             if apart:
                 plan_plates = apart
             elif slice_each:
-                plan_plates = printed
+                plan_plates = filled_plates
             else:
                 plan_plates = [single_plate]
             plan = await build_plan(
@@ -4373,14 +4371,20 @@ async def _run_slicer_with_fallback(
                 process_json=presets["process"],
                 filament_jsons=filament_jsons,
             )
+        # Where the slicer arranges nothing, the objects are checked against the bed – and put on it, when
+        # the project was made for another printer. ``primary_bytes`` stays on the file's own bed: the
+        # retry with the file's own settings slices for that printer.
+        sent_name = model_filename
+        if not arrange:
+            profile_bytes, sent_name = await _laid_out(profile_bytes, request.plate)
         try:
             if embedded_mode:
                 # No --load-settings: feed the CLI the file's own
                 # project_settings.config untouched so the designer's tweaks
-                # (walls, infill, …) drive the slice. primary_bytes is already
+                # (walls, infill, …) drive the slice. The bytes are already
                 # sentinel-sanitised above, the same bytes the crash-fallback
                 # uses. The resolved presets go unused here.
-                result = await _slice_as_designed(primary_bytes)
+                result = await _slice_as_designed(profile_bytes)
                 used_embedded_settings = True
             elif slice_each:
                 result = await _slice_every_plate(
@@ -4399,8 +4403,9 @@ async def _run_slicer_with_fallback(
             else:
                 result = await _keep_layout_if_arrange_fails(
                     functools.partial(_with_map_retry, single_plate),
+                    layout_plate=request.plate,
                     model_bytes=profile_bytes,
-                    model_filename=model_filename,
+                    model_filename=sent_name,
                     printer_profile_json=presets["printer"],
                     process_profile_json=presets["process"],
                     filament_profile_jsons=filament_jsons,

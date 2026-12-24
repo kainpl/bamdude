@@ -34,6 +34,7 @@ vi.mock('three', async (importOriginal) => {
     setPixelRatio() {}
     render() {}
     dispose() {}
+    forceContextLoss() {}
   }
   class RecordingScene extends actual.Scene {
     constructor() {

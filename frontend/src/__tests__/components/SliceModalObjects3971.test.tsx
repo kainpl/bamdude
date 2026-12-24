@@ -205,6 +205,27 @@ describe('SliceModal – single objects', () => {
     expect(slices[0].object_rotations).toEqual(turned);
   });
 
+  it('leaves every edit out where the slicer turns the objects, and brings them back after', async () => {
+    const slices = serve();
+    const user = userEvent.setup();
+    open();
+    await openEditor(user);
+    act(() => {
+      editor.props!.onRotationsChange({ 0: { x: 0, y: 15, z: 0 } });
+      editor.props!.onPositionsChange({ 0: { x: 8, y: 4 } });
+    });
+    const orient = screen.getByRole('checkbox', { name: /^Auto-orient objects/ });
+    await user.click(orient);
+    await waitFor(() => expect(editor.props!.previewRequest).toMatchObject({ auto_orient: true }));
+    expect(editor.props!.previewRequest).not.toHaveProperty('object_rotations');
+    await user.click(orient);
+    await user.click(sliceButton());
+    await waitFor(() => expect(slices).toHaveLength(1));
+    expect(slices[0].object_rotations).toEqual([
+      { instance_index: 0, x: 0, y: 15, z: 0, translate_x_mm: 8, translate_y_mm: 4 },
+    ]);
+  });
+
   it('knows the arrange the server adds for a printer with another number of nozzles', async () => {
     serve({ madeFor: 'Bambu Lab H2D 0.4 nozzle' });
     const user = userEvent.setup();

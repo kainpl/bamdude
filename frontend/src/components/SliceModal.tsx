@@ -1197,6 +1197,8 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
 
   // Outside `sliceBody`: neither the plan nor the mixes ask where an object stands.
   const placementFields: Pick<SliceRequest, 'object_rotations'> = (() => {
+    // The slicer turns the objects itself, and what room they need is not known before it has.
+    if (autoOrient) return {};
     const edits = editedObjects.flatMap((index) => {
       // An arrange places the objects, also the one a change of nozzle class brings: the moves are left out.
       // The server takes a move as deliberate and would not lay such a plate out as it was (#3945).

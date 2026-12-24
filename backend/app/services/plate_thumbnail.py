@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 
 from backend.app.services.preview_protocol import FACE_LIMIT
 from backend.app.utils.plate_colours import single_filament_plates
+from backend.app.utils.threemf_tools import repair_model_settings_xml
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +224,7 @@ def _plate_instance_indices(threemf_bytes: bytes) -> dict[int, set[int]]:
             if "Metadata/model_settings.config" not in zf.namelist():
                 return {plate: set(range(len(build))) for plate in _plate_ids(set(zf.namelist()))}
             parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
-            root = etree.fromstring(zf.read("Metadata/model_settings.config"), parser)
+            root = etree.fromstring(repair_model_settings_xml(zf.read("Metadata/model_settings.config")), parser)
 
         seen: dict[str, int] = defaultdict(int)
         positions: dict[tuple[str, int], int] = {}

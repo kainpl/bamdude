@@ -12,6 +12,7 @@ import JSZip from 'jszip';
 import { Loader2, RotateCcw, ZoomIn, ZoomOut, Box, Grid3x3, Download } from 'lucide-react';
 import { Button } from './Button';
 import { getAuthToken } from '../api/client';
+import { bedOfPrinterValues, type BedVolume } from '../utils/printerBed';
 import {
   applyManualTransforms,
   editableInstances,
@@ -132,6 +133,33 @@ interface Parsed3MFData {
   buildItems: BuildItem[];
   plateBounds: Map<number, { minX: number; minY: number; maxX: number; maxY: number }>;
   plateOffsets: Map<number, { offsetX: number; offsetY: number }>;
+  /** The bed the project was laid out on, and how many plates it has: together, where each plate begins. */
+  bed: BedVolume | null;
+  plateCount: number;
+}
+
+/** 3MF units in millimetres; a document that names none is in millimetres. */
+const MM_PER_UNIT: Record<string, number> = {
+  micron: 0.001,
+  millimeter: 1,
+  centimeter: 10,
+  inch: 25.4,
+  foot: 304.8,
+  meter: 1000,
+};
+function mmPerUnit(doc: Document): number {
+  return MM_PER_UNIT[doc.documentElement?.getAttribute('unit') ?? 'millimeter'] ?? 1;
+}
+
+/** Bambu Studio and OrcaSlicer lay the plates out in rows, a fifth of a bed apart. */
+function plateOrigin({ bed, plateCount }: Parsed3MFData, plateId: number): { x: number; y: number } | null {
+  if (plateId === 1) return { x: 0, y: 0 };
+  if (!bed || plateId < 1 || plateId > plateCount) return null;
+  const columns = Math.ceil(Math.sqrt(plateCount));
+  return {
+    x: ((plateId - 1) % columns) * 1.2 * bed.x,
+    y: -Math.floor((plateId - 1) / columns) * 1.2 * bed.y,
+  };
 }
 
 // Yield to the browser event loop so the main thread can repaint, process
@@ -150,7 +178,8 @@ const YIELD_EVERY_N_VERTICES = 20000;
 const YIELD_EVERY_N_TRIANGLES = 20000;
 
 // Parse 3MF transform - keep in 3MF coordinate space (Z-up)
-function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
+// and in millimetres: ``scale`` is the document's unit.
+function parseTransform3MF(transformStr: string | null, scale: number): THREE.Matrix4 {
   const matrix = new THREE.Matrix4();
   if (!transformStr) {
     return matrix; // Identity matrix
@@ -162,9 +191,9 @@ function parseTransform3MF(transformStr: string | null): THREE.Matrix4 {
   const values = transformStr.trim().split(/\s+/).map(parseFloat);
   if (values.length >= 12) {
     matrix.set(
-      values[0], values[3], values[6], values[9],
-      values[1], values[4], values[7], values[10],
-      values[2], values[5], values[8], values[11],
+      values[0], values[3], values[6], values[9] * scale,
+      values[1], values[4], values[7], values[10] * scale,
+      values[2], values[5], values[8], values[11] * scale,
       0, 0, 0, 1
     );
   }
@@ -178,6 +207,7 @@ async function parseMeshFromDoc(
   objectId?: string,
 ): Promise<MeshData[]> {
   const meshes: MeshData[] = [];
+  const scale = mmPerUnit(doc);
   const owner = objectId === undefined
     ? doc
     : Array.from(doc.getElementsByTagName('object'))
@@ -197,9 +227,9 @@ async function parseMeshFromDoc(
     for (let k = 0; k < vertexElements.length; k++) {
       const v = vertexElements[k];
       vertices.push(
-        parseFloat(v.getAttribute('x') || '0'),
-        parseFloat(v.getAttribute('y') || '0'),
-        parseFloat(v.getAttribute('z') || '0')
+        parseFloat(v.getAttribute('x') || '0') * scale,
+        parseFloat(v.getAttribute('y') || '0') * scale,
+        parseFloat(v.getAttribute('z') || '0') * scale
       );
       if (k > 0 && k % YIELD_EVERY_N_VERTICES === 0) {
         await nextTick();
@@ -255,6 +285,8 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
   const buildItems: BuildItem[] = [];
   const plateBounds = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
   const plateOffsets = new Map<number, { offsetX: number; offsetY: number }>();
+  let bed: BedVolume | null = null;
+  let plateCount = 0;
   const parser = new DOMParser();
   const modelFiles = new Map<string, Promise<Document | null>>();
 
@@ -338,6 +370,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
 
       // Parse plate -> object assignments
       const plateElements = doc.getElementsByTagName('plate');
+      plateCount = plateElements.length;
       for (let i = 0; i < plateElements.length; i++) {
         const plateEl = plateElements[i];
         let plateId: number | null = null;
@@ -401,6 +434,13 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
     }
   }
 
+  try {
+    const settings = await zip.files['Metadata/project_settings.config']?.async('string');
+    if (settings) bed = bedOfPrinterValues(JSON.parse(settings) as Record<string, unknown>);
+  } catch {
+    // The bed is then not known.
+  }
+
   // Parse plate_*.json for plate assignments by object name (source-only / unsliced files)
   const plateAssignmentsByName = new Map<string, number | null>();
   const plateJsonNames = Object.keys(zip.files).filter(
@@ -454,11 +494,12 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
         }
       }
     }
-    return { objects, buildItems, plateBounds, plateOffsets };
+    return { objects, buildItems, plateBounds, plateOffsets, bed, plateCount };
   }
 
   const mainDoc = await loadModelFile(mainModelPath);
-  if (!mainDoc) return { objects, buildItems, plateBounds, plateOffsets };
+  if (!mainDoc) return { objects, buildItems, plateBounds, plateOffsets, bed, plateCount };
+  const mainScale = mmPerUnit(mainDoc);
 
   // Per-parse state shared by direct and recursive references. Shared objects
   // must be expanded once per placement, so depth alone cannot bound DAG fan-out.
@@ -507,7 +548,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
         printable,
         nextAncestry,
       );
-      const placement = parseTransform3MF(component.getAttribute('transform'));
+      const placement = parseTransform3MF(component.getAttribute('transform'), mmPerUnit(doc));
       for (const child of children) {
         const componentTransform = placement.clone();
         if (child.componentTransform) componentTransform.multiply(child.componentTransform);
@@ -555,9 +596,9 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
       for (let k = 0; k < vertexElements.length; k++) {
         const v = vertexElements[k];
         vertices.push(
-          parseFloat(v.getAttribute('x') || '0'),
-          parseFloat(v.getAttribute('y') || '0'),
-          parseFloat(v.getAttribute('z') || '0')
+          parseFloat(v.getAttribute('x') || '0') * mainScale,
+          parseFloat(v.getAttribute('y') || '0') * mainScale,
+          parseFloat(v.getAttribute('z') || '0') * mainScale
         );
         if (k > 0 && k % YIELD_EVERY_N_VERTICES === 0) {
           await nextTick();
@@ -611,7 +652,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
         isPrintablePart(null, objEl.getAttribute('type')),
         new Set(),
       );
-      const placement = parseTransform3MF(compEl.getAttribute('transform'));
+      const placement = parseTransform3MF(compEl.getAttribute('transform'), mainScale);
       for (const mesh of componentMeshes) {
         const componentTransform = placement.clone();
         if (mesh.componentTransform) componentTransform.multiply(mesh.componentTransform);
@@ -641,7 +682,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
 
       const instanceId = occurrencesByObjectId.get(objectId) ?? 0;
       occurrencesByObjectId.set(objectId, instanceId + 1);
-      const transform = parseTransform3MF(itemEl.getAttribute('transform'));
+      const transform = parseTransform3MF(itemEl.getAttribute('transform'), mainScale);
       const itemPlateId = parsePlateIdFromAttributes(itemEl);
       const objectPlateId = objects.get(objectId)?.plateId ?? null;
       const legacyPlates = plateAssignmentsByObjectId.get(objectId);
@@ -663,7 +704,7 @@ async function parse3MF(arrayBuffer: ArrayBuffer): Promise<Parsed3MFData> {
     }
   }
 
-  return { objects, buildItems, plateBounds, plateOffsets };
+  return { objects, buildItems, plateBounds, plateOffsets, bed, plateCount };
 }
 
 function createGeometryFromMesh(mesh: MeshData, buildTransform?: THREE.Matrix4): THREE.BufferGeometry {
@@ -1164,6 +1205,8 @@ export function ModelViewer({
       cancelAnimationFrame(animationId);
       controls.dispose();
       renderer.dispose();
+      // A browser keeps only so many WebGL contexts, and one let go of is counted until it is collected.
+      renderer.forceContextLoss();
       container.removeChild(renderer.domElement);
       modelGroupRef.current = null;
       plateRef.current = null;
@@ -1292,11 +1335,20 @@ export function ModelViewer({
     const selectedPlateOffset = (!isMeshOnly && selectedPlateId != null)
       ? parsedData!.plateOffsets.get(selectedPlateId)
       : undefined;
+    // The editor shows an object where the file has it: its shifts are from there, and a plate put in the
+    // middle would hide that one of them stands at the edge. The bounds in plate_N.json are of the first
+    // layer, the prime tower's among them, so they are no measure of the objects.
+    const editedPlate = (!isMeshOnly && editable && selectedPlateId != null && parsedData!.buildItems.length > 0)
+      ? plateOrigin(parsedData!, selectedPlateId)
+      : null;
     const plateCenterX = volume.x / 2;
     const plateCenterZ = volume.y / 2;
 
     // The model is in printer space turned -90° about X (printer +Y runs along viewer -Z).
-    if (selectedPlateBounds) {
+    if (editedPlate) {
+      group.position.x = -editedPlate.x;
+      group.position.z = volume.y + editedPlate.y;
+    } else if (selectedPlateBounds) {
       // Printer minimum Y is the front edge: maximum Z in the viewer.
       group.position.x = selectedPlateBounds.minX - box.min.x;
       group.position.z = volume.y - selectedPlateBounds.minY - box.max.z;

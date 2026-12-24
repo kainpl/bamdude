@@ -141,6 +141,27 @@ def test_every_instance_index_points_at_an_item_and_ids_stay_unique():
     assert len(uuids) == len(set(uuids)) == len(seen)
 
 
+def test_the_repeated_plates_objects_are_numbered_far_above_what_a_slicer_counts_to():
+    """A slicer keeps one instance's number and counts the others from low ones up."""
+    before = _files(_two_plates())[SETTINGS].decode().split("<plate>")
+    after = _files(repeat_plate(_two_plates(), 2, 3))[SETTINGS].decode().split("<plate>")
+
+    def numbers(plate: str) -> list[int]:
+        return [int(v) for v in re.findall(r'key="identify_id" value="(\d+)"', plate)]
+
+    assert numbers(after[1]) == numbers(before[1])
+    assert len(numbers(after[2])) == 9
+    assert all(1_000_000 < number < 2**24 for number in numbers(after[2]))
+
+
+def test_a_model_not_in_utf8_is_refused():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(MODEL, '<?xml version="1.0" encoding="UTF-16"?><model/>'.encode("utf-16"))
+    with pytest.raises(PlateCopiesError, match="UTF-8"):
+        repeat_plate(out.getvalue(), 1, 2)
+
+
 def test_an_object_shared_by_two_plates_keeps_the_other_plates_instance():
     source = make_project_3mf([{"id": 2, "name": "Clip.stl", "items": [(100, 100), (400, 100)]}], [[(2, 0)], [(2, 1)]])
 

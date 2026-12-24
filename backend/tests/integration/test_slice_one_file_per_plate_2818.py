@@ -228,6 +228,25 @@ async def test_a_failing_plate_is_named_and_the_earlier_files_stay(
     assert len(made) == kept
 
 
+async def test_a_failure_no_door_foresaw_names_the_plate_too(
+    async_client, presets, sidecar, library_source, monkeypatch
+):
+    file_id = await library_source({1: True, 2: True})
+    slice_it = library_routes._run_slicer_with_fallback
+
+    async def broken(*args, request, **kwargs):
+        if request.plate == 2:
+            raise OSError("disk full")
+        return await slice_it(*args, request=request, **kwargs)
+
+    monkeypatch.setattr(library_routes, "_run_slicer_with_fallback", broken)
+    final = await run(async_client, f"/api/v1/library/files/{file_id}/slice", {**presets, **ALL})
+
+    assert final["error_detail"] == (
+        "Plate 2 of 2 could not be sliced (files already saved: 1): Slicing failed unexpectedly: disk full"
+    )
+
+
 def test_the_failure_is_said_in_ukrainian_with_its_reason():
     from backend.app.i18n.api_errors import translate_sentence
 

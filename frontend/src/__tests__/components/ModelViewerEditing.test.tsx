@@ -12,6 +12,7 @@ import JSZip from 'jszip';
 
 const mocks = vi.hoisted(() => ({
   scene: null as THREE.Scene | null,
+  lostContexts: 0,
   controlsInstances: [] as Array<{ object: THREE.Camera; domElement: HTMLElement; target: THREE.Vector3; minDistance: number; maxDistance: number; enabled: boolean }>,
   transformInstances: [] as Array<{
     attached: THREE.Object3D | null;
@@ -33,6 +34,7 @@ vi.mock('three', async (importOriginal) => {
     setPixelRatio() {}
     render(scene: THREE.Scene) { mocks.scene = scene; }
     dispose() {}
+    forceContextLoss() { mocks.lostContexts += 1; }
   }
   return { ...actual, WebGLRenderer: FakeWebGLRenderer };
 });
@@ -641,5 +643,64 @@ describe('ModelViewer object editing (upstream #3971)', () => {
     await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
     expect(new THREE.Box3().setFromObject(previewMesh()).getSize(new THREE.Vector3()).x).toBe(7);
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('gives the graphics context back when a preview takes the place of the source', async () => {
+    mocks.lostContexts = 0;
+    const view = render(<ModelViewer url="/one.stl" fileType="stl" />);
+    await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
+    view.rerender(<ModelViewer url="/two.stl" fileType="stl" />);
+    expect(mocks.lostContexts).toBe(1);
+    view.unmount();
+    expect(mocks.lostContexts).toBe(2);
+  });
+
+  describe('where a plate is shown in the editor', () => {
+    const cube = (at: string) => `<item objectid="1" transform="1 0 0 0 1 0 0 0 1 ${at} 0"/>`;
+    async function project(unit = 'millimeter', scale = 1) {
+      const zip = new JSZip();
+      const mm = (value: number) => value / scale;
+      zip.file('3D/3dmodel.model', `<model unit="${unit}"><resources><object id="1"><mesh><vertices>
+        <vertex x="0" y="0" z="0"/><vertex x="${mm(10)}" y="0" z="0"/><vertex x="0" y="${mm(20)}" z="0"/>
+        </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>
+        <build>${[[5, 7], [310, 30], [40, -200]].map(([x, y]) => cube(`${mm(x)} ${mm(y)}`)).join('')}</build></model>`);
+      zip.file('Metadata/model_settings.config', `<config>${[1, 2, 3].map((id) => `<plate><metadata key="plater_id" value="${id}"/>
+        <model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="${id - 1}"/></model_instance></plate>`).join('')}</config>`);
+      zip.file('Metadata/project_settings.config', JSON.stringify({ printable_area: ['0x0', '200x0', '200x180', '0x180'] }));
+      // the first layer's bounds, with the prime tower: no measure of the object
+      zip.file('Metadata/plate_1.json', JSON.stringify({ bbox_all: [0, 0, 150, 150] }));
+      return zip.generateAsync({ type: 'arraybuffer' });
+    }
+    function shown() {
+      const group = mocks.scene!.children.find((child) => child instanceof THREE.Group && child.children.length > 0)!;
+      group.updateMatrixWorld(true);
+      const { min, max } = new THREE.Box3().setFromObject(group);
+      return [min.x, max.x, min.z, max.z].map((value) => Math.round(value * 1000) / 1000);
+    }
+
+    it.each([
+      // Plates stand a fifth of a bed apart, in rows of two: at 0, 0; 240, 0; and 0, −216. The bed is 180 deep.
+      { plate: 1, at: [5, 15, 153, 173] },
+      { plate: 2, at: [70, 80, 130, 150] },
+      { plate: 3, at: [40, 50, 144, 164] },
+    ])('plate $plate has its objects where the file has them', async ({ plate, at }) => {
+      const data = await project();
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(data)));
+      render(
+        <ModelViewer url="/p.3mf" fileType="3mf" geometryEditing selectedPlateId={plate} buildVolume={{ x: 200, y: 180, z: 180 }} />,
+      );
+      await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
+      expect(shown()).toEqual(at);
+    });
+
+    it('a project in inches is as large as it is', async () => {
+      const data = await project('inch', 25.4);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(data)));
+      render(
+        <ModelViewer url="/p.3mf" fileType="3mf" geometryEditing selectedPlateId={2} buildVolume={{ x: 200, y: 180, z: 180 }} />,
+      );
+      await waitFor(() => expect(document.querySelector('.lucide-zoom-in')).not.toBeNull());
+      expect(shown()).toEqual([70, 80, 130, 150]);
+    });
   });
 });

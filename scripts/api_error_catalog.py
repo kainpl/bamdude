@@ -160,6 +160,7 @@ FORWARDED_EXCEPTIONS = frozenset(
         # An object turned or moved in the Slice dialog (services/object_placement): the slice job's error.
         "ObjectRotationError",
         "ModelLayoutError",
+        "ObjectOffBedError",
         "OIDCIconError",
         # services/scheduled_drying: the routes answer ``detail=str(exc)``.
         "DryingRefused",

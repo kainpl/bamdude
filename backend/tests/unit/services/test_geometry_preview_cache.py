@@ -428,6 +428,37 @@ async def test_last_waiter_cancels_running_compute_and_closes_owned_session():
 
 
 @pytest.mark.asyncio
+async def test_a_restore_waits_for_a_run_its_last_caller_left():
+    """The run is cancelled, and still holds its database session until that has closed."""
+    said: list[str] = []
+
+    class SlowSession:
+        async def __aenter__(self):
+            said.append("open")
+            return self
+
+        async def __aexit__(self, *exc_info):
+            await asyncio.sleep(0.05)
+            said.append("closed")
+
+    cache = GeometryPreviewCache(SlowSession)
+    started = asyncio.Event()
+
+    async def compute(_session) -> bytes:
+        started.set()
+        await asyncio.Event().wait()
+        return b""
+
+    waiter = asyncio.create_task(cache.get_or_compute("left", compute))
+    await started.wait()
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+
+    assert await cache.quiesce_for_restore() is True
+    assert said == ["open", "closed"]
+
+
+@pytest.mark.asyncio
 async def test_pending_limit_rejects_new_keys_and_errors_release_slot_for_all_waiters():
     cache, factory = _cache(max_pending=1)
     started = asyncio.Event()

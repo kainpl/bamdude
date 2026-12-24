@@ -129,4 +129,4 @@ class TestTheRouteWiring:
         """⚠️ Arrange is project-wide: one ``--slice 0 --arrange`` call consolidates
         every plate onto one bed, whoever asked for it and whichever settings slice.
         What each path sends is in ``test_slice_all_plates_loop_3971.py``."""
-        assert "slice_each = arrange or len(printed) < plate_count" in self._source()
+        assert "slice_each = arrange or len(filled_plates) < plate_count" in self._source()

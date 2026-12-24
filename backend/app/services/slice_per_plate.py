@@ -9,6 +9,7 @@ after the one before it, and is stored by the same door as any other slice. The 
 from __future__ import annotations
 
 import asyncio
+import logging
 import zipfile
 from collections.abc import Awaitable, Callable
 from io import BytesIO
@@ -19,6 +20,8 @@ from fastapi import HTTPException
 from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
 from backend.app.utils.filename import MAX_FILENAME_BYTES
 from backend.app.utils.threemf_tools import ZIP_READ_ERRORS, empty_plates
+
+logger = logging.getLogger(__name__)
 
 # What the doors put around a stored name: a timestamp, "_sliced" or the extension.
 _NAME_RESERVE = 24
@@ -85,9 +88,12 @@ async def slice_each_plate(
     for part in await asyncio.to_thread(split_by_plate, source, name, request):
         try:
             done.append(await slice_one(part))
-        except HTTPException as exc:
+        except Exception as exc:
             if part.plate_of is None:
                 raise
+            if not isinstance(exc, HTTPException):
+                logger.exception("Slicing %s failed unexpectedly", part.name)
+                exc = HTTPException(status_code=500, detail=f"Slicing failed unexpectedly: {exc}")
             plate, count = part.plate_of
             detail = exc.detail
             if isinstance(detail, dict):

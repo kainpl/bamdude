@@ -510,12 +510,32 @@ class _ThreeMFRotator:
             composite[1, 3] += edit.translate_y_mm * self.document_units_per_mm
             replacements[index] = _format_transform(composite)
 
-        edited_xml = self._edit_build_xml(replacements)
+        return self._rewritten({self.main_path: self._edit_build_xml(replacements)})
+
+    def shift(self, shifts: dict[int, tuple[float, float]], documents: dict[str, bytes]) -> bytes:
+        """Build items moved on the bed by millimetres, as they stand; ``documents``: other files to replace."""
+        replacements: dict[int, str] = {}
+        for index, (dx, dy) in shifts.items():
+            matrix = self.build[index][2].copy()
+            matrix[0, 3] += dx * self.document_units_per_mm
+            matrix[1, 3] += dy * self.document_units_per_mm
+            replacements[index] = _format_transform(matrix)
+        return self._rewritten({**documents, self.main_path: self._edit_build_xml(replacements)})
+
+    def not_printed(self) -> set[int]:
+        """The build items the project marks as not to print (``printable="0"``)."""
+        source = self.archive.read(self.main_path)
+        start, end, _encoding = _build_source_span(source)
+        items = re.findall(rb"<(?:[\w.-]+:)?item\b[^>]*>", source[start:end])
+        if len(items) != len(self.build):
+            return set()
+        return {index for index, item in enumerate(items) if re.search(rb"""\bprintable\s*=\s*["']0["']""", item)}
+
+    def _rewritten(self, documents: dict[str, bytes]) -> bytes:
         out = BytesIO()
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
             for info in self.archive.infolist():
-                data = edited_xml if info.filename == self.main_path else self.archive.read(info)
-                target.writestr(info, data)
+                target.writestr(info, documents.get(info.filename) or self.archive.read(info))
         return out.getvalue()
 
 

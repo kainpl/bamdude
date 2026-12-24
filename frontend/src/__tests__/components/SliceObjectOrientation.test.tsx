@@ -184,17 +184,30 @@ describe('SliceObjectOrientation', () => {
     expect(rotationState()).toEqual({});
   });
 
-  it('locks only the controls owned by the corresponding automatic option', () => {
-    render(<Harness autoOrient autoArrange={false} />);
+  it('leaves the turns to a person while the slicer arranges the bed', () => {
+    render(<Harness autoArrange initialRotations={{ 0: { x: 0, y: 0, z: 90 } }} />);
+    act(() => viewerMock.props!.onEditableObjectsChange(instances));
+
+    expect(screen.getByLabelText('X rotation in degrees')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled();
+    expect(viewerMock.props!.rotationEditing).toBe(true);
+    expect(viewerMock.props!.objectRotations).toEqual({ 0: { x: 0, y: 0, z: 90 } });
+  });
+
+  it('takes the turns and the moves while the slicer turns the objects', () => {
+    // How much room an object needs is not known before it is turned: a place for it could not be checked.
+    render(<Harness autoOrient initialPositions={{ 0: { x: 5, y: 0 } }} />);
     act(() => viewerMock.props!.onEditableObjectsChange(instances));
 
     expect(screen.getByLabelText('X rotation in degrees')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Rotate' })).toBeDisabled();
     expect(viewerMock.props!.geometryEditing).toBe(true);
     expect(viewerMock.props!.rotationEditing).toBe(false);
-    // the handles are at once what is still a person's
-    expect(viewerMock.props!.positionEditing).toBe(true);
-    expect(screen.getByLabelText('X shift in millimeters')).toBeEnabled();
+    expect(viewerMock.props!.positionEditing).toBe(false);
+    expect(viewerMock.props!.objectPositions).toBeUndefined();
+    expect(screen.queryByLabelText('X shift in millimeters')).toBeNull();
+    expect(screen.getByText(/known only after the slicer has turned it/)).toBeInTheDocument();
+    expect(positionState()).toEqual({ 0: { x: 5, y: 0 } });
   });
 
   it('shows what the slicer made, handed over as a file: the CSP of the page lets nothing fetch a blob address', async () => {

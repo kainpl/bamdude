@@ -28,6 +28,7 @@ vi.mock('three', async (importOriginal) => {
     setPixelRatio() {}
     render() {}
     dispose() {}
+    forceContextLoss() {}
   }
   class RecordingGridHelper extends actual.GridHelper {
     constructor(size?: number, divisions?: number, c1?: number, c2?: number) {

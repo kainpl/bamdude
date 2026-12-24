@@ -24,6 +24,7 @@ vi.mock('three', async (importOriginal) => {
     setPixelRatio() {}
     render() {}
     dispose() {}
+    forceContextLoss() {}
   }
   return { ...actual, WebGLRenderer: FailingWebGLRenderer };
 });

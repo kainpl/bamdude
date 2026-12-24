@@ -139,7 +139,8 @@ export default function SliceObjectOrientation({
   };
 
   const rotationLocked = disabled || autoOrient;
-  const movementLocked = disabled || autoArrange;
+  // What room an object needs is not known before the slicer has turned it: no place can be picked for it.
+  const movementLocked = disabled || autoArrange || autoOrient;
   // The handles do what is still a person's; the choice made is back when the option goes.
   const canMove = !movementLocked || rotationLocked;
   const canRotate = !rotationLocked || movementLocked;
@@ -196,7 +197,7 @@ export default function SliceObjectOrientation({
               rotationEditing={!sliced && !rotationLocked && handles === 'rotate'}
               positionEditing={!sliced && !movementLocked && handles === 'move'}
               objectRotations={sliced || autoOrient ? undefined : rotations}
-              objectPositions={sliced || autoArrange ? undefined : positions}
+              objectPositions={sliced || autoArrange || autoOrient ? undefined : positions}
               selectedInstanceIndex={selectedIndex}
               onSelectInstance={setSelectedIndex}
               onObjectRotationChange={changeRotation}
@@ -337,6 +338,8 @@ export default function SliceObjectOrientation({
                   <p className="text-xs text-bambu-gray">
                     {t(copiesPlacement ? 'slice.orientation.copiesLocked' : 'slice.orientation.autoArrangeLocked')}
                   </p>
+                ) : autoOrient ? (
+                  <p className="text-xs text-bambu-gray">{t('slice.orientation.autoOrientMoveLocked')}</p>
                 ) : (
                   <div className="grid grid-cols-2 gap-1.5">
                     {(['x', 'y'] as const).map((axis) => (

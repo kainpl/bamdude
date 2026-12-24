@@ -315,6 +315,8 @@ export function GcodeToolpathViewer({
       cancelAnimationFrame(frame);
       controls.dispose();
       renderer.dispose();
+      // A browser keeps only so many WebGL contexts, and one let go of is counted until it is collected.
+      renderer.forceContextLoss();
       container.removeChild(renderer.domElement);
       sceneRef.current = null;
       cameraRef.current = null;

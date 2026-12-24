@@ -6,7 +6,13 @@ from io import BytesIO
 
 import pytest
 
-from backend.app.services.printer_bed import bed_bounds_from_3mf, bed_bounds_from_profile
+from backend.app.services.printer_bed import (
+    BedShape,
+    bed_bounds_from_3mf,
+    bed_bounds_from_profile,
+    bed_shape_from_profile,
+    project_settings,
+)
 
 
 @pytest.mark.parametrize("key", ["printable_area", "bed_shape"])
@@ -41,3 +47,26 @@ def test_missing_or_invalid_embedded_settings_are_not_assumed_valid():
     with zipfile.ZipFile(source, "w") as archive:
         archive.writestr("Metadata/project_settings.config", b"\x80")
     assert bed_bounds_from_3mf(source.getvalue()) is None
+
+
+def test_the_shape_says_what_decides_a_plates_place():
+    square = ["0x0", "350x0", "350x320", "0x320"]
+    shape = bed_shape_from_profile(
+        {
+            "printable_area": square,
+            "printable_height": "325",
+            "bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"],
+            "extruder_printable_area": ["0x0,325x0,325x320,0x320", "25x0,350x0,350x320,25x320"],
+        }
+    )
+    assert shape == BedShape((0, 0, 350, 320), 325, ("0x0", "18x0", "18x28", "0x28"), (175, 160))
+    assert shape.size == (350, 320)
+    assert shape.exclude_size == (18, 28)
+
+
+def test_a_shape_without_the_rest_is_only_its_size():
+    shape = bed_shape_from_profile({"printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": "x"})
+    assert shape == BedShape((0, 0, 256, 256))
+    assert shape.exclude_size == (0, 0)
+    assert bed_shape_from_profile({"printable_height": "256"}) is None
+    assert project_settings(b"not zip") == {}

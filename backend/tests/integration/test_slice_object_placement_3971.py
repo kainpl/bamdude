@@ -61,14 +61,20 @@ def placed(model_bytes: bytes) -> list[list[float]]:
 
 
 class Slicer(Sidecar):
-    """``bed``: the side of the printer preset's bed, or None when the preset does not resolve."""
+    """``bed``: the side of the printer preset's bed, or None when the preset does not resolve.
 
-    def __init__(self, *args, bed: int | None = 350, **kwargs):
+    ``made_for``: the printers the process preset says it is made for; None when it does not resolve.
+    """
+
+    def __init__(self, *args, bed: int | None = 350, made_for: list[str] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.bed = bed
+        self.made_for = made_for
         self.closed = 0
 
     async def resolve_profile(self, profile_json, category):
+        if category == "process" and self.made_for is not None:
+            return ResolvedProfile({"compatible_printers": self.made_for}, "ok")
         if category != "machine":
             return await super().resolve_profile(profile_json, category)
         known = (await super().resolve_profile(profile_json, category)).values or {}
@@ -79,8 +85,8 @@ class Slicer(Sidecar):
         self.closed += 1
 
 
-async def cut(db, sidecar, source=None, *, name="m.3mf", **fields):
-    with slicer_patched(sidecar):
+async def cut(db, sidecar, source=None, *, name="m.3mf", slicer="bambu_studio", **fields):
+    with slicer_patched(sidecar, slicer=slicer):
         return await library_routes._run_slicer_with_fallback(
             db, model_bytes=source or project(), model_filename=name, request=slice_request(**fields)
         )
@@ -113,7 +119,6 @@ async def test_the_slicer_gets_the_object_turned_and_moved(db_session):
         [0, 1, 0, -1, 0, 0, 0, 0, 1, 117, 47, 0],
     ]
     assert call["arrange"] is False
-    assert not call.get("disable_arrange")
     assert placed(source)[1][9:] == [100, 50, 0]
 
 
@@ -137,7 +142,8 @@ async def test_both_ways_of_slicing_get_the_edit(db_session, embedded):
     "fields, kept",
     [
         ({"auto_arrange": True}, [0, 1, 0, -1, 0, 0, 0, 0, 1, 60, 50, 0]),
-        ({"auto_orient": True}, [1, 0, 0, 0, 1, 0, 0, 0, 1, 55, 50, 0]),
+        # What room an object needs is not known before the slicer has turned it.
+        ({"auto_orient": True}, [1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 50, 0]),
         ({"auto_arrange": True, "auto_orient": True}, [1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 50, 0]),
     ],
 )
@@ -227,6 +233,94 @@ async def test_another_printer_needs_the_files_own_bed(db_session):
     assert "does not say what bed" in said
 
 
+# --- A project made for another printer's bed: Bambu Studio leaves the plate where it was ----------
+
+
+def on_x2d():
+    """The H2D project of these tests is sliced for a printer of the same class with another bed."""
+    return patch.object(library_routes, "_preset_printer_model", return_value="X2D")
+
+
+@pytest.mark.parametrize(
+    "bed, x, y",
+    [
+        (256, [148, 98], 123),  # smaller: the objects (250…310, 50…60) come to the middle
+        (400, [325, 275], 75),  # larger: with the middle of the old bed
+        (350, [300, 250], 50),
+    ],
+)
+async def test_bambu_studio_gets_the_plate_on_the_new_bed(db_session, bed, x, y):
+    sidecar = Slicer(bed=bed)
+    source = project([(300, 50), (250, 50)])
+
+    with on_x2d():
+        await cut(db_session, sidecar, source, plate=1)
+
+    assert [item[9:] for item in placed(sidecar.calls[0]["model_bytes"])] == [[x[0], y, 0], [x[1], y, 0]]
+
+
+async def test_every_plate_keeps_its_place_in_the_project(db_session):
+    """The slicer counts the plates by the bed they were laid out on: plate 2 begins at 420 mm."""
+    sidecar = Slicer(bed=256)
+
+    with on_x2d():
+        await cut(db_session, sidecar, project([(300, 50), (430, 50)], [[(2, 0)], [(2, 1)]]), plate=0)
+
+    assert [item[9:] for item in placed(sidecar.calls[0]["model_bytes"])] == [[123, 123, 0], [543, 123, 0]]
+
+
+@pytest.mark.parametrize("slicer, made_for", [("orcaslicer", None), ("bambu_studio", ["Bambu Lab A1 mini 0.4 nozzle"])])
+async def test_a_slicer_that_moves_the_plates_itself_gets_them_as_they_are(db_session, slicer, made_for):
+    sidecar = Slicer(bed=256, made_for=made_for)
+    source = project([(300, 50)])
+
+    with on_x2d():
+        await cut(db_session, sidecar, source, plate=1, slicer=slicer)
+
+    assert placed(sidecar.calls[0]["model_bytes"]) == placed(source)
+
+
+@pytest.mark.parametrize("slicer", ["orcaslicer", "bambu_studio"])
+async def test_an_object_with_no_room_on_the_new_bed_refuses_the_slice(db_session, slicer):
+    """Both slicers would leave it out of the G-code without a word."""
+    sidecar = Slicer(bed=256)
+
+    with on_x2d():
+        said = await refusal(db_session, sidecar, project([(5, 5), (335, 5)]), plate=1, slicer=slicer)
+
+    assert "object #1 has no room on the bed of the selected printer" in said
+    assert sidecar.calls == []
+
+
+async def test_geometry_that_cannot_be_measured_stops_only_bambu_studio(db_session, monkeypatch):
+    from backend.app.services import model_layout
+
+    monkeypatch.setattr(model_layout, "_MAX_LAYOUT_INSTANCES", 0)
+    with on_x2d():
+        said = await refusal(db_session, Slicer(bed=256), plate=1)
+        orca = Slicer(bed=256)
+        await cut(db_session, orca, plate=1, slicer="orcaslicer")
+
+    assert "could not be moved onto the selected printer's" in said
+    assert len(orca.calls) == 1
+
+
+async def test_an_edit_and_the_new_bed_come_together(db_session):
+    sidecar = Slicer(bed=256)
+
+    with on_x2d():
+        await cut(
+            db_session,
+            sidecar,
+            project([(300, 50), (250, 50)]),
+            plate=1,
+            object_rotations=[{"instance_index": 0, "translate_x_mm": -20}],
+        )
+
+    # The edited plate takes 250…290: its middle is 270.
+    assert [item[9:11] for item in placed(sidecar.calls[0]["model_bytes"])] == [[138, 123], [108, 123]]
+
+
 async def test_a_later_plate_is_measured_from_its_place_in_the_project(db_session):
     """Plate 2 of a 350 mm project begins at 420 mm."""
     sidecar = Slicer()
@@ -250,7 +344,8 @@ async def test_a_turned_object_keeps_the_retry_of_the_original_layout(db_session
     assert [call["arrange"] for call in sidecar.calls if "filament_map" not in call or call["arrange"] is False][
         -1:
     ] == [False]
-    assert placed(sidecar.calls[-1]["model_bytes"])[0][:4] == [0, 1, 0, -1]
+    # And comes to the new bed with its plate: 256 mm to 350 mm.
+    assert placed(sidecar.calls[-1]["model_bytes"])[0] == [0, 1, 0, -1, 0, 0, 0, 0, 1, 107, 97, 0]
 
 
 async def test_a_moved_object_is_never_brought_back_by_that_retry(db_session):
@@ -270,7 +365,7 @@ async def test_a_moved_object_is_never_brought_back_by_that_retry(db_session):
 
 
 async def test_a_turned_object_that_does_not_fit_is_refused_by_that_retry(db_session):
-    sidecar = Slicer(failures=[ARRANGE_FAILED] * 4, bed=52)
+    sidecar = Slicer(failures=[ARRANGE_FAILED] * 4, bed=8)
 
     said = await refusal(
         db_session,
@@ -280,7 +375,7 @@ async def test_a_turned_object_that_does_not_fit_is_refused_by_that_retry(db_ses
         object_rotations=[{"instance_index": 0, "z": 90}],
     )
 
-    assert "outside the bed" in said
+    assert "larger than the bed" in said
     assert all(call["arrange"] for call in sidecar.calls)
 
 
@@ -304,7 +399,8 @@ def stl_bounds(data: bytes) -> list[tuple[float, float]]:
     return [(round(min(axis), 3), round(max(axis), 3)) for axis in zip(*points, strict=True)]
 
 
-async def test_a_moved_stl_is_sent_where_it_was_put(db_session):
+async def test_a_moved_stl_is_sent_as_a_project_that_says_where_it_stands(db_session):
+    """An STL the slicers put in the middle by themselves; told not to, they lose the object."""
     sidecar = Slicer(bed=200)
 
     await cut(
@@ -316,8 +412,20 @@ async def test_a_moved_stl_is_sent_where_it_was_put(db_session):
     )
 
     [call] = sidecar.calls
-    assert call["disable_arrange"] is True
-    assert stl_bounds(call["model_bytes"]) == [(85, 165), (65, 105), (0, 10)]
+    assert call["model_filename"] == "box.3mf"
+    with zipfile.ZipFile(io.BytesIO(call["model_bytes"])) as zf:
+        model = zf.read("3D/3dmodel.model").decode()
+        settings = json.loads(zf.read("Metadata/project_settings.config"))
+        parts = zf.read("Metadata/model_settings.config").decode()
+    corners = [[float(v) for v in at] for at in re.findall(r'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', model)]
+    assert len(corners) == 8  # a corner is one point, as when a slicer reads the STL itself
+    assert [(min(axis), max(axis)) for axis in zip(*corners, strict=True)] == [(85, 165), (65, 105), (0, 10)]
+    assert model.count("<triangle ") == 12
+    assert 'key="name" value="box.stl"' in parts
+    # The bed of the slice's own printer, or the slicer would move the object once more.
+    assert settings["printable_area"] == square(200)
+    assert settings["printer_settings_id"] == "Bambu Lab H2D 0.4 nozzle"
+    assert settings["filament_settings_id"] == ["Bambu PLA Basic @BBL H2D"]
 
 
 async def test_a_turned_stl_is_left_to_the_slicers_own_centring(db_session):
@@ -328,7 +436,7 @@ async def test_a_turned_stl_is_left_to_the_slicers_own_centring(db_session):
     )
 
     [call] = sidecar.calls
-    assert not call.get("disable_arrange")
+    assert call["model_filename"] == "box.stl"
     (_, _), (_, _), (low, high) = stl_bounds(call["model_bytes"])
     assert (low, high) == (0, 40)
 
@@ -416,6 +524,9 @@ async def test_the_refusals_are_said_in_ukrainian(db_session):
     off = [{"instance_index": 1, "translate_x_mm": 400}]
     onto = [{"instance_index": 1, "translate_x_mm": -45}]
     missing = [{"instance_index": 7, "z": 1}]
+    with on_x2d(), pytest.raises(HTTPException) as refused:
+        await cut(db_session, Slicer(bed=256), project([(5, 5), (335, 5)]), plate=1)
+    assert "не вистачає місця" in translate_sentence(refused.value.detail, "uk")
     for sidecar, source, edits in (
         (Slicer(), project(), off),
         (Slicer(), project(), onto),
