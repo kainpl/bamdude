@@ -635,7 +635,7 @@ def _rack_view(rack: HotendRack, printer: PrinterNozzles, want, filaments: Seque
     return _RackView(rack, hotends, tuple(spools))
 
 
-#: How many times one group of shared filaments asks a printer about a plate, at most: 0.1–0.2 s.
+#: How many times one group of shared filaments asks a printer about a plate, at most.
 _MOST_ASKED = 20_000
 
 
@@ -803,7 +803,7 @@ def plan_rack(
         near = (
             f"for a spool of its material on printer {holder.rack.printer_id}"
             if holder
-            else "no spool of its material on a hotend of that flow"
+            else "no spool of its material on a hotend of that flow and size"
         )
         why = "its spool's" if slot in by_spool else near
         log.append(f"filament {slot}: hotend {position}, {rack.volume_types[position - 1]} ({why})")
