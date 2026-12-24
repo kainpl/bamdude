@@ -12,6 +12,7 @@ Measured on the 02.09.02.65 CLI: ``research-artifacts/v141-g01-2026-12-24``.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -302,6 +303,34 @@ def test_the_plate_one_printer_alone_can_print_decides_the_flow_of_a_shared_fila
         for plates in ([{1, 2}, {1, 3}], [{1, 3}, {1, 2}]):
             rack = rack_of(printers, [PLA_NEEDS] * 3, filaments=filaments, plates=plates)
             assert flows_of(rack) == ["Standard"] * 3
+
+
+def test_the_flows_of_two_shared_filaments_are_chosen_together():
+    """Red before black, red took the flow of its own colour and the plate with the PETG waited."""
+    first = h3c(
+        1, [(0.4, STD)] * 6 + [(0.4, HF)] * 2 + [(0.4, TPU)], [spool(6, BLACK, material="PETG"), spool(7, WHITE)]
+    )
+    second = h3c(2, [(0.4, STD)] * 9, [spool(3, RED)])
+    filaments = [SpoolFilament("PETG", color_match_key(BLACK)), pla(RED), pla(BLACK)]
+    for printers in ([first, second], [second, first]):
+        for plates in ([{1, 3}, {2, 3}, {2}], [{2}, {2, 3}, {1, 3}]):
+            rack = rack_of(printers, [PLA_NEEDS] * 3, filaments=filaments, plates=plates)
+            assert flows_of(rack) == ["Standard", "High Flow", "High Flow"]
+
+
+def test_many_plates_printers_and_shared_filaments_are_planned_in_time():
+    colours = [f"{n * 15:02X}{255 - n * 15:02X}80FF" for n in range(16)]
+    farm = [
+        h3c(n, IN_TURN, [spool(1 + (n + k) % 8, colours[(n * 3 + k) % 16]) for k in range(4)]) for n in range(1, 41)
+    ]
+    started = time.perf_counter()
+    rack = rack_of(
+        farm,
+        [PLA_NEEDS] * 16,
+        filaments=[pla(c) for c in colours],
+        plates=[set(range(1, 17))] * 18 + [{n % 16 + 1, 16} for n in range(18)],
+    )
+    assert rack.filaments is not None and time.perf_counter() - started < 5
 
 
 def test_a_plate_no_printer_can_print_decides_nothing_for_one_that_prints():

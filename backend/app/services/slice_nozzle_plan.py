@@ -23,6 +23,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
+from itertools import product
 from typing import TYPE_CHECKING, get_args
 
 from fastapi import HTTPException
@@ -581,6 +582,8 @@ class _RackView:
     #: Per filament, by the flow of the hotend they feed: the spools of its material that suit it
     #: best – how well (``_spool_rank``) and the hotends they feed.
     spools: tuple[dict[str, tuple[tuple, set[int]]], ...]
+    #: What ``suits`` has worked out, per filament and flows.
+    asked: dict[tuple[int, frozenset[str]], tuple[int, ...]] = field(default_factory=dict, compare=False)
 
     def best(self, slot: int, flows: frozenset[str]) -> tuple[tuple | None, tuple[int, ...]]:
         """How well the spool suits filament ``slot`` that suits it best on a hotend of ``flows``,
@@ -595,13 +598,16 @@ class _RackView:
         colours for the rest, their own profiles. Without a hotend or a spool of the material – one of
         another colour that waits for a hand is none – it prints nothing of the plate, whatever else
         it holds."""
-        rows = []
-        for slot in slots:
-            no_hotend = not flows[slot - 1] & self.hotends.keys()
-            other, by_hand, profile, distance, any_profile = self.best(slot, flows[slot - 1])[0] or _NO_SPOOL
+        return tuple(map(sum, zip(*(self._suits_one(slot, flows[slot - 1]) for slot in slots), strict=True)))
+
+    def _suits_one(self, slot: int, flows: frozenset[str]) -> tuple[int, ...]:
+        if (known := self.asked.get((slot, flows))) is None:
+            other, by_hand, profile, distance, any_profile = self.best(slot, flows)[0] or _NO_SPOOL
             far, shade = (distance, 0) if other else (0, distance)
-            rows.append((no_hotend, other and by_hand, other, by_hand, far, profile, shade, any_profile))
-        return tuple(map(sum, zip(*rows, strict=True)))
+            no_hotend = not flows & self.hotends.keys()
+            known = (no_hotend, other and by_hand, other, by_hand, far, profile, shade, any_profile)
+            self.asked[slot, flows] = known
+        return known
 
 
 def _rack_view(rack: HotendRack, printer: PrinterNozzles, want, filaments: Sequence[SpoolFilament]) -> _RackView:
@@ -629,11 +635,8 @@ def _rack_view(rack: HotendRack, printer: PrinterNozzles, want, filaments: Seque
     return _RackView(rack, hotends, tuple(spools))
 
 
-def _served(views: Sequence[_RackView], plates: Iterable[Sequence[int]], flows: Sequence[frozenset[str]]) -> tuple:
-    """How well ``plates`` are served by ``flows``, each on the printer that suits it best: the fewest
-    of them wait, the most have all their own colours, then as ``_RackView.suits`` says."""
-    best = [min(view.suits(slots, flows) for view in views) for slots in plates]
-    return tuple(map(sum, zip(*((any(rank[:2]), any(rank[:3]), *rank) for rank in best), strict=True)))
+#: How many times one group of shared filaments asks a printer about a plate, at most: 0.1–0.2 s.
+_MOST_ASKED = 20_000
 
 
 def _flows_to_cut(
@@ -642,29 +645,52 @@ def _flows_to_cut(
     """The flows each filament is cut for, out of ``flows``, and how well the plates are then served.
 
     A plate is a job of its own and prints on the printer that suits it best, so its filaments are
-    cut for the hotends their spools feed there. A filament several plates print is cut once, so its
-    flow is chosen first, for all of them together: decided by one plate, it left another waiting on
-    every printer though one flow served both."""
-    flows, plates = list(flows), [sorted(plate) for plate in plates if plate]
+    cut for the hotends their spools feed there. A filament several plates print is cut once, so the
+    flows of those are chosen first, together and for all their plates: the fewest plates wait, the
+    most have all their own colours, then as ``_RackView.suits`` says. Decided plate by plate or one
+    filament after the other, a plate waited on every printer though one cut served them all. Only a
+    slice too large for that (``_MOST_ASKED``) takes them in groups."""
+    flows, plates = list(flows), [tuple(sorted(plate)) for plate in plates if plate]
+    known: dict[tuple, tuple] = {}
+
+    def served(plates: Iterable[tuple[int, ...]], flows: Sequence[frozenset[str]]) -> tuple[int, ...]:
+        ranks = []
+        for slots in plates:
+            key = slots, tuple(flows[slot - 1] for slot in slots)
+            if key not in known:
+                rank = min(view.suits(slots, flows) for view in views)
+                known[key] = (any(rank[:2]), any(rank[:3]), *rank)
+            ranks.append(known[key])
+        return tuple(map(sum, zip(*ranks, strict=True)))
+
     hotends = Counter(flow for view in views for flow, positions in view.hotends.items() for _ in positions)
     printing = Counter(slot for slots in plates for slot in slots)
-    for slot in sorted(slot for slot, count in printing.items() if count > 1):
-        sharing = [slots for slots in plates if slot in slots]
+    shared = [slot for slot, count in sorted(printing.items()) if count > 1 and flows[slot - 1]]
+    while shared:
+        group, cuts = [], len(views) * len(plates)
+        while shared and (not group or cuts * len(flows[shared[0] - 1]) <= _MOST_ASKED):
+            cuts *= len(flows[shared[0] - 1])
+            group.append(shared.pop(0))
+        theirs = [slots for slots in plates if not set(group).isdisjoint(slots)]
 
-        def cost(flow: str, slot=slot, sharing=sharing) -> tuple:
-            cut = [*flows[: slot - 1], frozenset({flow}), *flows[slot:]]
-            return _served(views, sharing, cut), -hotends[flow], flow != STANDARD, flow
+        def with_cut(cut: Sequence[str], group=group, flows=flows) -> list[frozenset[str]]:
+            flows = list(flows)
+            for slot, flow in zip(group, cut, strict=True):
+                flows[slot - 1] = frozenset({flow})
+            return flows
 
-        if flows[slot - 1]:
-            flows[slot - 1] = frozenset({min(flows[slot - 1], key=cost)})
-    served = _served(views, plates, flows)
+        def cost(cut: Sequence[str], theirs=theirs, with_cut=with_cut) -> tuple:
+            return served(theirs, with_cut(cut)), -sum(hotends[flow] for flow in cut), -cut.count(STANDARD), cut
+
+        flows = with_cut(min(product(*(sorted(flows[slot - 1]) for slot in group)), key=cost))
+    result = served(plates, flows)
     for slots in plates:
         view = min(views, key=lambda view, slots=slots: view.suits(slots, flows))
         for slot in slots:
             positions = view.best(slot, flows[slot - 1])[1]
-            fed = {flow for flow, hotends in view.hotends.items() if not set(hotends).isdisjoint(positions)}
-            flows[slot - 1] = flows[slot - 1] & (fed or view.hotends.keys()) or flows[slot - 1]
-    return served, flows
+            fed = {flow for flow, at in view.hotends.items() if not set(at).isdisjoint(positions)}
+            flows[slot - 1] = flows[slot - 1] & frozenset(fed or view.hotends) or flows[slot - 1]
+    return result, flows
 
 
 def _place_filaments(
@@ -777,7 +803,7 @@ def plan_rack(
         near = (
             f"for a spool of its material on printer {holder.rack.printer_id}"
             if holder
-            else "no spool of its material on a hotend it can be cut for"
+            else "no spool of its material on a hotend of that flow"
         )
         why = "its spool's" if slot in by_spool else near
         log.append(f"filament {slot}: hotend {position}, {rack.volume_types[position - 1]} ({why})")
