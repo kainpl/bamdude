@@ -10598,6 +10598,7 @@ export default {
       eta: 'ETA',
     },
     timeline: {
+      recountedBox: 'whole box {{before}} → {{after}} (loose {{looseBefore}} → {{looseAfter}})',
       title: 'Activity',
       empty: 'No activity yet.',
       error: 'Could not load the activity.',
@@ -16979,6 +16980,7 @@ export default {
     loose: 'Loose parts only',
     wholeBox: 'Whole box',
     boxHelp: 'Count all identical pieces still here for this line. The box includes {{held}} held in stock and {{loose}} loose. Leave out issued goods, free stock and unfinished prints.',
+    boxReserved: 'Reserved for this line from free stock: {{count}}. Leave these pieces out too – this count does not include them.',
     boxResult: 'Held in stock stays at {{held}}. Loose parts {{before}} → {{after}}.',
     belowHeld: 'Stock alone holds {{held}}. Check the count and issues. If confirmed, write off {{shortage}} from stock, then recount the box again. Nothing has been saved.',
     openStock: 'Open Stock & issue',

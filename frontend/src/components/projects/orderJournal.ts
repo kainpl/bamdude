@@ -61,8 +61,11 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
   switch (event.event_type) {
     case 'parts_recounted': {
       const parts = Array.isArray(m.parts) ? m.parts.map(p => {
-        const row = p as { name?: string; before?: number; after?: number };
-        return `${named(row.name)}: ${text(row.before)} → ${text(row.after)}`;
+        const row = p as { name?: string; before?: number; after?: number; box_before?: number; box_after?: number };
+        // A whole box is journaled by the totals a person confirmed, with the loose balance they left.
+        return `${named(row.name)}: ${row.box_after == null ? `${text(row.before)} → ${text(row.after)}`
+          : t('orders.timeline.recountedBox', { before: text(row.box_before), after: text(row.box_after),
+            looseBefore: text(row.before), looseAfter: text(row.after) })}`;
       }).join(', ') : '';
       return t('orders.timeline.events.parts_recounted', { product: named(m.product), parts }) + (m.note ? ` · ${text(m.note)}` : '');
     }

@@ -12,7 +12,9 @@ export interface RecountDoor { orderId: number; lineId: number; product: string;
 export function OrderPartRecountDialog({ door, onClose }: { door: RecountDoor; onClose: () => void }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ['order-part-recount', door.orderId, door.lineId],
+  // Never opened on a kept read: «Stock & issue» moves the balance between two counts, and
+  // the old one would ask for a write-off that is already done.
+  const query = useQuery({ queryKey: ['order-part-recount', door.orderId, door.lineId], gcTime: 0,
     queryFn: () => api.getOrderPartRecount(door.orderId, door.lineId), refetchOnWindowFocus: false });
   const [draft, setDraft] = useState<{ base: OrderPartRecount; values: Record<number, string> }>();
   const [reason, setReason] = useState('');
@@ -84,7 +86,8 @@ export function OrderPartRecountDialog({ door, onClose }: { door: RecountDoor; o
         </label>)}
       </fieldset>}
       <div className="rounded-lg border border-bambu-green/40 bg-bambu-green/5 p-3 text-sm space-y-2">
-        {box ? <p>{t('orderRecount.boxHelp', { held: box.held, loose: box.book - box.held })}</p>
+        {box ? <><p>{t('orderRecount.boxHelp', { held: box.held, loose: box.book - box.held })}</p>
+          {box.reserved > 0 && <p className="font-medium">{t('orderRecount.boxReserved', { count: box.reserved })}</p>}</>
           : <><p>{t('orderRecount.help')}</p><p>{t('orderRecount.scope')}</p></>}
         <p>{t('orderRecount.history')}</p>
       </div>

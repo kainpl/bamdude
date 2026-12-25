@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import { render } from '../../utils';
+import { createAppQueryClient } from '../../../utils/appQueryClient';
 import { api, ApiError, type OrderPartRecount } from '../../../api/client';
 import { OrderPartRecountDialog } from '../../../components/projects/OrderPartRecountDialog';
 
@@ -13,7 +15,7 @@ function snapshot(): OrderPartRecount {
 const door = { orderId: 11, lineId: 22, product: 'Product A' };
 
 function boxSnapshot(): OrderPartRecount {
-  return { token: 'a'.repeat(64), blocked: null, box: { held: 222, book: 291 },
+  return { token: 'a'.repeat(64), blocked: null, box: { held: 222, book: 291, reserved: 0 },
     parts: [{ part_id: 1, name: 'Clip', usable: 991, protected: 922, book: 69, adjustment: 0 }] };
 }
 
@@ -53,6 +55,40 @@ it('resets the draft on scope changes and directs a shortage below held stock to
   fireEvent.click(screen.getByRole('button', { name: 'Open Stock & issue' }));
   expect(onStock).toHaveBeenCalledOnce();
   expect(api.recountOrderParts).not.toHaveBeenCalled();
+});
+
+it('says which reserved pieces stay out of the box, and nothing when there are none', async () => {
+  const base = boxSnapshot();
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue({ ...base, box: { ...base.box!, reserved: 5 } });
+  const { unmount } = render(<OrderPartRecountDialog door={door} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /Whole box/ }));
+  expect(screen.getByText(/Reserved for this line from free stock: 5/)).toBeVisible();
+  unmount();
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue(boxSnapshot());
+  render(<OrderPartRecountDialog door={door} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('radio', { name: /Whole box/ }));
+  expect(screen.queryByText(/Reserved for this line from free stock/)).toBeNull();
+});
+
+it('reads the balance again when it is reopened after a write-off in Stock & issue', async () => {
+  // The app's own client keeps a read fresh for a minute; the count must not.
+  const client = createAppQueryClient();
+  const open = () => rtlRender(<QueryClientProvider client={client}>
+    <OrderPartRecountDialog door={{ ...door, onStock: vi.fn() }} onClose={vi.fn()} /></QueryClientProvider>);
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue(boxSnapshot());
+  const first = open();
+  fireEvent.click(await screen.findByRole('radio', { name: /Whole box/ }));
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '220' } });
+  expect(screen.getByRole('alert')).toHaveTextContent('write off 2');
+  first.unmount();
+  await new Promise(resolve => setTimeout(resolve, 20)); // Stock & issue is open meanwhile
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue({ ...boxSnapshot(), token: 'b'.repeat(64),
+    box: { held: 220, book: 289, reserved: 0 } });
+  open();
+  fireEvent.click(await screen.findByRole('radio', { name: /Whole box/ }));
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '220' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText(/Held in stock stays at 220. Loose parts 69 → 0/)).toBeVisible();
 });
 beforeEach(() => {
   vi.clearAllMocks();

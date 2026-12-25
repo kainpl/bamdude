@@ -12,9 +12,15 @@ the line holds stock. The read token covers the box balance, including the
 held quantity from the same stock readers as fulfilment. The write with
 `whole_box: true` subtracts the locked held balance before applying the usual
 loose correction. For example, 222 held plus 69 loose counted as 288 leaves
-66 loose. The journal also preserves the box totals. Below 222, check issues
-and handle any confirmed stock shortage through **Stock & issue**, then
-recount. A kit cannot be treated as loose identical pieces.
+66 loose. Below 222, check issues and handle any confirmed stock shortage
+through **Stock & issue**, then recount. A kit cannot be treated as loose
+identical pieces.
+
+The order journal shows the box totals with the loose balance they left.
+Pieces reserved for the line from free stock are in neither figure:
+`box.reserved` carries them, and the dialog asks to leave them out. The dialog
+never opens on a cached read, because a write-off in **Stock & issue** moves
+the held balance between two counts.
 
 The operator enters actual quantities, a reason, reviews the changes and confirms
 them. Zero is an actual count. A shortage is not assigned as defects to an arbitrary

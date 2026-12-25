@@ -99,3 +99,21 @@ describe('the order journal · write-offs and closing to stock', () => {
     );
   });
 });
+
+describe('the order journal · a recount', () => {
+  const parts = (extra: object) => ({ product: 'Clip set', note: 'Counted', parts: [{ name: 'Clip', before: 69, after: 66, ...extra }] });
+
+  it('gives the loose balance for a count of loose parts', () => {
+    expect(journalText(event('parts_recounted', parts({})), t)).toBe('Parts recounted for Clip set: Clip: 69 → 66 · Counted');
+  });
+
+  it('gives the totals a person confirmed for a whole box, and the loose balance they left', () => {
+    const box = parts({ box_before: 291, box_after: 288 });
+    expect(journalText(event('parts_recounted', box), t)).toBe(
+      'Parts recounted for Clip set: Clip: whole box 291 → 288 (loose 69 → 66) · Counted',
+    );
+    expect(journalText(event('parts_recounted', box), i18n.getFixedT('uk'))).toBe(
+      'Перераховано деталі «Clip set»: Clip: уся коробка 291 → 288 (неоприбутковані 69 → 66) · Counted',
+    );
+  });
+});

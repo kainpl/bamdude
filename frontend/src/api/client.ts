@@ -8879,7 +8879,7 @@ export interface OrderResourceProposal {
 
 export interface OrderPartRecount {
   token: string;
-  box?: { held: number; book: number } | null;
+  box?: { held: number; book: number; reserved: number } | null;
   blocked: 'order_recount_closed' | 'order_recount_shared' | 'order_recount_received' | null;
   parts: { part_id: number; name: string; usable: number; protected: number; book: number; adjustment: number }[];
 }

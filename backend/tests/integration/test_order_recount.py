@@ -178,7 +178,7 @@ async def test_box_keeps_held_goods_and_rejects_changed_issue(committing_client,
     )
     await db_session.commit()
     snapshot = await read(committing_client, s)
-    assert snapshot["box"] == {"held": 222, "book": 291}
+    assert snapshot["box"] == {"held": 222, "book": 291, "reserved": 0}
     assert snapshot["parts"][0]["book"] == 69
 
     async def submit(actual, token):
@@ -196,7 +196,7 @@ async def test_box_keeps_held_goods_and_rejects_changed_issue(committing_client,
     result = await submit(288, snapshot["token"])
     assert result.status_code == 200, result.text
     counted = result.json()
-    assert counted["box"] == {"held": 222, "book": 288}
+    assert counted["box"] == {"held": 222, "book": 288, "reserved": 0}
     assert counted["parts"][0]["book"] == 66
     assert counted["parts"][0]["adjustment"] == -3
     await db_session.refresh(line)
@@ -209,6 +209,42 @@ async def test_box_keeps_held_goods_and_rejects_changed_issue(committing_client,
     assert (await submit(289, counted["token"])).status_code == 409
     fresh = await read(committing_client, s)
     assert (await submit(221, fresh["token"])).json()["parts"][0]["book"] == 0
+
+
+async def test_box_names_the_free_stock_reserved_for_the_line(committing_client, db_session):
+    """Reserved pieces are neither held nor loose: the count has to say they are left out."""
+    product = Product(name="One piece")
+    db_session.add(product)
+    await db_session.flush()
+    part = ProductPart(product_id=product.id, kind="printed", name="Clip", name_key="clip", qty_per_unit=1)
+    db_session.add(part)
+    await db_session.flush()
+    await part_stock.move(db_session, part_id=part.id, delta=5, reason="manual")
+    await db_session.commit()
+    response = await committing_client.post(
+        "/api/v1/projects/",
+        json={"name": "Box", "lines": [{"product_id": product.id, "quantity": 20, "from_stock_units": 5}]},
+    )
+    order = response.json()
+    s = {"order": order["id"], "line": order["lines"][0]["id"]}
+    line = await db_session.get(ProjectLine, s["line"])
+    line.received = 3
+    run = PrintArchive(
+        project_id=s["order"],
+        project_line_id=line.id,
+        filename="clip",
+        file_path="",
+        file_size=0,
+        status="completed",
+        quantity=10,
+    )
+    db_session.add(run)
+    await db_session.flush()
+    db_session.add(
+        PrintArchivePart(archive_id=run.id, name=part.name, name_key=part.name_key, quantity=10, defective=0)
+    )
+    await db_session.commit()
+    assert (await read(committing_client, s))["box"] == {"held": 3, "book": 10, "reserved": 5}
 
 
 async def test_foreign_part_rolls_back_and_active_submission_refuses(committing_client, db_session, shop):

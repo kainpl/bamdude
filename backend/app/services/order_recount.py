@@ -130,6 +130,8 @@ async def state(db, project_id, line_id):
         )
     # A finished unit can share a box with loose pieces only when it IS
     # one identical piece. Never unpack a kit, a purchased item or extras.
+    # Pieces reserved from free stock are in neither figure: the dialog says how
+    # many to leave out, or a person counts them in as loose output.
     box = None
     kit = order_metrics.composition_of(ctx, line)
     if len(rows) == len(kit) == 1 and kit[0][0].id == rows[0]["part_id"]:
@@ -142,7 +144,11 @@ async def state(db, project_id, line_id):
         elif kit[0][1] == 1 and not line.extra_percentages:
             held = finished_stock.held_units(line)
         if held > 0:
-            box = {"held": held, "book": held + rows[0]["book"]}
+            box = {
+                "held": held,
+                "book": held + rows[0]["book"],
+                "reserved": ctx.reserved_by_line_part.get((line_id, rows[0]["part_id"]), 0),
+            }
     # A pooled print can move between sibling lines when their need changes.
     # Do not turn one ambiguous share into an authoritative physical count.
     shared = (
