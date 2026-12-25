@@ -6888,6 +6888,8 @@ export default {
       errorCount_other: '{{count}} errors',
       skipped_one: '{{count}} spool skipped',
       skipped_other: '{{count}} spools skipped',
+      skipNoTag: 'no RFID tag and no assigned spool',
+      skipAutoAddOff: 'not in Spoolman, and new spools are not added automatically',
       showLess: 'Show less',
       showAll: 'Show all',
       andMore: '...and {{count}} more',

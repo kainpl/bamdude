@@ -10,7 +10,7 @@ Three pieces:
 - with ``move`` it takes the tag from the spool that carries it instead of
   refusing with 409. That spool keeps the usage it was charged.
 
-Ours beside upstream: an external holder has no reader (422), the add from a
+Ours beside upstream: an external holder that reports no tag has no reader (422), the add from a
 slot is idempotent for the slot's own spool, and a slot feeding a print keeps
 its spool (409 ``spool_feeds_print``).
 """
@@ -532,10 +532,10 @@ async def test_slot_link_uses_live_preset_and_fingerprint(async_client, db_sessi
 
 
 async def test_the_external_holder_has_no_reader(async_client, db_session, printer_factory):
-    """Ours: the external spool holder reads no tag (upstream links there)."""
+    """Ours: the external spool holder reads no tag (upstream links there). A direct rack's inlets do: #3992."""
     printer = await printer_factory()
     target = await _spool(db_session)
-    vt = {"id": 254, "tray_type": "PETG", "tray_color": "17A0BBFF", "tag_uid": TAG_UID, "tray_info_idx": "GFG00"}
+    vt = {"id": 254, "tray_type": "PETG", "tray_color": "17A0BBFF", "tag_uid": "0" * 16, "tray_info_idx": "GFG00"}
 
     with _printer(_status({"vt_tray": [vt]})):
         result = await async_client.patch(

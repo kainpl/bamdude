@@ -160,6 +160,19 @@ describe('useUnknownTagPrompt – linking the tag (upstream #3658)', () => {
     await waitFor(() => expect(result.current.prompt?.candidate_spool_ids).toEqual([61, 64]));
   });
 
+  it("names a direct rack's external input as the printer does (upstream #3992)", async () => {
+    const { result } = setup();
+
+    act(() => report({ ams_id: 255, tray_id: 3 }));
+    await waitFor(() => expect(result.current.prompt).not.toBeNull());
+    expect(result.current.prompt).toMatchObject({ ams_label: 'printers.expectedSlot.external', slot_label: 'Ext-8' });
+    act(() => result.current.cancel());
+
+    act(() => report({ ams_id: 255, tray_id: 0 }));
+    await waitFor(() => expect(result.current.prompt?.tray_id).toBe(0));
+    expect(result.current.prompt).toMatchObject({ ams_label: 'printers.expectedSlot.external', slot_label: '' });
+  });
+
   it('offers no built-in add or link for a slot with no tag', async () => {
     const { result } = setup();
 

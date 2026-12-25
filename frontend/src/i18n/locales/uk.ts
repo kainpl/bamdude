@@ -7013,6 +7013,8 @@ export default {
       skipped_few: 'Пропущено {{count}} котушки',
       skipped_many: 'Пропущено {{count}} котушок',
       skipped_other: 'Пропущено {{count}} котушки',
+      skipNoTag: 'немає RFID-мітки й призначеної котушки',
+      skipAutoAddOff: 'немає у Spoolman, а нові котушки не додаються автоматично',
       showLess: 'Згорнути',
       showAll: 'Показати всі',
       andMore: '...і ще {{count}}',

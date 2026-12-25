@@ -10181,6 +10181,7 @@ export interface SpoolmanSizeMismatch {
 
 export interface SkippedSpool {
   location: string;
+  code: 'no_tag' | 'auto_add_off';
   reason: string;
   filament_type: string | null;
   color: string | null;

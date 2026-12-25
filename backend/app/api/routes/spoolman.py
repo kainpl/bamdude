@@ -35,6 +35,7 @@ from backend.app.services import (
 )
 from backend.app.services.ams_slot_presence import spool_present
 from backend.app.services.printer_manager import printer_manager
+from backend.app.services.spool_tag_matcher import external_unit, tagged_external_units
 from backend.app.services.spoolman import (
     ArchivedTagIndex,
     NativeTagConflict,
@@ -49,6 +50,7 @@ from backend.app.services.spoolman import (
 from backend.app.services.spoolman_slot_ledger import SyncChange, write_sync_results
 from backend.app.services.spoolman_weights import spool_net_weight
 from backend.app.services.tag_conflict import native_tag_refused
+from backend.app.utils.tray_ids import EXTERNAL_AMS_ID, usage_slot_label
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +72,9 @@ class SkippedSpool(BaseModel):
     """Information about a skipped spool during sync."""
 
     location: str
-    reason: Literal["No RFID tag and no slot assignment"]
+    # What the interface says the reason by; ``reason`` is the same in English.
+    code: Literal["no_tag", "auto_add_off"]
+    reason: str
     filament_type: str | None = None
     color: str | None = None
 
@@ -236,6 +240,29 @@ async def _read_slot_ledger(db: AsyncSession, printer_id: int | None = None) -> 
         return None
 
 
+_SKIP_REASONS = {
+    "no_tag": "No RFID tag and no slot assignment",
+    "auto_add_off": "Auto-add disabled; add to inventory manually",
+}
+
+
+def _skipped(location: str, code: str, tray) -> SkippedSpool:
+    return SkippedSpool(
+        location=location,
+        code=code,
+        reason=_SKIP_REASONS[code],
+        filament_type=tray.tray_type or None,
+        color=tray.tray_color[:6] if tray.tray_color else None,
+    )
+
+
+def _sync_slot_text(ams_id: int, tray_id: int, joint: str = " T") -> str:
+    """A slot in a sync's answer: ``AMS 0 T1``, an external input as the printer names it (``Ext-8``)."""
+    if ams_id == EXTERNAL_AMS_ID:
+        return usage_slot_label(ams_id, tray_id)
+    return f"AMS {ams_id}{joint}{tray_id}"
+
+
 def _being_deleted_text(refused, where: str) -> str:
     """A sync's line for a number the fence refused (C047 S32, S37)."""
     if refused.created:
@@ -347,7 +374,9 @@ async def _sync_printer_ams(printer_id: int, db: AsyncSession, _, *, issued: int
         raise HTTPException(status_code=400, detail="No AMS data available")
 
     ams_data = state.raw_data.get("ams")
-    if not ams_data:
+    # A tagged spool on an external input is synced like one in an AMS slot (upstream #3992).
+    external_units = tagged_external_units(state.raw_data)
+    if not ams_data and not external_units:
         raise HTTPException(
             status_code=400,
             detail="No AMS data in printer state. Try triggering a slot re-read on the printer.",
@@ -379,6 +408,7 @@ async def _sync_printer_ams(printer_id: int, db: AsyncSession, _, *, issued: int
         else:
             logger.info("AMS dict keys for debugging: %s", list(ams_data.keys()))
 
+    ams_units = [*ams_units, *external_units]
     if not ams_units:
         raise HTTPException(
             status_code=400,
@@ -499,29 +529,15 @@ async def _sync_printer_ams(printer_id: int, db: AsyncSession, _, *, issued: int
                         "Synced %s from %s AMS %s tray %s", tray.tray_sub_brands, printer.name, ams_id, tray.tray_id
                     )
                 elif spool_tag and not auto_add_unknown_rfid:
-                    skipped.append(
-                        SkippedSpool(
-                            location=f"AMS {ams_id} T{tray.tray_id}",
-                            reason="Auto-add disabled; add to inventory manually",
-                            filament_type=tray.tray_type or None,
-                            color=tray.tray_color[:6] if tray.tray_color else None,
-                        )
-                    )
+                    skipped.append(_skipped(_sync_slot_text(ams_id, tray.tray_id), "auto_add_off", tray))
                 elif spool_tag:
-                    errors.append(f"Spool not found in Spoolman: AMS {ams_id}:{tray.tray_id}")
+                    errors.append(f"Spool not found in Spoolman: {_sync_slot_text(ams_id, tray.tray_id, ':')}")
                 elif not hint:
-                    skipped.append(
-                        SkippedSpool(
-                            location=f"AMS {ams_id} T{tray.tray_id}",
-                            reason="No RFID tag and no slot assignment",
-                            filament_type=tray.tray_type or None,
-                            color=tray.tray_color[:6] if tray.tray_color else None,
-                        )
-                    )
+                    skipped.append(_skipped(_sync_slot_text(ams_id, tray.tray_id), "no_tag", tray))
             except spoolman_binding_fence.SpoolBeingDeleted as refused:
-                errors.append(_being_deleted_text(refused, f"AMS {ams_id} tray {tray.tray_id}"))
+                errors.append(_being_deleted_text(refused, _sync_slot_text(ams_id, tray.tray_id, " tray ")))
             except Exception as e:
-                error_msg = f"Error syncing AMS {ams_id} tray {tray.tray_id}: {e}"
+                error_msg = f"Error syncing {_sync_slot_text(ams_id, tray.tray_id, ' tray ')}: {e}"
                 logger.error(error_msg)
                 errors.append(error_msg)
 
@@ -644,7 +660,8 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
         printing_now = (getattr(state, "state", "") or "").upper() in ("RUNNING", "PAUSE")
 
         ams_data = state.raw_data.get("ams")
-        if not ams_data:
+        external_units = tagged_external_units(state.raw_data)
+        if not ams_data and not external_units:
             continue
 
         # Handle different AMS data structures
@@ -663,6 +680,7 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
             else:
                 logger.debug("Printer %s AMS dict keys: %s", printer.name, list(ams_data.keys()))
 
+        ams_units = [*ams_units, *external_units]
         if not ams_units:
             logger.debug("Printer %s has no AMS units to sync (type: %s)", printer.name, type(ams_data).__name__)
             continue
@@ -734,28 +752,22 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
                                 logger.debug("Added newly created spool %s to cache", sync_result["id"])
                     elif spool_tag and not auto_add_unknown_rfid:
                         all_skipped.append(
-                            SkippedSpool(
-                                location=f"{printer.name} AMS {ams_id} T{tray.tray_id}",
-                                reason="Auto-add disabled; add to inventory manually",
-                                filament_type=tray.tray_type or None,
-                                color=tray.tray_color[:6] if tray.tray_color else None,
-                            )
+                            _skipped(f"{printer.name} {_sync_slot_text(ams_id, tray.tray_id)}", "auto_add_off", tray)
                         )
                     elif spool_tag:
-                        all_errors.append(f"Spool not found in Spoolman: {printer.name} AMS {ams_id}:{tray.tray_id}")
+                        all_errors.append(
+                            f"Spool not found in Spoolman: {printer.name} {_sync_slot_text(ams_id, tray.tray_id, ':')}"
+                        )
                     elif not hint:
                         all_skipped.append(
-                            SkippedSpool(
-                                location=f"{printer.name} AMS {ams_id} T{tray.tray_id}",
-                                reason="No RFID tag and no slot assignment",
-                                filament_type=tray.tray_type or None,
-                                color=tray.tray_color[:6] if tray.tray_color else None,
-                            )
+                            _skipped(f"{printer.name} {_sync_slot_text(ams_id, tray.tray_id)}", "no_tag", tray)
                         )
                 except spoolman_binding_fence.SpoolBeingDeleted as refused:
-                    all_errors.append(_being_deleted_text(refused, f"{printer.name} AMS {ams_id}:{tray.tray_id}"))
+                    all_errors.append(
+                        _being_deleted_text(refused, f"{printer.name} {_sync_slot_text(ams_id, tray.tray_id, ':')}")
+                    )
                 except Exception as e:
-                    all_errors.append(f"{printer.name} AMS {ams_id}:{tray.tray_id}: {e}")
+                    all_errors.append(f"{printer.name} {_sync_slot_text(ams_id, tray.tray_id, ':')}: {e}")
 
     # Persist slot assignment changes across all printers
     all_errors += await _write_and_announce_sync(db, ledger_read, all_slot_changes, all_empty_slots, issued=issued)
@@ -1364,6 +1376,8 @@ async def _create_spool_from_slot(req: CreateSpoolFromSlotRequest, db: AsyncSess
             ams_units = ams_data["ams"]
         elif "tray" in ams_data:
             ams_units = [{"id": 0, "tray": ams_data.get("tray", [])}]
+    if req.ams_id == EXTERNAL_AMS_ID:
+        ams_units = [external_unit(state.raw_data)]
 
     tray = None
     for unit in ams_units:

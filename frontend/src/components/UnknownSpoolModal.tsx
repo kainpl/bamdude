@@ -60,7 +60,7 @@ export function UnknownSpoolModal({
   const chosen = !isError && choices.some(({ spool }) => spool.id === selectedId) ? selectedId : null;
   if (!prompt) return null;
 
-  const location = `${prompt.printer_name} • ${prompt.ams_label} • ${prompt.slot_label}`;
+  const location = [prompt.printer_name, prompt.ams_label, prompt.slot_label].filter(Boolean).join(' • ');
   const swatchStyle = prompt.color_hex ? getSwatchStyle(prompt.color_hex) : undefined;
   const message =
     linkable && severalMatch

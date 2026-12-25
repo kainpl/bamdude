@@ -3870,9 +3870,21 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     # A slot that reports empty starts a new load for the preset-over-tag check (C33,
     # upstream #3514); the slots whose spool got its own preset in this pass (its K went
     # with it) skip the K re-bind below.
+    from backend.app.services.spool_tag_matcher import external_unit, tagged_external_units
     from backend.app.services.tag_preset import forget_empty_slots as _forget_empty_tag_slots
 
-    _forget_empty_tag_slots(printer_id, ams_data)
+    # A tagged spool on an external input (an H3C hotend's bypass inlet, upstream #3992) is
+    # read by the RFID passes like one in an AMS slot. The inputs are not walked for anything
+    # else, so an input that shows no tag any more only forgets the question asked about it.
+    _raw_now = getattr(_unlink_state, "raw_data", None)
+    _external_tag_units = tagged_external_units(_raw_now)
+    _external_unit = external_unit(_raw_now)
+    _tagged_inputs = {tray["id"] for unit in _external_tag_units for tray in unit["tray"]}
+    for _input in _external_unit["tray"]:
+        if _input["id"] not in _tagged_inputs:
+            _clear_unknown_tag_dedup(printer_id, _external_unit["id"], _input["id"])
+
+    _forget_empty_tag_slots(printer_id, [*ams_data, _external_unit])
     _tag_preset_sent: set[tuple[int, int]] = set()
 
     # MQTT relay - publish AMS change
@@ -4500,7 +4512,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                 except Exception:  # noqa: BLE001 — a duplicate row survives until the next pass
                     await db.rollback()
                     logger.exception("Could not settle doubled spool assignments for printer %s", printer_id)
-                for ams_unit in ams_data:
+                for ams_unit in [*ams_data, *_external_tag_units]:
                     if not isinstance(ams_unit, dict):
                         continue
                     ams_id = int(ams_unit.get("id", 0))
@@ -4775,6 +4787,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 printer_manager,
                                 db,
                                 tray_info_idx=tray_info_idx,
+                                live_tray=tray,
                             )
                             await db.commit()
                             # The tag set its own profile; a spool with a preset of its own
@@ -4914,7 +4927,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
             synced = 0
             current_tray_uuids: set[str] = set()
             synced_spool_ids: set[int] = set()
-            for ams_unit in ams_data:
+            for ams_unit in [*ams_data, *_external_tag_units]:
                 ams_id = int(ams_unit.get("id", 0))
                 trays = ams_unit.get("tray", [])
 
