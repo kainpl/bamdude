@@ -16975,6 +16975,13 @@ export default {
     "apply": "Apply to draft"
 },
   orderRecount: {
+    countScope: 'What did you count?',
+    loose: 'Loose parts only',
+    wholeBox: 'Whole box',
+    boxHelp: 'Count all identical pieces still here for this line. The box includes {{held}} held in stock and {{loose}} loose. Leave out issued goods, free stock and unfinished prints.',
+    boxResult: 'Held in stock stays at {{held}}. Loose parts {{before}} → {{after}}.',
+    belowHeld: 'Stock alone holds {{held}}. Check the count and issues. If confirmed, write off {{shortage}} from stock, then recount the box again. Nothing has been saved.',
+    openStock: 'Open Stock & issue',
     reverse: "Review reversal of existing corrections",
     "action": "Recount actual parts",
     "title": "Recount actual parts",
