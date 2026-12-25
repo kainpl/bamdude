@@ -112,7 +112,7 @@ export function OrderPartRecountDialog({ door, onClose }: { door: RecountDoor; o
         </div>
         {!box && <p className="text-xs text-bambu-gray">{t('orderRecount.protected', { count: p.protected })}</p>}
         {box && loose !== null && (loose < 0
-          ? <div role="alert" className="space-y-2 text-sm text-amber-400">
+          ? <div role="alert" className="space-y-2 text-sm text-amber-700 dark:text-amber-400">
             <p>{t('orderRecount.belowHeld', { held: box.held, shortage: -loose })}</p>
             {door.onStock && <Button size="sm" variant="secondary" onClick={door.onStock}>{t('orderRecount.openStock')}</Button>}
           </div>
