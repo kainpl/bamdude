@@ -757,7 +757,7 @@ export function QueueNewPage() {
               // What the waiting queues need a person for, counted as the view lists it.
               ? { value: id, icon, label: t(label), badge: shownTodo?.count ?? 0, badgeLabel: t('queueTodo.badgeLabel', { count: shownTodo?.count ?? 0 }) }
               : { value: id, icon, label: t(label) })} />
-          <OpenMonitorButton view="queues" sort={view === 'printer' ? prefs.printerSort : undefined} />
+          <OpenMonitorButton compact view="queues" sort={view === 'printer' ? prefs.printerSort : undefined} />
           </div>
         </div>
 
