@@ -6,6 +6,16 @@ received goods (including goods already issued), banked surplus and work on
 printers are excluded. The dialog shows the excluded quantity separately.
 Use the existing Stock & issue / stock adjustment doors for those goods.
 
+**Whole box** accepts a physical total for a single printed part on a parts
+line, or one printed piece per product without extras. It is offered when
+the line holds stock. The read token covers the box balance, including the
+held quantity from the same stock readers as fulfilment. The write with
+`whole_box: true` subtracts the locked held balance before applying the usual
+loose correction. For example, 222 held plus 69 loose counted as 288 leaves
+66 loose. The journal also preserves the box totals. Below 222, check issues
+and handle any confirmed stock shortage through **Stock & issue**, then
+recount. A kit cannot be treated as loose identical pieces.
+
 The operator enters actual quantities, a reason, reviews the changes and confirms
 them. Zero is an actual count. A shortage is not assigned as defects to an arbitrary
 print. `ProjectLine.part_count_adjustments` stores signed deltas; the existing

@@ -8879,6 +8879,7 @@ export interface OrderResourceProposal {
 
 export interface OrderPartRecount {
   token: string;
+  box?: { held: number; book: number } | null;
   blocked: 'order_recount_closed' | 'order_recount_shared' | 'order_recount_received' | null;
   parts: { part_id: number; name: string; usable: number; protected: number; book: number; adjustment: number }[];
 }
@@ -17651,7 +17652,7 @@ export const api = {
         inputs_token: proposal.inputs_token, proposal_token: proposal.proposal_token, proposal_entries: proposal.entries }),
     }),
   getOrderPartRecount: (id: number, lineId: number) => request<OrderPartRecount>(`/projects/${id}/lines/${lineId}/recount`),
-  recountOrderParts: (id: number, lineId: number, data: { expected_token: string; reason: string; parts: { part_id: number; actual: number }[] }) =>
+  recountOrderParts: (id: number, lineId: number, data: { expected_token: string; whole_box?: boolean; reason: string; parts: { part_id: number; actual: number }[] }) =>
     request<OrderPartRecount>(`/projects/${id}/lines/${lineId}/recount`, { method: 'POST', body: JSON.stringify(data) }),
   writeWorkingPlan: (id: number, body: { expected_revision: number; inputs_token?: string; entries: WorkingEntry[] }) =>
     request<WorkingPlan>(`/projects/${id}/working-plan`, { method: 'PUT', body: JSON.stringify(body) }),

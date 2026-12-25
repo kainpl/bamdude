@@ -380,9 +380,13 @@ export function OrderView({
               onRecount={canEdit && (['orders:read', 'products:read', 'stock:read', 'stock:adjust'] as const).every(p => hasPermission(p)) && actions.recount
                 ? line => { void (async () => {
                   if (!await preparePlanAction.current?.()) return;
-                  actions.recount?.({ orderId: order.id, lineId: line.id, product: line.product_name, onChanged: () => {
-                    setFitDraft(null); setDraftForecast(undefined); setPlanActionRevision(value => value + 1);
-                  } });
+                  actions.recount?.({
+                    orderId: order.id, lineId: line.id, product: line.product_name,
+                    onStock: () => actions.run('fulfil', ref, { ...extra, mode: 'all', complete: false }),
+                    onChanged: () => {
+                      setFitDraft(null); setDraftForecast(undefined); setPlanActionRevision(value => value + 1);
+                    },
+                  });
                 })(); } : undefined}
               onQueuePlan={order.status === 'active' && canFileFuturePrint(hasPermission) && hasPermission('queue:create')
                 ? reviewQueuePlan : undefined} />

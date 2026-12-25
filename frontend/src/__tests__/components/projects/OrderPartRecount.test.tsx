@@ -11,6 +11,49 @@ function snapshot(): OrderPartRecount {
   ] };
 }
 const door = { orderId: 11, lineId: 22, product: 'Product A' };
+
+function boxSnapshot(): OrderPartRecount {
+  return { token: 'a'.repeat(64), blocked: null, box: { held: 222, book: 291 },
+    parts: [{ part_id: 1, name: 'Clip', usable: 991, protected: 922, book: 69, adjustment: 0 }] };
+}
+
+it('reviews the whole physical count and sends it with the original token', async () => {
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue(boxSnapshot());
+  render(<OrderPartRecountDialog door={door} onClose={vi.fn()} />);
+  const input = await screen.findByRole('spinbutton');
+  expect(input).toHaveValue(69);
+  fireEvent.click(screen.getByRole('radio', { name: /Whole box/ }));
+  expect(input).toHaveValue(291);
+  fireEvent.change(input, { target: { value: '288' } });
+  expect(screen.getByText(/Held in stock stays at 222. Loose parts 69 → 66/)).toBeVisible();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Counted together' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review correction' }));
+  expect(screen.getByText('291 → 288')).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm recount' }));
+  await waitFor(() => expect(api.recountOrderParts).toHaveBeenCalledWith(11, 22, {
+    expected_token: 'a'.repeat(64), whole_box: true, reason: 'Counted together', parts: [{ part_id: 1, actual: 288 }],
+  }));
+});
+
+it('resets the draft on scope changes and directs a shortage below held stock to Stock & issue', async () => {
+  vi.mocked(api.getOrderPartRecount).mockResolvedValue(boxSnapshot());
+  const onStock = vi.fn();
+  render(<OrderPartRecountDialog door={{ ...door, onStock }} onClose={vi.fn()} />);
+  const input = await screen.findByRole('spinbutton');
+  fireEvent.change(input, { target: { value: '65' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Counted' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review correction' }));
+  fireEvent.click(screen.getByRole('radio', { name: /Whole box/ }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(input).toHaveValue(291);
+  fireEvent.change(input, { target: { value: '220' } });
+  expect(screen.getByRole('alert')).toHaveTextContent('write off 2');
+  expect(screen.getByRole('button', { name: 'Review correction' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Stock & issue' }));
+  expect(onStock).toHaveBeenCalledOnce();
+  expect(api.recountOrderParts).not.toHaveBeenCalled();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(api, 'getOrderPartRecount').mockResolvedValue(snapshot());

@@ -1,6 +1,6 @@
 """An explicit physical count of loose printed parts still held for a line."""
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
 
 class CountedPart(BaseModel):
@@ -12,6 +12,7 @@ class CountedPart(BaseModel):
 class RecountWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_token: str = Field(min_length=64, max_length=64)
+    whole_box: StrictBool = False
     reason: str = Field(min_length=1, max_length=1000)
     parts: list[CountedPart] = Field(min_length=1, max_length=500)
 

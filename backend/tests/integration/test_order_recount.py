@@ -7,6 +7,7 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.order_working_plan import OrderWorkingPlan
+from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.schemas.order_recount import RecountWrite
@@ -127,12 +128,87 @@ async def test_received_and_free_stock_are_excluded_not_written_off(committing_c
         await part_stock.move(db_session, part_id=part.id, delta=qty, reason="surplus_banked", project_line_id=line.id)
     await db_session.commit()
     current = await read(committing_client, s)
+    assert current["box"] is None
+    assert (
+        await committing_client.post(
+            path(s),
+            json={
+                "expected_token": current["token"],
+                "reason": "Mixed kit",
+                "whole_box": True,
+                "parts": [{"part_id": s["b"].id, "actual": 9}],
+            },
+        )
+    ).status_code == 409
     assert [(p["protected"], p["book"]) for p in current["parts"]] == [(21, 15), (7, 5)]
     assert (await count(committing_client, s, {s["b"].id: 0}, snapshot=current)).status_code == 200
     current = await read(committing_client, s)
     assert current["parts"][1]["usable"] == 7  # five received + two banked stay historical facts
     assert (await db_session.get(ProjectLine, s["line"], populate_existing=True)).received == 5
     assert (await part_stock.balances(db_session, s["b"].product_id))[s["b"].id] == 2
+
+
+async def test_box_keeps_held_goods_and_rejects_changed_issue(committing_client, db_session):
+    product = Product(name="One piece")
+    db_session.add(product)
+    await db_session.flush()
+    part = ProductPart(product_id=product.id, kind="printed", name="Clip", name_key="clip", qty_per_unit=1)
+    db_session.add(part)
+    await db_session.commit()
+    response = await committing_client.post(
+        "/api/v1/projects/", json={"name": "Box", "lines": [{"product_id": product.id, "quantity": 2002}]}
+    )
+    order = response.json()
+    s = {"order": order["id"], "line": order["lines"][0]["id"]}
+    line = await db_session.get(ProjectLine, s["line"])
+    line.received, line.issued = 922, 700
+    run = PrintArchive(
+        project_id=s["order"],
+        project_line_id=line.id,
+        filename="clip",
+        file_path="",
+        file_size=0,
+        status="completed",
+        quantity=991,
+    )
+    db_session.add(run)
+    await db_session.flush()
+    db_session.add(
+        PrintArchivePart(archive_id=run.id, name=part.name, name_key=part.name_key, quantity=991, defective=0)
+    )
+    await db_session.commit()
+    snapshot = await read(committing_client, s)
+    assert snapshot["box"] == {"held": 222, "book": 291}
+    assert snapshot["parts"][0]["book"] == 69
+
+    async def submit(actual, token):
+        return await committing_client.post(
+            path(s),
+            json={
+                "expected_token": token,
+                "reason": "Physical count",
+                "whole_box": True,
+                "parts": [{"part_id": part.id, "actual": actual}],
+            },
+        )
+
+    assert (await submit(221, snapshot["token"])).status_code == 409
+    result = await submit(288, snapshot["token"])
+    assert result.status_code == 200, result.text
+    counted = result.json()
+    assert counted["box"] == {"held": 222, "book": 288}
+    assert counted["parts"][0]["book"] == 66
+    assert counted["parts"][0]["adjustment"] == -3
+    await db_session.refresh(line)
+    assert (line.received, line.issued, line.written_off) == (922, 700, 0)
+    event = await db_session.scalar(select(ProjectEvent).where(ProjectEvent.kind == "parts_recounted"))
+    assert event.payload["parts"][0]["box_after"] == 288
+    assert event.payload["parts"][0]["after"] == 66
+    line.issued += 1
+    await db_session.commit()
+    assert (await submit(289, counted["token"])).status_code == 409
+    fresh = await read(committing_client, s)
+    assert (await submit(221, fresh["token"])).json()["parts"][0]["book"] == 0
 
 
 async def test_foreign_part_rolls_back_and_active_submission_refuses(committing_client, db_session, shop):

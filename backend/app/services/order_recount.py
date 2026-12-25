@@ -96,6 +96,8 @@ def apply_figures(ctx, figures):
 
 
 async def state(db, project_id, line_id):
+    from backend.app.services import finished_stock
+
     ctx = await order_metrics.load_order_context(db, project_id)
     if ctx is None:
         raise HTTPException(404, "Project not found")
@@ -126,6 +128,21 @@ async def state(db, project_id, line_id):
                 "adjustment": pf.count_adjustment,
             }
         )
+    # A finished unit can share a box with loose pieces only when it IS
+    # one identical piece. Never unpack a kit, a purchased item or extras.
+    box = None
+    kit = order_metrics.composition_of(ctx, line)
+    if len(rows) == len(kit) == 1 and kit[0][0].id == rows[0]["part_id"]:
+        held = 0
+        if line.mode == "parts":
+            counters = await part_stock.line_part_stock(db, [line_id])
+            counter = counters.get(line_id, {}).get(rows[0]["part_id"])
+            if counter is not None:
+                held = part_stock.part_held(counter)
+        elif kit[0][1] == 1 and not line.extra_percentages:
+            held = finished_stock.held_units(line)
+        if held > 0:
+            box = {"held": held, "book": held + rows[0]["book"]}
     # A pooled print can move between sibling lines when their need changes.
     # Do not turn one ambiguous share into an authoritative physical count.
     shared = (
@@ -156,6 +173,7 @@ async def state(db, project_id, line_id):
         line.config_key,
         getattr(line, "part_count_adjustments", None),
         rows,
+        box,
         [
             (
                 a.id,
@@ -166,7 +184,7 @@ async def state(db, project_id, line_id):
             for a in ctx.archives
         ],
     ]
-    return {"token": digest(basis), "parts": rows, "blocked": blocked}, ctx, line
+    return {"token": digest(basis), "parts": rows, "blocked": blocked, "box": box}, ctx, line
 
 
 async def write(db, project_id, line_id, data, access):
@@ -208,12 +226,20 @@ async def write(db, project_id, line_id, data, access):
         raise order_working_plan.refusal("submission_pending")
     values = adjustments(line)
     rows = {p["part_id"]: p for p in current["parts"]}
+    box = current["box"] if data.whole_box else None
+    if data.whole_box and (box is None or current["blocked"]):
+        raise refuse()
     changes = []
     for part in data.parts:
         previous = rows.get(part.part_id)
         if previous is None:
             raise refuse()
-        delta = part.actual - previous["book"]
+        actual = part.actual
+        if box is not None:
+            if actual < box["held"]:
+                raise refuse()
+            actual -= box["held"]
+        delta = actual - previous["book"]
         if delta:
             values[part.part_id] = values.get(part.part_id, 0) + delta
             changes.append(
@@ -221,8 +247,9 @@ async def write(db, project_id, line_id, data, access):
                     "part_id": part.part_id,
                     "name": previous["name"],
                     "before": previous["book"],
-                    "after": part.actual,
+                    "after": actual,
                     "delta": delta,
+                    **({"box_before": box["book"], "box_after": part.actual} if box is not None else {}),
                 }
             )
     # Even an older order that already acquired a sibling can undo its count.
