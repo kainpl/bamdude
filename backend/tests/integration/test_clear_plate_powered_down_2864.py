@@ -34,14 +34,18 @@ def _switched_off(awaiting: bool = True):
 
 @pytest.mark.asyncio
 async def test_clear_plate_on_a_switched_off_printer_releases_the_gate(async_client, printer_factory, db_session):
+    from backend.app.services.print_scheduler import scheduler
+
     printer = await printer_factory()
     _archive, row = await _finished_on(db_session, printer, {"lid": 1})
     row_id = row.id
 
-    with _switched_off():
+    with _switched_off(), patch.object(scheduler, "wake") as wake:
         resp = await async_client.post(f"/api/v1/printers/{printer.id}/clear-plate")
 
     assert resp.status_code == 200, resp.text
+    # The next job is looked at now, not after the scheduler's interval (upstream #3968).
+    wake.assert_called_once_with()
     db_session.expire_all()
     assert (
         await db_session.execute(select(PrintQueueItem).where(PrintQueueItem.id == row_id))

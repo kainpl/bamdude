@@ -29,6 +29,7 @@ from backend.app.services.orca_profiles import (
     resolve_preset,
 )
 from backend.app.services.preset_secrets import mask_preset, unmask_preset
+from backend.app.utils.filament_name_type import filament_type_in_name
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ async def create_local_preset(
 
     # Extract core fields
     core = extract_core_fields(data.setting)
+    if data.preset_type == "filament":
+        core["filament_type"] = core.get("filament_type") or filament_type_in_name(data.name)
 
     preset = LocalPreset(
         name=data.name,
@@ -166,7 +169,9 @@ async def update_local_preset(
         resolved = await resolve_preset(data.setting, preset.preset_type, db)
         core = extract_core_fields(resolved)
         preset.setting = json.dumps(resolved)
-        preset.filament_type = core.get("filament_type")
+        preset.filament_type = core.get("filament_type") or (
+            filament_type_in_name(preset.name) if preset.preset_type == "filament" else None
+        )
         preset.filament_vendor = core.get("filament_vendor")
         preset.nozzle_temp_min = core.get("nozzle_temp_min")
         preset.nozzle_temp_max = core.get("nozzle_temp_max")

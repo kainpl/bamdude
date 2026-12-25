@@ -79,6 +79,7 @@
     "none_left": "{wanted} – none left in inventory",
     "on_printer": "{printer}: {message}",
     "print_tools": "PrintTool: {print_tools}.",
+    "rack_slots": "Slot: {rack_slots}.",
     "filament": "Filament: {filament}.",
     "blocked": "Not allowed: {blocked}."
   },
@@ -117,11 +118,13 @@
   "rack_not_calibrated": "None of the printer's PrintTools has completed Docking Calibration. Calibrate the rack and try again.",
   "rack_hotend_mismatch": "No hotend on the printer's rack matches the nozzle size and flow this filament was sliced for.",
   "rack_manual_feed_only": "The fitting slot is not fed automatically. Load its PrintTool by hand, or pin the slot for this print.",
+  "rack_slot_not_loaded": "The printer cannot feed this AMS slot by itself. Load its filament into the PrintTool by hand, and the job starts by itself.",
   "rack_feed_blocked": "The fitting slot's PrintTool holds filament it cannot unload automatically. Pull it out by hand, or pin the slot for this print.",
   "dynamic_nozzle_map_unsupported": "This file was sliced with a dynamic nozzle map, which H3C and P3C printers cannot print. Re-slice it without one.",
   "rack_mapping_recreate": "This job's slot mapping was saved before H3C and P3C support. Delete the job and create it again.",
   "notice": {
     "manual_feed": "{source} is not fed automatically: load PrintTool {print_tool} before printing, or the print will pause for the filament.",
+    "manual_feed_slot": "{source} is not fed automatically: load PrintTool {print_tool} by hand. A queued job waits for it; a print started now will pause for the filament.",
     "feed_blocked": "PrintTool {print_tool} holds filament it cannot unload automatically: pull it out by hand before printing {source}.",
     "shared_print_tool": "{sources} are both selected for PrintTool {print_tool}. One of them cannot unload automatically, so the filament will have to be changed by hand.",
     "rack_feed_suspect": "Filament in slots {print_tools} may not have been properly loaded to the PrintTool.",

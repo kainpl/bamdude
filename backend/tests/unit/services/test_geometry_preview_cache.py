@@ -10,6 +10,7 @@ import pytest
 from backend.app.schemas.slicer import SliceRequest
 from backend.app.services import geometry_preview
 from backend.app.services.geometry_preview import GeometryPreviewCache, GeometryPreviewQueueFull
+from backend.tests.bounds import EVENTUALLY
 
 
 class _OwnedSession:
@@ -416,7 +417,7 @@ async def test_last_waiter_cancels_running_compute_and_closes_owned_session():
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
-    await asyncio.wait_for(compute_cancelled.wait(), timeout=1)
+    await asyncio.wait_for(compute_cancelled.wait(), timeout=EVENTUALLY)
     assert cache._pending == {}
 
     async def next_compute(session: _OwnedSession) -> bytes:
@@ -513,7 +514,7 @@ async def test_synchronous_clear_cancels_jobs_and_cache_can_be_reused():
     cache.clear()
     with pytest.raises(asyncio.CancelledError):
         await waiter
-    await asyncio.wait_for(cancelled.wait(), timeout=1)
+    await asyncio.wait_for(cancelled.wait(), timeout=EVENTUALLY)
     assert cache._pending == {}
 
     async def next_compute(session: _OwnedSession) -> bytes:

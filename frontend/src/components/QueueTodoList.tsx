@@ -144,7 +144,9 @@ function FilamentLine({ filament }: { filament: QueueTodoFilament }) {
       )}
       {filament.short
         ? <span data-testid="todo-short" className="min-w-0 break-words">{shortText(t, filament)}</span>
-        : <span className="min-w-0 break-words">{label}</span>}
+        : <span className="min-w-0 break-words">
+            {filament.slots ? t('queueTodo.byHand', { filament: label, slots: filament.slots }) : label}
+          </span>}
       {filament.no_stock && <span className="text-red-400" data-testid="todo-no-stock">({t('queueTodo.noStock')})</span>}
     </li>
   );

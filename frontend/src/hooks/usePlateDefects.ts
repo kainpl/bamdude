@@ -166,6 +166,9 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
   const afterFailedAnswer = () => {
     answering.current = false;
     queryClient.invalidateQueries({ queryKey: ['waiting-print', printerId] });
+    // Refused: what the page shows is out of date.
+    invalidateQueueViews(queryClient);
+    queryClient.invalidateQueries({ queryKey: ['printerStatus', printerId] });
   };
 
   const record = useMutation({

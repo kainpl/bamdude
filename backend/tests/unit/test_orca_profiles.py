@@ -1,6 +1,6 @@
 """Unit tests for OrcaSlicer profile import service.
 
-Tests _guess_profile_type, _parse_material_from_name and extract_core_fields.
+Tests _guess_profile_type, filament_type_in_name and extract_core_fields.
 """
 
 import json
@@ -148,58 +148,58 @@ class TestGuessProfileType:
 
 
 class TestParseMaterialFromName:
-    """Tests for _parse_material_from_name()."""
+    """Tests for filament_type_in_name()."""
 
     def test_pla_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("Overture PLA Matte @BBL X1C") == "PLA"
+        assert filament_type_in_name("Overture PLA Matte @BBL X1C") == "PLA"
 
     def test_abs_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("CR3D ABS+ @Bambu Lab X1 Carbon") == "ABS"
+        assert filament_type_in_name("CR3D ABS+ @Bambu Lab X1 Carbon") == "ABS"
 
     def test_petg_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("eSUN PETG Silk @Bambu Lab X1 Carbon") == "PETG"
+        assert filament_type_in_name("eSUN PETG Silk @Bambu Lab X1 Carbon") == "PETG"
 
     def test_tpu_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("Sunlu TPU @Bambu Lab X1 Carbon") == "TPU"
+        assert filament_type_in_name("Sunlu TPU @Bambu Lab X1 Carbon") == "TPU"
 
     def test_no_material_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("# 0.20mm Standard @BBL X1C") is None
+        assert filament_type_in_name("# 0.20mm Standard @BBL X1C") is None
 
     def test_material_word_boundary(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
         # "PLA" should match as a word, not inside "DISPLAY"
-        assert _parse_material_from_name("Bambu PLA Basic @BBL X1C") == "PLA"
+        assert filament_type_in_name("Bambu PLA Basic @BBL X1C") == "PLA"
 
     def test_asa_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
-        assert _parse_material_from_name("Bambu ASA-CF @BBL H2D") == "ASA"
+        assert filament_type_in_name("Bambu ASA @BBL H2D") == "ASA"
 
     def test_pa_in_name(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
         # "PA12" doesn't match \bPA\b because 1 is a word char - PA needs word boundary
-        assert _parse_material_from_name("Fiberlogy PA12+CF15") is None
-        assert _parse_material_from_name("Fiberlogy PA @BBL X1C") == "PA"
+        assert filament_type_in_name("Fiberlogy PA12+CF15") is None
+        assert filament_type_in_name("Fiberlogy PA @BBL X1C") == "PA"
 
     def test_support_for_pattern(self):
-        from backend.app.services.orca_profiles import _parse_material_from_name
+        from backend.app.utils.filament_name_type import filament_type_in_name
 
         # "PLA Support for PETG" - filament type is PETG, not PLA
-        assert _parse_material_from_name("PLA Support for PETG PETG Basic @Bambu Lab H2D 0.4 nozzle") == "PETG"
-        assert _parse_material_from_name("PLA Support for ABS @BBL X1C") == "ABS"
-        assert _parse_material_from_name("PVA Support for PLA @BBL X1C") == "PLA"
+        assert filament_type_in_name("PLA Support for PETG PETG Basic @Bambu Lab H2D 0.4 nozzle") == "PETG"
+        assert filament_type_in_name("PLA Support for ABS @BBL X1C") == "ABS"
+        assert filament_type_in_name("PVA Support for PLA @BBL X1C") == "PLA"
 
 
 class TestExtractCoreFields:

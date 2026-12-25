@@ -52,7 +52,9 @@ Accepted residuals of the port, as upstream: the tag's id lives in memory only, 
 after a restart a Bambu id picked for the slot in the slicer or on the printer
 counts as the tag read again; an exception inside a send records nothing more, so
 that report is not decided again until the slot's id changes (a lasting error
-would otherwise repeat on every AMS report), while a send the printer refused is.
+would otherwise repeat on every AMS report), while a send that never left is. One
+the printer refused is sent once more per load, when its read-back times out
+(:func:`claim_retry`, upstream #4037).
 
 Whose presets (spec §P3). The plan is resolved by our local identity, as the
 manual assign resolves it; nothing asks the network. A slot assignment that a
@@ -85,6 +87,7 @@ class _Seen:
     awaiting_answer: bool = False  # a preset was sent; the next id is the printer's answer
     tag_idx: str = ""  # the id the tag set at the load; "" when no load was seen
     sent_idx: str = ""  # the filament id of the preset last sent here
+    retried: bool = False  # the send did not take and went out a second time (upstream #4037)
 
 
 # (printer_id, ams_id, tray_id) -> what the slot last reported, for one spool.
@@ -153,6 +156,7 @@ def _should_decide(
         # The same spool loaded again after the slot reported empty.
         seen.tray_info_idx = tray_info_idx
         seen.tag_idx = tray_info_idx
+        seen.retried = False
         return True
     if tag_read:
         # Not on the tag's profile (the re-read still running, say): the report
@@ -197,6 +201,28 @@ def _sent(key: tuple[int, int, int], ok: bool, sent_idx: str = "") -> None:
     else:
         # Nothing reached the printer: the next report decides again.
         seen.tray_info_idx = None
+
+
+def claim_retry(printer_id: int, ams_id: int, tray_id: int, expected_idx: str) -> bool:
+    """True once per load when the preset sent over the tag did not take and is to be sent again (upstream #4037).
+
+    Asked when the read-back of a send times out. A printer can refuse the send right after it read the tag; the
+    slot then keeps the tag's id, which the wait for the printer's answer takes for a report from before the send,
+    so nothing else would try. Only for this module's own send, still waiting for its answer (a report with another
+    id ends the wait), and once per load: a printer that keeps refusing is not asked for ever. Whether it goes out
+    is decided as after a Re-read RFID: only over the tag's profile, never over a filament picked meanwhile.
+    """
+    seen = _seen.get((printer_id, ams_id, tray_id))
+    if (
+        seen is None
+        or seen.retried
+        or not seen.awaiting_answer
+        or not seen.sent_idx
+        or not _same_id(seen.sent_idx, expected_idx)
+    ):
+        return False
+    seen.retried = True
+    return True
 
 
 def differs(plan, current_tray_info_idx: str) -> str:

@@ -17,7 +17,14 @@ from backend.app.core.filament_scope import (
 )
 from backend.app.services.printer_feed_snapshot import FeedSource, PrinterFeedSnapshot
 from backend.app.utils.color_utils import forced_colors_match, perceptual_color_distance
-from backend.app.utils.direct_rack import MANUAL_FEED, PRELOAD, hotend_matches, hotend_spec_matches, retracts_itself
+from backend.app.utils.direct_rack import (
+    MANUAL_FEED,
+    PRELOAD,
+    can_auto_feed,
+    hotend_matches,
+    hotend_spec_matches,
+    retracts_itself,
+)
 from backend.app.utils.filament_types import (
     SUPPORT_SLOT_TYPES,
     canonical_filament_type,
@@ -452,7 +459,9 @@ def rack_notices(
     """What a direct-rack plan's operator should know (Bambu Studio's warnings that the plan keeps).
 
     ``manual_feed``: a pinned tray the printer will not feed by itself (or one a
-    loaded hotend blocks) — the print will pause for a hand. ``shared_print_tool``:
+    loaded hotend blocks) — the print will pause for a hand; ``manual_feed_slot`` says
+    the same of an AMS 3P slot, for which a queued job waits instead (``queue_hold``).
+    ``shared_print_tool``:
     two different sources on one PrintTool where one cannot unload itself — the
     print will stop for a manual change (the owner's decision: as Studio, send).
     The send dialog's other warnings (N01 stage C, ``rack_send_notices``) — all
@@ -470,7 +479,11 @@ def rack_notices(
         if source.feed_block is not None and source.feed_block != PRELOAD:
             notices.append(
                 {
-                    "code": "manual_feed" if source.feed_block == MANUAL_FEED else "feed_blocked",
+                    "code": "feed_blocked"
+                    if source.feed_block != MANUAL_FEED
+                    else "manual_feed_slot"
+                    if _is_hand_fed_slot(source, snapshot)
+                    else "manual_feed",
                     "slot": sid,
                     "source": layout.rack_label(source.id) or str(source.id),
                     "print_tool": (source.rack_addr + 1) if source.rack_addr is not None else None,
@@ -869,6 +882,8 @@ def resolve_filament_routing(
         # the refusal names them ("load PrintTool n, or pin the slot").
         held_tools: set[int] = set()
         held_reason = None
+        # Those of them that are an AMS 3P's slots: a queued job waits for them to be loaded (``queue_hold``).
+        rack_slots: list[int] = []
         # N52: the spools that would have fitted but the author may not use — the channel's
         # sentence when nothing else fits (spec §6.1), never a reason that hides a physical one.
         not_allowed: list[FeedSource] = []
@@ -894,6 +909,8 @@ def resolve_filament_routing(
                 held_tools.add(source.rack_addr + 1)
                 # A tray only a hand can feed is named before one a loaded hotend blocks.
                 held_reason = "rack_manual_feed_only" if why == "rack_manual_feed_only" else held_reason or why
+                if _is_hand_fed_slot(source, snapshot):
+                    rack_slots.append(source.id)
             if fits:
                 candidates.append(source)
         if not candidates:
@@ -916,6 +933,8 @@ def resolve_filament_routing(
             params = _refusal_params(slot, target_type, slot.get("tray_info_idx"), snapshot)
             if held_tools:
                 params["print_tools"] = ", ".join(map(str, sorted(held_tools)))
+                if rack_slots:
+                    params["rack_slots"] = _rack_slot_names(rack_slots, snapshot)
             if reason == "source_not_allowed":
                 params["blocked"] = describe_filaments((s.material, s.variant) for s in not_allowed)
             return RoutingResult("unknown" if unknown else "incompatible", reason, slots=(sid,), params=params)
@@ -1003,3 +1022,74 @@ def resolve_filament_routing(
             notices=notices,
         ),
     )
+
+
+def _is_hand_fed_slot(source: FeedSource, snapshot: PrinterFeedSnapshot) -> bool:
+    """A slot of an AMS only a hand feeds (AMS 3P). An external input, fed by hand on every printer, is none."""
+    layout = snapshot.layout
+    if source.kind != "ams" or not layout.direct_rack:
+        return False
+    return not can_auto_feed(layout.ams_type(layout.slot_key(source.id)[0]), False)
+
+
+def _rack_slot_names(tray_ids, snapshot: PrinterFeedSnapshot) -> str:
+    return ", ".join(snapshot.layout.rack_label(tray) or str(tray) for tray in sorted(set(tray_ids)))
+
+
+def queue_hold(result: RoutingResult, policy: RoutingPolicy, snapshot: PrinterFeedSnapshot) -> RoutingResult:
+    """The resolver's answer as a QUEUED job takes it: two waits a person's direct print does not have.
+
+    The queue starts a job with nobody at the printer, so it does not judge a feed that is still being
+    reported, and does not start a print that would stop at once for a hand:
+
+    * the printer has just connected and has not named every occupied AMS slot (``snapshot.settling``,
+      upstream #4079): what the job lacks may be in the slot it has not named. The answer is «waiting for the
+      feed», not «the wrong filament», until the slots are named or the minute is over. A plan is taken at
+      once when no slot could improve it: the exact colours, or the slots a person chose.
+    * the plan prints from an AMS 3P slot whose filament is not in its PrintTool (P3C, upstream 255d36973):
+      the printer cannot feed it. The job waits for the hand and starts by itself once the slot is loaded.
+    """
+    if snapshot.settling and policy.feed_policy != "external_only" and _may_be_unread(result, policy, snapshot):
+        return RoutingResult("unknown", "feed_state_unavailable", slots=result.slots)
+    if result.plan is None:
+        if result.params.get("rack_slots"):
+            # Certain, whatever else the feed has not said: a fitting slot is there and needs a hand.
+            return replace(result, status="incompatible", reason="rack_slot_not_loaded")
+        return result
+    unloaded = {
+        sid: source
+        for sid, source in sorted(result.plan.assignments.items())
+        if source.feed_block is not None and _is_hand_fed_slot(source, snapshot)
+    }
+    if not unloaded:
+        return result
+    tools = sorted({source.rack_addr + 1 for source in unloaded.values() if source.rack_addr is not None})
+    params = {"rack_slots": _rack_slot_names((source.id for source in unloaded.values()), snapshot)}
+    if tools:
+        params["print_tools"] = ", ".join(map(str, tools))
+    # What the «To do» list names: the spool of each slot, not the channel (its filament is there already).
+    params["hand_fed"] = [
+        {
+            "wanted": describe_source(source.material, source.rule_variant),
+            "colour_hex": normalized_color(source.color) or "",
+            "rack_slots": _rack_slot_names((source.id,), snapshot),
+        }
+        for source in unloaded.values()
+    ]
+    return RoutingResult("incompatible", "rack_slot_not_loaded", slots=tuple(unloaded), params=params)
+
+
+def _may_be_unread(result: RoutingResult, policy: RoutingPolicy, snapshot: PrinterFeedSnapshot) -> bool:
+    """Whether a slot the printer has not named yet could change ``result``."""
+    present = {source.id for source in snapshot.sources}
+
+    def chosen_and_named(sid) -> bool:
+        return policy.physical_pins.get(sid, {}).get("source_id") in present
+
+    if result.plan is not None:
+        assignments = result.plan.assignments
+        return result.plan.color_matches < len(assignments) and not all(map(chosen_and_named, assignments))
+    # Only a refusal about what the trays hold; one about the job, the printer or its nozzles stands.
+    if "loaded" not in result.params and result.reason != "distinct_sources_required":
+        return False
+    return not (result.slots and all(map(chosen_and_named, result.slots)))

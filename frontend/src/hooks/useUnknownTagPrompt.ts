@@ -6,6 +6,8 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
 import { getAmsLabel } from '../utils/amsHelpers';
+import { isDirectRackModel } from '../utils/printerCapabilities';
+import { EXTERNAL_AMS_ID, externalLabel, externalTrayId } from '../utils/trayIds';
 import { hasRfidTag, rfidLinkBody, tagLinkError } from '../utils/rfidTagLink';
 
 export interface UnknownTagDetail {
@@ -33,6 +35,7 @@ export interface UnknownSpoolPrompt {
   tray_id: number;
   printer_name: string;
   ams_label: string;
+  /** Empty for the one external holder of most printers: it has no slot to name. */
   slot_label: string;
   material: string | null;
   color_hex: string | null;
@@ -77,13 +80,19 @@ export function useUnknownTagPrompt() {
       const printers = queryClient.getQueryData<Printer[]>(['printers']);
       const printer = printers?.find(p => p.id === detail.printer_id);
       const trayCount = detail.tray_count ?? 4;
+      // A tag read on an external input (an H3C hotend's bypass inlet, upstream #3992): the
+      // input goes by the printer's own name. Indexes 0 and 1 are every printer's holders, so there
+      // the model says whether they are a rack's inputs.
+      const external = detail.ams_id === EXTERNAL_AMS_ID;
+      const onRack = detail.tray_id >= 2 || isDirectRackModel(printer?.model);
+      const rackInput = onRack ? externalLabel(externalTrayId(detail.tray_id)) : '';
       return {
         printer_id: detail.printer_id,
         ams_id: detail.ams_id,
         tray_id: detail.tray_id,
         printer_name: printer?.name ?? `Printer ${detail.printer_id}`,
-        ams_label: getAmsLabel(detail.ams_id, trayCount),
-        slot_label: `${t('inventory.unknownSpoolSlot', 'Slot')} ${detail.tray_id + 1}`,
+        ams_label: external ? t('printers.expectedSlot.external') : getAmsLabel(detail.ams_id, trayCount),
+        slot_label: external ? rackInput : `${t('inventory.unknownSpoolSlot', 'Slot')} ${detail.tray_id + 1}`,
         material: detail.tray_type ?? null,
         color_hex: detail.tray_color ?? null,
         brand: detail.tray_sub_brands ?? null,

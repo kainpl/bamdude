@@ -2,9 +2,10 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
+from backend.app.utils.filament_name_type import filament_type_in_name
 
 
 class LocalPresetResponse(BaseModel):
@@ -29,6 +30,13 @@ class LocalPresetResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="after")
+    def _type_from_the_name(self) -> "LocalPresetResponse":
+        """A filament preset stored without a type shows the one its name states."""
+        if self.preset_type == "filament" and not self.filament_type:
+            self.filament_type = filament_type_in_name(self.name)
+        return self
 
 
 class LocalPresetDetail(LocalPresetResponse):

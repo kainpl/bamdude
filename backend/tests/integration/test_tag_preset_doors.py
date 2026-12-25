@@ -275,11 +275,13 @@ class TestReReadSpoolman:
         return printer
 
     @contextmanager
-    def _spoolman(self, spool: dict | None):
-        from backend.app.services.spoolman import SpoolmanNotFoundError
+    def _spoolman(self, spool: dict | None, active: list[dict] | None = None):
+        """``spool`` answers for the row's number; ``active`` are the spools Spoolman lists."""
+        from backend.app.services.spoolman import SpoolmanClient, SpoolmanNotFoundError
 
-        client = MagicMock()
+        client = SpoolmanClient("http://spoolman.test")
         client.get_spool = AsyncMock(side_effect=SpoolmanNotFoundError("gone") if spool is None else None)
+        client.get_spools = AsyncMock(return_value=active or [])
         if spool is not None:
             client.get_spool.return_value = spool
         apply = AsyncMock(return_value=True)
@@ -324,10 +326,33 @@ class TestReReadSpoolman:
         ).scalar_one()
         assert spoolman_spool_identity.instant(row.spool_registered) == spoolman_spool_identity.instant(STAMP)
 
-    async def test_no_binding_sends_nothing(self, db_session, printer_factory):
+    async def _unbound(self, db_session, printer_factory):
         printer = await printer_factory()
         db_session.add(Settings(key="spoolman_enabled", value="true"))
         await db_session.commit()
-        with _printer(_status()), self._spoolman(_spoolman_spool()) as apply:
+        return printer
+
+    async def test_no_binding_and_an_unknown_tag_sends_nothing(self, db_session, printer_factory):
+        printer = await self._unbound(db_session, printer_factory)
+        others = [_spoolman_spool(extra={"tag": '"0011223344556677"'}), _spoolman_spool(id=22, extra={})]
+        with _printer(_status()), self._spoolman(_spoolman_spool(), active=others) as apply:
             assert await _reread(printer.id) is False
         apply.assert_not_awaited()
+
+    @pytest.mark.parametrize("tag", [TRAY_UUID, TAG_UID, TAG_UID[:8]], ids=["reel", "chip-as-read", "chip-alone"])
+    async def test_without_a_binding_the_tag_names_the_spool(self, db_session, printer_factory, tag):
+        """As the automatic AMS pass finds it, which writes no slot row."""
+        printer = await self._unbound(db_session, printer_factory)
+        reel = _spoolman_spool(extra={"tag": f'"{tag}"'})
+        with _printer(_status()), self._spoolman(None, active=[_spoolman_spool(id=22, extra={}), reel]) as apply:
+            assert await _reread(printer.id) is True
+        kw = apply.await_args.kwargs
+        assert (kw["spoolman_spool"]["id"], kw["tag_read"], kw["new_load"]) == (21, True, False)
+
+    async def test_a_binding_of_the_reel_before_gives_way_to_the_tag(self, db_session, printer_factory):
+        """A swap waits for its print to be charged with the old row in place; the slot reads another spool's reel."""
+        printer = await self._bound(db_session, printer_factory)
+        before = _spoolman_spool(extra={"tag": '"0011223344556677"'})
+        with _printer(_status()), self._spoolman(before, active=[before, _spoolman_spool(id=22)]) as apply:
+            assert await _reread(printer.id) is True
+        assert apply.await_args.kwargs["spoolman_spool"]["id"] == 22

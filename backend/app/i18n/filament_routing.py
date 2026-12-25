@@ -62,6 +62,9 @@ def sentence(code: str, params: Mapping[str, Any], lang: str) -> str:
         else:
             detail = "detail.wanted_only"
         message = f"{message} {t(lang, NAMESPACE, detail, **params)}"
+    if params.get("rack_slots"):
+        # The AMS 3P slots a queued job waits for (``queue_hold``), as the printer card names them.
+        message = f"{message} {t(lang, NAMESPACE, 'detail.rack_slots', rack_slots=params['rack_slots'])}"
     if params.get("print_tools"):
         # A direct rack's PrintTools the refusal is about (manual feed, a detached
         # tool) — a sentence of its own, so a caller without them reads no hole.

@@ -160,6 +160,29 @@ describe('useUnknownTagPrompt – linking the tag (upstream #3658)', () => {
     await waitFor(() => expect(result.current.prompt?.candidate_spool_ids).toEqual([61, 64]));
   });
 
+  it("names a direct rack's external input as the printer does (upstream #3992)", async () => {
+    const { result } = setup();
+
+    act(() => report({ ams_id: 255, tray_id: 3 }));
+    await waitFor(() => expect(result.current.prompt).not.toBeNull());
+    expect(result.current.prompt).toMatchObject({ ams_label: 'printers.expectedSlot.external', slot_label: 'Ext-8' });
+  });
+
+  // The first two inputs share their stored index with every printer's holders: the model tells them apart.
+  it.each([
+    ['H3C', 0, 'Ext-2'],
+    ['H3C', 1, 'Ext-1'],
+    ['P3C', 1, 'Ext-1'],
+    ['X1C', 0, ''],
+    [null, 0, ''],
+  ])('names input %s / %i as "%s"', async (model, tray_id, slot_label) => {
+    const { result } = setup((client) => client.setQueryData(['printers'], [{ id: SLOT.printer_id, name: 'Rack', model }]));
+
+    act(() => report({ ams_id: 255, tray_id }));
+    await waitFor(() => expect(result.current.prompt).not.toBeNull());
+    expect(result.current.prompt).toMatchObject({ ams_label: 'printers.expectedSlot.external', slot_label });
+  });
+
   it('offers no built-in add or link for a slot with no tag', async () => {
     const { result } = setup();
 

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.local_preset import LocalPreset
 from backend.app.models.orca_base_cache import OrcaBaseProfile
+from backend.app.utils.filament_name_type import filament_type_in_name
 from backend.app.utils.slicer_strings import first_slicer_string, preset_vendor, slicer_strings
 
 logger = logging.getLogger(__name__)
@@ -410,50 +411,6 @@ def extract_core_fields(data: dict) -> dict:
     return fields
 
 
-MATERIAL_TYPES = [
-    "PLA",
-    "ABS",
-    "ASA",
-    "PETG",
-    "TPU",
-    "PA",
-    "PC",
-    "PVA",
-    "HIPS",
-    "PET",
-    "PP",
-    "PEI",
-    "PEEK",
-    "PCTG",
-    "PPA",
-    "POM",
-]
-
-
-def _parse_material_from_name(name: str) -> str | None:
-    """Extract filament material type from preset name, e.g. 'Overture PLA Matte' -> 'PLA'.
-
-    Handles 'X Support for Y' patterns where the filament type is Y, not X.
-    e.g. 'PLA Support for PETG PETG Basic @Bambu Lab H2D' -> 'PETG'.
-    """
-    import re
-
-    upper = name.upper()
-
-    # Handle "X Support for Y" pattern: the filament type is Y, not X.
-    support_match = re.search(r"\bSUPPORT\s+FOR\s+", upper)
-    if support_match:
-        after_support = upper[support_match.end() :]
-        for mat in MATERIAL_TYPES:
-            if re.search(rf"\b{mat}\b", after_support):
-                return mat
-
-    for mat in MATERIAL_TYPES:
-        if re.search(rf"\b{mat}\b", upper):
-            return mat
-    return None
-
-
 def _type_from_path(zip_entry: str) -> str | None:
     """Infer profile type from the ZIP directory path."""
     parts = zip_entry.lower().replace("\\", "/").split("/")
@@ -610,7 +567,7 @@ async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | N
     core = extract_core_fields(resolved)
 
     # The material may be read from the name; the vendor never is (utils/slicer_strings.preset_vendor).
-    filament_type = core.get("filament_type") or _parse_material_from_name(name)
+    filament_type = core.get("filament_type") or filament_type_in_name(name)
 
     preset = LocalPreset(
         name=name,

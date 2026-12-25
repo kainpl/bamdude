@@ -141,8 +141,12 @@ async def clamp(db, printer_id: int, capacity: int) -> None:
 
 
 def after_reset(printer_id: int) -> None:
-    """A person set the count (refill, a capacity or a number of plates left): trust the stored value again."""
+    """A person set the count (refill, a capacity or a number of plates left): trust the stored value again, and
+    let the scheduler look at the job that waited for it now."""
+    from backend.app.services.print_scheduler import scheduler
+
     _count_unknown.discard(printer_id)
+    scheduler.wake()
 
 
 def refill(printer) -> None:

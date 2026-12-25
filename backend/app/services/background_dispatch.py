@@ -2883,7 +2883,7 @@ class BackgroundDispatchService:
 
             await pins.enter_async_context(queue_sources.pin(item.queue_source_id))
         job.routing_intent = item.filament_routing
-        job.routing_guard = await preflight_item(db, item, job.printer_id)
+        job.routing_guard = await preflight_item(db, item, job.printer_id, queued=job.awaited_by_scheduler)
         if job.routing_guard:
             plan = job.routing_guard.plan
             job.options.update(ams_mapping=plan.mapping, use_ams=plan.use_ams, plate_id=plan.resolved_plate_id)

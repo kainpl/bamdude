@@ -33,7 +33,12 @@ export function PlateRefillButton({ printerId, capacity, className, iconClassNam
       void invalidatePrinterFleet(queryClient);
       invalidateQueueViews(queryClient);
     },
-    onError: (error: Error) => showToast(error.message || t('printers.plateChanger.refillFailed'), 'error'),
+    onError: (error: Error) => {
+      showToast(error.message || t('printers.plateChanger.refillFailed'), 'error');
+      // Refused: what the page shows is out of date.
+      void invalidatePrinterFleet(queryClient);
+      invalidateQueueViews(queryClient);
+    },
   });
   const canRefill = hasPermission('printers:clear_plate');
   return (

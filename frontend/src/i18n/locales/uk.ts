@@ -175,6 +175,8 @@ export default {
     start: 'Запустити',
     or: 'або',
     noStock: 'на складі не залишилось',
+    // Філамент у лотку AMS 3P: принтер його не подає, подає людина.
+    byHand: '{{filament}} – подайте вручну з {{slots}}',
     short: {
       plain: 'Замало {{filament}}',
       in: 'Замало {{filament}} у {{slots}}',
@@ -7011,6 +7013,8 @@ export default {
       skipped_few: 'Пропущено {{count}} котушки',
       skipped_many: 'Пропущено {{count}} котушок',
       skipped_other: 'Пропущено {{count}} котушки',
+      skipNoTag: 'немає RFID-мітки й призначеної котушки',
+      skipAutoAddOff: 'немає у Spoolman, а нові котушки не додаються автоматично',
       showLess: 'Згорнути',
       showAll: 'Показати всі',
       andMore: '...і ще {{count}}',

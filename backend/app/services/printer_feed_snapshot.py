@@ -6,9 +6,11 @@ for the UI; a temperature or remain-only update cannot refresh its old spools.
 
 import hashlib
 import json
+import time
 from dataclasses import asdict, dataclass, field
 
 from backend.app.services.ams_advertised_overlay import matches_live, slot_key
+from backend.app.services.ams_slot_presence import spool_present
 from backend.app.utils.direct_rack import NO_RACK, PRELOAD, RackState, candidate_print_tools, feed_block
 from backend.app.utils.filament_types import routing_filament_type
 from backend.app.utils.model_compatibility import effective_model_for_state
@@ -28,6 +30,10 @@ from backend.app.utils.tray_ids import (
     unit_extruder,
     unit_type,
 )
+
+#: How long after the connection a printer may still be naming its AMS slots (upstream #4079). A spool nobody
+#: set up stays without a filament for good, so the wait has an end.
+FEED_SETTLE_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,10 @@ class PrinterFeedSnapshot:
     #: the front door and the chamber temperature now. Advisory only — not in the revision.
     door_open: bool | None = None
     chamber_temp: float | None = None
+    #: The printer connected less than ``FEED_SETTLE_SECONDS`` ago and has not named the filament of every AMS
+    #: slot it says is occupied. A queued job waits for it (``filament_routing.queue_hold``). It ends with the
+    #: clock and says nothing about the feed, so it is no part of the revision.
+    settling: bool = False
 
     @property
     def marker(self) -> tuple[int, str]:
@@ -157,6 +167,24 @@ class FeedTelemetry:
     layout: TrayLayout = NO_LAYOUT
     #: ``ams.tray_reading_bits`` — whose RFID is being read, by ``tray_ids.tray_flag_bit``; None never seen.
     tray_reading_bits: int | None = None
+    #: When this connection's cache began (``time.monotonic``).
+    started: float = field(default_factory=time.monotonic)
+
+    def settling(self) -> bool:
+        """Whether this connection is young and an AMS slot with a spool in it still names no filament.
+
+        After a power-on the AMS reads its slots some seconds after the printer connects: until then a slot is
+        occupied by the presence bits and carries no ``tray_type``. An empty slot is not waited for.
+        """
+        if time.monotonic() - self.started >= FEED_SETTLE_SECONDS:
+            return False
+        if self.ams_present and not self.units:
+            return True
+        return any(
+            not unit.get("_trays_seen")
+            or any(spool_present(tray) is True and not tray.get("tray_type") for tray in unit["tray"])
+            for unit in self.units.values()
+        )
 
     def observe(self, payload: dict, model: str | None, layout: TrayLayout | None = None) -> None:
         layout = as_layout(layout)
@@ -282,6 +310,7 @@ class FeedTelemetry:
                     envelope["tray_exist_bits"],
                     power_on_flag=envelope.get("power_on_flag", True),
                     ams_exist_bits=bits,
+                    annotate_exists=True,
                 )
         dual = is_dual_nozzle_model(normalize_model_name(model))
         # vir_slot is the authoritative dual shape; vt_tray can be a one-tray echo.
@@ -546,6 +575,7 @@ def snapshot_from_state(
         layout=layout,
         door_open=getattr(state, "door_open", None) if layout.direct_rack else None,
         chamber_temp=_chamber_temp(state) if layout.direct_rack else None,
+        settling=telemetry.settling(),
     )
 
 

@@ -9177,6 +9177,8 @@ export interface QueueTodoFilament {
   /** The tray of that spool, labelled by the server as the printer card names it. Empty across several printers. */
   short_trays: { slot: string; remaining_grams: number | null }[];
   required_grams: number | null;
+  /** The AMS 3P slots it lies in, for a job that waits until a hand feeds it from there; else empty. */
+  slots?: string;
 }
 
 export interface QueueTodoJob {
@@ -10179,6 +10181,7 @@ export interface SpoolmanSizeMismatch {
 
 export interface SkippedSpool {
   location: string;
+  code: 'no_tag' | 'auto_add_off';
   reason: string;
   filament_type: string | null;
   color: string | null;

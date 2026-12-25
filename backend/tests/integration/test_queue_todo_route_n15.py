@@ -7,6 +7,7 @@ where the caller's start would be accepted.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -124,6 +125,26 @@ class TestTheList:
         assert entries["plate_changer_empty"]["plate_capacity"] == 6
         assert entries["sensor_interlock"]["detail"] == "Enclosure door"
         assert "power_on_failed" in entries
+
+    async def test_a_job_scheduled_for_later_asks_for_nothing_yet(
+        self, async_client, db_session, printer_factory, live
+    ):
+        """Upstream #3968: it waits for the clock, and no pass looks at it before its time."""
+        a = await _printer(db_session, printer_factory, "A", require_plate_clear=True)
+        later = datetime.now(timezone.utc) + timedelta(hours=3)
+        row = await _row(db_session, a, scheduled_time=later, manual_start=True)
+        job = AutoQueueItem(status="pending", target_model="X1C", position=1, manual_start=True, scheduled_time=later)
+        db_session.add(job)
+        await db_session.commit()
+        live["plate"].add(a.id)
+
+        assert (await async_client.get(URL)).json() == {"count": 0, "groups": []}
+
+        row.scheduled_time = job.scheduled_time = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await db_session.commit()
+        body = (await async_client.get(URL)).json()
+        assert set(_entries(body, a.id)) == {"plate_clear", "start_staged"}
+        assert _entries(body, None, "X1C")["start_staged"]["jobs"][0]["id"] == job.id
 
     async def test_a_staged_row_and_a_staged_autoqueue_job(self, async_client, db_session, printer_factory, live):
         a = await _printer(db_session, printer_factory, "A")

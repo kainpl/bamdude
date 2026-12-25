@@ -253,7 +253,14 @@ class TestTheSharedUpsert:
 
         await db_session.execute(
             text(spoolman_slot_ledger.UPSERT_SLOT),
-            {"printer_id": printer.id, "ams_id": 0, "tray_id": 0, "spool_id": number, "stamp": written},
+            {
+                "printer_id": printer.id,
+                "ams_id": 0,
+                "tray_id": 0,
+                "spool_id": number,
+                "stamp": written,
+                "tray_tag": None,
+            },
         )
         await db_session.commit()
 
@@ -312,7 +319,7 @@ class TestTheReplay:
         with (
             patch("backend.app.services.printer_manager.printer_manager") as pm,
             patch("backend.app.main._slot_feeds_print", return_value=feeds_print),
-            patch.object(spoolman_pending_config, "_client", AsyncMock(return_value=spoolman)),
+            patch.object(spoolman_pending_config, "configured_client", AsyncMock(return_value=spoolman)),
             patch("backend.app.api.routes.spoolman_inventory.apply_spoolman_spool_to_slot", apply),
             patch("backend.app.services.spoolman_spool_identity.evidence_held", AsyncMock(return_value=evidence_held)),
             patch("backend.app.services.spool_single_slot.announce", AsyncMock()),

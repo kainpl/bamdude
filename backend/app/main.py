@@ -3870,9 +3870,21 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
     # A slot that reports empty starts a new load for the preset-over-tag check (C33,
     # upstream #3514); the slots whose spool got its own preset in this pass (its K went
     # with it) skip the K re-bind below.
+    from backend.app.services.spool_tag_matcher import external_unit, tagged_external_units
     from backend.app.services.tag_preset import forget_empty_slots as _forget_empty_tag_slots
 
-    _forget_empty_tag_slots(printer_id, ams_data)
+    # A tagged spool on an external input (an H3C hotend's bypass inlet, upstream #3992) is
+    # read by the RFID passes like one in an AMS slot. The inputs are not walked for anything
+    # else, so an input that shows no tag any more only forgets the question asked about it.
+    _raw_now = getattr(_unlink_state, "raw_data", None)
+    _external_tag_units = tagged_external_units(_raw_now)
+    _external_unit = external_unit(_raw_now)
+    _tagged_inputs = {tray["id"] for unit in _external_tag_units for tray in unit["tray"]}
+    for _input in _external_unit["tray"]:
+        if _input["id"] not in _tagged_inputs:
+            _clear_unknown_tag_dedup(printer_id, _external_unit["id"], _input["id"])
+
+    _forget_empty_tag_slots(printer_id, [*ams_data, _external_unit])
     _tag_preset_sent: set[tuple[int, int]] = set()
 
     # MQTT relay - publish AMS change
@@ -4500,7 +4512,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                 except Exception:  # noqa: BLE001 — a duplicate row survives until the next pass
                     await db.rollback()
                     logger.exception("Could not settle doubled spool assignments for printer %s", printer_id)
-                for ams_unit in ams_data:
+                for ams_unit in [*ams_data, *_external_tag_units]:
                     if not isinstance(ams_unit, dict):
                         continue
                     ams_id = int(ams_unit.get("id", 0))
@@ -4775,6 +4787,7 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 printer_manager,
                                 db,
                                 tray_info_idx=tray_info_idx,
+                                live_tray=tray,
                             )
                             await db.commit()
                             # The tag set its own profile; a spool with a preset of its own
@@ -4914,7 +4927,9 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
             synced = 0
             current_tray_uuids: set[str] = set()
             synced_spool_ids: set[int] = set()
-            for ams_unit in ams_data:
+            # The spool each slot's tag was found by, with the reading it was found for.
+            found_by_tag: dict[tuple[int, int], tuple[int, str | None]] = {}
+            for ams_unit in [*ams_data, *_external_tag_units]:
                 ams_id = int(ams_unit.get("id", 0))
                 trays = ams_unit.get("tray", [])
 
@@ -5002,6 +5017,9 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 # ledger as upstream: this pass writes no ledger row, so a
                                 # row naming another spool would make every restart a load.
                                 if spool_tag:
+                                    from backend.app.services.spoolman_slot_tags import recorded
+
+                                    found_by_tag[(ams_id, tray.tray_id)] = (result["id"], recorded(tray_data))
                                     from backend.app.services.tag_preset import apply_spoolman_spool_preset
 
                                     await apply_spoolman_spool_preset(
@@ -5043,6 +5061,19 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
 
             if synced > 0:
                 logger.info("Auto-synced %s AMS trays to Spoolman for printer %s", synced, printer_id)
+
+            # A slot that reads another reel than its row was made for loses the row: the spool
+            # before it would be charged for this one's prints (upstream #4005).
+            from backend.app.services import spoolman_slot_tags
+
+            await spoolman_slot_tags.settle(
+                db,
+                printer_id,
+                printer_manager.get_status(printer_id),
+                client,
+                cached_spools,
+                proved=found_by_tag,
+            )
 
             # Clear location for spools no longer in this printer's AMS (upstream #921).
             # Without this, removing a spool from the AMS leaves its Spoolman location pointing
@@ -12749,13 +12780,15 @@ async def on_print_complete(printer_id: int, data: dict) -> None:
     and closes after the last Spoolman writer: a delete of a Spoolman spool
     refuses while it is open and admits only if none came and went meanwhile.
     """
-    from backend.app.services import spoolman_activity
+    from backend.app.services import spoolman_activity, spoolman_slot_tags
 
     spoolman_activity.enter_window()
     try:
         await _on_print_complete_windowed(printer_id, data)
     finally:
         spoolman_activity.leave_window()
+        # The print is booked: a slot whose reel was swapped during it may lose its old spool now.
+        spoolman_slot_tags.print_over()
 
 
 async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:
@@ -14116,53 +14149,6 @@ async def _application_lifespan(app: FastAPI):
 
     printer_manager.set_drying_cycle_end_callback(handle_drying_cycle_end)
 
-    async def on_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict):
-        """Surface the read-back result of a spool assignment to the UI (upstream #2582).
-
-        The MQTT client confirms (or fails to confirm) that the tray telemetry
-        echoed back the filament id we pushed. We relay that as a websocket event
-        so the frontend can toast "loaded" / "assignment didn't take" instead of
-        the historic silent fire-and-forget, which made the AMS→Studio hand-off
-        feel random to users.
-        """
-        try:
-            from backend.app.services.printer_manager import tray_layout_of
-            from backend.app.services.spool_assignment_notifications import _slot_label_from_global_tray
-
-            verified_layout = tray_layout_of(printer_id, printer_manager)
-            global_id = verified_layout.global_tray_id(ams_id, tray_id)
-            slot_label = _slot_label_from_global_tray(global_id, verified_layout)
-
-            printer_info = printer_manager.get_printer(printer_id)
-            printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
-
-            await ws_manager.broadcast(
-                {
-                    "type": "spool_assignment_verified",
-                    "printer_id": printer_id,
-                    "printer_name": printer_name,
-                    "ams_id": ams_id,
-                    "tray_id": tray_id,
-                    "slot": slot_label,
-                    "verified": verified,
-                    # Present on success: False means the filament setting landed
-                    # but the K-profile (cali_idx) did not.
-                    "kprofile_applied": detail.get("kprofile_applied", True),
-                    # Present on failure: whether any tray telemetry was seen in
-                    # the window (distinguishes "printer silent" from "printer
-                    # stored something else").
-                    "saw_tray": detail.get("saw_tray", False),
-                }
-            )
-        except Exception as e:
-            logging.getLogger(__name__).warning(
-                "Failed to broadcast assignment verification for printer %d AMS%d-T%d: %s",
-                printer_id,
-                ams_id,
-                tray_id,
-                e,
-            )
-
     printer_manager.set_assignment_verified_callback(on_assignment_verified)
 
     async def on_tray_change(printer_id: int, tray_global: int, layer_num: int):
@@ -15056,6 +15042,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
+    from backend.app.services import spoolman_slot_tags
+
+    await spoolman_slot_tags.stop()  # the slot rows it judges after a print, cancelled
     from backend.app.services import accessory_reports
 
     await accessory_reports.stop()  # its periodic module request, cancelled
@@ -15160,6 +15149,77 @@ async def _application_lifespan(app: FastAPI):
 
 from backend.app.core.schema_repair_state import SchemaRepairPending
 from backend.app.services.farm_startup_guard import FarmReadyMiddleware, FarmStartupRefused, farm_startup_guard
+
+
+async def _retry_unconfirmed_tag_preset(printer_id: int, ams_id: int, tray_id: int, detail: dict) -> None:
+    """Send a spool's own preset over the tag's profile once more when it did not take (upstream #4037).
+
+    ``tag_preset.claim_retry`` decides; the send goes the way a Re-read RFID sends it, for
+    inventory and Spoolman spools alike, so a slot a running print feeds from waits for the print.
+    """
+    from backend.app.services import tag_preset
+
+    async with _get_ams_assignment_lock(printer_id):
+        claimed = tag_preset.claim_retry(printer_id, ams_id, tray_id, str(detail.get("expected_tray_info_idx") or ""))
+    if not claimed:
+        return
+    logging.getLogger(__name__).info(
+        "Spool preset on printer %d AMS%d-T%d did not take; sending it once more", printer_id, ams_id, tray_id
+    )
+    from backend.app.api.routes.printers import _apply_tag_preset_after_refresh
+
+    await _apply_tag_preset_after_refresh(printer_id, ams_id, tray_id)
+
+
+async def on_assignment_verified(printer_id: int, ams_id: int, tray_id: int, verified: bool, detail: dict):
+    """Surface the read-back result of a spool assignment to the UI (upstream #2582).
+
+    The MQTT client confirms (or fails to confirm) that the tray telemetry
+    echoed back the filament id we pushed. We relay that as a websocket event
+    so the frontend can toast "loaded" / "assignment didn't take" instead of
+    the historic silent fire-and-forget, which made the AMS→Studio hand-off
+    feel random to users. A spool's own preset sent over its tag's profile that did not take is
+    sent once more (upstream #4037).
+    """
+    try:
+        from backend.app.services.printer_manager import tray_layout_of
+        from backend.app.services.spool_assignment_notifications import _slot_label_from_global_tray
+
+        verified_layout = tray_layout_of(printer_id, printer_manager)
+        global_id = verified_layout.global_tray_id(ams_id, tray_id)
+        slot_label = _slot_label_from_global_tray(global_id, verified_layout)
+
+        printer_info = printer_manager.get_printer(printer_id)
+        printer_name = printer_info.name if printer_info else f"Printer {printer_id}"
+
+        await ws_manager.broadcast(
+            {
+                "type": "spool_assignment_verified",
+                "printer_id": printer_id,
+                "printer_name": printer_name,
+                "ams_id": ams_id,
+                "tray_id": tray_id,
+                "slot": slot_label,
+                "verified": verified,
+                # Present on success: False means the filament setting landed
+                # but the K-profile (cali_idx) did not.
+                "kprofile_applied": detail.get("kprofile_applied", True),
+                # Present on failure: whether any tray telemetry was seen in
+                # the window (distinguishes "printer silent" from "printer
+                # stored something else").
+                "saw_tray": detail.get("saw_tray", False),
+            }
+        )
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "Failed to broadcast assignment verification for printer %d AMS%d-T%d: %s",
+            printer_id,
+            ams_id,
+            tray_id,
+            e,
+        )
+    if not verified:
+        await _retry_unconfirmed_tag_preset(printer_id, ams_id, tray_id, detail)
 
 
 async def handle_drying_cycle_end(printer_id: int, cycle) -> None:

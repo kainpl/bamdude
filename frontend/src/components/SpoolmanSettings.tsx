@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Check, X, RefreshCw, Link2, Database, Info, AlertTriangle, Package, ExternalLink, Tags } from 'lucide-react';
 import { api, ApiError } from '../api/client';
-import type { SpoolmanSyncResult, SpoolmanTagMigrationReport, Printer } from '../api/client';
+import type { SkippedSpool, SpoolmanSyncResult, SpoolmanTagMigrationReport, Printer } from '../api/client';
 import { invalidateSpoolViews } from '../utils/queryInvalidation';
 import { spoolmanSourceRefusalText } from '../utils/spoolmanSourceRefusal';
 import { Card, CardContent, CardHeader } from './Card';
@@ -13,6 +13,11 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Select } from './Select';
 import { SpoolmanSizeMismatches } from './SpoolmanSizeMismatches';
+
+const SKIP_REASON_KEYS: Record<SkippedSpool['code'], string> = {
+  no_tag: 'settings.spoolmanSyncResult.skipNoTag',
+  auto_add_off: 'settings.spoolmanSyncResult.skipAutoAddOff',
+};
 
 export function SpoolmanSettings() {
   const { isAdmin, hasPermission } = useAuth();
@@ -860,7 +865,7 @@ export function SpoolmanSettings() {
                               />
                             )}
                             <span>{s.location}</span>
-                            <span className="text-amber-700/70 dark:text-amber-300/60">- {s.reason}</span>
+                            <span className="text-amber-700/70 dark:text-amber-300/60">– {t(SKIP_REASON_KEYS[s.code])}</span>
                           </li>
                         ))}
                         {!showAllSkipped && syncResult.skipped_count > 5 && (

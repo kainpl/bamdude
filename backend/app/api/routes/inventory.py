@@ -3700,7 +3700,9 @@ async def _read_tag_slot(
     Every check comes before anything is written or sent (``auto_assign_spool``
     sends the K-profile before the commit): the printer exists (404) and is
     connected (409 ``printer_offline`` -- the tag is read live); the slot has a
-    reader (the external holder has none: 422 ``slot_has_no_reader``); the slot
+    reader (an external holder has none: 422 ``slot_has_no_reader`` -- unless its
+    report carries a tag, or the printer is a direct rack, whose hotend inlets do
+    read one, upstream #3992); the slot
     holds the ``expected`` tag (409 ``tag_changed``) and some tag at all (400);
     and the slot's assignment is still what the person saw, ``expected_spool_id``
     (409 ``slot_assignment_changed``) -- unless ``any_assignment``: from-slot
@@ -3712,21 +3714,29 @@ async def _read_tag_slot(
     from types import SimpleNamespace
 
     from backend.app.services.ams_backup_compatibility import live_tray_for
-    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.printer_manager import printer_manager, tray_layout_of
+    from backend.app.services.spool_tag_matcher import external_unit
     from backend.app.utils.tray_ids import EXTERNAL_AMS_ID
 
     printer_id, ams_id, tray_id = slot
-    if await db.scalar(select(Printer.id).where(Printer.id == printer_id)) is None:
+    printer = (await db.execute(select(Printer.id, Printer.model).where(Printer.id == printer_id))).first()
+    if printer is None:
         raise HTTPException(404, "Printer not found")
     state = printer_manager.get_status(printer_id)
     if state is None or not getattr(state, "connected", False) or not state.raw_data:
         raise _tag_refusal(
             409, "printer_offline", "The printer is not connected, so the tag in its slot cannot be read"
         )
-    if ams_id == EXTERNAL_AMS_ID:
-        raise _tag_refusal(422, "slot_has_no_reader", "The external spool holder has no RFID reader")
     units = state.raw_data.get("ams")
-    if isinstance(units, dict) and "ams" not in units and "tray" in units:
+    if ams_id == EXTERNAL_AMS_ID:
+        inputs = external_unit(state.raw_data)
+        reads_tags = tray_layout_of(printer_id, None, printer.model).direct_rack or any(
+            any(_tag_pair(tray.get("tag_uid"), tray.get("tray_uuid"))) for tray in inputs["tray"]
+        )
+        if not reads_tags:
+            raise _tag_refusal(422, "slot_has_no_reader", "The external spool holder has no RFID reader")
+        state = SimpleNamespace(raw_data={"ams": [inputs]})
+    elif isinstance(units, dict) and "ams" not in units and "tray" in units:
         # A printer that reports its one AMS as a bare ``{"tray": [...]}``: unit 0.
         state = SimpleNamespace(raw_data={"ams": [{"id": 0, "tray": units.get("tray") or []}]})
     tray = live_tray_for(state, ams_id, tray_id)
@@ -4479,6 +4489,7 @@ async def sync_weights_from_ams(
     # them crosswise on PostgreSQL. One order for all of them.
     from backend.app.core.printer_scope import request_printer_scope, where_strict
     from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.spool_tag_matcher import tagged_external_units
     from backend.app.services.usage_tracker import print_is_unbooked, sync_spool_weight_from_ams
 
     # N62: the slots of the printers the caller reaches.
@@ -4531,6 +4542,8 @@ async def sync_weights_from_ams(
         ams_raw = state.raw_data.get("ams", [])
         if isinstance(ams_raw, dict):
             ams_raw = ams_raw.get("ams", [])
+        # A tagged spool on an external input is weighed there too, as the automatic sync does (#3992).
+        ams_raw = [*(ams_raw or []), *tagged_external_units(state.raw_data)]
         tray = _find_tray_in_ams_data(ams_raw, assignment.ams_id, assignment.tray_id)
         if not tray:
             logger.info(
