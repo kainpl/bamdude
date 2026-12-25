@@ -14,6 +14,7 @@ row is then the evidence of what the print used.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,10 +22,12 @@ import pytest
 from sqlalchemy import select
 
 from backend.app import main as main_module
+from backend.app.models.active_print_spoolman import ActivePrintSpoolman
 from backend.app.models.archive import PrintArchive
 from backend.app.models.settings import Settings
 from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
-from backend.app.services import spoolman_slot_tags
+from backend.app.services import spoolman_activity, spoolman_slot_tags
+from backend.app.services.print_reconciliation import _reconcile_complete_archive
 from backend.app.services.spoolman import SpoolmanClient
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -76,10 +79,8 @@ KNOWN = {"id": 7, "extra": {"tag": f'"{TRAY_UUID}"'}}
 @pytest.fixture(autouse=True)
 def nothing_waits():
     spoolman_slot_tags._waiting.clear()
-    spoolman_slot_tags._booked.clear()
     yield
     spoolman_slot_tags._waiting.clear()
-    spoolman_slot_tags._booked.clear()
 
 
 @pytest.fixture
@@ -273,6 +274,21 @@ class TestAPrintKeepsItsEvidence:
 
         assert await _rows(db_session) == [(43, "")]
 
+    async def test_a_print_whose_end_nobody_saw_holds_nothing_afterwards(self, db_session, printer, archive_factory):
+        """The reconcile closes such a print without its Spoolman tail, so its tracking row is left behind."""
+        archive = await archive_factory(printer.id, status="printing", started_at=datetime(2026, 12, 25, 1, 0))
+        db_session.add(
+            ActivePrintSpoolman(printer_id=printer.id, archive_id=archive.id, filament_usage=[], ams_trays={})
+        )
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]))
+        assert await _rows(db_session) == [(43, "")]
+
+        await _reconcile_complete_archive(db_session, archive, status="completed", uncertain=False)
+        await _pass(printer, TAGGED, _client([HAND]))
+
+        assert await _rows(db_session) == []
+
     async def test_nothing_is_adopted_from_a_running_print(self, db_session, printer):
         await _bind(db_session, printer, None)
 
@@ -301,7 +317,7 @@ class TestAPrintKeepsItsEvidence:
 
         assert await _rows(db_session) == [(7, spoolman_slot_tags.recorded(TAGGED))]
 
-    @pytest.mark.parametrize("failure", ["no answer", "away"])
+    @pytest.mark.parametrize("failure", ["no answer", "no answer about the spool", "away"])
     async def test_what_could_not_be_judged_waits_for_the_next_print(self, db_session, printer, failure):
         await _bind(db_session, printer, "")
         await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
@@ -309,11 +325,62 @@ class TestAPrintKeepsItsEvidence:
         client, status = _client([HAND]), _status(TAGGED)
         if failure == "no answer":
             client.get_spools = AsyncMock(side_effect=ConnectionError("Spoolman is down"))
+        elif failure == "no answer about the spool":  # an archived one is not in the list
+            client = _client([])
+            client.get_spool = AsyncMock(side_effect=ConnectionError("Spoolman is down"))
         else:
             status.connected = False
         await _print_over(printer, status, client)
         assert await _rows(db_session) == [(43, "")]
 
+        await _print_over(printer, _status(TAGGED), _client([HAND]))
+        assert await _rows(db_session) == []
+
+    async def test_another_printers_accounting_puts_it_off_only_until_that_ends(self, db_session, printer):
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        async def another_print_ends():
+            spoolman_activity.enter_window()
+            return [HAND]
+
+        client = _client([HAND])
+        client.get_spools = AsyncMock(side_effect=another_print_ends)
+        try:
+            await _print_over(printer, _status(TAGGED), client)
+            assert await _rows(db_session) == [(43, "")]
+        finally:
+            spoolman_activity.leave_window()
+
+        await _print_over(SimpleNamespace(id=printer.id + 1), _status(TAGGED), _client([HAND]))
+        assert await _rows(db_session) == []
+
+    async def test_accounting_that_ends_right_after_the_check_is_not_missed(self, db_session, printer, monkeypatch):
+        """Found held, the rows are put on the list before anything else runs: that end is then the one they wait for."""
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+        spoolman_slot_tags._waiting.clear()
+        waiting = []
+        commit = db_session.commit
+
+        async def committed():
+            waiting.append(printer.id in spoolman_slot_tags._waiting)
+            await commit()
+
+        monkeypatch.setattr(db_session, "commit", committed)
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        assert waiting[-1] is True
+
+    async def test_a_printer_still_printing_is_not_asked_of_spoolman(self, db_session, printer):
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        client = _client([HAND])
+        await _print_over(SimpleNamespace(id=printer.id + 1), _status(TAGGED, "RUNNING"), client)
+
+        assert await _rows(db_session) == [(43, "")]
+        client.get_spools.assert_not_awaited()
         await _print_over(printer, _status(TAGGED), _client([HAND]))
         assert await _rows(db_session) == []
 
@@ -384,6 +451,19 @@ class TestTheSyncButtons:
 
         await _print_over(printer, _status(TAGGED, vt_tray=[blank]), _client([HAND]))
         assert await _spools(db_session) == []
+
+    async def test_an_input_that_empties_after_the_sync_keeps_its_spool(self, async_client, db_session, printer, path):
+        """The Sync asked about the inputs as they were: one it found loaded proves nothing by emptying later."""
+        db_session.add(Settings(key="spoolman_sync_mode", value="manual"))
+        await _bind(db_session, printer, "")
+        await _bind(db_session, printer, OTHER_UUID, spool=44, slot=(255, 3))
+        loaded = {**_tray(OTHER_UUID), "id": "248"}
+        blank = {"id": "248", "tray_type": "", "tag_uid": "0" * 16, "tray_uuid": "0" * 32}
+
+        await _sync(async_client, printer, path, TAGGED, _client([HAND]), state="RUNNING", vt_tray=[loaded])
+        await _print_over(printer, _status(TAGGED, vt_tray=[blank]), _client([HAND]))
+
+        assert await _spools(db_session) == [44]
 
     async def test_a_swap_nobody_asked_about_stays_without_automatic_sync(
         self, async_client, db_session, printer, path

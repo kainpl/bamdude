@@ -12788,7 +12788,7 @@ async def on_print_complete(printer_id: int, data: dict) -> None:
     finally:
         spoolman_activity.leave_window()
         # The print is booked: a slot whose reel was swapped during it may lose its old spool now.
-        spoolman_slot_tags.print_over(printer_id)
+        spoolman_slot_tags.print_over()
 
 
 async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:

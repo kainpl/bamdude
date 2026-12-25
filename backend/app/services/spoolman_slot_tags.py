@@ -28,7 +28,8 @@ The rule (:func:`settle`), asked by the automatic AMS pass and by both Sync butt
   evidence of what the print used (``spoolman_spool_identity.evidence_held``). They are
   judged when that print is booked (:func:`print_over`) -- the AMS reports nothing new by
   itself then, the next print would freeze the old spool, and with automatic sync off no
-  pass comes to what a Sync pressed during the print left.
+  pass comes to what a Sync pressed during the print left. A row whose spool Spoolman did
+  not answer about is judged at the next end of a print too, any printer's.
 
 A tag read late looks the same as a swap. A reel whose tag Spoolman does not know, given a
 spool while the AMS had not read that tag yet, loses it once the tag is read, as upstream:
@@ -56,10 +57,8 @@ logger = logging.getLogger(__name__)
 
 Slot = tuple[int, int]  # (ams_id, tray_id) on one printer
 
-# Printers whose slot rows wait for the end of a print's accounting (True: a Sync asked, ``inputs_empty``), and those
-# of them whose print is booked.
-_waiting: dict[int, bool] = {}
-_booked: set[int] = set()
+# Printers with slot rows still to be judged, each with the external inputs a Sync found empty (``inputs_empty``).
+_waiting: dict[int, frozenset[Slot]] = {}
 _tasks: set[asyncio.Task] = set()
 
 
@@ -146,13 +145,26 @@ async def settle(
     the reading (:func:`recorded`) it was found for. Never raises.
     """
     try:
-        await _settle(db, printer_id, state, client, spools, proved or {}, inputs_empty)
+        await _settle(db, printer_id, state, client, spools, proved or {}, None if inputs_empty else frozenset())
     except Exception:  # noqa: BLE001 -- a row that could not be judged is judged by the next pass
         await db.rollback()
         logger.exception("[SPOOLMAN] Could not judge the slot assignments of printer %s", printer_id)
 
 
-async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -> None:
+async def _settle(
+    db,
+    printer_id: int,
+    state,
+    client,
+    spools: list[dict] | None,
+    proved: Mapping[Slot, tuple[int, str | None]],
+    inputs: frozenset[Slot] | None,
+) -> None:
+    """:func:`settle`; the rows it could not judge wait (:func:`print_over`).
+
+    ``spools`` None: read here, once a row needs them. ``inputs`` -- the external inputs whose
+    being empty ends their row; None: every one, as a Sync asks.
+    """
     from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment as Row  # noqa: PLC0415
     from backend.app.services import spool_single_slot  # noqa: PLC0415
 
@@ -171,25 +183,31 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
         slot = (row.ams_id, row.tray_id)
         now = live.get(slot)
         if now is None:
-            if inputs_empty and row.ams_id == EXTERNAL_AMS_ID and slot in live and row.tray_tag:
+            asked = inputs is None or slot in inputs
+            if asked and row.ams_id == EXTERNAL_AMS_ID and slot in live and row.tray_tag:
                 leaving.append(row)
         elif row.tray_tag is None:
             readings.append((row, now))
         elif _another(row.tray_tag, now):
             swapped.append((row, now))
+    emptied = frozenset((row.ams_id, row.tray_id) for row in leaving)
     held = bool(readings or swapped or leaving) and await _held(db, printer_id, state)
+    if held:
+        _wait(printer_id, emptied)  # before the next await: the booking that holds them may end during it
     await db.commit()  # no read transaction is carried into the network reads
     if held:
-        _wait(printer_id, inputs_empty)
         return
+    if swapped and spools is None:
+        spools = await client.get_spools()
     for row, now in swapped:
         slot = (row.ams_id, row.tray_id)
         try:
             own = proved.get(slot) == (row.spoolman_spool_id, now) or await _reads_its_own_tag(
                 client, spools, row.spoolman_spool_id, now
             )
-        except Exception as e:  # noqa: BLE001 -- Spoolman not answering: judged by the next pass
+        except Exception as e:  # noqa: BLE001 -- Spoolman not answering: the row is judged later
             logger.warning("[SPOOLMAN] Slot %s: spool %s could not be read: %s", slot, row.spoolman_spool_id, e)
+            _wait(printer_id)
             continue
         if own:
             readings.append((row, now))
@@ -198,8 +216,8 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
     if not readings and not leaving:
         return
     if await _held(db, printer_id, state):  # a print began during the network reads
+        _wait(printer_id, emptied)
         await db.commit()
-        _wait(printer_id, inputs_empty)
         return
 
     def as_read(row):
@@ -231,44 +249,43 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
     await spool_single_slot.announce(vacated)
 
 
-def _wait(printer_id: int, inputs_empty: bool) -> None:
-    _waiting[printer_id] = _waiting.get(printer_id, False) or inputs_empty
+def _wait(printer_id: int, emptied: frozenset[Slot] = frozenset()) -> None:
+    _waiting[printer_id] = _waiting.get(printer_id, frozenset()) | emptied
 
 
-def print_over(printer_id: int) -> None:
-    """A print on the printer is booked: judge the rows that waited for it.
+def print_over() -> None:
+    """A print is booked: judge the rows that wait, whatever printer's it was.
 
     Any printer's open accounting window holds every row (``evidence_held``), so the last one
-    to close asks for all of them.
+    to close asks for all of them. Rows of a printer that prints on simply wait again.
     """
     from backend.app.services import spoolman_activity  # noqa: PLC0415
 
-    if printer_id in _waiting:
-        _booked.add(printer_id)
     if spoolman_activity.window_open():
         return
-    due = {waited: _waiting.pop(waited) for waited in sorted(_booked & _waiting.keys())}
-    _booked.clear()
-    for waited, inputs_empty in due.items():
+    due = dict(_waiting)
+    _waiting.clear()
+    for waited, emptied in sorted(due.items()):
         task = asyncio.get_running_loop().create_task(
-            _judge_waiting(waited, inputs_empty), name=f"spoolman-slot-tags-{waited}"
+            _judge_waiting(waited, emptied), name=f"spoolman-slot-tags-{waited}"
         )
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
 
 
-async def _judge_waiting(printer_id: int, inputs_empty: bool) -> None:
-    """The rows a print held, judged now. What cannot be judged waits for the end of the next print."""
+async def _judge_waiting(printer_id: int, emptied: frozenset[Slot]) -> None:
+    """The rows that waited, judged now. What cannot be judged waits for the next end of a print."""
     try:
-        judged = await _judge_now(printer_id, inputs_empty)
+        judged = await _judge_now(printer_id, emptied)
     except Exception:  # noqa: BLE001 -- Spoolman not answering, say
-        logger.exception("[SPOOLMAN] Slot assignments of printer %s were not judged after its print", printer_id)
+        logger.exception("[SPOOLMAN] Slot assignments of printer %s were not judged after a print", printer_id)
         judged = False
     if not judged:
-        _wait(printer_id, inputs_empty)
+        _wait(printer_id, emptied)
 
 
-async def _judge_now(printer_id: int, inputs_empty: bool) -> bool:
+async def _judge_now(printer_id: int, emptied: frozenset[Slot]) -> bool:
+    """False: nothing was asked, the rows wait as they did. :func:`_settle` puts off single rows itself."""
     from backend.app.core.database import async_session  # noqa: PLC0415
     from backend.app.main import _get_ams_assignment_lock  # noqa: PLC0415
     from backend.app.services import spoolman_activity, spoolman_source_changes  # noqa: PLC0415
@@ -290,7 +307,7 @@ async def _judge_now(printer_id: int, inputs_empty: bool) -> bool:
         client = await configured_client()
         if client is None:
             return False
-        await _settle(db, printer_id, state, client, await client.get_spools(), {}, inputs_empty)
+        await _settle(db, printer_id, state, client, None, {}, emptied)
     return True
 
 
