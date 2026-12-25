@@ -175,6 +175,8 @@ export default {
     start: 'Запустити',
     or: 'або',
     noStock: 'на складі не залишилось',
+    // Філамент у лотку AMS 3P: принтер його не подає, подає людина.
+    byHand: '{{filament}} – подайте вручну з {{slots}}',
     short: {
       plain: 'Замало {{filament}}',
       in: 'Замало {{filament}} у {{slots}}',

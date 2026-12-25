@@ -405,7 +405,7 @@ def test_a_pin_takes_a_manual_feed_slot_with_a_notice(p3c):
         filament_scope=ALL_FILAMENTS,
     )
     assert result.status == "compatible" and result.plan.mapping == [40]
-    assert [n["code"] for n in result.notices] == ["manual_feed"]
+    assert [n["code"] for n in result.notices] == ["manual_feed_slot"]
     assert result.notices[0]["print_tool"] == 4
 
 

@@ -240,12 +240,16 @@ _canonical_filament_type = canonical_filament_type
 
 
 #: The facts of a routing deferral a printer queue's row names (G02 N16): the channel, what it needs (a strict
-#: channel's colour by name) and a direct rack's PrintTools. What the trays hold stays out -- it changes from
+#: channel's colour by name) and a direct rack's PrintTools and slots. What the trays hold stays out -- it changes from
 #: pass to pass, and the row's line with it.
-_WAIT_FACTS = ("slot", "wanted", "colour", "colour_hex", "colour_variant", "print_tools")
+_WAIT_FACTS = ("slot", "wanted", "colour", "colour_hex", "colour_variant", "print_tools", "rack_slots")
 
-#: The row codes a filament wait is written with: a routing refusal, and «Loaded filament first»'s two.
-TODO_WAIT_CODES = frozenset({"filament_unavailable"}) | loaded_first.CODES
+#: The row codes a filament wait is written with: a routing refusal, and «Loaded filament first»'s two. An
+#: uncleared plate keeps its own words, and the filament the job lacks besides is recorded beside them.
+TODO_WAIT_CODES = frozenset({"filament_unavailable", "plate_not_cleared"}) | loaded_first.CODES
+
+#: ``_filament_wait_while_busy``: the job has the filament it needs.
+FILAMENT_READY = "ready"
 
 
 def _short_spool_filaments(shortfalls, loaded: list[dict]) -> tuple[TodoFilament, ...]:
@@ -880,6 +884,21 @@ class PrintScheduler:
                     heads_taken.discard(printer_id)
                 skip_reasons["filament_wait"] = skip_reasons.get("filament_wait", 0) + 1
 
+            async def named_while_busy(item: PrintQueueItem, printer_id: int) -> bool:
+                """A head whose printer still prints says what filament it waits for, as it would on a free one
+                (upstream #3964): the spool can be brought before the printer is done."""
+                if not filament_first:
+                    return False
+                wait = await self._filament_wait_while_busy(db, item, printer_id, max_wait_hours, requirements_cache)
+                if not isinstance(wait, FilamentWait):
+                    if wait == FILAMENT_READY:
+                        self._filament_passed_over.discard(item.id)
+                        if item.waiting_reason_code in loaded_first.CODES:
+                            await self._wait(db, item, None, None)
+                    return False
+                await hold_for_filament(item, printer_id, wait, written=False)
+                return True
+
             cooling = self._cooling_item_ids()
             at_printer: int | None = None
             for item in items:
@@ -1006,6 +1025,7 @@ class PrintScheduler:
                     if item.waiting_reason_code in _PRINTER_HOLD_CODES:
                         # A hold that ended while a print runs: its row says so now, not once the print is over.
                         await self._wait(db, item, None, None)
+                    await named_while_busy(item, printer_id)
                     continue
 
                 # Check if printer is idle
@@ -1079,11 +1099,23 @@ class PrintScheduler:
                         if status and status.state in ("IDLE", "FINISH", "FAILED"):
                             new_reason = "Plate not cleared"
                             reason_code = "plate_not_cleared"
+                            if filament_first:
+                                # The plate is what the row waits for; what the job lacks besides goes to the
+                                # «To do» list, for the same walk to the printer.
+                                await self._filament_wait_while_busy(
+                                    db, item, printer_id, max_wait_hours, requirements_cache
+                                )
                 elif prepared_print_run_conflicts(printer_manager, printer_id):
                     new_reason = (
                         "A previous print context is blocking this start. Check print states on the System page."
                     )
                     reason_code = "dispatch_runtime_conflict"
+
+                if reason_code is None and not printer_idle and await named_while_busy(item, printer_id):
+                    # A print this queue did not start. Before the reason is cleared below, so that a waiting row
+                    # is not cleared and written again in every pass.
+                    mark_busy(printer_id, "not_idle")
+                    continue
 
                 # With nothing against it so far the old reason stays: the checks below write theirs, and the
                 # last of them clears it. Clearing here too would write a waiting row twice in every pass.
@@ -3423,9 +3455,16 @@ class PrintScheduler:
                         shown=wanted_phrase({**named, "none_left": True}, lang),
                     ),
                 )
-        filament = filament_from_facts(facts, raw_facts) if code in LOAD_REASONS else None
-        if filament is not None:
-            self._todo_draft[item.id] = (filament,)
+        # A chosen AMS 3P slot that is not loaded names the slot's own spool; every other refusal its channel.
+        named = params.get("hand_fed") or [(facts, raw_facts)]
+        named = [entry if isinstance(entry, tuple) else (entry, entry) for entry in named]
+        filaments = tuple(
+            filament
+            for told, raw in named
+            if code in LOAD_REASONS and (filament := filament_from_facts(told, raw)) is not None
+        )
+        if filaments:
+            self._todo_draft[item.id] = filaments
         else:
             self._todo_draft.pop(item.id, None)
         name = (await db.execute(select(Printer.name).where(Printer.id == printer_id))).scalar_one_or_none()
@@ -3701,6 +3740,35 @@ class PrintScheduler:
         return self._filament_wait_for(
             item, loaded_first.SHORT, slots, max_wait_hours, notice=loaded_first.short_notice(name, slots, lang)
         )
+
+    async def _filament_wait_while_busy(
+        self,
+        db: AsyncSession,
+        item: PrintQueueItem,
+        printer_id: int,
+        max_wait_hours: int | None,
+        requirements_cache: PrintRequirementsCache,
+    ) -> FilamentWait | str | None:
+        """What filament a printer's next job waits for while the printer cannot take it yet (upstream #3964).
+
+        The same questions as on a free printer, asked for their words alone: the plan is dropped and no refusal
+        ends the job. ``FILAMENT_READY`` when the job has its filament; None when nothing can be said now (the
+        printer reports no trays, the file did not answer) or the refusal is not a spool to load.
+        """
+        self._todo_draft.pop(item.id, None)
+        try:
+            guard = await preflight_item(db, item, printer_id, cache=requirements_cache)
+        except RoutingDeferred as exc:
+            if exc.reason not in loaded_first.WAIT_REASONS:
+                return None
+            what, stock = await self._filament_wait_text(
+                db, item, printer_id, exc.reason, exc.params, requirements_cache
+            )
+            return self._filament_wait_for(item, loaded_first.WAIT, what, max_wait_hours, stock=stock)
+        if guard is None or item.skip_filament_check:
+            return FILAMENT_READY
+        short = await self._short_spool_wait(db, item, printer_id, guard, max_wait_hours, requirements_cache)
+        return short or FILAMENT_READY
 
     async def _prove_verdict(
         self, cdb, item: PrintQueueItem, basis: str, *, admit: bool = True, before_row=None

@@ -77,6 +77,15 @@ describe('QueueTodoList', () => {
     expect(screen.getByRole('link', { name: 'Open printer' })).toHaveAttribute('href', '/#printer-3');
   });
 
+  it('says which slot to feed a filament from by hand (AMS 3P, upstream 1.4.1)', () => {
+    render(<QueueTodoList todo={{ count: 1, groups: [{ ...TODO.groups[0], entries: [entry('load_filament', {
+      filaments: [filament({ slots: 'A2' }), filament({ type: 'PETG' })],
+    })] }] }} />);
+    expect(screen.getByText(/PLA Red – feed it by hand from A2/)).toBeInTheDocument();
+    // One with no tray at all is loaded the usual way.
+    expect(screen.queryByText(/PETG – feed it by hand/)).toBeNull();
+  });
+
   it('shows a paused print it cannot name with no job line', () => {
     render(<QueueTodoList todo={{ count: 1, groups: [{ ...TODO.groups[0], entries: [entry('filament_runout', { jobs: [] })] }] }} />);
     expect(screen.getByText('Print paused – filament needed')).toBeInTheDocument();

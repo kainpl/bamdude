@@ -67,6 +67,7 @@ ACTIONABLE_REASONS = frozenset(
         "rack_not_calibrated",
         "rack_hotend_mismatch",
         "rack_manual_feed_only",
+        "rack_slot_not_loaded",
         "rack_feed_blocked",
         "dynamic_nozzle_map_unsupported",
         "rack_mapping_recreate",

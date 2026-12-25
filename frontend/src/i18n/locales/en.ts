@@ -173,6 +173,8 @@ export default {
     start: 'Start',
     or: 'or',
     noStock: 'none left in inventory',
+    // A filament in an AMS 3P slot: the printer does not feed it, a person does.
+    byHand: '{{filament}} – feed it by hand from {{slots}}',
     short: {
       plain: 'Not enough {{filament}}',
       in: 'Not enough {{filament}} in {{slots}}',
