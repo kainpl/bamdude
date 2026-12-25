@@ -2474,6 +2474,14 @@
     },
     {
       "site": [
+        "services/spoolman_slot_tags.py::_settle",
+        "sqlalchemy.delete",
+        "backend.app.models.spoolman_slot_assignment.SpoolmanSlotAssignment"
+      ],
+      "owner_policy": "Outside C parent purge: services/spoolman_slot_tags.py::_settle takes a Spoolman slot row whose slot reads another reel's RFID tag than the one the row was made on (upstream #4005), conditional on the spool and the tag it was judged by, never while the printer's print accounting may still read the row, under the slot-ledger doors (slot_write, mode_on, the printer's assignment lock); it commits the session its caller hands it. Any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/spoolman_source_changes.py::clear_left_ledger",
         "sqlalchemy.delete",
         "backend.app.models.spool_assignment.SpoolAssignment"
