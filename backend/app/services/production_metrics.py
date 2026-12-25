@@ -20,7 +20,13 @@ from backend.app.models.project_line import ProjectLine
 from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spool_usage_history import SERVICE_USAGE_STATUSES, SpoolUsageHistory
-from backend.app.services import auto_stock_spool, inventory_service, order_fulfilment, order_metrics
+from backend.app.services import (
+    auto_stock_spool,
+    inventory_service,
+    order_fulfilment,
+    order_metrics,
+    spoolman_usage_history,
+)
 from backend.app.services.archive_total_cost import TOTAL_COST_SQL
 from backend.app.services.order_queue import awaiting_auto_row_conditions, live_archive_conditions
 from backend.app.services.statistics import outcomes
@@ -358,6 +364,18 @@ async def print_cost_metrics(db, emit, now):
         "wear": PrintArchive.wear_cost,
         "total": TOTAL_COST_SQL,
     }
+    # Estimate the usable share of a completed plate from the archive's flat
+    # counts. Objects can have different masses and supports are included.
+    qty, bad = PrintArchive.quantity, PrintArchive.defective_count
+    grams = PrintArchive.filament_used_grams
+    usable = case(
+        ((qty > 0) & (bad == qty), 0.0),
+        ((qty > 0) & (bad >= 0) & (bad < qty) & (grams > 0), grams * (qty - bad) / func.nullif(qty, 0)),
+    )
+    checks = {
+        "checked": PrintArchive.outcome_checked_at.is_not(None),
+        "unchecked": PrintArchive.outcome_checked_at.is_(None),
+    }
     columns = []
     for days in WINDOW_DAYS.values():
         within = PrintArchive.completed_at >= now - timedelta(days=days)
@@ -365,6 +383,10 @@ async def print_cost_metrics(db, emit, now):
         for amount in components.values():
             known = case((within, amount))
             columns.extend((func.sum(known), func.count(known)))
+        for check in checks.values():
+            plate = within & outcomes.completed() & check
+            weight = case((plate, usable))
+            columns.extend((func.count(case((plate, 1))), func.count(weight), func.sum(weight)))
 
     statement = select(*columns).where(
         *live_archive_conditions(),
@@ -398,6 +420,115 @@ async def print_cost_metrics(db, emit, now):
                 component=component,
             )
 
+        for review in checks:
+            plates, known, weight = next(values), next(values), next(values)
+            emit(
+                "print_output_window_prints",
+                "Completed plates by outcome review status, including plates with missing weight",
+                plates,
+                window=window,
+                review=review,
+            )
+            emit(
+                "print_output_window_known_prints",
+                "Completed plates with a known usable weight estimate, including fully rejected plates at zero grams",
+                known,
+                window=window,
+                review=review,
+            )
+            emit(
+                "print_output_window_estimated_grams",
+                "Sum of known usable filament estimates by item count, including supports. Unchecked plates are "
+                "provisional. Zero for an empty group, NaN if no plate has a known estimate",
+                float("nan") if plates and not known else float(weight or 0),
+                window=window,
+                review=review,
+            )
+
+
+async def print_loss_metrics(db, emit, now):
+    """Filament only. Keep an interrupted run's unverified plate estimate separate."""
+    # Same evidence as the archive card. Membership, not a join: a print can use many spools.
+    booked = PrintArchive.id.in_(
+        select(SpoolUsageHistory.archive_id).where(
+            SpoolUsageHistory.archive_id.is_not(None), SpoolUsageHistory.print_contribution_filter()
+        )
+    ) | PrintArchive.id.in_(spoolman_usage_history.archive_ids_with_usage())
+    rejected = outcomes.completed() & (PrintArchive.defective_count > 0)
+    reason = case((outcomes.completed(), "defect"), (outcomes.physical_failure(), "failure"), else_="stopped")
+    # printed_weight also settles the run by progress without a spool booking. A legacy
+    # run may have neither progress nor a printer counter, but still have a booking.
+    progress = PrintArchive.stopped_progress
+    recorded = progress.between(0, 100) | PrintArchive.printer_counted_grams.is_not(None) | booked
+    basis = case((outcomes.completed(), "item_share"), (recorded, "recorded"), else_="unverified")
+    qty, bad = PrintArchive.quantity, PrintArchive.defective_count
+    share = case((~outcomes.completed(), 1.0), ((qty > 0) & (bad <= qty), bad * 1.0 / func.nullif(qty, 0)))
+    grams = PrintArchive.filament_used_grams
+    # Zero means unknown except for an observed stop before the first layer.
+    weight = case(((~outcomes.completed()) & (progress == 0), 0.0), (grams > 0, grams))
+    # Missing weight and missing price are independent. A free spool is a known price.
+    losses = (
+        select(
+            reason.label("reason"),
+            basis.label("basis"),
+            PrintArchive.completed_at,
+            (weight * share).label("grams"),
+            (PrintArchive.cost * share).label("cost"),
+        )
+        .where(
+            *live_archive_conditions(),
+            rejected | outcomes.physical_failure() | outcomes.stopped(),
+            PrintArchive.completed_at.between(now - timedelta(days=max(WINDOW_DAYS.values())), now),
+        )
+        .subquery()
+    )
+    columns = []
+    for days in WINDOW_DAYS.values():
+        within = losses.c.completed_at >= now - timedelta(days=days)
+        columns.append(func.count(case((within, 1))))
+        for amount in (losses.c.grams, losses.c.cost):
+            known = case((within, amount))
+            columns.extend((func.count(known), func.sum(known)))
+    rows = await db.execute(select(losses.c.reason, losses.c.basis, *columns).group_by(losses.c.reason, losses.c.basis))
+    groups = {(row[0], row[1]): iter(row[2:]) for row in rows}
+    # Stable series, including empty windows. Unknown amounts never look like zero losses.
+    for cause, source in (
+        ("defect", "item_share"),
+        ("failure", "recorded"),
+        ("failure", "unverified"),
+        ("stopped", "recorded"),
+        ("stopped", "unverified"),
+    ):
+        values = groups.get((cause, source))
+        for window in WINDOW_DAYS:
+            labels = {"window": window, "reason": cause, "basis": source}
+            count = next(values) if values is not None else 0
+            emit(
+                "print_loss_window_prints",
+                "Rejected or interrupted plates by cause and estimate basis",
+                count,
+                **labels,
+            )
+            for suffix, description in (
+                ("grams", "Estimated lost filament in grams"),
+                ("cost", "Lost filament cost in configured currency"),
+            ):
+                known, total = (next(values), next(values)) if values is not None else (0, None)
+                emit(
+                    "print_loss_window_known_prints",
+                    "Rejected or interrupted plates with a known value for this component, including zero",
+                    known,
+                    component=suffix,
+                    **labels,
+                )
+                emit(
+                    f"print_loss_window_{suffix}",
+                    description + ". Sum of known amounts. Zero for an empty group, NaN if no amount is known. "
+                    "Unverified estimates may include the full plate",
+                    float("nan") if count and not known else float(total or 0),
+                    **labels,
+                )
+
 
 async def collect_production_metrics(db, emit, manager, *, now=None):
     """Use the caller's read session and existing readers; never flush or commit."""
@@ -406,6 +537,7 @@ async def collect_production_metrics(db, emit, manager, *, now=None):
         await stock_metrics(db, emit)
         await usage_metrics(db, emit, now)
         await print_cost_metrics(db, emit, now)
+        await print_loss_metrics(db, emit, now)
         await queue_metrics(db, emit, manager, now)
         await order_metrics_snapshot(db, emit)
     emit(

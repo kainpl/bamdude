@@ -482,6 +482,11 @@ async def delete_row(db: AsyncSession, spool_id: int, usage_id: int) -> bool:
     return bool(result.rowcount)
 
 
+def archive_ids_with_usage():
+    """Archive IDs only, across sources, for the archive's full-plate estimate marker."""
+    return select(SpoolmanUsageHistory.archive_id).where(SpoolmanUsageHistory.archive_id.is_not(None))
+
+
 async def archives_with_usage(db: AsyncSession, archive_ids: list[int]) -> set[int]:
     """Which of these archives have a usage row here — a yes/no per print, no row is shown.
 
@@ -491,9 +496,7 @@ async def archives_with_usage(db: AsyncSession, archive_ids: list[int]) -> set[i
     """
     if not archive_ids:
         return set()
-    rows = await db.execute(
-        select(SpoolmanUsageHistory.archive_id).where(SpoolmanUsageHistory.archive_id.in_(archive_ids)).distinct()
-    )
+    rows = await db.execute(archive_ids_with_usage().where(SpoolmanUsageHistory.archive_id.in_(archive_ids)).distinct())
     return {archive_id for archive_id in rows.scalars() if archive_id is not None}
 
 

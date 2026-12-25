@@ -40,6 +40,55 @@ def capture():
     return emit, get, samples
 
 
+async def test_output_sums_known_estimates_and_reports_coverage_by_review(db_session, shop):
+    now = datetime(2026, 12, 23, 12)
+
+    async def add(age, grams, bad=0, checked=True, status="completed", **fields):
+        row, _ = await archive(db_session, shop, status=status, quantities=(2, 1))
+        row.quantity = 3
+        row.defective_count = bad
+        row.filament_used_grams = grams
+        row.completed_at = now - timedelta(hours=age)
+        row.outcome_checked_at = now if checked else None
+        for name, value in fields.items():
+            setattr(row, name, value)
+
+    await add(24, 30, bad=1)
+    await add(2, None, bad=3)
+    await add(1, 12, checked=False, bad=1)
+    await add(168, 1.5)
+    await add(720, None)
+    await add(36, 0, checked=False)
+    await add(1, 999, status="failed")
+    await add(1, 999, status="cancelled")
+    await add(1, 999, deleted_at=now)
+    await add(1, 999, is_calibration=True)
+    await add(1, 999, extra_data={"dispatch_aborted": True})
+    await add(-1, 999)
+    await add(721, 999)
+    await db_session.flush()
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now)
+    metric = "print_output_window_estimated_grams"
+    assert get("print_output_window_prints", window="24h", review="checked") == 2
+    assert get("print_output_window_prints", window="24h", review="unchecked") == 1
+    assert get(metric, window="24h", review="checked") == 20
+    assert get(metric, window="24h", review="unchecked") == 8
+    assert get(metric, window="7d", review="checked") == 21.5
+    known = "print_output_window_known_prints"
+    assert get(known, window="24h", review="checked") == 2  # Fully rejected plate contributes zero.
+    assert get("print_output_window_prints", window="7d", review="unchecked") == 2
+    assert get(known, window="7d", review="unchecked") == 1
+    assert get(metric, window="7d", review="unchecked") == 8
+    assert get("print_output_window_prints", window="30d", review="checked") == 4
+    assert get(known, window="30d", review="checked") == 3
+    assert get(metric, window="30d", review="checked") == 21.5
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now + timedelta(days=40))
+    assert get(metric, window="24h", review="checked") == 0
+    assert get(known, window="24h", review="checked") == 0
+
+
 async def test_print_cost_windows_follow_ended_archives_and_distinguish_missing_from_zero(db_session, shop):
     now = datetime(2026, 12, 23, 12)
 
@@ -63,7 +112,7 @@ async def test_print_cost_windows_follow_ended_archives_and_distinguish_missing_
     await db_session.flush()
     emit, get, samples = capture()
     await production_metrics.print_cost_metrics(db_session, emit, now)
-    assert len(samples) == 27
+    assert len(samples) == 27 + 3 * 2 * 3
     assert get("print_cost_window_prints", window="24h") == 3
     for component, amount, count in [("filament", 12, 2), ("energy", 0, 1), ("wear", 2, 1), ("total", 14, 2)]:
         assert get("print_cost_window_amount", window="24h", component=component) == amount
@@ -303,6 +352,11 @@ async def test_metrics_auth_escaping_types_and_no_secret_output(async_client, db
         "print_time_seconds",
         "stock_full_spools",
         "accounted_filament_window_grams",
+        "print_output_window_known_prints",
+        "print_loss_window_known_prints",
+        "print_loss_window_prints",
+        "print_loss_window_grams",
+        "print_loss_window_cost",
     ):
         assert f"# TYPE bamdude_{name} gauge" in response.text
     assert format_labels(name='a"b\\c\nd') == '{name="a\\"b\\\\c\\nd"}'
@@ -348,3 +402,99 @@ async def test_unknown_quality_is_valid_prometheus_nan(committing_client, db_ses
     families = list(text_string_to_metric_families(response.text))
     defects = next(f for f in families if f.name == "bamdude_order_recorded_defective_pieces")
     assert math.isnan(defects.samples[0].value)
+
+
+async def test_loss_windows_distinguish_defects_bookings_and_unbooked_estimates(db_session, shop):
+    from backend.app.models.spoolman_usage_history import SpoolmanUsageHistory
+
+    now = datetime(2026, 12, 24, 12)
+
+    async def add(status, grams, cost, age=1, **fields):
+        a, _ = await archive(db_session, shop, status=status, quantities=(2, 1))
+        a.quantity = 3
+        a.filament_used_grams = grams
+        a.cost = cost
+        a.completed_at = now - timedelta(hours=age)
+        for key, value in fields.items():
+            setattr(a, key, value)
+        return a
+
+    await add("completed", 30, 6, 24, defective_count=1, outcome_checked_at=None)
+    await add("completed", 12, 0, defective_count=3, outcome_checked_at=now)
+    await add("completed", 99, 20)
+    failed = await add("failed", 11, 2, failure_reason=None, defective_count=3)
+    stopped = await add("cancelled", 6, 1)
+    spool = Spool(material="PETG", label_weight=1000)
+    db_session.add(spool)
+    await db_session.flush()
+    for grams in (5, 6):
+        db_session.add(SpoolUsageHistory(archive_id=failed.id, spool_id=spool.id, weight_used=grams))
+    db_session.add(
+        SpoolmanUsageHistory(
+            archive_id=stopped.id, spoolman_spool_id=1, weight_used=6, source_token="past", created_at=now
+        )
+    )
+    await add("aborted", 75, 15)
+    await add("aborted", 0, 0, stopped_progress=0)
+    await add("cancelled", 8, 2, stopped_progress=25)
+    await add("cancelled", 0, 0, stopped_progress=1)
+    await add("failed", 3, 1, printer_counted_grams=3)
+    await add("cancelled", 0, 0, 250)
+    await add("cancelled", 18, 4, 168)
+    await add("failed", None, 6, 720)
+    await add("failed", 99, 44, failure_reason="dispatchUploadFailed")
+    await add("failed", 99, 44, is_calibration=True)
+    await add("failed", 99, 44, deleted_at=now)
+    await add("failed", 99, 44, extra_data={"dispatch_aborted": True})
+    await add("failed", 99, 44, -1)
+    await add("failed", 99, 44, 721)
+    await add("printing", 99, 44)
+    await add("completed", 9, None, 48, defective_count=2)
+    await db_session.flush()
+    emit, get, samples = capture()
+    await production_metrics.print_loss_metrics(db_session, emit, now)
+    assert len(samples) == 3 * 5 * 5
+
+    def loss(reason, basis, window="24h"):
+        labels = {"reason": reason, "basis": basis, "window": window}
+        return (
+            get("print_loss_window_prints", **labels),
+            get("print_loss_window_grams", **labels),
+            get("print_loss_window_cost", **labels),
+            get("print_loss_window_known_prints", component="grams", **labels),
+            get("print_loss_window_known_prints", component="cost", **labels),
+        )
+
+    assert loss("defect", "item_share") == (2, 22, 2, 2, 2)
+    assert loss("failure", "recorded") == (3, 14, 3, 3, 3)
+    assert loss("stopped", "recorded") == (3, 14, 3, 2, 3)
+    assert loss("failure", "unverified") == (1, 75, 15, 1, 1)
+    assert loss("stopped", "unverified") == (0, 0, 0, 0, 0)
+    assert loss("stopped", "unverified", "7d") == (1, 18, 4, 1, 1)
+    assert loss("defect", "item_share", "7d") == (3, 28, 2, 3, 2)
+    assert loss("stopped", "unverified", "30d") == (2, 18, 4, 1, 2)
+    assert loss("failure", "unverified", "30d") == (2, 75, 21, 1, 2)
+
+
+async def test_output_and_loss_are_nan_when_no_plate_has_a_known_amount(db_session, shop):
+    now = datetime(2026, 12, 24, 12)
+    plate, _ = await archive(db_session, shop, status="completed", quantities=(2, 1))
+    plate.completed_at = now
+    plate.quantity = 3
+    plate.defective_count = 1
+    plate.outcome_checked_at = None
+    plate.filament_used_grams = None
+    plate.cost = None
+    await db_session.flush()
+    emit, get, _ = capture()
+    await production_metrics.print_cost_metrics(db_session, emit, now)
+    await production_metrics.print_loss_metrics(db_session, emit, now)
+    output = {"window": "24h", "review": "unchecked"}
+    assert get("print_output_window_prints", **output) == 1
+    assert get("print_output_window_known_prints", **output) == 0
+    assert math.isnan(get("print_output_window_estimated_grams", **output))
+    loss = {"window": "24h", "reason": "defect", "basis": "item_share"}
+    assert get("print_loss_window_prints", **loss) == 1
+    for component in ("grams", "cost"):
+        assert get("print_loss_window_known_prints", component=component, **loss) == 0
+        assert math.isnan(get(f"print_loss_window_{component}", **loss))
