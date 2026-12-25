@@ -147,6 +147,36 @@ async def _produce_chamber_frames(ip_address: str, access_code: str, fps: int, m
         await external_camera._wait_for_rtsp_retry(delay, None)
 
 
+#: How long a live view that is about to connect waits for a one-shot capture already holding its camera
+#: (upstream #4063). A capture runs out of its own time soon after; the view then connects anyway.
+RUNNING_CAPTURE_WAIT = 15.0
+
+
+async def _wait_for_running_capture(subscription, transport_locks: dict[str, asyncio.Lock]) -> None:
+    """Let a capture that holds this camera finish before a live view connects.
+
+    Most firmware serves one camera connection: a view opened beside a running capture gets no frames, and
+    its session hangs without an error. The other direction, a capture while a view runs, is refused in the
+    main process (``camera_runtime.capture``); only this process knows what is already dialled.
+    """
+    from backend.app.services.camera_worker_live import LiveBuiltinSubscription
+
+    if not isinstance(subscription, LiveBuiltinSubscription):
+        from backend.app.services.external_camera import wait_for_running_capture
+
+        await wait_for_running_capture(subscription.url, subscription.camera_type, RUNNING_CAPTURE_WAIT)
+        return
+    lock = transport_locks.get(subscription.ip_address)
+    if lock is None or not lock.locked():
+        return
+    logger.info("Camera live view waits for a one-shot capture to finish")
+    try:
+        await asyncio.wait_for(lock.acquire(), RUNNING_CAPTURE_WAIT)
+    except TimeoutError:
+        return
+    lock.release()
+
+
 async def _serve_capture(request: dict, bootstrap: WorkerBootstrap, writer, write_lock: asyncio.Lock) -> None:
     """Keep control readable while one physical capture awaits its transport."""
 
@@ -475,6 +505,7 @@ async def run(bootstrap: WorkerBootstrap) -> int:
                             else subscription.url,
                             identity=subscription.identity,
                         )
+                        await _wait_for_running_capture(subscription, transport_locks)
                         if isinstance(subscription, LiveBuiltinSubscription):
                             from backend.app.services.camera import is_chamber_image_model
 

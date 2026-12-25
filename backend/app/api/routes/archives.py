@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import hashlib
 import io
 import json
@@ -82,12 +83,27 @@ from backend.app.services import (
 from backend.app.services.archive import ArchiveService, resolve_display_stem
 from backend.app.services.archive_defects import DefectsWrite, record_defects
 from backend.app.services.archive_write_scope import archive_write_scope, locked_print
-from backend.app.services.design_settings import filament_overrides_from_config, file_slicer, overrides_from_config
+from backend.app.services.design_settings import (
+    filament_overrides_from_config,
+    file_slicer,
+    overrides_from_config,
+    slicers_keeping_places,
+)
 from backend.app.services.dialog_filaments import mix_fields
 from backend.app.services.export import write_archive_export
-from backend.app.services.library_helpers import names_carry_sliced_gcode, sliced_gcode_in_3mf, sliced_gcode_members
-from backend.app.services.threemf_capabilities import extract_3mf_capabilities
+from backend.app.services.library_helpers import (
+    names_carry_sliced_gcode,
+    sliced_gcode_in_3mf,
+    sliced_gcode_members,
+    sliced_plates_in_3mf,
+)
+from backend.app.services.threemf_capabilities import (
+    PRINTED_ARCHIVE_WITHOUT_MODEL_DETAIL,
+    extract_3mf_capabilities,
+    printed_3mf_without_model,
+)
 from backend.app.utils.archive_paths import find_photo, photos_dir_for
+from backend.app.utils.filename import InvalidFilenameError, validate_print_filename
 from backend.app.utils.http import build_content_disposition
 from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.threemf_tools import (
@@ -3378,9 +3394,11 @@ async def get_archive_capabilities(
             source_path = candidate
 
     try:
-        caps = extract_3mf_capabilities(primary_path=file_path, source_path=source_path)
+        caps = await asyncio.to_thread(extract_3mf_capabilities, primary_path=file_path, source_path=source_path)
     except zipfile.BadZipFile as exc:
         raise HTTPException(400, "Invalid 3MF file") from exc
+    # What the slice doors would say of the file they take (``_archive_slice_source``).
+    printed_only = await asyncio.to_thread(printed_3mf_without_model, source_path or file_path)
 
     # 3D-model tab is only meaningful when an unsliced source 3MF is
     # available and contains mesh data. The sliced container's embedded
@@ -3393,6 +3411,7 @@ async def get_archive_capabilities(
         "has_model": has_model,
         "has_gcode": caps.has_gcode,
         "has_source": source_path is not None,
+        "sliceable": not printed_only,
         "build_volume": caps.build_volume,
         "filament_colors": caps.filament_colors,
     }
@@ -3750,6 +3769,8 @@ async def get_archive_plates(
     design_filament_overrides: dict[str, list[dict]] = {}
     # Which slicer wrote those settings: a value the two read differently is sent only to that one.
     design_slicer: str | None = None
+    # The slicers that leave the objects where the file puts them; another one places them itself (#3971).
+    places_kept_by: list[str] | None = None
     # The bed the file was prepared for, for the preview grid (upstream #3813).
     build_volume: dict[str, float] | None = None
     try:
@@ -3769,6 +3790,7 @@ async def get_archive_plates(
                     design_overrides = []
                     design_filament_overrides = {}
             design_slicer = file_slicer(zf)
+            places_kept_by = slicers_keeping_places(zf)
     except Exception:
         pass
     # The plates that keep their own (Manual) filament map: a map sent for every plate overrides them
@@ -3814,6 +3836,7 @@ async def get_archive_plates(
             "design_overrides": design_overrides,
             "design_filament_overrides": design_filament_overrides,
             "design_slicer": design_slicer,
+            "places_kept_by": places_kept_by,
         }
 
     # Slow path: open ZIP + parse. Used for archives created before m023 ran.
@@ -3855,6 +3878,7 @@ async def get_archive_plates(
         "design_overrides": design_overrides,
         "design_filament_overrides": design_filament_overrides,
         "design_slicer": design_slicer,
+        "places_kept_by": places_kept_by,
     }
 
 
@@ -4488,6 +4512,81 @@ async def upload_source_3mf(
     }
 
 
+@router.post("/{archive_id}/print-file")
+async def attach_print_file(
+    archive_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    auth_result: tuple[User | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.ARCHIVES_UPDATE_ALL,
+            Permission.ARCHIVES_UPDATE_OWN,
+        )
+    ),
+):
+    """Complete an archive that has no print file with the sliced 3MF it printed (upstream #4024).
+
+    For a print whose file was not found on the printer, such as one saved there under another name. The
+    archive is filled in as if the file had been found, from the plate the print ran.
+    """
+    from backend.app.api.routes.library import spool_upload
+    from backend.app.services.archive_download_retry import archive_download_retry
+    from backend.app.services.model_import import new_staging_file, staging, storage_full
+
+    user, can_modify_all = auth_result
+    archive = _ensure_archive_visible(await db.get(PrintArchive, archive_id), user, can_modify_all)
+    if archive.file_path:
+        raise HTTPException(409, "This archive already has its print file")
+    plate = archive.plate_index
+    known_hash = archive.source_content_hash or archive.content_hash
+    # The upload may be large and the attach works in sessions of its own.
+    await db.commit()
+
+    filename = _safe_filename(file.filename or "")
+    if not filename.lower().endswith(".3mf"):
+        raise HTTPException(400, "File must be a sliced .3mf file")
+    try:
+        validate_print_filename(filename)
+    except InvalidFilenameError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    async with staging(await asyncio.to_thread(new_staging_file)) as staged:
+        try:
+            await asyncio.to_thread(spool_upload, file.file, staged)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise storage_full() from exc
+            raise
+        plates = await asyncio.to_thread(sliced_plates_in_3mf, staged)
+        if plates is None:
+            raise HTTPException(400, "File is not a readable 3MF")
+        if not plates:
+            raise HTTPException(400, "File is not sliced: it has no G-code")
+        if known_hash and await asyncio.to_thread(ArchiveService.compute_file_hash, staged) != known_hash:
+            raise HTTPException(
+                400, "This archive had its print file before, and this is another one. Give the same file"
+            )
+        if plate is not None and plate not in plates:
+            raise HTTPException(400, f"File has no sliced plate {plate}, the plate this print used")
+        # The very file of the print is taken even so: its bytes are the proof, and the plate stays unknown.
+        if plate is None and len(plates) > 1 and not known_hash:
+            raise HTTPException(
+                400,
+                "File has several sliced plates, and which one this print used is not known. "
+                "Give a file with that plate alone",
+            )
+        status = await archive_download_retry.attach_given_file(archive_id, staged, filename)
+    if status == "already_has_file":
+        raise HTTPException(409, "This archive already has its print file")
+    if status == "in_progress":
+        raise HTTPException(409, "This archive's print file is being fetched from the printer right now")
+    if status == "error":
+        raise HTTPException(404, "Archive not found")
+    if status != "recovered":
+        raise HTTPException(500, "The print file could not be attached")
+    return {"status": "attached", "filename": filename}
+
+
 @router.get("/{archive_id}/source")
 async def download_source_3mf(
     archive_id: int,
@@ -4849,7 +4948,11 @@ async def _archive_slice_source(
         f"{archive.print_name.strip()}{src_ext}" if archive.print_name and archive.print_name.strip() else raw_filename
     )
 
-    model_bytes = src_path.read_bytes()
+    model_bytes = await asyncio.to_thread(src_path.read_bytes)
+    # Without a source project the printed file is all there is, and a print file from
+    # Studio or the printer has no model to slice (upstream #4065).
+    if await asyncio.to_thread(printed_3mf_without_model, model_bytes):
+        raise HTTPException(status_code=400, detail=PRINTED_ARCHIVE_WITHOUT_MODEL_DETAIL)
     user_id = current_user.id if current_user else None
     return _ArchiveSliceSource(request, archive, ingest_authority, model_bytes, src_filename, user_id)
 
@@ -4876,6 +4979,7 @@ async def slice_archive(
         http_exception_to_job_error,
         slice_dispatch,
     )
+    from backend.app.services.slice_per_plate import slice_each_plate
 
     source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
     request, archive, ingest_authority = source.request, source.archive, source.ingest_authority
@@ -4900,19 +5004,33 @@ async def slice_archive(
                     HTTPException(status_code=404, detail="Archive disappeared during slice")
                 )
             try:
-                response = await slice_and_persist_as_archive(
-                    task_db,
-                    model_bytes=model_bytes,
-                    model_filename=src_filename,
-                    request=request,
-                    source_archive=src_archive,
-                    current_user_id=user_id,
-                    ingest_authority=ingest_authority,
-                    source_proof=source_proof,
-                    job_id=job_id,
+                responses = await slice_each_plate(
+                    lambda part: slice_and_persist_as_archive(
+                        task_db,
+                        model_bytes=model_bytes,
+                        model_filename=part.name,
+                        request=part.request,
+                        source_archive=src_archive,
+                        current_user_id=user_id,
+                        ingest_authority=ingest_authority,
+                        source_proof=source_proof,
+                        job_id=job_id,
+                        plate_of=part.plate_of,
+                    ),
+                    model_bytes,
+                    src_filename,
+                    request,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc
+        response = responses[0]
+        if len(responses) > 1:
+            response = response.model_copy(
+                update={
+                    "archive_ids": [r.archive_id for r in responses],
+                    "used_embedded_settings": any(r.used_embedded_settings for r in responses),
+                }
+            )
         return response.model_dump()
 
     await db.commit()
@@ -4929,6 +5047,34 @@ async def slice_archive(
         "status": job.status,
         "status_url": f"/api/v1/slice-jobs/{job.id}",
     }
+
+
+@router.post("/{archive_id}/geometry-preview")
+async def preview_archive_geometry(
+    archive_id: int,
+    request_body: dict,
+    http_request: Request,
+    db: AsyncSession = Depends(get_db),
+    creds: RequestCredentials = Depends(request_credentials),
+    current_user: User | None = RequirePermission(Permission.LIBRARY_UPLOAD),
+):
+    """What the slicer would make of this archive's source with this body: the slice door's rights, source and
+    body (``library.slice_geometry_preview``)."""
+    from backend.app.api.routes.library import slice_geometry_preview
+
+    source = await _archive_slice_source(archive_id, request_body, db, creds, current_user)
+    target_printer_id = source.archive.printer_id
+    await db.commit()
+    return await slice_geometry_preview(
+        http_request,
+        source=("archive", archive_id),
+        model_bytes=source.model_bytes,
+        model_filename=source.model_filename,
+        request=source.request,
+        current_user_id=source.user_id,
+        ingest_authority=source.ingest_authority,
+        target_printer_id=target_printer_id,
+    )
 
 
 @router.post("/{archive_id}/slice-mixes", response_model=SliceMixPreview)

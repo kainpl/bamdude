@@ -13,6 +13,14 @@ class MakerWorldResolveRequest(BaseModel):
     url: str = Field(..., description="Any MakerWorld model URL (scheme optional)")
 
 
+class MakerWorldLibraryStatusRequest(BaseModel):
+    """Body for POST /makerworld/library-status."""
+
+    model_ids: list[int] = Field(
+        ..., max_length=200, description="MakerWorld design ids (the number in /models/{id}), at most 200"
+    )
+
+
 class MakerWorldAlreadyImportedEntry(BaseModel):
     """One entry in :class:`MakerWorldResolvedModel.already_imported_by_profile_id`.
 

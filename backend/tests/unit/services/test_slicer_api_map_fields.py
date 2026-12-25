@@ -12,8 +12,9 @@ from backend.app.services.slicer_api import SlicerApiService
 def test_the_versions_the_plan_names():
     assert slicer_api.SIDECAR_MAP_FLOW_VERSION == 3
     assert slicer_api.SIDECAR_ALL_FLOWS_VERSION == 5
-    assert slicer_api.REQUIRED_SIDECAR_VERSION == 7
+    assert slicer_api.REQUIRED_SIDECAR_VERSION == 8
     assert slicer_api.SIDECAR_REMAP_VERSION == 6
+    assert slicer_api.SIDECAR_RACK_VERSION == 8
 
 
 def _service(handler) -> SlicerApiService:

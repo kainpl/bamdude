@@ -296,6 +296,7 @@ async def test_the_png_phase_inherits_the_absolute_deadline(tmp_path, monkeypatc
             "deadline_monotonic_ns": deadline,
             "manifest": [{"role": "mesh", "key": f"{attempt}_mesh", "kind": "step", "size": 1, "digest": "b" * 64}],
             "cad": {"manifest_digest": "c" * 64, "bundle_key": "win-x64-cp312"},
+            "redraw": [],
         },
         "g",
         "e",

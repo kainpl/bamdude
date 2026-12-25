@@ -43,7 +43,9 @@ RENDER_INPUTS = (
 # Re-pinned under 3 in G01·Н (2026-12-17): threemf_parser_core's filament lists keep a component of a mix the plate
 # prints even at 0 g (``plate_mix_components``). The renderer reads only ``discover_plate_objects``, which neither
 # reads the filament lists nor the mixes. No pixel moves.
-PINNED = {3: "48c202cbcef2eb7fd9378b3204bedb2d2e9bc3887bfa086cc5d4ce8294d7cd33"}
+# Re-pinned under 3 with upstream v1.4.1 (2026-12-24): ``parse_plates_from_3mf`` can name the plates of a project only
+# its settings know, for the Slice dialog. The renderer reads only ``discover_plate_objects``. No pixel moves.
+PINNED = {3: "3b1307392b0ca2b7764230c013b66b3e9230a1f3a4c29a41396580b5d211b35b"}
 
 
 def digest() -> str:

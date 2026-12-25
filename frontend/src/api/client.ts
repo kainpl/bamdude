@@ -6724,6 +6724,8 @@ export interface OrcaProfileMeta {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface OrcaProfileListResponse {
@@ -6750,6 +6752,8 @@ export interface SlicerSetting {
   user_id: string | null;
   updated_time: string | null;
   is_custom: boolean;
+  /** Filament presets only: the brand the preset carries. */
+  filament_vendor?: string | null;
 }
 
 export interface SpoolCatalogEntry {
@@ -7203,7 +7207,8 @@ export interface SlicePlanPreview {
     extruder: number;
     side: 'left' | 'right' | null;
     flow: string | null;
-    source: 'person' | 'printer' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
+    /** `rack`: the hotends of that printer's direct rack, one per filament in `filaments`. */
+    source: 'person' | 'printer' | 'rack' | 'project' | 'profile' | 'standard' | 'unread' | 'outdated' | 'none';
     printer_id: number | null;
     printer_name: string | null;
   }[];
@@ -7216,6 +7221,9 @@ export interface SlicePlanPreview {
     side: number | null;
     reason: 'person' | 'plate' | 'size' | 'spool' | null;
     sides?: number[] | null;
+    /** A direct rack's hotend it is cut for (from 1) and that hotend's flow; `null` – the slicer picks. */
+    hotend?: number | null;
+    hotend_flow?: string | null;
   }[];
   /** Slicer extruders a printer has at another nozzle size than the profile's. */
   closed_sides: number[];
@@ -7292,6 +7300,15 @@ export interface GitRestoreResponse {
   results: Record<string, GitRestoreCategoryResult>;
 }
 
+export interface ObjectRotationEdit {
+  instance_index: number;
+  x: number;
+  y: number;
+  z: number;
+  translate_x_mm?: number;
+  translate_y_mm?: number;
+}
+
 export interface SliceRequest {
   // "Slice as designed" (upstream #2611). 3MF only: slice using the file's
   // embedded project_settings.config (the designer's own wall count, infill,
@@ -7322,6 +7339,8 @@ export interface SliceRequest {
   // is omitted, so legacy single-color clients keep working unchanged.
   filament_presets?: PresetRef[];
   plate?: number;
+  /** With plate 0 on a 3MF of several plates: a file per plate instead of one file with all (#2818). */
+  one_file_per_plate?: boolean;
   export_3mf?: boolean;
   /** The user's own process-setting edits from the settings panel, as a sparse
    * `{option_key: value}` map. Applied after the source's support settings and
@@ -7331,6 +7350,12 @@ export interface SliceRequest {
    * Unions with the automatic cross-nozzle-class arrange rather than
    * replacing it — an unticked box cannot switch that one off. */
   auto_arrange?: boolean;
+  /** Single objects turned and moved for this slice (#3971), each named by its build item's place in the
+   * file (0 – an STL), in printer axes: degrees about X, then Y, then Z, and millimetres from where it stood.
+   * The slicer's own orienting overrides the angles, its arranging the moves. */
+  object_rotations?: ObjectRotationEdit[];
+  /** 3MF only (#3865): copies of the one plate on the bed, repeated by the backend and arranged by the slicer. */
+  copies?: number;
   /** Run the slicer's auto-orientation pass, rotating each object onto its
    * best-scoring orientation. User-driven only; nothing turns it on by
    * itself, since rotating a deliberately laid-out model is not a change to
@@ -7538,6 +7563,8 @@ export interface SliceResponse {
    * bug impossible to see.
    */
   external_write_fallback?: string | null;
+  /** Every file the slice made, in plate order, when it made one per plate; the fields above are the first one's. */
+  library_file_ids?: number[] | null;
 }
 
 export interface SliceArchiveResponse {
@@ -7547,6 +7574,8 @@ export interface SliceArchiveResponse {
   filament_used_g: number;
   filament_used_mm: number;
   used_embedded_settings: boolean;
+  /** As `library_file_ids`: every archive the slice made. */
+  archive_ids?: number[] | null;
 }
 
 // Background slice-job lifecycle. POST /slice returns 202 + this shape;
@@ -7568,6 +7597,9 @@ export interface SliceJobProgress {
   plate_index: number;
   plate_count: number;
   updated_at: number;
+  /** The plate being sliced and the project's plates, when the server slices them one after another. */
+  multi_plate_index?: number;
+  multi_plate_count?: number;
 }
 
 export interface SliceJobState {
@@ -9145,6 +9177,8 @@ export interface QueueTodoFilament {
   /** The tray of that spool, labelled by the server as the printer card names it. Empty across several printers. */
   short_trays: { slot: string; remaining_grams: number | null }[];
   required_grams: number | null;
+  /** The AMS 3P slots it lies in, for a job that waits until a hand feeds it from there; else empty. */
+  slots?: string;
 }
 
 export interface QueueTodoJob {
@@ -10147,6 +10181,7 @@ export interface SpoolmanSizeMismatch {
 
 export interface SkippedSpool {
   location: string;
+  code: 'no_tag' | 'auto_add_off';
   reason: string;
   filament_type: string | null;
   color: string | null;
@@ -14855,6 +14890,8 @@ export const api = {
       has_model: boolean;
       has_gcode: boolean;
       has_source: boolean;
+      // false – the file a slice would take is a print file without a 3D model; the slice door refuses it
+      sliceable: boolean;
       build_volume: { x: number; y: number; z: number };
       filament_colors: string[];
     }>(`/archives/${id}/capabilities`),
@@ -14962,6 +14999,12 @@ export const api = {
       recovered: boolean;
       message: string;
     }>(`/archives/${archiveId}/retry-download`, { method: 'POST' }),
+  /** Complete an archive that has no print file with the sliced 3MF it printed. */
+  attachPrintFile: (archiveId: number, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, formData);
+  },
   reprintArchive: (
     archiveId: number,
     printerId: number,
@@ -18700,8 +18743,9 @@ export const api = {
     }>(`/background-dispatch/${jobId}`, {
       method: 'DELETE',
     }),
-  getLibraryFilePlates: (fileId: number) =>
-    request<LibraryFilePlatesResponse>(`/library/files/${fileId}/plates`),
+  // `projectPlates`: also the plates only the project's own settings name, for the Slice dialog.
+  getLibraryFilePlates: (fileId: number, projectPlates = false) =>
+    request<LibraryFilePlatesResponse>(`/library/files/${fileId}/plates${projectPlates ? '?project_plates=true' : ''}`),
   getLibraryGroupingMetadata: (ids: number[]) =>
     request<LibraryGroupingMetadata[]>(`/library/grouping-metadata?ids=${ids.join(',')}`),
 
@@ -18876,6 +18920,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // What the slicer makes of the objects with this body: its own 3MF, kept nowhere.
+  previewLibraryGeometry: async (fileId: number, body: SliceRequest, signal?: AbortSignal): Promise<Blob> =>
+    (await postForFile(`/library/files/${fileId}/geometry-preview`, body, signal)).blob(),
+  previewArchiveGeometry: async (archiveId: number, body: SliceRequest, signal?: AbortSignal): Promise<Blob> =>
+    (await postForFile(`/archives/${archiveId}/geometry-preview`, body, signal)).blob(),
   getSliceJob: (jobId: number) =>
     request<SliceJobState>(`/slice-jobs/${jobId}`),
   // "Assemble project" — dense layout of STL / OBJ models into project 3MFs, no slicer involved.

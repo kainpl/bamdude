@@ -61,7 +61,6 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
-  DownloadCloud,
   Cog,
   Archive as ArchiveIcon,
   ShieldCheck,
@@ -70,12 +69,14 @@ import { SelectionBox } from '../components/SelectionBox';
 import { MakerWorldIcon } from '../components/BrandIcons';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { api } from '../api/client';
+import { forgetSliceSource } from '../utils/sliceSourceQueries';
 import { openInSlicer, type SlicerType } from '../utils/slicer';
 import { printerLabel, comparePrinterLike } from '../utils/printerLabel';
 import { getArchiveStatusBadge } from '../utils/archiveStatus';
 import { ArchiveOutcomeBadge } from '../components/ArchiveOutcomeBadge';
 import { ArchiveFactsLine } from '../components/ArchiveFactsLine';
 import { useMarkOutcomeChecked } from '../hooks/useMarkOutcomeChecked';
+import { useMissingPrintFile } from '../hooks/useMissingPrintFile';
 import { failureText } from '../utils/failureText';
 import { formatDateTime, formatDateOnly, type TimeFormat, type DateFormat, formatDuration } from '../utils/date';
 import { getCurrencySymbol } from '../utils/currency';
@@ -291,24 +292,6 @@ function ArchiveCard({
     ? plates[displayPlateIndex]
     : plates.find((plate) => plate.index === archive.plate_index) ?? (plates.length === 1 ? plates[0] : undefined);
 
-  const retryDownloadMutation = useMutation({
-    mutationFn: () => api.retryArchiveDownload(archive.id),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['archives'] });
-      if (data.status === 'recovered') {
-        showToast(t('archives.toast.downloadRecovered'));
-      } else if (data.status === 'in_progress') {
-        // Not an error — just another retry is already running.
-        showToast(t('archives.toast.downloadRetryInProgress'), 'info');
-      } else {
-        showToast(data.message || t('archives.toast.downloadRetryFailed'), 'error');
-      }
-    },
-    onError: (error: Error) => {
-      showToast(error.message || t('archives.toast.downloadRetryFailed'), 'error');
-    },
-  });
-
   const timelapseDeleteMutation = useMutation({
     mutationFn: () => api.deleteArchiveTimelapse(archive.id),
     onSuccess: () => {
@@ -335,6 +318,7 @@ function ArchiveCard({
     mutationFn: (file: File) => api.uploadSource3mf(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {
@@ -346,6 +330,7 @@ function ArchiveCard({
     mutationFn: () => api.deleteSource3mf(archive.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfRemoved'));
     },
     onError: (error: Error) => {
@@ -442,6 +427,7 @@ function ArchiveCard({
   });
 
   const outcomeCheckedMutation = useMarkOutcomeChecked(archive.id);
+  const missingPrintFile = useMissingPrintFile(archive);
 
   const favoriteMutation = useMutation({
     mutationFn: () => api.toggleFavorite(archive.id),
@@ -459,16 +445,7 @@ function ArchiveCard({
   const isGcodeFile = isPrintableArchive(archive);
 
   const contextMenuItems: ContextMenuItem[] = [
-    // Retry download — only shown for fallback archives (file_path empty).
-    // Hidden once the archive has a file.
-    ...(!archive.file_path ? [
-      {
-        label: t('archives.menu.retryDownload'),
-        icon: <DownloadCloud className="w-4 h-4" />,
-        onClick: () => retryDownloadMutation.mutate(),
-        disabled: retryDownloadMutation.isPending,
-      },
-    ] : []),
+    ...missingPrintFile.menuItems,
     // For gcode files: show Print option
     // For source files: show Slice as the primary action
     ...(isGcodeFile ? [
@@ -1651,6 +1628,7 @@ function ArchiveCard({
         />
       )}
 
+      {missingPrintFile.fileInput}
       {/* Hidden file input for source 3MF upload */}
       <input
         ref={source3mfInputRef}
@@ -1827,6 +1805,7 @@ function ArchiveListRow({
     mutationFn: (file: File) => api.uploadSource3mf(archive.id, file),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfAttached', { filename: data.filename }));
     },
     onError: (error: Error) => {
@@ -1838,6 +1817,7 @@ function ArchiveListRow({
     mutationFn: () => api.deleteSource3mf(archive.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['archives'] });
+      forgetSliceSource(queryClient, archive.id);
       showToast(t('archives.toast.source3mfRemoved'));
     },
     onError: (error: Error) => {
@@ -1933,6 +1913,7 @@ function ArchiveListRow({
   });
 
   const outcomeCheckedMutation = useMarkOutcomeChecked(archive.id);
+  const missingPrintFile = useMissingPrintFile(archive);
 
   const favoriteMutation = useMutation({
     mutationFn: () => api.toggleFavorite(archive.id),
@@ -1950,6 +1931,7 @@ function ArchiveListRow({
   const isGcodeFile = isPrintableArchive(archive);
 
   const contextMenuItems: ContextMenuItem[] = [
+    ...missingPrintFile.menuItems,
     ...(isGcodeFile ? [
       {
         label: t('archives.menu.print'),
@@ -2733,6 +2715,7 @@ function ArchiveListRow({
         />
       )}
 
+      {missingPrintFile.fileInput}
       {/* Hidden file input for source 3MF upload */}
       <input
         ref={source3mfInputRef}

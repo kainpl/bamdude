@@ -9,6 +9,9 @@ client-side; BamDude now does the same at the rename, upload, and dispatch
 boundaries so the failure surfaces with a clear message.
 """
 
+import html
+import re
+
 from backend.app.utils.print_jobs import is_internal_printer_job
 
 INVALID_FILENAME_CHARS = '<>:"/\\|?*'
@@ -16,6 +19,22 @@ INVALID_FILENAME_CHARS = '<>:"/\\|?*'
 # FAT/exFAT cap on a single path component; UTF-8 byte length, not codepoints,
 # because that is what the on-disk encoding limit actually is.
 MAX_FILENAME_BYTES = 255
+
+
+# Whole entities only: ``html.unescape`` also reads "nuts&notches" as "nuts¬ches".
+_ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
+
+
+def unescape_markup(name: str) -> str:
+    """``name`` with its XML entities decoded, however many times they were encoded.
+
+    A project's title passes through the 3MF's XML, sometimes more than once, and reaches the printer's report
+    as ``HP &amp;amp; MP`` while the file on the card is ``HP & MP`` (upstream #4024, #1658).
+    """
+    previous = None
+    while previous != name:
+        previous, name = name, _ENTITY.sub(lambda m: html.unescape(m.group()), name)
+    return name
 
 
 class InvalidFilenameError(ValueError):

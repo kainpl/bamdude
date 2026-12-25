@@ -21,6 +21,7 @@ from backend.app.services.bambu_ftp import (
     get_ftp_retry_settings,
     list_files_async,
 )
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.safe_path import safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,10 @@ def build_filename_candidates(subtask_name: str | None, filename: str | None) ->
         else:
             names.append(f"{fname}.gcode.3mf")
             names.append(f"{fname}.3mf")
+
+    # A title with "&" can be reported entity-encoded; the card has the plain character. After the names as
+    # reported: the first one names the temp file.
+    names.extend([unescape_markup(name) for name in names])
 
     # Space→underscore variants (Bambu Studio often normalises filenames).
     space_variants = [name.replace(" ", "_") for name in names if " " in name]

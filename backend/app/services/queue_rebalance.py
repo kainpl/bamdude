@@ -94,7 +94,7 @@ from backend.app.services.filament_intake import (
 from backend.app.services.filament_policy import auto_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirements, PrintRequirementsCache
-from backend.app.services.filament_routing import RoutingPolicy, resolve_filament_routing
+from backend.app.services.filament_routing import RoutingPolicy, queue_hold, resolve_filament_routing
 from backend.app.services.order_filing import resolve_link
 from backend.app.services.order_metrics import attribute, batch_contexts, line_accepts_materials
 from backend.app.services.order_print_options import override_options
@@ -1222,16 +1222,16 @@ class _FitOracle:
             self.hits += 1
         else:
             self.resolves += 1
-            fit = self._verdicts[key] = fit_of(
-                resolve_filament_routing(
-                    requirements,
-                    job.policy,
-                    printer.snapshot,
-                    exact_model=verdict == "exact",
-                    prefer_lowest=self._prefer_lowest,
-                    filament_scope=scope,
-                ),
+            routed = resolve_filament_routing(
+                requirements,
+                job.policy,
+                printer.snapshot,
+                exact_model=verdict == "exact",
                 prefer_lowest=self._prefer_lowest,
+                filament_scope=scope,
+            )
+            fit = self._verdicts[key] = fit_of(
+                queue_hold(routed, job.policy, printer.snapshot), prefer_lowest=self._prefer_lowest
             )
         # After the feed, as the router asks: a printer whose assignment would refuse the job —
         # its options do not fit it, or the swap rule turns its source away — is no capacity.
@@ -2421,6 +2421,7 @@ async def _still_holds(
             prefer_lowest=recheck.prefer_lowest,
             filament_scope=filament_scope,
         )
+        result = queue_hold(result, policy, snapshot)
         if result.status != "compatible":
             return "eligibility_changed"
     return await _assignment_changed(fresh, move, staged, requirements, rows, recheck, mover)

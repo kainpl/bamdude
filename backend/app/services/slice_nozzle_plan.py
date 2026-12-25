@@ -1,5 +1,6 @@
 """The nozzles of a slice, planned once: the printer profile, the printers' nozzles, the flow
-per extruder and the filament map (G01·П1, vault ``60-specs/g01-p1-dual-nozzle-flow-spec``).
+per extruder – a direct rack's hotends in its place – and the filament map (G01·П1, vault
+``60-specs/g01-p1-dual-nozzle-flow-spec``).
 
 Inside the planner a side is always the SLICER extruder (1, 2 — the profile's order: on an
 H2D and an X2D 1 is the left). A printer's nozzles are keyed by the MQTT extruder and reached
@@ -18,21 +19,26 @@ import json
 import logging
 import re
 import zipfile
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from io import BytesIO
+from itertools import product
 from typing import TYPE_CHECKING, get_args
 
 from fastapi import HTTPException
 
 from backend.app.core import printer_scope
 from backend.app.schemas.slicer import NozzleFlowName
-from backend.app.utils.color_utils import color_match_key
+from backend.app.services.filament_routing import color_quality
+from backend.app.utils.color_utils import color_match_key, forced_colors_match
 from backend.app.utils.direct_rack import _FLOW_BY_VOLUME_TYPE
+from backend.app.utils.filament_name_type import filament_type_in_name
 from backend.app.utils.filament_types import filament_types_compatible, routing_filament_type
 from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer_model, normalize_model_name
 
 if TYPE_CHECKING:
+    from backend.app.services.printer_feed_snapshot import FeedSource
     from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
@@ -116,6 +122,8 @@ class ProfileExtruders:
     #: Per extruder: the profile named a default it has no variant for, so ``defaults`` holds
     #: Standard in its place.
     default_unusable: tuple[bool, ...] = ()
+    #: How many hotends the rack extruder holds; 0 without a rack.
+    rack_slots: int = 0
 
 
 def _list(values: dict, key: str) -> list | None:
@@ -123,13 +131,17 @@ def _list(values: dict, key: str) -> list | None:
     return value if isinstance(value, list) else None
 
 
-def _variants(values: dict, count: int) -> tuple[frozenset[str], ...]:
+def _extruder_type(values: dict, index: int) -> str:
     types = _list(values, "extruder_type") or []
+    return str(types[index]).strip() if index < len(types) and types[index] else _DEFAULT_EXTRUDER_TYPE
+
+
+def _variants(values: dict, count: int) -> tuple[frozenset[str], ...]:
     per_extruder = _list(values, "extruder_variant_list")
     flat = [str(v).strip() for v in _list(values, "printer_extruder_variant") or []]
     result = []
     for i in range(count):
-        extruder_type = str(types[i]).strip() if i < len(types) and types[i] else _DEFAULT_EXTRUDER_TYPE
+        extruder_type = _extruder_type(values, i)
         if per_extruder is not None and i < len(per_extruder):
             listing = {v.strip() for v in str(per_extruder[i]).split(",")}
         else:
@@ -215,6 +227,7 @@ def profile_extruders(values: dict | None) -> ProfileExtruders | None:
         direct_rack=direct_rack,
         model=_model(values),
         default_unusable=default_unusable,
+        rack_slots=slots[rack_extruder - 1] if rack_extruder is not None else 0,
     )
 
 
@@ -269,6 +282,8 @@ class PrinterNozzles:
     #: A rack's hotends: an H2C's docks and mounted carriage, a direct rack's existing hotends.
     rack: tuple[Hotend, ...]
     sources: tuple
+    #: A direct rack position by position, None where no hotend stands; empty on any other printer.
+    positions: tuple[Hotend | None, ...] = ()
 
 
 def _h2c_rack(state) -> tuple[Hotend, ...]:
@@ -300,17 +315,18 @@ def read_printer_nozzles(printer_manager, printer_id: int) -> PrinterNozzles | N
         flow = getattr(nozzles[mqtt], "nozzle_flow", "") if mqtt < len(nozzles) else ""
         heads[mqtt] = Hotend(sizes[0] if len(sizes) == 1 else None, flow or None)
     layout = getattr(snapshot, "layout", None)
+    positions: tuple[Hotend | None, ...] = ()
     if getattr(layout, "direct_rack", False):
-        rack = tuple(
-            Hotend(h.diameter, h.flow or None)
+        positions = tuple(
+            Hotend(h.diameter, h.flow or None) if h.exists and h.is_hotend else None
             for h in getattr(getattr(snapshot, "rack", None), "hotends", ())
-            if h.exists and h.is_hotend
         )
+        rack = tuple(h for h in positions if h is not None)
     elif is_nozzle_rack_model(getattr(snapshot, "model", None)):
         rack = _h2c_rack(state)
     else:
         rack = ()
-    return PrinterNozzles(printer_id, heads, rack, tuple(getattr(snapshot, "sources", ()) or ()))
+    return PrinterNozzles(printer_id, heads, rack, tuple(getattr(snapshot, "sources", ()) or ()), positions)
 
 
 # --- fit (§6) ---------------------------------------------------------------------------
@@ -485,7 +501,7 @@ def plan_flow(
     return _decision(placed, False, log)
 
 
-# --- the filament map (§8, §9) -------------------------------------------------------------
+# --- a direct rack's hotends (G01·C01, upstream #3987) ---------------------------------------
 
 
 @dataclass(frozen=True)
@@ -496,6 +512,306 @@ class SpoolFilament:
     material: str | None
     #: ``color_match_key`` of the slot's colour after the request's and the 3MF's colours.
     colour_key: str
+    #: The filament id of its profile, as routing asks a tray's (``tray_info_idx``); None when unread.
+    variant: str | None = None
+
+
+@dataclass(frozen=True)
+class HotendRack:
+    """The hotends of one H3C or P3C as the slicer takes them: one entry per rack position."""
+
+    printer_id: int
+    #: Bambu Studio's flow name of each hotend.
+    volume_types: tuple[str, ...]
+    #: Its diameter in mm.
+    diameters: tuple[str, ...]
+    #: The hotend each filament is cut for, from 1; None leaves that to the slicer.
+    filaments: tuple[int, ...] | None = None
+    #: The filaments, from 1, on the hotend their own spool feeds.
+    by_spool: frozenset[int] = frozenset()
+
+
+def _rack_report(profile: ProfileExtruders, printer: PrinterNozzles) -> HotendRack | None:
+    """The printer's rack for a slice of ``profile``; None when no hotend on it can be sliced for.
+
+    A position with nothing to slice for – no hotend, one the printer has not read, a flow the
+    profile has no variant for – keeps its place as a hotend of another size: the slicer leaves
+    those out, and the hotends after it keep their numbers (measured on the 02.09.02.65 CLI)."""
+    want = profile.diameters[0]
+    elsewhere = "0.4" if same_size(want, 0.2) else "0.2"
+    volume_types, diameters, fits = [], [], False
+    for hotend in printer.positions:
+        name = flow_name(hotend.flow) if hotend is not None else None
+        if hotend is None or hotend.diameter is None or not _usable(profile, 1, name):
+            volume_types.append(STANDARD)
+            diameters.append(elsewhere)
+            continue
+        volume_types.append(name)
+        diameters.append(f"{hotend.diameter:g}")
+        fits = fits or same_size(hotend.diameter, want)
+    return HotendRack(printer.printer_id, tuple(volume_types), tuple(diameters)) if fits else None
+
+
+def _is_its_colour(filament: SpoolFilament, colour: str | None) -> bool:
+    """Whether a spool's colour is the filament's: the same, or one no eye tells from it, as a
+    forced colour match has it (``forced_colors_match``, #3763) – but a clear spool is not a black one."""
+    wanted, seen = filament.colour_key, color_match_key(colour)
+    return bool(wanted) and (wanted == seen or (wanted[6:] == seen[6:] and forced_colors_match(wanted, seen)))
+
+
+def _spool_rank(filament: SpoolFilament, source: FeedSource) -> tuple:
+    """How a spool of its material suits a filament, the best first, as the router ranks the trays:
+    its own colour, a tray the printer feeds by itself, its own profile (another one is refused
+    where the job's owner asks for that), then the nearest colour."""
+    own = _is_its_colour(filament, source.rule_color)
+    other_profile = bool(filament.variant and source.rule_variant and source.rule_variant != filament.variant)
+    distance = -color_quality(filament.colour_key, source.rule_color)
+    return not own, source.feed_block is not None, own and other_profile, distance, other_profile
+
+
+#: The rank of a filament with no spool of its material: as one of another colour that waits for a hand.
+_NO_SPOOL = (True, True, False, 0, False)
+
+
+@dataclass(frozen=True)
+class _RackView:
+    """One printer's rack as the filaments of a slice see it."""
+
+    rack: HotendRack
+    #: The hotends of the profile's size, positions from 1, by their flow.
+    hotends: dict[str, list[int]]
+    #: Per filament, by the flow of the hotend they feed: the spools of its material that suit it
+    #: best – how well (``_spool_rank``) and the hotends they feed.
+    spools: tuple[dict[str, tuple[tuple, set[int]]], ...]
+    #: What ``suits`` has worked out, per filament and flows.
+    asked: dict[tuple[int, frozenset[str]], tuple[int, ...]] = field(default_factory=dict, compare=False)
+
+    def best(self, slot: int, flows: frozenset[str]) -> tuple[tuple | None, tuple[int, ...]]:
+        """How well the spool suits filament ``slot`` that suits it best on a hotend of ``flows``,
+        and the hotends such spools feed; (None, ()) with no spool of its material there."""
+        offers = [offer for flow, offer in self.spools[slot - 1].items() if flow in flows]
+        best = min((rank for rank, _positions in offers), default=None)
+        return best, tuple(sorted(p for rank, positions in offers if rank == best for p in positions))
+
+    def suits(self, slots: Iterable[int], flows: Sequence[frozenset[str]]) -> tuple[int, ...]:
+        """How this printer suits the filaments ``slots`` cut for ``flows``, the best first: a hotend
+        for the most of them, a spool for the most, the most of their own colours, the nearest
+        colours for the rest, their own profiles. Without a hotend or a spool of the material – one of
+        another colour that waits for a hand is none – it prints nothing of the plate, whatever else
+        it holds."""
+        return tuple(map(sum, zip(*(self._suits_one(slot, flows[slot - 1]) for slot in slots), strict=True)))
+
+    def _suits_one(self, slot: int, flows: frozenset[str]) -> tuple[int, ...]:
+        if (known := self.asked.get((slot, flows))) is None:
+            other, by_hand, profile, distance, any_profile = self.best(slot, flows)[0] or _NO_SPOOL
+            far, shade = (distance, 0) if other else (0, distance)
+            no_hotend = not flows & self.hotends.keys()
+            known = (no_hotend, other and by_hand, other, by_hand, far, profile, shade, any_profile)
+            self.asked[slot, flows] = known
+        return known
+
+
+def _rack_view(rack: HotendRack, printer: PrinterNozzles, want, filaments: Sequence[SpoolFilament]) -> _RackView:
+    flow_at = {
+        position: name
+        for position, (name, size) in enumerate(zip(rack.volume_types, rack.diameters, strict=True), start=1)
+        if same_size(size, want)
+    }
+    hotends: dict[str, list[int]] = {}
+    for position, name in flow_at.items():
+        hotends.setdefault(name, []).append(position)
+    spools = []
+    for filament in filaments:
+        best: dict[str, tuple[tuple, set[int]]] = {}
+        for source in printer.sources if filament.material is not None else ():
+            position = source.rack_addr + 1 if source.rack_addr is not None else None
+            if position not in flow_at or not filament_types_compatible(source.material, filament.material):
+                continue
+            rank, flow = _spool_rank(filament, source), flow_at[position]
+            if flow not in best or rank < best[flow][0]:
+                best[flow] = (rank, set())
+            if rank == best[flow][0]:
+                best[flow][1].add(position)
+        spools.append(best)
+    return _RackView(rack, hotends, tuple(spools))
+
+
+#: How many times one group of shared filaments asks a printer about a plate, at most.
+_MOST_ASKED = 20_000
+
+
+def _flows_to_cut(
+    views: Sequence[_RackView], plates: Iterable[set[int]], flows: Sequence[frozenset[str]]
+) -> tuple[tuple[int, ...], list[frozenset[str]]]:
+    """The flows each filament is cut for, out of ``flows``, and how well the plates are then served.
+
+    A plate is a job of its own and prints on the printer that suits it best, so its filaments are
+    cut for the hotends their spools feed there. A filament several plates print is cut once, so the
+    flows of those are chosen first, together and for all their plates: the fewest plates wait, the
+    most have all their own colours, then as ``_RackView.suits`` says. Decided plate by plate or one
+    filament after the other, a plate waited on every printer though one cut served them all. Only a
+    slice too large for that (``_MOST_ASKED``) takes them in groups."""
+    flows, plates = list(flows), [tuple(sorted(plate)) for plate in plates if plate]
+    known: dict[tuple, tuple] = {}
+
+    def served(plates: Iterable[tuple[int, ...]], flows: Sequence[frozenset[str]]) -> tuple[int, ...]:
+        ranks = []
+        for slots in plates:
+            key = slots, tuple(flows[slot - 1] for slot in slots)
+            if key not in known:
+                rank = min(view.suits(slots, flows) for view in views)
+                known[key] = (any(rank[:2]), any(rank[:3]), *rank)
+            ranks.append(known[key])
+        return tuple(map(sum, zip(*ranks, strict=True)))
+
+    hotends = Counter(flow for view in views for flow, positions in view.hotends.items() for _ in positions)
+    printing = Counter(slot for slots in plates for slot in slots)
+    shared = [slot for slot, count in sorted(printing.items()) if count > 1 and flows[slot - 1]]
+    while shared:
+        group, cuts = [], len(views) * len(plates)
+        while shared and (not group or cuts * len(flows[shared[0] - 1]) <= _MOST_ASKED):
+            cuts *= len(flows[shared[0] - 1])
+            group.append(shared.pop(0))
+        theirs = [slots for slots in plates if not set(group).isdisjoint(slots)]
+
+        def with_cut(cut: Sequence[str], group=group, flows=flows) -> list[frozenset[str]]:
+            flows = list(flows)
+            for slot, flow in zip(group, cut, strict=True):
+                flows[slot - 1] = frozenset({flow})
+            return flows
+
+        def cost(cut: Sequence[str], theirs=theirs, with_cut=with_cut) -> tuple:
+            return served(theirs, with_cut(cut)), -sum(hotends[flow] for flow in cut), -cut.count(STANDARD), cut
+
+        flows = with_cut(min(product(*(sorted(flows[slot - 1]) for slot in group)), key=cost))
+    result = served(plates, flows)
+    for slots in plates:
+        view = min(views, key=lambda view, slots=slots: view.suits(slots, flows))
+        for slot in slots:
+            positions = view.best(slot, flows[slot - 1])[1]
+            fed = {flow for flow, at in view.hotends.items() if not set(at).isdisjoint(positions)}
+            flows[slot - 1] = flows[slot - 1] & frozenset(fed or view.hotends) or flows[slot - 1]
+    return result, flows
+
+
+def _place_filaments(
+    view: _RackView, flows: Sequence[frozenset[str]], plates: Sequence[set[int]], first: int
+) -> tuple[tuple[int, ...], frozenset[int]]:
+    """A hotend per filament, from 1, and the filaments on the hotend their own spool feeds. A direct
+    rack prints a filament from the hotend its tray feeds, so that is the one to cut it for.
+
+    A filament with no spool there takes a hotend of a flow it is cut for (``_flows_to_cut``), the
+    one its material's nearest colour feeds, else of the flow most hotends are – a hotend of its own
+    where the plates allow it: two on one are purged between.
+
+    The filaments no plate is known to print come last, beside all of them (a slice of every plate
+    does not know its support filament); one with no hotend takes ``first``: the slicer refuses a
+    list with a gap."""
+    placed: dict[int, int] = {}
+    printed = set().union(*plates) if plates else set()
+    fit, spool, near = {}, {}, {}
+    for slot, wanted in enumerate(flows, start=1):
+        fit[slot] = sorted(p for flow, positions in view.hotends.items() if flow in wanted for p in positions)
+        rank, near[slot] = view.best(slot, wanted)
+        spool[slot] = near[slot] if rank is not None and not rank[0] else ()
+
+    def order(slot: int) -> tuple:
+        return slot not in printed, not spool[slot], len(spool[slot] or fit[slot]), slot
+
+    for slot in sorted((slot for slot in fit if fit[slot]), key=order):
+        beside = (set().union(*(plate for plate in plates if slot in plate)) or printed) - {slot}
+
+        def rank_of(position: int, slot=slot, beside=beside) -> tuple:
+            name = view.rack.volume_types[position - 1]
+            return (
+                sum(placed.get(other) == position for other in beside),
+                position not in near[slot],
+                -len(view.hotends[name]),
+                name != STANDARD,
+                position,
+            )
+
+        placed[slot] = min(spool[slot] or fit[slot], key=rank_of)
+    return tuple(placed.get(slot, first) for slot in fit), frozenset(slot for slot in fit if spool[slot])
+
+
+def plan_rack(
+    profile: ProfileExtruders | None,
+    printers: Sequence[PrinterNozzles],
+    filaments: Sequence[SpoolFilament],
+    needs: Sequence[frozenset[str]],
+    plates: Sequence[set[int]],
+    *,
+    slicer: str,
+    log: list[str],
+) -> HotendRack | None:
+    """The rack one slice is told about and the hotend each filament is cut for; None for any
+    printer without a direct rack.
+
+    One rack goes out for all the plates: the one with whose flows the plates are served best
+    (``_flows_to_cut``), then the one that suits all the filaments best itself, then the first read.
+    ``needs``: per filament the flows its profile has settings for, empty when not known. The
+    slicer slices a filament whose hotend is not there for Standard and says nothing, so a farm
+    with the TPU285 hotend on one H3C gets that H3C's rack for a TPU 2.85 mm slice; when no rack
+    has it, the hotends are left to the slicer. ``plates``: the filaments each plate prints."""
+    if profile is None or not profile.direct_rack or slicer == "orcaslicer":
+        return None
+    want = profile.diameters[0]
+    printed = sorted(set().union(*plates)) if plates else []
+    views = []
+    for printer in printers:
+        if not printer.positions:
+            log.append(f"printer {printer.printer_id} has not reported its rack")
+            continue
+        if len(printer.positions) != profile.rack_slots:
+            log.append(
+                f"printer {printer.printer_id} reports {len(printer.positions)} rack positions, the profile has "
+                f"{profile.rack_slots}: its rack is not sent"
+            )
+            continue
+        if (rack := _rack_report(profile, printer)) is None:
+            log.append(f"printer {printer.printer_id} has no hotend of the profile's size on its rack")
+            continue
+        views.append(_rack_view(rack, printer, want, filaments))
+    if not views:
+        return None
+    # What a rack lets the plates be cut for is its set of flows, whichever printer has it.
+    cuts = {}
+    for view in views:
+        offered = frozenset(view.hotends)
+        if offered not in cuts:
+            cuts[offered] = _flows_to_cut(views, plates, [frozenset(need or offered) & offered for need in needs])
+
+    def rack_rank(view: _RackView) -> tuple:
+        served, flows = cuts[frozenset(view.hotends)]
+        return served, view.suits(printed, flows)
+
+    view = min(views, key=rack_rank)
+    flows, rack = cuts[frozenset(view.hotends)][1], view.rack
+    log.append(f"the rack of printer {rack.printer_id}: {', '.join(rack.volume_types)}")
+    missing = [slot for slot in printed if not flows[slot - 1]]
+    for slot in missing:
+        log.append(f"the rack has no hotend filament {slot} needs ({', '.join(sorted(needs[slot - 1]))})")
+    if missing:
+        return rack
+    for slot in set(range(1, len(filaments) + 1)) - set(printed):
+        holders = [v for v in (view, *views) if v.best(slot, flows[slot - 1])[0] is not None]
+        flows = _flows_to_cut(holders[:1] or [view], [{slot}], flows)[1]
+    placed, by_spool = _place_filaments(view, flows, plates, min(p for ps in view.hotends.values() for p in ps))
+    for slot in printed:
+        position = placed[slot - 1]
+        holder = next((v for v in (view, *views) if v.best(slot, flows[slot - 1])[0] is not None), None)
+        near = (
+            f"for a spool of its material on printer {holder.rack.printer_id}"
+            if holder
+            else "no spool of its material on a hotend of that flow and size"
+        )
+        why = "its spool's" if slot in by_spool else near
+        log.append(f"filament {slot}: hotend {position}, {rack.volume_types[position - 1]} ({why})")
+    return replace(rack, filaments=placed, by_spool=by_spool)
+
+
+# --- the filament map (§8, §9) -------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -521,6 +837,11 @@ class MapDecision:
 
 def _plain_dual(profile: ProfileExtruders | None) -> bool:
     return profile is not None and profile.count == 2 and profile.rack_extruder is None
+
+
+def _rack_dual(profile: ProfileExtruders | None) -> bool:
+    """An H2C: the fixed hotend on the left, the rack on the right."""
+    return profile is not None and profile.count == 2 and profile.rack_extruder is not None
 
 
 def _closed_sides(profile: ProfileExtruders, printers: Sequence[PrinterNozzles]) -> frozenset[int]:
@@ -570,17 +891,66 @@ def _spool_sides(
 ) -> set[int] | None:
     """The sides the matching spools sit on, on every printer; None when a matching spool names no nozzle."""
     side_of = {mqtt: extruder for extruder, mqtt in enumerate(profile.physical_map, start=1)}
+    matching = [
+        source
+        for printer in printers
+        for source in printer.sources
+        if filament_types_compatible(source.material, filament.material) and _is_its_colour(filament, source.rule_color)
+    ]
+    # The very same colour first, on whichever printer: the router ranks the printers by it too.
+    same = [source for source in matching if color_match_key(source.rule_color) == filament.colour_key]
     sides: set[int] = set()
-    for printer in printers:
-        for source in printer.sources:
-            if not filament_types_compatible(source.material, filament.material):
-                continue
-            if color_match_key(source.rule_color) != filament.colour_key:
-                continue
-            if not source.nozzles:
-                return None
-            sides.update(side_of.get(n, -1) for n in source.nozzles)
+    for source in same or matching:
+        if not source.nozzles:
+            return None
+        sides.update(side_of.get(n, -1) for n in source.nozzles)
     return sides
+
+
+def _of_another_size(profile: ProfileExtruders, printer: PrinterNozzles, extruder: int) -> bool:
+    """Whether everything on a side of an H2C is read and of another size than the profile's."""
+    if extruder == profile.rack_extruder:
+        hotends = list(printer.rack)
+    else:
+        head = printer.heads.get(profile.physical_map[extruder - 1])
+        hotends = [head] if head is not None else []
+    sizes = [h.diameter for h in hotends]
+    want = profile.diameters[extruder - 1]
+    return bool(sizes) and all(size is not None and not same_size(size, want) for size in sizes)
+
+
+def _one_filament_side(
+    profile: ProfileExtruders,
+    filaments: list[SpoolFilament],
+    manual: dict[int, list[int]],
+    plate: int,
+    used: dict[int, set[int] | None],
+    printers: Sequence[PrinterNozzles],
+) -> tuple[int, int] | None:
+    """(slot, side) of the only filament an H2C slice prints, when its spools sit on one side on
+    every printer (upstream #4074); None leaves the slicer's own choice, the left hotend.
+
+    One filament takes one rack hotend, which the dispatch names; several would need a hotend
+    each, which the print command cannot say, so they are not placed. A plate with a filament
+    map of its own keeps it."""
+    if manual if plate == 0 else plate in manual:
+        return None
+    every = set(range(1, len(filaments) + 1))
+    plates = [used.get(plate)] if plate else list(used.values()) or [None]
+    printed = set().union(*(every if slots is None else slots & every for slots in plates))
+    if len(printed) != 1:
+        return None
+    slot = next(iter(printed))
+    filament = filaments[slot - 1]
+    if filament.material is None or not filament.colour_key:
+        return None
+    sides = _spool_sides(profile, filament, printers)
+    if sides is None or len(sides) != 1:
+        return None
+    side = next(iter(sides))
+    if side not in (1, 2) or any(_of_another_size(profile, printer, side) for printer in printers):
+        return None
+    return slot, side
 
 
 def plan_filament_map(
@@ -608,7 +978,20 @@ def plan_filament_map(
     if not _plain_dual(profile):
         if any(pick for pick in picks):
             raise HTTPException(422, MAP_PROFILE_REFUSAL)
-        return MapDecision(None, frozenset(), frozenset(), None, False, True, (), (None,) * count)
+        placed = _one_filament_side(profile, filaments, manual, plate, used, printers) if _rack_dual(profile) else None
+        if placed is None:
+            return MapDecision(None, frozenset(), frozenset(), None, False, True, (), (None,) * count)
+        slot, side = placed
+        return MapDecision(
+            sent=tuple(side if i == slot else 1 for i in range(1, count + 1)),
+            steps=frozenset({"spool"}),
+            closed=frozenset(),
+            retry=None,
+            retry_allowed=True,
+            embedded_retry_allowed=True,
+            log=(f"filament {slot}: {_side(profile, side)} (its spool sits on that side on every printer)",),
+            reasons=tuple("spool" if i == slot else None for i in range(1, count + 1)),
+        )
 
     log: list[str] = []
     printed_slots = used.get(plate) if plate else None
@@ -688,7 +1071,7 @@ def plan_filament_map(
 def used_extruders(decision: MapDecision, profile: ProfileExtruders, printed: set[int]) -> frozenset[int]:
     """The extruders a slice prints with (§6): a sent map's sides of the printed filaments;
     without one, every extruder of the profile."""
-    if decision.sent is not None and _plain_dual(profile):
+    if decision.sent is not None and profile.count == 2:
         return frozenset(decision.sent[s - 1] for s in printed if 1 <= s <= len(decision.sent))
     return frozenset(range(1, profile.count + 1))
 
@@ -769,6 +1152,8 @@ class NozzlePlan:
     maps: dict[int, MapDecision]
     log: tuple[str, ...]
     flow_sources: tuple[tuple[str, int | None], ...] = ()
+    #: A direct rack's hotends, sent in place of the flow.
+    rack: HotendRack | None = None
     explicit_flow: bool = False
     #: The names of the printers the plan read, for the preview.
     printer_names: dict[int, str] = field(default_factory=dict)
@@ -846,15 +1231,29 @@ async def _spool_filament(service, filament_json: str, colour: str | None) -> Sp
     except SlicerApiUnavailableError:
         values = None
     material = None
+    variant = _first(values.get("filament_id")) if isinstance(values, dict) else None
     if isinstance(values, dict) and _first(values.get("filament_type")):
-        material = routing_filament_type(_first(values.get("filament_type")), _first(values.get("filament_id")))
+        material = routing_filament_type(_first(values.get("filament_type")), variant)
     else:
-        from backend.app.services.orca_profiles import _parse_material_from_name
-
         name = data.get("name") or data.get("inherits")
         if isinstance(name, str) and not _SUPPORT_WORD.search(name):
-            material = _parse_material_from_name(name)
-    return SpoolFilament(material or None, colour_key)
+            material = filament_type_in_name(name)
+    return SpoolFilament(material or None, colour_key, variant or None)
+
+
+async def _filament_flows(service, filament_json: str, printer_values: dict | None) -> frozenset[str]:
+    """The flows a filament's profile has settings for on a direct rack's extruder
+    (``filament_extruder_variant``), empty when it does not say."""
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+
+    try:
+        values = (await service.resolve_profile(filament_json, "filament")).values
+    except SlicerApiUnavailableError:
+        values = None
+    listed = values.get("filament_extruder_variant") if isinstance(values, dict) else None
+    names = {str(entry).strip() for entry in listed} if isinstance(listed, list) else set()
+    extruder_type = _extruder_type(printer_values or {}, 0)
+    return frozenset(name for name in FLOW_NAMES if f"{extruder_type} {name}" in names)
 
 
 def _sidecar_gate(
@@ -930,7 +1329,7 @@ async def build_plan(
     ``slot_map``: slots added before the file's mixes (G01·Н §13) – ``source_3mf`` is the ORIGINAL,
     and what is read of it (the plates' slots and own maps) is put in the slice's numbering."""
     from backend.app.services.slicer_3mf_convert import plate_manual_maps
-    from backend.app.services.slicer_api import SlicerApiUnavailableError
+    from backend.app.services.slicer_api import SIDECAR_RACK_VERSION, SlicerApiUnavailableError
 
     log: list[str] = []
     profile = None
@@ -976,8 +1375,8 @@ async def build_plan(
         return every if slots is None else slots & every
 
     filaments = [SpoolFilament(None, "")] * count
-    if _plain_dual(profile) and printers:
-        wanted = set().union(*(printed(p) for p in plates)) if plates else every
+    wanted = set().union(*(printed(p) for p in plates)) if plates else every
+    if profile is not None and (profile.count == 2 or profile.direct_rack) and printers:
         for slot in sorted(wanted):
             colour = filament_colours[slot - 1] if slot - 1 < len(filament_colours) else None
             filaments[slot - 1] = await _spool_filament(service, filament_jsons[slot - 1], colour)
@@ -1004,14 +1403,31 @@ async def build_plan(
         project_flow=project_flow,
     )
     log.extend(flow.log)
-    if flow.names is not None or any(d.sent is not None for d in maps.values()):
+    # A flow a person named stands: beside a rack the slicer would take the rack's hotends (measured).
+    rack = None
+    if profile is not None and profile.direct_rack and printers and not flow.explicit:
+        needs = [
+            await _filament_flows(service, filament_jsons[slot - 1], printer_values) if slot in wanted else frozenset()
+            for slot in range(1, count + 1)
+        ]
+        printed_sets = [printed(p) for p in (sorted(used) if 0 in plates and used else plates)]
+        rack = plan_rack(profile, printers, filaments, needs, printed_sets, slicer=slicer, log=log)
+    if flow.names is not None or rack is not None or any(d.sent is not None for d in maps.values()):
         answered, version = await service.health_version()
         flow, maps = _sidecar_gate(version or 0, answered, flow, maps, profile, log)
+        if rack is not None and (not answered or (version or 0) < SIDECAR_RACK_VERSION):
+            if answered:
+                log.append(f"the slicer sidecar (version {version or 'unknown'}) is too old for the rack's hotends")
+            rack = None
+        if rack is not None:
+            # The rack says it all, the extruder's flow too.
+            flow = FlowDecision(None, False, flow.log)
     return NozzlePlan(
         flow=flow.names,
         maps=maps,
         log=tuple(log),
         flow_sources=flow.sources if flow.names is not None else (),
+        rack=rack,
         explicit_flow=flow.explicit,
         printer_names=names,
         profile=profile,

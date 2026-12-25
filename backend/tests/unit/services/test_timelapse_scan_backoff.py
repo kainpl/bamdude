@@ -10,6 +10,7 @@ import pytest
 
 from backend.app.services import bambu_ftp, timelapse_files
 from backend.app.services.bambu_ftp import LISTING_COMPLETE, LISTING_SLOW, LISTING_UNAVAILABLE, DirectoryListing
+from backend.tests.card_walk import walk_over
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +38,7 @@ def card(monkeypatch):
             reason="timeout" if state.refused else None,
         )
 
-    monkeypatch.setattr("backend.app.services.bambu_ftp.list_directory_async", listing)
+    monkeypatch.setattr("backend.app.services.bambu_ftp.walk_directories_async", walk_over(listing))
     monkeypatch.setattr(timelapse_files, "_supports_internal_timelapse", lambda printer: False)
     return state
 
@@ -97,7 +98,7 @@ async def test_list_timeout_backs_off_only_automatic_scans(monkeypatch):
         calls.append(directory)
         return DirectoryListing(directory, outcome, reason="timeout" if outcome == LISTING_SLOW else None)
 
-    monkeypatch.setattr("backend.app.services.bambu_ftp.list_directory_async", listing)
+    monkeypatch.setattr("backend.app.services.bambu_ftp.walk_directories_async", walk_over(listing))
     monkeypatch.setattr(timelapse_files, "_supports_internal_timelapse", lambda _: False)
     printer = _printer()
     await timelapse_files.list_timelapse_videos(printer, automatic=True)
@@ -144,4 +145,4 @@ async def test_550_parent_list_failure_backs_off_and_manual_answer_clears_it(mon
     assert await timelapse_files.list_timelapse_videos(printer) == ([], None)
     assert timelapse_files.last_listing_answered(printer.id)
     await timelapse_files.list_timelapse_videos(printer, automatic=True)
-    assert factory.call_count == 1 + 2 * len(timelapse_files.FTP_TIMELAPSE_DIRS)
+    assert factory.call_count == 1 + 2  # one session a walk, whatever the number of directories

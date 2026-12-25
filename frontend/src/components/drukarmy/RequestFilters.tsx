@@ -7,7 +7,10 @@ import { api, type DrukArmyRequestFilters } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../Button';
 import { Collapsible } from '../Collapsible';
-import { FILTER_KEYS, SIZE_MAX, type ChosenFilters, type FilterKey } from './filterKeys';
+import { Select } from '../Select';
+import { formatWeight } from '../../utils/weight';
+import { useFarmFilament, type FarmFilament } from './farmFilament';
+import { FILTER_KEYS, SIZE_MAX, WEIGHT_MAX, type ChosenFilters, type FilterKey } from './filterKeys';
 import { DRUKARMY_COLORS, DRUKARMY_DIFFICULTIES, DRUKARMY_NOZZLES, useLabels } from './requestText';
 
 interface Option {
@@ -16,12 +19,13 @@ interface Option {
   count?: number | null;
 }
 
-/** A size typed here goes to the address on Enter or on leaving the field. */
-function SizeInput({ value, label, onCommit }: { value: string; label: string; onCommit: (value: string) => void }) {
+/** A number typed here goes to the address on Enter or on leaving the field. */
+function NumberInput({ value, label, min, max, onCommit }: { value: string; label: string; min: number; max: number; onCommit: (value: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
-    const next = /^[0-9]{1,5}$/.test(draft.trim()) ? String(Math.min(Number(draft), SIZE_MAX)) : '';
+    const typed = /^[0-9]{1,9}$/.test(draft.trim()) ? Number(draft) : null;
+    const next = typed !== null && typed >= min ? String(Math.min(typed, max)) : '';
     setDraft(next);
     if (next !== value) onCommit(next);
   };
@@ -40,9 +44,46 @@ function SizeInput({ value, label, onCommit }: { value: string; label: string; o
   );
 }
 
+const sameValues = (a: string[], b: string[]) => a.length === b.length && a.every((value) => b.includes(value));
+
+/** The filament left on the farm: a pick asks for the requests whose minimum batch it is enough for. */
+function FarmFilamentSelect({
+  stock,
+  chosen,
+  onChange,
+}: {
+  stock: FarmFilament[];
+  chosen: ChosenFilters;
+  onChange: (change: Partial<ChosenFilters>) => void;
+}) {
+  const { t } = useTranslation();
+  const label = useLabels();
+  // Nothing remembers the pick: it is shown while the address still asks for just that.
+  const picked = stock.find(({ asks }) => (Object.keys(asks) as (keyof typeof asks)[]).every((key) => sameValues(asks[key], chosen[key])));
+  return (
+    <Select
+      size="sm"
+      className="w-full min-w-0"
+      value={picked?.key ?? ''}
+      aria-label={t('drukarmyRequests.filters.farmFilament')}
+      data-hint={t('drukarmyRequests.filters.farmFilamentHint')}
+      onChange={(event) =>
+        onChange(stock.find(({ key }) => key === event.target.value)?.asks ?? { material: [], color: [], batch_weight_max: [] })
+      }
+    >
+      <option value="">{t('drukarmyRequests.filters.farmFilamentPick')}</option>
+      {stock.map(({ key, material, color, grams }) => (
+        <option key={key} value={key}>
+          {`${color ? `${material}, ${label.color(color).toLowerCase()}` : material} – ${formatWeight(grams, t)}`}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 /**
- * What DrukArmy's own site narrows its requests by. The choice lives in the address, so this
- * only reads it (`chosen`) and says what it becomes (`onChange`).
+ * What DrukArmy's own site narrows its requests by, and the weight of the minimum batch beside it.
+ * The choice lives in the address, so this only reads it (`chosen`) and says what it becomes (`onChange`).
  */
 export function RequestFilters({
   available,
@@ -55,13 +96,14 @@ export function RequestFilters({
   /** DrukArmy may count for several seconds: the panel says that more of it is coming. */
   loading: boolean;
   chosen: ChosenFilters;
-  onChange: (key: FilterKey, values: string[]) => void;
+  onChange: (change: Partial<ChosenFilters>) => void;
   onReset: () => void;
 }) {
   const { t } = useTranslation();
   const label = useLabels();
   const { hasPermission } = useAuth();
   const printers = useQuery({ queryKey: ['printers'], queryFn: api.getPrinters, enabled: hasPermission('printers:read') });
+  const stock = useFarmFilament(available?.materials);
 
   const box = (key: FilterKey, { value, label: text, count }: Option) => {
     const values = chosen[key];
@@ -71,7 +113,7 @@ export function RequestFilters({
         <input
           type="checkbox"
           checked={checked}
-          onChange={() => onChange(key, checked ? values.filter((entry) => entry !== value) : [...values, value])}
+          onChange={() => onChange({ [key]: checked ? values.filter((entry) => entry !== value) : [...values, value] })}
         />
         <span className="min-w-0 break-words">{text}</span>
         {typeof count === 'number' && <span className="text-bambu-gray">{count}</span>}
@@ -84,11 +126,19 @@ export function RequestFilters({
       {content}
     </fieldset>
   );
+  const number = (key: FilterKey, text: string, min: number, max: number) => (
+    <NumberInput value={chosen[key][0] ?? ''} label={text} min={min} max={max} onCommit={(value) => onChange({ [key]: value ? [value] : [] })} />
+  );
   /** A long list stays closed until it is wanted, or until something in it is chosen. */
   const longGroup = (key: FilterKey, title: string, options: Option[]) => (
     <Collapsible
       defaultOpen={chosen[key].length > 0}
-      summary={<span className="text-sm font-medium text-bambu-gray">{title}</span>}
+      summary={
+        <span className="text-sm font-medium text-bambu-gray">
+          {title}
+          {chosen[key].length > 0 && <span className="ml-1.5 text-bambu-green">{chosen[key].length}</span>}
+        </span>
+      }
     >
       <div role="group" aria-label={title} className="space-y-1.5 pt-1.5">
         {options.map((option) => box(key, option))}
@@ -125,11 +175,19 @@ export function RequestFilters({
       )}
       {materials.length > 0 && group(t('drukarmyRequests.facts.material'), materials.map((option) => box('material', option)))}
       {group(
+        t('drukarmyRequests.filters.minimumBatch'),
+        <>
+          {number('batch_weight_max', t('drukarmyRequests.filters.to'), 1, WEIGHT_MAX)}
+          {stock.length > 0 && <FarmFilamentSelect stock={stock} chosen={chosen} onChange={onChange} />}
+        </>,
+        t('drukarmyRequests.filters.minimumBatchHint'),
+      )}
+      {group(
         t('drukarmyRequests.filters.modelSize'),
         <div className="flex items-center gap-2">
-          <SizeInput value={chosen.size_min[0] ?? ''} label={t('drukarmyRequests.filters.from')} onCommit={(value) => onChange('size_min', value ? [value] : [])} />
+          {number('size_min', t('drukarmyRequests.filters.from'), 0, SIZE_MAX)}
           <span className="text-bambu-gray">–</span>
-          <SizeInput value={chosen.size_max[0] ?? ''} label={t('drukarmyRequests.filters.to')} onCommit={(value) => onChange('size_max', value ? [value] : [])} />
+          {number('size_max', t('drukarmyRequests.filters.to'), 0, SIZE_MAX)}
         </div>,
       )}
       {models.length > 0 &&

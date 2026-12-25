@@ -14,6 +14,7 @@ from backend.app.utils.tag_normalization import (
     normalize_tag_uid as _normalize_tag_uid,
     normalize_tray_uuid as _normalize_tray_uuid,
 )
+from backend.app.utils.tray_ids import EXTERNAL_AMS_ID, as_int, external_slot_index, is_external_id
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,40 @@ def is_bambu_tag(tag_uid: str, tray_uuid: str, tray_info_idx: str) -> bool:
     uuid_valid = bool(uuid) and uuid != ZERO_TRAY_UUID and uuid != "0" * len(uuid)
     has_preset = bool(tray_info_idx)
     return uuid_valid or (is_valid_tag(tag_uid, tray_uuid) and has_preset)
+
+
+def external_unit(raw_data: object) -> dict:
+    """The printer's external inputs as one AMS-shaped unit, 255, each under its stored index.
+
+    ``vt_tray`` names its inputs by global id (247..255); an assignment is stored as
+    ``(255, index)``. The trays are copies: the report itself keeps its ids.
+    """
+    inputs = raw_data.get("vt_tray") if isinstance(raw_data, dict) else None
+    if isinstance(inputs, dict):
+        inputs = [inputs]
+    trays = []
+    for tray in inputs if isinstance(inputs, list) else []:
+        input_id = as_int(tray.get("id")) if isinstance(tray, dict) else None
+        if is_external_id(input_id):
+            trays.append({**tray, "id": external_slot_index(input_id)})
+    return {"id": EXTERNAL_AMS_ID, "tray": trays}
+
+
+def tagged_external_units(raw_data: object) -> list[dict]:
+    """The external inputs whose spool's tag the printer read, as units to walk beside the AMS ones.
+
+    A spool in an AMS 3H dryer slot that feeds its hotend through the bypass inlet is
+    reported on that hotend's external input, tag and all, and its AMS slot reads empty
+    (upstream #3992): whatever reads tags out of AMS units reads these too. An input
+    without a tag is not here -- its spool is assigned by hand, on every printer.
+    """
+    unit = external_unit(raw_data)
+    trays = [
+        tray
+        for tray in unit["tray"]
+        if tray.get("tray_type") and is_valid_tag(tray.get("tag_uid") or "", tray.get("tray_uuid") or "")
+    ]
+    return [{**unit, "tray": trays}] if trays else []
 
 
 async def create_spool_from_tray(db: AsyncSession, tray_data: dict) -> Spool:
@@ -577,8 +612,9 @@ async def auto_assign_spool(
     (``services/tag_preset``, C33, upstream #3514) -- what #3514 asks for.
 
     ``live_tray`` is the tray a caller already read and checked for this slot
-    (the link-tag and from-slot routes, upstream #3658); without it the tray is
-    looked up in the AMS units.
+    (the link-tag and from-slot routes, upstream #3658, and the AMS pass, whose
+    tray may be an external input's); without it the tray is looked up in the
+    AMS units.
     """
     # Get current tray state for fingerprint
     fingerprint_color = None

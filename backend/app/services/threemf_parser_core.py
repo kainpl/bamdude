@@ -10,6 +10,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree as ET
 
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.mixed_filaments import plate_mix_components
 from backend.app.utils.threemf_tools import (
     extract_nozzle_mapping_from_3mf,
@@ -534,8 +535,6 @@ class ThreeMFParser:
     def _parse_3dmodel(self, zf: zipfile.ZipFile):
         """Parse 3D/3dmodel.model for MakerWorld metadata."""
         try:
-            import html
-
             model_path = "3D/3dmodel.model"
             if model_path not in zf.namelist():
                 return
@@ -555,12 +554,7 @@ class ThreeMFParser:
                 # trick `ThreeMFCardParser` uses). Without this a Title like
                 # "Foo & Bar" lands in the DB as raw "Foo &amp; Bar" and React
                 # double-escapes it on render to "Foo &amp;amp; Bar" (#1658).
-                decoded = value.strip()
-                prev = None
-                while prev != decoded:
-                    prev = decoded
-                    decoded = html.unescape(decoded)
-                makerworld_fields[name] = decoded
+                makerworld_fields[name] = unescape_markup(value.strip())
 
             # Check for direct MakerWorld URL in content
             url_pattern = r'https?://makerworld\.com/[^\s<>"\']+/models/(\d+)'
@@ -1130,7 +1124,23 @@ def read_total_layers(zf: zipfile.ZipFile, gcode_path: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
+def _plates_with_objects(zf: zipfile.ZipFile) -> list[int]:
+    """The plates of a project that hold objects, by its own settings; ``[]`` for one plate or none."""
+    if "Metadata/model_settings.config" not in zf.namelist():
+        return []
+    try:
+        plates = read_model_settings(zf).findall(".//plate")
+    except Exception:  # noqa: BLE001 — a settings file that does not parse names no plate
+        return []
+    indices = set()
+    for plate in plates:
+        number = plate.find("metadata[@key='plater_id']")
+        if number is not None and (number.get("value") or "").isdigit() and plate.find("model_instance") is not None:
+            indices.add(int(number.get("value") or 0))
+    return sorted(indices) if len(indices) > 1 else []
+
+
+def parse_plates_from_3mf(zf: zipfile.ZipFile, *, project_plates: bool = False) -> list[dict]:
     """Build the full per-plate metadata list for one 3MF.
 
     Returns a list of dicts ready for the ``/library/files/{id}/plates`` /
@@ -1152,7 +1162,9 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
         ``exclude_object`` (file-global, copied per-plate).
 
     Returns ``[]`` when the 3MF has no recognisable plate metadata
-    (corrupt / source-only without slicing).
+    (corrupt / source-only without slicing). With ``project_plates``, a project
+    whose plates only ``model_settings.config`` names (*Assemble project* writes
+    no pictures) answers those that hold objects, when they are several.
     """
     namelist = zf.namelist()
 
@@ -1184,6 +1196,8 @@ def parse_plates_from_3mf(zf: zipfile.ZipFile) -> list[dict]:
                 continue
             seen.add(idx)
             plate_indices.append(idx)
+        if not plate_indices and project_plates:
+            plate_indices = _plates_with_objects(zf)
 
     if not plate_indices:
         return []

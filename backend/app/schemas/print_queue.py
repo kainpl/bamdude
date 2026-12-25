@@ -520,6 +520,8 @@ class QueueTodoFilament(BaseModel):
     short_trays: list[QueueTodoShortTray] = []
     # What the job prints of a short filament, in grams; None when it is not short.
     required_grams: float | None = None
+    # The AMS 3P slots it lies in, for a job that waits until a hand feeds it from there; else empty.
+    slots: str = ""
 
 
 class QueueTodoJob(BaseModel):

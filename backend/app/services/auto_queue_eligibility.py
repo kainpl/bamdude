@@ -78,7 +78,12 @@ from backend.app.services.filament_intake import read_item_requirements, routing
 from backend.app.services.filament_policy import auto_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache
-from backend.app.services.filament_routing import effective_slots, filament_refusal, resolve_filament_routing
+from backend.app.services.filament_routing import (
+    effective_slots,
+    filament_refusal,
+    queue_hold,
+    resolve_filament_routing,
+)
 from backend.app.services.inventory_stock import OutOfStock, StockLookup, none_left_channel
 from backend.app.services.offline_feed import offline_nozzle_mismatch, offline_shortfall
 from backend.app.services.previous_print_gate import blocking_failure_queue_ids
@@ -685,6 +690,9 @@ async def find_eligible_printer(
         result = resolve_filament_routing(
             req, policy, snapshot, exact_model=verdict == "exact", prefer_lowest=prefer_lowest, filament_scope=scope
         )
+        # A printer that is still naming its slots, or one whose AMS 3P slot a hand has to load, waits as it
+        # would in its own queue.
+        result = queue_hold(result, policy, snapshot)
         if result.plan is None:
             # With the facts: this line names ONE printer, so its trays can be
             # listed. Without them a farm-wide refusal reads as 24 identical

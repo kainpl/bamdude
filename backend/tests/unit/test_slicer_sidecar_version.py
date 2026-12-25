@@ -76,7 +76,12 @@ class TestOlderThanNeeded:
         # Sidecar 6 answers a slicer CLI refusal in English text only; 7 adds its
         # number, plate and the slicer's words, which the farm says by its sentence.
         assert sidecar_is_outdated(6) is True
-        assert sidecar_is_outdated(7) is False
+
+    def test_a_sidecar_without_the_rack_is_older(self):
+        # Sidecar 7 knows one flow per extruder, so an H3C or a P3C is sliced for one hotend
+        # whatever its rack holds (#3987); 8 takes the hotend of every position.
+        assert sidecar_is_outdated(7) is True
+        assert sidecar_is_outdated(8) is False
 
 
 @pytest.fixture

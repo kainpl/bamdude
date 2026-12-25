@@ -17,43 +17,43 @@ from backend.app.services.farm_diagnostics.contracts import (
 TOOLS = (
     Tool(
         "bamdude_get_period_summary",
-        "Read scoped archive period totals and a bounded printer page; estimates are separate, never idle time or OEE.",
+        "Print totals of a period, up to 31 days, and per printer.",
         PeriodInput,
     ),
     Tool(
         "bamdude_list_state_issues",
-        "Read scoped normal print-state issues; candidates do not grant write permission.",
+        "List print-state issues: records that disagree about a print.",
         IssuesInput,
     ),
     Tool(
         "bamdude_explain_recovery",
-        "Explain one addressed recovery action or refusal without creating a preview or executing it.",
+        "Explain a recovery action for one issue, or why it is refused. Executes nothing.",
         RecoveryInput,
     ),
     Tool(
         "bamdude_inspect_energy",
-        "Read scoped persisted print energy and current-plug counter evidence; never poll hardware.",
+        "One printer's recorded print energy and plug counter samples.",
         EnergyInput,
     ),
-    Tool("bamdude_get_farm_overview", "Read a scoped page of cached printer and queue observations.", PageInput),
+    Tool("bamdude_get_farm_overview", "Current state of the printers and their queues.", PageInput),
     Tool(
         "bamdude_inspect_printer",
-        "Read one visible printer without polling hardware or capturing images.",
+        "One printer's current state, queue, camera and plugs.",
         InspectInput,
     ),
     Tool(
         "bamdude_get_system_health",
-        "Read allowlisted local worker and database-pool state without active probes.",
+        "State of the local workers and the database pool.",
         EmptyInput,
     ),
     Tool(
         "bamdude_get_print_timeline",
-        "Read archive-owned timestamps and retained events, never correlate by filename.",
+        "Times and recorded events of one print, by archive id.",
         TimelineInput,
     ),
     Tool(
         "bamdude_read_logs",
-        "Read a bounded sanitized application-log tail. Unknown secrets may remain; log opt-in required.",
+        "Read the application log, redacted. Unknown secrets may remain.",
         LogsInput,
     ),
 )

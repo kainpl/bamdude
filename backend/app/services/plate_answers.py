@@ -418,8 +418,11 @@ async def answer_plate_run(
 
             await db.commit()
 
-    # The scheduler may run only after the database says which held row was answered.
+    # The scheduler may run only after the database says which held row was answered -- and then at once.
+    from backend.app.services.print_scheduler import scheduler
+
     printer_manager.confirm_awaiting_plate_clear_released(printer_id)
+    scheduler.wake()
     if action == "repeat" and item_id is not None and not automatic:
         from backend.app.services.queue_add_effects import announce_printer_queue_item
 

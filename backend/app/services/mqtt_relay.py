@@ -16,6 +16,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 
 from backend.app.services import mqtt_ha_discovery as ha_discovery
+from backend.app.utils.mqtt_connect import wait_until_connected
 from backend.app.utils.paho_teardown import retire_paho_client
 
 logger = logging.getLogger(__name__)
@@ -336,7 +337,7 @@ class MQTTRelayService:
             self.client.loop_start()
 
             # Wait briefly for connection callback
-            await asyncio.sleep(1.0)
+            await wait_until_connected(lambda: self.connected)
 
             if self.connected:
                 logger.info("MQTT relay connected to %s:%s", broker, port)

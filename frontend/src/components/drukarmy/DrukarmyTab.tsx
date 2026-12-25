@@ -14,7 +14,7 @@ import { FailureNote } from '../FailureNote';
 import { LoadingBlock } from '../LoadingBlock';
 import { Select } from '../Select';
 import { RequestCard } from './RequestCard';
-import { chosenFilters, FILTER_KEYS, type FilterKey } from './filterKeys';
+import { chosenFilters, FILTER_KEYS } from './filterKeys';
 import { RequestFilters } from './RequestFilters';
 import { RequestModal } from './RequestModal';
 
@@ -262,7 +262,7 @@ export function DrukarmyTab() {
             available={filters.data}
             loading={filters.isLoading || filters.isPlaceholderData}
             chosen={chosen}
-            onChange={(key: FilterKey, values) => goTo({ [key]: values })}
+            onChange={goTo}
             onReset={() => goTo(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])))}
           />
         </aside>

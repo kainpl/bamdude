@@ -5,6 +5,7 @@ export const FILTER_KEYS = [
   'quality_passed',
   'no_post_processing',
   'material',
+  'batch_weight_max',
   'size_min',
   'size_max',
   'printer_model',
@@ -16,7 +17,10 @@ export const FILTER_KEYS = [
 export type FilterKey = (typeof FILTER_KEYS)[number];
 export type ChosenFilters = Record<FilterKey, string[]>;
 
+/** Millimetres. */
 export const SIZE_MAX = 10000;
+/** Grams. */
+export const WEIGHT_MAX = 1_000_000;
 
 const oneOf = (values: readonly string[]) => (value: string) => values.includes(value);
 const size = (value: string) => /^[0-9]{1,5}$/.test(value) && Number(value) <= SIZE_MAX;
@@ -25,6 +29,7 @@ const TAKES: Record<FilterKey, (value: string) => boolean> = {
   quality_passed: oneOf(['true']),
   no_post_processing: oneOf(['true']),
   material: (value) => /^[0-9]{1,9}$/.test(value),
+  batch_weight_max: (value) => /^[1-9][0-9]{0,6}$/.test(value) && Number(value) <= WEIGHT_MAX,
   size_min: size,
   size_max: size,
   printer_model: (value) => /^[\w -]{1,50}$/.test(value),
@@ -33,7 +38,7 @@ const TAKES: Record<FilterKey, (value: string) => boolean> = {
   color: oneOf(DRUKARMY_COLORS),
   region: (value) => value.trim() !== '' && value.length <= 100 && !value.includes(','),
 };
-const ONE_VALUE: FilterKey[] = ['quality_passed', 'no_post_processing', 'size_min', 'size_max'];
+const ONE_VALUE: FilterKey[] = ['quality_passed', 'no_post_processing', 'batch_weight_max', 'size_min', 'size_max'];
 /** The server's own cap on a list. */
 const MOST = 50;
 

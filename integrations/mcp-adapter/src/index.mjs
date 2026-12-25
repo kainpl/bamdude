@@ -40,7 +40,11 @@ async function main() {
   if (capabilityResult.isError || capabilities?.diagnostic_contract !== 1 || capabilities?.skill_contract !== 1) {
     throw new ConnectionError('incompatible_contract');
   }
-  local = new Server(identity, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+  // The server's own words to the model: where the guide is. An older server sends none.
+  const instructions = remote.getInstructions();
+  local = new Server(identity, {
+    capabilities: { tools: {}, resources: {}, prompts: {} }, ...(instructions ? { instructions } : {}),
+  });
   let active = 0;
   const run = handler => async (request, extra) => {
     if (active >= 2) throw new McpError(ErrorCode.InternalError, 'busy');

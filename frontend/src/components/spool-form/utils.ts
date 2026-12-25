@@ -215,32 +215,33 @@ export function parsePresetName(name: string): { brand: string; material: string
   return { brand, material, variant };
 }
 
-// Extract unique brands from cloud presets and local presets
-export function extractBrandsFromPresets(presets: SlicerSetting[], localPresets?: LocalPreset[]): string[] {
-  const brandSet = new Set<string>(DEFAULT_BRANDS);
+/** The brand a filament preset stands for. A stock preset's name starts with it;
+ *  a person names their own after the printer as well ("A1 Mini Sunlu PETG"), so
+ *  theirs is the vendor the preset carries, or none. */
+export function presetBrand(preset: SlicerSetting | LocalPreset): string {
+  if ('setting_id' in preset && !preset.is_custom) return parsePresetName(preset.name).brand;
+  return preset.filament_vendor?.trim() ?? '';
+}
 
-  for (const preset of presets) {
-    const { brand } = parsePresetName(preset.name);
-    if (brand && brand.length > 1) {
-      brandSet.add(brand);
-    }
+/** The known brands and those of the presets, in that order. */
+export function extractBrandsFromPresets(presets: SlicerSetting[], localPresets: LocalPreset[] = []): string[] {
+  return [...DEFAULT_BRANDS, ...[...presets, ...localPresets].map(presetBrand).filter((brand) => brand.length > 1)];
+}
+
+/** Every brand once, whatever its case, as the first list to name it spells it. */
+export function mergeBrands(...sources: string[][]): string[] {
+  const byKey = new Map<string, string>();
+  for (const brand of sources.flat()) {
+    const key = brand.toLowerCase();
+    if (brand && !byKey.has(key)) byKey.set(key, brand);
   }
+  return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
+}
 
-  // Also extract brands from local presets
-  if (localPresets) {
-    for (const preset of localPresets) {
-      if (preset.filament_vendor && preset.filament_vendor.length > 1) {
-        brandSet.add(preset.filament_vendor);
-      } else {
-        const { brand } = parsePresetName(preset.name);
-        if (brand && brand.length > 1) {
-          brandSet.add(brand);
-        }
-      }
-    }
-  }
-
-  return Array.from(brandSet).sort((a, b) => a.localeCompare(b));
+/** A brand the way the brand list spells it, so one brand is not kept as two. */
+export function listedBrand(brand: string, brands: string[]): string {
+  const key = brand.trim().toLowerCase();
+  return brands.find((known) => known.toLowerCase() === key) ?? brand;
 }
 
 // Build filament options from local presets (OrcaSlicer / BambuStudio imports).

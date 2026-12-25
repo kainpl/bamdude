@@ -2,17 +2,18 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { X, RefreshCw, AlertTriangle, Maximize2, Minimize2, GripVertical, WifiOff, ZoomIn, ZoomOut, Fullscreen, Minimize, Stethoscope } from 'lucide-react';
-import { api, getAuthToken, withStreamToken } from '../api/client';
+import { api, withStreamToken } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { ChamberLight } from './icons/ChamberLight';
 import { SkipObjectsModal, SkipObjectsIcon } from './SkipObjectsModal';
 import { CameraDiagnoseModal } from './CameraDiagnoseModal';
 import { CameraSnapshotImage } from './CameraSnapshotImage';
-import { sourceKey, stopPath, streamPath, type CameraSource } from '../utils/cameraSource';
+import { sourceKey, streamPath, type CameraSource } from '../utils/cameraSource';
 import { useCameraLiveBudget } from '../hooks/useCameraLiveBudget';
 import { useCameraImageRef } from '../hooks/useCameraImageRef';
 import { STREAM_STRIKES, strikesAfter, useViewerId } from '../hooks/useCameraStreamRecovery';
+import { useStreamStop } from '../hooks/useStreamStop';
 import { containLimits, fillStyle, useRotatedBox } from '../hooks/useRotatedFit';
 import {
   currentViewport, defaultCameraWindow, draggedCameraWindow, resizedCameraWindow, restoredCameraWindow,
@@ -131,6 +132,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
   // One id per stream opened: the status read below asks about THIS viewer,
   // because the upstream is shared with every other view of the camera.
   const viewerId = useViewerId(imageKey);
+  const sendStop = useStreamStop(source, viewerId, isLive);
   const streamUrl = withStreamToken(streamPath(source, 15, imageKey, viewerId));
   const { imageRef: imgRef, attachImage } = useCameraImageRef(streamUrl);
   const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -233,17 +235,13 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
   const stopSentRef = useRef(false);
   useEffect(() => {
     stopSentRef.current = false;
-    const stopUrl = stopPath(source);
 
     // For a standalone camera too: with other viewers attached the server
     // skips the stop, so the window that closes may always say so.
     const sendStopOnce = () => {
       if (!stopSentRef.current) {
         stopSentRef.current = true;
-        const headers: Record<string, string> = {};
-        const token = getAuthToken();
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-        fetch(stopUrl, { method: 'POST', keepalive: true, headers }).catch(() => {});
+        sendStop();
       }
     };
 
@@ -253,7 +251,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
       if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       if (stallCheckIntervalRef.current) clearInterval(stallCheckIntervalRef.current);
     };
-  }, [source]);
+  }, [sendStop]);
 
   useEffect(() => {
     if (isLive) return;
@@ -545,10 +543,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
 
-    const stopHeaders: Record<string, string> = {};
-    const stopToken = getAuthToken();
-    if (stopToken) stopHeaders['Authorization'] = `Bearer ${stopToken}`;
-    fetch(stopPath(source), { method: 'POST', headers: stopHeaders }).catch(() => {});
+    sendStop();
 
     setImageKey((previous) => previous + 1);
   };

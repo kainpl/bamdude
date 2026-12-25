@@ -26,108 +26,92 @@ ORDERS = ("orders:read", "archives:read_all")
 TOOLS = (
     Tool(
         "bamdude_list_prints",
-        "List archived prints newest first: printer, times, measured or estimated duration, status, file identity, "
-        "order, product, customer, filament, energy with its provenance, wear and total cost. Unknown is null, never 0.",
+        "List archived prints: time, status, file, order, filament, energy, wear and cost.",
         prints.PrintFilters,
     ),
     Tool(
         "bamdude_get_print",
-        "Read one archived print: the list row plus the spools it booked and its parts with defects.",
+        "One archived print with its spools and parts.",
         prints.PrintIdInput,
     ),
     Tool(
         "bamdude_aggregate_prints",
-        "Group archived prints by up to three dimensions (printer, day/week/month/year, material, color, file, "
-        "plate, product, order, customer, status, user) with counts, time, filament, energy, wear and total cost. "
-        "Totals of the whole selection repeat on every page; split_dimensions name where sums were divided.",
+        "Sum archived prints by printer, period, material, file, order and more.",
         prints_aggregate.PrintAggregateInput,
     ),
     Tool(
         "bamdude_list_spools",
-        "List built-in inventory spools: material, brand, colour, label weight, remaining grams, price per kg, "
-        "where a spool sits. Under Spoolman the list is not read here (coverage says spoolman_mode).",
+        "List inventory spools: material, remaining grams, price, location.",
         filament.SpoolsInput,
     ),
     Tool(
         "bamdude_aggregate_spool_usage",
-        "Group the spool usage journal (built-in or the local Spoolman journal, by inventory mode) by spool, "
-        "material, brand, colour, printer and period: grams and cost per spool, not per print.",
+        "Sum filament use and cost by spool, material, brand, colour, printer or period.",
         filament.SpoolUsageInput,
     ),
     Tool(
         "bamdude_list_products",
-        "List catalog products found by name, SKU or code (PR-…): category, origin, SKU, part, plate and SKU counts.",
+        "List or find catalog products (PR-…).",
         catalog.ProductsInput,
     ),
     Tool(
         "bamdude_get_product",
-        "Read one product: parts (kind, quantity per unit, price of purchased ones), printable plates with the parts "
-        "each yields, variant groups and SKUs.",
+        "One product: parts, plates, variants and SKUs.",
         catalog.ProductIdInput,
     ),
     Tool(
         "bamdude_list_orders",
-        "List orders newest first with the order card's own figures: printed and ordered units, filament, energy and "
-        "wear cost, total cost, margin, procurement. basis=completed bounds the period by the journal's completion.",
+        "List orders with their cost, margin and progress.",
         orders.OrdersInput,
     ),
     Tool(
         "bamdude_get_order",
-        "Read one order: the card's figures, lines with their parts, purchased parts, the stage journal; "
-        "the contact only with the personal-data opt-in.",
+        "One order: figures, lines, purchases and journal.",
         orders.OrderIdInput,
     ),
     Tool(
         "bamdude_aggregate_orders",
-        "Group orders by month, customer, status or stage: orders, price and margin of priced orders not cancelled, "
-        "total cost, procurement. Pages read whole batches of orders; totals are the page's and pages add up.",
+        "Sum orders by month, customer, status or stage: price, cost, margin.",
         orders.OrdersAggregateInput,
     ),
     Tool(
         "bamdude_list_stock",
-        "List stock levels as the stock page shows them: finished positions (code, product, configuration, SKU, on "
-        "hand, reserved, available, minimum, below_min) and free printed parts on the shelf.",
+        "List stock levels: finished goods and free printed parts.",
         stock.StockInput,
     ),
     Tool(
         "bamdude_list_stock_movements",
-        "List one stock ledger newest first: finished positions (kind, on-hand and reserved deltas) or parts "
-        "(delta, reason), with the order, dispatch note or write-off each movement served.",
+        "List stock movements of finished goods or of parts.",
         stock.MovementsInput,
     ),
     Tool(
         "bamdude_list_dispatch_notes",
-        "List dispatch notes (DN-…) newest first: customer, order, units and lines; the recipient, phone, delivery "
-        "details and waybill only with the personal-data opt-in.",
+        "List dispatch notes (DN-…) with their lines.",
         stock.DispatchNotesInput,
     ),
     Tool(
         "bamdude_list_write_offs",
-        "List write-off acts (WO-…) newest first: reason, order, units and lines.",
+        "List write-off acts (WO-…) with their lines.",
         stock.WriteOffsInput,
     ),
     Tool(
         "bamdude_list_customers",
-        "List customers found by name or code (CU-…): kind and the customers page's order counts and price sum. "
-        "A private person's name, and search by it, only with the personal-data opt-in.",
+        "List or find customers (CU-…) with their order figures.",
         customers.CustomersInput,
     ),
     Tool(
         "bamdude_get_customer",
-        "Read one customer: the customer page's figures (orders, price, cost, units) and its orders; contacts and "
-        "notes only with the personal-data opt-in.",
+        "One customer: figures, orders and contacts.",
         customers.CustomerIdInput,
     ),
     Tool(
         "bamdude_get_printer_economics",
-        "Read current depreciation and plug counts by printer, plus cost coverage for attempts completed "
-        "in [from, to), up to 31 days. Current tariff only with settings:read. No hardware polling.",
+        "Printer depreciation, plugs and how many prints have a recorded cost.",
         RangeInput,
     ),
     Tool(
         "bamdude_list_maintenance",
-        "List maintenance history newest written first: printer, type (code and name), when, at how many printing "
-        "hours, who, and the note.",
+        "List maintenance done on printers.",
         maintenance.MaintenanceInput,
     ),
 )

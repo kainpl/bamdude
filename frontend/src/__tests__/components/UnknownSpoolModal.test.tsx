@@ -56,6 +56,11 @@ function setup(p: UnknownSpoolPrompt, canLink = true) {
 }
 
 describe('UnknownSpoolModal', () => {
+  it('leaves out a slot the holder does not have', async () => {
+    setup({ ...prompt(), ams_id: 255, ams_label: 'External spool', slot_label: '' });
+    expect(await screen.findByText(/X1C • External spool(?! •)/)).toBeInTheDocument();
+  });
+
   it('asks which spool it is when several match, matching ones first', async () => {
     const { onLink, onConfirm } = setup(prompt([61, 64, 73]));
 

@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.local_preset import LocalPreset
 from backend.app.models.orca_base_cache import OrcaBaseProfile
-from backend.app.utils.slicer_strings import first_slicer_string, slicer_strings
+from backend.app.utils.filament_name_type import filament_type_in_name
+from backend.app.utils.slicer_strings import first_slicer_string, preset_vendor, slicer_strings
 
 logger = logging.getLogger(__name__)
 
@@ -338,11 +339,9 @@ def extract_core_fields(data: dict) -> dict:
         fields["filament_type"] = first_slicer_string(ft)
 
     # filament_vendor
-    fv = data.get("filament_vendor")
-    if isinstance(fv, list) and fv:
-        fields["filament_vendor"] = str(fv[0])
-    elif isinstance(fv, str) and first_slicer_string(fv):
-        fields["filament_vendor"] = first_slicer_string(fv)
+    vendor = preset_vendor(data.get("filament_vendor"))
+    if vendor:
+        fields["filament_vendor"] = vendor
 
     # nozzle_temp_min / max - from nozzle_temperature array or range fields
     nozzle_temp = data.get("nozzle_temperature")
@@ -410,66 +409,6 @@ def extract_core_fields(data: dict) -> dict:
         fields["compatible_printers"] = json.dumps(slicer_strings(compat))
 
     return fields
-
-
-MATERIAL_TYPES = [
-    "PLA",
-    "ABS",
-    "ASA",
-    "PETG",
-    "TPU",
-    "PA",
-    "PC",
-    "PVA",
-    "HIPS",
-    "PET",
-    "PP",
-    "PEI",
-    "PEEK",
-    "PCTG",
-    "PPA",
-    "POM",
-]
-
-
-def _parse_material_from_name(name: str) -> str | None:
-    """Extract filament material type from preset name, e.g. 'Overture PLA Matte' -> 'PLA'.
-
-    Handles 'X Support for Y' patterns where the filament type is Y, not X.
-    e.g. 'PLA Support for PETG PETG Basic @Bambu Lab H2D' -> 'PETG'.
-    """
-    import re
-
-    upper = name.upper()
-
-    # Handle "X Support for Y" pattern: the filament type is Y, not X.
-    support_match = re.search(r"\bSUPPORT\s+FOR\s+", upper)
-    if support_match:
-        after_support = upper[support_match.end() :]
-        for mat in MATERIAL_TYPES:
-            if re.search(rf"\b{mat}\b", after_support):
-                return mat
-
-    for mat in MATERIAL_TYPES:
-        if re.search(rf"\b{mat}\b", upper):
-            return mat
-    return None
-
-
-def _parse_vendor_from_name(name: str) -> str | None:
-    """Extract vendor from preset name, e.g. 'Overture PLA Matte @BBL X1C' -> 'Overture'."""
-    import re
-
-    # Strip @printer suffix
-    clean = re.sub(r"@.+$", "", name).strip()
-    upper = clean.upper()
-    for mat in MATERIAL_TYPES:
-        idx = upper.find(mat)
-        if idx > 0:
-            vendor = clean[:idx].strip()
-            if vendor and len(vendor) > 1:
-                return vendor
-    return None
 
 
 def _type_from_path(zip_entry: str) -> str | None:
@@ -627,16 +566,15 @@ async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | N
     # Extract core fields
     core = extract_core_fields(resolved)
 
-    # Fallback: parse material/vendor from preset name if not found in data
-    filament_type = core.get("filament_type") or _parse_material_from_name(name)
-    filament_vendor = core.get("filament_vendor") or _parse_vendor_from_name(name)
+    # The material may be read from the name; the vendor never is (utils/slicer_strings.preset_vendor).
+    filament_type = core.get("filament_type") or filament_type_in_name(name)
 
     preset = LocalPreset(
         name=name,
         preset_type=profile_type,
         source="orcaslicer",
         filament_type=filament_type,
-        filament_vendor=filament_vendor,
+        filament_vendor=core.get("filament_vendor"),
         nozzle_temp_min=core.get("nozzle_temp_min"),
         nozzle_temp_max=core.get("nozzle_temp_max"),
         pressure_advance=core.get("pressure_advance"),

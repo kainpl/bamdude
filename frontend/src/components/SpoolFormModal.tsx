@@ -14,7 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import type { SpoolFormData, PrinterWithCalibrations, ColorPreset, SpoolFormMode, NozzleTemps } from './spool-form/types';
 import { defaultFormData, emptyNozzleTemps, spoolDetailsRequired, validateForm, SPOOLMAN_LINKED_FIELDS } from './spool-form/types';
-import { calibrationSelectionKey, extractBrandsFromPresets, fetchPrinterCalibrations, loadLastSpool, loadRecentColors, normalizeSlicerCodeToFilamentId, nozzleTempsPayload, parsePresetName, parseProfileSelectionKey, profileSelectionKey, readNozzleTemps, resolveTargetFilamentId, saveLastSpool, saveRecentColor } from './spool-form/utils';
+import { calibrationSelectionKey, extractBrandsFromPresets, fetchPrinterCalibrations, listedBrand, loadLastSpool, loadRecentColors, mergeBrands, normalizeSlicerCodeToFilamentId, nozzleTempsPayload, parsePresetName, parseProfileSelectionKey, presetBrand, profileSelectionKey, readNozzleTemps, resolveTargetFilamentId, saveLastSpool, saveRecentColor } from './spool-form/utils';
 import type { LastSpool } from './spool-form/utils';
 import { MATERIALS } from './spool-form/constants';
 import { FilamentSection } from './spool-form/FilamentSection';
@@ -339,8 +339,7 @@ export function SpoolFormModal({
     const catalogBrands = colorCatalog
       .map(entry => entry.manufacturer?.trim())
       .filter((brand): brand is string => !!brand);
-    const brandSet = new Set<string>([...presetBrands, ...catalogBrands]);
-    return Array.from(brandSet).sort((a, b) => a.localeCompare(b));
+    return mergeBrands(catalogBrands, presetBrands);
   }, [cloudPresets, localPresets, colorCatalog]);
 
   const baseAvailableMaterials = useMemo(() => {
@@ -360,20 +359,10 @@ export function SpoolFormModal({
       if (brand && material) pairs.push({ brand, material });
     }
 
-    for (const preset of cloudPresets) {
-      const parsed = parsePresetName(preset.name);
-      if (parsed.brand && parsed.material) {
-        pairs.push({ brand: parsed.brand, material: parsed.material });
-      }
-    }
-
-    for (const preset of localPresets) {
-      const parsed = parsePresetName(preset.name);
-      const brand = preset.filament_vendor?.trim() || parsed.brand;
-      const material = parsed.material;
-      if (brand && material) {
-        pairs.push({ brand, material });
-      }
+    for (const preset of [...cloudPresets, ...localPresets]) {
+      const brand = presetBrand(preset);
+      const { material } = parsePresetName(preset.name);
+      if (brand && material) pairs.push({ brand, material });
     }
 
     return pairs;
@@ -775,7 +764,7 @@ export function SpoolFormModal({
     }
     setFormData((prev) => ({
       ...prev,
-      ...(filament.brand_name ? { brand: filament.brand_name } : {}),
+      ...(filament.brand_name ? { brand: listedBrand(filament.brand_name, baseAvailableBrands) } : {}),
       ...(filament.material ? { material: filament.material } : {}),
       subtype: filament.material_type ?? '',
       ...(filament.color ? { color_name: filament.color } : {}),
@@ -1427,7 +1416,7 @@ export function SpoolFormModal({
                       updateField('material', family.filament_type);
                     }
                     if (family?.vendor && family.vendor !== 'Generic' && !formData.brand) {
-                      updateField('brand', family.vendor);
+                      updateField('brand', listedBrand(family.vendor, baseAvailableBrands));
                     }
                   }}
                   legacyHint={presetHint}

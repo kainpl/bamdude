@@ -40,7 +40,7 @@ class _DB:
 
 
 def _archive(print_name=None, filename=None, subtask_id=None):
-    return SimpleNamespace(print_name=print_name, filename=filename, subtask_id=subtask_id)
+    return SimpleNamespace(print_name=print_name, filename=filename, subtask_id=subtask_id, extra_data=None)
 
 
 def _item(archive_id=7):

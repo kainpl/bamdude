@@ -116,18 +116,20 @@ async def evidence_held(db: AsyncSession, printer_id: int) -> bool:
     A journal number is confirmed at the end of its print through the slot rows that name
     it then; a row removed meanwhile would leave the number with nothing to refute it, and
     the tail would charge it to the spool the number names now. So while the printer has a
-    print going (``printing``), its Spoolman tracking row, or any completion's accounting
-    window is open, the rows stay — a reader only declines to write.
+    print going (``printing``) or any completion's accounting window is open, the rows stay —
+    a reader only declines to write.
+
+    A Spoolman tracking row alone says nothing: only the live end charges by it, inside the
+    window. A print closed without one (the reconcile of an end nobody saw, a stop while the
+    printer was away) leaves its row behind for as long as its archive exists.
     """
-    from backend.app.models.active_print_spoolman import ActivePrintSpoolman  # noqa: PLC0415
     from backend.app.models.archive import PrintArchive  # noqa: PLC0415
     from backend.app.services import spoolman_activity  # noqa: PLC0415
 
     if spoolman_activity.window_open():
         return True
     printing = exists().where(PrintArchive.printer_id == printer_id, PrintArchive.status == "printing")
-    tracking = exists().where(ActivePrintSpoolman.printer_id == printer_id)
-    return bool(await db.scalar(select(printing | tracking)))
+    return bool(await db.scalar(select(printing)))
 
 
 Slot = tuple[int, int, int]

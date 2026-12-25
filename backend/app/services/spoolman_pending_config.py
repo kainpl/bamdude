@@ -77,7 +77,7 @@ def reads_another_reel(tray: dict, spool: dict) -> bool:
     return not (live & known)
 
 
-async def _client():
+async def configured_client():
     """The Spoolman client of the configured address, or None when there is none."""
     from backend.app.api.routes.settings import get_setting  # noqa: PLC0415
     from backend.app.core.database import async_session  # noqa: PLC0415
@@ -116,7 +116,7 @@ async def replay(printer_id: int, ams_data: list, *, printing_now: bool) -> None
             if not rows or not await spoolman_source_changes.mode_on(db):
                 return
             await db.commit()  # no read transaction is carried into the network reads
-            client = await _client()
+            client = await configured_client()
             if client is None:
                 return
             for ams_id, tray_id, number, stamp in rows:

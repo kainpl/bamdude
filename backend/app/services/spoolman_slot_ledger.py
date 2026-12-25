@@ -36,11 +36,17 @@ _SLOT = "printer_id = :printer_id AND ams_id = :ams_id AND tray_id = :tray_id"
 # same spool: the same number and the same stamp, a row without one taking its first, and a
 # writer that read no stamp refuting nothing (``spoolman_spool_identity.verdict``). Another
 # spool in the slot ends it.
+#
+# Every statement here that puts a spool in a slot writes ``tray_tag`` too: the reel the slot
+# reads at that moment, or NULL when that is not known (m328, ``services/spoolman_slot_tags``) --
+# never the one the row before was made for.
 UPSERT_SLOT = (
-    "INSERT INTO spoolman_slot_assignments (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
-    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
+    "INSERT INTO spoolman_slot_assignments"
+    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered, tray_tag)"
+    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp, :tray_tag)"
     " ON CONFLICT(printer_id, ams_id, tray_id)"
     " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id, spool_registered = excluded.spool_registered,"
+    " tray_tag = excluded.tray_tag,"
     " pending_config = CASE WHEN spoolman_slot_assignments.spoolman_spool_id = excluded.spoolman_spool_id"
     " AND (spoolman_slot_assignments.spool_registered IS NULL OR excluded.spool_registered IS NULL"
     " OR spoolman_slot_assignments.spool_registered = excluded.spool_registered)"
@@ -51,22 +57,23 @@ _UPSERT = text(UPSERT_SLOT)
 # own -- the printer could not be reached when the row was written (m303, upstream #3771).
 ASSIGN_SLOT = (
     "INSERT INTO spoolman_slot_assignments"
-    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered, pending_config)"
-    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp, :pending)"
+    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered, tray_tag, pending_config)"
+    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp, :tray_tag, :pending)"
     " ON CONFLICT(printer_id, ams_id, tray_id)"
     " DO UPDATE SET spoolman_spool_id = excluded.spoolman_spool_id, spool_registered = excluded.spool_registered,"
-    " pending_config = excluded.pending_config"
+    " tray_tag = excluded.tray_tag, pending_config = excluded.pending_config"
 )
 _INSERT_IF_STILL_EMPTY = text(
-    "INSERT INTO spoolman_slot_assignments (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered)"
-    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp)"
+    "INSERT INTO spoolman_slot_assignments"
+    " (printer_id, ams_id, tray_id, spoolman_spool_id, spool_registered, tray_tag)"
+    " VALUES (:printer_id, :ams_id, :tray_id, :spool_id, :stamp, :tray_tag)"
     " ON CONFLICT(printer_id, ams_id, tray_id) DO NOTHING"
 )
 # Another spool than the row names -- another number, or the same number with another stamp:
 # a configuration pending for the spool before ends (m303).
 _REPOINT_IF_UNCHANGED = text(
     "UPDATE spoolman_slot_assignments SET spoolman_spool_id = :spool_id, spool_registered = :stamp,"
-    f" pending_config = FALSE WHERE {_SLOT} AND spoolman_spool_id = :read"
+    f" tray_tag = :tray_tag, pending_config = FALSE WHERE {_SLOT} AND spoolman_spool_id = :read"
 )
 _STAMP_OF = text(f"SELECT spool_registered FROM spoolman_slot_assignments WHERE {_SLOT} AND spoolman_spool_id = :read")
 _DELETE_IF_UNCHANGED = text(f"DELETE FROM spoolman_slot_assignments WHERE {_SLOT} AND spoolman_spool_id = :read")
@@ -127,6 +134,8 @@ class SyncChange(NamedTuple):
     stamp: str | None
     # Found by the tray's tag (or created for it) — a proof; False: by the binding's hint.
     by_tag: bool
+    # What the slot read (``spoolman_slot_tags.recorded``); None: not known.
+    tray_tag: str | None = None
 
 
 async def write_sync_results(
@@ -182,13 +191,14 @@ async def _apply(db, printer_id, read, changes, empties, moved, vacated) -> list
         for change in changes:
             ams_id, tray_id, spool_id, stamp = change.ams_id, change.tray_id, change.spool_id, change.stamp
             slot = {"printer_id": printer_id, "ams_id": ams_id, "tray_id": tray_id}
+            given = {**slot, "spool_id": spool_id, "stamp": stamp, "tray_tag": change.tray_tag}
             if not change.by_tag:
                 refuted += await _judge_by_hint(db, printer_id, slot, spool_id, stamp, read)
                 continue
             # Found by the tag: the proof's refutations go, the number's unstamped rows adopt it.
             refuted += await identity.writer_proved(db, spool_id, stamp, own_slot=(printer_id, ams_id, tray_id))
             if read is None:
-                await db.execute(_UPSERT, {**slot, "spool_id": spool_id, "stamp": stamp})
+                await db.execute(_UPSERT, given)
                 moved.append((ams_id, tray_id))
                 continue
             was = read.get((ams_id, tray_id))
@@ -196,19 +206,15 @@ async def _apply(db, printer_id, read, changes, empties, moved, vacated) -> list
                 # The same number: the row moves to the tag's spool when it named another one.
                 own = (await db.execute(_STAMP_OF, {**slot, "read": was})).scalar_one_or_none()
                 if identity.verdict(own, {"registered": stamp}) == identity.OTHER:
-                    result = await db.execute(
-                        _REPOINT_IF_UNCHANGED, {**slot, "spool_id": spool_id, "stamp": stamp, "read": was}
-                    )
+                    result = await db.execute(_REPOINT_IF_UNCHANGED, {**given, "read": was})
                     if result.rowcount:
                         moved.append((ams_id, tray_id))
                 # Otherwise nothing to change — and a hand unassignment made meanwhile stays.
                 continue
             if was is None:
-                result = await db.execute(_INSERT_IF_STILL_EMPTY, {**slot, "spool_id": spool_id, "stamp": stamp})
+                result = await db.execute(_INSERT_IF_STILL_EMPTY, given)
             else:
-                result = await db.execute(
-                    _REPOINT_IF_UNCHANGED, {**slot, "spool_id": spool_id, "stamp": stamp, "read": was}
-                )
+                result = await db.execute(_REPOINT_IF_UNCHANGED, {**given, "read": was})
             if result.rowcount:
                 moved.append((ams_id, tray_id))
         # A spool sits in one slot (owner decision Р7): a spool this sync

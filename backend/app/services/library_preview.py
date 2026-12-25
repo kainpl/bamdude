@@ -10,6 +10,7 @@ import os
 import shutil
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -387,8 +388,15 @@ async def _generate(db: AsyncSession, source: Source, path: Path) -> str:
 
 
 async def sliced_preview(
-    db: AsyncSession, content: bytes, *, model_bytes: bytes | None = None, source: Source | None = None
+    db: AsyncSession,
+    content: bytes,
+    *,
+    model_bytes: bytes | None = None,
+    source: Source | None = None,
+    redraw: Collection[int] = (),
 ) -> bytes:
+    """``content``, a sliced 3MF, with a picture on every plate; ``redraw`` names the plates whose picture,
+    carried over from the source, shows what this slice changed."""
     from backend.app.api.routes.library import to_absolute_path
 
     inputs = {"sliced": (content, "3mf")}
@@ -407,7 +415,7 @@ async def sliced_preview(
     # The slicing output needs no publication right: a backup's pause (or a restore's close) hands it off without
     # a lease. Attaching the source's library picture needs that lease and nothing else grants it — not a ready
     # PNG, not a timeout's checkpoint (Codex A3-R1). Without it the source keeps its picture.
-    async with preview_attempt(inputs, publication=publication, publication_optional=True) as result:
+    async with preview_attempt(inputs, publication=publication, publication_optional=True, redraw=redraw) as result:
         if source and "preview" in result.files and not result.publishable:
             logger.info(
                 "Source preview for library file %s not attached: no publication right (outcome=%s)",

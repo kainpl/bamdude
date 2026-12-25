@@ -168,6 +168,7 @@ from backend.app.services.printer_tag_service import (
 )
 from backend.app.services.wled import WLEDResponseError, wled_manager
 from backend.app.utils.fila_switch import extruder_slots_payload, inlet_bindings, switch_ready
+from backend.app.utils.filename import unescape_markup
 from backend.app.utils.mixed_filaments import with_plate_mixes
 from backend.app.utils.model_compatibility import compatibility_matrix, effective_model_for_state, model_compatibility
 from backend.app.utils.printer_configs import is_bed_slinger
@@ -5734,6 +5735,11 @@ async def get_printable_objects(
                 possible_filenames.append(f"{subtask_name}.gcode.3mf")
                 possible_filenames.append(f"{subtask_name}.3mf")
 
+            # A title with "&" can be reported entity-encoded; the card has the plain character.
+            plain = unescape_markup(subtask_name)
+            if plain != subtask_name:
+                possible_filenames.extend([f"{sd_stem(plain)}.gcode.3mf", f"{sd_stem(plain)}.3mf"])
+
             # Also try with spaces converted to underscores (Bambu Studio may normalize filenames)
             if " " in subtask_name:
                 normalized = subtask_name.replace(" ", "_")
@@ -6321,6 +6327,62 @@ async def control_filament_change(
     return {"success": True}
 
 
+def _slot_tray(state, ams_id: int, slot_id: int) -> dict | None:
+    """The slot's live tray; an external input's (255, index) too: an H3C's reads tags (upstream #3992)."""
+    from backend.app.api.routes.inventory import _find_tray_in_ams_data
+    from backend.app.services.spool_tag_matcher import external_unit
+
+    units = state.raw_data.get("ams")
+    if isinstance(units, dict):
+        units = units.get("ams")
+    units = units if isinstance(units, list) else []
+    return _find_tray_in_ams_data([*units, external_unit(state.raw_data)], ams_id, slot_id)
+
+
+async def _spoolman_spool_of_slot(
+    db: AsyncSession, client, printer_id: int, ams_id: int, slot_id: int, tray: dict
+) -> dict | None:
+    """The Spoolman spool whose reel the slot reads: its row's, else the one the tag names.
+
+    A row is confirmed first (m266): another spool under its number, a gone or an archived one, or a slot that
+    reads another reel is no binding to send from; one from before m266 adopts the stamp. The automatic AMS pass
+    goes by the tag and writes no row, so a slot without a row that holds has the spool that pass found.
+    """
+    from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
+    from backend.app.services import spoolman_spool_identity as identity
+    from backend.app.services.spoolman import SpoolmanNotFoundError
+    from backend.app.services.spoolman_pending_config import reads_another_reel
+
+    bound = (
+        await db.execute(
+            select(SpoolmanSlotAssignment.spoolman_spool_id, SpoolmanSlotAssignment.spool_registered).where(
+                SpoolmanSlotAssignment.printer_id == printer_id,
+                SpoolmanSlotAssignment.ams_id == ams_id,
+                SpoolmanSlotAssignment.tray_id == slot_id,
+            )
+        )
+    ).one_or_none()
+    await db.commit()  # no read transaction is carried into the network read
+    if bound is not None:
+        number, stored = bound
+        try:
+            spool = await client.get_spool(number)
+        except SpoolmanNotFoundError:
+            spool = None
+        judged = identity.verdict(stored, spool)
+        if (
+            judged not in (identity.OTHER, identity.GONE)
+            and not spool.get("archived")
+            and not reads_another_reel(tray, spool)
+        ):
+            if judged == identity.UNKNOWN:
+                await identity.adopt(db, number, identity.stamp_of(spool))
+                await db.commit()
+            return spool
+    reel = client.parse_ams_tray(ams_id, tray)
+    return await client.find_spool_of_tray(reel, await client.get_spools()) if reel is not None else None
+
+
 async def _apply_tag_preset_after_refresh(printer_id: int, ams_id: int, slot_id: int) -> bool:
     """The spool's own preset over the tag's profile after a Re-read RFID (C33, upstream #3514).
 
@@ -6328,29 +6390,24 @@ async def _apply_tag_preset_after_refresh(printer_id: int, ams_id: int, slot_id:
     given its preset while the slot was already on the tag's profile. A re-read still running
     when this looks is decided by the AMS report that brings the tag's profile back
     (``services/tag_preset``). Under the printer's assignment lock, as every AMS-report caller
-    of the check. A Spoolman binding is confirmed first, as every writer from a binding does
-    (m266): another spool or a gone one sends nothing, a row from before m266 adopts the stamp.
+    of the check. With Spoolman the spool is :func:`_spoolman_spool_of_slot`'s. The second send
+    of a preset the printer refused goes this way too (``main._retry_unconfirmed_tag_preset``).
     Returns True when the preset went out (its K-profile with it). Never raises.
     """
     try:
-        from backend.app.api.routes.inventory import _find_tray_in_ams_data
         from backend.app.api.routes.settings import get_setting
         from backend.app.core.database import async_session
         from backend.app.main import _get_ams_assignment_lock
         from backend.app.models.spool import Spool
         from backend.app.models.spool_assignment import SpoolAssignment as SA
-        from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
-        from backend.app.services import spoolman_spool_identity, tag_preset
+        from backend.app.services import tag_preset
         from backend.app.services.spool_tag_matcher import is_bambu_tag
+        from backend.app.services.spoolman import get_spoolman_client
 
         state = printer_manager.get_status(printer_id)
         if not state or not state.raw_data:
             return False
-        ams_data = state.raw_data.get("ams", {})
-        ams_list = (
-            ams_data.get("ams", []) if isinstance(ams_data, dict) else ams_data if isinstance(ams_data, list) else []
-        )
-        tray = _find_tray_in_ams_data(ams_list, ams_id, slot_id)
+        tray = _slot_tray(state, ams_id, slot_id)
         if not tray or not tray.get("tray_type") or not tray.get("tray_info_idx"):
             return False
         if not is_bambu_tag(tray.get("tag_uid", ""), tray.get("tray_uuid", ""), tray.get("tray_info_idx", "")):
@@ -6358,37 +6415,12 @@ async def _apply_tag_preset_after_refresh(printer_id: int, ams_id: int, slot_id:
 
         async with _get_ams_assignment_lock(printer_id), async_session() as db:
             if (await get_setting(db, "spoolman_enabled") or "").lower() == "true":
-                row = (
-                    await db.execute(
-                        select(SpoolmanSlotAssignment).where(
-                            SpoolmanSlotAssignment.printer_id == printer_id,
-                            SpoolmanSlotAssignment.ams_id == ams_id,
-                            SpoolmanSlotAssignment.tray_id == slot_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if row is None:
-                    return False
-                number, stored = row.spoolman_spool_id, row.spool_registered
-                await db.commit()  # no read transaction is carried into the network read
-                from backend.app.services.spoolman import SpoolmanNotFoundError, get_spoolman_client
-                from backend.app.services.spoolman_pending_config import reads_another_reel
-
                 client = await get_spoolman_client()
                 if client is None:
                     return False
-                try:
-                    spoolman_spool = await client.get_spool(number)
-                except SpoolmanNotFoundError:
-                    spoolman_spool = None
-                judged = spoolman_spool_identity.verdict(stored, spoolman_spool)
-                if judged in (spoolman_spool_identity.OTHER, spoolman_spool_identity.GONE):
+                spoolman_spool = await _spoolman_spool_of_slot(db, client, printer_id, ams_id, slot_id, tray)
+                if spoolman_spool is None:
                     return False
-                if spoolman_spool.get("archived") or reads_another_reel(tray, spoolman_spool):
-                    return False
-                if judged == spoolman_spool_identity.UNKNOWN:
-                    await spoolman_spool_identity.adopt(db, number, spoolman_spool_identity.stamp_of(spoolman_spool))
-                    await db.commit()
                 return await tag_preset.apply_spoolman_spool_preset(
                     db,
                     printer_id=printer_id,
@@ -6438,7 +6470,6 @@ async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
     if await _apply_tag_preset_after_refresh(printer_id, ams_id, slot_id):
         return
     try:
-        from backend.app.api.routes.inventory import _find_tray_in_ams_data
         from backend.app.core.database import async_session
         from backend.app.models.spool import Spool
         from backend.app.models.spool_assignment import SpoolAssignment as SA
@@ -6456,11 +6487,7 @@ async def _apply_pa_after_refresh(printer_id: int, ams_id: int, slot_id: int):
         if not state or not state.raw_data:
             return
 
-        ams_data = state.raw_data.get("ams", {})
-        ams_list = (
-            ams_data.get("ams", []) if isinstance(ams_data, dict) else ams_data if isinstance(ams_data, list) else []
-        )
-        tray = _find_tray_in_ams_data(ams_list, ams_id, slot_id)
+        tray = _slot_tray(state, ams_id, slot_id)
         if not tray or not tray.get("tray_type"):
             logger.debug("PA re-apply: no tray data for AMS%d-T%d", ams_id, slot_id)
             return

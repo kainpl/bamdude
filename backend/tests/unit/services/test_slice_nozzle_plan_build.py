@@ -338,3 +338,13 @@ async def test_retry_and_embedded_retry_follow_the_plan(db_session, h2d):
     assert not explicit.embedded_retry_allowed
     picked = await plan(db_session, Service(), manager, req=request(fmap=[2]))
     assert not picked.embedded_retry_allowed and not picked.retry_allowed(1)
+
+
+async def test_an_h2cs_one_filament_is_read_and_placed(db_session, printer_factory):
+    from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2C_VALUES
+
+    printer = await printer_factory(name="h2c", model="H2C")
+    manager = Manager()
+    manager.add(printer.id, sources=[FeedSource(id=0, kind="ams", material="PLA", color="FF0000", nozzles=(0,))])
+    result = await plan(db_session, Service(H2C_VALUES), manager)
+    assert result.maps[1].sent == (2,) and result.maps[1].reasons == ("spool",)

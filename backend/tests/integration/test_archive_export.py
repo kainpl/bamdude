@@ -388,7 +388,7 @@ async def test_link_refuses_api_key(async_client, db_session, farm):
 async def test_scratch_is_empty_after_a_failure(async_client, farm, monkeypatch, _scratch):
     from backend.app.services import export
 
-    def broken(self, archive, fields):
+    def broken(self, archive, queue_item_id, fields):
         raise RuntimeError("disk on fire")
 
     monkeypatch.setattr(export.ExportService, "_archive_to_row", broken)
@@ -396,3 +396,52 @@ async def test_scratch_is_empty_after_a_failure(async_client, farm, monkeypatch,
         await async_client.get("/api/v1/archives/export", params={"fields": "id"})
 
     assert not _scratch.exists() or list(_scratch.iterdir()) == []
+
+
+async def test_default_export_names_the_colour_the_person_and_the_job(
+    async_client, db_session, printer_factory, archive_factory
+):
+    """Upstream #3342. The job is the queue row that printed it: a repeat queued from this print names it as
+    its source and is no job of this print, nor is one queued before it that never started."""
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.services.printer_queues import ensure_printer_queue
+
+    printer = await printer_factory(name="Alpha")
+    person = User(username="olena", password_hash="x", role="user")
+    db_session.add(person)
+    await db_session.commit()
+    started = datetime(2026, 12, 1, 10, 0)
+    lamp = await archive_factory(
+        printer.id, print_name="Lamp", filament_color="#FF0000", created_by_id=person.id, created_at=started
+    )
+    own = await archive_factory(
+        printer.id, print_name="Own print", filament_color=None, created_at=started - timedelta(1)
+    )
+    queue = await ensure_printer_queue(db_session, printer.id)
+
+    def job(created: datetime, status: str, started_at: datetime | None, archive=lamp, **values) -> PrintQueueItem:
+        return PrintQueueItem(
+            queue_id=queue.id,
+            archive_id=archive.id,
+            status=status,
+            created_at=created,
+            started_at=started_at,
+            **values,
+        )
+
+    printed = job(started - timedelta(hours=1), "completed", started)
+    never_ran = job(started - timedelta(hours=2), "cancelled", None)
+    repeat_failed = job(started + timedelta(hours=3), "failed", started + timedelta(hours=4))
+    # The row a print started at the printer holds while it runs is no job of the queue.
+    holding = job(own.created_at, "completed", own.created_at, own, origin="external")
+    db_session.add_all([never_ran, printed, repeat_failed, holding])
+    await db_session.commit()
+
+    response = await async_client.get("/api/v1/archives/export", params={"format": "csv", "sort_by": "date-desc"})
+    assert response.status_code == 200, response.text
+    rows = csv.DictReader(StringIO(response.content.decode("utf-8")))
+    columns = ("Print Name", "Filament Colour", "Started By", "Queue Item ID")
+    assert [tuple(row[column] for column in columns) for row in rows] == [
+        ("Lamp", "#FF0000", "olena", str(printed.id)),
+        ("Own print", "", "", ""),
+    ]

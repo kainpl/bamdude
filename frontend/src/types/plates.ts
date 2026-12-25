@@ -125,6 +125,8 @@ export interface ArchivePlatesResponse {
   design_filament_overrides?: Record<string, FilamentDesignOverride[]>;
   // See LibraryFilePlatesResponse.design_slicer.
   design_slicer?: SlicerKind | null;
+  // See LibraryFilePlatesResponse.places_kept_by.
+  places_kept_by?: SlicerKind[] | null;
   build_volume?: BuildVolume | null;
 }
 
@@ -156,6 +158,9 @@ export interface LibraryFilePlatesResponse {
   // when the file does not say: a value Bambu Studio and OrcaSlicer read
   // differently is sent only to the one that wrote it.
   design_slicer?: SlicerKind | null;
+  // The slicers that leave the 3MF's objects where the file puts them; another one places them
+  // itself, so a move means nothing to it (#3971). Null when it is not known.
+  places_kept_by?: SlicerKind[] | null;
   build_volume?: BuildVolume | null;
 }
 

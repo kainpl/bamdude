@@ -14,7 +14,7 @@ import asyncio
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from sqlalchemy import select
@@ -179,12 +179,17 @@ class TestTheRefill:
     async def test_fills_the_changer_and_trusts_the_count_again(
         self, async_client, db_session, printer_factory, pushed
     ):
+        from backend.app.services.print_scheduler import scheduler
+
         printer = await _swap_printer(printer_factory, capacity=5, remaining=0)
         plate_changer._count_unknown.add(printer.id)
 
-        response = await async_client.post(f"/api/v1/printers/{printer.id}/refill-plates")
+        with patch.object(scheduler, "wake") as wake:
+            response = await async_client.post(f"/api/v1/printers/{printer.id}/refill-plates")
 
         assert response.status_code == 200, response.text
+        # The job the empty changer held is looked at now (upstream #3968).
+        wake.assert_called_once_with()
         assert (response.json()["plate_capacity"], response.json()["plates_remaining"]) == (5, 5)
         assert await _count(printer.id) == (5, 5)
         assert not plate_changer.is_count_unknown(printer.id)

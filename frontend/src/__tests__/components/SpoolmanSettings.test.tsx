@@ -52,7 +52,7 @@ vi.mock('../../api/client', () => ({
 
 // Import mocked module
 import { api, ApiError } from '../../api/client';
-import type { SpoolmanSizeMismatch, SpoolmanTagMigrationReport } from '../../api/client';
+import type { SpoolmanSizeMismatch, SpoolmanSyncResult, SpoolmanTagMigrationReport } from '../../api/client';
 
 describe('SpoolmanSettings', () => {
   beforeEach(() => {
@@ -118,6 +118,30 @@ describe('SpoolmanSettings', () => {
         expect(screen.getByText('Spoolman')).toBeInTheDocument();
       });
     });
+  });
+
+  it('says in the interface language why a sync left a spool out', async () => {
+    const settings = { ...(await api.getSpoolmanSettings()), spoolman_enabled: 'true', spoolman_url: 'http://spoolman:7912' };
+    vi.mocked(api.getSpoolmanSettings).mockResolvedValue(settings);
+    vi.mocked(api.getSpoolmanStatus).mockResolvedValue({ enabled: true, connected: true, url: 'http://spoolman:7912' } as never);
+    const spool = { reason: 'server text', filament_type: 'TPU', color: 'E4002B' };
+    vi.mocked(api.syncAllPrintersAms).mockResolvedValue({
+      success: true,
+      synced_count: 0,
+      skipped_count: 2,
+      skipped: [
+        { ...spool, code: 'auto_add_off', location: 'H3C Ext-8' },
+        { ...spool, code: 'no_tag', location: 'H3C AMS 0 T1' },
+      ],
+      errors: [],
+    } satisfies SpoolmanSyncResult);
+    render(<SpoolmanSettings />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Sync$/ }));
+
+    expect(await screen.findByText('– not in Spoolman, and new spools are not added automatically')).toBeInTheDocument();
+    expect(screen.getByText('– no RFID tag and no assigned spool')).toBeInTheDocument();
+    expect(screen.queryByText(/server text/)).not.toBeInTheDocument();
   });
 
   describe('built-in inventory mode (default)', () => {

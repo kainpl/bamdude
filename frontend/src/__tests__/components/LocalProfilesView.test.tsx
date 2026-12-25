@@ -96,6 +96,24 @@ describe('LocalProfilesView', () => {
     expect(screen.getByText('0.20mm Standard @BBL X1C')).toBeInTheDocument();
   });
 
+  it('shows a compound type as it is, in the colour of its base', async () => {
+    server.use(
+      http.get('/api/v1/local-presets/', () =>
+        HttpResponse.json({
+          ...mockLocalPresets,
+          filament: [
+            { ...mockLocalPresets.filament[1], id: 7, name: 'Eryone PETG-CF Matte', filament_type: 'PETG-CF' },
+          ],
+        }),
+      ),
+    );
+    render(<LocalProfilesView />);
+
+    expect(await screen.findByText('PETG-CF')).toBeInTheDocument();
+    const swatch = screen.getByText('Eryone PETG-CF Matte').previousElementSibling as HTMLElement;
+    expect(swatch).toHaveStyle({ backgroundColor: '#4A90D9' });
+  });
+
   it('shows material badges from filament_type', async () => {
     render(<LocalProfilesView />);
 
@@ -116,15 +134,14 @@ describe('LocalProfilesView', () => {
     });
   });
 
-  it('parses vendor from name when filament_vendor is null', async () => {
+  it('takes no vendor from the name when the preset carries none', async () => {
     render(<LocalProfilesView />);
 
     await waitFor(() => {
       expect(screen.getByText('eSUN PETG @Bambu Lab H2D')).toBeInTheDocument();
     });
 
-    // eSUN should be parsed from the name
-    expect(screen.getByText('eSUN')).toBeInTheDocument();
+    expect(screen.queryByText('eSUN')).not.toBeInTheDocument();
   });
 
   it('filters presets by search query', async () => {

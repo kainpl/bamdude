@@ -24,6 +24,7 @@ from backend.app.services.bambu_ftp import (
     download_file_bytes_async,
     list_directory_async,
     list_files_checked_async,
+    walk_directories_async,
 )
 from backend.app.services.printer_file_lanes import ftp_key, printer_file_runtime
 from backend.tests.unit.services import mock_ftp_server as mock
@@ -444,3 +445,71 @@ class TestAnUnreadableLineReachesEveryConsumer:
         videos, _source = await timelapse_files.list_timelapse_videos(printer)
         assert videos == []
         assert timelapse_files.last_listing_answered(4343) is False
+
+
+DIRECTORIES = ("/timelapse", "/timelapse/video", "/record", "/recording")
+
+
+def _videos(listing) -> bool:
+    return any(entry["name"].endswith(".mp4") for entry in listing.entries)
+
+
+@pytest.fixture
+def listed(monkeypatch):
+    """Every directory the server was asked to enter, in order."""
+    asked: list[str] = []
+    cwd = mock._ControlSession._cmd_cwd
+
+    def record(self, argument):
+        asked.append(argument)
+        return cwd(self, argument)
+
+    monkeypatch.setattr(mock._ControlSession, "_cmd_cwd", record)
+    return asked
+
+
+@pytest.mark.asyncio
+class TestOneSessionPerWalk:
+    """The timelapse directories are looked for over ONE connection (upstream #4008).
+
+    One session per directory was four a round on an X2D that has one of them, every retry of a scan, and
+    its file service hung in such bursts.
+    """
+
+    async def test_the_whole_card_is_walked_in_one_session(self, patch_ftp_port, sessions, listed):
+        listings = await walk_directories_async(IP, CODE, DIRECTORIES, stop_at=_videos)
+        assert [(item.path, item.status) for item in listings] == [
+            ("/timelapse", LISTING_COMPLETE),
+            ("/timelapse/video", LISTING_MISSING),
+            ("/record", LISTING_MISSING),
+            ("/recording", LISTING_MISSING),
+        ]
+        assert len(sessions.opened) == 1
+        # /timelapse shows it has no video folder and the root, listed once, that it has no /recording.
+        assert listed == ["/timelapse", "/record", "/"]
+        await _lane_free()
+
+    async def test_the_walk_ends_at_the_first_directory_with_videos(self, patch_ftp_port, sessions, listed):
+        patch_ftp_port.add_file("timelapse/a.mp4", b"v")
+        listings = await walk_directories_async(IP, CODE, DIRECTORIES, stop_at=_videos)
+        assert [item.path for item in listings] == ["/timelapse"]
+        assert listed == ["/timelapse"]
+
+    async def test_a_directory_made_since_the_last_walk_is_found(self, patch_ftp_port):
+        """Nothing is remembered between walks: a printer makes /timelapse with its first recording."""
+        server = patch_ftp_port
+        await walk_directories_async(IP, CODE, DIRECTORIES, stop_at=_videos)
+        server.add_file("record/a.mp4", b"v")
+        listings = await walk_directories_async(IP, CODE, DIRECTORIES, stop_at=_videos)
+        assert (listings[-1].path, len(listings[-1].entries)) == ("/record", 1)
+
+    async def test_a_card_that_stops_answering_ends_the_walk(self, patch_ftp_port, sessions, listed):
+        patch_ftp_port.inject_failure("LIST", 426, "Failure reading network stream.", count=1)
+        listings = await walk_directories_async(IP, CODE, DIRECTORIES, stop_at=_videos)
+        assert [(item.path, item.status) for item in listings] == [("/timelapse", LISTING_UNAVAILABLE)]
+        assert listed == ["/timelapse"]
+
+    async def test_a_refused_login_is_told_once(self, patch_ftp_port, sessions):
+        listings = await walk_directories_async(IP, "wrong-code", DIRECTORIES, stop_at=_videos)
+        assert [(item.path, item.status) for item in listings] == [("/timelapse", LISTING_UNAVAILABLE)]
+        assert len(sessions.opened) == 1

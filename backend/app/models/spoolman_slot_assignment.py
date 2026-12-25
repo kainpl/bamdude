@@ -35,6 +35,10 @@ class SpoolmanSlotAssignment(Base):
     # Kept only while the row names the same spool -- number and stamp; every writer
     # that puts another spool here writes it false (``spoolman_slot_ledger.UPSERT_SLOT``).
     pending_config: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The reel the row was made for: the tags its slot read then, comma-separated, or ''
+    # for a reel without one (upstream #4005, m328, ``services/spoolman_slot_tags``). NULL --
+    # not known: a row from before m328, or one made while the printer was away.
+    tray_tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     printer: Mapped["Printer"] = relationship()  # noqa: F821
 

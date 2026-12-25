@@ -46,8 +46,9 @@ PRINTER_QUEUE = "printer"
 AUTO_QUEUE = "auto"
 
 #: The routing refusals the list names a filament for, in both queues: a spool a person can load or swap
-#: (``filament_first.WAIT_REASONS``), and a switched-off printer whose last known trays lack it.
-LOAD_REASONS = filament_first.WAIT_REASONS | {"printer_off_missing_filament"}
+#: (``filament_first.WAIT_REASONS``), a switched-off printer whose last known trays lack it, and an AMS 3P slot
+#: whose filament a hand has to put into its PrintTool.
+LOAD_REASONS = filament_first.WAIT_REASONS | {"printer_off_missing_filament", "rack_slot_not_loaded"}
 
 
 @dataclass(frozen=True)
@@ -70,8 +71,11 @@ class TodoFilament:
 
     ``short`` marks a filament that is loaded but in too little amount: a spool holds less than the job
     needs. ``short_trays`` name the tray of that spool and ``required_grams`` is what the job prints of the
-    filament. None of the three takes part in equality, so a list of filaments compares as it did before
-    they existed.
+    filament.
+
+    ``slots`` names the AMS 3P slot the filament lies in, for a job that waits until a hand feeds it from there.
+
+    None of these takes part in equality, so a list of filaments compares as it did before they existed.
     """
 
     type: str
@@ -81,6 +85,7 @@ class TodoFilament:
     short: bool = field(default=False, compare=False)
     short_trays: tuple[ShortTray, ...] = field(default=(), compare=False)
     required_grams: float | None = field(default=None, compare=False)
+    slots: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -135,7 +140,13 @@ def filament_from_facts(facts: Mapping, raw: Mapping | None = None) -> TodoFilam
         or normalize_hex(raw.get("colour"))
     )
     name = "" if not colour or normalize_hex(colour) else colour
-    return TodoFilament(type=wanted, color=hex_colour, color_name=name, no_stock=bool(facts.get("none_left")))
+    return TodoFilament(
+        type=wanted,
+        color=hex_colour,
+        color_name=name,
+        no_stock=bool(facts.get("none_left")),
+        slots=str(facts.get("rack_slots") or ""),
+    )
 
 
 @dataclass
@@ -189,7 +200,7 @@ def _fil_key(filaments: Iterable[TodoFilament], trays: bool = True) -> tuple:
             f.color,
             f.short,
             f.no_stock,
-            tuple(t.slot for t in f.short_trays) if trays else (),
+            (*(t.slot for t in f.short_trays), f.slots) if trays else (),
         )
         for f in _sorted(filaments)
     )
@@ -208,8 +219,8 @@ def _most_needed(base: tuple[TodoFilament, ...], more: tuple[TodoFilament, ...])
 
 
 def _without_trays(filaments: Iterable[TodoFilament]) -> tuple[TodoFilament, ...]:
-    """The filaments without the tray of a short spool, which belongs to one printer."""
-    return tuple(replace(f, short_trays=()) if f.short_trays else f for f in filaments)
+    """The filaments without their tray (a short spool's, an AMS 3P slot), which belongs to one printer."""
+    return tuple(replace(f, short_trays=(), slots="") if f.short_trays or f.slots else f for f in filaments)
 
 
 def build_todo(
@@ -381,6 +392,7 @@ def build_todo(
                         "short": f.short,
                         "short_trays": [{"slot": t.slot, "remaining_grams": t.remaining_grams} for t in f.short_trays],
                         "required_grams": f.required_grams,
+                        "slots": f.slots,
                     }
                     for f in fils
                 ]

@@ -195,6 +195,7 @@ def _command(attempt: str = "a" * 32) -> Command:
             "deadline_monotonic_ns": _deadline(90),
             "manifest": [{"role": "mesh", "key": f"{attempt}_mesh", "kind": "step", "size": 1, "digest": "b" * 64}],
             "cad": {"manifest_digest": "c" * 64, "bundle_key": "win-x64-cp312"},
+            "redraw": [],
         },
         "g",
         "e",

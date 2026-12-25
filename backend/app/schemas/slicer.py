@@ -86,6 +86,24 @@ class MixEdit(BaseModel):
     per_part: bool | None = None
 
 
+class ObjectRotation(BaseModel):
+    """A rotation and a move of one object on the plate, for one slice (upstream #3971).
+
+    ``instance_index`` is the position, from 0, of the object in the ``<build>`` list of the 3MF's
+    ``3D/3dmodel.model`` – copies that share a mesh are told apart by it; an STL has one object, 0.
+    ``x``, ``y``, ``z`` are degrees in the printer's axes, turned in that order about the centre of
+    the printed geometry; the object keeps its height above the bed. ``translate_x_mm`` and
+    ``translate_y_mm`` are millimetres from where the file has it.
+    """
+
+    instance_index: int = Field(ge=0)
+    x: float = Field(default=0, allow_inf_nan=False)
+    y: float = Field(default=0, allow_inf_nan=False)
+    z: float = Field(default=0, allow_inf_nan=False)
+    translate_x_mm: float = Field(default=0, allow_inf_nan=False)
+    translate_y_mm: float = Field(default=0, allow_inf_nan=False)
+
+
 class SliceRequest(BaseModel):
     """Body for ``POST /library/files/{file_id}/slice``.
 
@@ -166,6 +184,14 @@ class SliceRequest(BaseModel):
             "slices that one plate."
         ),
     )
+    one_file_per_plate: bool = Field(
+        default=False,
+        description=(
+            "Only with ``plate=0`` on a 3MF of several plates: slice each plate on its own and save it as a "
+            'file of its own ("<name> - plate N") instead of one 3MF with every plate (upstream #2818). A '
+            "plate with nothing on it is left out. Ignored for one plate and for a source with a single plate."
+        ),
+    )
     export_3mf: bool = Field(
         default=False,
         description="If true, request a 3MF response with embedded G-code instead of raw G-code.",
@@ -197,6 +223,27 @@ class SliceRequest(BaseModel):
             "contour, unprintability) and rotate each object onto the best one. Off by default and "
             "user-driven only – rotating a deliberately laid-out model is not a change to make "
             "silently."
+        ),
+    )
+    object_rotations: list[ObjectRotation] = Field(
+        default_factory=list,
+        max_length=1000,
+        description=(
+            "Rotations and moves of single objects on the plate, for this slice only (upstream #3971): the "
+            "library file or the archive does not change. One entry per object. ``auto_orient`` takes the "
+            "rotations' place, ``auto_arrange`` and ``copies`` the moves'. An object left outside the selected "
+            "printer's bed, or on top of another, refuses the slice unless the slicer arranges the plate."
+        ),
+    )
+    copies: int = Field(
+        default=1,
+        ge=1,
+        le=100,
+        description=(
+            "3MF only: how many copies of the plate to print on one bed (upstream #3865). Above 1, every object "
+            "on the plate is repeated in the file the slicer gets (painting, modifiers and per-object settings "
+            "kept) and the slicer arranges them, whatever ``auto_arrange`` says; the slice fails when they do not "
+            "fit. One plate only, so not with ``plate=0``, and at most 400 objects with the copies."
         ),
     )
     # Bed plate override (sidecar maps to ``--curr-bed-type``). Mirrors the
@@ -390,6 +437,11 @@ class SliceRequest(BaseModel):
             raise ValueError(MAP_LENGTH_REFUSAL)
         if self.use_embedded_settings and (self.nozzle_volume_type is not None or any(self.filament_map or ())):
             raise ValueError(EMBEDDED_NOZZLE_REFUSAL)
+        if self.copies > 1 and self.plate == 0:
+            raise ValueError("copies need one plate: pick a plate instead of slicing all of them")
+        edited = [edit.instance_index for edit in self.object_rotations]
+        if len(set(edited)) != len(edited):
+            raise ValueError("object_rotations takes one entry per object")
         return self
 
 
@@ -437,7 +489,8 @@ class SlicePlanExtruder(BaseModel):
     side: Literal["left", "right"] | None
     #: The flow name sent; None when no list is sent.
     flow: str | None
-    source: Literal["person", "printer", "project", "profile", "standard", "unread", "outdated", "none"]
+    #: ``rack``: the slicer picks from the hotends on that printer's direct rack.
+    source: Literal["person", "printer", "rack", "project", "profile", "standard", "unread", "outdated", "none"]
     printer_id: int | None = None
     printer_name: str | None = None
 
@@ -452,6 +505,10 @@ class SlicePlanFilament(BaseModel):
     #: The slicer extruders a filament setting typed for it is written for (G01·Н §12): the
     #: sent maps' and an allowed retry's sides, on every plate; ``None`` – any (the slicer picks).
     sides: list[int] | None = None
+    #: A direct rack's hotend it is cut for, from 1, and that hotend's flow; None – no such rack,
+    #: or the slicer picks.
+    hotend: int | None = None
+    hotend_flow: str | None = None
 
 
 class SlicePlanPreview(BaseModel):
@@ -487,6 +544,9 @@ class SliceResponse(BaseModel):
     # user is not looking, with no signal, is exactly what made this
     # unreproducible from the UI.
     external_write_fallback: str | None = None
+    # Every file the slice made, in plate order, when it made one per plate
+    # (``one_file_per_plate``); the fields above are the first one's.
+    library_file_ids: list[int] | None = None
 
 
 class SliceArchiveResponse(BaseModel):
@@ -500,3 +560,5 @@ class SliceArchiveResponse(BaseModel):
     filament_used_g: float
     filament_used_mm: float
     used_embedded_settings: bool = False
+    # As ``SliceResponse.library_file_ids``: every archive the slice made.
+    archive_ids: list[int] | None = None

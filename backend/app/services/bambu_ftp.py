@@ -9,7 +9,7 @@ import shutil
 import socket
 import ssl
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -912,7 +912,9 @@ class BambuFTPClient:
         logger.debug("Listed %s files in %s", len(entries), path)
         return DirectoryListing(path, LISTING_COMPLETE, tuple(entries))
 
-    def list_directory_proving(self, path: str, *, max_ancestors: int = 3) -> "DirectoryListing":
+    def list_directory_proving(
+        self, path: str, *, max_ancestors: int = 3, known: "dict[str, DirectoryListing] | None" = None
+    ) -> "DirectoryListing":
         """:meth:`list_directory`, and turn an ambiguous 550 into a PROVEN absence where possible.
 
         A 550 cannot tell missing from forbidden, so absence is proven only by a
@@ -921,7 +923,26 @@ class BambuFTPClient:
         itself unreadable is proven absent the same way, up to ``max_ancestors``
         levels. A child the parent does list, or any ambiguity, stays
         ``unreadable``.
+
+        ``known`` holds what this session has already heard, by path: a walk of
+        several directories passes one dict, a directory its listed parent lacks
+        is then not asked for at all, and no parent is listed twice.
         """
+        known = {} if known is None else known
+        above = PurePosixPath(path).parent
+        parent_known = known.get(str(above))
+        if parent_known is not None and (
+            parent_known.status == LISTING_MISSING
+            or all(entry["name"] != PurePosixPath(path).name for entry in parent_known.entries)
+        ):
+            known[path] = DirectoryListing(path, LISTING_MISSING, reason=f"absent from {above}")
+            return known[path]
+        listing = self._prove(path, max_ancestors, known)
+        if listing.status in (LISTING_COMPLETE, LISTING_MISSING):
+            known[path] = listing
+        return listing
+
+    def _prove(self, path: str, max_ancestors: int, known: "dict[str, DirectoryListing]") -> "DirectoryListing":
         listing = self.list_directory(path)
         if listing.status != LISTING_UNREADABLE:
             return listing
@@ -931,8 +952,9 @@ class BambuFTPClient:
             parent = child.parent
             if parent == child:
                 break
-            parent_listing = self.list_directory(str(parent))
+            parent_listing = known.get(str(parent)) or self.list_directory(str(parent))
             if parent_listing.status == LISTING_COMPLETE:
+                known[str(parent)] = parent_listing
                 # Complete means fully parsed: a parent with an unreadable line is
                 # ``unavailable`` and proves nothing (the branch below).
                 names = {entry["name"] for entry in parent_listing.entries}
@@ -2259,6 +2281,54 @@ async def list_directory_async(
         return DirectoryListing(path, LISTING_UNAVAILABLE, reason=refused.reason)
     except WorkerCancelled:
         return DirectoryListing(path, LISTING_UNAVAILABLE, reason="cancelled")
+
+
+async def walk_directories_async(
+    ip_address: str,
+    access_code: str,
+    paths: Sequence[str],
+    *,
+    stop_at: Callable[[DirectoryListing], bool],
+    timeout: float = 60.0,
+    socket_timeout: float | None = None,
+    printer_model: str | None = None,
+) -> list[DirectoryListing]:
+    """List ``paths`` in order over ONE session, one lane occupancy (upstream #4008).
+
+    A session per directory is a burst some printers' file service hangs in. The walk ends at the first
+    listing ``stop_at`` accepts and at the first that is no answer: the last listing says which, and what was
+    not reached is not in the result. A directory is ``missing`` only by its parent's complete listing
+    (:meth:`BambuFTPClient.list_directory_proving`), taken once per walk. Nothing is remembered afterwards: a
+    printer makes ``/timelapse`` with its first recording, and a card can be changed.
+    """
+
+    def target(worker: LaneWorker) -> list[DirectoryListing]:
+        client = BambuFTPClient(ip_address, access_code, timeout=socket_timeout, printer_model=printer_model)
+        if not _session(worker, client):
+            reason = client.failure.kind if client.failure else "connect"
+            return [DirectoryListing(paths[0], LISTING_UNAVAILABLE, reason=reason)]
+        try:
+            listings: list[DirectoryListing] = []
+            known: dict[str, DirectoryListing] = {}
+            for path in paths:
+                worker.checkpoint()
+                listing = client.list_directory_proving(path, known=known)
+                listings.append(listing)
+                if listing.status not in (LISTING_COMPLETE, LISTING_MISSING) or stop_at(listing):
+                    break
+            return listings
+        finally:
+            _end_session(worker, client)
+
+    try:
+        return await _on_lane(ip_address, "list", target, timeout=timeout)
+    except LaneTimeout:
+        logger.warning("FTP walk of %s timed out after %ss", ", ".join(paths), timeout)
+        return [DirectoryListing(paths[0], LISTING_SLOW, reason="timeout")]
+    except LaneRefused as refused:
+        return [DirectoryListing(paths[0], LISTING_UNAVAILABLE, reason=refused.reason)]
+    except WorkerCancelled:
+        return [DirectoryListing(paths[0], LISTING_UNAVAILABLE, reason="cancelled")]
 
 
 async def list_files_checked_async(

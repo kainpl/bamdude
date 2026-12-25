@@ -39,9 +39,19 @@ A customer's contacts and notes, a private customer's name (and search by it), a
 - **The answer has a size.** The server and the connectors people already installed refuse an answer over 128 KiB. The JPEG is written at a lower quality, then smaller, until it fits (`image_reduced_to_fit`); the limit is not raised, because an old connector would then drop the picture.
 - **Text in the picture is untrusted data**, like filenames and notes; the answer says so.
 
-⚠️ `tools/list` with every tool allowed is itself close to the same 128 KiB. A new tool needs its schemas weighed first.
-
 Guards: `test_mcp_camera_snapshot.py`, `test_mcp_key_opt_in.py`. Vault: `40-invariants/inv-mcp-camera-needs-its-own-opt-in.md`.
+
+## The MCP tool list is short; how to use a tool is in the guide
+
+A client reads `tools/list` whole, the connector reads it again before every call, and both the server and the installed connectors refuse an answer over 128 KiB. The list once stood at 125 KB of it: three quarters was one answer schema repeated in every tool, the rest generated titles and descriptions that had grown into documentation. The next tool would have made the list unreadable for a key with every right.
+
+- **A tool says in one line what it reads** (at most 120 characters), enough to pick it. Its rights, fields, limits and traps go to the skill's references, `diagnostics.md` or `reports.md`, which `bamdude_get_usage_guide` serves to a client without the skill.
+- **One small answer schema** (`registry.ANSWER_SCHEMA`) names `data` alone. The envelope is still built by `ReadResult` / `DiagnosticResult`; the guide describes every field of it.
+- **Input schemas carry no generated titles** (`registry.advertised`). A constraint stays: the assistant writes the arguments from it.
+- **The way to the guide is said on connecting** (`registry.INSTRUCTIONS`, which the connector passes on) and in the descriptions of the two base tools, for a client that shows no instructions and for an older connector.
+- What a person must know before a tool runs stays in its line: a camera picture goes to the model provider and may switch the light on, a log may still hold a secret.
+
+Guards: `test_mcp_catalog_size.py` (sizes; the guides name every tool and every field), `test_mcp_catalog.py` (the list as a client gets it). Vault: `40-invariants/inv-mcp-tool-list-is-short.md`.
 
 ## MCP HTTP setup is an explicit transport-risk opt-in, not an authority change
 

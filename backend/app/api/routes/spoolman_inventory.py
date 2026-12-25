@@ -59,6 +59,7 @@ from backend.app.services import (
     spool_drying,
     spoolman_binding_fence,
     spoolman_slot_ledger,
+    spoolman_slot_tags,
     spoolman_source_changes,
     spoolman_spool_identity,
 )
@@ -69,6 +70,7 @@ from backend.app.services.location_service import (
     resolve_spoolman_location_string,
 )
 from backend.app.services.printer_manager import printer_manager
+from backend.app.services.spool_tag_matcher import tagged_external_units
 from backend.app.services.spoolman import (
     NativeTagConflict,
     SpoolmanClient,
@@ -1746,6 +1748,8 @@ async def sync_spoolman_ams_weights(
         ams_raw = state.raw_data.get("ams", [])
         if isinstance(ams_raw, dict):
             ams_raw = ams_raw.get("ams", [])
+        # A tagged spool on an external input is weighed there too (upstream #3992).
+        ams_raw = [*(ams_raw or []), *tagged_external_units(state.raw_data)]
         tray = _find_tray(ams_raw, assignment.ams_id, assignment.tray_id)
         if not tray:
             logger.info(
@@ -2286,6 +2290,7 @@ async def assign_spoolman_slot(
                     "tray_id": body.tray_id,
                     "spool_id": body.spoolman_spool_id,
                     "stamp": proved_stamp,
+                    "tray_tag": spoolman_slot_tags.at(body.printer_id, body.ams_id, body.tray_id),
                     "pending": expect_offline,
                 },
             )

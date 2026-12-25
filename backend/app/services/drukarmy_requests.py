@@ -94,6 +94,8 @@ def _params(wanted: DrukArmySearch) -> dict[str, str]:
         "post_processing_enabled": "false" if wanted.no_post_processing else "",
         "min_product_size": "" if wanted.size_min is None else str(wanted.size_min),
         "max_product_size": "" if (largest := _largest(wanted)) is None else str(largest),
+        # A request whose weight DrukArmy does not know is left out then.
+        "max_minimal_fulfillment_weight": "" if wanted.batch_weight_max is None else str(wanted.batch_weight_max),
     }
     return {name: value for name, value in params.items() if value}
 

@@ -2,7 +2,12 @@
 
 import pytest
 
-from backend.app.utils.slicer_strings import first_slicer_string, slicer_strings, unescape_strings_cstyle
+from backend.app.utils.slicer_strings import (
+    first_slicer_string,
+    preset_vendor,
+    slicer_strings,
+    unescape_strings_cstyle,
+)
 
 
 def test_ini_string():
@@ -43,6 +48,13 @@ def test_first_item():
     assert first_slicer_string('"";" #FF0000 "') == "#FF0000"
     assert first_slicer_string(["PLA"]) == "PLA"
     assert first_slicer_string('""') is None
+
+
+def test_a_preset_without_a_vendor_names_none():
+    """``(Undefined)`` is what both slicers write for a filament nobody gave a vendor."""
+    assert preset_vendor(["Sunlu"]) == preset_vendor('"Sunlu"') == preset_vendor("Sunlu") == "Sunlu"
+    assert preset_vendor(["(Undefined)"]) is preset_vendor('"(Undefined)"') is preset_vendor([""]) is None
+    assert preset_vendor(None) is None
 
 
 @pytest.mark.parametrize("raw", ['"X1C" P1S', '"X1C', '"X1C\\', '"X1C";"P1S'])

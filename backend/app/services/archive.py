@@ -50,7 +50,7 @@ from backend.app.services.threemf_parser_core import (  # noqa: F401 - stable ar
     read_total_layers,
 )
 from backend.app.utils.ffmpeg_output import NO_FFMPEG_OUTPUT, summarize_ffmpeg_stderr
-from backend.app.utils.filename import recorded_upload_filename, renamed_upload_filename
+from backend.app.utils.filename import recorded_upload_filename, renamed_upload_filename, unescape_markup
 from backend.app.utils.safe_path import PathTraversalError, safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,7 @@ class _PreparedArchiveAttach:
     metadata: dict
     plates_payload: list | None
     printable_objects: dict | None
+    sliced_plates: set[int]
 
 
 class _AttachPreparationStale(RuntimeError):
@@ -139,6 +140,7 @@ def _prepare_archive_attach_file(
             metadata=metadata,
             plates_payload=plates_payload,
             printable_objects=printable_objects if isinstance(printable_objects, dict) else None,
+            sliced_plates=sliced_plate_indices_in_3mf(staged_file),
         )
     except BaseException:
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -511,13 +513,14 @@ async def find_archive_for_sd_file(
     cover of a running print no longer depends on this match.
     """
     stem = sd_stem(sd_name)
-    stem_us = stem.replace(" ", "_")
+    # The printer can report a title with "&" entity-encoded; the archive and the card carry it plain, and rows
+    # stored before kept the reported spelling (upstream #4024).
+    stems = {stem, unescape_markup(stem)}
     filename_us = func.replace(PrintArchive.filename, " ", "_")
     legacy_match = or_(
-        PrintArchive.print_name == stem,
+        PrintArchive.print_name.in_(stems),
         PrintArchive.filename == sd_name,
-        filename_us == f"{stem_us}.3mf",
-        filename_us == f"{stem_us}.gcode.3mf",
+        filename_us.in_([f"{s.replace(' ', '_')}{ext}" for s in stems for ext in (".3mf", ".gcode.3mf")]),
     )
     intent = PrintArchive.extra_data["dispatch_intent"]
     requested_names = (sd_name, f"{sd_name}.3mf") if as_subtask else (sd_name,)
@@ -1438,6 +1441,7 @@ class ArchiveService:
         *,
         received_name: str | None = None,
         expected_identity: str | None = None,
+        given_by_person: bool = False,
     ) -> bool:
         """Prepare a recovered 3MF off-loop, then publish it under a short guard.
 
@@ -1449,6 +1453,9 @@ class ArchiveService:
         bytes under, apart from the display ``original_filename``; it is the
         only name that may finish a pending external swap declaration
         (swap-source-lifecycle spec r4 §7).
+
+        ``given_by_person``: the file's name is a person's, not one on the printer's card, and the archive
+        records that (``extra_data["print_file_given"]``) for whoever would read a card path out of it.
         """
         from backend.app.services.archive_write_scope import archive_write_scope, load_active_archive_for_write
 
@@ -1511,6 +1518,7 @@ class ArchiveService:
                         original_filename,
                         prepared=prepared,
                         received_name=received_name,
+                        given_by_person=given_by_person,
                     )
             except _AttachPreparationStale:
                 await self.db.rollback()
@@ -1587,6 +1595,7 @@ class ArchiveService:
         *,
         prepared: _PreparedArchiveAttach | None = None,
         received_name: str | None = None,
+        given_by_person: bool = False,
     ) -> bool:
         """Fill in an empty/fallback archive with a 3MF that was recovered
         later (e.g. by the background download-retry service).
@@ -1633,6 +1642,15 @@ class ArchiveService:
                 if attached_plate == archive.plate_index:
                     await self.db.commit()
                     return True
+
+            # An archive without a file that knows its bytes had the file once (retention removed it, or a Git
+            # restore brought the row alone). Only those bytes may come back: later prints of the design share the
+            # file through this hash. The print's own facts are settled and stay.
+            known_hash = (archive.source_content_hash or archive.content_hash) if not archive.file_path else None
+            if known_hash is not None and content_hash not in (known_hash, archive.content_hash):
+                logger.warning("attach_3mf_to_archive: archive %s printed another file, not attaching", archive_id)
+                await self.db.rollback()
+                return False
 
             # Inherit chain root from any existing archive with matching
             # content/source hash — mirrors archive_print's chain_lookup.
@@ -1688,6 +1706,12 @@ class ArchiveService:
             # ⚠️ Backfill only. A value already on the row came from the live
             # MQTT state — what the printer is actually running — and the
             # container, which holds several plates, cannot overrule that.
+            # ⚠️ Nor may the container choose one for an archive that had this file before: with several sliced
+            # plates the parser's answer is the first of them, a guess beside the weight the print really had.
+            if known_hash is not None and archive.plate_index is None:
+                sliced = prepared.sliced_plates if prepared is not None else sliced_plate_indices_in_3mf(source_file)
+                if len(sliced) > 1:
+                    parser_plate_number = None
             if archive.plate_index is None and parser_plate_number is not None:
                 archive.plate_index = parser_plate_number
 
@@ -1699,17 +1723,18 @@ class ArchiveService:
             await self._backfill_job_plates(archive)
             # Seed the per-part plate state (m158) -- same contract as archive_print's call. Pass the Path: this
             # whole method is wrapped in a try/except that returns False on any failure.
-            await seed_archive_parts(
-                self.db,
-                archive,
-                source_file if prepared is None else None,
-                printable_objects=prepared.printable_objects if prepared is not None else None,
-            )
+            if known_hash is None:
+                await seed_archive_parts(
+                    self.db,
+                    archive,
+                    source_file if prepared is None else None,
+                    printable_objects=prepared.printable_objects if prepared is not None else None,
+                )
             # ⚠️ The free-stock credit runs HERE too (Ruling 27), not only in the completion hook: an external
             # print reaches ``completed`` before its 3MF does. ``credit_if_unfiled`` is the never-fail wrapper and
             # runs its credit inside a SAVEPOINT of its own -- a failure that reached the database stays inside the
             # ledger, and the commit below still writes the attach. Archive before parts (A29.1): this row is held.
-            if archive.status == "completed" and archive.project_id is None:
+            if known_hash is None and archive.status == "completed" and archive.project_id is None:
                 from backend.app.services import part_stock
 
                 await part_stock.credit_if_unfiled(self.db, archive)
@@ -1774,6 +1799,11 @@ class ArchiveService:
                         existing_archive.file_path,
                     )
                     existing_archive = None
+            if existing_archive is None and known_hash is not None and content_hash != known_hash:
+                # The patched copy off the card, and no original on disk to name instead of it.
+                logger.warning("attach_3mf_to_archive: only a patched copy for archive %s, not attaching", archive_id)
+                await self.db.rollback()
+                return False
             if existing_archive is None:
                 # No existing copy — create a fresh archive_dir and copy
                 # from the temp source. Suffix loop guards the
@@ -1827,6 +1857,8 @@ class ArchiveService:
 
             thumbnail_data = metadata.pop("_thumbnail_data", None)
             thumbnail_ext = metadata.pop("_thumbnail_ext", None)
+            if known_hash is not None and archive.plate_index is None:
+                thumbnail_data = None  # the first plate's, and nobody named this print's
             if existing_archive is not None:
                 # File-share branch: the picture lives in the same shared
                 # directory, kept while any row points into it (delete_archive's
@@ -1845,6 +1877,26 @@ class ArchiveService:
                 thumbnail_path = str(thumb_file.relative_to(settings.base_dir))
             else:
                 thumbnail_path = None
+
+            if known_hash is not None:
+                if archive.plate_index is None:  # the rest describes a plate, and nobody named this print's
+                    metadata = {key: metadata[key] for key in ("plates", "is_multi_plate") if key in metadata}
+                    thumbnail_path = None
+                extra = {**swap_compatibility.strip_reserved(metadata), **(archive.extra_data or {})}
+                for key in ("no_3mf_available", "no_3mf_reason", "download_retry_count", "download_next_retry"):
+                    extra.pop(key, None)
+                extra["_attached_plate_index"] = archive.plate_index
+                archive.file_path = published_file_path = str(dest_file.relative_to(settings.base_dir))
+                archive.file_size = dest_file.stat().st_size
+                if not archive_has_something_on_disk(None, archive.thumbnail_path):
+                    archive.thumbnail_path = thumbnail_path
+                archive.extra_data = extra
+                from backend.app.services.layer_source import write_layer_source
+
+                write_layer_source(archive, plates_payload)
+                await self.db.commit()
+                committed = True
+                return True
 
             # Merge metadata into existing extra_data.  Preserve _print_data
             # (set at fallback creation with the MQTT start payload) and
@@ -1872,6 +1924,8 @@ class ArchiveService:
             # correction with the same bytes can re-attach instead of being
             # mistaken for a duplicate retry.
             merged_extra["_attached_plate_index"] = archive.plate_index
+            if given_by_person:
+                merged_extra["print_file_given"] = True
 
             archive.filename = original_filename or source_file.name
             archive.file_path = str(dest_file.relative_to(settings.base_dir))

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentType, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +11,8 @@ import { LoadingBlock } from '../components/LoadingBlock';
 import { ManyfoldTab } from '../components/ManyfoldTab';
 import { MANYFOLD_TRANSPORT_UNAVAILABLE, manyfoldUnusableQuery } from '../components/manyfoldRefusal';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { SHARED_LINK_PARAMS, sharedLinkFrom } from '../utils/sharedLink';
 import { MakerworldPage } from './MakerworldPage';
 
 type SourceTab = 'makerworld' | 'manyfold' | 'drukarmy';
@@ -25,13 +27,18 @@ const panelId = (id: SourceTab) => `model-sources-panel-${id}`;
  * with that source's own permission, and Manyfold only once it is connected — except to
  * someone who can connect it. A DrukArmy account is a person's own, so whoever may have one
  * sees its tab.
+ *
+ * A link handed over in the address — a deep link, a bookmark, the phone's share sheet — opens the
+ * MakerWorld tab and is resolved there: `?url=<link>`, or `?text=` with the link somewhere in it.
  */
 export function ModelSourcesPage() {
   const { t } = useTranslation();
-  const { hasPermission } = useAuth();
+  const { hasPermission, loading: authLoading } = useAuth();
+  const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabButtons = useRef(new Map<SourceTab, HTMLButtonElement>());
 
+  const canViewMakerworld = hasPermission('makerworld:view');
   const canViewManyfold = hasPermission('manyfold:view');
   const manyfoldStatus = useQuery({
     queryKey: ['manyfold-status'],
@@ -56,9 +63,27 @@ export function ModelSourcesPage() {
     (manyfoldStatus.data?.usable === true || transportGone || statusFailed || hasPermission('settings:update'));
 
   const tabs: { id: SourceTab; label: string; icon: ComponentType<{ className?: string }> }[] = [];
-  if (hasPermission('makerworld:view')) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: MakerWorldIcon });
+  if (canViewMakerworld) tabs.push({ id: 'makerworld', label: t('modelSources.tabMakerworld'), icon: MakerWorldIcon });
   if (showManyfold) tabs.push({ id: 'manyfold', label: t('modelSources.tabManyfold'), icon: ManyfoldIcon });
   if (hasPermission('drukarmy:auth')) tabs.push({ id: 'drukarmy', label: t('modelSources.tabDrukarmy'), icon: DrukarmyIcon });
+
+  // The link handed over: taken out of the address at once, so a refresh does not resolve it again,
+  // and dropped when the MakerWorld tab has taken it, so coming back to the tab does not either.
+  const [sharedUrl, setSharedUrl] = useState<string | null>(null);
+  const handedOver = SHARED_LINK_PARAMS.some((name) => searchParams.has(name));
+  useEffect(() => {
+    if (!handedOver || authLoading) return;
+    const link = sharedLinkFrom(searchParams);
+    const next = new URLSearchParams(searchParams);
+    for (const name of SHARED_LINK_PARAMS) next.delete(name);
+    if (!link) showToast(t('modelSources.sharedNoLink'), 'error');
+    else if (!canViewMakerworld) showToast(t('modelSources.sharedNoPermission'), 'error');
+    else {
+      setSharedUrl(link);
+      next.set('tab', 'makerworld');
+    }
+    setSearchParams(next, { replace: true });
+  }, [handedOver, authLoading, searchParams, setSearchParams, canViewMakerworld, showToast, t]);
 
   const requested = searchParams.get('tab');
   // An address that names Manyfold, while it is not yet known whether Manyfold has a tab:
@@ -97,7 +122,7 @@ export function ModelSourcesPage() {
     <LoadingBlock label={t('common.loading')} />
   ) : (
     <>
-      {active === 'makerworld' && <MakerworldPage embedded />}
+      {active === 'makerworld' && <MakerworldPage embedded sharedUrl={sharedUrl} onSharedTaken={() => setSharedUrl(null)} />}
       {active === 'manyfold' && <ManyfoldTab />}
       {active === 'drukarmy' && <DrukarmyTab />}
     </>
@@ -140,13 +165,11 @@ export function ModelSourcesPage() {
         </div>
       )}
 
-      {tabs.length > 1 && active ? (
-        <div role="tabpanel" id={panelId(active)} aria-labelledby={tabId(active)}>
-          {content}
-        </div>
-      ) : (
-        content
-      )}
+      {/* One wrapper whether or not there is a strip: a second tab that arrives later (Manyfold's status)
+          must not remount what is open, and with it drop a pasted or shared link. */}
+      <div {...(tabs.length > 1 && active ? { role: 'tabpanel', id: panelId(active), 'aria-labelledby': tabId(active) } : {})}>
+        {content}
+      </div>
     </div>
   );
 }

@@ -43,6 +43,7 @@ def _step_command(attempt: str, seq: int = 1, *, seconds: float = 60) -> Command
             "deadline_monotonic_ns": time.monotonic_ns() + int(seconds * 1e9),
             "manifest": [{"role": "mesh", "key": f"{attempt}_mesh", "kind": "step", "size": 1, "digest": "b" * 64}],
             "cad": {"manifest_digest": "c" * 64, "bundle_key": "win-x64-cp312"},
+            "redraw": [],
         },
         GEN,
         EPOCH,

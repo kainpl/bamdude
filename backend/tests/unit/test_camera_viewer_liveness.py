@@ -149,8 +149,8 @@ async def test_a_status_read_without_an_id_answers_as_it_always_did(media_runtim
 
 
 def test_one_id_opened_twice_stays_attached_until_both_are_gone():
-    first = camera_viewers.attach("printer-1", WALL)
-    second = camera_viewers.attach("printer-1", WALL)
+    first = camera_viewers.attach("printer-1", WALL, lambda: None)
+    second = camera_viewers.attach("printer-1", WALL, lambda: None)
 
     first()
     first()  # a release is spent once
@@ -161,10 +161,10 @@ def test_one_id_opened_twice_stays_attached_until_both_are_gone():
 
 def test_the_registry_is_bounded_and_a_turned_away_id_is_unknown_not_dead():
     releases = [
-        camera_viewers.attach("camera-9", f"viewer-{index:08d}")
+        camera_viewers.attach("camera-9", f"viewer-{index:08d}", lambda: None)
         for index in range(camera_viewers.MAX_VIEWERS_PER_CAMERA)
     ]
-    camera_viewers.attach("camera-9", "oneTooMany_00000")
+    camera_viewers.attach("camera-9", "oneTooMany_00000", lambda: None)
 
     assert len(camera_viewers._attached["camera-9"]) == camera_viewers.MAX_VIEWERS_PER_CAMERA
     assert camera_viewers.attached("camera-9", "oneTooMany_00000") is None

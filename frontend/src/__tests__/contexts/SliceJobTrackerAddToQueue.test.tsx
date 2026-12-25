@@ -215,4 +215,29 @@ describe('SliceJobTracker – "Add to queue" on the finished toast', () => {
     expect(screen.getByText(/Sliced Part\.3mf/)).toBeDefined();
     expect(action()).toBeNull();
   });
+
+  it.each([
+    ['library files', { library_file_id: 60, library_file_ids: [60, 61, 62] }, 'libraryFile'],
+    ['archives', { archive_id: 60, archive_ids: [60, 61, 62] }, 'archive'],
+  ] as const)('says how many %s a slice made, one per plate, and offers no single one', async (_, result, kind) => {
+    await finish(sliced({ name: 'Part - plate 1.gcode.3mf', ...result }, kind === 'archive' ? 'archive' : 'library_file'), kind);
+
+    expect(screen.getByText('Sliced Part.3mf into 3 files')).toBeDefined();
+    expect(action()).toBeNull();
+  });
+
+  it('names the plate being sliced while the files are made one by one', async () => {
+    await finish({
+      ...sliced(undefined),
+      status: 'running',
+      progress: {
+        stage: 'Generating G-code', total_percent: 40, plate_percent: 40, plate_index: 2, plate_count: 1, updated_at: 0,
+        multi_plate_index: 2, multi_plate_count: 3,
+      },
+    } as never);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(screen.getByText(/^Plate 2 of 3 – Part\.3mf – Generating G-code \(40%\)/)).toBeDefined();
+  });
 });

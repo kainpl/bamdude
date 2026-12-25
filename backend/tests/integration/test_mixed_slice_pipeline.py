@@ -256,3 +256,24 @@ def test_output_check_does_not_count_a_mix_slot():
             ),
         )
     assert unresolved_filament_slots(buffer.getvalue(), export_3mf=True) == []
+
+
+@pytest.mark.parametrize("embedded", [False, True], ids=["profiles", "as designed"])
+async def test_a_mix_does_not_change_which_plates_are_sliced(embedded):
+    """The plates of a slice of all, arranged one by one; the slots a mix prints are another list."""
+    source = build(
+        project=project_settings(
+            slots=3,
+            mixes=[MixSpec(slot=3, components="1,2", ratios="0.2000,0.8000")],
+            colours=FILE_COLOURS,
+            extra={"printer_model": "Bambu Lab X1 Carbon"},
+        ),
+        objects={1: 3, 2: 1, 3: 1, 4: 1},
+        plates={1: [1], 2: [2], 3: [3], 4: [4]},
+    )
+    request = _request(auto_arrange=True, use_embedded_settings=embedded).model_copy(update={"plate": 0})
+
+    service, _outcome, _ = await _run(request, source)
+
+    sent = service.slice_without_profiles if embedded else service.slice_with_profiles
+    assert [call.kwargs["plate"] for call in sent.await_args_list] == [1, 2, 3, 4]

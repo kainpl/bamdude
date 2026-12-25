@@ -217,6 +217,9 @@ describe('CameraTile', () => {
     );
     await flushMicrotasks();
     fetchMock.mockClear();
+    const viewer = new URL(screen.getByAltText('X1C-Stop').getAttribute('src')!, 'http://farm').searchParams.get(
+      'viewer',
+    );
 
     await act(async () => {
       rerender(
@@ -234,6 +237,9 @@ describe('CameraTile', () => {
       String(url).includes('/api/v1/printers/11/camera/stop'),
     );
     expect(stopCalls.length).toBeGreaterThan(0);
+    // Safari keeps the picture's connection open: the server ends the stream it is told of.
+    expect(viewer).toBeTruthy();
+    expect(new URL(String(stopCalls[0][0]), 'http://farm').searchParams.getAll('viewer')).toEqual([viewer]);
   });
 
   it('keeps live selection and the printer-card action separate', async () => {

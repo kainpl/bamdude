@@ -37,7 +37,7 @@ USAGE_FIELDS = {
     "created_at": FieldRule("datetime", nullable=False),
 }
 OPERATOR_FIELDS = frozenset({"notes", "tags", "is_favorite", "external_url"})
-INSERT_ONLY = frozenset({"filename", "file_size", "created_at", "started_at"})
+INSERT_ONLY = frozenset({"filename", "file_size", "plate_index", "created_at", "started_at"})
 TERMINAL_STATUSES = frozenset({"completed", "failed", "aborted", "stopped", "cancelled", "skipped", "archived"})
 INFLIGHT_STATUSES = frozenset({"printing", "paused"})
 UNKNOWN_ENERGY = {

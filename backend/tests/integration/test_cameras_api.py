@@ -396,7 +396,7 @@ class TestSharedViewLifecycle:
 
         camera_id = (await async_client.post("/api/v1/cameras/", json=MJPEG)).json()["id"]
         other_id = (await async_client.post("/api/v1/cameras/", json={**MJPEG, "name": "Other"})).json()["id"]
-        release = camera_viewers.attach(f"camera-{camera_id}", "windowView_00001")
+        release = camera_viewers.attach(f"camera-{camera_id}", "windowView_00001", lambda: None)
         try:
             url = f"/api/v1/cameras/{camera_id}/status"
             assert (await async_client.get(url, params={"viewer": "windowView_00001"})).json()[

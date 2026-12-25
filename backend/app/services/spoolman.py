@@ -1319,6 +1319,21 @@ class SpoolmanClient:
             [tray.tray_uuid, tray.tag_uid, ams_chip_uid(tray.tag_uid or "", True)]
         )
 
+    async def find_spool_of_tray(self, tray: AMSTray, cached_spools: list[dict] | None = None) -> dict | None:
+        """The spool whose reel this tray reads, or None: by the tag the AMS goes by, then by its chip alone.
+
+        A spool linked by its chip — by a reader, in Spoolman's own UI — is found by that too: a reader
+        stores the chip's own uid, a link made from the AMS the padded one.
+        """
+        reel = tray.tray_uuid if (tray.tray_uuid or "").strip("0") else ""
+        chip = tray.tag_uid if (tray.tag_uid or "").strip("0") else ""
+        is_bambu = self.is_bambu_lab_spool(tray.tray_uuid, tray.tag_uid, tray.tray_info_idx)
+        for tag in dict.fromkeys((reel or chip, ams_chip_uid(chip, is_bambu), chip)):
+            spool = await self.find_spool_by_tag(tag, cached_spools=cached_spools) if tag else None
+            if spool is not None:
+                return spool
+        return None
+
     async def find_spool_by_tag(self, tag_uid: str, cached_spools: list[dict] | None = None) -> dict | None:
         """Return the spool matching the given RFID tag UID, or None if not found.
 
@@ -1719,17 +1734,11 @@ class SpoolmanClient:
 
         if spool_tag:
             # Primary path: match by RFID tag
-            existing = await self.find_spool_by_tag(spool_tag, cached_spools=cached_spools)
+            existing = await self.find_spool_of_tray(tray, cached_spools)
             is_bambu = self.is_bambu_lab_spool(tray.tray_uuid, tray.tag_uid, tray.tray_info_idx)
             tag_format = "bambu" if is_bambu else None
             has_chip = bool(tray.tag_uid) and tray.tag_uid != zero_tag
             chip_uid = ams_chip_uid(tray.tag_uid, is_bambu) if has_chip else ""
-            # A spool linked by its chip alone — by a reader, in Spoolman's own
-            # UI — is found by that too: a reader stores the chip's own uid, a
-            # link made from the AMS the padded one.
-            for uid in dict.fromkeys((chip_uid, tray.tag_uid if has_chip else "")):
-                if existing is None and uid and uid != spool_tag:
-                    existing = await self.find_spool_by_tag(uid, cached_spools=cached_spools)
             # What the AMS reads of this reel: the tray UUID and the chip's uid.
             reel_uids = [tray.tray_uuid if tray.tray_uuid != zero_uuid else "", chip_uid]
             if existing:

@@ -85,7 +85,7 @@ from backend.app.services.filament_intake import (
 from backend.app.services.filament_policy import auto_policy, serialize_policy
 from backend.app.services.filament_preflight import feed_signature
 from backend.app.services.filament_requirements import PrintRequirementsCache, probe_identity
-from backend.app.services.filament_routing import resolve_filament_routing
+from backend.app.services.filament_routing import queue_hold, resolve_filament_routing
 from backend.app.services.inventory_stock import (
     SETTING_KEY as INVENTORY_HINTS_SETTING_KEY,
     StockLookup,
@@ -1021,14 +1021,15 @@ class AutoQueueScheduler:
             raise AutoPlacementConflict("compatible_fallback_disabled")
         if plan is None:
             snapshot = printer_manager.get_feed_snapshot(printer.id)
-            plan = resolve_filament_routing(
+            routed = resolve_filament_routing(
                 requirements,
                 policy,
                 snapshot,
                 exact_model=verdict == "exact",
                 prefer_lowest=prefer_lowest,
                 filament_scope=filament_scope,
-            ).plan
+            )
+            plan = queue_hold(routed, policy, snapshot).plan
             snapshot_signature = feed_signature(policy, snapshot, filament_scope=filament_scope)
         if plan is None:
             raise AutoPlacementConflict("routing_unavailable")

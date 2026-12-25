@@ -22,6 +22,15 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 ORCA = '<metadata name="Application">BambuStudio-02.08.01.55</metadata><metadata name="OrcaSlicer">2.5.4</metadata>'
 STUDIO = '<metadata name="Application">BambuStudio-02.04.00.70</metadata>'
 
+# ``places_kept_by``: who leaves the objects where the file puts them; another slicer places them itself (#3971).
+CASES = [
+    (ORCA, "orcaslicer", ["bambu_studio", "orcaslicer"]),
+    (STUDIO, "bambu_studio", ["bambu_studio", "orcaslicer"]),
+    ('<metadata name="Application">OrcaSlicer-2.5.4</metadata>', None, ["orcaslicer"]),
+    ('<metadata name="Application">FreeCAD</metadata>', None, []),
+    ("", None, []),
+]
+
 
 def _project(head: str) -> bytes:
     buffer = io.BytesIO()
@@ -30,8 +39,8 @@ def _project(head: str) -> bytes:
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize(("head", "slicer"), [(ORCA, "orcaslicer"), (STUDIO, "bambu_studio"), ("", None)])
-async def test_the_library_answer_names_it(async_client, db_session, tmp_path, monkeypatch, head, slicer):
+@pytest.mark.parametrize(("head", "slicer", "kept_by"), CASES)
+async def test_the_library_answer_names_it(async_client, db_session, tmp_path, monkeypatch, head, slicer, kept_by):
     content = _project(head)
     monkeypatch.setattr(library_routes.app_settings, "base_dir", tmp_path)
     (tmp_path / "library").mkdir()
@@ -45,11 +54,12 @@ async def test_the_library_answer_names_it(async_client, db_session, tmp_path, m
 
     assert response.status_code == 200, response.text
     assert response.json()["design_slicer"] == slicer
+    assert response.json()["places_kept_by"] == kept_by
 
 
-@pytest.mark.parametrize(("head", "slicer"), [(ORCA, "orcaslicer"), (STUDIO, "bambu_studio"), ("", None)])
+@pytest.mark.parametrize(("head", "slicer", "kept_by"), CASES)
 async def test_the_archive_answer_names_it(
-    async_client, archive_factory, printer_factory, tmp_path: Path, monkeypatch, head, slicer
+    async_client, archive_factory, printer_factory, tmp_path: Path, monkeypatch, head, slicer, kept_by
 ):
     from backend.app.core.config import settings
 
@@ -62,3 +72,4 @@ async def test_the_archive_answer_names_it(
 
     assert response.status_code == 200, response.text
     assert response.json()["design_slicer"] == slicer
+    assert response.json()["places_kept_by"] == kept_by

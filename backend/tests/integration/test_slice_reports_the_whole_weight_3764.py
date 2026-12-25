@@ -81,6 +81,9 @@ class _Request:
     """The slice request as the persisters read it once the slicer is stubbed out."""
 
     plate = 1
+    auto_arrange = auto_orient = False
+    copies = 1
+    object_rotations = ()
 
     def model_copy(self, update=None):  # noqa: ARG002
         return self

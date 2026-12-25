@@ -107,3 +107,32 @@ async def test_logins_inside_a_list_of_urls_are_masked_and_kept():
     assert unmask_preset(shown, stored) == stored
     # A preset whose stored content could not be read is taken as it was sent.
     assert unmask_preset(shown, None) == shown
+
+
+async def test_a_filament_preset_without_a_type_takes_the_one_its_name_states(committing_client, db_session):
+    """Upstream #4006: PETG-CF is not PETG, and saving the preset does not lose the type."""
+    created = await committing_client.post(
+        "/api/v1/local-presets/",
+        json={"name": "Eryone PETG-CF Matte", "preset_type": "filament", "setting": {"nozzle_temperature": ["250"]}},
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["filament_type"] == "PETG-CF"
+
+    saved = await committing_client.put(
+        f"/api/v1/local-presets/{created.json()['id']}", json={"setting": {"nozzle_temperature": ["255"]}}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["filament_type"] == "PETG-CF"
+
+    named = await committing_client.post(
+        "/api/v1/local-presets/",
+        json={"name": "Eryone PETG-CF", "preset_type": "filament", "setting": {"filament_type": ["PETG"]}},
+    )
+    assert named.json()["filament_type"] == "PETG"  # what the settings say stands
+
+    db_session.add(LocalPreset(name="Old PLA-CF", preset_type="filament", source="orcaslicer", setting="{}"))
+    db_session.add(LocalPreset(name="0.20mm PLA", preset_type="process", source="orcaslicer", setting="{}"))
+    await db_session.commit()
+    listed = (await committing_client.get("/api/v1/local-presets/")).json()
+    assert {p["name"]: p["filament_type"] for p in listed["filament"]}["Old PLA-CF"] == "PLA-CF"
+    assert listed["process"][0]["filament_type"] is None

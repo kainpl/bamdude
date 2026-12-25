@@ -112,7 +112,7 @@ def _request(**fields) -> SliceRequest:
 
 async def _run(request: SliceRequest, sidecar: _Sidecar, *, source_model: str, plates: int = 1):
     """Slice ``request`` for an H2D against ``sidecar``; ``source_model`` is the 3MF's printer."""
-    from backend.app.services import slicer_3mf_convert
+    from backend.app.services import slice_per_plate, slicer_3mf_convert
 
     service = MagicMock()
     service.close = AsyncMock()
@@ -135,7 +135,7 @@ async def _run(request: SliceRequest, sidecar: _Sidecar, *, source_model: str, p
         patch("backend.app.services.preset_resolver.resolve_preset_ref", new=AsyncMock(side_effect=_preset)),
         patch.object(slicer_api_module, "SlicerApiService", return_value=service),
         patch.object(slicer_api_module, "get_stall_timeout_seconds", new=AsyncMock(return_value=60.0)),
-        patch.object(slicer_3mf_convert, "count_plates_in_3mf", return_value=plates),
+        patch.object(slice_per_plate, "count_plates_in_3mf", return_value=plates),
         patch.object(slicer_3mf_convert, "merge_plate_3mfs", side_effect=lambda *_a, **_k: _sliced_3mf()),
     ):
         return await _run_slicer_with_fallback(

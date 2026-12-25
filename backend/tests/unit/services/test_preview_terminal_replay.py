@@ -34,6 +34,7 @@ def run_command(seq=1, attempt=None) -> Command:
             "deadline_monotonic_ns": time.monotonic_ns() + int(60e9),
             "manifest": [{"role": "mesh", "key": f"{attempt}_mesh", "kind": "stl", "size": 3, "digest": "a" * 64}],
             "cad": None,
+            "redraw": [],
         },
         "g" * 32,
         "e" * 32,

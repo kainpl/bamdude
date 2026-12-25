@@ -23,6 +23,7 @@ from backend.app.services.filament_routing import (
     feed_preconditions,
     fingerprint,
     normalized_color,
+    queue_hold,
     resolve_filament_routing,
     slot_nozzle,
     source_fits,
@@ -294,7 +295,9 @@ def revision_for(req, policy, snapshot, *, filament_scope):
 LATCHING_REASONS = frozenset({"feed_settle_timeout"})
 
 
-async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None):
+async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None, queued: bool = True):
+    # ``queued=False``: a person's direct print. It holds a queue row like any other, but it does not wait
+    # for the feed as the queue does (``queue_hold``): that person is at the printer and reads the notices.
     # The captured source when there is one (m173): a snapshot-backed job is
     # answered from its blob, and the archive / library rows it was built from
     # may be gone — which is the whole point of having copied it (spec §7).
@@ -381,6 +384,8 @@ async def preflight_item(db, item, printer_id, *, cache=None, prefer_lowest=None
         allow_backup_twins=item.filament_routing is not None,
         filament_scope=filament_scope,
     )
+    if queued:
+        result = queue_hold(result, policy, snapshot)
     if result.plan is None:
         raise RoutingDeferred(result.reason or "mapping_review_required", revision=revision, params=result.params)
     # The latch: a refusal this job already recorded is not re-asked while the
