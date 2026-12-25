@@ -25,9 +25,16 @@ The rule (:func:`settle`), asked by the automatic AMS pass and by both Sync butt
 - NULL takes the reading of its slot: such a row is judged from then on, never by the
   first reading;
 - never while a print is running or its filament is being booked: the row is then the
-  evidence of what the print used (``spoolman_spool_identity.evidence_held``). The printer
-  is asked again when that print is booked (:func:`print_over`) -- its AMS reports nothing
-  new by itself then, and the next print would freeze the old spool.
+  evidence of what the print used (``spoolman_spool_identity.evidence_held``). They are
+  judged when that print is booked (:func:`print_over`) -- the AMS reports nothing new by
+  itself then, the next print would freeze the old spool, and with automatic sync off no
+  pass comes to what a Sync pressed during the print left.
+
+A tag read late looks the same as a swap. A reel whose tag Spoolman does not know, given a
+spool while the AMS had not read that tag yet, loses it once the tag is read, as upstream:
+the "New filament detected" question follows, and the spool assigned again, now to a slot that
+reads the tag, stays. Kept so on purpose -- the other way round a swapped reel would be charged
+to the wrong spool and nobody would be told.
 
 An external input has no presence bit, so an empty one proves nothing. One whose spool was
 bound with a tag and that holds no filament now has said enough for a Sync button
@@ -49,8 +56,9 @@ logger = logging.getLogger(__name__)
 
 Slot = tuple[int, int]  # (ams_id, tray_id) on one printer
 
-# Printers whose slot rows wait for the end of a print's accounting, and those of them whose print is booked.
-_waiting: set[int] = set()
+# Printers whose slot rows wait for the end of a print's accounting (True: a Sync asked, ``inputs_empty``), and those
+# of them whose print is booked.
+_waiting: dict[int, bool] = {}
 _booked: set[int] = set()
 _tasks: set[asyncio.Task] = set()
 
@@ -172,7 +180,7 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
     held = bool(readings or swapped or leaving) and await _held(db, printer_id, state)
     await db.commit()  # no read transaction is carried into the network reads
     if held:
-        _waiting.add(printer_id)
+        _wait(printer_id, inputs_empty)
         return
     for row, now in swapped:
         slot = (row.ams_id, row.tray_id)
@@ -191,7 +199,7 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
         return
     if await _held(db, printer_id, state):  # a print began during the network reads
         await db.commit()
-        _waiting.add(printer_id)
+        _wait(printer_id, inputs_empty)
         return
 
     def as_read(row):
@@ -223,6 +231,10 @@ async def _settle(db, printer_id, state, client, spools, proved, inputs_empty) -
     await spool_single_slot.announce(vacated)
 
 
+def _wait(printer_id: int, inputs_empty: bool) -> None:
+    _waiting[printer_id] = _waiting.get(printer_id, False) or inputs_empty
+
+
 def print_over(printer_id: int) -> None:
     """A print on the printer is booked: judge the rows that waited for it.
 
@@ -235,22 +247,51 @@ def print_over(printer_id: int) -> None:
         _booked.add(printer_id)
     if spoolman_activity.window_open():
         return
-    due = _booked & _waiting
-    _waiting.difference_update(due)
+    due = {waited: _waiting.pop(waited) for waited in sorted(_booked & _waiting.keys())}
     _booked.clear()
-    for waited in sorted(due):
-        task = asyncio.get_running_loop().create_task(_ask_again(waited), name=f"spoolman-slot-tags-{waited}")
+    for waited, inputs_empty in due.items():
+        task = asyncio.get_running_loop().create_task(
+            _judge_waiting(waited, inputs_empty), name=f"spoolman-slot-tags-{waited}"
+        )
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
 
 
-async def _ask_again(printer_id: int) -> None:
-    from backend.app import main  # noqa: PLC0415
-
+async def _judge_waiting(printer_id: int, inputs_empty: bool) -> None:
+    """The rows a print held, judged now. What cannot be judged waits for the end of the next print."""
     try:
-        await main._recheck_held_unlinks(printer_id)
-    except Exception:  # noqa: BLE001 -- the next AMS change settles it
+        judged = await _judge_now(printer_id, inputs_empty)
+    except Exception:  # noqa: BLE001 -- Spoolman not answering, say
         logger.exception("[SPOOLMAN] Slot assignments of printer %s were not judged after its print", printer_id)
+        judged = False
+    if not judged:
+        _wait(printer_id, inputs_empty)
+
+
+async def _judge_now(printer_id: int, inputs_empty: bool) -> bool:
+    from backend.app.core.database import async_session  # noqa: PLC0415
+    from backend.app.main import _get_ams_assignment_lock  # noqa: PLC0415
+    from backend.app.services import spoolman_activity, spoolman_source_changes  # noqa: PLC0415
+    from backend.app.services.printer_manager import printer_manager  # noqa: PLC0415
+    from backend.app.services.spoolman_pending_config import configured_client  # noqa: PLC0415
+
+    async with (
+        spoolman_activity.slot_write("spoolman_slot_tags"),
+        _get_ams_assignment_lock(printer_id),
+        async_session() as db,
+    ):
+        state = printer_manager.get_status(printer_id)
+        if not getattr(state, "connected", False):
+            return False
+        mode_on = await spoolman_source_changes.mode_on(db)
+        await db.commit()  # no read transaction is carried into the network reads
+        if not mode_on:
+            return True  # the switch emptied this ledger
+        client = await configured_client()
+        if client is None:
+            return False
+        await _settle(db, printer_id, state, client, await client.get_spools(), {}, inputs_empty)
+    return True
 
 
 def running() -> frozenset[asyncio.Task]:
@@ -258,7 +299,7 @@ def running() -> frozenset[asyncio.Task]:
 
 
 async def stop() -> None:
-    """Shutdown: the passes still asked for are cancelled; the next start's first AMS report asks again."""
+    """Shutdown: what is still being judged is cancelled; the next AMS pass or Sync judges it."""
     tasks = list(_tasks)
     for task in tasks:
         task.cancel()

@@ -2,7 +2,9 @@
 
 A printer can refuse the send right after it read the tag; the slot then goes on reporting the tag's id, which the
 wait for the printer's answer takes for a report from before the send. The read-back that times out sends it again,
-once per load -- never over a filament picked meanwhile, never on a slot a running print feeds from.
+once per load -- never over a filament picked meanwhile, never on a slot a running print feeds from. An external
+input that reads tags (an H3C's, upstream #3992) and a Spoolman spool the AMS pass found by its tag, which leaves no
+slot row behind, get it as well.
 """
 
 from __future__ import annotations
@@ -12,12 +14,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.app import main as main_module
+from backend.app.models.settings import Settings
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.services import tag_preset
 from backend.tests.integration.test_tag_preset_doors import (  # noqa: F401 -- fixtures
     TAG_UID,
     TRAY_UUID,
-    TestReReadSpoolman,
+    TestReReadSpoolman as _Doors,
     _fresh_process,
     _own_sessions,
     _printer,
@@ -40,6 +43,12 @@ def _refused(expected: str = OWN, actual: str | None = TAGS) -> dict:
 def _showing(idx: str, state: str = "IDLE", tray_now: int = 255):
     status = _status(state, tray_now)
     status.raw_data["ams"]["ams"][0]["tray"][0]["tray_info_idx"] = idx
+    return status
+
+
+def _on_input_248():
+    status = _status()
+    status.raw_data = {"ams": [{"id": 32, "tray": [{"id": 7, "tray_type": ""}]}], "vt_tray": [_tray() | {"id": "248"}]}
     return status
 
 
@@ -129,7 +138,7 @@ async def test_a_slot_a_running_print_feeds_from_waits_for_the_print(db_session,
 
 
 async def test_a_spoolman_spool_is_sent_once_more_too(db_session, printer_factory):
-    doors = TestReReadSpoolman()
+    doors = _Doors()
     printer = await doors._bound(db_session, printer_factory)
     key = (printer.id, 0, 0)
     tag_preset._seen[key] = tag_preset._Seen("spoolman:21", TAGS, awaiting_answer=True, tag_idx=TAGS, sent_idx=OWN)
@@ -140,6 +149,43 @@ async def test_a_spoolman_spool_is_sent_once_more_too(db_session, printer_factor
 
     apply.assert_awaited_once()
     assert apply.await_args.kwargs["tag_read"] is True
+
+
+async def test_a_spool_on_an_external_input_too(db_session, printer_factory):
+    """An H3C reads the tag of a spool at a hotend's bypass inlet: input 248 is stored as (255, 3)."""
+    printer = await printer_factory()
+    spool = await _spool(db_session, tag_uid=TAG_UID, tray_uuid=TRAY_UUID, filament_family_id=OWN)
+    db_session.add(SpoolAssignment(spool_id=spool.id, printer_id=printer.id, ams_id=255, tray_id=3))
+    await db_session.commit()
+    key = (printer.id, 255, 3)
+    tag_preset._seen[key] = tag_preset._Seen(
+        f"inventory:{spool.id}", TAGS, awaiting_answer=True, tag_idx=TAGS, sent_idx=OWN
+    )
+
+    with _printer(_on_input_248()) as client:
+        await main_module.on_assignment_verified(printer.id, 255, 3, False, _refused())
+    (sent,) = client.ams_set_filament_setting.call_args_list
+    assert (sent.kwargs["ams_id"], sent.kwargs["tray_id"], sent.kwargs["tray_info_idx"]) == (255, 3, OWN)
+
+
+@pytest.mark.parametrize("slot", [(0, 0), (255, 3)], ids=["ams", "external-input"])
+async def test_a_spoolman_spool_the_ams_pass_found_by_its_tag(db_session, printer_factory, slot):
+    """The automatic pass sends the preset and writes no slot row, so the tag alone names the spool."""
+    printer = await printer_factory()
+    db_session.add(Settings(key="spoolman_enabled", value="true"))
+    await db_session.commit()
+    tag_preset._seen[(printer.id, *slot)] = tag_preset._Seen(
+        "spoolman:21", TAGS, awaiting_answer=True, tag_idx=TAGS, sent_idx=OWN
+    )
+
+    status = _on_input_248() if slot[0] == 255 else _showing(TAGS)
+    with _printer(status), _Doors()._spoolman(None, active=[_spoolman_spool()]) as apply:
+        await main_module.on_assignment_verified(printer.id, *slot, False, _refused())
+        await main_module.on_assignment_verified(printer.id, *slot, False, _refused())
+
+    apply.assert_awaited_once()
+    asked = apply.await_args.kwargs
+    assert (asked["ams_id"], asked["tray_id"], asked["spoolman_spool"]["id"]) == (*slot, 21)
 
 
 async def test_the_result_still_reaches_the_pages(refused):

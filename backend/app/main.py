@@ -15044,7 +15044,7 @@ async def _application_lifespan(app: FastAPI):
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
     from backend.app.services import spoolman_slot_tags
 
-    await spoolman_slot_tags.stop()  # the AMS passes it asked for after a print, cancelled
+    await spoolman_slot_tags.stop()  # the slot rows it judges after a print, cancelled
     from backend.app.services import accessory_reports
 
     await accessory_reports.stop()  # its periodic module request, cancelled

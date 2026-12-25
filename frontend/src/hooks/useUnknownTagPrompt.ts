@@ -6,6 +6,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
 import { getAmsLabel } from '../utils/amsHelpers';
+import { isDirectRackModel } from '../utils/printerCapabilities';
 import { EXTERNAL_AMS_ID, externalLabel, externalTrayId } from '../utils/trayIds';
 import { hasRfidTag, rfidLinkBody, tagLinkError } from '../utils/rfidTagLink';
 
@@ -80,9 +81,11 @@ export function useUnknownTagPrompt() {
       const printer = printers?.find(p => p.id === detail.printer_id);
       const trayCount = detail.tray_count ?? 4;
       // A tag read on an external input (an H3C hotend's bypass inlet, upstream #3992): the
-      // input goes by the printer's own name.
+      // input goes by the printer's own name. Indexes 0 and 1 are every printer's holders, so there
+      // the model says whether they are a rack's inputs.
       const external = detail.ams_id === EXTERNAL_AMS_ID;
-      const rackInput = detail.tray_id >= 2 ? externalLabel(externalTrayId(detail.tray_id)) : '';
+      const onRack = detail.tray_id >= 2 || isDirectRackModel(printer?.model);
+      const rackInput = onRack ? externalLabel(externalTrayId(detail.tray_id)) : '';
       return {
         printer_id: detail.printer_id,
         ams_id: detail.ams_id,

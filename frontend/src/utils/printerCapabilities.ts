@@ -78,7 +78,12 @@ export function isDualNozzleModel(model: string | null | undefined): boolean {
 // A direct-connected hotend rack (H3C, P3C): one toolhead, a hotend per PrintTool.
 const DIRECT_RACK_MODELS = new Set(['H3C', 'P3C', 'N10', 'N11', 'BAMBULABH3C', 'BAMBULABP3C']);
 
+/** For a view without the printer's live tray layout (`trayLayoutOf`), which says the same. */
+export function isDirectRackModel(model: string | null | undefined): boolean {
+  return DIRECT_RACK_MODELS.has(normalizeModel(model));
+}
+
 /** Whether the model has a nozzle offset to calibrate: a dual-nozzle head or a direct rack (Bambu Studio). */
 export function hasNozzleOffset(model: string | null | undefined): boolean {
-  return isDualNozzleModel(model) || DIRECT_RACK_MODELS.has(normalizeModel(model));
+  return isDualNozzleModel(model) || isDirectRackModel(model);
 }
