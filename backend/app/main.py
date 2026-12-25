@@ -4927,6 +4927,8 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
             synced = 0
             current_tray_uuids: set[str] = set()
             synced_spool_ids: set[int] = set()
+            # The spool each slot's tag was found by, with the reading it was found for.
+            found_by_tag: dict[tuple[int, int], tuple[int, str | None]] = {}
             for ams_unit in [*ams_data, *_external_tag_units]:
                 ams_id = int(ams_unit.get("id", 0))
                 trays = ams_unit.get("tray", [])
@@ -5015,6 +5017,9 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
                                 # ledger as upstream: this pass writes no ledger row, so a
                                 # row naming another spool would make every restart a load.
                                 if spool_tag:
+                                    from backend.app.services.spoolman_slot_tags import recorded
+
+                                    found_by_tag[(ams_id, tray.tray_id)] = (result["id"], recorded(tray_data))
                                     from backend.app.services.tag_preset import apply_spoolman_spool_preset
 
                                     await apply_spoolman_spool_preset(
@@ -5056,6 +5061,19 @@ async def _on_ams_change(printer_id: int, ams_data: list, *, built_in_owned: boo
 
             if synced > 0:
                 logger.info("Auto-synced %s AMS trays to Spoolman for printer %s", synced, printer_id)
+
+            # A slot that reads another reel than its row was made for loses the row: the spool
+            # before it would be charged for this one's prints (upstream #4005).
+            from backend.app.services import spoolman_slot_tags
+
+            await spoolman_slot_tags.settle(
+                db,
+                printer_id,
+                printer_manager.get_status(printer_id),
+                client,
+                cached_spools,
+                proved=found_by_tag,
+            )
 
             # Clear location for spools no longer in this printer's AMS (upstream #921).
             # Without this, removing a spool from the AMS leaves its Spoolman location pointing
@@ -12762,13 +12780,15 @@ async def on_print_complete(printer_id: int, data: dict) -> None:
     and closes after the last Spoolman writer: a delete of a Spoolman spool
     refuses while it is open and admits only if none came and went meanwhile.
     """
-    from backend.app.services import spoolman_activity
+    from backend.app.services import spoolman_activity, spoolman_slot_tags
 
     spoolman_activity.enter_window()
     try:
         await _on_print_complete_windowed(printer_id, data)
     finally:
         spoolman_activity.leave_window()
+        # The print is booked: a slot whose reel was swapped during it may lose its old spool now.
+        spoolman_slot_tags.print_over(printer_id)
 
 
 async def _on_print_complete_windowed(printer_id: int, data: dict) -> None:
@@ -15022,6 +15042,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import slot_filament_weight
 
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled
+    from backend.app.services import spoolman_slot_tags
+
+    await spoolman_slot_tags.stop()  # the AMS passes it asked for after a print, cancelled
     from backend.app.services import accessory_reports
 
     await accessory_reports.stop()  # its periodic module request, cancelled

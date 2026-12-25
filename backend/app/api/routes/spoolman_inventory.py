@@ -59,6 +59,7 @@ from backend.app.services import (
     spool_drying,
     spoolman_binding_fence,
     spoolman_slot_ledger,
+    spoolman_slot_tags,
     spoolman_source_changes,
     spoolman_spool_identity,
 )
@@ -2289,6 +2290,7 @@ async def assign_spoolman_slot(
                     "tray_id": body.tray_id,
                     "spool_id": body.spoolman_spool_id,
                     "stamp": proved_stamp,
+                    "tray_tag": spoolman_slot_tags.at(body.printer_id, body.ams_id, body.tray_id),
                     "pending": expect_offline,
                 },
             )

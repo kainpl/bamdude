@@ -253,7 +253,14 @@ class TestTheSharedUpsert:
 
         await db_session.execute(
             text(spoolman_slot_ledger.UPSERT_SLOT),
-            {"printer_id": printer.id, "ams_id": 0, "tray_id": 0, "spool_id": number, "stamp": written},
+            {
+                "printer_id": printer.id,
+                "ams_id": 0,
+                "tray_id": 0,
+                "spool_id": number,
+                "stamp": written,
+                "tray_tag": None,
+            },
         )
         await db_session.commit()
 

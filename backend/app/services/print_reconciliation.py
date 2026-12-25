@@ -669,6 +669,10 @@ async def _reconcile_complete_archive(
             from backend.app.services import slot_filament_weight
 
             await slot_filament_weight.print_booked(archive.printer_id)
+            # And a slot whose reel was swapped during it may lose its old spool (upstream #4005).
+            from backend.app.services import spoolman_slot_tags
+
+            spoolman_slot_tags.print_over(archive.printer_id)
         if archive.printer_id is not None and not swap_owed:
             armed = await printer_manager.arm_awaiting_plate_clear(archive.printer_id, archive.id)
             if armed and status == "completed" and archive.started_at is not None and archive.print_time_seconds:

@@ -30,6 +30,7 @@ from backend.app.services import (
     spoolman_activity,
     spoolman_binding_fence,
     spoolman_slot_ledger,
+    spoolman_slot_tags,
     spoolman_source_changes,
     spoolman_spool_identity,
 )
@@ -325,6 +326,36 @@ async def _write_and_announce_sync(
     return errors
 
 
+async def _settle_swapped_reels(
+    db: AsyncSession, client, spools: list[dict], states: dict[int, object], changes: list[tuple[int, SyncChange]]
+) -> None:
+    """A slot that reads another reel than its row was made for loses the row (upstream #4005).
+
+    After the sync's own write, which gave a slot the spool its tag was found by; a writer of
+    the slot ledger like it (``_write_and_announce_sync``).
+    """
+    from backend.app.main import _get_ams_assignment_lock  # noqa: PLC0415
+
+    async with spoolman_activity.slot_write("spoolman_sync"):
+        if not await spoolman_source_changes.mode_on(db):
+            return
+        for printer_id, state in states.items():
+            async with _get_ams_assignment_lock(printer_id):
+                await spoolman_slot_tags.settle(
+                    db,
+                    printer_id,
+                    state,
+                    client,
+                    spools,
+                    proved={
+                        (change.ams_id, change.tray_id): (change.spool_id, change.tray_tag)
+                        for p, change in changes
+                        if p == printer_id and change.by_tag
+                    },
+                    inputs_empty=True,
+                )
+
+
 @router.post("/sync/{printer_id}", response_model=SyncResult)
 async def sync_printer_ams(
     printer_id: int,
@@ -519,6 +550,7 @@ async def _sync_printer_ams(printer_id: int, db: AsyncSession, _, *, issued: int
                                 sync_result["id"],
                                 spoolman_spool_identity.stamp_of(sync_result),
                                 hint is None,
+                                spoolman_slot_tags.recorded(tray_data),
                             )
                         )
                         spool_exists = any(s.get("id") == sync_result["id"] for s in cached_spools)
@@ -549,6 +581,7 @@ async def _sync_printer_ams(printer_id: int, db: AsyncSession, _, *, issued: int
         [(printer_id, a, t) for a, t in empty_slots],
         issued=issued,
     )
+    await _settle_swapped_reels(db, client, cached_spools, {printer_id: state}, [(printer_id, c) for c in slot_changes])
 
     return SyncResult(
         success=len(errors) == 0,
@@ -646,11 +679,13 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
     # Collect slot changes across all printers for a single DB write at the end
     all_slot_changes: list[tuple[int, SyncChange]] = []  # (printer_id, change)
     all_empty_slots: list[tuple[int, int, int]] = []  # (printer_id, ams_id, tray_id)
+    states: dict[int, object] = {}
 
     for printer in printers:
         state = printer_manager.get_status(printer.id)
         if not state or not state.raw_data:
             continue
+        states[printer.id] = state
 
         # ⚠️ A slot that reports empty while the printer is RUNNING/PAUSE is a
         # filament runout, not a spool somebody removed: the spool is still in the
@@ -743,6 +778,7 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
                                         sync_result["id"],
                                         spoolman_spool_identity.stamp_of(sync_result),
                                         hint is None,
+                                        spoolman_slot_tags.recorded(tray_data),
                                     ),
                                 )
                             )
@@ -771,6 +807,7 @@ async def _sync_all_printers(db: AsyncSession, _, *, issued: int, printer_scope:
 
     # Persist slot assignment changes across all printers
     all_errors += await _write_and_announce_sync(db, ledger_read, all_slot_changes, all_empty_slots, issued=issued)
+    await _settle_swapped_reels(db, client, cached_spools, states, all_slot_changes)
 
     return SyncResult(
         success=len(all_errors) == 0,
@@ -1096,6 +1133,7 @@ async def link_spool(
                                 "tray_id": t_id,
                                 "spool_id": spool_id,
                                 "stamp": proved_stamp,
+                                "tray_tag": spoolman_slot_tags.at(p_id, a_id, t_id),
                                 # As the assign route: pending when the configure below
                                 # cannot reach the printer (#3771).
                                 "pending": expect_offline,
@@ -1380,6 +1418,7 @@ async def _create_spool_from_slot(req: CreateSpoolFromSlotRequest, db: AsyncSess
         ams_units = [external_unit(state.raw_data)]
 
     tray = None
+    tray_tag: str | None = None  # the reel the slot row is made for (m328)
     for unit in ams_units:
         if not isinstance(unit, dict):
             continue
@@ -1388,6 +1427,7 @@ async def _create_spool_from_slot(req: CreateSpoolFromSlotRequest, db: AsyncSess
         for t in unit.get("tray", []):
             if isinstance(t, dict) and int(t.get("id", -1)) == req.tray_id:
                 tray = client.parse_ams_tray(req.ams_id, t)
+                tray_tag = spoolman_slot_tags.recorded(t)
                 break
         if tray:
             break
@@ -1452,6 +1492,7 @@ async def _create_spool_from_slot(req: CreateSpoolFromSlotRequest, db: AsyncSess
                             "tray_id": req.tray_id,
                             "spool_id": sync_result["id"],
                             "stamp": stamp,
+                            "tray_tag": tray_tag,
                         },
                     )
                     await db.commit()
