@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app import main as main_module
 from backend.app.models.active_print_spoolman import ActivePrintSpoolman
@@ -289,6 +290,28 @@ class TestAPrintKeepsItsEvidence:
 
         assert await _rows(db_session) == []
 
+    async def test_the_close_of_such_a_print_judges_what_it_held(
+        self, db_session, test_engine, printer, archive_factory, monkeypatch
+    ):
+        """With automatic sync off no pass comes after it."""
+        # The judging runs beside the reconcile: a session of its own, as in the program.
+        sessions = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr("backend.app.core.database.async_session", sessions)
+        archive = await archive_factory(printer.id, status="printing", started_at=datetime(2026, 12, 25, 1, 0))
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        with (
+            patch("backend.app.services.spoolman.get_spoolman_client", AsyncMock(return_value=_client([HAND]))),
+            patch("backend.app.services.printer_manager.printer_manager.get_status", return_value=_status(TAGGED)),
+            patch("backend.app.core.websocket.ws_manager.broadcast", new=AsyncMock()),
+        ):
+            await _reconcile_complete_archive(db_session, archive, status="completed", uncertain=False)
+            for task in list(spoolman_slot_tags.running()):
+                await task
+
+        assert await _rows(db_session) == []
+
     async def test_nothing_is_adopted_from_a_running_print(self, db_session, printer):
         await _bind(db_session, printer, None)
 
@@ -382,6 +405,30 @@ class TestAPrintKeepsItsEvidence:
         assert await _rows(db_session) == [(43, "")]
         client.get_spools.assert_not_awaited()
         await _print_over(printer, _status(TAGGED), _client([HAND]))
+        assert await _rows(db_session) == []
+
+    @pytest.mark.parametrize("reading", ["empty", "no tag", "nothing yet"])
+    async def test_what_the_slot_reads_during_the_print_does_not_end_the_wait(self, db_session, printer, reading):
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        now = _status({"empty": EMPTY, "no tag": UNTAGGED}.get(reading, TAGGED), "RUNNING")
+        if reading == "nothing yet":  # just reconnected
+            now.raw_data = {}
+        await _print_over(SimpleNamespace(id=printer.id + 1), now, _client([HAND]))
+        await _print_over(printer, _status(TAGGED), _client([HAND]))
+
+        assert await _rows(db_session) == []
+
+    async def test_a_printer_that_reports_no_slots_yet_is_asked_later(self, db_session, printer):
+        await _bind(db_session, printer, "")
+        await _pass(printer, TAGGED, _client([HAND]), state="RUNNING")
+
+        now = _status(TAGGED)
+        now.raw_data = {}
+        await _print_over(printer, now, _client([HAND]))
+        await _print_over(printer, _status(TAGGED), _client([HAND]))
+
         assert await _rows(db_session) == []
 
     async def test_a_print_without_a_swap_asks_nothing(self, db_session, printer):

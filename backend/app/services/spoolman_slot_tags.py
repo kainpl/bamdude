@@ -285,7 +285,7 @@ async def _judge_waiting(printer_id: int, emptied: frozenset[Slot]) -> None:
 
 
 async def _judge_now(printer_id: int, emptied: frozenset[Slot]) -> bool:
-    """False: nothing was asked, the rows wait as they did. :func:`_settle` puts off single rows itself."""
+    """False: nothing was asked, and the caller puts the printer back. What is put off here waits already."""
     from backend.app.core.database import async_session  # noqa: PLC0415
     from backend.app.main import _get_ams_assignment_lock  # noqa: PLC0415
     from backend.app.services import spoolman_activity, spoolman_source_changes  # noqa: PLC0415
@@ -298,12 +298,16 @@ async def _judge_now(printer_id: int, emptied: frozenset[Slot]) -> bool:
         async_session() as db,
     ):
         state = printer_manager.get_status(printer_id)
-        if not getattr(state, "connected", False):
-            return False
+        if not getattr(state, "connected", False) or not seen(getattr(state, "raw_data", None)):
+            return False  # away, or back and its slots not reported yet
         mode_on = await spoolman_source_changes.mode_on(db)
+        # Asked before the slots are read: what they show in the middle of a print is not the answer.
+        held = mode_on and await _held(db, printer_id, state)
+        if held:
+            _wait(printer_id, emptied)
         await db.commit()  # no read transaction is carried into the network reads
-        if not mode_on:
-            return True  # the switch emptied this ledger
+        if held or not mode_on:  # the switch of the mode emptied this ledger
+            return True
         client = await configured_client()
         if client is None:
             return False
