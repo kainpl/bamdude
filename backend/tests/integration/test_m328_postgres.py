@@ -5,6 +5,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.app.core.database import Base, import_all_models
+from backend.app.migrations import helpers
 from backend.app.models.printer import Printer
 from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment as Row
 from backend.app.services import spoolman_slot_ledger
@@ -17,6 +18,7 @@ pytest.importorskip("embedded_postgres")
 
 async def test_the_column_is_added_and_left_empty(monkeypatch):
     url, name = await embedded_pg_cluster.database_for_test(monkeypatch)
+    monkeypatch.setattr(helpers, "is_postgres", lambda: True)
     engine = create_async_engine(url)
     try:
         async with engine.begin() as conn:  # the prepared database has today's table
