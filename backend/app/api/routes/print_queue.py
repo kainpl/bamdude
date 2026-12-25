@@ -702,6 +702,7 @@ async def queue_todo(
     from backend.app.services.ha_sensor_manager import ha_sensor_manager
     from backend.app.services.print_scheduler import scheduler as print_scheduler
     from backend.app.services.print_storage_hold import storage_hold
+    from backend.app.services.printer_occupancy import scheduled_for_later
     from backend.app.services.queue_todo import (
         AUTO_QUEUE,
         PRINTER_QUEUE,
@@ -746,7 +747,12 @@ async def queue_todo(
         row_query = row_query.where(PrintQueueItem.created_by_id == user.id)
     if scope is not None:
         row_query = row_query.where(PrintQueueItem.queue_id.in_(scope))
-    rows = list((await db.execute(row_query)).scalars().all())
+    # A job scheduled for later waits for the clock, not for a person: no pass looks at it before its time
+    # (upstream #3968).
+    now = datetime.now(timezone.utc)
+    rows = [
+        row for row in (await db.execute(row_query)).scalars().all() if not scheduled_for_later(row.scheduled_time, now)
+    ]
 
     update_all = P.QUEUE_UPDATE_ALL.value in granted
     update_own = P.QUEUE_UPDATE_OWN.value in granted and user is not None
@@ -801,6 +807,8 @@ async def queue_todo(
         candidates: dict[tuple, frozenset[int]] = {}
         may_assign = P.QUEUE_REORDER.value in granted
         for item in auto_rows:
+            if scheduled_for_later(item.scheduled_time, now):
+                continue
             label = normalize_model_name(item.target_model) or item.target_model or ""
             basis = (label, item.target_location_id, item.created_by_id, item.project_id, item.project_line_id)
             if basis not in candidates:
@@ -1025,6 +1033,22 @@ async def _ensure_may_queue_archives(
         await ensure_may_print_from_archive(creds, await db.get(PrintArchive, archive_id), current_user)
 
 
+async def _with_saved_options(
+    db: AsyncSession, items: list[PrintQueueItemCreate], authority, current_user: User | None
+) -> list[PrintQueueItemCreate]:
+    """Print options the request leaves out come from the caller's saved profile for this printer's model
+    (upstream #4086) — a key's caller is its owner."""
+    from backend.app.services.print_option_defaults import with_saved_options
+    from backend.app.services.publication_authority import current_creator
+
+    # The queue's id is its printer's (inv-printer-queue-id-equals-printer-id); one that is not there is the
+    # writer's refusal.
+    printer = await db.get(Printer, items[0].queue_id)
+    if printer is None:
+        return items
+    return await with_saved_options(db, items, await current_creator(db, authority, current_user), printer.model)
+
+
 @router.post("/", response_model=PrintQueueItemResponse)
 async def add_to_queue(
     data: PrintQueueItemCreate,
@@ -1047,10 +1071,12 @@ async def add_to_queue(
         and not current_user.has_permission(Permission.QUEUE_REORDER.value)
     ):
         raise HTTPException(403, "Missing permission: queue:reorder")
+    authority = await creds.capture()
+    (data,) = await _with_saved_options(db, [data], authority, current_user)
     # Every gate, the advisory lock, the position and the build live in
     # ``services/queue_add`` so the file manager's bulk add cannot become a
     # second definition of what a queue item is.
-    items, queue = await add_items_to_printer_queue(db, data, current_user, authority=await creds.capture())
+    items, queue = await add_items_to_printer_queue(db, data, current_user, authority=authority)
     # Captured before the re-query below, which fetches one row by id: the
     # service's own list is the only place every created row is named.
     created_item_ids = [i.id for i in items]
@@ -1112,8 +1138,10 @@ async def add_next_block_to_queue(
         await ensure_may_file_future(creds)
     await _ensure_may_queue_archives(db, creds, current_user, [item.archive_id for item in data.items])
     await _ensure_may_remove_after_start(db, creds, current_user, data.items)
+    authority = await creds.capture()
+    requested = await _with_saved_options(db, data.items, authority, current_user)
     items, queue = await add_next_block_to_printer_queue(
-        db, data.items, current_user, authority=await creds.capture(), after_item_ids=data.after_item_ids
+        db, requested, current_user, authority=authority, after_item_ids=data.after_item_ids
     )
     result = await db.execute(
         select(PrintQueueItem)

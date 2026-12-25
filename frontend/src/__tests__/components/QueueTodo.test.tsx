@@ -160,6 +160,48 @@ describe('QueueTodoList', () => {
     await waitFor(() => expect(refilled).toBe(1));
   });
 
+  it('Esc in the refill question closes the question, not the panel (upstream #3968)', async () => {
+    const user = userEvent.setup();
+    server.use(http.get('/api/v1/queue/todo', () => HttpResponse.json({
+      count: 1, groups: [{ ...TODO.groups[0], entries: [entry('plate_changer_empty', { plate_capacity: 6 })] }],
+    })));
+    render(<QueueTodoLauncher />);
+    await user.click(await screen.findByTestId('queue-todo-launcher'));
+    await user.click(await screen.findByTestId('todo-refill'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(2);
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    expect(screen.getByTestId('todo-refill')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a refused refill', 'plate_changer_empty', '/api/v1/printers/3/refill-plates'],
+    ['a refused plate answer', 'plate_clear', '/api/v1/printers/3/clear-plate'],
+  ] as const)('%s reads the list again (upstream #3968)', async (_name, kind, url) => {
+    const user = userEvent.setup();
+    let reads = 0;
+    server.use(
+      http.get('/api/v1/queue/todo', () => {
+        reads += 1;
+        return HttpResponse.json({ count: 1, groups: [{ ...TODO.groups[0], entries: [entry(kind, { plate_capacity: 6 })] }] });
+      }),
+      http.post(url, () => HttpResponse.json({ detail: 'This printer counts no plates' }, { status: 409 })),
+    );
+    render(<QueueTodoLauncher />);
+    await user.click(await screen.findByTestId('queue-todo-launcher'));
+    const before = reads;
+    if (kind === 'plate_clear') {
+      await user.click(await screen.findByTestId('todo-plate-clear'));
+    } else {
+      await user.click(await screen.findByTestId('todo-refill'));
+      const question = screen.getAllByRole('dialog').at(-1)!;
+      await user.click(within(question).getByRole('button', { name: 'Refilled / Emptied' }));
+    }
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
   it('asks for the SD card and links the printer', () => {
     render(<QueueTodoList todo={{
       count: 2,

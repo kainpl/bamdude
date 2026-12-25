@@ -1335,8 +1335,13 @@ class PrintScheduler:
             await self._check_auto_drying(db, items, dispatching_printers)
             return dispatched
 
+    def wake(self) -> None:
+        """Run the next pass now, not after the interval: a person has just done what a job waited for -- marked the
+        plate clear, refilled the plate changer (upstream #3968)."""
+        self._wake.set()
+
     async def _sleep_or_wake(self, seconds: float) -> None:
-        """Sleep ``seconds``, or less when ``_wake`` is set meanwhile (a spool read ended, C25)."""
+        """Sleep ``seconds``, or less when ``_wake`` is set meanwhile (a spool read ended, C25; :meth:`wake`)."""
         if not self._wake.is_set():
             with suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=seconds)

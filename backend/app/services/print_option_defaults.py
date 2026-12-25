@@ -3,7 +3,8 @@
 The print dialog reads ``print_options_preferences`` before it builds a queue
 payload — the calibration tri-states, the recording toggles, the swap macros,
 which event macros run. Every door that queues work WITHOUT that dialog in front
-of it (today the order plan's ``POST /projects/{id}/plan/enqueue``) otherwise
+of it (the order plan's ``POST /projects/{id}/plan/enqueue``, a ``POST /queue/``
+from a plugin or a script) otherwise
 writes the writers' own defaults, which is how a farm configured to run swap
 macros printed without them, and without ever saying so (reported 2026-09-04).
 
@@ -52,6 +53,7 @@ from backend.app.models.print_options_preference import PrintOptionsPreference
 from backend.app.models.user import User
 from backend.app.schemas.calibration_mode import CalibrationModeStr
 from backend.app.schemas.print_options_preference import PrintOptionsPreferenceData
+from backend.app.schemas.print_queue import PrintQueueItemCreate
 from backend.app.schemas.timelapse import TimelapseStorage
 from backend.app.services.macro_matcher import macro_targets_model
 from backend.app.utils.printer_models import normalize_model_name
@@ -161,6 +163,33 @@ async def preference_options_from_row(
             nozzle_offset_cali=toggles.nozzle_offset_cali,
         ),
     )
+
+
+# One choice in two fields: a request that names either has made it.
+_SWAP_CHOICE = frozenset({"execute_swap_macros", "swap_macro_events"})
+
+
+async def with_saved_options(
+    db: AsyncSession, items: list[PrintQueueItemCreate], user: User | None, printer_model: str | None
+) -> list[PrintQueueItemCreate]:
+    """The requests with every print option they leave out taken from ``user``'s saved profile (upstream #4086).
+
+    An option a request sends stands, an explicit off included. The dialog sends them all; a slicer plugin or
+    a script usually sends none, and its jobs were printed with the schema's defaults. Nothing saved — the
+    schema's defaults stand, as they do at every other door.
+    """
+    profile = await preference_options(db, user, printer_model)
+    if profile is None:
+        return items
+    saved = profile.for_printer_queue()
+
+    def filled(item: PrintQueueItemCreate) -> PrintQueueItemCreate:
+        sent = item.model_fields_set
+        if sent & _SWAP_CHOICE:
+            sent = sent | _SWAP_CHOICE
+        return item.model_copy(update={name: value for name, value in saved.items() if name not in sent})
+
+    return [filled(item) for item in items]
 
 
 async def _saved_preference(
