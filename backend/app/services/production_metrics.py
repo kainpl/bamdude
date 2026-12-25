@@ -430,10 +430,17 @@ async def print_cost_metrics(db, emit, now):
                 review=review,
             )
             emit(
+                "print_output_window_known_prints",
+                "Completed plates with a known usable weight estimate, including fully rejected plates at zero grams",
+                known,
+                window=window,
+                review=review,
+            )
+            emit(
                 "print_output_window_estimated_grams",
-                "Estimated non-defective share of completed plate filament by item count, including supports. "
-                "Unchecked plates are provisional. NaN if any estimate in the group is missing",
-                float(weight or 0) if plates == known else float("nan"),
+                "Sum of known usable filament estimates by item count, including supports. Unchecked plates are "
+                "provisional. Zero for an empty group, NaN if no plate has a known estimate",
+                float("nan") if plates and not known else float(weight or 0),
                 window=window,
                 review=review,
             )
@@ -508,9 +515,17 @@ async def print_loss_metrics(db, emit, now):
             ):
                 known, total = (next(values), next(values)) if values is not None else (0, None)
                 emit(
+                    "print_loss_window_known_prints",
+                    "Rejected or interrupted plates with a known value for this component, including zero",
+                    known,
+                    component=suffix,
+                    **labels,
+                )
+                emit(
                     f"print_loss_window_{suffix}",
-                    description + ". Unverified estimates may include the full plate. NaN if incomplete",
-                    float(total or 0) if known == count else float("nan"),
+                    description + ". Sum of known amounts. Zero for an empty group, NaN if no amount is known. "
+                    "Unverified estimates may include the full plate",
+                    float("nan") if count and not known else float(total or 0),
                     **labels,
                 )
 
