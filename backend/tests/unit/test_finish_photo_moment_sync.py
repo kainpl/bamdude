@@ -256,6 +256,7 @@ def _bank_env(
     *,
     state="RUNNING",
     sub_stage=0,
+    stage=0,
     total_layers=10,
     finish_photo_captured=False,
     printer=None,
@@ -265,7 +266,7 @@ def _bank_env(
     if printer is None:
         printer = SimpleNamespace(external_camera_enabled=False, external_camera_url=None)
     client = SimpleNamespace(
-        state=SimpleNamespace(state=state, mc_print_sub_stage=sub_stage, total_layers=total_layers),
+        state=SimpleNamespace(state=state, stg_cur=stage, mc_print_sub_stage=sub_stage, total_layers=total_layers),
         _finish_photo_captured=finish_photo_captured,
     )
     monkeypatch.setattr(main_module.printer_manager, "get_client", lambda _pid: client)
@@ -313,9 +314,16 @@ async def test_bank_skips_when_not_running(monkeypatch):
 
 
 async def test_bank_skips_during_calibration_substage(monkeypatch):
-    _bank_env(monkeypatch, sub_stage=14)
+    _bank_env(monkeypatch, sub_stage=14, stage=14)
     await main_module._maybe_bank_inprint_frame(3, 2)
     assert main_module._finish_photo_key(3) not in main_module._inprint_frame_bank
+
+
+async def test_bank_stores_a_frame_on_a_printer_that_always_reports_a_substage(monkeypatch):
+    """#166: an A1 sends sub-stage 1 through the whole print."""
+    _bank_env(monkeypatch, sub_stage=1)
+    await main_module._maybe_bank_inprint_frame(3, 5)
+    assert main_module._inprint_frame_bank[main_module._finish_photo_key(3)] == b"frame-1"
 
 
 async def test_bank_skips_once_a_finish_photo_was_taken(monkeypatch):

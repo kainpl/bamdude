@@ -112,10 +112,11 @@ class TestTheFiredRecord:
         assert archive.extra_data["layer_macros_fired"] == [7, 9]
 
 
-def _running_client(state: str = "RUNNING", sub_stage: int = 0) -> MagicMock:
+def _running_client(state: str = "RUNNING", sub_stage: int = 0, stage: int = 0) -> MagicMock:
     client = MagicMock()
     client.state.connected = True
     client.state.state = state
+    client.state.stg_cur = stage
     client.state.mc_print_sub_stage = sub_stage
     return client
 
@@ -135,11 +136,9 @@ def dispatched(monkeypatch):
         "spawn_background_task",
         lambda coro, name=None: (coro.close(), calls.append(name))[1],
     )
-    macro_trigger._fired_layer_macros.clear()
-    main._active_macro_selection.clear()
+    _a_restart()
     yield calls
-    macro_trigger._fired_layer_macros.clear()
-    main._active_macro_selection.clear()
+    _a_restart()
 
 
 async def _a_layer_macro(db, printer_id: int, layer: int = 50) -> int:
@@ -168,8 +167,9 @@ async def _a_layer_macro(db, printer_id: int, layer: int = 50) -> int:
 class TestFiring:
     async def test_the_gate_holds_while_not_running(self, test_engine, db_session, printer_factory, dispatched):
         printer = await printer_factory(name="P1", model="P1S")
-        await _a_layer_macro(db_session, printer.id)
+        macro_id = await _a_layer_macro(db_session, printer.id)
         factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        main.register_macro_selection(printer.id, {"selected_macro_ids": [macro_id]})
 
         await macro_trigger.fire_layer_macros(printer.id, 50, 49, factory, _manager(_running_client("PREPARE")))
 
@@ -178,10 +178,66 @@ class TestFiring:
     async def test_the_gate_holds_during_calibration(self, test_engine, db_session, printer_factory, dispatched):
         """A P1S ticks layer_num during pre-print calibration, ~30 min early."""
         printer = await printer_factory(name="P1", model="P1S")
-        await _a_layer_macro(db_session, printer.id)
+        macro_id = await _a_layer_macro(db_session, printer.id, layer=2)
         factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        main.register_macro_selection(printer.id, {"selected_macro_ids": [macro_id]})
+        calibrating, printing = _manager(_running_client(sub_stage=2, stage=1)), _manager(_running_client())
 
-        await macro_trigger.fire_layer_macros(printer.id, 50, 49, factory, _manager(_running_client(sub_stage=2)))
+        await macro_trigger.fire_layer_macros(printer.id, 1, 0, factory, calibrating)
+        await macro_trigger.fire_layer_macros(printer.id, 2, 1, factory, calibrating)
+        assert dispatched == []
+
+        # The counter starts over with the print itself: the target is still ahead at its first layer.
+        await macro_trigger.fire_layer_macros(printer.id, 1, 0, factory, printing)
+        assert dispatched == []
+        await macro_trigger.fire_layer_macros(printer.id, 2, 1, factory, printing)
+        assert dispatched == [f"macro-layer-{macro_id}"]
+
+    async def test_a_sub_stage_reported_through_the_whole_print_is_no_calibration(
+        self, test_engine, db_session, printer_factory, dispatched
+    ):
+        """#166: an A1 sends ``mc_print_sub_stage`` 1 while its stage says it prints; no layer macro ever ran on it."""
+        printer = await printer_factory(name="A1", model="A1")
+        macro_id = await _a_layer_macro(db_session, printer.id)
+        factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        main.register_macro_selection(printer.id, {"selected_macro_ids": [macro_id]})
+
+        await macro_trigger.fire_layer_macros(printer.id, 50, 49, factory, _manager(_running_client(sub_stage=1)))
+
+        assert dispatched == [f"macro-layer-{macro_id}"]
+
+    async def test_a_layer_reached_during_a_filament_change_fires_at_the_next_one(
+        self, test_engine, db_session, printer_factory, dispatched, caplog
+    ):
+        printer = await printer_factory(name="A1", model="A1")
+        macro_id = await _a_layer_macro(db_session, printer.id)
+        factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        main.register_macro_selection(printer.id, {"selected_macro_ids": [macro_id]})
+        changing = _manager(_running_client(sub_stage=1, stage=4))
+
+        with caplog.at_level("INFO", logger=macro_trigger.logger.name):
+            await macro_trigger.fire_layer_macros(printer.id, 50, 49, factory, changing)
+        assert dispatched == []
+        # A macro that waits says so, and why: a silent one cannot be told from one never selected.
+        assert "silent from 50" in caplog.text and "stg_cur=4" in caplog.text and "mc_print_sub_stage=1" in caplog.text
+
+        await macro_trigger.fire_layer_macros(printer.id, 51, 50, factory, changing)
+        await macro_trigger.fire_layer_macros(printer.id, 52, 51, factory, _manager(_running_client(sub_stage=1)))
+        await macro_trigger.fire_layer_macros(printer.id, 53, 52, factory, _manager(_running_client(sub_stage=1)))
+
+        assert dispatched == [f"macro-layer-{macro_id}"]
+
+    async def test_a_held_layer_does_not_outlive_its_print(self, test_engine, db_session, printer_factory, dispatched):
+        printer = await printer_factory(name="A1", model="A1")
+        macro_id = await _a_layer_macro(db_session, printer.id)
+        factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+        main.register_macro_selection(printer.id, {"selected_macro_ids": [macro_id]})
+        await macro_trigger.fire_layer_macros(
+            printer.id, 50, 49, factory, _manager(_running_client(sub_stage=1, stage=4))
+        )
+
+        macro_trigger.clear_fired_layer_macros(printer.id)
+        await macro_trigger.fire_layer_macros(printer.id, 52, 51, factory, _manager(_running_client()))
 
         assert dispatched == []
 
@@ -233,6 +289,7 @@ class TestFiring:
 def _a_restart() -> None:
     """What a backend restart leaves of the process's memory: nothing."""
     macro_trigger._fired_layer_macros.clear()
+    macro_trigger._held_from_layer.clear()
     main._active_macro_selection.clear()
 
 

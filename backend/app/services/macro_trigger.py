@@ -30,6 +30,7 @@ from backend.app.models.printer import Printer
 from backend.app.services.archive import add_fired_layer_macro
 from backend.app.services.macro_executor import dispatch_mqtt_action
 from backend.app.services.macro_matcher import LAYER_REACHED_EVENT, find_layer_macros, find_macros_for_event
+from backend.app.utils.print_stage import is_laying_down_layers
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -64,10 +65,17 @@ async def stop_event_macro_tasks(printer_id: int | None = None) -> None:
 # is the copy that survives a restart.
 _fired_layer_macros: dict[int, set[int]] = {}
 
+# ``{printer_id: layer}`` — the layer before the first edge that came while the
+# printer was not laying down layers. An edge is reported once, so one that falls
+# into a filament change would take its macros with it; the next edge of the print
+# starts from here instead.
+_held_from_layer: dict[int, int] = {}
+
 
 def clear_fired_layer_macros(printer_id: int) -> None:
     """Forget what fired — a new print on this printer starts with a clean sheet."""
     _fired_layer_macros.pop(printer_id, None)
+    _held_from_layer.pop(printer_id, None)
 
 
 async def _selected_macro_ids(db, printer_id: int, *, archive_id: int | None = None) -> set[int]:
@@ -230,8 +238,10 @@ async def fire_layer_macros(
     Two guards, for two different failure modes:
 
     * The **gate** — a P1S ticks ``layer_num`` during pre-print calibration,
-      about half an hour before anything is printed (#1837). Only a printer in
-      RUNNING with no sub-stage active is really laying down layers.
+      about half an hour before anything is printed (#1837). Only a printer
+      that is laying down layers (``utils/print_stage``) fires; an edge it
+      reports otherwise is held for its next one, never lost, and the log
+      names the macros that wait for it.
     * The **fired record** — the MQTT client is destroyed and recreated on
       every reconnect, and the replacement's state starts at layer 0, so the
       first report after a mid-print reconnect looks like a jump from 0 and
@@ -242,8 +252,10 @@ async def fire_layer_macros(
         return
 
     state = client.state
-    if state.state != "RUNNING" or getattr(state, "mc_print_sub_stage", 0) not in (None, 0):
-        return
+    printing = is_laying_down_layers(state)
+    previous_layer = min(previous_layer, _held_from_layer.pop(printer_id, previous_layer))
+    if not printing:
+        _held_from_layer[printer_id] = previous_layer
 
     fired = _fired_layer_macros.setdefault(printer_id, set())
     to_run: list[Macro] = []
@@ -265,6 +277,18 @@ async def fire_layer_macros(
             if m.id in selected and m.id not in fired
         ]
         if not matched:
+            return
+        if not printing:
+            logger.info(
+                "[MACRO-LAYER] printer=%s layer %s — %s waits until the printer prints "
+                "(state=%s, stg_cur=%s, mc_print_sub_stage=%s)",
+                printer_id,
+                layer,
+                [m.name for m in matched],
+                state.state,
+                getattr(state, "stg_cur", None),
+                getattr(state, "mc_print_sub_stage", None),
+            )
             return
 
         # The archive is where the record outlives a restart. If none resolves

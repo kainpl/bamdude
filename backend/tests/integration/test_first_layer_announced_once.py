@@ -121,6 +121,26 @@ async def _first_process_announces(monkeypatch, factory, printer_id: int, archiv
     return first
 
 
+@pytest.mark.parametrize(
+    ("stage", "announced"),
+    [(0, 1), (1, 0)],
+    ids=["an A1 reports sub-stage 1 while it prints (#166)", "a calibration ticks the layers early (#1837)"],
+)
+async def test_the_stage_tells_a_print_from_a_calibration(
+    monkeypatch, factory, sent, printer_factory, archive_factory, stage, announced
+):
+    printer = await printer_factory()
+    archive_id = await _printing_archive(archive_factory, printer.id)
+    process = _Process(monkeypatch, printer.id)
+    process.meets_a_running_print(1)
+    await process.binds(factory, archive_id)
+    process.push(stg_cur=stage, mc_print_sub_stage=1)
+
+    await process.layer(2)
+
+    assert sent.await_count == announced
+
+
 async def test_a_restart_inside_the_first_ten_layers_does_not_announce_again(
     monkeypatch, factory, sent, printer_factory, archive_factory
 ):

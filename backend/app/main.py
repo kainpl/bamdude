@@ -197,6 +197,7 @@ from backend.app.utils.filament_remaining import grams_used
 from backend.app.utils.filament_types import support_slot_type
 from backend.app.utils.filename import unescape_markup
 from backend.app.utils.print_jobs import is_internal_printer_job
+from backend.app.utils.print_stage import is_laying_down_layers
 
 
 # =============================================================================
@@ -2907,8 +2908,8 @@ async def on_printer_layer_change(printer_id: int, layer_num: int, previous_laye
     # First-layer-complete notification (layer_num >= 2 means layer 1 is done).
     # Gated on the printer actually PRINTING: some models (e.g. P1S) tick layer_num
     # during pre-print calibration ~30 min early, which fired a bogus first-layer photo
-    # of an empty plate. Defer until state == RUNNING with no mc_print_sub_stage
-    # (calibration / prep) active, and only mark notified AFTER that check so a
+    # of an empty plate. Defer until the printer is laying down layers
+    # (utils/print_stage), and only mark notified AFTER that check so a
     # premature tick doesn't burn the one-shot. Widened to <=10 to tolerate the extra
     # early ticks the gate now skips (#1837).
     if not silent_run and 2 <= layer_num <= 10 and not _first_layer_notified.get(printer_id, False):
@@ -2923,7 +2924,7 @@ async def on_printer_layer_change(printer_id: int, layer_num: int, previous_laye
             return
         client = printer_manager.get_client(printer_id)
         state = client.state if client else None
-        if not state or state.state != "RUNNING" or getattr(state, "mc_print_sub_stage", 0) not in (None, 0):
+        if not state or not is_laying_down_layers(state):
             return
         # Once per RUN, not per process: the run's execution archive is claimed before the send, addressed by
         # its immutable identity. A run with no such address yet keeps the process-memory rule alone.
@@ -5315,11 +5316,9 @@ async def _maybe_bank_inprint_frame(printer_id: int, layer_num: int) -> None:
     logger = logging.getLogger(__name__)
     client = printer_manager.get_client(printer_id)
     state = client.state if client else None
-    if not state or state.state != "RUNNING":
-        return
     # Only during actual extrusion — firmware ticks layer_num during the
-    # pre-print calibration sequence, whose sub-stages are non-zero (#1837).
-    if getattr(state, "mc_print_sub_stage", 0) not in (None, 0):
+    # pre-print calibration sequence (#1837).
+    if not state or not is_laying_down_layers(state):
         return
 
     # Once a finish photo has been taken for this print, the FINISH-state
