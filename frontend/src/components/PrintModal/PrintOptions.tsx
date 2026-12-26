@@ -33,7 +33,7 @@ const TOGGLE_OPTIONS_CONFIG = [
  *
  * Shows the tri-state calibrations (bed levelling, flow; nozzle offset on
  * dual-nozzle machines) and the plain toggles above — layer inspection,
- * timelapse, mesh-mode fast check and gcode injection.
+ * timelapse, quick vibration check and gcode injection.
  *
  * ⚠️ No vibration calibration here, despite what this said for a long time.
  * The MQTT command hardcodes `vibration_cali: false` for every print (see

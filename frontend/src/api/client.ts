@@ -8641,7 +8641,7 @@ export interface PrintQueueItem {
   selected_macro_ids: number[] | null;
   /** Auto-Print G-code Injection (#422). When true, dispatch resolves the per-model
       gcode_snippets server setting and splices snippets into the plate gcode at
-      `; MACHINE_START_GCODE_END` (start) and EOF (end) before FTP upload. */
+      `; MACHINE_START_GCODE_END` (start) and `; EXECUTABLE_BLOCK_END` (end) before FTP upload. */
   gcode_injection: boolean;
   /** Per-item preheat / heat-soak override (#1468). 'inherit' uses the global
       preheat_enabled setting; 'on' / 'off' force the per-print decision. */
