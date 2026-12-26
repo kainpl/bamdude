@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes.settings import get_setting
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -18,6 +19,7 @@ from backend.app.schemas.notification_template import (
     TemplatePreviewRequest,
     TemplatePreviewResponse,
 )
+from backend.app.services.locale_updater import shipped_template
 from backend.app.services.notification_service import notification_service
 
 router = APIRouter(prefix="/notification-templates", tags=["notification-templates"])
@@ -67,6 +69,12 @@ def event_display_name(event_type: str) -> str:
         if template["event_type"] == event_type:
             return template["name"]
     return event_type
+
+
+async def _shipped_text(db: AsyncSession, event_type: str) -> tuple[str, str] | None:
+    """The title and the body we ship for an event, in the system language."""
+    shipped = shipped_template(event_type, await get_setting(db, "language") or "en")
+    return None if shipped is None else (shipped["title_template"], shipped["body_template"])
 
 
 @router.get("", response_model=list[NotificationTemplateResponse])
@@ -126,6 +134,11 @@ async def update_template(
         template.title_template = update.title_template
     if update.body_template is not None:
         template.body_template = update.body_template
+    # The locale sync of every start and language change rewrites the default rows, so a person's own words
+    # must stop being one. A save that changed nothing keeps following the language.
+    template.is_default = (template.title_template, template.body_template) == await _shipped_text(
+        db, template.event_type
+    )
 
     await db.commit()
     await db.refresh(template)
@@ -148,16 +161,12 @@ async def reset_template(
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
-    # Find the default template
-    default = next(
-        (t for t in DEFAULT_TEMPLATES if t["event_type"] == template.event_type),
-        None,
-    )
-    if not default:
+    shipped = await _shipped_text(db, template.event_type)
+    if shipped is None:
         raise HTTPException(status_code=500, detail="Default template not found")
 
-    template.title_template = default["title_template"]
-    template.body_template = default["body_template"]
+    template.title_template, template.body_template = shipped
+    template.is_default = True
 
     await db.commit()
     await db.refresh(template)

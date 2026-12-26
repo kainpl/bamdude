@@ -618,6 +618,106 @@ class TestNotificationTemplatesAPI:
         result = response.json()
         assert result["is_default"] is True
 
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_an_edited_template_outlives_a_restart_and_a_language_change(
+        self, async_client: AsyncClient, seeded_templates, db_session
+    ):
+        """#164: the locale sync of every start wrote the shipped text over a person's own."""
+        from backend.app.services import locale_updater
+
+        template = seeded_templates[0]
+        saved = await async_client.put(
+            f"/api/v1/notification-templates/{template.id}",
+            json={"title_template": "Mine: {printer}", "body_template": "My words for {filename}"},
+        )
+        assert saved.json()["is_default"] is False
+
+        for lang in ("en", "uk"):
+            await locale_updater._update_notification_templates(db_session, lang)
+            await db_session.commit()
+
+        after = (await async_client.get(f"/api/v1/notification-templates/{template.id}")).json()
+        assert (after["title_template"], after["body_template"]) == ("Mine: {printer}", "My words for {filename}")
+        # The editor's list shows the name, which nobody can edit: it follows the language all the same.
+        assert after["name"] == locale_updater.shipped_template(template.event_type, "uk")["name"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_save_that_changes_nothing_leaves_the_template_shipped(self, async_client: AsyncClient, db_session):
+        from sqlalchemy import select
+
+        from backend.app.models.notification_template import NotificationTemplate
+        from backend.app.services import locale_updater
+
+        await locale_updater._update_notification_templates(db_session, "en")
+        await db_session.commit()
+        row = (
+            await db_session.execute(
+                select(NotificationTemplate).where(NotificationTemplate.event_type == "print_start")
+            )
+        ).scalar_one()
+
+        saved = await async_client.put(
+            f"/api/v1/notification-templates/{row.id}",
+            json={"title_template": row.title_template, "body_template": row.body_template},
+        )
+
+        assert saved.json()["is_default"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    @pytest.mark.parametrize("lang", ["en", "uk"])
+    async def test_reset_gives_every_shipped_template_back_in_the_system_language(
+        self, async_client: AsyncClient, db_session, lang
+    ):
+        """#164: a reset wrote English on a Ukrainian farm, and answered 500 for what only the JSON ships."""
+        import json
+
+        from sqlalchemy import select
+
+        from backend.app.models.notification_template import NotificationTemplate
+        from backend.app.models.settings import Settings
+        from backend.app.services import locale_updater
+
+        db_session.add(Settings(key="language", value=lang))
+        await locale_updater._update_notification_templates(db_session, lang)
+        await db_session.commit()
+        shipped = json.loads(
+            (locale_updater.DATA_DIR / f"notification_templates_{lang}.json").read_text(encoding="utf-8")
+        )
+        ids = dict((await db_session.execute(select(NotificationTemplate.event_type, NotificationTemplate.id))).all())
+        await db_session.commit()
+        assert set(shipped) <= set(ids)
+
+        for event_type, text in shipped.items():
+            url = f"/api/v1/notification-templates/{ids[event_type]}"
+            await async_client.put(url, json={"title_template": "mine", "body_template": "mine"})
+            response = await async_client.post(f"{url}/reset")
+            assert response.status_code == 200, (event_type, response.text)
+            result = response.json()
+            assert (result["title_template"], result["body_template"], result["is_default"]) == (
+                text["title_template"],
+                text["body_template"],
+                True,
+            ), event_type
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_language_change_reaches_the_next_message(self, seeded_templates, db_session):
+        """A template read once was kept in memory, and the messages stayed in the old language until a restart."""
+        from backend.app.services import locale_updater
+        from backend.app.services.notification_service import notification_service
+
+        await locale_updater.update_locale_data(db_session, "en")
+        assert (await notification_service._get_template(db_session, "print_start")).title_template == "Print Started"
+
+        await locale_updater.update_locale_data(db_session, "uk")
+
+        template = await notification_service._get_template(db_session, "print_start")
+        assert template.title_template == locale_updater.shipped_template("print_start", "uk")["title_template"]
+        notification_service.clear_template_cache()
+
 
 class TestHomeAssistantNotificationProvider:
     """Integration tests for Home Assistant notification provider."""

@@ -14,6 +14,17 @@ DATA_DIR = Path(__file__).parent.parent / "data"
 SUPPORTED_LOCALES = {"en", "uk"}
 
 
+def shipped_templates(language: str) -> dict[str, dict[str, str]]:
+    """The notification templates we ship in ``language``, by event type; English for one we do not have."""
+    lang = language if language in SUPPORTED_LOCALES else "en"
+    with open(DATA_DIR / f"notification_templates_{lang}.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def shipped_template(event_type: str, language: str) -> dict[str, str] | None:
+    return shipped_templates(language).get(event_type)
+
+
 async def update_locale_data(db: AsyncSession, language: str) -> dict:
     """Update notification templates and maintenance types for the given language.
 
@@ -34,6 +45,12 @@ async def update_locale_data(db: AsyncSession, language: str) -> dict:
         maint_module._locale_name_to_english = None
     except Exception:
         pass
+
+    # A template already read for a notification is kept in memory: drop it, or the messages keep the old
+    # language until the next start.
+    from backend.app.services.notification_service import notification_service
+
+    notification_service.clear_template_cache()
 
     # Invalidate i18n translation cache, and stamp the new language for the
     # sync readers (see i18n.current_language). Stamped from ``lang`` rather
@@ -76,16 +93,16 @@ async def _update_notification_templates(db: AsyncSession, lang: str) -> int:
     the same single row with ``is_default=False``. So an insert happens only
     when no row exists AT ALL — otherwise the sync would either break the
     constraint or overwrite the very customisation it exists to preserve.
+    Such a row takes the name only: nobody can edit it, and the editor lists
+    the templates by it.
     """
     from backend.app.models.notification_template import NotificationTemplate
 
-    file_path = DATA_DIR / f"notification_templates_{lang}.json"
-    if not file_path.exists():
-        logger.warning("Notification templates file not found: %s", file_path)
+    try:
+        templates = shipped_templates(lang)
+    except FileNotFoundError as e:
+        logger.warning("Notification templates file not found: %s", e.filename)
         return 0
-
-    with open(file_path, encoding="utf-8") as f:
-        templates = json.load(f)
 
     updated = 0
     created: list[str] = []
@@ -107,8 +124,10 @@ async def _update_notification_templates(db: AsyncSession, lang: str) -> int:
             continue
         # Nothing was updated: the row is either absent, or present and
         # customised. Only the first case is ours to fill in.
-        present = await db.scalar(select(NotificationTemplate.id).where(NotificationTemplate.event_type == event_type))
-        if present is not None:
+        customised = await db.execute(
+            update(NotificationTemplate).where(NotificationTemplate.event_type == event_type).values(name=data["name"])
+        )
+        if customised.rowcount:
             continue
         db.add(
             NotificationTemplate(

@@ -112,7 +112,9 @@ async def test_a_template_the_user_edited_is_left_alone(db_session, shipped):
         .all()
     )
     assert len(rows) == 1
-    assert rows[0].name == "mine"
+    assert (rows[0].title_template, rows[0].body_template, rows[0].is_default) == ("mine", "mine", False)
+    # The name is not theirs to edit, and the editor lists templates by it: it follows the language.
+    assert rows[0].name == "Print Complete"
 
 
 @pytest.mark.asyncio
