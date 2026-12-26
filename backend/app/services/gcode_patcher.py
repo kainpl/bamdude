@@ -7,14 +7,16 @@ Current transforms:
       before each print. Commenting them out is the only way to skip the
       check — there is no runtime MQTT parameter for it.
     * **gcode_injection** (#422) — splices operator-defined start/end
-      snippets into one specific plate's gcode at
-      ``; MACHINE_START_GCODE_END`` (start) / EOF (end), with
-      ``{placeholder}`` substitution from the 3MF gcode header.
+      snippets into one specific plate's gcode at the anchors named in
+      ``gcode_injector.py``, with ``{placeholder}`` substitution from the
+      3MF gcode header.
 
-When both transforms run on the same dispatch, ``apply_3mf_transforms``
-opens + rewrites the 3MF **once** instead of twice. Each transform is a
-function on the in-memory ``entry_data`` dict; md5 sidecars are
-recomputed only for plates that were actually modified.
+The gcode never stands in memory whole (#165): a 60 MB 3MF holds hundreds of
+megabytes of it, and a small server has no room for that several times over.
+A plate is read in blocks of whole lines, first to learn what changes in it
+and where, then again while the copy is written. Both transforms go into that
+one copy; md5 sidecars are recomputed only for plates that were actually
+modified, and every other member is copied as it is.
 
 The patcher operates on a **copy** of the source file. The original in
 the library / archive dir is never modified so ``file_hash`` /
@@ -27,16 +29,38 @@ everything linked.
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import io
 import logging
 import re
 import shutil
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
+
+from backend.app.services.gcode_injector import (
+    EXECUTABLE_BLOCK_END_MARKER,
+    START_GCODE_END_MARKER,
+    parse_gcode_header,
+    substitute_placeholders,
+)
 
 logger = logging.getLogger(__name__)
+
+# How much of a member is held at a time.
+_BLOCK_BYTES = 1024 * 1024
+
+_PLATE_ENTRY_RE = re.compile(r"Metadata/[Pp]late_\d+\.gcode$")
+
+# The place for the semicolon in front of an uncommented M970 / M970.3: after
+# the line's indent. The slicer's own copy of the start G-code (one
+# ``; machine_start_gcode = …`` line at the head of the file, metadata for
+# slicing again) begins with a semicolon, so it is never one of them.
+_M970_RE = re.compile(rb"^([^\S\r\n]*)(?=M970(?:\.3)?(?:\s|$))", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -53,62 +77,208 @@ class GcodeInjectionSpec:
     end_gcode: str | None
 
 
-# Regex: uncommented M970 or M970.3 command (with optional parameters).
-# Anchored to line start with optional leading whitespace.
-_M970_RE = re.compile(r"^(\s*)(M970(?:\.3)?\s.*)", re.MULTILINE)
+@dataclass
+class _PlateChange:
+    """What the copy changes in one plate's G-code."""
 
-# Slicer embeds the full machine_start_gcode / machine_end_gcode as a
-# single-line parameter comment at the top of the gcode file, e.g.:
-#   ; machine_start_gcode = G28\nM140 S60\n...M970.3 Q1...\n...
-# These lines must NOT be patched — they're metadata for re-slicing, not
-# executed gcode. We mask them before the regex pass and unmask after.
-_PARAM_GCODE_RE = re.compile(r"^; machine_(start|end)_gcode = .*$", re.MULTILINE)
-_MASK_PREFIX = "; __BAMDUDE_MASKED_PARAM_"
+    comment_m970: bool = False
+    # (offset in the source's G-code, the text that goes in there), ascending.
+    # An offset is always the start of a line or the end of the file.
+    insertions: list[tuple[int, bytes]] = field(default_factory=list)
 
 
-def _mask_param_gcode(gcode: str) -> tuple[str, list[str]]:
-    """Replace `; machine_*_gcode = ...` lines with placeholders."""
-    placeholders: list[str] = []
+@dataclass
+class _PlateScan:
+    """What one reading of a plate's G-code found; the offsets are starts of lines."""
 
-    def _replacer(m: re.Match) -> str:
-        placeholders.append(m.group(0))
-        return f"{_MASK_PREFIX}{len(placeholders) - 1}__"
-
-    masked = _PARAM_GCODE_RE.sub(_replacer, gcode)
-    return masked, placeholders
-
-
-def _unmask_param_gcode(gcode: str, placeholders: list[str]) -> str:
-    """Restore masked parameter lines."""
-    for i, original in enumerate(placeholders):
-        gcode = gcode.replace(f"{_MASK_PREFIX}{i}__", original)
-    return gcode
+    m970_lines: int = 0
+    start_marker_at: int | None = None
+    end_marker_at: int | None = None
+    size: int = 0
+    ends_with_newline: bool = False
 
 
-def _comment_m970(gcode: str) -> tuple[str, int]:
-    """Comment out uncommented M970/M970.3 lines.
-
-    Returns (patched_gcode, count_of_lines_commented).
-    """
-    count = 0
-
-    def _replacer(m: re.Match) -> str:
-        nonlocal count
-        count += 1
-        # Preserve leading whitespace, prepend semicolon.
-        return f"{m.group(1)};{m.group(2)}"
-
-    patched = _M970_RE.sub(_replacer, gcode)
-    return patched, count
+def _line_blocks(member: IO[bytes]) -> Iterator[bytes]:
+    """The member in blocks of whole lines; only the last one may lack its newline."""
+    rest: list[bytes] = []
+    while chunk := member.read(_BLOCK_BYTES):
+        cut = chunk.rfind(b"\n") + 1
+        if not cut:
+            rest.append(chunk)
+            continue
+        yield b"".join([*rest, chunk[:cut]])
+        rest = [chunk[cut:]]
+    if last := b"".join(rest):
+        yield last
 
 
-def _md5_bytes(data: bytes) -> str:
-    """MD5 hex digest, UPPERCASE — matches Bambu firmware's ``.gcode.md5`` sidecar
-    format (P1S rejects a case/stale-mismatched hash with HMS 0500-4003). Shared
-    with the mesh_mode_fast_check patch; Bambu's on-disk sidecars are uppercase so
-    this is canonical for both (lowercase worked only because the compare is
-    case-insensitive). Not a security hash — flagged non-security for ruff S324."""
-    return hashlib.md5(data, usedforsecurity=False).hexdigest().upper()
+def _scan_plate(member: IO[bytes]) -> _PlateScan:
+    scan = _PlateScan()
+
+    def line_of(marker: str, block: bytes) -> int | None:
+        found = block.find(marker.encode())
+        return None if found == -1 else scan.size + block.rfind(b"\n", 0, found) + 1
+
+    for block in _line_blocks(member):
+        if b"M970" in block:
+            scan.m970_lines += len(_M970_RE.findall(block))
+        if scan.start_marker_at is None:
+            scan.start_marker_at = line_of(START_GCODE_END_MARKER, block)
+        if scan.end_marker_at is None:
+            scan.end_marker_at = line_of(EXECUTABLE_BLOCK_END_MARKER, block)
+        scan.size += len(block)
+        scan.ends_with_newline = block.endswith(b"\n")
+    return scan
+
+
+def _changed_gcode(member: IO[bytes], change: _PlateChange) -> Iterator[bytes]:
+    """The plate's G-code as the copy holds it, block by block."""
+
+    def commented(lines: bytes) -> bytes:
+        return _M970_RE.sub(rb"\1;", lines) if change.comment_m970 and b"M970" in lines else lines
+
+    waiting = list(change.insertions)
+    position = 0
+    for block in _line_blocks(member):
+        taken = 0
+        while waiting and waiting[0][0] < position + len(block):
+            offset, text = waiting.pop(0)
+            yield commented(block[taken : offset - position])
+            yield text
+            taken = offset - position
+        yield commented(block[taken:])
+        position += len(block)
+    for _, text in waiting:
+        yield text
+
+
+def _injected_text(
+    source: zipfile.ZipFile, plate: str, scan: _PlateScan, start_gcode: str, end_gcode: str
+) -> list[tuple[int, bytes]]:
+    """Where the snippets go in this plate, and what goes there."""
+    with io.TextIOWrapper(source.open(plate), encoding="utf-8", errors="replace") as lines:
+        header = parse_gcode_header(lines)
+
+    def text_of(snippet: str) -> bytes:
+        return substitute_placeholders(snippet, header).rstrip("\n").encode("utf-8") + b"\n"
+
+    insertions: list[tuple[int, bytes]] = []
+    if start_gcode:
+        offset = scan.start_marker_at
+        if offset is None:
+            logger.warning(
+                "G-code injection: '%s' not found, prepending start snippet to whole file", START_GCODE_END_MARKER
+            )
+            offset = 0
+        insertions.append((offset, text_of(start_gcode)))
+    if end_gcode:
+        offset, text = scan.end_marker_at, text_of(end_gcode)
+        if offset is None:
+            logger.warning(
+                "G-code injection: '%s' not found, appending end snippet to file end", EXECUTABLE_BLOCK_END_MARKER
+            )
+            offset = scan.size
+            if not scan.ends_with_newline:
+                text = b"\n" + text
+        insertions.append((offset, text))
+    # Stable: on one line the start snippet stays before the end one.
+    return sorted(insertions, key=lambda insertion: insertion[0])
+
+
+def _plan_changes(
+    source: zipfile.ZipFile, mesh_mode_fast_check_off: bool, gcode_injection: GcodeInjectionSpec | None
+) -> tuple[dict[str, _PlateChange], list]:
+    """Which plates change and how, with the ``applied_patches`` that say so."""
+    plates = [name for name in source.namelist() if _PLATE_ENTRY_RE.match(name)]
+    if not plates:
+        return {}, []
+
+    target: str | None = None
+    start_gcode = end_gcode = ""
+    if gcode_injection is not None:
+        start_gcode = (gcode_injection.start_gcode or "").strip()
+        end_gcode = (gcode_injection.end_gcode or "").strip()
+        if start_gcode or end_gcode:
+            target = f"Metadata/plate_{gcode_injection.plate_id}.gcode"
+            if target not in plates:
+                # Fall back to first plate so a stale plate_id from the queue
+                # item still produces a useful injection rather than silently
+                # no-op'ing.
+                target = plates[0]
+
+    scans: dict[str, _PlateScan] = {}
+    for plate in plates:
+        if mesh_mode_fast_check_off or plate == target:
+            with source.open(plate) as member:
+                scans[plate] = _scan_plate(member)
+
+    changes: dict[str, _PlateChange] = {}
+    applied: list = []
+
+    if mesh_mode_fast_check_off:
+        for plate, scan in scans.items():
+            if scan.m970_lines:
+                changes[plate] = _PlateChange(comment_m970=True)
+        if changes:
+            applied.append("mesh_mode_fast_check_off")
+            logger.info(
+                "[PATCHER] mesh_mode_fast_check_off: commented %d M970 line(s) across %d plate(s)",
+                sum(scan.m970_lines for scan in scans.values()),
+                len(plates),
+            )
+
+    if gcode_injection is not None and target is not None:
+        try:
+            insertions = _injected_text(source, target, scans[target], start_gcode, end_gcode)
+        except Exception as exc:
+            # Don't take the print down on snippet typos / malformed 3MF.
+            logger.warning("[PATCHER] gcode_injection failed for %s: %s", target, exc)
+        else:
+            changes.setdefault(target, _PlateChange()).insertions = insertions
+            applied.append({"name": "gcode_injection", "plate_id": gcode_injection.plate_id})
+            logger.info(
+                "[PATCHER] gcode_injection applied to %s (start=%d, end=%d)", target, len(start_gcode), len(end_gcode)
+            )
+
+    return changes, applied
+
+
+def _store_gcode(member: IO[bytes], change: _PlateChange, write: Callable[[bytes], object] | None) -> bytes:
+    """Write the plate's changed G-code (``None``: only hash it) and answer its ``.gcode.md5`` sidecar.
+
+    Uppercase hex, no newline: the form Bambu's own sidecars have on disk. P1S
+    rejects a file whose sidecar is stale with HMS 0500-4003."""
+    digest = hashlib.md5(usedforsecurity=False)  # Not a security hash (ruff S324).
+    for block in _changed_gcode(member, change):
+        digest.update(block)
+        if write is not None:
+            write(block)
+    return digest.hexdigest().upper().encode("ascii")
+
+
+def _write_copy(source: zipfile.ZipFile, copy_path: Path, changes: dict[str, _PlateChange]) -> None:
+    """Write every member of the source, in its order, with the planned changes."""
+    plate_of = {f"{plate}.md5": plate for plate in changes}
+    sidecars: dict[str, bytes] = {}
+
+    with zipfile.ZipFile(copy_path, "w") as target:
+        for name in source.namelist():
+            # The member keeps its own ZipInfo (compress_type + date_time): a
+            # re-DEFLATE'd STORE'd preview PNG is one the P1S preview parser
+            # can't read (#1516). A copy of it, because writing sets the sizes,
+            # the CRC and the offset, which the source is still read by.
+            info = copy.copy(source.getinfo(name))
+            plate = plate_of.get(name)
+            if plate is not None and plate not in sidecars:  # stored before its plate
+                with source.open(plate) as member:
+                    sidecars[plate] = _store_gcode(member, changes[plate], None)
+            with source.open(name) as member, target.open(info, "w") as written:
+                if plate is not None:
+                    written.write(sidecars[plate])
+                elif name in changes:
+                    sidecars[name] = _store_gcode(member, changes[name], written.write)
+                else:
+                    shutil.copyfileobj(member, written, _BLOCK_BYTES)
 
 
 def apply_3mf_transforms(
@@ -117,18 +287,16 @@ def apply_3mf_transforms(
     mesh_mode_fast_check_off: bool = False,
     gcode_injection: GcodeInjectionSpec | None = None,
 ) -> tuple[Path, list]:
-    """Open the 3MF once, apply every requested transform, write once.
+    """Write one copy of the 3MF with every requested transform in it.
 
     Folds the M970-commenting pass and the gcode-injection pass into a
-    single open/mutate/write cycle. Without this, dispatching a job that
-    needs both transforms would unzip + rezip the 3MF twice (once per
-    transform) and update md5 sidecars twice — wasted I/O on what can be
-    a 50+ MB file.
+    single copy: a job that needs both is repacked once, not twice. Holds a
+    block of the G-code at a time, whatever the file's size.
 
     Returns ``(out_path, applied_patches)``.
 
     * ``out_path`` is ``source_3mf`` (passthrough) when no transform
-      actually changed any byte (e.g. the operator toggled mesh-mode-fast
+      would change any byte (e.g. the operator toggled mesh-mode-fast
       off but the file already has every M970 commented — common with
       Swaplist exports). The caller can hand the source straight to FTP
       and skip the temp-file cleanup.
@@ -150,115 +318,19 @@ def apply_3mf_transforms(
     if not mesh_mode_fast_check_off and gcode_injection is None:
         return source_3mf, []  # No-op — caller asked for no transforms.
 
-    # Open once into memory so each transform can mutate the same dict.
+    temp_dir: str | None = None
     try:
-        with zipfile.ZipFile(source_3mf, "r") as zf_read:
-            all_entries = zf_read.namelist()
-            entry_data: dict[str, bytes] = {name: zf_read.read(name) for name in all_entries}
-            # Capture the source ZipInfos so the rewrite preserves each member's
-            # original compress_type — the P1S preview parser rejects a
-            # re-DEFLATE'd STORE'd PNG thumbnail (#1516). Grabbing them here
-            # avoids a second open of the (50+ MB) file.
-            source_infos: dict[str, zipfile.ZipInfo] = {i.filename: i for i in zf_read.infolist()}
-    except (zipfile.BadZipFile, OSError) as e:
-        logger.warning("[PATCHER] Cannot read 3MF %s: %s", source_3mf, e)
-        return source_3mf, []
-
-    plate_entries = [n for n in all_entries if re.match(r"Metadata/[Pp]late_\d+\.gcode$", n)]
-    if not plate_entries:
-        return source_3mf, []
-
-    applied: list = []
-    modified_plates: set[str] = set()
-
-    if mesh_mode_fast_check_off:
-        total_commented = 0
-        for entry in plate_entries:
-            raw = entry_data[entry].decode("utf-8", errors="replace")
-            masked, placeholders = _mask_param_gcode(raw)
-            patched, count = _comment_m970(masked)
-            if count > 0:
-                total_commented += count
-                unmasked = _unmask_param_gcode(patched, placeholders)
-                entry_data[entry] = unmasked.encode("utf-8")
-                modified_plates.add(entry)
-        if total_commented > 0:
-            applied.append("mesh_mode_fast_check_off")
-            logger.info(
-                "[PATCHER] mesh_mode_fast_check_off: commented %d M970 line(s) across %d plate(s)",
-                total_commented,
-                len(plate_entries),
-            )
-
-    if gcode_injection is not None:
-        # Imported lazily to avoid a hard import cycle (gcode_injector
-        # itself doesn't depend on gcode_patcher, but tests stub the
-        # injector and we don't want patcher import to drag it in).
-        from backend.app.services.gcode_injector import (
-            _inject_end_before_marker,
-            _inject_start_at_marker,
-            _parse_3mf_gcode_header,
-            _substitute_placeholders,
-        )
-
-        target_name = f"Metadata/plate_{gcode_injection.plate_id}.gcode"
-        if target_name not in entry_data:
-            # Fall back to first plate so a stale plate_id from the queue
-            # item still produces a useful injection rather than silently
-            # no-op'ing — matches inject_gcode_into_3mf's own fallback.
-            target_name = plate_entries[0]
-        start_gc = (gcode_injection.start_gcode or "").strip()
-        end_gc = (gcode_injection.end_gcode or "").strip()
-        if start_gc or end_gc:
-            try:
-                content = entry_data[target_name].decode("utf-8", errors="replace")
-                header = _parse_3mf_gcode_header(content)
-                if start_gc:
-                    content = _inject_start_at_marker(content, _substitute_placeholders(start_gc, header))
-                if end_gc:
-                    # Anchor the end snippet BEFORE ``; EXECUTABLE_BLOCK_END`` —
-                    # Bambu firmware (P1S) ignores g-code after that marker, so
-                    # appending to EOF silently drops auto-eject / plate-clear
-                    # moves (#1516). Falls back to EOF append when absent.
-                    content = _inject_end_before_marker(content, _substitute_placeholders(end_gc, header))
-                entry_data[target_name] = content.encode("utf-8")
-                modified_plates.add(target_name)
-                applied.append({"name": "gcode_injection", "plate_id": gcode_injection.plate_id})
-                logger.info(
-                    "[PATCHER] gcode_injection applied to %s (start=%d, end=%d)",
-                    target_name,
-                    len(start_gc),
-                    len(end_gc),
-                )
-            except Exception as exc:
-                # Don't take the print down on snippet typos / malformed 3MF.
-                logger.warning("[PATCHER] gcode_injection failed for %s: %s", target_name, exc)
-
-    if not modified_plates:
-        return source_3mf, []
-
-    # Recompute md5 sidecars only for the plates we actually touched.
-    for entry in modified_plates:
-        md5_entry = f"{entry}.md5"
-        if md5_entry in entry_data:
-            entry_data[md5_entry] = _md5_bytes(entry_data[entry]).encode("ascii")
-
-    temp_dir = tempfile.mkdtemp(prefix="bamdude_patch_")
-    temp_path = Path(temp_dir) / source_3mf.name
-    try:
-        # Rewrite preserving each member's original ZipInfo (compress_type +
-        # date_time) rather than re-DEFLATEing everything by name — a file-level
-        # ZIP_DEFLATED override re-compresses STORE'd preview PNGs, which the P1S
-        # preview parser then can't read (#1516). ``writestr(info, data)``
-        # recomputes size/CRC for the (possibly mutated) bytes while honouring
-        # ``info.compress_type``.
-        with zipfile.ZipFile(temp_path, "w") as zf_write:
-            for name in all_entries:
-                info = source_infos.get(name)
-                zf_write.writestr(info if info is not None else name, entry_data[name])
+        with zipfile.ZipFile(source_3mf, "r") as source:
+            changes, applied = _plan_changes(source, mesh_mode_fast_check_off, gcode_injection)
+            if not changes:
+                return source_3mf, []
+            temp_dir = tempfile.mkdtemp(prefix="bamdude_patch_")
+            temp_path = Path(temp_dir) / source_3mf.name
+            _write_copy(source, temp_path, changes)
     except Exception:
-        logger.exception("[PATCHER] Failed to write transformed 3MF %s", source_3mf.name)
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        logger.warning("[PATCHER] Cannot transform 3MF %s, sending it as it is", source_3mf, exc_info=True)
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
         return source_3mf, []
 
     return temp_path, applied

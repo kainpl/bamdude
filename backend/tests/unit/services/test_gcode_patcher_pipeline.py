@@ -1,15 +1,19 @@
 """Tests for the unified ``apply_3mf_transforms`` pipeline (#422 + mesh-mode).
 
-Folds the M970-commenting pass and gcode-injection pass into one
-open/mutate/write cycle. Without this, dispatching a job that needs
-both transforms would unzip + rezip a 50+ MB 3MF twice.
+Folds the M970-commenting pass and gcode-injection pass into one copy of
+the 3MF, read and written a block at a time.
 """
 
 import hashlib
 import shutil
+import tempfile
+import tracemalloc
 import zipfile
 from pathlib import Path
 
+import pytest
+
+from backend.app.services import gcode_patcher
 from backend.app.services.gcode_patcher import (
     GcodeInjectionSpec,
     apply_3mf_transforms,
@@ -183,7 +187,7 @@ class TestPlateFallback:
         src = tmp_path / "src.3mf"
         _build_3mf(src, {"Metadata/plate_5.gcode": _PLATE_GCODE})
         # Asking for plate 1 but only plate 5 exists — should still inject
-        # rather than no-op (matches inject_gcode_into_3mf's own fallback).
+        # rather than no-op.
         spec = GcodeInjectionSpec(plate_id=1, start_gcode="; X\n", end_gcode=None)
         out, applied = apply_3mf_transforms(src, gcode_injection=spec)
         try:
@@ -280,5 +284,126 @@ class TestP1SCompressionPreserved:
                 assert zf.getinfo("Metadata/plate_1.png").compress_type == zipfile.ZIP_STORED
                 # The gcode plate keeps its DEFLATE compression.
                 assert zf.getinfo("Metadata/plate_1.gcode").compress_type == zipfile.ZIP_DEFLATED
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+
+def _build_large_3mf(path: Path, megabytes: int) -> int:
+    """A sliced 3MF whose one plate holds that much G-code; returns its size in bytes."""
+    head = _PLATE_GCODE.encode()
+    lines = b"".join(b"G1 X%d.125 Y%d.375 E.04512\n" % (n % 256, n % 199) for n in range(40_000))
+    size = len(head)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        with zf.open("Metadata/plate_1.gcode", "w") as member:
+            member.write(head)
+            while size < megabytes * 1024 * 1024:
+                member.write(lines)
+                size += len(lines)
+            member.write(b"; EXECUTABLE_BLOCK_END\n")
+        zf.writestr("Metadata/plate_1.gcode.md5", "deadbeef")
+    return size
+
+
+class TestLargePlate:
+    """#165: a 60 MB 3MF took several times its G-code in memory and ended the job with a MemoryError."""
+
+    def test_memory_does_not_follow_the_size_of_the_gcode(self, tmp_path: Path):
+        src = tmp_path / "src.3mf"
+        size = _build_large_3mf(src, 32)
+        spec = GcodeInjectionSpec(plate_id=1, start_gcode="; HELLO", end_gcode="; BYE")
+
+        tracemalloc.start()
+        try:
+            out, applied = apply_3mf_transforms(src, mesh_mode_fast_check_off=True, gcode_injection=spec)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        try:
+            assert applied == ["mesh_mode_fast_check_off", {"name": "gcode_injection", "plate_id": 1}]
+            assert peak < size / 4, f"{peak / 2**20:.0f} MB of memory for {size / 2**20:.0f} MB of G-code"
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+
+class TestReadInBlocks:
+    @pytest.mark.parametrize("block_bytes", [1, 7, 64, 200])
+    def test_where_a_block_ends_changes_nothing(self, tmp_path: Path, monkeypatch, block_bytes: int):
+        src = tmp_path / "src.3mf"
+        gcode = _PLATE_GCODE + "G1 X20 Y20\n; EXECUTABLE_BLOCK_END\n"
+        _build_3mf(src, {"Metadata/plate_1.gcode": gcode})
+        spec = GcodeInjectionSpec(plate_id=1, start_gcode="M141 S{max_z_height}", end_gcode="; BYE")
+        monkeypatch.setattr(gcode_patcher, "_BLOCK_BYTES", block_bytes)
+        out, _ = apply_3mf_transforms(src, mesh_mode_fast_check_off=True, gcode_injection=spec)
+        try:
+            assert _read_plate(out, "Metadata/plate_1.gcode") == (
+                gcode.replace("\nM970", "\n;M970")
+                .replace("; MACHINE_START_GCODE_END", "M141 S16.00\n; MACHINE_START_GCODE_END")
+                .replace("; EXECUTABLE_BLOCK_END", "; BYE\n; EXECUTABLE_BLOCK_END")
+            )
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+    def test_a_sidecar_stored_before_its_plate_matches_it(self, tmp_path: Path):
+        src = tmp_path / "src.3mf"
+        with zipfile.ZipFile(src, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("Metadata/plate_1.gcode.md5", "deadbeef")
+            zf.writestr("Metadata/plate_1.gcode", _PLATE_GCODE)
+        out, _ = apply_3mf_transforms(src, mesh_mode_fast_check_off=True)
+        try:
+            with zipfile.ZipFile(out) as zf:
+                assert zf.namelist() == ["Metadata/plate_1.gcode.md5", "Metadata/plate_1.gcode"]
+                gcode = zf.read("Metadata/plate_1.gcode")
+            expected = hashlib.md5(gcode, usedforsecurity=False).hexdigest().upper()
+            assert _read_md5(out, "Metadata/plate_1.gcode") == expected
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+    def test_an_unreadable_member_leaves_the_source_and_no_copy(self, tmp_path: Path, monkeypatch):
+        """The damage is met while the copy is being written, after the plate was read."""
+        src = tmp_path / "src.3mf"
+        with zipfile.ZipFile(src, "w", zipfile.ZIP_STORED) as zf:
+            zf.writestr("Metadata/plate_1.gcode", _PLATE_GCODE)
+            zf.writestr("Metadata/plate_1.png", b"picture bytes")
+        src.write_bytes(src.read_bytes().replace(b"picture bytes", b"PICTURE bytes"))
+        copies = tmp_path / "copies"
+        copies.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(copies))
+        assert apply_3mf_transforms(src, mesh_mode_fast_check_off=True) == (src, [])
+        assert list(copies.iterdir()) == []
+
+
+class TestOnlyItsOwnLinesChange:
+    def test_every_m970_of_a_run_of_them_is_commented(self, tmp_path: Path):
+        src = tmp_path / "src.3mf"
+        _build_3mf(src, {"Metadata/plate_1.gcode": "G28\nM970\nM970.3 P1\n  M970 P0\r\nG1 X1 ; M970 P0\nM970"})
+        out, _ = apply_3mf_transforms(src, mesh_mode_fast_check_off=True)
+        try:
+            with zipfile.ZipFile(out) as zf:
+                gcode = zf.read("Metadata/plate_1.gcode")
+            assert gcode == b"G28\n;M970\n;M970.3 P1\n  ;M970 P0\r\nG1 X1 ; M970 P0\n;M970"
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+    def test_a_byte_that_is_not_utf8_stays_as_it_is(self, tmp_path: Path):
+        src = tmp_path / "src.3mf"
+        with zipfile.ZipFile(src, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("Metadata/plate_1.gcode", b"; filament: PLA \xe9\nM970 P0\n")
+        out, _ = apply_3mf_transforms(src, mesh_mode_fast_check_off=True)
+        try:
+            with zipfile.ZipFile(out) as zf:
+                assert zf.read("Metadata/plate_1.gcode") == b"; filament: PLA \xe9\n;M970 P0\n"
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
+
+class TestWithoutMarkers:
+    def test_the_start_snippet_goes_to_the_head_of_the_file(self, tmp_path: Path):
+        src = tmp_path / "src.3mf"
+        _build_3mf(src, {"Metadata/plate_1.gcode": "M104 S220\nG28"})
+        spec = GcodeInjectionSpec(plate_id=1, start_gcode="; HELLO\n", end_gcode="; BYE\n")
+        out, _ = apply_3mf_transforms(src, gcode_injection=spec)
+        try:
+            assert _read_plate(out, "Metadata/plate_1.gcode") == "; HELLO\nM104 S220\nG28\n; BYE\n"
         finally:
             shutil.rmtree(out.parent, ignore_errors=True)
