@@ -169,8 +169,8 @@ class PrintQueueItem(Base):
     bed_levelling_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
     flow_cali_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
     nozzle_offset_cali_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    # Mesh-mode fast check — operator intent only, processing to be wired up
-    # later (unpacking → gcode patching → repacking on dispatch).
+    # Quick Vibration Check. False: the dispatch comments the M970 commands out of
+    # the uploaded copy (``services/gcode_patcher.py``, which also says why "mesh").
     mesh_mode_fast_check: Mapped[bool] = mapped_column(Boolean, default=True)
     # Swap-mode macro execution intent. Paired with ``swap_macro_events`` (JSON
     # array of event keys, e.g. ["swap_mode_start","swap_mode_change_table"])
@@ -190,7 +190,7 @@ class PrintQueueItem(Base):
     # ``gcode_snippets`` setting (per-model JSON: ``{model: {start_gcode,
     # end_gcode}}``), substitutes ``{header_keys}`` from the 3MF gcode header,
     # and splices the snippets into the plate gcode at
-    # ``; MACHINE_START_GCODE_END`` (start) / EOF (end) before FTP upload.
+    # ``; MACHINE_START_GCODE_END`` (start) / ``; EXECUTABLE_BLOCK_END`` (end) before FTP upload.
     # Anchored after the printer's own startup block — slicer-side
     # custom-start-gcode semantics, not "before homing/bed-mesh".
     gcode_injection: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

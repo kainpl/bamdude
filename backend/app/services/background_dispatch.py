@@ -3216,7 +3216,7 @@ class BackgroundDispatchService:
             # all end here, so this is where it stops going to the printer again.
             await self._require_sliced_archive_source(archive_filename, file_path)
 
-            # Unified 3MF post-processing: M970 commenting (mesh-mode-fast-check
+            # Unified 3MF post-processing: M970 commenting (vibration check
             # off) and per-plate G-code injection (#422) share a single
             # open/mutate/write pass instead of unzipping+rezipping the file
             # twice. ``apply_3mf_transforms`` returns the source path unchanged
@@ -6012,7 +6012,7 @@ async def enqueue_calibration_print(
     ``print_options`` / ``swap_macros`` mirror PrintModal's
     ``PrintOptions`` / ``SwapMacrosOptions``: operator-chosen toggles for
     bed-levelling / flow-cali / layer-inspect / timelapse /
-    mesh-mode-fast-check / gcode-injection and the swap-macro event
+    vibration check / gcode-injection and the swap-macro event
     list. The scheduler reads these off the queue item when building
     dispatcher ``options``, so the same per-job behaviour you get for a
     library print is available here too. ``None`` falls back to a

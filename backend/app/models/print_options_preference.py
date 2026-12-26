@@ -14,7 +14,7 @@ Per-model rather than per-printer:
 
 Per-user rather than global:
     Different operators have different print-prep habits and different
-    risk tolerances around mesh fast-check / layer inspect.
+    risk tolerances around the vibration check / layer inspect.
 
 System fallback row (``user_id IS NULL``):
     A row with NULL ``user_id`` is the *system default* for a model — the

@@ -173,7 +173,7 @@ Both projects can set a temperature, a fan speed and jog the bed. BamDude speaks
 Also here:
 
 - **G-code macros** — sequences you define, sent over MQTT, with plate-swap macros firing automatically between queued prints.
-- **3MF patching on the way to the printer** — mesh-mode flags and G-code injection are applied to a copy, so the archived file on disk stays the unpatched original.
+- **3MF patching on the way to the printer** — a switched-off vibration check and G-code injection are applied to a copy, so the archived file on disk stays the unpatched original.
 
 ### The printer's built-in storage, not only the card
 
@@ -301,7 +301,7 @@ Bambu Studio thinks in **filament families**: one identity (`filament_id`) behin
 - **Polygon plate-detection areas** — draw and edit a contour on the original camera image or keep the rectangular ROI. Only the selected area is compared with empty-plate references; an unavailable polygon check pauses a normal print for inspection.
 - **Swap Mode** — A1 Mini / A1 / A2L plate swapper with multi-profile support (Kit, STL, JobOx, A2L STL), auto-detect swap files, per-job event selection (start sequence / change table), plate-clear auto-bypass
 - **Swap macro auto-execution** — `swap_mode_start` before print, `swap_mode_change_table` after print, with ACK + stg_cur completion tracking, queue pause on failure
-- **Quick Vibration Check toggle** — per-job toggle; when disabled, 3MF gcode post-processor comments out `M970` commands, recalculates MD5 sidecars, repacks archive
+- **Quick Vibration Check toggle** — per-job toggle; when disabled, 3MF gcode post-processor comments out the `M970` commands of the start G-code (Bambu's `mech mode fast check`), recalculates MD5 sidecars, repacks archive
 - **Auto-Print G-code Injection** — per-job toggle that splices operator-defined snippets into the gcode of the plate being printed, just before `; MACHINE_START_GCODE_END` (start) and before `; EXECUTABLE_BLOCK_END` (end), with `{placeholder}` substitution from the plate's 3MF header (incl. PrusaSlicer→Bambu aliases); the setting is read on every dispatch, and one that cannot be read skips the snippets, not the print. Snippets stored as per-printer-model JSON in settings; folded into the same single 3MF open/repack cycle as Quick Vibration Check so multi-plate 50+ MB files aren't unzipped twice
 - **MQTT recording to a file** — start and stop it from the printer's menu, keep it running with the tab closed, and download or attach it to a support bundle afterwards. What a printer actually says, without running a script beside BamDude
 - **G-code macros** — execute from printer menu, ACK-based MQTT confirmation, `stg_cur` completion tracking, real-time status on printer card

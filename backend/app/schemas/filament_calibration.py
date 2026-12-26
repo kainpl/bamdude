@@ -59,7 +59,7 @@ class CalibPrintOptionsIn(BaseModel):
     scheduler builds dispatch options identically to a regular print. Defaults
     are those of a calibration test print: levelling on, flow calibration off
     (gcode M900 K changes drive the K sweep), AI layer inspection off, timelapse
-    off, mesh-mode fast-check on, operator g-code injection off, preheat from
+    off, vibration check on, operator g-code injection off, preheat from
     Settings. A bool for a mode is still read (the wizard sent bools before).
     """
 

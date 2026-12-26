@@ -1,11 +1,14 @@
 """3MF gcode post-processor — patches gcode inside a 3MF archive.
 
 Current transforms:
-    * **mesh_mode_fast_check_off** — comments out ``M970`` / ``M970.3``
-      vibration-probe commands in the start gcode of every plate. These
-      commands run the "Quick Vibration Check" (belt-tension pre-flight)
-      before each print. Commenting them out is the only way to skip the
-      check — there is no runtime MQTT parameter for it.
+    * **mesh_mode_fast_check_off** — comments out the ``M970`` commands
+      (``M970``, ``M970.2``, ``M970.3``) in the start gcode of every plate.
+      They measure the frame's resonance before each print: the "Quick
+      Vibration Check" of our interface, the block Bambu's start gcode
+      calls ``mech mode fast check`` or ``mech mode sweep``. (The key says
+      "mesh" by an old slip; the check has nothing to do with the bed mesh.)
+      Commenting them out is the only way to skip the check — there is no
+      runtime MQTT parameter for it.
     * **gcode_injection** (#422) — splices operator-defined start/end
       snippets into one specific plate's gcode at the anchors named in
       ``gcode_injector.py``, with ``{placeholder}`` substitution from the
@@ -56,11 +59,12 @@ _BLOCK_BYTES = 1024 * 1024
 
 _PLATE_ENTRY_RE = re.compile(r"Metadata/[Pp]late_\d+\.gcode$")
 
-# The place for the semicolon in front of an uncommented M970 / M970.3: after
-# the line's indent. The slicer's own copy of the start G-code (one
+# The place for the semicolon in front of an uncommented M970, M970.2 or M970.3:
+# after the line's indent. All of them measure; X1, P1 and A1 mini have no
+# M970.2, the other models do. The slicer's own copy of the start G-code (one
 # ``; machine_start_gcode = …`` line at the head of the file, metadata for
 # slicing again) begins with a semicolon, so it is never one of them.
-_M970_RE = re.compile(rb"^([^\S\r\n]*)(?=M970(?:\.3)?(?:\s|$))", re.MULTILINE)
+_M970_RE = re.compile(rb"^([^\S\r\n]*)(?=M970(?:\.\d+)?(?:\s|$))", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -296,8 +300,8 @@ def apply_3mf_transforms(
     Returns ``(out_path, applied_patches)``.
 
     * ``out_path`` is ``source_3mf`` (passthrough) when no transform
-      would change any byte (e.g. the operator toggled mesh-mode-fast
-      off but the file already has every M970 commented — common with
+      would change any byte (e.g. the operator switched the vibration
+      check off but the file already has every M970 commented — common with
       Swaplist exports). The caller can hand the source straight to FTP
       and skip the temp-file cleanup.
     * Otherwise it's a freshly-allocated temp file under

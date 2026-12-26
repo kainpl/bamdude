@@ -100,6 +100,28 @@ class TestMeshOnly:
 
             shutil.rmtree(out.parent, ignore_errors=True)
 
+    def test_every_measuring_command_of_the_sweep_is_commented(self, tmp_path: Path):
+        """The sweep block of Bambu Studio's X2D profile: M970.2 measures too, M974 / M975 do not."""
+        sweep = (
+            ";===== mech mode sweep start =====\n"
+            "  M400 P200\n"
+            "  M970.3 Q1 A5 K0 O1\n"
+            "  M974 S2 P0\n"
+            "  M975 S1\n"
+            "  M970.3 Q0 A7 K0 O1\n"
+            "  M970.2 Q0 W73 K1 Z0.01\n"
+            "  M974 S2 P0\n"
+            "  M975 S1\n"
+            ";===== mech mode sweep end =====\n"
+        )
+        src = tmp_path / "src.3mf"
+        _build_3mf(src, {"Metadata/plate_1.gcode": sweep})
+        out, _ = apply_3mf_transforms(src, mesh_mode_fast_check_off=True)
+        try:
+            assert _read_plate(out, "Metadata/plate_1.gcode") == sweep.replace("  M970", "  ;M970")
+        finally:
+            shutil.rmtree(out.parent, ignore_errors=True)
+
 
 class TestInjectionOnly:
     def test_splices_start_snippet_at_marker(self, tmp_path: Path):
