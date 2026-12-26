@@ -99,7 +99,7 @@ export default {
     "layer_inspect": "Layer inspection",
     "timelapse": "Timelapse",
     "timelapse_storage": "Timelapse storage",
-    "mesh_mode_fast_check": "Fast mesh check",
+    "mesh_mode_fast_check": "Quick Vibration Check",
     "gcode_injection": "G-code injection",
     "preheat_override": "Preheat",
     "preheat_chamber_target_override": "Chamber temperature",

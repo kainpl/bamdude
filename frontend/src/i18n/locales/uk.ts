@@ -99,7 +99,7 @@ export default {
     "layer_inspect": "Перевірка шарів",
     "timelapse": "Таймлапс",
     "timelapse_storage": "Носій таймлапсу",
-    "mesh_mode_fast_check": "Швидка перевірка сітки",
+    "mesh_mode_fast_check": "Швидка перевірка вібрації",
     "gcode_injection": "Інжекція G-code",
     "preheat_override": "Підігрів",
     "preheat_chamber_target_override": "Температура камери",
