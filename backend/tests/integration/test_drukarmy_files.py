@@ -390,13 +390,33 @@ async def test_retry_reads_fresh_links_and_fetches_only_what_is_missing(depot):
 
 
 async def test_two_presses_of_retry_fetch_once(depot):
+    """The second comes while the first one's file is on its way; two at one moment are PostgreSQL's to show."""
+    out, under_way, goes_on = await _not_loaded(depot), asyncio.Event(), asyncio.Event()
+
+    async def slowly():
+        under_way.set()
+        await goes_on.wait()
+
+    async def press():
+        depot.said(await depot.client.post(f"{API}/orders/{out['project_id']}/files"))
+
+    depot.fake.before[place("корпус.stl")] = slowly
+    await press()
+    await asyncio.wait_for(under_way.wait(), 20)
+    await press()
+    goes_on.set()
+    await depot.come(out)
+    assert depot.fetched() == ["корпус.stl-0"]
+
+
+async def _not_loaded(depot) -> dict:
+    """An order whose file did not come, and would come now."""
     depot.fake.files[place("корпус.stl")] = httpx.Response(500)
     out = await depot.take()
     await depot.come(out)
     depot.keeps("корпус.stl")
     depot.fake.asked.clear()
-    await asyncio.gather(depot.again(out), depot.again(out))
-    assert depot.fetched() == ["корпус.stl-0"]
+    return out
 
 
 async def test_retry_knows_a_file_renamed_there_and_one_taken_off_the_list(depot):

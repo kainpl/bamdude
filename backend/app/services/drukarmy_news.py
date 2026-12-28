@@ -51,6 +51,11 @@ async def tell(take_id: int, what: str, **facts: Any) -> None:
         logger.exception("DrukArmy: nobody was told of take %s: %s", take_id, what)
 
 
+def here(moment: datetime) -> datetime:
+    """A moment (UTC) by the farm's own clock: the day a person is told is their day."""
+    return moment.replace(tzinfo=timezone.utc).astimezone(server_timezone())
+
+
 def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
     lang = current_language()
 
@@ -59,7 +64,7 @@ def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
 
     for name, value in facts.items():
         if isinstance(value, datetime):
-            facts[name] = value.replace(tzinfo=timezone.utc).astimezone(server_timezone()).strftime(said("day"))
+            facts[name] = here(value).strftime(said("day"))
         elif isinstance(value, DrukArmyText):
             facts[name] = in_language(value, lang)
     if what == "rejected" and not facts["verdict"]:

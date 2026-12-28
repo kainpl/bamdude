@@ -9,12 +9,14 @@ them. PrintArmy is the fake of ``test_drukarmy_calls``. The same tests run on Po
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import timedelta
 
 import httpx
 import pytest
 from sqlalchemy import select, update
 
+from backend.app import main
 from backend.app.core.auth import generate_api_key
 from backend.app.models.api_key import APIKey
 from backend.app.models.archive import PrintArchive
@@ -26,7 +28,14 @@ from backend.app.models.product import ProductPart
 from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
-from backend.app.services import archive_defects, drukarmy_sync, drukarmy_takes, finished_stock, line_config
+from backend.app.services import (
+    archive_defects,
+    cloud_credentials,
+    drukarmy_sync,
+    drukarmy_takes,
+    finished_stock,
+    line_config,
+)
 from backend.app.services.drukarmy_quantity import Move, decide
 from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file
@@ -230,6 +239,56 @@ async def test_a_split_line_sends_nothing(kept, variant):
     assert (kept.there.puts, await kept.quantities(), await kept.asks()) == ([], [10, 10], None)
 
 
+async def test_a_number_of_a_moment_is_not_the_agreed_one(kept):
+    """PrintArmy took it down to 10, and a page is opened while the line of 20 is being split into 10 and 10."""
+    await kept.of()
+    await kept.passes(6)
+    kept.lands(10)
+    await kept.sets(10)
+    await kept.opens()
+    assert (await kept.row()).agreed == 20
+    await kept.adds(10)
+    await kept.passes(ROUND + 6)
+    assert (kept.there.puts, await kept.quantities(), await kept.asks()) == ([], [10, 10], (20, None))
+
+
+@pytest.mark.parametrize("typed", [10, 2], ids=["lower", "that would close it"])
+async def test_the_printed_number_waits_for_the_line_too(kept, typed):
+    """Of a line that is being typed or split its prints say no more than its number."""
+    await kept.of()
+    await kept.prints(15)
+    kept.there.ship(kept.number, 3)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 15}]
+    await kept.sets(typed)
+    await kept.opens()
+    assert kept.there.puts == [{"printed": 15}]
+    await kept.sets(20)
+    await kept.passes(3)
+    await kept.opens()
+    assert (kept.there.puts, kept.there.one(kept.number)["printed"]) == ([{"printed": 15}], 15)
+
+
+async def test_agreed_numbers_report_what_is_printed_at_once(kept):
+    """Nothing is being edited here: BamDude has only just started."""
+    await kept.of()
+    await kept.restarts()
+    await kept.prints(5)
+    await kept.opens()
+    assert kept.there.puts == [{"printed": 5}]
+
+
+@pytest.mark.parametrize(("side", "agreed"), [("here", 25), ("there", 30)])
+async def test_what_a_person_chose_is_agreed_at_once(kept, side, agreed):
+    """The line was edited a moment ago, and the press says that its number is meant."""
+    await kept.of()
+    kept.lands(30)
+    await kept.sets(25)
+    await kept.opens()
+    assert (await kept.presses(side)).status_code == 200
+    assert ((await kept.row()).agreed, await kept.quantities()) == (agreed, [agreed])
+
+
 async def test_spare_parts_of_the_product_are_no_units(kept):
     await kept.of()
     (line,) = await kept.lines()
@@ -249,15 +308,40 @@ async def test_the_last_line_deleted(kept):
     assert kept.there.one(kept.number)["reserved"] == 20
 
 
-async def test_a_line_made_anew_is_the_takes_too(kept):
-    """The first one is gone; the product is known by what the take was made of."""
+@pytest.mark.parametrize("known", ["by its files", "by nothing"])
+async def test_a_line_made_anew_is_the_takes_too(kept, known):
+    """The first one is gone; the product is known by what the take was made of, or, when PrintArmy
+    showed no files and the product has no variants, by being the order's only one from there."""
     await kept.of()
+    if known == "by nothing":
+        await kept.db.execute(update(DrukArmyTake).values(files=[], da_variant_id=None))
+        await kept.db.commit()
     (line,) = await kept.lines()
     await kept.adds(25)
     await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
     assert (await kept.row()).line_id is None
     await kept.passes(2)
     assert kept.there.puts == [{"reserved": 25}]
+
+
+async def test_of_two_products_from_there_neither_is_the_takes(kept):
+    """Nothing says what the take was made of, and its line is gone: no guess."""
+    await kept.of()
+    first, project = kept.number, kept.project
+    kept.farm.shows(card(8, code="W3"), file("інший.stl"))
+    await kept.farm.order(kept.farm.taken_there(1, request=8, state="accepted"))
+    ours, other = await kept.farm.all(DrukArmyProduct)
+    (line,) = await kept.farm.all(ProjectLine, ProjectLine.project_id == project)
+    for product_id in (ours.product_id, other.product_id):
+        row = ProjectLine(project_id=project, product_id=product_id, quantity=25)
+        kept.db.add(row)
+        await kept.db.flush()
+        await line_config.seed_line(kept.db, row, unsliced_ok=True, choices=None, counts=None)
+    await kept.db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == first).values(files=[]))
+    await kept.db.commit()
+    await kept.farm.client.delete(f"/api/v1/projects/{project}/lines/{line.id}")
+    await kept.passes(ROUND)
+    assert kept.there.puts == []
 
 
 # --- their number changed -------------------------------------------------------------------------
@@ -672,6 +756,14 @@ async def test_prolonging_puts_the_cancellation_off(kept):
     await kept.lives(1)
     later = f"{kept.there.clock.now + timedelta(days=0.5):%Y-%m-%d}"
     assert (await kept.shown())["cancels_on"] == later
+
+
+async def test_the_day_is_the_farms_own(kept, monkeypatch):
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")  # fourteen hours ahead
+    await kept.of(print_details={"print_weight": 200})
+    await kept.lives(1.5)
+    day = f"{kept.there.clock.now + timedelta(days=0.5, hours=14):%Y-%m-%d}"
+    assert (await kept.shown())["cancels_on"] == day != f"{kept.there.clock.now + timedelta(days=0.5):%Y-%m-%d}"
 
 
 # --- what the page is told --------------------------------------------------------------------------------------
@@ -1300,9 +1392,44 @@ async def test_a_stop_in_the_middle_ends_the_call_and_no_more(kept):
     assert len(kept.there.puts) == 1
 
 
-async def test_a_restore_waits_for_the_round(kept):
+async def test_a_pair_bought_while_bamdude_stops_is_kept(kept):
+    """The refresh token that bought it is spent, so a pair that is not stored is a lost connection."""
+    await kept.of()
+    ending = []
+
+    async def ends():  # as main.lifespan does
+        await kept.runtime.stop()
+        cloud_credentials.close_admission()
+
+    async def stopped_now():
+        ending.append(asyncio.create_task(ends()))
+        await asyncio.sleep(0)
+
+    kept.there.before["/api/oauth/token"] = stopped_now
+    try:
+        await kept.passes(2 * ROUND)
+        await asyncio.wait_for(ending[0], 20)
+    finally:
+        cloud_credentials.open_admission()
+    stored = await kept.db.scalar(select(User.drukarmy_refresh_token).where(User.id == kept.user.id))
+    assert (len(ending), stored) == (1, kept.there.refresh)
+
+
+async def test_the_sync_ends_before_the_credentials_close():
+    _, ending = inspect.getsource(main.lifespan).split("yield\n            finally:\n", 1)
+    assert ending.index("drukarmy_sync_runtime.stop()") < ending.index("auth_runtime.close_admission()")
+
+
+async def test_a_restore_that_does_not_wait_leaves_the_sync_going(kept):
     running, go = await two_changed_lines(kept)
     assert await kept.runtime.quiesce_for_restore(0.05) is False
+    go.set()
+    await running
+    assert len(kept.there.puts) == 2
+
+
+async def test_a_restore_waits_for_the_round(kept):
+    running, go = await two_changed_lines(kept)
     go.set()
     assert await kept.runtime.quiesce_for_restore(10) is True
     await running

@@ -315,9 +315,10 @@ async def read_order(
     """The same, once DrukArmy has said how the take stands now and what follows from it was done. Only for
     who took the request. Held after a restore, it is answered with what is kept."""
     user = _a_person(current_user)
-    take_id = await drukarmy_takes.own_take(db, user, project_id)
-    if not await drukarmy_sync.held(db):
-        await drukarmy_sync.settle(db, take_id)
+    if await drukarmy_sync.held(db):  # whose account it is may be a question to DrukArmy as well
+        await drukarmy_takes.taken_by(db, user.id, project_id)
+    else:
+        await drukarmy_sync.settle(db, await drukarmy_takes.own_take(db, user, project_id))
     return await _block(request, db, project_id, user)
 
 

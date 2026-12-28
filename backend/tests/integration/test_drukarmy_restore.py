@@ -154,6 +154,14 @@ async def test_nothing_is_asked_by_itself(held):
     assert (after.printed, after.read_at) == (before.printed, before.read_at)
 
 
+async def test_an_account_whose_code_is_not_known_is_not_asked_for_it(held):
+    await held.db.execute(update(User).values(drukarmy_code=None))
+    await held.db.commit()
+    held.there.clock.forward(3600)  # the access token is over: any question begins with the refresh one
+    await held.opens()
+    assert silent(held)
+
+
 async def test_the_page_is_still_only_of_who_took_it(held):
     other, _ = await _make_user(held.farm.client, username="hers", permissions=["orders:read", "drukarmy:auth"])
     resp = await held.farm.client.post(f"{API}/orders/{held.project}/read", headers=other)

@@ -309,7 +309,7 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByText('In work · 20 taken · 12 printed · 9 shipped')).toBeInTheDocument();
     expect(read).toBe(1);
     // It is of this moment, and the order asks for as many.
-    expect(await block()).not.toHaveTextContent(/read |By PrintArmy/);
+    expect(await block()).not.toHaveTextContent(/last read|By PrintArmy/);
   });
 
   it.each<[string, Partial<DrukArmyOrder>, string | null]>([
@@ -321,7 +321,7 @@ describe('OrderDrukarmy: how the take stands', () => {
     show();
     const shown = await block();
     expect(shown).toHaveTextContent('In work · 20 taken · 7 printed · 5 shipped');
-    expect(shown).toHaveTextContent(/read .*2026/);
+    expect(shown).toHaveTextContent(/last read: .*2026/);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(read).toBe(0);
     expect(within(shown).queryByRole('button', { name: REFUSE })).toBeNull();
@@ -332,7 +332,7 @@ describe('OrderDrukarmy: how the take stands', () => {
     live([502, 'PrintArmy did not answer.']);
     show();
     expect(await screen.findByText(/PrintArmy did not answer\./)).toBeInTheDocument();
-    expect(await block()).toHaveTextContent(/20 taken.*read .*2026/);
+    expect(await block()).toHaveTextContent(/20 taken.*last read: .*2026/);
   });
 
   it.each([
@@ -478,7 +478,7 @@ describe('OrderDrukarmy: how the take stands', () => {
 
   it.each<[string, Partial<DrukArmyOrder>, string]>([
     ['who took it', {}, 'BamDude no longer follows this take: connect PrintArmy again in Settings.'],
-    ['a colleague', { mine: false, taken_by: 'ira' }, 'BamDude no longer follows this take: ira has to connect PrintArmy again.'],
+    ['a colleague', { mine: false, taken_by: 'ira' }, 'BamDude no longer follows this take: ira has no working PrintArmy connection.'],
     ['anybody, when the taker is deleted', { mine: false, taken_by: null }, 'BamDude no longer follows this take: whoever took it is gone.'],
   ])('names who has to connect to %s, and offers what needs no connection', async (_who, over, words) => {
     const answer = asks({ why: 'zero', adopt: null }, { connected: false, cancels_on: '2026-12-30' }, over);
@@ -545,7 +545,7 @@ describe('OrderDrukarmy: how the take stands', () => {
       }),
     );
     show();
-    expect(await screen.findByText(/^PrintArmy cancels the take after .*30.* if nothing changes\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^PrintArmy cancels the take on .*30.* or the day after if nothing changes\.$/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Keep it' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('PrintArmy did not answer.');
     serve(ORDER);

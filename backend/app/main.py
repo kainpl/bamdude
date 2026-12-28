@@ -15047,7 +15047,7 @@ async def _application_lifespan(app: FastAPI):
     await label_sender.stop()
     from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
 
-    await drukarmy_sync_runtime.stop()  # the take being settled is let to its end, the rest are left
+    await drukarmy_sync_runtime.stop()  # for a start that failed; ``lifespan`` has stopped a running one
     from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
 
     await drukarmy_file_runtime.stop()  # the file being loaded is dropped with its staging file
@@ -15305,6 +15305,10 @@ async def lifespan(app: FastAPI):
             try:
                 yield
             finally:
+                from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
+
+                # Before the doors close: a pair of tokens the call under way brings could not be stored any more.
+                await drukarmy_sync_runtime.stop()
                 auth_runtime.close_admission()
                 close_cloud_admission()
                 if not await live_authority.shutdown():

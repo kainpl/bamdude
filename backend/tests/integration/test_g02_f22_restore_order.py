@@ -52,6 +52,48 @@ def isolated_git_backup(monkeypatch):
     return service
 
 
+@pytest.mark.parametrize("ended", [True, False])
+async def test_the_drukarmy_sync_ends_before_anything_closes(db_session, monkeypatch, tmp_path, ended):
+    """A pair of tokens bought by the call under way could not be stored behind a closed door. One that does
+    not end refuses the restore, with nothing closed."""
+    from backend.app.services.drukarmy_sync import sync_runtime
+
+    class Files:
+        committed = False
+
+        def __init__(self, *args):
+            pass
+
+        def finish(self):
+            pass
+
+    monkeypatch.setattr(backup_files, "FileRestore", Files)
+    monkeypatch.setattr(db_portable, "validate_sqlite_backup", lambda *args, **kwargs: None)
+    monkeypatch.setattr(backup_files, "validate_staged_queue_spool", lambda *args: None)
+    monkeypatch.setattr(obico_history_files, "validate_history", lambda *args: None)
+    events = []
+
+    async def drains(timeout=60.0):
+        assert not db_session.in_transaction()
+        events.append("sync")
+        return ended
+
+    def closes():
+        events.append("auth")
+        raise HTTPException(409, "far enough")
+
+    monkeypatch.setattr(sync_runtime, "quiesce_for_restore", drains)
+    monkeypatch.setattr(auth_runtime, "close_admission", closes)
+    body = BytesIO()
+    with ZipFile(body, "w") as archive:
+        archive.writestr("bamdude.db", _source_bytes(tmp_path))
+    await db_session.scalar(select(1))
+    with pytest.raises(HTTPException) as error:
+        await routes.restore_backup(UploadFile(BytesIO(body.getvalue()), filename="backup.zip"), db_session)
+    refused = "PrintArmy takes are still being read; retry restore in a minute"
+    assert (events, error.value.detail) == ((["sync", "auth"], "far enough") if ended else (["sync"], refused))
+
+
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_zip_closes_g01_admission_then_proves_vp_before_any_other_join(
     db_session, monkeypatch, tmp_path, timeout, isolated_git_backup

@@ -248,7 +248,9 @@ async def test_an_idle_take_is_told_once(kept):  # noqa: F811
     await kept.lives(0.9)
     assert await headlines(kept) == [_ENDS]
     day = f"{begun + timedelta(days=3):%d.%m.%Y}"
-    assert (await words(kept))[0].startswith(f"ДрукАрмія не бачить роботи над ним і скасує його після {day}.")
+    assert (await words(kept))[0].startswith(
+        f"ДрукАрмія не бачить роботи над ним і скасує його {day} або наступного дня."
+    )
     await kept.lives(1.3)
     assert await headlines(kept) == [_ENDS, "взяття скасовано"]
 

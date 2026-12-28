@@ -556,12 +556,17 @@ async def made_of(db: AsyncSession, project_id: int) -> DrukArmyTake:
     return row
 
 
-async def own_take(db: AsyncSession, user: User, project_id: int) -> int:
-    """The number of an order's take, for who took it and with the account it was taken with."""
-    user_id = user.id
+async def taken_by(db: AsyncSession, user_id: int, project_id: int) -> DrukArmyTake:
+    """An order's take, for who took it. Nothing is asked."""
     row = await made_of(db, project_id)
     if row.user_id != user_id:
         raise _refusal(403, "drukarmy_not_yours", "Only the person who took this print request can do this.")
+    return row
+
+
+async def own_take(db: AsyncSession, user: User, project_id: int) -> int:
+    """The number of an order's take, for who took it and with the account it was taken with."""
+    row = await taken_by(db, user.id, project_id)
     take_id = row.da_id
     await _same_account(db, user, row)
     return take_id

@@ -72,7 +72,7 @@
     },
     "ends": {
       "headline": "the take will be cancelled",
-      "what": "PrintArmy sees no work on it and cancels it after {day}. To keep it, press \"Keep it\" on the order's page."
+      "what": "PrintArmy sees no work on it and cancels it on {day} or the day after. To keep it, press \"Keep it\" on the order's page."
     },
     "files": {
       "headline": "files were updated",

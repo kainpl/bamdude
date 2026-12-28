@@ -168,8 +168,13 @@ async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
             return product_id
     if row.files:
         made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
-    else:
+    elif row.da_variant_id is not None:
         made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
+    else:  # its files were not shown: the order's product that came from there, if it is the only one
+        ordered = select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)
+        theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_(ordered)).distinct()
+        found = list(await db.scalars(theirs))
+        return found[0] if len(found) == 1 else None
     return await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery()))
 
 
@@ -311,6 +316,8 @@ async def choose(
                 await db.rollback()
                 raise _numbers_changed() from e
             await db.commit()
+            # What a person has just chosen is no number of a line being edited.
+            _SEEN[take_id] = _Seen(ask.adopt, _monotonic() - _QUIET)
         else:
             raise _numbers_changed()
 
@@ -433,15 +440,18 @@ async def _move(
     stand = await standing(db, row)
     await db.commit()
     sides, trouble, said = stand.sides, None, {}
-    decision = decide(sides)
-    waits = decision.move is Move.SEND and not _seen(take_id, sides.ours).quiet
-    if decision.move is Move.SEND and not waits:
+    decision, stands = decide(sides), _seen(take_id, sides.ours).quiet
+    waits = decision.move is Move.SEND and not stands
+    if decision.move is Move.SEND and stands:
         said["reserved"] = decision.there
     elif decision.move is Move.APPLY:
         trouble = await _apply(user, row, stand.lines[0], sides.ours, decision.here, news)
-    elif decision.move is Move.REMEMBER:
+    elif decision.move is Move.REMEMBER and stands:
         await drukarmy_takes.note(db, take_id, agreed=sides.reserved)
-    said |= await _of_the_work(db, row, stand, facts, said.get("reserved", sides.reserved), silent=not said)
+    # A line being typed or split covers as little of its prints as its number says.
+    counts = stands or decision.move in (Move.NOTHING, Move.APPLY)
+    reserved = said.get("reserved", sides.reserved)
+    said |= await _of_the_work(db, row, stand, facts, reserved, counts=counts, silent=not said)
     if said and may_send:
         try:
             await _send(db, user, row, said)
@@ -472,8 +482,8 @@ async def _once(
     warned, cancelled = (ends(facts.updated_at, facts.days) if in_work else None) or (None, None)
     if warned is None or drukarmy_takes._now() < warned:
         told.pop("cancels_on", None)
-    elif not waits and told.get("cancels_on") != f"{cancelled:%Y-%m-%d}":
-        told["cancels_on"] = f"{cancelled:%Y-%m-%d}"
+    elif not waits and told.get("cancels_on") != (day := f"{drukarmy_news.here(cancelled):%Y-%m-%d}"):
+        told["cancels_on"] = day
         news.append(("ends", {"day": cancelled}))
     if told != (row.told or {}):
         await drukarmy_takes.note(db, row.da_id, told=told)
@@ -481,12 +491,12 @@ async def _once(
 
 
 async def _of_the_work(
-    db: AsyncSession, row: DrukArmyTake, stand: Standing, facts: TakeFacts, reserved: int, *, silent: bool
+    db: AsyncSession, row: DrukArmyTake, stand: Standing, facts: TakeFacts, reserved: int, *, counts: bool, silent: bool
 ) -> dict[str, Any]:
-    """What the order's prints have to say to DrukArmy: how many units are ready, or, when nothing else goes
-    out (``silent``), that a take which stands still there is in work here."""
+    """What the order's prints have to say to DrukArmy: how many units are ready (``counts`` – the lines can
+    say it), or, when nothing else goes out (``silent``), that a take which stands still there is in work here."""
     idle = facts.updated_at is not None and drukarmy_takes._now() - facts.updated_at >= _SAID_IN_WORK_AFTER
-    reports = row.da_state == "accepted" and stand.status in ("active", "completed") and stand.lines
+    reports = counts and row.da_state == "accepted" and stand.status in ("active", "completed") and stand.lines
     keeps = idle and silent and stand.sides.active and row.da_state in ("application", "accepted")
     if not (reports or keeps):
         return {}
@@ -607,18 +617,21 @@ class SyncRuntime:
         self.admitting = False
 
     async def quiesce_for_restore(self, timeout: float = 60.0) -> bool:
-        """Wait for the take being settled; the rest are left. False – it is still going."""
-        self.close_admission()
+        """Wait for the take being settled; the rest are left. False – it is still going, and so is the sync."""
+        was, self.admitting = self.admitting, False
         try:
             async with asyncio.timeout(timeout), self._turn:
                 return True
         except TimeoutError:
+            self.admitting = was
             return False
 
     async def stop(self) -> None:
         """The call under way is let to its end: a pair of tokens cut off between DrukArmy and the
-        database would be a lost connection."""
+        database would be a lost connection. So this comes before the credentials' doors close. A second
+        call finds nothing to stop."""
         await self.quiesce_for_restore(_STOPS_WITHIN)
+        self.close_admission()
         if self._task is not None:
             self._task.cancel()
             await asyncio.wait({self._task}, timeout=5)
