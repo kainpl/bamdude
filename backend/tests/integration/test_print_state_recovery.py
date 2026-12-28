@@ -376,6 +376,7 @@ async def prepare_stuck_print(db, printer_factory, archive_factory, monkeypatch,
         ("interrupted", "failed", True),
         ("unknown", "cancelled", True),
         ("unknown", "cancelled", False),
+        ("completed", "completed", False),
     ],
 )
 async def test_close_stopped_print_after_explicit_confirmation(

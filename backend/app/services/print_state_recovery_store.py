@@ -1399,6 +1399,11 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
                     record = "operator_interrupted_print" if close_print else "operator_interrupted_dispatch"
                     extra[record]["action_id"] = nonce
                     archive.extra_data = extra
+                if close_print and archive.status == "completed":
+                    # Match a manual archive edit. No completion callbacks, plate actions or spool debit.
+                    from backend.app.services.part_stock import follow_status_change
+
+                    await follow_status_change(db, archive, status_before="printing")
                 if payload["action"] == "close_interrupted_attempt":
                     # A person closed the attempt: the end of its run on the printer is proven, and its file there
                     # is settled like any finished print's (reprint spec §7 (c)). A closed print proves nothing.

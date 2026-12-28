@@ -27,7 +27,7 @@ class RecoveryPreviewRequest(BaseModel):
     confirmed_completed: StrictBool = False
     confirmed_idle: StrictBool = False
     confirmed_manual_swap: StrictBool = False
-    operator_outcome: Literal["interrupted", "unknown"] | None = None
+    operator_outcome: Literal["interrupted", "unknown", "completed"] | None = None
     note: str = Field(default="", max_length=500)
 
 

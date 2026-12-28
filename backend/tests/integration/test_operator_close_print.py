@@ -23,10 +23,20 @@ from backend.tests.unit.services.test_terminal_queue_repair import telemetry  # 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
-@pytest.mark.parametrize("outcome,status", [("interrupted", "failed"), ("unknown", "cancelled")])
+@pytest.mark.parametrize(
+    "state,outcome,status",
+    [
+        ("IDLE", "interrupted", "failed"),
+        ("IDLE", "unknown", "cancelled"),
+        ("FAILED", "interrupted", "failed"),
+        ("FINISH", "completed", "completed"),
+        ("IDLE", "completed", "completed"),
+    ],
+)
 async def test_operator_close_http_preserves_history_and_gate(
-    async_client, db_session, printer_factory, archive_factory, telemetry, monkeypatch, outcome, status
+    async_client, db_session, printer_factory, archive_factory, telemetry, monkeypatch, state, outcome, status
 ):
+    telemetry.state = state
     (printer, queue, archive, item, pending), tick = await prepare_stuck_print(
         db_session, printer_factory, archive_factory, monkeypatch
     )
@@ -58,9 +68,47 @@ async def test_operator_close_http_preserves_history_and_gate(
     for row in (printer, queue, archive, item, pending):
         await db_session.refresh(row)
     assert archive.status == item.status == status
+    if outcome == "completed":
+        assert archive.failure_reason is None and item.error_code is None
+        assert not archive.extra_data.get("recovered_outcome_uncertain")
     assert queue.is_paused and queue.current_item_id is None
     assert printer.awaiting_plate_clear_token == "existing-gate"
     assert pending.status == "pending"
+
+
+async def test_confirming_output_requires_archive_update(
+    async_client, db_session, printer_factory, archive_factory, telemetry, monkeypatch
+):
+    (printer, _, _, item, _), tick = await prepare_stuck_print(
+        db_session, printer_factory, archive_factory, monkeypatch, with_context=False
+    )
+    telemetry.state = "FAILED"
+    made = await async_client.post(
+        "/api/v1/api-keys/",
+        json={"name": "queue", "can_queue": True, "can_control_printer": True, "can_manage_archives": False},
+    )
+    assert made.status_code == 200
+    async_client.headers.pop("Authorization", None)
+    async_client.headers["X-API-Key"] = made.json()["key"]
+    path = "/api/v1/system/print-state-issues"
+    await async_client.get(path)
+    tick[0] += 11
+    issues = (await async_client.get(path)).json()["issues"]
+    row = next(r for r in issues if r["kind"] == "item" and r["item_id"] == item.id)
+    assert row["actions"] == ["close_interrupted_print"]
+    assert row["can_confirm_completed"] is False
+    response = await async_client.post(
+        f"/api/v1/system/printers/{printer.id}/print-state/preview",
+        json={
+            "kind": "item",
+            "target_id": item.id,
+            "action": "close_interrupted_print",
+            "confirmed_idle": True,
+            "operator_outcome": "completed",
+        },
+    )
+    assert response.status_code == 403
+    assert (await _preview_close(async_client, printer, item)).status_code == 200
 
 
 async def _preview_close(async_client, printer, item):

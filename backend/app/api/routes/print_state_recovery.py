@@ -65,9 +65,14 @@ async def read_access(creds):
     return user
 
 
-async def write_access(creds, action):
+_archive_update = require_permission(Permission.ARCHIVES_UPDATE_ALL)
+
+
+async def write_access(creds, action, outcome=None):
     if action not in WRITE:
         raise HTTPException(422, "recovery_not_allowed")
+    if outcome == "completed":
+        await creds.check(_archive_update)
     for gate in WRITE[action]:
         await creds.check(gate)
 
@@ -89,7 +94,7 @@ async def actor_identity(creds, user):
     return "auth_disabled:local", "Local operator"
 
 
-async def fresh_key_access(db, initial_key, granted_scope, printer_id, action):
+async def fresh_key_access(db, initial_key, granted_scope, printer_id, action, outcome=None):
     """Recheck authority on the writer's connection: credential hashing/last_used writes belong outside it."""
     key_id, key_hash, owner_id = initial_key
     key = await db.get(APIKey, key_id, populate_existing=True)
@@ -99,7 +104,10 @@ async def fresh_key_access(db, initial_key, granted_scope, printer_id, action):
         expires = key.expires_at if key.expires_at.tzinfo else key.expires_at.replace(tzinfo=timezone.utc)
         if expires <= datetime.now(timezone.utc):
             raise HTTPException(403, "recovery_changed")
-    await authorize_api_key(db, key, [p.value for p in (*READ_PERMISSIONS, *WRITE_PERMISSIONS[action])])
+    required = [p.value for p in (*READ_PERMISSIONS, *WRITE_PERMISSIONS[action])]
+    if outcome == "completed":
+        required.append(Permission.ARCHIVES_UPDATE_ALL.value)
+    await authorize_api_key(db, key, required)
     scope = narrowed_scope(granted_scope, key)
     if scope is not None and printer_id not in scope:
         raise HTTPException(403, "recovery_changed")
@@ -127,8 +135,11 @@ async def issues(
                 cursor=cursor,
                 target=(kind, target_id) if kind is not None else None,
             )
+        may_complete = await creds.allows(_archive_update)
         for issue in result["issues"]:
             issue["actions"] = [action for action in issue["actions"] if action in allowed]
+            if "close_interrupted_print" in issue["actions"]:
+                issue["can_confirm_completed"] = may_complete
         return result
     except ValueError as exc:
         raise HTTPException(422, "invalid_cursor") from exc
@@ -139,7 +150,7 @@ async def preview(
     printer_id: int, data: RecoveryPreviewRequest, creds: RequestCredentials = Depends(request_credentials)
 ):
     user = await read_access(creds)
-    await write_access(creds, data.action)
+    await write_access(creds, data.action, data.operator_outcome)
     actor, _ = await actor_identity(creds, user)
     try:
         async with database.async_session() as db:
@@ -176,16 +187,17 @@ async def apply(printer_id: int, data: RecoveryApplyRequest, creds: RequestCrede
         payload = tokens.verify(data.preview_token)
         if payload.get("printer_id") != printer_id or payload.get("actor") != actor:
             raise ValueError("recovery_changed")
-        await write_access(creds, payload.get("action"))
+        outcome = payload.get("operator_outcome")
+        await write_access(creds, payload.get("action"), outcome)
 
         async def recheck(action, db):
             # Authority cached before a contended guard must not outlive revocation.
             if initial_key is not None:
-                await fresh_key_access(db, initial_key, granted_scope, printer_id, action)
+                await fresh_key_access(db, initial_key, granted_scope, printer_id, action, outcome)
                 return
             await finish_request_auth(creds.request)
             fresh_user = await read_access(creds)
-            await write_access(creds, action)
+            await write_access(creds, action, outcome)
             fresh_actor, _ = await actor_identity(creds, fresh_user)
             if fresh_actor != actor:
                 raise HTTPException(403, "recovery_changed")
