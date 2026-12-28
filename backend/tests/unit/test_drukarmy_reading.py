@@ -1,0 +1,396 @@
+"""DrukArmy's answers read into facts: a take, its variant, its files and their print parameters.
+
+The shapes are their own (Rails ``FulfillmentRequest::Single`` and ``drar-api``'s ``print_specs``,
+2026-12-27).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from datetime import date, datetime
+
+import pytest
+
+from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
+from backend.app.services.drukarmy import DrukArmyError, RefusedFor, RequestsRefused
+from backend.app.services.drukarmy_reading import (
+    SpecFile,
+    TakeFacts,
+    card_infill,
+    card_pictures,
+    set_key,
+    shared_material,
+    spec_files,
+    take_facts,
+    variant_name,
+)
+
+STORAGE = "https://ams3.digitaloceanspaces.com/drar-storage"
+SIGNED = f"{STORAGE}/a.stl?X-Amz-Expires=3600&X-Amz-Signature=SECRET"
+
+
+def option(uk: str, value: str, en: str | None = None, value_en: str | None = None) -> DrukArmyOption:
+    return DrukArmyOption(name=DrukArmyText(uk=uk, en=en), value=DrukArmyText(uk=value, en=value_en or value))
+
+
+def size(value: str) -> DrukArmyOption:
+    return option("Розмір", value, "Size")
+
+
+def colour(value: str) -> DrukArmyOption:
+    return option("Колір", value, "Colour", "black")
+
+
+def magnet(value: str) -> DrukArmyOption:
+    return option("Магніт", value, "Magnet")
+
+
+def raw_option(name: str, value: str, kind: str = "string", **more) -> dict:
+    return {"variant": name, "variant_uk": name, "variant_en": None, "value_type": kind, "value": value, **more}
+
+
+def take(options: list[dict] | None = None, product: dict | None = None, **request) -> dict:
+    return {
+        "id": 901,
+        "state": "accepted",
+        "archived": False,
+        "reserved": 20,
+        "printed": 5,
+        "shipped": 2,
+        "request": {
+            "id": 61719,
+            "type": "print",
+            "request_key": "abc",
+            "priority": "high",
+            "minimal_fulfillment_quantity": 4,
+            "deadline_date": "2026-12-27T22:00:00Z",
+            "product_variant": {"sku": "W1-600", "options": options} if options is not None else None,
+            "product": {
+                "code": "W02453",
+                "name_uk": "Корпус",
+                "name_en": "Case",
+                "description_uk": "<h1>Корпус&nbsp;дрона</h1><ul><li>міцний</li><li>легкий &amp; дешевий</li></ul>",
+                "description_en": '<div class="trix-content">\n  \n</div>',
+                "filament_types": [{"id": 1, "name": "PLA"}, {"id": 2, "name": "PETG"}, {"id": None, "name": "?"}],
+                "product_infill_type_id": 7,
+                **(product or {}),
+            },
+            **request,
+        },
+    }
+
+
+FACTS = take_facts(take())
+
+
+def row(name: str = "корпус.stl", **changes) -> dict:
+    return {
+        "name": "Корпус",
+        "name_uk": "Корпус",
+        "name_en": "Case",
+        "stl_filename": name,
+        "stl_file_url": SIGNED,
+        "stl_file_byte_size": 84,
+        "stl_file_updated_at": "2026-05-02T10:00:00Z",
+        "images": [{"url": f"{STORAGE}/p.png?X-Amz-Signature=SECRET"}],
+        "created_at": "2026-05-01T10:00:00.123456Z",
+        "updated_at": "2026-06-01T10:00:00Z",
+        "discarded_at": None,
+        "description_uk": f'<p>Без кайми</p><img src="{SIGNED}">',
+        "order_index": 0,
+        "quantity": 1,
+        **changes,
+    }
+
+
+def walk(value: object):
+    if isinstance(value, dict):
+        for entry in value.values():
+            yield from walk(entry)
+    elif isinstance(value, list):
+        for entry in value:
+            yield from walk(entry)
+    else:
+        yield value
+
+
+# --- a take ------------------------------------------------------------------------
+
+
+def test_a_take_is_read_into_facts():
+    facts = take_facts(take(options=[raw_option("Розмір", "600")]))
+    assert (facts.take_id, facts.state, facts.archived) == (901, "accepted", False)
+    assert (facts.request_id, facts.request_key, facts.priority) == (61719, "abc", "high")
+    assert (facts.reserved, facts.printed, facts.shipped, facts.minimum) == (20, 5, 2, 4)
+    assert facts.deadline == date(2026, 12, 28)  # its midnight in Kyiv
+    assert (facts.code, facts.name) == ("W02453", DrukArmyText(uk="Корпус", en="Case"))
+    assert facts.variant_sku == "W1-600"
+    assert facts.materials == {1: "PLA", 2: "PETG"}
+    assert facts.infill_type_id == 7
+
+
+def test_a_description_keeps_its_lines_and_no_markup():
+    assert FACTS.description == DrukArmyText(uk="Корпус дрона\nміцний\nлегкий & дешевий", en=None)
+
+
+def test_the_address_is_not_read():
+    raw = take(address="Львів, SECRET", customer_address={"phone": "SECRET"}, location={"locality": "SECRET"})
+    assert "SECRET" not in repr(dataclasses.asdict(take_facts(raw)))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        None,
+        [],
+        [raw_option("Default", "true", "boolean")],
+        [raw_option("Default", "true", "boolean", value_uk="Так")],
+    ],
+)
+def test_the_service_variant_is_no_variant(options):
+    facts = take_facts(take(options=options))
+    assert facts.options == ()
+    assert set_key(facts.options) == ""
+
+
+def test_a_yes_or_no_value_is_kept_as_one():
+    facts = take_facts(
+        take(options=[raw_option("Магніт", "true", "boolean", variant_en="Magnet", value_uk="Так", value_en="Yes")])
+    )
+    assert variant_name(facts.options, "uk") == "Магніт: так"
+    assert variant_name(facts.options, "en") == "Magnet: yes"
+
+
+@pytest.mark.parametrize("kind", ["soldering", "SolderingRequest"])
+def test_a_request_to_solder_is_not_one_of_these(kind):
+    with pytest.raises(RequestsRefused) as e:
+        take_facts(take(type=kind))
+    assert e.value.reason is RefusedFor.GONE
+
+
+@pytest.mark.parametrize("raw", [{}, {"id": 5}, {**take(), "reserved": None}, take(product={"code": " "})])
+def test_what_is_no_take_is_said_so(raw):
+    with pytest.raises(DrukArmyError):
+        take_facts(raw)
+
+
+# --- a variant -----------------------------------------------------------------------
+
+
+def test_a_variant_is_named_by_its_values():
+    assert variant_name([size("600"), colour("чорний")], "uk") == "600, чорний"
+    assert variant_name([size("600"), colour("чорний")], "en") == "600, black"
+    assert variant_name([size("600"), magnet("true")], "uk") == "600, Магніт: так"
+    assert variant_name([size("600"), magnet("false")], "en") == "600, Magnet: no"
+    assert len(variant_name([size("6" * 300)], "uk")) == 128
+
+
+def test_a_variant_is_known_by_its_set_of_values():
+    assert set_key([size("600"), colour("чорний")]) == set_key([colour("Чорний"), size("600")])
+    assert set_key([size("600")]) != set_key([size("1200")])
+    assert set_key([size("600")]) != set_key([colour("600")])
+    assert len(set_key([size("600")])) == 64
+    # A translation somebody added later does not make another variant.
+    assert set_key([option("Розмір", "600")]) == set_key([option("Розмір", "600", "Size", "600 mm")])
+
+
+# --- files --------------------------------------------------------------------------
+
+
+def test_a_file():
+    file = spec_files([row(quantity=4)], FACTS, None)[0]
+    assert (file.da_name, file.title, file.size, file.qty) == (
+        "корпус.stl",
+        DrukArmyText(uk="Корпус", en="Case"),
+        84,
+        4,
+    )
+    assert file.url == SIGNED
+    assert "SECRET" not in repr(file)
+    # What a file is known by: whole seconds of UTC, as the database gives them back.
+    assert file.created_at == datetime(2026, 5, 1, 10, 0, 0)
+    assert file.updated_at == datetime(2026, 5, 2, 10, 0, 0)  # when the file changed, not its description
+
+
+@pytest.mark.parametrize("quantity", [None, 0, -2, "4"])
+def test_no_quantity_is_one(quantity):
+    assert spec_files([row(quantity=quantity)], FACTS, None)[0].qty == 1
+
+
+def test_files_come_in_their_own_order():
+    rows = [
+        row("c.stl", order_index=2),
+        row("b.stl", order_index=1, created_at="2026-05-02T10:00:00Z"),
+        row("a.stl", order_index=1, created_at="2026-05-01T10:00:00Z"),
+        row("d.stl", order_index=None),
+    ]
+    assert [file.da_name for file in spec_files(rows, FACTS, None)] == ["d.stl", "a.stl", "b.stl", "c.stl"]
+
+
+def test_a_row_without_a_file_is_left_out_and_logged(caplog):
+    caplog.set_level(logging.INFO)
+    rows = [row(stl_filename=None), row(created_at=None), row(created_at="soon"), row("ok.stl")]
+    assert [file.da_name for file in spec_files(rows, FACTS, None)] == ["ok.stl"]
+    assert "3 of 4" in caplog.text
+
+
+def test_a_link_that_is_not_their_storage_is_no_link():
+    assert spec_files([row(stl_file_url="https://elsewhere.test/a.stl")], FACTS, None)[0].url is None
+    assert spec_files([row(stl_file_url=None)], FACTS, None)[0].url is None
+
+
+@pytest.mark.parametrize(
+    ("name", "printable"),
+    [
+        ("a.stl", True),
+        ("a.OBJ", True),
+        ("a.step", True),
+        ("a.stp", True),
+        ("a.3mf", True),
+        ("a.gcode.3mf", False),
+        ("a.gcode", False),
+        ("a.zip", False),
+        ("a.pdf", False),
+        ("a", False),
+    ],
+)
+def test_what_can_be_printed(name, printable):
+    assert spec_files([row(name)], FACTS, None)[0].printable is printable
+
+
+# --- print parameters -----------------------------------------------------------------
+
+
+def params(infill_name: str | None = None, /, **changes) -> dict:
+    return spec_files([row(**changes)], FACTS, infill_name)[0].params
+
+
+def test_print_parameters_are_read_and_the_rest_is_kept():
+    read = params(
+        layer_height="0.2",
+        wall_lines_count="3-4",
+        top_layers="5",
+        bottom_layers=4,
+        infill="15",
+        supports=False,
+        nozzle_diameters=["0.4"],
+        filament_type_ids=[2],
+        color="black",
+        print_time=95,
+        print_weight="42.5",
+        supports_weight=0.0,
+    )
+    source = read.pop("source")
+    assert read == {
+        "layer_height": 0.2,
+        "top_layers": 5,
+        "bottom_layers": 4,
+        "infill_percent": 15,
+        "supports": False,
+        "materials": ["PETG"],
+        "nozzles": ["0.4"],
+        "color": "black",
+        "print_minutes": 95,
+        "weight_g": 42.5,
+        "supports_g": 0,
+        "notes": "Без кайми",
+    }
+    assert (source["from"], source["updated_at"]) == ("drukarmy", "2026-06-01T10:00:00Z")
+    assert source["raw"]["wall_lines_count"] == "3-4"
+    assert source["raw"]["description_uk"] == f'<p>Без кайми</p><img src="{STORAGE}/a.stl">'
+    assert not any("Signature" in str(value) for value in walk([read, source]))
+
+
+@pytest.mark.parametrize(
+    ("sent", "height"), [("0,2", 0.2), (" 0.28 ", 0.28), (0.3, 0.3), ("0.2 мм", None), ("", None), (True, None)]
+)
+def test_only_a_whole_number_is_read(sent, height):
+    assert params(layer_height=sent).get("layer_height") == height
+
+
+@pytest.mark.parametrize(("sent", "loops"), [("3", 3), ("3.0", 3), ("3.5", None), ("0", 0), (None, None)])
+def test_a_count_is_whole(sent, loops):
+    assert params(wall_lines_count=sent).get("wall_loops") == loops
+
+
+def test_the_infill_is_named_only_when_it_is_the_products():
+    assert params("gyroid", product_infill_type_id=7)["infill_type"] == "gyroid"
+    assert "infill_type" not in params("gyroid", product_infill_type_id=8)
+    assert "infill_type" not in params(None, product_infill_type_id=7)
+    unknown = dataclasses.replace(FACTS, infill_type_id=None)
+    assert "infill_type" not in spec_files([row(product_infill_type_id=None)], unknown, "gyroid")[0].params
+
+
+def test_an_unknown_material_is_not_guessed():
+    assert params(filament_type_ids=[2, 99])["materials"] == ["PETG"]
+    assert "materials" not in params(filament_type_ids=[99])
+    assert params(filament_type_ids=[99])["source"]["raw"]["filament_type_ids"] == [99]
+
+
+def test_a_row_of_nonsense_gives_a_file_all_the_same():
+    odd = {"stl_filename": "a.stl", "created_at": "2026-05-01T10:00:00Z", "images": 5, "nozzle_diameters": "0.4"}
+    read = spec_files([odd], FACTS, None)[0]
+    assert (read.qty, read.url, set(read.params)) == (1, None, {"source"})
+
+
+# --- the material of a line ---------------------------------------------------------------
+
+
+def files(*materials: list[str] | None) -> list[SpecFile]:
+    base = spec_files([row()], FACTS, None)[0]
+    return [dataclasses.replace(base, params={"materials": names} if names else {}) for names in materials]
+
+
+@pytest.mark.parametrize(
+    ("materials", "chosen", "shared"),
+    [
+        (([["PETG", "PLA"], ["PETG"]]), "PETG", "PETG"),
+        (([["PETG"], ["TPU"]]), "PETG", None),
+        (([["PETG"], None]), "PETG", "PETG"),
+        (([None]), "PETG", "PETG"),
+        (([["PETG"]]), None, None),
+        (([]), "PETG", "PETG"),
+    ],
+)
+def test_a_line_has_one_material_only_when_all_its_files_do(materials, chosen, shared):
+    assert shared_material(files(*materials), chosen) == shared
+
+
+def test_what_is_not_printed_asks_for_no_material():
+    model, archive = files(["PETG"], ["TPU"])
+    assert shared_material([model, dataclasses.replace(archive, printable=False)], "PETG") == "PETG"
+
+
+# --- the card ---------------------------------------------------------------------------------
+
+
+def test_the_pictures_of_a_card():
+    picture = {"content_type": "image/png", "medium_url": f"{STORAGE}/m?sig=1", "url": f"{STORAGE}/full?sig=1"}
+    card = {
+        "product": {
+            "pressman_main_image": {"url": f"{STORAGE}/main?sig=1"},
+            "pressman_images": [
+                {"url": f"{STORAGE}/main?sig=2"},  # the main one again, signed anew
+                picture,
+                {"content_type": "video/mp4", "url": f"{STORAGE}/film"},
+                {"url": "https://api.drukarmy.org.ua/rails/p.png"},
+                *({"url": f"{STORAGE}/{n}"} for n in range(20)),
+            ],
+        }
+    }
+    found = card_pictures(card)
+    assert found[:2] == (f"{STORAGE}/main?sig=1", f"{STORAGE}/full?sig=1")
+    assert len(found) == 10
+    assert card_pictures({}) == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "word"), [("Гіроїд - Gyroid", "gyroid"), ("Гіроїд", "гіроїд"), (None, None), (5, None)]
+)
+def test_the_infill_of_a_card(name, word):
+    assert card_infill({"product": {"product_infill_type": {"name": name}}}) == word
+
+
+def test_facts_hold_no_link_and_no_picture():
+    assert not {field.name for field in dataclasses.fields(TakeFacts)} & {"pictures", "address"}

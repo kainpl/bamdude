@@ -14,13 +14,9 @@ for when a person looks at it.
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
-import math
-import re
 from collections import OrderedDict
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any
 
@@ -44,6 +40,20 @@ from backend.app.schemas.drukarmy import (
 from backend.app.services import drukarmy
 from backend.app.services.calib_pa_line import bed_bbox_for_model
 from backend.app.services.drukarmy_connection import ask
+from backend.app.services.drukarmy_reading import (
+    _day,
+    _dict,
+    _int,
+    _label,
+    _list,
+    _moment,
+    _number,
+    _pair,
+    _str,
+    _strings,
+    _text,
+    _words,
+)
 from backend.app.utils.image_type import image_type
 from backend.app.utils.printer_models import canonical_printer_model
 
@@ -186,77 +196,6 @@ async def picture(key: str) -> tuple[bytes, str]:
 
 
 # --- Reading an answer ---------------------------------------------------------
-
-
-def _dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
-
-
-def _str(value: object) -> str | None:
-    return value.strip() or None if isinstance(value, str) else None
-
-
-def _label(value: object) -> str | None:
-    """A setting DrukArmy keeps as text or as a number."""
-    return str(value) if isinstance(value, int | float) and not isinstance(value, bool) else _str(value)
-
-
-def _int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _number(value: object) -> float | None:
-    return (
-        float(value)
-        if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
-        else None
-    )
-
-
-def _strings(value: object) -> list[str]:
-    return [text for entry in _list(value) if (text := _str(entry))]
-
-
-def _moment(value: object) -> datetime | None:
-    try:
-        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
-        return None
-    return moment.replace(tzinfo=timezone.utc) if moment and moment.tzinfo is None else moment
-
-
-def _day(value: object) -> date | None:
-    """A day DrukArmy keeps as its midnight in Kyiv: 22:00 UTC of the day before, in summer 21:00.
-    Three hours on it is that day all year round, with no time zone data to ask for."""
-    moment = _moment(value)
-    try:
-        return moment.astimezone(timezone(timedelta(hours=3))).date() if moment else None
-    except OverflowError:
-        return None
-
-
-def _text(source: dict[str, Any], name: str) -> DrukArmyText:
-    return DrukArmyText(uk=_spaced(source.get(f"{name}_uk")), en=_spaced(source.get(f"{name}_en")))
-
-
-def _spaced(value: object) -> str | None:
-    """Their editor can leave a text with nothing but hard spaces: it would break inside the words."""
-    text = _str(value)
-    return _str(text.replace("&nbsp;", " ").replace("\u00a0", " ")) if text else None
-
-
-def _pair(value: object) -> DrukArmyText:
-    """A name their dictionary keeps in both languages at once: "Гіроїд - Gyroid"."""
-    uk, *en = re.split(r"\s[-–—]\s", _str(value) or "", maxsplit=1)
-    return DrukArmyText(uk=_str(uk), en=_str(en[0]) if en else None)
-
-
-def _words(markup: str | None) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", markup or "")).split())
 
 
 def _markup(source: dict[str, Any], name: str) -> DrukArmyText:

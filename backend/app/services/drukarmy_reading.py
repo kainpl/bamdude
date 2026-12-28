@@ -1,0 +1,381 @@
+"""DrukArmy's answers, read into facts. Pure: no database, no network, nothing asked for.
+
+Every field is read leniently (a missing one, or one of another kind, is None or empty); an answer
+that is no take at all is a :class:`~backend.app.services.drukarmy.DrukArmyError`.
+
+- A take carries the recipient's address and phone: they are not read, and no answer is logged.
+- A file has no number of its own. It is known by the moment it was made, and by its name when two
+  share that moment: a name can be changed there.
+- Print parameters are kept as they were said (``source.raw``) next to what was understood of them;
+  what is not a plain number is not guessed. The links in an answer are signed for an hour, so they
+  are left out, and any other link loses its query.
+- Moments are naive UTC in whole seconds, as the database gives them back.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+from typing import Any
+
+from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
+from backend.app.services import drukarmy
+from backend.app.utils.filename import is_sliced_file
+
+logger = logging.getLogger(__name__)
+
+_MODELS = (".stl", ".obj", ".step", ".stp", ".3mf")
+_VARIANT_NAME_LENGTH = 128
+_MAX_PICTURES = 10
+
+
+@dataclass(frozen=True)
+class TakeFacts:
+    take_id: int
+    state: str
+    archived: bool
+    request_id: int
+    request_key: str | None
+    reserved: int
+    printed: int
+    shipped: int
+    minimum: int | None
+    deadline: date | None
+    priority: str | None
+    code: str
+    name: DrukArmyText
+    description: DrukArmyText  # without markup
+    options: tuple[DrukArmyOption, ...]  # none for DrukArmy's service variant too
+    variant_sku: str | None
+    materials: Mapping[int, str]
+    infill_type_id: int | None
+
+
+@dataclass(frozen=True)
+class SpecFile:
+    created_at: datetime
+    updated_at: datetime | None  # when the file itself changed
+    da_name: str
+    title: DrukArmyText
+    size: int | None
+    url: str | None = field(repr=False)  # None – DrukArmy does not give the file any more
+    qty: int
+    printable: bool
+    params: dict[str, Any] = field(repr=False)
+
+
+# --- A take ---------------------------------------------------------------------
+
+
+def take_facts(raw: dict[str, Any]) -> TakeFacts:
+    request = _dict(raw.get("request"))
+    # The same address answers for what is soldered.
+    if _str(request.get("type")) not in (None, "PrintRequest", "print"):
+        raise drukarmy.RequestsRefused("take", drukarmy.RefusedFor.GONE)
+    product, variant = _dict(request.get("product")), _dict(request.get("product_variant"))
+    take_id, request_id, reserved = _int(raw.get("id")), _int(request.get("id")), _int(raw.get("reserved"))
+    code = _str(product.get("code"))
+    if take_id is None or request_id is None or reserved is None or code is None:
+        raise drukarmy.DrukArmyError("take: answered without its number, request, quantity or product")
+    return TakeFacts(
+        take_id=take_id,
+        state=_str(raw.get("state")) or "",
+        archived=raw.get("archived") is True,
+        request_id=request_id,
+        request_key=_str(request.get("request_key")),
+        reserved=reserved,
+        printed=_int(raw.get("printed")) or 0,
+        shipped=_int(raw.get("shipped")) or 0,
+        minimum=_int(request.get("minimal_fulfillment_quantity")),
+        deadline=_day(request.get("deadline_date")),
+        priority=_str(request.get("priority")),
+        code=code,
+        name=_text(product, "name"),
+        description=_prose(product, "description"),
+        options=_options(variant),
+        variant_sku=_str(variant.get("sku")),
+        materials={
+            number: name
+            for entry in map(_dict, _list(product.get("filament_types")))
+            if (number := _int(entry.get("id"))) is not None and (name := _str(entry.get("name")))
+        },
+        infill_type_id=_int(product.get("product_infill_type_id")),
+    )
+
+
+def _options(variant: dict[str, Any]) -> tuple[DrukArmyOption, ...]:
+    read = []
+    for option in map(_dict, _list(variant.get("options"))):
+        name, value = _text(option, "variant"), _text(option, "value")
+        plain = _str(option.get("value"))
+        if option.get("value_type") == "boolean":  # "true" / "false" whatever the language
+            value = DrukArmyText(uk=plain, en=plain)
+        elif not (value.uk or value.en):
+            value = DrukArmyText(uk=plain)
+        read.append(DrukArmyOption(name=name, value=value))
+    # A product with no variants there has a single one of this kind.
+    if len(read) == 1 and [_known_by(side) for side in (read[0].name, read[0].value)] == ["default", "true"]:
+        return ()
+    return tuple(read)
+
+
+def _known_by(text: DrukArmyText) -> str:
+    """What a name or a value is recognised by: the Ukrainian one, which is always there."""
+    return (text.uk or text.en or "").casefold()
+
+
+def set_key(options: Sequence[DrukArmyOption]) -> str:
+    """A variant by its set of values, in any order; empty for a product without variants."""
+    pairs = sorted((_known_by(option.name), _known_by(option.value)) for option in options)
+    return sha256(repr(pairs).encode()).hexdigest() if pairs else ""
+
+
+_YES_NO = {"uk": {"true": "так", "false": "ні"}, "en": {"true": "yes", "false": "no"}}
+
+
+def variant_name(options: Sequence[DrukArmyOption], lang: str) -> str:
+    """ "600, black"; a yes or no says what it is about: "600, Magnet: yes"."""
+    parts = []
+    for option in options:
+        value = in_language(option.value, lang) or ""
+        answer = _YES_NO.get(lang, _YES_NO["en"]).get(value.casefold())
+        parts.append(f"{in_language(option.name, lang) or ''}: {answer}".removeprefix(": ") if answer else value)
+    return ", ".join(part for part in parts if part)[:_VARIANT_NAME_LENGTH].strip()
+
+
+def in_language(text: DrukArmyText, lang: str) -> str | None:
+    """The reader's language, or the other."""
+    return (text.uk or text.en) if lang == "uk" else (text.en or text.uk)
+
+
+# --- Its files ---------------------------------------------------------------------
+
+
+def spec_files(rows: list[dict[str, Any]], facts: TakeFacts, infill_name: str | None) -> list[SpecFile]:
+    """The files a take is printed from, in DrukArmy's order. ``infill_name`` is the word for the
+    product's own infill type; a file only gives a number."""
+    found = []
+    for row in rows:
+        created, name = _second(row.get("created_at")), _str(row.get("stl_filename"))
+        if created is None or name is None:
+            continue
+        url = row.get("stl_file_url")
+        quantity = _int(row.get("quantity"))
+        found.append(
+            (
+                _int(row.get("order_index")) or 0,
+                SpecFile(
+                    created_at=created,
+                    updated_at=_second(row.get("stl_file_updated_at")) or _second(row.get("updated_at")),
+                    da_name=name,
+                    title=_text(row, "name"),
+                    size=_int(row.get("stl_file_byte_size")),
+                    url=url if drukarmy.is_storage_link(url) else None,
+                    qty=quantity if quantity and quantity > 0 else 1,
+                    printable=name.lower().endswith(_MODELS) and not is_sliced_file(name),
+                    params=_params(row, facts, infill_name),
+                ),
+            )
+        )
+    if len(found) < len(rows):
+        logger.info(
+            "DrukArmy: %d of %d files of request %s say no name or no moment",
+            len(rows) - len(found),
+            len(rows),
+            facts.request_id,
+        )
+    return [file for _, file in sorted(found, key=lambda entry: (entry[0], entry[1].created_at, entry[1].da_name))]
+
+
+def _params(row: dict[str, Any], facts: TakeFacts, infill_name: str | None) -> dict[str, Any]:
+    infill_type = _int(row.get("product_infill_type_id"))
+    supports = row.get("supports")
+    materials = [
+        facts.materials[number]
+        for entry in _list(row.get("filament_type_ids"))
+        if (number := _int(entry)) is not None and number in facts.materials
+    ]
+    read = {
+        "layer_height": _numeric(row.get("layer_height")),
+        "wall_loops": _count(row.get("wall_lines_count")),
+        "top_layers": _count(row.get("top_layers")),
+        "bottom_layers": _count(row.get("bottom_layers")),
+        "infill_percent": _numeric(row.get("infill")),
+        "infill_type": infill_name if infill_type is not None and infill_type == facts.infill_type_id else None,
+        "supports": supports if isinstance(supports, bool) else None,
+        "materials": materials or None,
+        "nozzles": _strings(row.get("nozzle_diameters")) or None,
+        "color": _str(row.get("color")),
+        "print_minutes": _numeric(row.get("print_time")),
+        "weight_g": _numeric(row.get("print_weight")),
+        "supports_g": _numeric(row.get("supports_weight")),
+        "notes": in_language(_prose(row, "description"), "uk"),
+    }
+    source = {
+        "from": "drukarmy",
+        "updated_at": _str(row.get("updated_at")),
+        "raw": _unsigned({name: value for name, value in row.items() if name not in ("stl_file_url", "images")}),
+    }
+    return {**{name: value for name, value in read.items() if value is not None}, "source": source}
+
+
+def shared_material(files: Sequence[SpecFile], chosen: str | None) -> str | None:
+    """The chosen material, when every model that names its materials may be printed in it."""
+    asked = [file.params["materials"] for file in files if file.printable and file.params.get("materials")]
+    return chosen if chosen and all(chosen in names for names in asked) else None
+
+
+# --- Its request's card ----------------------------------------------------------------
+
+
+def card_pictures(card: dict[str, Any]) -> tuple[str, ...]:
+    """Storage links of the product's pictures, the main one first."""
+    product = _dict(card.get("product"))
+    found: dict[str, str] = {}
+    for source in map(_dict, (product.get("pressman_main_image"), *_list(product.get("pressman_images")))):
+        kind = source.get("content_type")
+        if isinstance(kind, str) and not kind.startswith("image/"):
+            continue
+        for name in ("url", "medium_url"):
+            url = source.get(name)
+            if isinstance(url, str) and drukarmy.is_storage_link(url):
+                found.setdefault(url.partition("?")[0], url)
+                break
+    return tuple(found.values())[:_MAX_PICTURES]
+
+
+def card_infill(card: dict[str, Any]) -> str | None:
+    """The word for the product's infill type, the slicers' own where DrukArmy knows it: "gyroid"."""
+    name = _pair(_dict(_dict(card.get("product")).get("product_infill_type")).get("name"))
+    word = in_language(name, "en")
+    return word.casefold() if word else None
+
+
+# --- Reading a value ---------------------------------------------------------------------
+
+
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _str(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _label(value: object) -> str | None:
+    """A setting DrukArmy keeps as text or as a number."""
+    return str(value) if isinstance(value, int | float) and not isinstance(value, bool) else _str(value)
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _number(value: object) -> float | None:
+    return (
+        float(value)
+        if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+        else None
+    )
+
+
+def _strings(value: object) -> list[str]:
+    return [text for entry in _list(value) if (text := _str(entry))]
+
+
+def _moment(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=timezone.utc) if moment and moment.tzinfo is None else moment
+
+
+def _day(value: object) -> date | None:
+    """A day DrukArmy keeps as its midnight in Kyiv: 22:00 UTC of the day before, in summer 21:00.
+    Three hours on it is that day all year round, with no time zone data to ask for."""
+    moment = _moment(value)
+    try:
+        return moment.astimezone(timezone(timedelta(hours=3))).date() if moment else None
+    except OverflowError:
+        return None
+
+
+def _text(source: dict[str, Any], name: str) -> DrukArmyText:
+    return DrukArmyText(uk=_spaced(source.get(f"{name}_uk")), en=_spaced(source.get(f"{name}_en")))
+
+
+def _spaced(value: object) -> str | None:
+    """Their editor can leave a text with nothing but hard spaces: it would break inside the words."""
+    text = _str(value)
+    return _str(text.replace("&nbsp;", " ").replace("\u00a0", " ")) if text else None
+
+
+def _pair(value: object) -> DrukArmyText:
+    """A name their dictionary keeps in both languages at once: "Гіроїд - Gyroid"."""
+    uk, *en = re.split(r"\s[-–—]\s", _str(value) or "", maxsplit=1)
+    return DrukArmyText(uk=_str(uk), en=_str(en[0]) if en else None)
+
+
+def _words(markup: str | None) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", markup or "")).split())
+
+
+_NUMBER = re.compile(r"\d{1,9}(?:[.,]\d{1,6})?")
+
+
+def _numeric(value: object) -> float | int | None:
+    """A number DrukArmy keeps as text or as itself; a whole one stays whole. "3-4" is no number."""
+    text = value.strip() if isinstance(value, str) else ""
+    number = float(text.replace(",", ".")) if _NUMBER.fullmatch(text) else _number(value)
+    if number is None or number < 0:
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def _count(value: object) -> int | None:
+    number = _numeric(value)
+    return number if isinstance(number, int) else None
+
+
+def _second(value: object) -> datetime | None:
+    moment = _moment(value)
+    try:
+        return moment.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0) if moment else None
+    except OverflowError:
+        return None
+
+
+_LINE_ENDS = re.compile(r"<br\s*/?>|</(?:p|div|li|h[1-6]|tr|blockquote|pre)\s*>", re.IGNORECASE)
+
+
+def _prose(source: dict[str, Any], name: str) -> DrukArmyText:
+    """A text without its markup, line by line."""
+
+    def lines(markup: str | None) -> str | None:
+        return "\n".join(line for part in _LINE_ENDS.split(markup or "") if (line := _words(part))) or None
+
+    text = _text(source, name)
+    return DrukArmyText(uk=lines(text.uk), en=lines(text.en))
+
+
+_LINK_QUERY = re.compile(r"(https?://[^\s\"'<>?]+)\?[^\s\"'<>]*")
+
+
+def _unsigned(value: Any) -> Any:
+    """The same value with no query in any link: that is where a signature is."""
+    if isinstance(value, dict):
+        return {name: _unsigned(entry) for name, entry in value.items()}
+    if isinstance(value, list):
+        return [_unsigned(entry) for entry in value]
+    return _LINK_QUERY.sub(r"\1", value) if isinstance(value, str) else value
