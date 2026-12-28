@@ -83,7 +83,11 @@ class DrukArmyOrderIn(BaseModel):
 
 
 class DrukArmyTakeIn(DrukArmyOrderIn):
+    """``press_id`` – the page's own number for the press. The same one again, when no answer came back,
+    is the same take."""
+
     quantity: int = Field(ge=1, le=100_000)
+    press_id: str | None = Field(None, pattern=r"^[0-9a-f-]{36}$")
 
 
 class DrukArmyTakeOut(BaseModel):
@@ -273,7 +277,7 @@ class DrukArmyOrderFile(BaseModel):
 
     name: str
     qty: int
-    state: str  # waiting / loading / ready / failed / withheld
+    state: str  # waiting / loading / ready / failed / withheld; unknown – the taker's account is gone
     error: str | None = None
     #: None too when the reader may not see it.
     library_file_id: int | None = None

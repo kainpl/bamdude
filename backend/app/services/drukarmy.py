@@ -421,7 +421,11 @@ async def take(access_token: str, request_id: int, quantity: int) -> int:
     if resp.status_code == 422:
         raise RequestsRefused(call, _TAKE_REFUSALS.get(_code(resp) or "", RefusedFor.LIMIT))
     if resp.status_code == 404 or _code(resp) == "insufficient_scope":
-        raise RequestsRefused(call, await _why_not_taken(access_token, request_id))
+        try:
+            reason = await _why_not_taken(access_token, request_id)
+        except AnswerLost as e:  # the take was refused: this answer is only about why
+            raise DrukArmyError(f"{call}: refused, and the reason was not read ({e})") from None
+        raise RequestsRefused(call, reason)
     raise _failure(call, resp)
 
 

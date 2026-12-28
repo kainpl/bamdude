@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -319,23 +320,68 @@ async def test_a_lost_take_that_was_made_is_used_and_nothing_is_sent(farm):
     assert (await farm.made(out))[1].quantity == 20
 
 
-async def test_an_intent_left_by_a_crash_ends_in_the_strip(farm):
+@pytest.mark.parametrize("seen", [True, False], ids=["there", "not-there-yet"])
+async def test_the_strip_leaves_a_lost_take_to_the_next_press(farm, seen):
+    """The page reads the strip as soon as a press is answered, a lost one too."""
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), seen
+    farm.fake.unread = int(seen)
+    assert (await farm.take(20))["state"] == "lost"
+    assert [t["take_id"] for t in await farm.strip()] == ([901] if seen else [])
+    if not seen:
+        assert farm.taken_there(20) == 901
+    out = await farm.take(20)
+    assert out["take_id"] == 901 and len(farm.fake.posts) == 1
+    await farm.made(out)
+
+
+async def test_a_press_the_page_got_no_answer_to_is_the_same_press(farm):
+    """The connection between the page and BamDude broke; the person presses again."""
+    press = str(uuid4())
+    first = await farm.take(20, press_id=press)
+    assert await farm.take(12, press_id=press) == first and len(farm.fake.posts) == 1
+    another = await farm.take(12, press_id=str(uuid4()))
+    assert another["take_id"] == first["take_id"] + 1 and len(farm.fake.posts) == 2
+
+
+async def test_a_lost_take_belongs_to_the_press_that_used_it(farm):
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), False
+    await farm.take(20, press_id=str(uuid4()))
+    late, press = farm.taken_there(20), str(uuid4())
+    first = await farm.take(20, press_id=press)
+    assert first["take_id"] == late
+    assert await farm.take(20, press_id=press) == first and len(farm.fake.posts) == 1
+
+
+async def test_another_persons_press_is_not_answered_by_mine(farm):
+    press = str(uuid4())
+    first = await farm.take(20, press_id=press)
+    auth, _ = await _make_user(farm.client, username="da_maker", permissions=RIGHTS)
+    farm.client.headers.update(auth)
+    await _connect(farm.client, farm.fake, farm.fake.clock)
+    assert (await farm.take(4, press_id=press))["take_id"] != first["take_id"]
+
+
+async def test_an_intent_left_by_a_crash_is_ordered_from_the_strip(farm):
     me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
     old = farm.taken_there(20)
     number = farm.taken_there(30)
     farm.db.add(DrukArmyTake(request_id=REQUEST, user_id=me, asked=20, known_ids=[old], account_code="ab12"))
     await farm.db.commit()
     assert [t["take_id"] for t in await farm.strip()] == [number, old]
-    assert [(row.da_id, row.asked) for row in await farm.all(DrukArmyTake)] == [(number, 20)]
+    await farm.made(await farm.order(number))
+    # What it made has its order now: the next press is a take of its own, and nothing is left open.
+    out = await farm.take(12)
+    assert out["take_id"] == number + 1 and len(farm.fake.posts) == 1
+    assert sorted(row.da_id for row in await farm.all(DrukArmyTake)) == [number, number + 1]
 
 
 async def test_an_intent_of_another_account_takes_nothing_of_this_one(farm):
     me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
     farm.db.add(DrukArmyTake(request_id=REQUEST, user_id=me, asked=20, known_ids=[], account_code="zz99"))
     await farm.db.commit()
-    farm.taken_there(20)
-    assert len(await farm.strip()) == 1
-    assert await farm.all(DrukArmyTake) == []
+    here = farm.taken_there(20)
+    assert (await farm.take(12))["take_id"] == here + 1 and len(farm.fake.posts) == 1
+    assert [row.da_id for row in await farm.all(DrukArmyTake)] == [here + 1]
 
 
 async def test_a_second_press_waits_for_the_first(farm):

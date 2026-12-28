@@ -5,7 +5,9 @@ The one writer of ``drukarmy_takes``.
 A take is sent once. The press first writes its intent: a row without a number, holding the numbers of
 the takes the person already has for the request. The database lets one stand per person and request.
 When the answer is lost, the take is looked for among the person's takes – what is not among those
-numbers is the new one – and nothing is sent again before that look.
+numbers is the new one – and nothing is sent again before that look. Only a press closes an intent:
+reading the strip closed it once, and the next press, which found nothing open, took it all again.
+When it is the page that got no answer, its press comes again under the number it gave it.
 
 What is taken stays taken. Everything after it, from reading the take to the order's line, may fail and
 be tried again: the take has its number and no order then, and :func:`unordered` offers it. The order
@@ -102,6 +104,7 @@ async def take(
     quantity: int,
     wish: DrukArmyOrderIn,
     *,
+    press_id: str | None,
     authority: Any,
     from_stock: bool,
 ) -> DrukArmyTakeOut:
@@ -112,7 +115,7 @@ async def take(
         _refuse_running()
     _RUNNING.add(running)
     try:
-        number = await _take(db, actor, request_id, quantity)
+        number = await _take(db, actor, request_id, quantity, press_id)
         if number is None:
             return DrukArmyTakeOut(state="lost")
         try:
@@ -137,15 +140,19 @@ def _why(number: int, error: Exception) -> str:
     return detail["message"] if isinstance(detail, dict) else str(detail)
 
 
-async def _take(db: AsyncSession, actor: FolderActor, request_id: int, quantity: int) -> int | None:
+async def _take(
+    db: AsyncSession, actor: FolderActor, request_id: int, quantity: int, press_id: str | None
+) -> int | None:
     """The number of the take; None – nobody can say whether there is one, and the intent stays."""
     user, user_id = actor.user, actor.user.id
+    if press_id is not None and (made := await _pressed(db, user_id, request_id, press_id)) is not None:
+        return made
     await drukarmy_folders.check(db, actor)
     account = await _account(db, user)
     shown = await _shown(db, user, request_id=request_id)
     # One left from before: what it made is used, and nothing is sent.
     for intent in await _intents(db, user_id, request_id):
-        if (found := await _settle(db, intent, account, shown)) is not None:
+        if (found := await _settle(db, intent, account, shown, press_id)) is not None:
             return found
 
     _, card = await ask(db, user, lambda token: drukarmy.print_request(token, request_id))
@@ -160,6 +167,7 @@ async def _take(db: AsyncSession, actor: FolderActor, request_id: int, quantity:
         account_code=account,
         asked=quantity,
         known_ids=[facts.take_id for facts in shown],
+        press_id=press_id,
     )
     db.add(intent)
     try:
@@ -186,7 +194,7 @@ async def _take(db: AsyncSession, actor: FolderActor, request_id: int, quantity:
         except HTTPException:
             return None
     if number is not None:
-        await _found(db, intent.id, number)
+        await _found(db, intent.id, number, press_id)
         logger.info("DrukArmy: user %s took %s of request %s: take %s", user_id, quantity, request_id, number)
     return number
 
@@ -216,22 +224,36 @@ async def _shown(
 # --- An intent -----------------------------------------------------------------------------
 
 
-async def _intents(db: AsyncSession, user_id: int, request_id: int | None = None) -> list[DrukArmyTake]:
-    query = select(DrukArmyTake).where(DrukArmyTake.user_id == user_id, DrukArmyTake.da_id.is_(None))
-    if request_id is not None:
-        query = query.where(DrukArmyTake.request_id == request_id)
+async def _pressed(db: AsyncSession, user_id: int, request_id: int, press_id: str) -> int | None:
+    """The take this very press made before, when its answer did not reach the page."""
+    return await db.scalar(
+        select(DrukArmyTake.da_id).where(
+            DrukArmyTake.user_id == user_id,
+            DrukArmyTake.request_id == request_id,
+            DrukArmyTake.press_id == press_id,
+            DrukArmyTake.da_id.is_not(None),
+        )
+    )
+
+
+async def _intents(db: AsyncSession, user_id: int, request_id: int) -> list[DrukArmyTake]:
+    query = select(DrukArmyTake).where(
+        DrukArmyTake.user_id == user_id, DrukArmyTake.request_id == request_id, DrukArmyTake.da_id.is_(None)
+    )
     return list(await db.scalars(query.order_by(DrukArmyTake.id).execution_options(populate_existing=True)))
 
 
-async def _settle(db: AsyncSession, intent: DrukArmyTake, account: str | None, shown: list[TakeFacts]) -> int | None:
-    """Close an intent nobody works on: it gets the number of the take it made, or it goes. Another
-    account's takes say nothing of it, and its own will be in the strip when it is back."""
+async def _settle(
+    db: AsyncSession, intent: DrukArmyTake, account: str | None, shown: list[TakeFacts], press_id: str | None
+) -> int | None:
+    """Close an intent for the press that comes after it: the take it made is this press's now, or it
+    goes. Another account's takes say nothing of it, and its own will be in the strip when it is back."""
     ours = None in (intent.account_code, account) or intent.account_code == account
     number = await _made_by(db, intent, shown) if ours else None
     if number is None:
         await _forget(db, intent.id)
     else:
-        await _found(db, intent.id, number)
+        await _found(db, intent.id, number, press_id)
     return number
 
 
@@ -245,8 +267,8 @@ async def _made_by(db: AsyncSession, intent: DrukArmyTake, shown: list[TakeFacts
     return found.take_id if found else None
 
 
-async def _found(db: AsyncSession, intent_id: int, number: int) -> None:
-    await db.execute(update(DrukArmyTake).where(DrukArmyTake.id == intent_id).values(da_id=number))
+async def _found(db: AsyncSession, intent_id: int, number: int, press_id: str | None) -> None:
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.id == intent_id).values(da_id=number, press_id=press_id))
     await db.commit()
 
 
@@ -259,13 +281,9 @@ async def _forget(db: AsyncSession, intent_id: int) -> None:
 
 
 async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
-    """The person's takes with something left to ship and no live order here, wherever they were taken."""
-    user_id = user.id
-    account = await _account(db, user)
+    """The person's takes with something left to ship and no live order here, wherever they were taken.
+    It only reads: an open intent is the next press's to close."""
     shown = await _shown(db, user, archived=False)
-    for intent in await _intents(db, user_id):
-        if (user_id, intent.request_id) not in _RUNNING:
-            await _settle(db, intent, account, shown)
     left = [t for t in shown if not t.archived and _is_left(t)]
     ordered = set(
         await db.scalars(
@@ -494,9 +512,11 @@ async def block(
     made = await _files_of(db, units)
     copies = await drukarmy_files.copies(db, row.user_id, list(units))
     variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+    # A deleted person's copies went with them; the library's files did not.
+    none = ("failed", "deleted", None) if row.user_id is not None else ("unknown", None, None)
     files = []
     for file in made:
-        state, error, here = copies.get(file.id, ("failed", "deleted", None))
+        state, error, here = copies.get(file.id, none)
         files.append(
             DrukArmyOrderFile(
                 name=file.library_name,

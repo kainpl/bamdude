@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react';
 import { api, ApiError, type DrukArmyRequest, type DrukArmyUnorderedTake } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
+import { newOperationId } from '../../utils/swapCompatibility';
 import { formatWeight } from '../../utils/weight';
 import { Button } from '../Button';
 import { Select } from '../Select';
@@ -25,6 +26,12 @@ const NO_COLOR = ['any', 'indesc'];
 /** Refusals that are cured in Settings: the connection, or the folder. */
 const CURED_IN_SETTINGS = ['drukarmy_take_scope_missing', 'drukarmy_not_connected', 'drukarmy_ended', 'drukarmy_folder_unwritable'];
 
+/** Request → the number of the press nobody has answered yet. Pressed again, also in a window opened
+ *  anew, it is the same press, and the server answers it by the take it made. */
+const PRESSES = new Map<number, string>();
+/** BamDude said no in words, so nothing was taken. After a broken connection or a proxy's page nobody knows. */
+const isRefusal = (error: Error) => error instanceof ApiError && (error.code !== undefined || error.status < 500);
+
 function SettingsLink({ label }: { label: string }) {
   const { hasPermission } = useAuth();
   if (!hasPermission('settings:read')) return null;
@@ -40,7 +47,8 @@ function SettingsLink({ label }: { label: string }) {
  * Takes a DrukArmy request and makes its order, or makes the order of a take there already is.
  *
  * A take is a promise to people: one press sends one request, and nothing is ever sent by itself.
- * After an answer that was lost the server looks for the take before it asks for another.
+ * After an answer that was lost, on whichever side of BamDude, the server looks for the take before
+ * it asks for another.
  */
 export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnorderedTake; onClose: () => void }) {
   const { t } = useTranslation();
@@ -78,11 +86,13 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
         material_name: material?.type ? material.name : null,
         color: color.trim() || null,
       };
-      return takeId === null
-        ? api.drukarmyTake((of as DrukArmyRequest).id, { quantity: Number(quantity), ...wish })
-        : api.drukarmyOrderTake(takeId, wish);
+      if (takeId !== null || !request) return api.drukarmyOrderTake(takeId as number, wish);
+      const press_id = PRESSES.get(request.id) ?? newOperationId();
+      PRESSES.set(request.id, press_id);
+      return api.drukarmyTake(request.id, { quantity: Number(quantity), press_id, ...wish });
     },
     onSuccess: ({ state, take_id, project_id }) => {
+      if (request && state !== 'lost') PRESSES.delete(request.id);
       if (state === 'taken') setTakeId(take_id);
       if (state !== 'ordered' || project_id === null) return;
       invalidateOrderViews(queryClient);
@@ -103,8 +113,9 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   };
 
   const answer = send.data?.state;
+  const lost = takeId === null && (answer === 'lost' || (send.error !== null && !isRefusal(send.error)));
   const alert =
-    answer === 'lost' ? t('drukarmyTake.lost', { retry: t('common.retry') })
+    lost ? t('drukarmyTake.lost', { retry: t('common.retry') })
     : answer === 'taken' ? t('drukarmyTake.taken', { reason: send.data?.reason ?? '' })
     : send.error ? (
       <>
@@ -117,7 +128,7 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
     : undefined;
   const left = request && request.quantity !== null && request.reserved !== null ? Math.max(0, request.quantity - request.reserved) : null;
   const action =
-    takeId !== null ? t('drukarmyTake.createOrder') : answer === 'lost' ? t('common.retry') : t('drukarmyTake.title');
+    takeId !== null ? t('drukarmyTake.createOrder') : lost ? t('common.retry') : t('drukarmyTake.title');
 
   return (
     <WorkshopDialog

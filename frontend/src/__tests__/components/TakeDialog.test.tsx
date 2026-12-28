@@ -14,13 +14,14 @@ import { server } from '../mocks/server';
 import { render } from '../utils';
 
 let sent: { to: string; body: Record<string, unknown> }[] = [];
-type Answer = { state: string; take_id?: number; project_id?: number; reason?: string } | [number, string, string];
+type Answer = { state: string; take_id?: number; project_id?: number; reason?: string } | [number, string, string] | Response;
 
 const spool = (material: string, remaining_g: number) => ({
   material, remaining_g, rgba: '000000FF', subtype: null, brand: null, color_name: null, extra_colors: null, effect_type: null, count: 1,
 });
 const reply = (answer: Answer) =>
-  Array.isArray(answer)
+  answer instanceof Response ? answer
+  : Array.isArray(answer)
     ? HttpResponse.json({ detail: { error: answer[1], message: answer[2] } }, { status: answer[0] })
     : HttpResponse.json({ take_id: null, project_id: null, reason: null, ...answer });
 
@@ -81,20 +82,20 @@ describe('TakeDialog', () => {
     expect(await materials()).toHaveDisplayValue('PETG – 2.4kg');
     expect(screen.getByRole('textbox', { name: 'Colour' })).toHaveValue('Black');
     fireEvent.click(await button('Take to print'));
-    await waitFor(() => expect(sent[0]?.body).toEqual({ quantity: 4, material: 'PETG', material_name: 'PETG', color: 'Black' }));
+    await waitFor(() => expect(sent[0]?.body).toEqual({ quantity: 4, material: 'PETG', material_name: 'PETG', color: 'Black', press_id: expect.any(String) }));
   });
 
   it('sends our word for a material beside theirs, and none for a request without any', async () => {
     serve([{ state: 'lost' }], { spools: [] });
     const { unmount } = render(<TakeDialog of={{ ...REQUEST, materials: ['PETG Carbon'], colors: ['any'] }} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
-    await waitFor(() => expect(sent[0]?.body).toEqual({ quantity: 4, material: 'PETG-CF', material_name: 'PETG Carbon', color: null }));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ quantity: 4, material: 'PETG-CF', material_name: 'PETG Carbon', color: null }));
     unmount();
     render(<TakeDialog of={{ ...REQUEST, materials: [], colors: [], minimum: null }} onClose={vi.fn()} />);
     expect(await quantity()).toHaveValue(1);
     expect(screen.queryByRole('combobox')).toBeNull();
     fireEvent.click(await button('Take to print'));
-    await waitFor(() => expect(sent[1]?.body).toEqual({ quantity: 1, material: null, material_name: null, color: null }));
+    await waitFor(() => expect(sent[1]?.body).toMatchObject({ quantity: 1, material: null, material_name: null, color: null }));
   });
 
   it('opens the order after a take', async () => {
@@ -129,11 +130,47 @@ describe('TakeDialog', () => {
     serve([{ state: 'lost' }, { state: 'ordered', take_id: 900, project_id: 12 }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/PrintArmy did not answer.*"Retry" checks that first/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came, so .* "Retry" checks that first/);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sent).toHaveLength(1);
     fireEvent.click(await button('Retry'));
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
+  });
+
+  it.each([
+    ['a broken connection', () => HttpResponse.error()],
+    ["a proxy's page", () => new HttpResponse('<html>504 Gateway Time-out</html>', { status: 504, headers: { 'Content-Type': 'text/html' } })],
+  ])('presses again under the same number after %s', async (_what, broken) => {
+    serve([broken(), { state: 'lost' }, { state: 'ordered', take_id: 900, project_id: 12 }, { state: 'lost' }]);
+    const { unmount } = render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    fireEvent.click(await button('Take to print'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came/);
+    // Closed and opened again, it is still the same press: nobody has answered it.
+    unmount();
+    const again = render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    fireEvent.click(await button('Take to print'));
+    fireEvent.click(await button('Retry'));
+    await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
+    again.unmount();
+    // Answered: the next one is a take of its own.
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    fireEvent.click(await button('Take to print'));
+    await waitFor(() => expect(sent).toHaveLength(4));
+    const numbers = sent.map(({ body }) => body.press_id);
+    expect(numbers[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(numbers.slice(0, 3)).toEqual(Array(3).fill(numbers[0]));
+    expect(numbers[3]).not.toBe(numbers[0]);
+  });
+
+  it('does not say a known take is unknown when its order got no answer', async () => {
+    serve([{ state: 'taken', take_id: 900, reason: 'The product is busy.' }, HttpResponse.error()]);
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    fireEvent.click(await button('Take to print'));
+    fireEvent.click(await button('Create an order'));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('The product is busy.'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('No answer came');
+    expect(await button('Create an order')).toBeEnabled();
   });
 
   it.each([['en', en], ['uk', uk]])('calls the button by the name on it (%s)', (_language, words) => {

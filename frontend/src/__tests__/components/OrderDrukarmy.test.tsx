@@ -67,6 +67,15 @@ describe('OrderDrukarmy', () => {
     expect(await block()).toHaveTextContent('Taken by ira');
   });
 
+  it('says nothing of the files of somebody whose account is deleted', async () => {
+    serve({ ...files({ state: 'unknown' }, { state: 'unknown' }), mine: false, taken_by: null });
+    render(<OrderDrukarmy orderId={12} />);
+    const shown = await block();
+    expect(shown).toHaveTextContent('The person who took this request was deleted from BamDude, so it is not known where its files are in the library.');
+    expect(shown).toHaveTextContent('part 1.stl');
+    expect(shown).not.toHaveTextContent(/loaded|drukarmyOrder/);
+  });
+
   it('is not there for an order from elsewhere', async () => {
     serve(null);
     render(<OrderDrukarmy orderId={12} />);

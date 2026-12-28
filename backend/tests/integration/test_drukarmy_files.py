@@ -526,6 +526,22 @@ async def test_who_may_not_upload_any_more_gets_nothing(depot):
     assert await depot.all(LibraryFile) == []
 
 
+async def test_who_took_it_is_deleted_and_the_files_are_not_said_to_be(depot):
+    """Their copies went with them, the library's files did not: nothing is known of these any more."""
+    auth, user_id = await _make_user(depot.client, username="da_maker", permissions=[*RIGHTS, "orders:read"])
+    admin = dict(depot.client.headers)
+    depot.client.headers.update(auth)
+    await _connect(depot.client, depot.fake, depot.fake.clock)
+    out = await depot.take()
+    await depot.come(out)
+    depot.client.headers.update(admin)
+    assert (await depot.client.delete(f"/api/v1/users/{user_id}?delete_items=false")).status_code == 204
+    block = await depot.block(out)
+    assert states(block) == dict.fromkeys(("корпус.stl", "кришка.stl"), ("unknown", None))
+    assert (block["taken_by"], block["mine"], block["can_retry"]) == (None, False, False)
+    assert len(await depot.files()) == 2
+
+
 # --- what is said --------------------------------------------------------------------------------------
 
 

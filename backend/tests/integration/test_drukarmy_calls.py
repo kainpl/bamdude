@@ -54,6 +54,8 @@ class Takes(Requests):
         # What the answer to the next take is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
         self.recorded = True
+        #: How many reads of the takes after the next POST get no answer either.
+        self.unread = 0
 
     def live(self, request: httpx.Request) -> bool:
         return request.headers.get("Authorization", "").removeprefix("Bearer ") in self.access
@@ -104,6 +106,9 @@ class Takes(Requests):
         if request.method == "POST":
             return self.taken({k: int(v[0]) for k, v in parse_qs(request.content.decode()).items()})
         if path == TAKES:
+            if self.posts and self.unread:
+                self.unread -= 1
+                return httpx.Response(502, text="<html>")
             wanted = request.url.params.get("request_id")
             rows = [t for t in reversed(self.takes) if wanted is None or str(t["request"]["id"]) == wanted]
             return self.page(request, rows)
@@ -213,6 +218,14 @@ class TestTaking:
         with pytest.raises(DrukArmyError) as e:
             await drukarmy.take(TOKEN, 7, 12)
         assert not isinstance(e.value, AnswerLost)
+
+    async def test_a_refusal_whose_reason_was_not_read_is_no_lost_answer(self, signed_in):
+        """PrintArmy refused, and did not answer when it was asked why: nothing was taken."""
+        signed_in.requests_by_id[7]["reserved"] = 100
+        signed_in.answers["/api/requests/7"] = httpx.ReadTimeout("SECRET")
+        with pytest.raises(DrukArmyError) as e:
+            await drukarmy.take(TOKEN, 7, 12)
+        assert not isinstance(e.value, AnswerLost) and "SECRET" not in str(e.value)
 
 
 # --- reading a take ----------------------------------------------------------------

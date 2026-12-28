@@ -221,7 +221,14 @@ async def take_request(
 ):
     """Take so many at DrukArmy and make the order. Sent once: a second press meanwhile is refused."""
     out = await drukarmy_takes.take(
-        db, actor, request_id, wanted.quantity, wanted, authority=authority, from_stock=from_stock
+        db,
+        actor,
+        request_id,
+        wanted.quantity,
+        wanted,
+        press_id=wanted.press_id,
+        authority=authority,
+        from_stock=from_stock,
     )
     if out.reason:
         out.reason = translate_sentence(out.reason, refusal_language())

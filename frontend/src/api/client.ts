@@ -6660,7 +6660,8 @@ export interface DrukArmyUnorderedTake {
 export interface DrukArmyOrderFile {
   name: string;
   qty: number;
-  state: 'waiting' | 'loading' | 'ready' | 'failed' | 'withheld';
+  /** `unknown`: whoever took the request is deleted. */
+  state: 'waiting' | 'loading' | 'ready' | 'failed' | 'withheld' | 'unknown';
   error: string | null;
   /** Null too when the reader may not see it. */
   library_file_id: number | null;
@@ -15333,7 +15334,8 @@ export const api = {
   drukarmyRequestFilters: (section: string) =>
     request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
   drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
-  drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number }) =>
+  /** `press_id` – the page's own number: the same one again is the same take. */
+  drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; press_id: string }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>

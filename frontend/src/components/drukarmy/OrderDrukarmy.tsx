@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { AlertTriangle, Check, CircleSlash, Clock, ExternalLink, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, CircleSlash, Clock, ExternalLink, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
 
 import { api, type DrukArmyNote, type DrukArmyOrderFile } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
@@ -25,6 +25,7 @@ const STATE_ICON = {
   ready: <Check className="w-3.5 h-3.5 text-bambu-green" />,
   failed: <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />,
   withheld: <CircleSlash className="w-3.5 h-3.5 text-bambu-gray" />,
+  unknown: <HelpCircle className="w-3.5 h-3.5 text-bambu-gray" />,
 };
 
 function FileRow({ file }: { file: DrukArmyOrderFile }) {
@@ -42,7 +43,7 @@ function FileRow({ file }: { file: DrukArmyOrderFile }) {
           )}{' '}
           <span className="text-bambu-gray">×{file.qty}</span>
         </p>
-        {file.state !== 'ready' && (
+        {file.state !== 'ready' && file.state !== 'unknown' && (
           <p className={`text-xs ${file.state === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-bambu-gray'}`}>
             {file.state === 'failed' && why ? t('drukarmyOrder.failed', { why }) : t(`drukarmyOrder.state.${file.state}`)}
           </p>
@@ -152,7 +153,11 @@ export function OrderDrukarmy({ orderId, headingLevel = 2 }: { orderId: number; 
         {data.files.length > 0 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="status" className="text-sm text-white">{t('drukarmyOrder.loaded', { ready, total: data.files.length })}</p>
+              <p role="status" className="text-sm text-white">
+                {data.files.some(({ state }) => state === 'unknown')
+                  ? t('drukarmyOrder.takerGone')
+                  : t('drukarmyOrder.loaded', { ready, total: data.files.length })}
+              </p>
               {mayLoad && (
                 <Button size="sm" variant="secondary" onClick={() => load.mutate()} disabled={load.isPending}>
                   {load.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}

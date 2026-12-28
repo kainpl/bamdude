@@ -5063,7 +5063,7 @@ export default {
     files: 'Files go to "{{path}}"',
     changeFolder: 'Change',
     taken: 'The request is yours at PrintArmy, but no order was made. {{reason}}',
-    lost: 'PrintArmy did not answer, so it is not known whether the request is yours. "{{retry}}" checks that first and takes the request only if there is no take.',
+    lost: 'No answer came, so it is not known whether the request is yours. "{{retry}}" checks that first and takes the request only if there is no take.',
     untaken: 'Taken by you: {{count}} without an order',
     reserved: '{{count}} taken',
     shipped: '{{count}} shipped',
@@ -5074,6 +5074,7 @@ export default {
     open: 'Open the request on the PrintArmy site',
     takenBy: 'Taken by {{name}}',
     loaded: 'Files: {{ready}} of {{total}} loaded',
+    takerGone: 'The person who took this request was deleted from BamDude, so it is not known where its files are in the library.',
     state: {
       waiting: 'waiting to load',
       loading: 'loading',
