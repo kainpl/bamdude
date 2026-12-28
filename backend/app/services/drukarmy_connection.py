@@ -155,13 +155,34 @@ def _refuse_unconnected(*, ended: bool) -> NoReturn:
 
 
 def _refuse_requests(reason: RefusedFor) -> NoReturn:
-    """DrukArmy answers, and shows no requests: what the person can do about it."""
+    """DrukArmy answers, and shows or gives no request: what the person can do about it."""
     if reason is RefusedFor.SCOPE:
         raise _refusal(
             409,
             "drukarmy_scope_missing",
             "This PrintArmy connection does not let BamDude read print requests. "
             "Disconnect the account in Settings and connect it again.",
+        )
+    if reason is RefusedFor.TAKE_SCOPE:
+        raise _refusal(
+            409,
+            "drukarmy_take_scope_missing",
+            "This PrintArmy connection does not let BamDude take requests. "
+            "Disconnect the account in Settings and connect it again.",
+        )
+    if reason is RefusedFor.FULL:
+        raise _refusal(409, "drukarmy_request_full", "Others have already taken all of this print request.")
+    if reason is RefusedFor.PRINTER_SIZE:
+        raise _refusal(
+            409, "drukarmy_printer_too_small", "The product is larger than the printers in your PrintArmy profile."
+        )
+    if reason is RefusedFor.LIMIT:
+        raise _refusal(
+            409, "drukarmy_take_limit", "PrintArmy gives this account no more requests until it finishes some."
+        )
+    if reason is RefusedFor.NOT_ALLOWED:
+        raise _refusal(
+            409, "drukarmy_request_not_allowed", "PrintArmy does not let this account take this print request."
         )
     if reason is RefusedFor.PRINTER:
         raise _refusal(

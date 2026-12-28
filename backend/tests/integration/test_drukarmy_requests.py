@@ -138,7 +138,7 @@ class Requests(FakeDrukArmy):
     def __init__(self, clock):  # noqa: F811
         super().__init__(clock)
         self.asked: list[tuple[str, dict]] = []
-        self.scope = "user read:requests"
+        self.scope = "user read:requests"  # a connection made before BamDude could take one
         self.maker = True
         self.files: dict[str, httpx.Response] = {}
 

@@ -1,4 +1,4 @@
-"""DrukArmy client: connecting an account, asking whose it is, reading print requests.
+"""DrukArmy client: connecting an account, asking whose it is, reading print requests, taking them.
 
 DrukArmy (https://drukarmy.org.ua) is a Ukrainian volunteer 3D-printing community. BamDude is a
 public client of its OAuth 2.0 device authorization grant (RFC 8628): no secret, no redirect URL.
@@ -16,6 +16,9 @@ What this module knows of DrukArmy's rules; what to do about them is
 - The requests answer 404 for everything they refuse: a token they do not know, a missing scope, an
   account without a maker role, a request that is gone. ``GET /api/oauth/me`` tells the first two
   apart: it checks no scope and no role.
+- A "manage" scope lets in to what the "read" one of the same resource does.
+- Taking a request twice makes two takes. ``AnswerLost`` is the only failure after which a take may
+  exist; whoever gets it reads the person's takes before sending another.
 - Pictures and files are presigned storage links, signed anew in every answer, or an address of
   DrukArmy's own file door, which wants a person signed in to its site: no token of ours opens it.
 - Revoking by the refresh token closes the connection for every BamDude that shares it (DrukArmy
@@ -26,13 +29,17 @@ No answer body, token or httpx exception text is logged: an exception can carry 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -44,8 +51,9 @@ API_BASE = "https://api.drukarmy.org.ua"
 # BamDude's own public client, registered by DrukArmy. Not a secret: it is shown to anyone who connects.
 CLIENT_ID = "4326d729-09fe-47c4-8661-41cff8ab73ac"
 # Only what BamDude does today: the person reads this on DrukArmy's consent screen.
-_REQUESTS_SCOPE = "read:requests"
-SCOPE = f"user {_REQUESTS_SCOPE}"
+_READ_REQUESTS = "read:requests"
+_TAKE_REQUESTS = "manage:requests"
+SCOPE = f"user {_READ_REQUESTS} {_TAKE_REQUESTS}"
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # DrukArmy's Cloudflare lets a client past its browser check by this name: it must start with "BamDude/".
 USER_AGENT = f"BamDude/{APP_VERSION}"
@@ -64,6 +72,10 @@ _MAX_USER_CODE = 64
 _MAX_URI = 500
 
 MAX_PICTURE_BYTES = 10 * 1024 * 1024
+_FILE_CHUNK = 1024 * 1024
+# Their largest page of takes and files, and more pages than any list of files has.
+_PER_PAGE = 50
+_MAX_PAGES = 100
 _STORAGE_HOST = ".digitaloceanspaces.com"
 
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
@@ -105,16 +117,25 @@ class TokenRejected(DrukArmyError):
     """A resource was asked with an access token DrukArmy does not accept."""
 
 
+class AnswerLost(DrukArmyError):
+    """The call was sent and its answer did not come: it may have been carried out."""
+
+
 class RefusedFor(StrEnum):
     SCOPE = "scope"  # the connection was made without the right to read requests
+    TAKE_SCOPE = "take_scope"  # ... or without the right to take them
     NO_ACCESS = "no_access"  # the account has no maker role there
     GONE = "gone"  # this request is not shown to the account, or not any more
     PRINTER = "user_printer_missing"  # the DrukArmy profile names no printer
     COUNTRY = "user_country_missing"
+    FULL = "full"  # others have taken all of it
+    PRINTER_SIZE = "printer_size"  # the product is larger than the printers of the profile
+    LIMIT = "limit"  # too many requests taken at once
+    NOT_ALLOWED = "not_allowed"  # shown to the account, which may not take it
 
 
 class RequestsRefused(DrukArmyError):
-    """DrukArmy does not show its requests, with a reason the person can act on."""
+    """DrukArmy does not show or give its requests, with a reason the person can act on."""
 
     def __init__(self, call: str, reason: RefusedFor):
         super().__init__(f"{call}: refused ({reason})")
@@ -176,8 +197,10 @@ async def _send(
             timeout=TIMEOUT,
             follow_redirects=False,
         )
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
+        raise DrukArmyError(f"{call}: not sent ({type(e).__name__})") from None
     except httpx.HTTPError as e:
-        raise DrukArmyError(f"{call}: no answer ({type(e).__name__})") from None
+        raise AnswerLost(f"{call}: no answer ({type(e).__name__})") from None
     finally:
         if client is not _shared_http_client:
             await client.aclose()
@@ -335,8 +358,8 @@ async def _read_requests(
         return body
     if resp.status_code == 401:
         raise TokenRejected(f"{call}: answered 401")
-    if resp.status_code == 404:
-        raise RequestsRefused(call, not_found if await _may_read_requests(access_token) else RefusedFor.SCOPE)
+    if resp.status_code == 404 or _code(resp) == "insufficient_scope":
+        raise RequestsRefused(call, not_found if await _holds(access_token, _READ_REQUESTS) else RefusedFor.SCOPE)
     if resp.status_code == 422:
         for reason in (RefusedFor.PRINTER, RefusedFor.COUNTRY):
             if reason in _field_codes(resp):
@@ -344,16 +367,16 @@ async def _read_requests(
     raise _failure(call, resp)
 
 
-async def _may_read_requests(access_token: str) -> bool:
+async def _holds(access_token: str, scope: str) -> bool:
     """Whether a live token holds the scope; TokenRejected for one that is not live."""
     call = "scope"
     resp = await _send(call, "GET", "/api/oauth/me", token=access_token)
     if resp.status_code in (401, 404):
         raise TokenRejected(f"{call}: answered {resp.status_code}")
-    scope = _body(resp).get("scope")
-    if resp.status_code != 200 or not isinstance(scope, str):
+    held = _body(resp).get("scope")
+    if resp.status_code != 200 or not isinstance(held, str):
         raise _failure(call, resp)
-    return _REQUESTS_SCOPE in scope.split()
+    return bool({scope, scope.replace("read:", "manage:")} & set(held.split()))
 
 
 def _field_codes(resp: httpx.Response) -> set[str]:
@@ -364,6 +387,94 @@ def _field_codes(resp: httpx.Response) -> set[str]:
 
 def _is_dict(value: object) -> bool:
     return isinstance(value, dict)
+
+
+# --- Takes ---------------------------------------------------------------------
+
+
+async def take(access_token: str, request_id: int, quantity: int) -> int:
+    """Take so many of a request; the take's number. Everything else about it is read afterwards.
+
+    Sent once. ``AnswerLost`` means that a take may exist: the caller looks for it before it sends
+    another."""
+    call = "take"
+    resp = await _send(
+        call,
+        "POST",
+        "/api/fulfillment_requests",
+        form={"request_id": str(request_id), "reserved_quantity": str(quantity)},
+        token=access_token,
+    )
+    if resp.is_success:
+        number = _body(resp).get("id")
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise AnswerLost(f"{call}: answered {resp.status_code} without a number")
+        return number
+    if resp.is_server_error:
+        raise AnswerLost(f"{call}: answered {resp.status_code}")
+    if resp.status_code == 401:
+        raise TokenRejected(f"{call}: answered 401")
+    if resp.status_code == 422:
+        raise RequestsRefused(call, _TAKE_REFUSALS.get(_code(resp) or "", RefusedFor.LIMIT))
+    if resp.status_code == 404 or _code(resp) == "insufficient_scope":
+        raise RequestsRefused(call, await _why_not_taken(access_token, request_id))
+    raise _failure(call, resp)
+
+
+_TAKE_REFUSALS = {"total_fulfilled": RefusedFor.FULL, "printer_size_error": RefusedFor.PRINTER_SIZE}
+
+
+async def _why_not_taken(access_token: str, request_id: int) -> RefusedFor:
+    """One 404 stands for all of them, so the request is looked at again."""
+    if not await _holds(access_token, _TAKE_REQUESTS):
+        return RefusedFor.TAKE_SCOPE
+    try:
+        card = await print_request(access_token, request_id)
+    except RequestsRefused as e:
+        return e.reason
+    reserved, wanted = card.get("reserved"), card.get("quantity")
+    full = isinstance(reserved, int) and isinstance(wanted, int) and reserved >= wanted
+    return RefusedFor.FULL if full else RefusedFor.NOT_ALLOWED
+
+
+async def takes_page(access_token: str, page: int, *, request_id: int | None = None) -> dict[str, Any]:
+    """A page of the person's takes, the newest first, archived ones too."""
+    params = {"page": str(page), "per_page": str(_PER_PAGE)}
+    if request_id is not None:
+        params["request_id"] = str(request_id)
+    return await _read_requests("takes", "/api/fulfillment_requests", access_token, params)
+
+
+async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
+    """One take of this person. ``address`` and ``customer_address`` in it go no further than the caller."""
+    return await _read_requests(
+        "one take", f"/api/fulfillment_requests/{take_id}", access_token, not_found=RefusedFor.GONE
+    )
+
+
+async def print_specs(access_token: str, request_id: int) -> list[dict[str, Any]]:
+    """The files of a request this person has taken, every page of them. Their links live an hour."""
+    rows: list[dict[str, Any]] = []
+    for page in range(1, _MAX_PAGES + 1):
+        body = await _read_requests(
+            "file list",
+            f"/api/requests/{request_id}/print_specs",
+            access_token,
+            {"page": str(page), "per_page": str(_PER_PAGE)},
+            not_found=RefusedFor.GONE,
+        )
+        found = body.get("results")
+        rows += [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+        if not found or page >= _seconds(body.get("total_pages"), 1):
+            return rows
+    raise DrukArmyError("file list: it does not end")
+
+
+async def request_by_key(access_token: str, key: str) -> dict[str, Any]:
+    """A request by its key: shown also when it is no longer offered. It holds the ``address`` too."""
+    return await _read_requests(
+        "request by key", f"/api/requests/{quote(key, safe='')}", access_token, not_found=RefusedFor.GONE
+    )
 
 
 def _https_host(url: object) -> str:
@@ -388,9 +499,9 @@ def is_file_link(url: object) -> bool:
     return is_storage_link(url) or _https_host(url) == urlsplit(API_BASE).hostname
 
 
-async def download_picture(url: str) -> bytes:
-    """A picture by the storage link an answer gave. No token goes with it, no redirect is followed."""
-    call = "picture"
+@asynccontextmanager
+async def _from_storage(call: str, url: str) -> AsyncIterator[httpx.Response]:
+    """The answer to a storage link. No token goes with it, no redirect is followed."""
     client = _shared_http_client or httpx.AsyncClient()
     try:
         if not is_storage_link(url):
@@ -400,17 +511,45 @@ async def download_picture(url: str) -> bytes:
         ) as resp:
             if resp.status_code != 200:
                 raise DrukArmyError(f"{call}: answered {resp.status_code}")
-            data = bytearray()
-            async for chunk in resp.aiter_bytes():
-                data += chunk
-                if len(data) > MAX_PICTURE_BYTES:
-                    raise DrukArmyError(f"{call}: too large")
-            return bytes(data)
+            yield resp
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise DrukArmyError(f"{call}: no answer ({type(e).__name__})") from None
     finally:
         if client is not _shared_http_client:
             await client.aclose()
+
+
+async def download_picture(url: str) -> bytes:
+    """A picture by the storage link an answer gave."""
+    call = "picture"
+    data = bytearray()
+    async with _from_storage(call, url) as resp:
+        async for chunk in resp.aiter_bytes():
+            data += chunk
+            if len(data) > MAX_PICTURE_BYTES:
+                raise DrukArmyError(f"{call}: too large")
+    return bytes(data)
+
+
+async def download_file(url: str, destination: Path, *, limit: int) -> int:
+    """Write what a storage link gives to ``destination``; how many bytes. Nothing is left there
+    when it fails."""
+    call = "file"
+    written = 0
+    async with _from_storage(call, url) as resp:
+        file = await asyncio.to_thread(destination.open, "wb")
+        try:
+            async for chunk in resp.aiter_bytes(_FILE_CHUNK):
+                written += len(chunk)
+                if written > limit:
+                    raise DrukArmyError(f"{call}: too large")
+                await asyncio.to_thread(file.write, chunk)
+            await asyncio.to_thread(file.close)
+        except BaseException:
+            file.close()
+            destination.unlink(missing_ok=True)
+            raise
+    return written
 
 
 async def revoke(token: str) -> bool:
