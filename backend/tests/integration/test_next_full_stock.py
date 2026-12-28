@@ -132,8 +132,89 @@ async def test_two_phones_idle_replacement(async_client, db_session, printer_fac
     (left,) = (await async_client.get(url)).json()
     (right,) = (await async_client.get(url)).json()
     assert left["previous_spool_id"] == old.id
-    assert (await async_client.post(url, json=body(left))).json() == {"spool_id": first.id}
+    assert (await async_client.post(url, json=body(left))).json()["spool_id"] == first.id
     assert (await async_client.post(url, json=body(right))).status_code == 409
     assert (await db_session.scalars(select(SpoolAssignment.spool_id))).all() == [first.id]
     await db_session.refresh(old)
     assert old.weight_used == 700
+
+
+@pytest.mark.parametrize("feeding", [False, True])
+async def test_the_slot_is_set_up_and_the_pages_are_told(
+    async_client, db_session, printer_factory, tmp_path, monkeypatch, feeding
+):
+    """As at the other two doors. A slot the print feeds from is left alone, and its settings stay owed."""
+    from backend.app.api.routes import inventory
+
+    if feeding:
+        p, *_, pm, state, _ = await setup(db_session, printer_factory, tmp_path, 0)
+        state.state, slot = "PAUSE", (255, 0)
+    else:
+        p = await printer(printer_factory)
+        pm, state, _ = manager()
+        state.state, slot = "IDLE", (0, 0)
+        await spool(db_session)
+    monkeypatch.setattr(printer_manager, "get_status", pm.get_status)
+    sent, told = _watch_the_slot(monkeypatch, inventory, True)
+    (option,) = (await async_client.get(URL + str(p.id))).json()
+    assert (option["ams_id"], option["tray_id"]) == slot
+    response = await async_client.post(URL + str(p.id), json=body(option))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"spool_id": option["spool_id"], "configured": not feeding}
+    assert sent == ([] if feeding else [(p.id, *slot, option["spool_id"])])
+    assert {"type": "spool_assignment_changed", "printer_id": p.id, "ams_id": slot[0], "tray_id": slot[1]} in told
+    row = await db_session.scalar(select(SpoolAssignment).execution_options(populate_existing=True))
+    # Without a fingerprint the settings are still owed: the AMS pass sends them once the print is over.
+    assert bool(row.fingerprint_type) is not feeding
+
+
+@pytest.mark.parametrize("published", [False, RuntimeError("synthetic")])
+async def test_settings_that_did_not_go_out_stay_owed(
+    async_client, db_session, printer_factory, monkeypatch, published
+):
+    from backend.app.api.routes import inventory
+
+    p = await printer(printer_factory)
+    pm, state, _ = manager()
+    state.state = "IDLE"
+    monkeypatch.setattr(printer_manager, "get_status", pm.get_status)
+    await spool(db_session)
+    _watch_the_slot(monkeypatch, inventory, published)
+    (option,) = (await async_client.get(URL + str(p.id))).json()
+    response = await async_client.post(URL + str(p.id), json=body(option))
+    assert response.status_code == 200 and response.json()["configured"] is False
+    row = await db_session.scalar(select(SpoolAssignment).execution_options(populate_existing=True))
+    assert row.spool_id == option["spool_id"] and not row.fingerprint_type
+
+
+def _watch_the_slot(monkeypatch, inventory, published):
+    sent, told = [], []
+
+    async def publish(**kw):
+        sent.append((kw["printer_id"], kw["ams_id"], kw["tray_id"], kw["spool"].id))
+        if isinstance(published, Exception):
+            raise published
+        return published
+
+    async def broadcast(message):
+        told.append(message)
+
+    monkeypatch.setattr(inventory, "apply_spool_to_slot_via_mqtt", publish)
+    monkeypatch.setattr(inventory.ws_manager, "broadcast", broadcast)
+    return sent, told
+
+
+async def test_a_changed_choice_is_refused_with_a_code_and_a_sentence(
+    async_client, db_session, printer_factory, monkeypatch
+):
+    p = await printer(printer_factory)
+    pm, state, _ = manager()
+    state.state = "IDLE"
+    monkeypatch.setattr(printer_manager, "get_status", pm.get_status)
+    await spool(db_session)
+    (option,) = (await async_client.get(URL + str(p.id))).json()
+    state.connection_generation += 1
+    response = await async_client.post(URL + str(p.id), json=body(option))
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["error"] == "stock_choice_changed" and " " in detail["message"]

@@ -1677,6 +1677,7 @@
   "The slicer sidecar did not answer its health check, so the nozzle plan could not be sent.": "Сайдкар слайсера не відповів на перевірку стану, тож план сопел не вдалося надіслати.",
   "The slicer sidecar did not renumber the project's filaments – rebuild the slicer containers, or slice without the added filament.": "Сайдкар слайсера не перенумерував філаменти проєкту – перезберіть контейнери слайсера або наріжте без доданого філаменту.",
   "The slicer sidecar is too old for this slice's nozzle plan – rebuild the slicer containers.": "Сайдкар слайсера застарий для плану сопел цієї нарізки – перезберіть контейнери слайсера.",
+  "The slot or the stock changed after this choice was shown. Refresh it and confirm again.": "Слот або запас котушок змінився після показу цього вибору. Оновіть його й підтвердьте ще раз.",
   "The source changed since it was inspected. Inspect it again.": "Джерело змінилося після перевірки. Перевірте його ще раз.",
   "The source spool is in a printer slot: move its tag from that slot": "Котушка-джерело стоїть у слоті принтера: переносьте її тег із того слоту",
   "The source spool no longer holds this tag": "Котушка-джерело вже не має цього тегу",

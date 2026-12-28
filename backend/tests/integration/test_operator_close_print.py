@@ -74,6 +74,80 @@ async def test_operator_close_http_preserves_history_and_gate(
     assert queue.is_paused and queue.current_item_id is None
     assert printer.awaiting_plate_clear_token == "existing-gate"
     assert pending.status == "pending"
+    # A success is the printer's print; a stop nobody measured is settled and adds nothing.
+    assert archive.printer_counted and printer.print_count == (outcome == "completed")
+
+
+async def test_a_confirmed_success_is_counted_and_releases_older_failures(
+    async_client, db_session, printer_factory, archive_factory, telemetry, monkeypatch
+):
+    """As at every other completed close: the older failures stop gating the queue for good, the printer's
+    maintenance counters take the print once, and the shelf's row names the person who confirmed it."""
+    from unittest.mock import AsyncMock
+
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.services import part_stock
+    from backend.app.services.previous_print_gate import previous_print_succeeded
+
+    follow = AsyncMock(wraps=part_stock.follow_status_change)
+    monkeypatch.setattr(part_stock, "follow_status_change", follow)
+    (printer, queue, archive, item, _), tick = await prepare_stuck_print(
+        db_session, printer_factory, archive_factory, monkeypatch
+    )
+    archive.filament_used_grams = 12.5
+    older = PrintQueueItem(queue_id=queue.id, status="failed", position=99, completed_at=datetime(2026, 1, 1))
+    db_session.add(older)
+    await db_session.commit()
+    telemetry.state = "FINISH"
+    await async_client.get("/api/v1/system/print-state-issues")
+    tick[0] += 11
+    path = f"/api/v1/system/printers/{printer.id}/print-state"
+    preview = await async_client.post(
+        path + "/preview",
+        json={
+            "kind": "item",
+            "target_id": item.id,
+            "action": "close_interrupted_print",
+            "confirmed_idle": True,
+            "operator_outcome": "completed",
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    request = {"preview_token": preview.json()["preview_token"], "confirmed": True}
+    for _ in range(2):
+        assert (await async_client.post(path + "/apply", json=request)).status_code == 200
+    for row in (printer, archive, item, older):
+        await db_session.refresh(row)
+    assert older.status == "failed" and older.gate_acknowledged
+    assert archive.printer_counted and (printer.print_count, printer.filament_grams_total) == (1, 12.5)
+    assert isinstance(follow.await_args.kwargs["created_by"], int)
+    await db_session.delete(item)
+    await db_session.commit()
+    assert await previous_print_succeeded(db_session, printer.id)
+
+
+async def test_a_failed_count_leaves_the_close_standing(
+    async_client, db_session, printer_factory, archive_factory, telemetry, monkeypatch
+):
+    """The counters are a consequence of the close, never a condition of it: a restart counts what is owed."""
+    from unittest.mock import AsyncMock
+
+    from backend.app.services import printer_counters
+
+    monkeypatch.setattr(printer_counters, "_take", AsyncMock(side_effect=RuntimeError("synthetic")))
+    (printer, _, archive, item, _), tick = await prepare_stuck_print(
+        db_session, printer_factory, archive_factory, monkeypatch
+    )
+    await async_client.get("/api/v1/system/print-state-issues")
+    tick[0] += 11
+    preview = await _preview_close(async_client, printer, item)
+    response = await async_client.post(
+        f"/api/v1/system/printers/{printer.id}/print-state/apply",
+        json={"preview_token": preview.json()["preview_token"], "confirmed": True},
+    )
+    assert response.status_code == 200, response.text
+    await db_session.refresh(archive)
+    assert archive.status == "failed" and not archive.printer_counted
 
 
 async def test_confirming_output_requires_archive_update(

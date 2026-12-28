@@ -39,8 +39,9 @@ never block the first job on a fresh printer.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.print_queue import PrintQueueItem
@@ -127,7 +128,9 @@ async def acknowledge_newest_failure(db: AsyncSession, queue_id: int) -> bool:
     return True
 
 
-async def acknowledge_failures_before_success(db: AsyncSession, queue_id: int, *, success_item_id: int) -> int:
+async def acknowledge_failures_before_success(
+    db: AsyncSession, queue_id: int, *, success_item_id: int, ended_at: datetime | None = None
+) -> int:
     """A print on this queue just finished well: every older failure stops gating. Returns how many were marked.
 
     Called by every writer that finishes a queue row as ``completed`` (the live completion, the
@@ -136,17 +139,23 @@ async def acknowledge_failures_before_success(db: AsyncSession, queue_id: int, *
     mark keeps "a later success released the gate" true once it is gone.
 
     "Older" needs no time comparison: while this row was printing it held the printer's claim, so every
-    failure of the queue had already ended. The rows stay ``failed`` — the history is untouched; only their
+    failure of the queue had already ended. A recovery that settles the row long after its print ended passes
+    ``ended_at``, the print's own end: a failure after it is newer than this success and keeps gating.
+    The rows stay ``failed`` — the history is untouched; only their
     weight in the gate goes. A Retry re-arms a row and its claim clears the mark again. Never commits.
     """
+    older = [
+        PrintQueueItem.queue_id == queue_id,
+        PrintQueueItem.status == "failed",
+        PrintQueueItem.gate_acknowledged.is_(False),
+        PrintQueueItem.id != success_item_id,
+    ]
+    if ended_at is not None:
+        # A failure without an end sorts as the oldest for the reader too (NULL last).
+        older.append(or_(PrintQueueItem.completed_at.is_(None), PrintQueueItem.completed_at <= ended_at))
     result = await db.execute(
         update(PrintQueueItem)
-        .where(
-            PrintQueueItem.queue_id == queue_id,
-            PrintQueueItem.status == "failed",
-            PrintQueueItem.gate_acknowledged.is_(False),
-            PrintQueueItem.id != success_item_id,
-        )
+        .where(*older)
         .values(gate_acknowledged=True)
         .execution_options(synchronize_session="fetch")
     )

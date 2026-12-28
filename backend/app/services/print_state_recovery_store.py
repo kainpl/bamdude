@@ -1401,9 +1401,12 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
                     archive.extra_data = extra
                 if close_print and archive.status == "completed":
                     # Match a manual archive edit. No completion callbacks, plate actions or spool debit.
-                    from backend.app.services.part_stock import follow_status_change
+                    from backend.app.services import part_stock
 
-                    await follow_status_change(db, archive, status_before="printing")
+                    kind, _, person = actor.partition(":")
+                    await part_stock.follow_status_change(
+                        db, archive, status_before="printing", created_by=int(person) if kind == "user" else None
+                    )
                 if payload["action"] == "close_interrupted_attempt":
                     # A person closed the attempt: the end of its run on the printer is proven, and its file there
                     # is settled like any finished print's (reprint spec §7 (c)). A closed print proves nothing.
@@ -1435,6 +1438,21 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
                 item.completed_at = plan["item"]["completed_at"]
                 item.waiting_reason = None
                 item.error_code = row_class(item.status, archive.failure_reason if archive is not None else None)
+            if (
+                item is not None
+                and archive is not None
+                and archive.status == "completed"
+                and payload["action"] != GATE_OWNER_ACTION
+            ):
+                # This job's print ended well and its own close never said so: what failed before that end stops
+                # gating, as at every completed close (G03 D1(a)). In this transaction, because the row that
+                # carries the success goes soon, or right here. A gate owner's completion has already done it.
+                from backend.app.services.previous_print_gate import acknowledge_failures_before_success
+
+                await db.flush()
+                await acknowledge_failures_before_success(
+                    db, queue_id, success_item_id=item.id, ended_at=archive.completed_at
+                )
             if plan["delete_item"]:
                 from backend.app.services.queue_counters import detach_print_queue_refs
 
@@ -1544,6 +1562,8 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
                     if prior and prior.actor == actor and prior.input_hash == input_hash:
                         return prior.result
                 raise ValueError("recovery_changed") from None
+        if close_print:
+            await _count_closed_print(session_factory, key[0], archive_id, plan["archive"]["status"])
     logger.info("operator print-state recovery action=%s printer=%s target=%s outcome=applied", nonce, key[0], key[2])
     from backend.app.core.websocket import ws_manager
 
@@ -1554,6 +1574,24 @@ async def _apply_rows(session_factory, payload, actor, actor_label, recheck):
     except Exception:
         logger.warning("operator recovery committed; event delivery failed action=%s", nonce)
     return result
+
+
+async def _count_closed_print(session_factory, printer_id, archive_id, status):
+    """Take a print a person closed into its printer's maintenance counters, once (N47).
+
+    After the close has committed, in a transaction of its own, as at the live end: the close stands whatever
+    happens here, and a print this could not count is taken in at the next restart (``count_missed_prints``).
+    A success counts by the weight its archive holds; a stop nobody measured adds nothing.
+    """
+    from backend.app.services import printer_counters
+
+    count = printer_counters.count_finished_print if status == "completed" else printer_counters.pass_over_print
+    try:
+        async with session_factory() as db:
+            await count(db, archive_id, printer_id=printer_id)
+            await db.commit()
+    except Exception:
+        logger.warning("Printer %s counters: closed archive %s not counted", printer_id, archive_id, exc_info=True)
 
 
 def _release_closed_print_context(printer_id, archive_id, f, expected, nonce):

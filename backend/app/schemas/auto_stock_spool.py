@@ -46,3 +46,9 @@ class StockClaim(BaseModel):
     tray_id: int = Field(ge=0, le=255, strict=True)
     spool_id: int = Field(gt=0, strict=True)
     preview_token: str = Field(min_length=1, max_length=8192)
+
+
+class StockClaimed(BaseModel):
+    spool_id: int
+    #: Whether the slot's settings went to the printer now. If not, BamDude sends them later.
+    configured: bool
