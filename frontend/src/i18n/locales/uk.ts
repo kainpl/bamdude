@@ -5175,7 +5175,7 @@ export default {
       fulfilled: 'Виконано',
       cancelled: 'Скасовано',
     },
-    asOf: 'прочитано {{when}}',
+    asOf: 'останнє читання: {{when}}',
     defective: '{{quantity}} забраковано',
     shippedBefore: '{{quantity}} відправлено до замовлення',
     differs: 'За ДрукАрмією тут має бути {{theirs}}, а в замовленні {{ours}}.',

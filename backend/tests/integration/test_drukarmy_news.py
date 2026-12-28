@@ -7,6 +7,7 @@ A notice comes of a change between two readings, whoever reads. PrintArmy is the
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -23,7 +24,7 @@ from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.telegram_chat import TelegramChat
 from backend.app.models.user_notification import UserNotification
-from backend.app.services import drukarmy_news, drukarmy_takes
+from backend.app.services import drukarmy_news, drukarmy_takes, notification_service as notification_module
 from backend.app.services.notification_service import notification_service
 from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
@@ -118,11 +119,21 @@ async def test_a_new_state_is_told_once(kept, before, now, headline, what):  # n
     assert (row.user_id, row.event_type, row.severity) == (kept.user.id, "drukarmy_take", "warning")
     assert row.title == f"ДрукАрмія: {headline}"
     assert row.message == f"Запит {(await kept.row()).request_id} · {order.name}\n{what}"
-    assert row.extra_data == {"url": f"/orders/{kept.project}"}
+    assert row.extra_data == {"url": f"/projects/{kept.project}"}
     await kept.passes(ROUND)
     await kept.restarts()
     await kept.passes(2 * ROUND)
     assert len(await inbox(kept)) == 1
+
+
+async def test_the_page_a_notice_opens_is_a_page_of_the_app():
+    """An order's page is at ``/projects/<id>``: an address the app has no route for opens an empty page."""
+    source = Path(notification_module.__file__).read_text("utf-8")
+    body = source.split("async def on_drukarmy_take(")[1].split("\n    async def ")[0]
+    ((root, name),) = re.findall(r'page = f"/([a-z-]+)/\{(\w+)\}"', body)
+    assert name == "project_id"
+    routes = (Path(backend.app.__file__).parents[2] / "frontend" / "src" / "App.tsx").read_text("utf-8")
+    assert re.search(rf'path="{root}/:id"[^\n]*<OrderPage />', routes)
 
 
 async def test_a_number_changed_there_is_told_once(kept):  # noqa: F811
@@ -367,7 +378,7 @@ async def test_who_is_told(kept, monkeypatch):  # noqa: F811
     assert {row.user_id for row in await inbox(kept)} == {kept.user.id}
     assert mail.await_count == 1
     assert [call.kwargs["chat_id"] for call in chat.await_args_list] == ["1"]
-    assert f"https://farm.example/orders/{kept.project}" in str(chat.await_args)
+    assert f"https://farm.example/projects/{kept.project}" in str(chat.await_args)
 
 
 async def test_a_failing_channel_does_not_stop_the_round(kept, monkeypatch):  # noqa: F811

@@ -161,7 +161,7 @@ describe('InboxTab', () => {
       printer_name: null, extra_data: { url }, created_at: new Date().toISOString(), read_at: null,
     });
     const rows = [
-      about(1, 'drukarmy_take', '/orders/12'),
+      about(1, 'drukarmy_take', '/projects/12'),
       about(2, 'drukarmy_take', '//evil.example/x'),
       about(3, 'drukarmy_take', '/\\evil.example/x'),
       about(4, 'drukarmy_take', 'https://evil.example/x'),
@@ -172,7 +172,7 @@ describe('InboxTab', () => {
 
     await screen.findByText('n1');
     const links = screen.getAllByRole('link', { name: 'Open the page' });
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/orders/12']);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/projects/12']);
   });
 
   it('names who sent an external app message and opens its link', async () => {

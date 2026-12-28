@@ -4318,7 +4318,7 @@ class NotificationService:
         (``user_id``), and every provider and Telegram chat that turned ``drukarmy_take`` on."""
         from backend.app.api.routes.settings import get_setting
 
-        page = f"/orders/{project_id}"
+        page = f"/projects/{project_id}"  # an order's page; the app has no /orders
         external_url = (await get_setting(db, "external_url") or "").strip().rstrip("/")
         variables = {
             "request": request,

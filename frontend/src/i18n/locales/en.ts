@@ -5089,7 +5089,7 @@ export default {
       fulfilled: 'Done',
       cancelled: 'Cancelled',
     },
-    asOf: 'read {{when}}',
+    asOf: 'last read: {{when}}',
     defective: '{{quantity}} defective',
     shippedBefore: '{{quantity}} shipped before the order',
     differs: 'By PrintArmy this order needs {{theirs}}, and it asks for {{ours}}.',
