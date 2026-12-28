@@ -2,7 +2,9 @@
 
 ``Takes`` is DrukArmy with its takes, read from its two apps (2026-12-27): the Rails one answers the
 takes (401 for a token it does not know, 404 ``insufficient_scope`` for a missing right, 404 for a
-request that is full or not shown), the other one the requests and their files.
+request that is full or not shown), the other one the requests and their files. What becomes of a take
+there -- shipped, rated, cancelled, restored, a number typed on its page -- moves its numbers as their
+``FulfillmentRequest`` and ``FulfillmentReport`` do.
 """
 
 from __future__ import annotations
@@ -21,7 +23,13 @@ from backend.tests.integration.test_drukarmy_requests import STORAGE, Requests
 pytestmark = pytest.mark.asyncio
 
 TAKES = "/api/fulfillment_requests"
+REPORTS = "/api/fulfillment_reports"
+_ACTIVE = ("application", "accepted")
 TOKEN = "ACCESS-SECRET-TEST"  # noqa: S105
+
+
+def _typed(value: str) -> int | bool:
+    return value == "true" if value in ("true", "false") else int(value)
 
 
 def fulfillment(number: int, request: dict, quantity: int, **changes) -> dict:
@@ -52,7 +60,11 @@ class Takes(Requests):
         self.next_take = 900
         self.posts: list[dict] = []
         self.refusals: list[int] = []
-        # What the answer to the next take or refusal is instead; ``recorded`` says whether it was carried out.
+        self.puts: list[dict] = []
+        #: What the maker sent, by report: kept once a rating changed it, else 0. Only the report itself says it.
+        self.sent_by: dict[int, int] = {}
+        self.hidden: set[int] = set()  # reports it does not show
+        # What the answer to the next take, refusal or change is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
         self.recorded = True
         #: How many reads of the takes after the next POST get no answer either.
@@ -79,8 +91,8 @@ class Takes(Requests):
             if hook := self.before.get(str(request.url).partition("?")[0]):
                 await hook()
             return await super().__call__(request)
-        if path.startswith(TAKES):
-            if request.method == "POST" and (hook := self.before.get(path)):
+        if path.startswith((TAKES, REPORTS)):
+            if (hook := self.before.get(path)) and (request.method == "POST" or path.startswith(REPORTS)):
                 await hook()
             return self.fulfillment(request)
         parts = path.removeprefix("/api/requests/").split("/")
@@ -101,11 +113,16 @@ class Takes(Requests):
         self.asked.append((path, dict(request.url.params)))
         if not self.live(request):
             return self.error(401, "unauthorized")
-        needed = "manage:requests" if request.method == "POST" else "read:requests"
+        needed = "read:requests" if request.method == "GET" else "manage:requests"
         if needed not in self.scope and "manage:requests" not in self.scope:
             return self.error(404, "insufficient_scope", required_scope=needed)
         if request.method == "POST" and path.endswith("/cancel"):
             return self.refused(int(path.split("/")[-2]))
+        if request.method == "PUT":
+            form = {k: _typed(v[0]) for k, v in parse_qs(request.content.decode()).items()}
+            return self.changed(int(path.split("/")[-1]), form)
+        if path.startswith(REPORTS):
+            return self.reported(int(path.split("/")[-1]))
         if request.method == "POST":
             return self.taken({k: int(v[0]) for k, v in parse_qs(request.content.decode()).items()})
         if path == TAKES:
@@ -142,6 +159,104 @@ class Takes(Requests):
             return self.error(404, "not_found")
         found[0].update(state="cancelled", reserved=found[0]["shipped"], printed=found[0]["shipped"])
         return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
+
+    def changed(self, number: int, form: dict) -> httpx.Response:
+        self.puts.append(form)
+        lost, self.lost = self.lost, None
+        if lost is not None and not self.recorded:
+            return self.give(lost)
+        if not any(take["id"] == number for take in self.takes):
+            return self.error(404, "not_found")
+        if any(form.get(name, 0) < 0 for name in ("reserved", "printed")):
+            return self.error(422, "validation_error")
+        self.put(number, **form)
+        return self.give(lost) if lost is not None else httpx.Response(200, json=self.one(number))
+
+    def reported(self, number: int) -> httpx.Response:
+        if answer := self.answers.get(f"{REPORTS}/{number}"):
+            return self.give(answer)
+        found = [r for take in self.takes for r in take["fulfillment_reports"] if r["id"] == number]
+        if not found or number in self.hidden:
+            return self.error(404, "not_found")
+        return httpx.Response(200, json={**found[0], "pressman_quantity_sent": self.sent_by.get(number, 0)})
+
+    # --- what becomes of a take there ---
+    def one(self, number: int) -> dict:
+        return next(take for take in self.takes if take["id"] == number)
+
+    def put(self, number: int, touch: bool = False, **form) -> None:
+        """Their ``PUT``: a cancelled take only moves in and out of the archive."""
+        take = self.one(number)
+        if take["state"] == "cancelled":
+            form = {name: value for name, value in form.items() if name == "archived"}
+        if take["state"] == "fulfilled" and form.get("reserved", take["reserved"]) != take["reserved"]:
+            if take["request"].get("state") == "confirmed":
+                take["state"] = "accepted"
+        if touch or any(take[name] != value for name, value in form.items()):
+            take["updated_at"] = self.clock.now.isoformat()
+        take.update(form)
+        self.settled(take)
+
+    @staticmethod
+    def settled(take: dict) -> None:
+        """What a write there always ends with."""
+        shipped = take["shipped"]
+        if take["state"] in _ACTIVE and shipped >= take["reserved"] > 0:
+            take.update(state="fulfilled", reserved=shipped, printed=shipped)
+        elif take["state"] in _ACTIVE and take["archived"]:
+            take.update(state="cancelled", reserved=shipped, printed=shipped)
+
+    def ship(self, number: int, quantity: int) -> int:
+        report = len(self.sent_by) + 7001
+        self.sent_by[report] = 0
+        sent = {"id": report, "quality": "unknown", "quality_notes": None, "quantity_sent": quantity}
+        self.one(number)["fulfillment_reports"].append(sent)
+        self.recalculated(report)
+        return report
+
+    def corrected(self, report: int, quantity: int) -> None:
+        """The maker's own typo in a report."""
+        self.report_of(report)["quantity_sent"] = quantity
+        self.recalculated(report)
+
+    def rate(self, report: int, quality: str, accepted: int | None = None) -> None:
+        """A recipient's rating, with how many of the parcel are good; trash leaves none of them."""
+        row = self.report_of(report)
+        before = row["quantity_sent"]
+        row.update(quality=quality, quality_notes="SECRET")
+        if accepted is not None and accepted != before:
+            self.sent_by[report] = self.sent_by[report] or before
+            row["quantity_sent"] = accepted
+        if quality == "trash" and row["quantity_sent"] > 0:
+            self.sent_by[report], row["quantity_sent"] = row["quantity_sent"], 0
+        counts = self.sent_by[report] > 0 or quality == "trash"
+        self.recalculated(report, max(0, before - row["quantity_sent"]) if counts else 0)
+
+    def report_of(self, report: int) -> dict:
+        return next(r for take in self.takes for r in take["fulfillment_reports"] if r["id"] == report)
+
+    def recalculated(self, report: int, defective: int = 0) -> None:
+        take = next(t for t in self.takes if any(r["id"] == report for r in t["fulfillment_reports"]))
+        shipped = sum(row["quantity_sent"] for row in take["fulfillment_reports"])
+        if take["state"] == "cancelled":
+            take.update(reserved=shipped, printed=shipped, shipped=shipped)
+            return
+        left = {name: max(take[name] - defective, shipped) for name in ("reserved", "printed")}
+        take.update(shipped=shipped, updated_at=self.clock.now.isoformat(), **left)
+        self.settled(take)
+
+    def restore(self, number: int, batch: int) -> None:
+        """«Відновити»: the route, and the site's own call after it, for one more batch."""
+        take = self.one(number)
+        assert take["state"] == "cancelled"
+        shipped = take["shipped"]
+        take.update(state="accepted", reserved=shipped, printed=shipped, archived=False)
+        self.settled(take)
+        self.put(number, reserved=shipped + batch)
+
+    def type_printed(self, number: int, printed: int, page: int) -> None:
+        """A printed number typed on the site: its page sends the taken one it was opened with beside it."""
+        self.put(number, printed=printed, reserved=page)
 
     @staticmethod
     def give(answer: httpx.Response | Exception) -> httpx.Response:
@@ -279,6 +394,55 @@ class TestRefusing:
         assert "SECRET" not in str(e.value)
 
 
+# --- changing one -----------------------------------------------------------------
+
+
+class TestChanging:
+    @pytest.mark.parametrize(
+        ("what", "form"),
+        [
+            ({"reserved": 25}, {"reserved": 25}),
+            ({"reserved": 25, "printed": 12}, {"reserved": 25, "printed": 12}),
+            ({"reserved": 25, "archived": False}, {"reserved": 25, "archived": False}),
+            ({"printed": 0}, {"printed": 0}),
+            ({"touch": True}, {"touch": True}),
+        ],
+    )
+    async def test_only_what_changes_is_sent(self, signed_in, what, form):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        assert await drukarmy.change(TOKEN, number, **what) is None
+        assert signed_in.puts == [form]
+
+    @pytest.mark.parametrize(
+        ("answer", "scope", "reason"),
+        [
+            ((404, "not_found"), None, RefusedFor.GONE),
+            ((404, "insufficient_scope"), "user read:requests", RefusedFor.TAKE_SCOPE),
+            ((422, "validation_error"), None, RefusedFor.CHANGE),
+        ],
+    )
+    async def test_a_refusal_has_its_reason(self, signed_in, answer, scope, reason):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        signed_in.scope = scope or signed_in.scope
+        signed_in.lost, signed_in.recorded = signed_in.error(*answer), False
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.change(TOKEN, number, reserved=25)
+        assert (e.value.reason, signed_in.takes[0]["reserved"]) == (reason, 12)
+
+    async def test_an_unknown_token_changed_nothing(self, signed_in):
+        with pytest.raises(TokenRejected):
+            await drukarmy.change("another", 901, reserved=25)
+        assert signed_in.puts == []
+
+    @pytest.mark.parametrize("answer", [httpx.ReadTimeout("SECRET"), httpx.Response(502, text="<html>")])
+    async def test_a_lost_answer_is_told(self, signed_in, answer):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        signed_in.lost = answer
+        with pytest.raises(AnswerLost) as e:
+            await drukarmy.change(TOKEN, number, reserved=25)
+        assert "SECRET" not in str(e.value) and signed_in.takes[0]["reserved"] == 25
+
+
 # --- reading a take ----------------------------------------------------------------
 
 
@@ -297,6 +461,15 @@ class TestReading:
         assert (await drukarmy.take_by_id(TOKEN, number))["reserved"] == 1
         with pytest.raises(RequestsRefused) as e:
             await drukarmy.take_by_id(TOKEN, 5)
+        assert e.value.reason is RefusedFor.GONE
+
+    async def test_a_report_says_what_was_sent(self, signed_in):
+        report = signed_in.ship(await drukarmy.take(TOKEN, 7, 12), 10)
+        signed_in.rate(report, "mediocre", 8)
+        said = await drukarmy.report(TOKEN, report)
+        assert (said["pressman_quantity_sent"], said["quantity_sent"], said["quality"]) == (10, 8, "mediocre")
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.report(TOKEN, 5)
         assert e.value.reason is RefusedFor.GONE
 
     async def test_all_pages_of_the_file_list_are_read(self, signed_in):

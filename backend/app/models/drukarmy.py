@@ -124,6 +124,8 @@ class DrukArmyFileCopy(Base):
         ForeignKey("library_files.id", ondelete="SET NULL"), nullable=True, index=True
     )
     da_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: The newest version DrukArmy was seen to have.
+    newest_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     #: ``waiting`` · ``loading`` · ``ready`` · ``failed`` · ``withheld`` (DrukArmy gives no link for it).
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     error: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -185,11 +187,30 @@ class DrukArmyTake(Base):
     reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
     printed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     shipped: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    #: A recipient has rated a shipment: DrukArmy may have taken defects off its numbers.
-    rated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    #: The quantity both sides stood at when they last agreed, and how much the order's line differs from it.
+    #: In DrukArmy's archive: there a number that is not shipped yet closes the take.
+    archived: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    #: The request's own state: only a "confirmed" one takes a fulfilled take back into work.
+    request_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Its reports as last read: ``{"<number>": [accepted, or null – not rated, digest]}``. NULL – a take
+    #: older than this column: what was found defective so far is not guessed.
+    reports: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: The taken number both sides last stood at, less the defects since; NULL – nobody can say any more
+    #: which side changed, and a person is asked. ``correction`` is what the order holds beside the taken
+    #: number: the defects, which nobody prints again, less what went out before the order.
     agreed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     correction: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The taken number as it was before its last change: a page of their site opened before it sends it again.
+    reserved_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: What BamDude sent last and when, until a reading settles it; written before it goes out.
+    sent_reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    sent_printed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: What its person was told of already: ``{"asks": [ours, theirs], "cancels_on": "2026-12-30"}``.
+    told: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: Why the last change was not taken here or there: an English sentence of our own.
+    trouble: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: When its files were last compared with DrukArmy's.
+    files_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     da_variant_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_variants.id", ondelete="SET NULL"), nullable=True
     )

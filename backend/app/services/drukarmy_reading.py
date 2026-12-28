@@ -10,6 +10,7 @@ that is no take at all is a :class:`~backend.app.services.drukarmy.DrukArmyError
   what is not a plain number is not guessed. The links in an answer are signed for an hour, so they
   are left out, and any other link loses its query.
 - Moments are naive UTC in whole seconds, as the database gives them back.
+- What a recipient wrote about a parcel stays there: a report is known by a digest.
 """
 
 from __future__ import annotations
@@ -34,6 +35,11 @@ _MODELS = (".stl", ".obj", ".step", ".stp", ".3mf")
 _VARIANT_NAME_LENGTH = 128
 _FILE_NAME_LENGTH = 255
 _MAX_PICTURES = 10
+#: Their daily check: a take is asked about after so many days without a change, by the weight of its rest.
+_GRAMS_A_DAY = 333
+_DAYS_WITHOUT_WEIGHT = 6
+#: A report as it was read: how many were accepted (None – not rated yet), and a digest of its words.
+type Report = tuple[int | None, str]
 
 
 @dataclass(frozen=True)
@@ -56,7 +62,12 @@ class TakeFacts:
     variant_sku: str | None
     materials: Mapping[int, str]
     infill_type_id: int | None
-    rated: bool  # a recipient has rated a shipment
+    updated_at: datetime | None
+    days: int  # without a change, until DrukArmy warns that it will take it back
+    photos: bool  # of a test print, for the curator
+    verdict: DrukArmyText  # why the curator refused them, without markup
+    request_state: str | None
+    reports: Mapping[int, Report]
 
 
 @dataclass(frozen=True)
@@ -112,11 +123,46 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
             if (number := _int(entry.get("id"))) is not None and (name := _str(entry.get("name")))
         },
         infill_type_id=_int(product.get("product_infill_type_id")),
-        rated=any(
-            _str(_dict(report).get("quality")) not in (None, "unknown")
-            for report in _list(raw.get("fulfillment_reports"))
-        ),
+        updated_at=_second(raw.get("updated_at")),
+        days=_days(_dict(raw.get("print_details")).get("print_weight")),
+        photos=bool(_list(raw.get("quality_checks"))),
+        verdict=_verdict(raw),
+        request_state=_str(request.get("state")),
+        reports={
+            number: read_report(entry)
+            for entry in map(_dict, _list(raw.get("fulfillment_reports")))
+            if (number := _int(entry.get("id"))) is not None
+        },
     )
+
+
+def read_report(raw: dict[str, Any]) -> Report:
+    """The same from a take's list of them and from the report itself."""
+    quality, quantity = _str(raw.get("quality")), _int(raw.get("quantity_sent"))
+    said = repr((quality, quantity, _str(raw.get("quality_notes"))))
+    return quantity if quality not in (None, "unknown") else None, sha256(said.encode()).hexdigest()[:16]
+
+
+def report_sent(raw: dict[str, Any]) -> int:
+    """How many its maker sent, once a rating has changed the number; else 0."""
+    return _int(raw.get("pressman_quantity_sent")) or 0
+
+
+def _days(weight: object) -> int:
+    grams = _number(weight)
+    return math.ceil(grams / _GRAMS_A_DAY) if grams is not None and grams > 0 else _DAYS_WITHOUT_WEIGHT
+
+
+def _verdict(raw: dict[str, Any]) -> DrukArmyText:
+    reasons = [_dict(entry) for entry in _list(raw.get("reject_reasons"))]
+    comment = _words(_str(raw.get("curator_comment")))
+
+    def said(first: str, other: str) -> str | None:
+        words = [_str(r.get(first)) or _str(r.get("value")) or _str(r.get(other)) for r in reasons]
+        listed = "; ".join(word for word in words if word)
+        return f"{listed.rstrip('.')}. {comment}" if listed and comment else listed or comment or None
+
+    return DrukArmyText(uk=said("reason_uk", "reason_en"), en=said("reason_en", "reason_uk"))
 
 
 def _options(variant: dict[str, Any]) -> tuple[DrukArmyOption, ...]:

@@ -184,6 +184,8 @@ def _refuse_requests(reason: RefusedFor) -> NoReturn:
         raise _refusal(
             409, "drukarmy_request_not_allowed", "PrintArmy does not let this account take this print request."
         )
+    if reason is RefusedFor.CHANGE:
+        raise _refusal(409, "drukarmy_change_refused", "PrintArmy did not accept this change.")
     if reason is RefusedFor.PRINTER:
         raise _refusal(
             409, "drukarmy_printer_missing", "PrintArmy shows no print requests until your profile there has a printer."

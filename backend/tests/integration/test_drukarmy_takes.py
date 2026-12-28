@@ -658,13 +658,11 @@ async def test_what_went_out_before_the_order_is_not_asked_of_it(farm):
 async def test_the_order_knows_when_its_shipment_was_rated(farm):
     out = await farm.take(20)
     path = f"{API}/orders/{out['project_id']}"
-    sent = {"id": 7, "quality": "unknown", "quantity_sent": 20}
-    farm.there(901, state="fulfilled", printed=20, shipped=20, fulfillment_reports=[sent])
+    report = farm.fake.ship(901, 20)
     assert farm.said(await farm.client.post(f"{path}/read"))["take"]["rated"] is False
-    # PrintArmy takes what was found defective off all of its numbers.
-    left = dict.fromkeys(("reserved", "printed", "shipped"), 14)
-    farm.there(901, **left, fulfillment_reports=[{**sent, "quality": "mediocre", "quantity_sent": 14}])
-    assert farm.said(await farm.client.post(f"{path}/read"))["take"]["rated"] is True
+    # PrintArmy takes what was found defective off all of its numbers; nobody prints it again.
+    farm.fake.rate(report, "mediocre", 14)
+    assert await farm.read(out) == ("fulfilled", 14, 14, 14, 20)
     assert farm.said(await farm.client.get(path))["take"]["rated"] is True
 
 
@@ -715,7 +713,7 @@ async def test_what_is_over_there_is_said_so(farm):
     refused(await farm.refuse(5), 404, "drukarmy_request_gone")
 
 
-async def test_a_reading_that_began_before_a_refusal_does_not_undo_it(farm, monkeypatch):
+async def test_a_refusal_waits_for_the_reading_that_began_before_it(farm, monkeypatch):
     out = await farm.take(20)
     real, begun, held = drukarmy.take_by_id, asyncio.Event(), asyncio.Event()
 
@@ -727,11 +725,15 @@ async def test_a_reading_that_began_before_a_refusal_does_not_undo_it(farm, monk
         return answer
 
     monkeypatch.setattr(drukarmy, "take_by_id", first_is_slow)
-    late = asyncio.create_task(farm.read(out))
+    first = asyncio.create_task(farm.read(out))
     await asyncio.wait_for(begun.wait(), 10)
-    assert (await farm.refuse(901)).status_code == 204
+    refusal = asyncio.create_task(farm.refuse(901))
+    await asyncio.sleep(0.2)
+    assert farm.fake.refusals == []
     held.set()
-    assert await late == await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
+    assert (await refusal).status_code == 204
+    await first
+    assert await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
 
 
 async def test_a_clock_set_back_does_not_stop_the_readings(farm):

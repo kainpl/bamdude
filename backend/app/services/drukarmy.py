@@ -136,6 +136,7 @@ class RefusedFor(StrEnum):
     PRINTER_SIZE = "printer_size"  # the product is larger than the printers of the profile
     LIMIT = "limit"  # too many requests taken at once
     NOT_ALLOWED = "not_allowed"  # shown to the account, which may not take it
+    CHANGE = "change"  # a number of a take it does not accept
 
 
 class RequestsRefused(DrukArmyError):
@@ -450,6 +451,11 @@ async def refuse(access_token: str, take_id: int) -> None:
     not this person's: the take itself tells them apart, and an ``AnswerLost`` from what was done."""
     call = "refusal"
     resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", token=access_token)
+    await _written(call, resp, access_token)
+
+
+async def _written(call: str, resp: httpx.Response, access_token: str) -> None:
+    """What the answer to a write on a take says; nothing – it was carried out."""
     if resp.is_success:
         return
     if resp.is_server_error:
@@ -460,6 +466,27 @@ async def refuse(access_token: str, take_id: int) -> None:
         held = await _holds(access_token, _TAKE_REQUESTS)
         raise RequestsRefused(call, RefusedFor.GONE if held else RefusedFor.TAKE_SCOPE)
     raise _failure(call, resp)
+
+
+async def change(
+    access_token: str,
+    take_id: int,
+    *,
+    reserved: int | None = None,
+    printed: int | None = None,
+    archived: bool | None = None,
+    touch: bool = False,
+) -> None:
+    """Set a take's numbers; ``touch`` says only that it is still in work. The numbers are whole ones,
+    so a second time does nothing more. What became of the take is read afterwards: DrukArmy may close
+    it or open it again by what it is sent, and an ``AnswerLost`` may have been carried out."""
+    call = "change"
+    said = {"reserved": reserved, "printed": printed, "archived": archived, "touch": touch or None}
+    form = {name: str(value).lower() for name, value in said.items() if value is not None}
+    resp = await _send(call, "PUT", f"/api/fulfillment_requests/{take_id}", form=form, token=access_token)
+    if resp.status_code == 422:
+        raise RequestsRefused(call, RefusedFor.CHANGE)
+    await _written(call, resp, access_token)
 
 
 async def takes(
@@ -477,6 +504,12 @@ async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
     return await _read_requests(
         "one take", f"/api/fulfillment_requests/{take_id}", access_token, not_found=RefusedFor.GONE
     )
+
+
+async def report(access_token: str, number: int) -> dict[str, Any]:
+    """One report of this person. Only here DrukArmy says how many were sent beside how many were
+    accepted; the recipient's address and phone may be in it too."""
+    return await _read_requests("report", f"/api/fulfillment_reports/{number}", access_token, not_found=RefusedFor.GONE)
 
 
 async def print_specs(access_token: str, request_id: int) -> list[dict[str, Any]]:

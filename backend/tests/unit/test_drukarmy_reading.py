@@ -62,6 +62,7 @@ def take(options: list[dict] | None = None, product: dict | None = None, **reque
             "id": 61719,
             "type": "print",
             "request_key": "abc",
+            "state": "confirmed",
             "priority": "high",
             "minimal_fulfillment_quantity": 4,
             "deadline_date": "2026-12-27T22:00:00Z",
@@ -205,11 +206,73 @@ def test_a_checked_maker_is_in_work_as_their_site_says():
     assert take_facts({**take(), "state": "rejected", "has_accepted_before": True}).state == "rejected"
 
 
-def test_whether_a_recipient_has_rated_a_shipment():
-    assert take_facts(take()).rated is False
-    sent, rated = {"id": 1, "quality": "unknown"}, {"id": 2, "quality": "mediocre"}
-    assert take_facts({**take(), "fulfillment_reports": [sent, {"id": 3}, None]}).rated is False
-    assert take_facts({**take(), "fulfillment_reports": [sent, rated]}).rated is True
+def test_a_report_says_what_was_accepted_once_it_is_rated():
+    sent = {"id": 1, "quality": "unknown", "quality_notes": None, "quantity_sent": 10}
+    rated = {**sent, "id": 2, "quality": "mediocre", "quality_notes": "SECRET", "quantity_sent": 8}
+    reports = take_facts({**take(), "fulfillment_reports": [sent, rated, {"quality": "good"}, None]}).reports
+    assert {number: accepted for number, (accepted, _) in reports.items()} == {1: None, 2: 8}
+    assert "SECRET" not in repr(reports)
+    assert take_facts(take()).reports == {}
+
+
+@pytest.mark.parametrize("change", [{"quality": "good"}, {"quantity_sent": 9}, {"quality_notes": "інше"}])
+def test_a_report_that_changed_is_another_one(change):
+    sent = {"id": 1, "quality": "bad", "quality_notes": "так", "quantity_sent": 10}
+    before, after = (take_facts({**take(), "fulfillment_reports": [r]}).reports for r in (sent, {**sent, **change}))
+    assert before != after and before == take_facts({**take(), "fulfillment_reports": [dict(sent)]}).reports
+
+
+@pytest.mark.parametrize(
+    ("details", "days"),
+    [
+        ({"print_weight": 400.0}, 2),  # 333 g a day
+        ({"print_weight": 333}, 1),
+        ({"print_weight": 5}, 1),
+        (None, 6),
+        ({}, 6),
+        ({"print_weight": 0}, 6),
+        ({"print_weight": -5}, 6),
+        ({"print_weight": "400"}, 6),
+    ],
+)
+def test_how_long_a_take_may_stand_still(details, days):
+    assert take_facts({**take(), "print_details": details}).days == days
+
+
+@pytest.mark.parametrize(
+    ("said", "moment"),
+    [("2026-12-28T12:30:00.5+02:00", datetime(2026, 12, 28, 10, 30)), (None, None), ("yesterday", None)],
+)
+def test_when_a_take_last_changed(said, moment):
+    assert take_facts({**take(), "updated_at": said}).updated_at == moment
+
+
+def test_photos_and_the_state_of_the_request():
+    facts = take_facts({**take(), "quality_checks": [{"url": SIGNED}]})
+    assert (facts.photos, facts.request_state) == (True, "confirmed")
+    assert "SECRET" not in repr(facts)
+    assert take_facts(take(state=None)).request_state is None
+    assert (FACTS.photos, take_facts({**take(), "quality_checks": []}).photos) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("reasons", "comment", "uk", "en"),
+    [
+        (
+            [{"reason_uk": "Шари", "reason_en": "Layers"}, {"value": "Інше"}, {}],
+            "<div>Перевірте <b>стіни</b></div>",
+            "Шари; Інше. Перевірте стіни",
+            "Layers; Інше. Перевірте стіни",
+        ),
+        ([{"value": "Шари."}], "Стіни", "Шари. Стіни", "Шари. Стіни"),
+        ([{"value": "Шари"}, "рядок"], None, "Шари", "Шари"),
+        (None, "<div>Стіни</div>", "Стіни", "Стіни"),
+        (None, "<div> </div>", None, None),
+    ],
+)
+def test_why_a_curator_refused(reasons, comment, uk, en):
+    facts = take_facts({**take(), "reject_reasons": reasons, "curator_comment": comment})
+    assert facts.verdict == DrukArmyText(uk=uk, en=en)
 
 
 def test_a_file():

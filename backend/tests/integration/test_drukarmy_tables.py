@@ -352,11 +352,16 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
-    """m331 and m332 on a database of the version before them, against ``create_all``: columns, uniqueness,
-    indexes."""
+    """m331 to m333 on a database of the version before them, against ``create_all``: columns, uniqueness,
+    indexes. A take and a copy made before m333 are still there after it."""
     from sqlalchemy import inspect
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from backend.app.migrations import m331_drukarmy_takes as m331, m332_drukarmy_take_rated as m332
+    from backend.app.migrations import (
+        m331_drukarmy_takes as m331,
+        m332_drukarmy_take_rated as m332,
+        m333_drukarmy_progress as m333,
+    )
 
     # The migration helpers ask the configured dialect, as in a running install.
     monkeypatch.setattr(settings, "database_url", test_engine.url.render_as_string(hide_password=False))
@@ -395,6 +400,9 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
             )
         return found
 
+    maker = User(username="before")
+    db_session.add(maker)
+    await db_session.commit()
     async with test_engine.begin() as conn:
         fresh = await conn.run_sync(shape)
         for table in tables:
@@ -403,8 +411,25 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         for _ in range(2):
             await m331.upgrade(conn)
             await m332.upgrade(conn)
+        for statement in (
+            "INSERT INTO drukarmy_takes (id, da_id, request_id, asked, reserved, agreed, rated, created_at)"
+            " VALUES (5, 901, 501, 20, 18, 20, TRUE, '2026-12-28 10:00:00')",
+            "INSERT INTO drukarmy_products (id, code) VALUES (3, 'W1')",
+            "INSERT INTO drukarmy_files (id, da_product_id, da_created_at, da_name, library_name, printable)"
+            " VALUES (4, 3, '2026-12-01 10:00:00', 'a.stl', 'a.stl', TRUE)",
+            "INSERT INTO drukarmy_file_copies (id, file_id, user_id, da_updated_at, state)"
+            f" VALUES (6, 4, {maker.id}, '2026-12-02 10:00:00', 'ready')",
+        ):
+            await conn.exec_driver_sql(statement)
+        for _ in range(2):
+            await m333.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
+    for _ in range(2):
+        await m333.seed(async_sessionmaker(test_engine, class_=AsyncSession))
+    take, copy = await _row(db_session, DrukArmyTake, 5), await _row(db_session, DrukArmyFileCopy, 6)
+    assert (take.da_id, take.reserved, take.agreed, take.reports, take.archived) == (901, 18, 20, None, None)
+    assert copy.newest_at == copy.da_updated_at == datetime(2026, 12, 2, 10, 0)
     json_text = "JSON" if conn.dialect.name == "postgresql" else "TEXT"
     for table, (columns_of, *rest) in fresh.items():
         assert migrated[table][0] == {

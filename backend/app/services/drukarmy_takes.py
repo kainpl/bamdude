@@ -18,7 +18,13 @@ needs nobody else.
 
 A take is not for ever: its person corrects it, ships it, gives it back or takes the request once more,
 here or on DrukArmy's site. A take that is over stands in nobody's way, and what became of the one an
-order was made of is read (:func:`read`) and told; the order's line and status stay a person's to change.
+order was made of is read (:func:`look`) and told.
+
+A reading settles what it alone can tell (spec drukarmy-progress, §2–§4). What a recipient found
+defective is counted from the rated reports and only moves the correction: nobody prints it again.
+What both sides last stood at is forgotten as soon as anything but the taken number changed with it,
+for then nobody can say who changed what, and a person is asked. One take is read and changed by one
+caller at a time: whoever does holds :func:`lock`.
 """
 
 from __future__ import annotations
@@ -27,13 +33,13 @@ import asyncio
 import logging
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import replace
-from datetime import datetime, time, timezone
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, NoReturn
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,11 +77,14 @@ from backend.app.services import (
 from backend.app.services.drukarmy_connection import _refusal, ask
 from backend.app.services.drukarmy_files import Job, file_runtime
 from backend.app.services.drukarmy_reading import (
+    Report,
     SpecFile,
     TakeFacts,
     card_infill,
     card_pictures,
     in_language,
+    read_report,
+    report_sent,
     shared_material,
     spec_files,
     take_facts,
@@ -91,6 +100,8 @@ _CUSTOMER_NAMES = {"uk": "ДрукАрмія", "en": "PrintArmy"}
 _CUSTOMER_SETTING = "drukarmy_customer_id"
 _PRIORITIES = {"low": "low", "high": "high", "urgent": "urgent"}  # their medium is our normal
 _OVER = ("cancelled", "fulfilled")
+# A write whose answer was lost may still be carried out for so long.
+_LANDS_WITHIN = timedelta(hours=1)
 
 # Who is taking what right now, in this process: (person, request).
 _RUNNING: set[tuple[int, int]] = set()
@@ -100,6 +111,20 @@ _MAKING: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = we
 
 def _making() -> asyncio.Lock:
     return _MAKING.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
+
+# A take's lock lives while somebody holds it or waits for it.
+_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, weakref.WeakValueDictionary[int, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def lock(take_id: int) -> asyncio.Lock:
+    """Held from the first question about a take to the last write of its answer. Never asked for
+    under :func:`_making`: that one comes after it."""
+    return _LOCKS.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary()).setdefault(
+        take_id, asyncio.Lock()
+    )
 
 
 # --- Taking ------------------------------------------------------------------------------
@@ -322,8 +347,17 @@ async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, 
 async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
     itself tells what became of it."""
-    await _same_account(db, user, await _of_take(db, take_id))
+    async with lock(take_id):
+        await _same_account(db, user, await _of_take(db, take_id))
+        facts = await _refuse(db, user, take_id)
+    if facts.state == "fulfilled":
+        _refuse_nothing_left()
+    if facts.state != "cancelled":
+        raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.")
+    logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
 
+
+async def _refuse(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
     async def send(token: str) -> None:
         try:
             await drukarmy.refuse(token, take_id)
@@ -334,48 +368,175 @@ async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
                 raise
 
     await ask(db, user, send)
-    facts = await _read_state(db, user, take_id)
-    if facts.state == "fulfilled":
-        _refuse_nothing_left()
-    if facts.state != "cancelled":
-        raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.")
-    logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
+    return (await look(db, user, take_id)).facts
 
 
 async def read(db: AsyncSession, user: User, project_id: int) -> None:
     """Ask DrukArmy how the take of an order stands now, and keep it for whoever reads the order."""
-    await _read_state(db, user, await _own_take(db, user, project_id))
-
-
-async def _read_state(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
-    async def state(token: str) -> tuple[datetime, TakeFacts]:
-        return _now(), take_facts(await drukarmy.take_by_id(token, take_id))
-
-    _, (asked_at, facts) = await ask(db, user, state)
-    # A slow answer never replaces one that was asked for after it, a refusal's above all.
-    # A time still to come is a clock that was set back, not a later reading.
-    read_at = DrukArmyTake.read_at
-    older = or_(read_at.is_(None), read_at <= asked_at, read_at > _now())
-    kept = update(DrukArmyTake).where(DrukArmyTake.da_id == take_id, older)
-    await db.execute(kept.values(**_standing(facts, asked_at)))
-    await db.commit()
-    return facts
+    take_id = await _own_take(db, user, project_id)
+    async with lock(take_id):
+        await look(db, user, take_id)
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+@dataclass(frozen=True)
+class Defects:
+    """What the ratings since the last reading say, in units."""
+
+    found: int = 0  # accepted less than was counted, or than was sent
+    withdrawn: int = 0  # accepted more than was counted
+    hidden: bool = False  # DrukArmy did not show a report: the whole difference is defects
+
+
+@dataclass(frozen=True)
+class Reading:
+    before: str | None  # the state known until now; None – never read
+    facts: TakeFacts
+
+
+async def look(db: AsyncSession, user: User, take_id: int) -> Reading:
+    """Read a take and what was rated of it, and keep what that says. Under the take's :func:`lock`."""
+    known = _known_reports(await _of_take(db, take_id))
+
+    async def state(token: str) -> tuple[TakeFacts, datetime, Defects]:
+        asked_at = _now()
+        facts = take_facts(await drukarmy.take_by_id(token, take_id))
+        return facts, asked_at, await defects(token, facts, known)
+
+    _, (facts, asked_at, found) = await ask(db, user, state)
+    return await keep(db, take_id, facts, asked_at, found)
+
+
+def _known_reports(row: DrukArmyTake | None) -> dict[int, Report] | None:
+    """The reports as they were last read; None – never."""
+    if row is None or row.reports is None:
+        return None
+    return {int(number): (accepted, digest) for number, (accepted, digest) in row.reports.items()}
+
+
+async def defects(token: str, facts: TakeFacts, known: Mapping[int, Report] | None) -> Defects:
+    """What the reports say that are rated, and not as they were known. How many were sent only the
+    report itself tells; without an answer there is no reading at all."""
+    found = withdrawn = 0
+    for number, entry in facts.reports.items() if known is not None else ():
+        accepted, _ = entry
+        if accepted is None or known.get(number) == entry:
+            continue
+        try:
+            raw = await drukarmy.report(token, number)
+        except drukarmy.RequestsRefused as e:
+            if e.reason is not drukarmy.RefusedFor.GONE:
+                raise
+            return Defects(hidden=True)
+        if read_report(raw) != entry:  # rated again since: the take's numbers are of before it
+            raise drukarmy.DrukArmyError(f"report {number}: changed while the take was read")
+        sent = report_sent(raw)
+        counted, _ = known.get(number, (None, ""))
+        found += max(0, (sent if counted is None else min(counted, sent)) - accepted)
+        if counted is not None and accepted > counted and sent > 0:
+            withdrawn += accepted - counted
+    return Defects(found, withdrawn)
+
+
+async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datetime, found: Defects) -> Reading:
+    """Write a reading down. A slow answer never replaces one that was asked for after it, a refusal's
+    above all: the stored numbers are the reading then."""
+    row = await _of_take(db, take_id)
+    if row is None:  # taken on the site, and no order made of it
+        await db.commit()
+        return Reading(None, facts)
+    before, now = row.da_state, _now()
+    # A time still to come is a clock that was set back, not a later reading.
+    if row.read_at is not None and asked_at < row.read_at <= now:
+        newer = replace(
+            facts,
+            state=row.da_state,
+            archived=bool(row.archived),
+            reserved=row.reserved,
+            printed=row.printed,
+            shipped=row.shipped,
+            request_state=row.request_state,
+            reports=_known_reports(row) or {},
+        )
+        await db.commit()
+        return Reading(before, newer)
+    values = {**_standing(facts, asked_at), **_agreement(row, facts, found, now)}
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**values))
+    await db.commit()
+    return Reading(before, facts)
+
+
+async def note(db: AsyncSession, take_id: int, **values: Any) -> None:
+    """Remember something of a take beside its reading: what is about to be sent, what its person was told."""
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**values))
+    await db.commit()
+
+
 def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:
     """What a take's row keeps of the last reading, and when that reading was asked for."""
     return {
         "da_state": facts.state,
+        "archived": facts.archived,
         "reserved": facts.reserved,
         "printed": facts.printed,
         "shipped": facts.shipped,
-        "rated": facts.rated,
+        "request_state": facts.request_state,
+        "reports": {str(number): list(report) for number, report in facts.reports.items()},
         "read_at": asked_at,
     }
+
+
+def _agreement(old: DrukArmyTake, facts: TakeFacts, seen: Defects, now: datetime) -> dict[str, Any]:
+    """What still holds of the numbers both sides stood at, after a reading (spec drukarmy-progress, §3–§4)."""
+    reports, agreed, taken = _known_reports(old), old.agreed, facts.reserved
+    found, withdrawn = seen.found, seen.withdrawn
+    if reports is None:
+        agreed, found, withdrawn = None, 0, 0
+    elif seen.hidden:
+        found = max(0, (agreed or 0) - taken)
+    whole = taken + found  # the number there as if the defects were still in it
+
+    sent = old.sent_reserved
+    if sent is not None and whole == sent:
+        agreed, sent = sent, None
+    elif sent is not None and (whole != old.reserved or old.sent_at is None or now - old.sent_at >= _LANDS_WITHIN):
+        sent = None
+    if agreed is not None:
+        agreed -= found
+    printed = {max((old.printed or 0) - found, facts.shipped)}
+    sent_printed = old.sent_printed
+    if sent_printed is not None:
+        sent_printed = max(sent_printed - found, facts.shipped)
+        printed.add(sent_printed)
+
+    if agreed not in (None, taken) and whole != old.reserved:
+        # Their site sends the taken number its page was opened with beside every printed one.
+        old_page = facts.printed not in printed or taken == old.reserved_before
+        # A take brought back there is one more batch beside what was shipped; a fulfilled one is added to.
+        brought_back = old.da_state != "fulfilled" and (
+            facts.state != old.da_state or (facts.minimum is not None and taken == facts.shipped + facts.minimum)
+        )
+        if facts.reports != reports or old_page or brought_back:
+            agreed = None
+    if withdrawn or facts.state == "cancelled":
+        agreed = None
+    return {
+        "agreed": agreed,
+        "correction": (old.correction or 0) + found - withdrawn,
+        "reserved_before": old.reserved if taken != old.reserved else old.reserved_before,
+        "sent_reserved": sent,
+        "sent_at": old.sent_at if sent is not None else None,
+        "sent_printed": sent_printed,
+    }
+
+
+# What an order made of a take begins without, whatever an older order of it left.
+_ANEW = dict.fromkeys(
+    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at")
+)
 
 
 async def _own_take(db: AsyncSession, user: User, project_id: int) -> int:
@@ -420,7 +581,15 @@ async def order(
 ) -> int:
     """Make the order of a take, whole or not at all; its number. A take that has a live order is
     answered by that one. Its files come after it, with ``authority`` – the person's."""
+    async with lock(take_id):
+        return await _order(db, actor, take_id, wish, authority, from_stock)
+
+
+async def _order(
+    db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukArmyOrderIn, authority: Any, from_stock: bool
+) -> int:
     account = await _account(db, actor.user)
+    asked_at = _now()
     _, (facts, files, pictures) = await ask(db, actor.user, lambda token: _read(token, take_id))
     async with _making():
         made = await db.scalar(
@@ -434,7 +603,7 @@ async def order(
         if not _is_left(facts):
             _refuse_nothing_left()
         try:
-            made, job = await _make(db, actor, authority, account, facts, files, pictures, wish, from_stock)
+            made, job = await _make(db, actor, authority, account, facts, asked_at, files, pictures, wish, from_stock)
         except line_intake.LineIntakeError as e:
             raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
         except (ProductBusy, part_stock.PartStockError, finished_stock.FinishedStockError) as e:
@@ -475,6 +644,7 @@ async def _make(
     authority: Any,
     account: str | None,
     facts: TakeFacts,
+    asked_at: datetime,
     files: list[SpecFile] | None,
     pictures: tuple[str, ...],
     wish: DrukArmyOrderIn,
@@ -533,7 +703,7 @@ async def _make(
     row.request_id, row.request_key = facts.request_id, facts.request_key
     row.user_id, row.account_code = actor.user.id, account
     row.project_id, row.line_id = project.id, intake.line.id
-    for name, value in _standing(facts, _now()).items():
+    for name, value in {**_ANEW, **_standing(facts, asked_at)}.items():
         setattr(row, name, value)
     row.agreed, row.correction = facts.reserved, -facts.shipped
     row.da_variant_id = built.da_variant.id if built.da_variant else None
@@ -640,7 +810,7 @@ async def block(
             read_at=row.read_at,
             line_id=row.line_id,
             wanted=max(0, row.reserved + row.correction),
-            rated=bool(row.rated),
+            rated=any(accepted is not None for accepted, _ in (_known_reports(row) or {}).values()),
             can_refuse=mine and row.da_state not in _OVER,
         ),
         files=files,
