@@ -1594,6 +1594,22 @@
     },
     {
       "site": [
+        "services/drukarmy_restore.py::hold_in_prepared_copy",
+        "raw SQL",
+        "DELETE FROM settings WHERE key = ?"
+      ],
+      "owner_policy": "Outside C parent purge: services/drukarmy_restore.py::hold_in_prepared_copy replaces only the setting that holds DrukArmy's sync, inside the prepared restore copy before it replaces the database; not an application parent deletion"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::resume",
+        "sqlalchemy.delete",
+        "backend.app.models.settings.Settings"
+      ],
+      "owner_policy": "Outside C parent purge: services/drukarmy_sync.py::resume removes the setting that holds DrukArmy's sync after a restore and the marker of its notice, on an administrator's press; no parent has either"
+    },
+    {
+      "site": [
         "services/drukarmy_takes.py::_forget",
         "sqlalchemy.delete",
         "backend.app.models.drukarmy.DrukArmyTake"
@@ -1607,22 +1623,6 @@
         "backend.app.models.settings.Settings"
       ],
       "owner_policy": "Outside C parent purge: services/drukarmy_takes.py::detach_customer forgets the setting that remembers a deleted customer as DrukArmy's, in the customer delete's own transaction; the next order finds the customer by name or makes one"
-    },
-    {
-      "site": [
-        "services/failure_detection_restore.py::deliver_restore_notice",
-        "sqlalchemy.delete",
-        "backend.app.models.settings.Settings"
-      ],
-      "owner_policy": "Outside C parent purge: N26 clears only its private OctoEverywhere restore marker row, in the same transaction that stages the administrators' inbox notice; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "services/failure_detection_restore.py::turn_off_in_prepared_copy",
-        "raw SQL",
-        "DELETE FROM settings WHERE key = ?"
-      ],
-      "owner_policy": "Outside C parent purge: N26 replaces only its private restore marker row inside the prepared restore copy, a file in a worker thread before it replaces the database; not an application parent deletion"
     },
     {
       "site": [
@@ -2399,6 +2399,22 @@
         "row"
       ],
       "owner_policy": "Outside C parent purge: services/queue_sources.py::_collect_locked retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/restore_notice.py::deliver",
+        "sqlalchemy.delete",
+        "backend.app.models.settings.Settings"
+      ],
+      "owner_policy": "Outside C parent purge: services/restore_notice.py::deliver clears only the private marker of a full restore it was named (OctoEverywhere's, N26; DrukArmy's sync), in the same transaction that stages the administrators' inbox notice; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/restore_notice.py::leave",
+        "raw SQL",
+        "DELETE FROM settings WHERE key = ?"
+      ],
+      "owner_policy": "Outside C parent purge: services/restore_notice.py::leave replaces only the private marker it was named, inside the prepared restore copy, a file in a worker thread before it replaces the database; not an application parent deletion"
     },
     {
       "site": [

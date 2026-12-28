@@ -319,6 +319,11 @@
     "title_template": "OctoEverywhere turned off by a restore",
     "body_template": "The restored backup had OctoEverywhere failure detection on. It is off until you turn it on again in Settings → Failure Detection – do so if this is the same farm. The key and the other settings were kept."
   },
+  "drukarmy_sync_held": {
+    "name": "PrintArmy sync paused by a restore",
+    "title_template": "PrintArmy sync paused by a restore",
+    "body_template": "The restored backup holds connections to PrintArmy. BamDude does not ask PrintArmy by itself now: were two farms to use one connection, PrintArmy would close it for both. If the old farm no longer runs, press \"Resume the sync\" in Settings → Network → PrintArmy."
+  },
   "git_backup_not_admitted": {
     "name": "Git backup paused",
     "title_template": "Git backup paused",

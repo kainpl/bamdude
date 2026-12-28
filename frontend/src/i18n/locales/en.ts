@@ -16012,6 +16012,7 @@ export default {
         credentials_reissue_required: "Integration credentials need reissuing",
         external_app_message: 'Message from an external app',
         drukarmy_take: 'PrintArmy request',
+        drukarmy_sync_held: 'PrintArmy sync paused by a restore',
         vp_upload_not_queued: 'Upload through a virtual printer not queued',
         worker_services_blocked: 'Worker service stopped until restart',
         worker_broker_recovery_required: 'Worker broker needs recovery',

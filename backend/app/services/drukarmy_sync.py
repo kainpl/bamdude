@@ -11,7 +11,8 @@ minute, and a number of ours counts only when it has stood still for a minute, w
 two passes through a number nobody meant.
 
 BamDude asks with the connection of who took the request. Whether that person may still be asked for is seen
-before anything goes out (:func:`taker`), for a token's refresh is a request too.
+before anything goes out (:func:`taker`), for a token's refresh is a request too. After a restore it asks
+nothing by itself until an administrator says so (:func:`held`, ``drukarmy_restore``).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core import database
@@ -33,11 +34,13 @@ from backend.app.models.archive import PrintArchive
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
+from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.project import ProjectLineUpdate
 from backend.app.services import cloud_credentials, drukarmy, drukarmy_connection, drukarmy_news, drukarmy_takes
 from backend.app.services.drukarmy_quantity import Move, Sides, decide, ends, printed
 from backend.app.services.drukarmy_reading import TakeFacts
+from backend.app.services.drukarmy_restore import HELD, MARKER
 from backend.app.services.order_line_edit import LineChanged, edit_line
 from backend.app.services.order_metrics import grouped_figures
 from backend.app.services.order_queue import live_archive_conditions
@@ -93,6 +96,21 @@ def _seen(take_id: int, ours: int) -> _Seen:
     if seen is None or seen.ours != ours:
         seen = _SEEN[take_id] = _Seen(ours, _monotonic())
     return seen
+
+
+# --- After a restore -----------------------------------------------------------------------------
+
+
+async def held(db: AsyncSession) -> bool:
+    """Whether BamDude waits for an administrator before it asks DrukArmy anything by itself."""
+    return await db.scalar(select(Settings.id).where(Settings.key == HELD)) is not None
+
+
+async def resume(db: AsyncSession) -> None:
+    """Let it ask again; the first round is at the next pass. What was not told of it yet need not be."""
+    await db.execute(delete(Settings).where(Settings.key.in_((HELD, MARKER))))
+    await db.commit()
+    logger.info("DrukArmy: the sync goes on")
 
 
 # --- Which takes, whose, and where they stand ---------------------------------------------------
@@ -439,6 +457,9 @@ class SyncRuntime:
         async with self._turn:
             if not self._open():
                 return
+            async with database.async_session() as db:
+                if await held(db):
+                    return
             people = await self._lines()
             for user_id in self._due.keys() - people:
                 del self._due[user_id]

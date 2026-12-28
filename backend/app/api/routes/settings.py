@@ -1869,6 +1869,10 @@ async def _restore_backup(
         from backend.app.services.failure_detection_restore import turn_off_in_prepared_copy
 
         await _file_work(turn_off_in_prepared_copy, prepared.path)
+        # Nor does it ask DrukArmy: an old copy would close the connections of the farm that lives on.
+        from backend.app.services.drukarmy_restore import hold_in_prepared_copy
+
+        await _file_work(hold_in_prepared_copy, prepared.path)
         # What lay on the printers when the backup was taken is not what lies there now (reprint spec §10).
         from backend.app.services.printer_file_reuse import clear_in_prepared_copy
 

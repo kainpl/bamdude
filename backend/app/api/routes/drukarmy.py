@@ -6,6 +6,7 @@
     POST /drukarmy/device/cancel  drop the pairing
     GET  /drukarmy/account        ask DrukArmy who this is
     POST /drukarmy/disconnect     forget the connection, then close it at DrukArmy
+    POST /drukarmy/sync/resume    let BamDude ask DrukArmy by itself again after a restore
     GET  /drukarmy/settings       where this person's files go
     PUT  /drukarmy/settings
     GET  /drukarmy/requests           search the requests open to this person
@@ -130,7 +131,10 @@ async def device_cancel(db: AsyncSession = Depends(get_db), user: User = Depends
 
 @router.get("/account", response_model=DrukArmyStatus)
 async def get_account(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
-    """Ask DrukArmy whose account this is, refreshing the connection when it is due."""
+    """Ask DrukArmy whose account this is, refreshing the connection when it is due. The card asks whenever
+    it is opened, so a farm held after a restore answers with what is stored."""
+    if await drukarmy_sync.held(db):
+        return _status(await drukarmy_connection.load(db, user))
     return _status(await drukarmy_connection.account(db, user))
 
 
@@ -138,6 +142,16 @@ async def get_account(db: AsyncSession = Depends(get_db), user: User = Depends(_
 async def disconnect(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     """Forget the connection here, then close it at DrukArmy."""
     return DrukArmyDisconnectResponse(revoked=await drukarmy_connection.disconnect(db, user))
+
+
+@router.post("/sync/resume", status_code=204)
+async def resume_sync(
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.SETTINGS_UPDATE),
+):
+    """After a restore: this is the farm that goes on, and BamDude may ask DrukArmy by itself again."""
+    _a_person(current_user)
+    await drukarmy_sync.resume(db)
 
 
 async def _actor(request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(_person)) -> FolderActor:
@@ -295,9 +309,11 @@ async def read_order(
     current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
 ):
     """The same, once DrukArmy has said how the take stands now and what follows from it was done. Only for
-    who took the request."""
+    who took the request. Held after a restore, it is answered with what is kept."""
     user = _a_person(current_user)
-    await drukarmy_sync.settle(db, await drukarmy_takes.own_take(db, user, project_id))
+    take_id = await drukarmy_takes.own_take(db, user, project_id)
+    if not await drukarmy_sync.held(db):
+        await drukarmy_sync.settle(db, take_id)
     return await _block(request, db, project_id, user)
 
 

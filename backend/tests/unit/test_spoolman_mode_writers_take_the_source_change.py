@@ -151,6 +151,8 @@ NOT_THE_MODE = {
     ("services/drukarmy_connection.py", "_write_for_account"): "the person's DrukArmy columns",
     ("services/drukarmy_connection.py", "disconnect"): "the person's DrukArmy columns",
     ("services/drukarmy_takes.py", "detach_customer"): "which customer stands for DrukArmy",
+    ("services/drukarmy_restore.py", "hold_in_prepared_copy"): "drukarmy_sync_held, in the prepared restore copy",
+    ("services/drukarmy_sync.py", "resume"): "drukarmy_sync_held and the private marker of its notice",
     ("services/archive_cleanup_service.py", "ArchiveCleanupService._stamp_last_run"): "the cleanup's last-run stamps",
     ("services/archive_purge.py", "ArchivePurgeService.set_retention_days"): "the archive trash retention",
     ("services/bambu_cloud_credentials.py", "_persist_renewed"): "the Bambu Cloud token keys",
@@ -158,9 +160,8 @@ NOT_THE_MODE = {
     ("services/connector_submissions.py", "server_identity"): "the connector server id and storage epoch",
     ("services/connector_submissions.py", "stage_storage_epoch"): "the connector storage epoch",
     ("services/email_service.py", "save_smtp_settings"): "the SMTP keys",
-    ("services/failure_detection_restore.py", "deliver_restore_notice"): "the private OctoEverywhere restore marker",
     ("services/failure_detection_restore.py", "turn_off_in_prepared_copy"): (
-        "octoeverywhere_enabled and the private restore marker, in the prepared restore copy"
+        "octoeverywhere_enabled, in the prepared restore copy"
     ),
     ("services/kotushkin.py", "update"): "the Kotushkin connection keys",
     ("services/library_trash.py", "LibraryTrashService.set_retention_days"): "the library trash retention",
@@ -171,6 +172,8 @@ NOT_THE_MODE = {
         "obico_enabled_printers, octoeverywhere_enabled_printers"
     ),
     ("services/oidc_group_sync.py", "lock_oidc_policy"): "the credential anchor row (a no-op write on SQLite)",
+    ("services/restore_notice.py", "deliver"): "the private marker of what a restore turned off",
+    ("services/restore_notice.py", "leave"): "the same marker, in the prepared restore copy",
     ("services/spoolman_usage_history.py", "_stage_source"): "the history-source record, never the mode",
     ("services/user_content_delete.py", "detach_account_rows"): "user_<id>_email_2fa_enabled",
 }

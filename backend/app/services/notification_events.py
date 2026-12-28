@@ -35,6 +35,7 @@ def _e(severity: str, group: str) -> EventMeta:
 EVENT_CATALOG: dict[str, EventMeta] = {
     "git_backup_not_admitted": _e("warning", "system"),
     "octoeverywhere_restore_off": _e("warning", "system"),
+    "drukarmy_sync_held": _e("warning", "system"),
     "credentials_reissue_required": _e("warning", "system"),
     # The worker group (worker group spec §5): a service stopped until BamDude restarts, a broker that needs recovery.
     "worker_services_blocked": _e("error", "system"),
@@ -123,6 +124,7 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "credentials_reissue_required",
         "git_backup_not_admitted",
         "octoeverywhere_restore_off",
+        "drukarmy_sync_held",
         "vp_upload_not_queued",
         "worker_services_blocked",
         "worker_broker_recovery_required",
