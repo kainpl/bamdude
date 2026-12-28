@@ -6,20 +6,23 @@
     POST /drukarmy/device/cancel  drop the pairing
     GET  /drukarmy/account        ask DrukArmy who this is
     POST /drukarmy/disconnect     forget the connection, then close it at DrukArmy
+    GET  /drukarmy/settings       where this person's files go
+    PUT  /drukarmy/settings
     GET  /drukarmy/requests           search the requests open to this person
     GET  /drukarmy/requests/filters   what a section can be narrowed by, and how many it holds
     GET  /drukarmy/requests/{id}      one request
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
-The rules are ``services/drukarmy_connection``'s and ``services/drukarmy_requests``'s.
+The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s and
+``services/drukarmy_folders``'s.
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import RequirePermission, require_media_permission
@@ -28,6 +31,8 @@ from backend.app.core.permissions import Permission
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
     DrukArmyDisconnectResponse,
+    DrukArmyFolderChoice,
+    DrukArmyFolderSetting,
     DrukArmyPairing,
     DrukArmyPollResponse,
     DrukArmyRequestDetail,
@@ -37,8 +42,9 @@ from backend.app.schemas.drukarmy import (
     DrukArmySection,
     DrukArmyStatus,
 )
-from backend.app.services import drukarmy_connection, drukarmy_requests
+from backend.app.services import drukarmy_connection, drukarmy_folders, drukarmy_requests
 from backend.app.services.drukarmy_connection import Connection
+from backend.app.services.library_folder_access import FolderActor, request_actor
 
 router = APIRouter(prefix="/drukarmy", tags=["drukarmy"])
 
@@ -99,6 +105,25 @@ async def get_account(db: AsyncSession = Depends(get_db), user: User = Depends(_
 async def disconnect(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     """Forget the connection here, then close it at DrukArmy."""
     return DrukArmyDisconnectResponse(revoked=await drukarmy_connection.disconnect(db, user))
+
+
+async def _actor(request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(_person)) -> FolderActor:
+    return await request_actor(request, db, user)
+
+
+@router.get("/settings", response_model=DrukArmyFolderSetting)
+async def get_folder_setting(db: AsyncSession = Depends(get_db), actor: FolderActor = Depends(_actor)):
+    return await drukarmy_folders.setting(db, actor)
+
+
+@router.put("/settings", response_model=DrukArmyFolderSetting)
+async def put_folder_setting(
+    choice: DrukArmyFolderChoice, db: AsyncSession = Depends(get_db), actor: FolderActor = Depends(_actor)
+):
+    """Files taken from now on go there; what is somewhere already stays."""
+    await drukarmy_folders.choose(db, actor, choice.kind, choice.folder_id)
+    await db.commit()
+    return await drukarmy_folders.setting(db, actor)
 
 
 # --- Print requests ------------------------------------------------------------

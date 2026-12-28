@@ -2,9 +2,9 @@
 
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DrukArmyPairing(BaseModel):
@@ -46,6 +46,26 @@ class DrukArmyDisconnectResponse(BaseModel):
 
     success: bool = True
     revoked: bool
+
+
+class DrukArmyFolderSetting(BaseModel):
+    """Where this person's DrukArmy files go: a private folder of their own, the farm's shared one, or
+    one they picked. ``path``: the way to it; None when the person does not reach it any more."""
+
+    kind: Literal["own", "shared", "picked"]
+    folder_id: int | None
+    path: str | None
+
+
+class DrukArmyFolderChoice(BaseModel):
+    kind: Literal["own", "shared", "picked"]
+    folder_id: int | None = None
+
+    @model_validator(mode="after")
+    def _picked_names_a_folder(self) -> Self:
+        if self.kind == "picked" and self.folder_id is None:
+            raise ValueError("Choose a folder.")
+        return self
 
 
 # --- Print requests ----------------------------------------------------------

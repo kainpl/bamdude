@@ -25,7 +25,10 @@ and archive doors from :func:`request_actor`; Telegram from its chat.
 
 from __future__ import annotations
 
+import asyncio
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -303,6 +306,62 @@ def new_folder_owner(parent: LibraryFolder | None, actor: FolderActor) -> tuple[
     if actor.user is None:
         return None, True
     return actor.user.id, False
+
+
+def external_directory(parent: LibraryFolder) -> Path:
+    """The directory of a share that something new may be made in. Reads the disk: call it off the loop."""
+    if parent.external_readonly:
+        raise HTTPException(status_code=403, detail="Cannot create a folder in a read-only external folder")
+    if not parent.external_path:
+        raise HTTPException(status_code=400, detail="External folder has no configured path")
+    directory = Path(parent.external_path)
+    if not directory.exists() or not directory.is_dir():
+        raise HTTPException(status_code=400, detail=f"External path is not accessible: {parent.external_path}")
+    if not os.access(directory, os.W_OK):
+        raise HTTPException(status_code=400, detail=f"External path is not writable: {parent.external_path}")
+    return directory
+
+
+def _make_directory(parent: LibraryFolder, name: str, exist_ok: bool) -> Path:
+    directory = external_directory(parent)
+    dest = (directory / name).resolve()  # SEC-PATH-OK: containment guard below raises HTTP 400 on traversal
+    try:
+        dest.relative_to(directory.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid folder name") from None
+    if dest.parent != directory.resolve():
+        # A name with separators would silently nest deeper than asked.
+        raise HTTPException(status_code=400, detail="Invalid folder name")
+    if dest.exists() and not (exist_ok and dest.is_dir()):
+        raise HTTPException(status_code=409, detail="A folder with this name already exists on the share")
+    try:
+        dest.mkdir(exist_ok=exist_ok)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Could not create the directory: {exc}") from None
+    return dest
+
+
+async def make_external_subfolder(parent: LibraryFolder, name: str, *, exist_ok: bool = False) -> LibraryFolder:
+    """A folder inside an external one: a REAL directory on the share, and its row, not added yet.
+
+    An external folder mirrors a real filesystem: a virtual row would be a phantom that looks like
+    part of the NAS while its files live in managed storage. Same gate ladder as uploads into
+    externals (#1112): read-only → 403, broken path → 400. The row has the shape the scanner gives
+    an on-disk subfolder (``library_scan``): the next walk recognises it as its own.
+
+    ``exist_ok`` takes a directory that is there already; a person who names a new folder is told.
+    """
+    dest = await asyncio.to_thread(_make_directory, parent, name, exist_ok)
+    return LibraryFolder(
+        name=name,
+        parent_id=parent.id,
+        is_external=True,
+        external_path=str(dest),
+        external_readonly=False,
+        external_show_hidden=parent.external_show_hidden,
+        created_by_id=None,
+        shared=True,
+    )
 
 
 def folder_flags(

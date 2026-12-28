@@ -42,7 +42,8 @@ class DrukArmySettings(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
     )
-    #: ``own`` · ``shared`` · ``picked`` (then ``folder_id``).
+    #: ``own`` · ``shared`` · ``picked``. ``folder_id`` is the folder itself: of the first two once it was
+    #: found or made, so that a renamed one is still the same.
     folder_kind: Mapped[str] = mapped_column(String(8), nullable=False, default="own")
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("library_folders.id", ondelete="SET NULL"), nullable=True)
 
