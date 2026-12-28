@@ -2,10 +2,9 @@
 
 import json
 import math
-from types import SimpleNamespace
 
 import numpy as np
-import spyrrow
+import platenest.optimization
 from platenest import Options, PackResult, Part, Placement, Zone
 from platenest.bambu3mf import read_project
 from platenest.optimization import _geometry, _valid
@@ -46,12 +45,12 @@ def test_between_seed_angle_publishes_readable_spaced_project(tmp_path, monkeypa
     _validate_project(project, 77)
 
 
-def test_optional_native_failure_publishes_valid_best_and_diagnostic(tmp_path, monkeypatch):
-    def fail(config):
+def test_a_failed_solver_attempt_publishes_valid_best_and_diagnostic(tmp_path, monkeypatch):
+    def fail(items, **kwargs):
         (tmp_path / "finish").touch()
-        raise ValueError("injected recoverable native failure")
+        raise ValueError("injected recoverable failure")
 
-    monkeypatch.setattr(spyrrow, "StripPackingInstance", lambda *a: SimpleNamespace(solve=fail))
+    monkeypatch.setattr(platenest.optimization, "strip", fail)
     result = run(
         stage(tmp_path, [("lid", "fill")], [_printer("p0", 55)], layout={"long_search": True, "rotation_step": -1})
     )

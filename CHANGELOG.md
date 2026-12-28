@@ -130,6 +130,7 @@
 - **«This Week» starts on Monday and «This Month» on the 1st, in your time zone.** The archive's collections counted the week as the last seven days and the month from the 1st by UTC; they now take the calendar week and month in the time zone your browser sends, as the Stats page does. «Last 24 Hours» is unchanged.
 
 - **An emptied search box on the Manyfold tab shows the whole catalogue again** at once, without pressing **Search**.
+- **The denser-layout search of Assemble project fits more copies into the same time.** Filling a plate, it now goes on to the next copy as soon as one more fits, instead of using up every attempt: with quarter turns, a 230 mm plate took 23 L-shaped test brackets in about 40 seconds, where it took 20 before. Not every shape gains – rings stayed at the same count. A failure inside the solver no longer costs the project the layout found so far. The layout library is now platenest 0.3.0. Thanks to @Obramko for the work on the library ([platenest #4](https://github.com/kainpl/platenest/pull/4), [#6](https://github.com/kainpl/platenest/pull/6), [#10](https://github.com/kainpl/platenest/pull/10)).
 
 ### Fixed
 

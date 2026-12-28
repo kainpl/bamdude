@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -333,6 +334,7 @@ def main() -> int:
     request = json.loads(sys.stdin.buffer.readline(16385))
     root = Path(request["root"]).resolve(strict=True)
     os.chdir(root)
+    tempfile.tempdir = str(root)  # the solver's files go with the job, also when the service stops this process
     started = time.monotonic()
     result = run(root, int(request["deadline"]) if request.get("deadline") else None)
     result["pid"] = os.getpid()
