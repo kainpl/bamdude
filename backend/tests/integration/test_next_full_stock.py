@@ -4,8 +4,9 @@ import pytest
 from sqlalchemy import select
 
 from backend.app.models.print_usage_event import EVENT_SPOOL_LOADED
+from backend.app.models.spool import Spool
 from backend.app.models.spool_assignment import SpoolAssignment
-from backend.app.services.auto_stock_spool import claim_on_external_resume, claim_on_insertion
+from backend.app.services.auto_stock_spool import available_filters, claim_on_external_resume, claim_on_insertion
 from backend.app.services.print_usage_journal import load_events
 from backend.app.services.printer_manager import printer_manager
 from backend.tests.integration.test_auto_stock_external_resume import setup
@@ -53,6 +54,9 @@ async def test_one_external_replacement(
     async_client, db_session, printer_factory, tmp_path, monkeypatch, slot, automatic_first
 ):
     p, old, new, archive, pm, state, resume = await setup(db_session, printer_factory, tmp_path, slot)
+    old.weight_used = 0
+    old.last_used = None
+    await db_session.commit()
     monkeypatch.setattr(printer_manager, "get_status", pm.get_status)
     await spool(db_session)
     url = URL + str(p.id)
@@ -72,6 +76,7 @@ async def test_one_external_replacement(
     ] == "no_unambiguous_external_runout"
     assert (await async_client.post(url, json=body(option))).status_code == 409
     assert (await db_session.scalars(select(SpoolAssignment.spool_id))).all() == [new.id]
+    assert not await db_session.scalar(select(Spool.id).where(Spool.id == old.id, *available_filters()))
     rows = await load_events(db_session, p.id, archive.id)
     assert [(e.spool_id, e.layer_num) for e in rows if e.event == EVENT_SPOOL_LOADED] == [(new.id, 140)]
 

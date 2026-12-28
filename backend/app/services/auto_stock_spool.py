@@ -61,6 +61,8 @@ def _external_feed_loaded(state, runout: PrintUsageEvent, printer_model: str | N
 
 
 def available_filters():
+    from backend.app.models.print_usage_event import EVENT_RUNOUT
+
     return [
         Spool.archived_at.is_(None),
         # The ordinary internal create/bulk-create API leaves this optional
@@ -73,6 +75,11 @@ def available_filters():
         Spool.filament_diameter == "1.75",
         func.coalesce(Spool.extra_colors, "") == "",
         Spool.last_used.is_(None),
+        # Consumption is posted at print completion. A reel exhausted on its
+        # first print can otherwise look untouched as soon as it is unbound.
+        ~select(PrintUsageEvent.id)
+        .where(PrintUsageEvent.spool_id == Spool.id, PrintUsageEvent.event == EVENT_RUNOUT)
+        .exists(),
         func.coalesce(Spool.tag_uid, "").in_(["", "0000000000000000"]),
         func.coalesce(Spool.tray_uuid, "").in_(["", "00000000000000000000000000000000"]),
         ~select(SpoolAssignment.id).where(SpoolAssignment.spool_id == Spool.id).exists(),
