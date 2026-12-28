@@ -12,7 +12,7 @@ import { Routes, Route } from 'react-router';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
 import { OrderPage } from '../../../pages/orders/OrderPage';
-import { ORDER } from '../../fixtures/drukarmy';
+import { ASK, ORDER } from '../../fixtures/drukarmy';
 import { makeOrder, mockOrderDetailApi } from '../../fixtures/orderDetail';
 
 const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -95,7 +95,8 @@ describe('OrderView composition', () => {
 
   it('cancels an order PrintArmy expects nothing of through the page’s own confirmation', async () => {
     mockOrderDetailApi(makeOrder({ drukarmy_request_id: 48213 }));
-    const answer = { ...ORDER, take: { ...ORDER.take, state: 'cancelled', reserved: 0, shipped: 0, wanted: 0, can_refuse: false } };
+    const ask = { ...ASK, why: 'nothing_left' as const, theirs: 0, keep: false, adopt: null };
+    const answer = { ...ORDER, take: { ...ORDER.take, state: 'cancelled', reserved: 0, shipped: 0, ask, can_refuse: false } };
     vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(answer);
     vi.spyOn(api, 'drukarmyReadOrder').mockResolvedValue(answer);
     const write = vi.spyOn(api, 'updateOrder');

@@ -3223,6 +3223,20 @@
   "caller_edges": [
     {
       "site": [
+        "api/routes/drukarmy.py::decide_quantity",
+        "backend.app.services.drukarmy_sync.choose"
+      ],
+      "owner_policy": "DrukArmy progress (m333): a person's press adopts DrukArmy's number as a quantity-only edit of the order's line (order_line_edit), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "api/routes/drukarmy.py::prolong_take",
+        "backend.app.services.drukarmy_sync.prolong"
+      ],
+      "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/drukarmy.py::read_order",
         "backend.app.services.drukarmy_sync.settle"
       ],
@@ -3799,6 +3813,34 @@
       "site": [
         "services/drukarmy_sync.py::_move",
         "backend.app.services.drukarmy_sync._apply"
+      ],
+      "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::_pressed",
+        "backend.app.services.drukarmy_sync.settle"
+      ],
+      "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::choose",
+        "backend.app.services.drukarmy_sync._pressed"
+      ],
+      "owner_policy": "DrukArmy progress (m333): a person's press adopts DrukArmy's number as a quantity-only edit of the order's line (order_line_edit), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::choose",
+        "backend.app.services.order_line_edit.edit_line"
+      ],
+      "owner_policy": "DrukArmy progress (m333): a person's press adopts DrukArmy's number as a quantity-only edit of the order's line (order_line_edit), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::prolong",
+        "backend.app.services.drukarmy_sync._pressed"
       ],
       "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },

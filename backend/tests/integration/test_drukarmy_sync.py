@@ -15,6 +15,8 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 
+from backend.app.core.auth import generate_api_key
+from backend.app.models.api_key import APIKey
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.auto_queue import AutoQueueItem
@@ -30,7 +32,8 @@ from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: 
 from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_numbers import Taken, one_clock  # noqa: F401
-from backend.tests.integration.test_drukarmy_takes import API, card, farm, ukrainian  # noqa: F401
+from backend.tests.integration.test_drukarmy_takes import API, card, farm, refused, ukrainian  # noqa: F401
+from backend.tests.integration.test_library_folder_ownership import _make_user
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -140,6 +143,20 @@ class Kept(Taken):
         await self.db.commit()
         decision = decide(stand.sides)
         return (decision.there, decision.here) if decision.move is Move.ASK else None
+
+    async def shown(self, **headers) -> dict:
+        """The take as the order's page is told of it, by what is kept."""
+        path = f"{API}/orders/{self.project}"
+        return self.farm.said(await self.farm.client.get(path, headers=headers))["take"]
+
+    async def presses(self, side: str, headers: dict | None = None, **numbers) -> httpx.Response:
+        """A button of the order's page, with the two numbers it shows."""
+        take = await self.shown()
+        body = {"side": side, "ours": take["ours"], "theirs": take["ask"]["theirs"], **numbers}
+        return await self.farm.client.post(f"{API}/orders/{self.project}/quantity", json=body, headers=headers)
+
+    async def prolongs(self) -> httpx.Response:
+        return await self.farm.client.post(f"{API}/orders/{self.project}/prolong")
 
     def reads(self) -> list[str]:
         """What was asked of PrintArmy since the last call, writes left out."""
@@ -392,6 +409,377 @@ async def test_a_question_answered_by_the_line_itself(kept):
     await kept.sets(18)
     await kept.passes(2)
     assert kept.there.puts == [{"reserved": 18}]
+
+
+# --- what a person presses ------------------------------------------------------------------------------------
+
+
+async def _both(kept):
+    await kept.of()
+    await kept.sets(25)
+    kept.lands(30)
+
+
+async def _lines(kept):
+    await kept.of()
+    await kept.sets(10)
+    await kept.adds(10)
+    kept.lands(30)
+
+
+async def _unsure(kept):
+    await kept.of()
+    kept.there.put(kept.number, archived=True)
+    kept.there.restore(kept.number, 100)
+
+
+async def _closes(kept):
+    await kept.of(ship=8)
+    await kept.sets(5)
+
+
+async def _finished(kept):
+    await kept.of(ship=20)
+    await kept.sets(25)
+
+
+async def _archived(kept):
+    await _finished(kept)
+    kept.there.put(kept.number, archived=True)
+
+
+async def _zero(kept):
+    """5 of 20 went out before the order; the rest of the take is given up on the site."""
+    kept.farm.shows(card(), file("корпус.stl"))
+    kept.number = kept.farm.taken_there(20, state="accepted")
+    kept.there.ship(kept.number, 5)
+    kept.project = (await kept.farm.order(kept.number))["project_id"]
+    kept.lands(5)
+
+
+async def _refused_here(kept):
+    await kept.of()
+    await kept.holds(8, issued=3)
+    kept.lands(5)
+
+
+#: Why it is asked: how it comes to it, what the page is told, and what each side makes of the take and the lines.
+_PRESSES = {
+    "both": (_both, (30, True, 30), ("accepted", 25, [25]), ("accepted", 30, [30])),
+    "lines": (_lines, (30, True, None), ("accepted", 20, [10, 10]), None),
+    "unsure": (_unsure, (100, True, 100), ("accepted", 20, [20]), ("accepted", 100, [100])),
+    "closes": (_closes, (20, True, 20), ("fulfilled", 8, [5]), ("accepted", 20, [20])),
+    "finished": (_finished, (20, True, 20), ("accepted", 25, [25]), ("fulfilled", 20, [20])),
+    "archived": (_archived, (20, True, 20), ("accepted", 25, [25]), ("fulfilled", 20, [20])),
+    "zero": (_zero, (0, True, None), ("accepted", 20, [15]), None),
+    "trouble": (_refused_here, (5, True, 5), ("accepted", 20, [20]), None),
+}
+
+
+@pytest.mark.parametrize("side", ["here", "there"])
+@pytest.mark.parametrize("why", _PRESSES)
+async def test_each_button_does_what_it_says(kept, why, side):
+    comes, (theirs, keep, adopt), here, there = _PRESSES[why]
+    await comes(kept)
+    if side == "there" and there is None:
+        pytest.skip("not offered, or refused: see below")
+    await kept.passes(ROUND)
+    ask = {"theirs": theirs, "keep": keep, "adopt": adopt, "stays_closed": False}
+    assert (await kept.shown())["ask"] == {"why": "finished" if why == "archived" else why, **ask}
+    puts = len(kept.there.puts)
+    shown = kept.farm.said(await kept.presses(side))["take"]
+    state, reserved, lines = here if side == "here" else there
+    take = kept.there.one(kept.number)
+    assert (take["state"], take["reserved"], take["archived"], await kept.quantities()) == (
+        state,
+        reserved,
+        why == "archived" and side == "there",
+        lines,
+    )
+    assert (shown["ask"], shown["trouble"], shown["reserved"]) == (None, None, reserved)
+    assert len([put for put in kept.there.puts[puts:] if "reserved" in put]) == (side == "here")
+    puts = list(kept.there.puts)
+    await kept.passes(2 * ROUND)
+    assert (kept.there.puts, (await kept.shown())["ask"], await kept.quantities()) == (puts, None, lines)
+
+
+async def test_adopting_is_refused_as_an_edit_by_hand_is(kept):
+    await _refused_here(kept)
+    await kept.passes(ROUND)
+    resp = await kept.presses("there")
+    assert (resp.status_code, await kept.quantities()) == (409, [20])
+    assert "не може бути меншою" in resp.json()["detail"]
+
+
+async def test_a_request_with_makers_enough_keeps_the_take_closed(kept):
+    await _finished(kept)
+    kept.there.one(kept.number)["request"]["state"] = "completed"
+    await kept.passes(ROUND)
+    assert (await kept.shown())["ask"]["stays_closed"] is True
+    take = kept.farm.said(await kept.presses("here"))["take"]
+    assert (take["state"], take["reserved"], take["ask"]) == ("fulfilled", 25, None)
+    await kept.passes(2 * ROUND)
+    assert (kept.there.puts, await kept.asks()) == ([{"reserved": 25}], None)
+
+
+async def test_only_a_finished_take_can_stay_closed(kept):
+    await _both(kept)
+    kept.there.one(kept.number)["request"]["state"] = "completed"
+    await kept.passes(ROUND)
+    ask = (await kept.shown())["ask"]
+    assert (ask["why"], ask["stays_closed"]) == ("both", False)
+
+
+@pytest.mark.parametrize(
+    "numbers", [{"ours": 24}, {"theirs": 29}, {"side": "there", "ours": 24}, {"side": "there", "theirs": 29}]
+)
+async def test_other_numbers_than_shown_do_nothing(kept, numbers):
+    await _both(kept)
+    await kept.passes(ROUND)
+    refused(await kept.presses(**{"side": "here", **numbers}), 409, "drukarmy_numbers_changed")
+    assert (kept.there.puts, await kept.quantities(), kept.there.one(kept.number)["reserved"]) == ([], [25], 30)
+
+
+async def test_the_numbers_moved_since_they_were_shown(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    take = await kept.shown()
+    kept.lands(31)
+    refused(await kept.presses("here"), 409, "drukarmy_numbers_changed")
+    assert ((await kept.shown())["ask"]["theirs"], take["ask"]["theirs"]) == (31, 30)
+    kept.lands(25)  # and there is nothing to decide any more
+    refused(await kept.presses("there"), 409, "drukarmy_numbers_changed")
+    assert (kept.there.puts, await kept.quantities()) == ([], [25])
+
+
+async def test_a_side_that_is_not_offered(kept):
+    await _lines(kept)
+    await kept.passes(ROUND)
+    refused(await kept.presses("there"), 409, "drukarmy_numbers_changed")
+    await kept.farm.client.post(f"{API}/takes/{kept.number}/refuse")
+    assert (await kept.shown())["ask"]["why"] == "nothing_left"
+    refused(await kept.presses("here"), 409, "drukarmy_numbers_changed")
+    assert (kept.there.puts, await kept.quantities()) == ([], [10, 10])
+
+
+async def test_a_line_that_moves_under_the_press(kept, monkeypatch):
+    await _both(kept)
+    await kept.passes(ROUND)
+    edit = drukarmy_sync.edit_line
+
+    async def meanwhile(*args, **kwargs):
+        monkeypatch.setattr(drukarmy_sync, "edit_line", edit)
+        await kept.sets(22)
+        await edit(*args, **kwargs)
+
+    monkeypatch.setattr(drukarmy_sync, "edit_line", meanwhile)
+    refused(await kept.presses("there"), 409, "drukarmy_numbers_changed")
+    assert (await kept.quantities(), kept.there.puts) == ([22], [])
+
+
+async def test_a_colleague_decides_with_the_takers_connection(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    headers, colleague = await _make_user(
+        kept.farm.client, username="colleague", permissions=["orders:read", "orders:update"]
+    )
+    assert (await kept.presses("there", headers)).status_code == 200
+    events = await kept.farm.all(ProjectEvent, ProjectEvent.project_id == kept.project)
+    (change,) = [e for e in events if e.kind == "line_changed" and e.payload["changes"].get("quantity") == [25, 30]]
+    assert (change.user_id, change.payload.get("source")) == (colleague, None)
+    await kept.sets(28)
+    kept.lands(33)
+    await kept.passes(ROUND)
+    assert (await kept.presses("here", headers)).status_code == 200
+    assert kept.there.one(kept.number)["reserved"] == 28
+
+
+async def test_who_may_not_decide(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    reader, _ = await _make_user(kept.farm.client, username="reader", permissions=["orders:read", "drukarmy:auth"])
+    raw, hashed, prefix = generate_api_key()
+    owner = {"user_id": kept.user.id, "owner_identity": kept.user.account_identity, "contract_version": 1}
+    rights = {"can_access_cloud": True, "can_read_status": True, "can_control_printer": True}
+    kept.db.add(APIKey(name="k", key_hash=hashed, key_prefix=prefix, enabled=True, **owner, **rights))
+    await kept.db.commit()
+    for path, body in (("quantity", {"side": "here", "ours": 25, "theirs": 30}), ("prolong", None)):
+        for headers in (reader, {"X-API-Key": raw}):
+            request = kept.farm.client.build_request("POST", f"{API}/orders/{kept.project}/{path}", json=body)
+            request.headers.pop("Authorization", None)
+            request.headers.update(headers)
+            assert (await kept.farm.client.send(request)).status_code == 403, (path, headers)
+    assert kept.there.puts == []
+
+
+async def test_who_took_it_has_no_connection(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    assert (await kept.shown())["connected"] is True
+    await kept.db.execute(update(User).values(drukarmy_refresh_token=None, drukarmy_token=None))
+    await kept.db.commit()
+    kept.there.requests.clear()
+    kept.reads()
+    take = await kept.shown()
+    assert (take["connected"], take["ask"]["why"]) == (False, "both")
+    refused(await kept.presses("here"), 409, "drukarmy_taker_disconnected")
+    refused(await kept.prolongs(), 409, "drukarmy_taker_disconnected")
+    assert (kept.reads(), kept.there.requests, kept.there.puts) == ([], [], [])
+
+
+async def test_the_connection_ends_under_a_colleagues_press(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    headers, _ = await _make_user(kept.farm.client, username="colleague", permissions=["orders:read", "orders:update"])
+    kept.there.close_connection()
+    refused(await kept.presses("here", headers), 409, "drukarmy_taker_disconnected")
+    assert ((await kept.shown())["connected"], kept.there.puts) == (False, [])
+
+
+async def test_drukarmy_does_not_take_the_press(kept):
+    await _both(kept)
+    await kept.passes(ROUND)
+    kept.there.changed = lambda number, form: kept.there.error(422, "validation_error")
+    refused(await kept.presses("here"), 409, "drukarmy_change_refused")
+    assert ((await kept.shown())["ask"]["why"], (await kept.row()).sent_reserved) == ("both", None)
+    with pytest.MonkeyPatch.context() as down:
+        down.setattr(kept.there, "fulfillment", lambda request: httpx.Response(502))
+        refused(await kept.presses("here"), 502, "drukarmy_unreachable")
+    del kept.there.changed
+    assert (await kept.presses("here")).status_code == 200
+    assert kept.there.one(kept.number)["reserved"] == 25
+
+
+async def test_an_ordinary_order_has_nothing_to_press(kept):
+    order = Project(name="п", status="active", customer_id=None)
+    kept.db.add(order)
+    await kept.db.commit()
+    body = {"side": "here", "ours": 1, "theirs": 1}
+    for path, sent in (("quantity", body), ("prolong", None)):
+        resp = await kept.farm.client.post(f"{API}/orders/{order.id}/{path}", json=sent)
+        assert resp.status_code == 404, resp.text
+
+
+async def test_prolonging_puts_the_cancellation_off(kept):
+    await kept.of(print_details={"print_weight": 200})
+    await kept.lives(1.5)
+    day = f"{kept.there.clock.now + timedelta(days=0.5):%Y-%m-%d}"
+    assert ((await kept.shown())["cancels_on"], kept.there.puts) == (day, [])
+    take = kept.farm.said(await kept.prolongs())["take"]
+    assert (take["cancels_on"], kept.there.puts) == (None, [{"touch": True}])
+    await kept.lives(0.5)
+    assert (await kept.shown())["cancels_on"] is None
+    await kept.lives(1)
+    later = f"{kept.there.clock.now + timedelta(days=0.5):%Y-%m-%d}"
+    assert (await kept.shown())["cancels_on"] == later
+
+
+# --- what the page is told --------------------------------------------------------------------------------------
+
+
+async def test_a_number_on_its_way(kept):
+    await kept.of()
+    assert (await kept.shown())["sending"] is None
+    await kept.sets(25)
+    kept.reads()
+    shown = await kept.shown()
+    assert (shown["ours"], shown["sending"], shown["ask"], kept.reads()) == (25, 25, None, [])
+    await kept.passes(2)
+    assert (await kept.shown())["sending"] is None
+    kept.there.changed = lambda number, form: kept.there.error(422, "validation_error")
+    await kept.sets(30)
+    await kept.passes(2)
+    shown = await kept.shown()
+    assert (shown["sending"], shown["trouble"]) == (None, "ДрукАрмія не прийняла цю зміну.")
+
+
+async def test_a_change_the_line_will_follow_asks_nobody(kept):
+    await kept.of()
+    kept.lands(30)
+    await kept.read()
+    shown = await kept.shown()
+    assert (shown["reserved"], shown["ours"], shown["ask"], shown["trouble"]) == (30, 20, None, None)
+
+
+async def test_nothing_is_on_its_way_without_a_connection(kept):
+    await kept.of()
+    await kept.sets(25)
+    assert (await kept.shown())["sending"] == 25
+    await kept.db.execute(update(User).values(drukarmy_refresh_token=None, drukarmy_token=None))
+    await kept.db.commit()
+    take = await kept.shown()
+    assert (take["ours"], take["reserved"], take["sending"], take["connected"]) == (25, 20, None, False)
+
+
+async def test_the_trouble_is_said_in_the_readers_language(kept):
+    await kept.of()
+    kept.user.role = "user"
+    kept.user.groups = [Group(name="Makers", permissions=["drukarmy:auth", "orders:read"])]
+    await kept.db.commit()
+    kept.lands(30)
+    await kept.passes(5)
+    said = [(await kept.shown(**{"X-BamDude-Language": lang}))["trouble"] for lang in ("uk", "en")]
+    assert said == [
+        "Той, хто взяв цей запит, не має права змінювати замовлення.",
+        "Who took this request may not change orders.",
+    ]
+    take = await kept.shown()
+    assert (take["ask"]["why"], take["ask"]["adopt"], take["ours"]) == ("trouble", 30, 20)
+
+
+@pytest.mark.parametrize(
+    ("shipped", "issued", "ask"),
+    [
+        (0, 0, ("nothing_left", 0, None)),
+        (5, 0, ("cancelled", 5, 5)),
+        (5, 7, ("cancelled", 7, 7)),
+        (0, 20, None),
+    ],
+)
+async def test_a_take_given_back(kept, shipped, issued, ask):
+    await kept.of(ship=shipped)
+    await kept.db.execute(update(ProjectLine).values(issued=issued))
+    await kept.db.commit()
+    assert (await kept.farm.refuse(kept.number)).status_code == 204
+    shown = (await kept.shown())["ask"]
+    assert (shown and (shown["why"], shown["theirs"], shown["adopt"])) == ask
+    assert not (shown and shown["keep"])
+    if ask and ask[2]:
+        assert (await kept.presses("there")).status_code == 200
+        assert (await kept.quantities(), (await kept.shown())["ask"]) == ([ask[2]], None)
+    await kept.becomes("completed")
+    assert (await kept.shown())["ask"] is None
+
+
+async def test_a_take_given_back_whose_line_is_gone(kept):
+    await kept.of()
+    (line,) = await kept.lines()
+    await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
+    assert ((await kept.shown())["ours"], (await kept.shown())["ask"]) == (None, None)
+    await kept.farm.refuse(kept.number)
+    assert (await kept.shown())["ask"]["why"] == "nothing_left"
+
+
+async def test_a_completed_order_is_asked_for_more(kept):
+    await kept.of(ship=5)
+    await kept.becomes("completed")
+    kept.lands(30)
+    await kept.opens()
+    ask = (await kept.shown())["ask"]
+    assert (ask["why"], ask["theirs"], ask["keep"], ask["adopt"]) == ("reopen", 30, False, None)
+    refused(await kept.presses("there"), 409, "drukarmy_numbers_changed")
+    kept.there.ship(kept.number, 25)
+    await kept.opens()
+    assert (await kept.shown())["ask"] is None
+
+
+async def test_why_the_two_numbers_differ(kept):
+    await kept.of(ship=10)
+    assert (await kept.shown())["correction"] == 0
+    kept.there.rate(kept.report, "mediocre", 8)
+    await kept.opens()
+    take = await kept.shown()
+    assert (take["reserved"], take["correction"], take["ours"], take["ask"]) == (18, 2, 20, None)
 
 
 # --- a take that is over ----------------------------------------------------------------------------------

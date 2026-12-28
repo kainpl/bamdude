@@ -47,7 +47,8 @@ class Sides:
 @dataclass(frozen=True)
 class Decision:
     move: Move
-    #: What «as here» makes of ``reserved``; None – only giving the take back does it.
+    #: What «as here» makes of ``reserved``; None – only giving the take back does it. A move of theirs has
+    #: it too, for the line may refuse the move.
     there: int | None = None
     #: What «as at DrukArmy» makes of the line; None – not offered.
     here: int | None = None
@@ -84,7 +85,7 @@ def decide(sides: Sides) -> Decision:
         if closes:
             return ask("closes")
         return ask("finished") if sides.archived else Decision(Move.SEND, there=there)
-    return ask("lines") if adopted is None else Decision(Move.APPLY, here=here)
+    return ask("lines") if adopted is None else Decision(Move.APPLY, there=sent, here=here)
 
 
 def printed(covered: int, reported: int, reserved: int, shipped: int, correction: int, sent: int | None) -> int | None:

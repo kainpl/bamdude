@@ -484,7 +484,8 @@ async def test_two_readings_at_once_wait_for_each_other(taken):
     taken.there.before[f"{REPORTS}/{taken.report}"] = slowly
     path = f"{API}/orders/{taken.project}/read"
     both = await asyncio.gather(*(taken.farm.client.post(path) for _ in range(2)))
-    assert [taken.farm.said(resp)["take"]["wanted"] for resp in both] == [20, 20]
+    said = [taken.farm.said(resp)["take"] for resp in both]
+    assert [take["reserved"] + take["correction"] for take in said] == [20, 20]
     assert await taken.stand() == (18, 2)
 
 

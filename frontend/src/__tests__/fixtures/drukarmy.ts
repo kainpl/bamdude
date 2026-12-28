@@ -1,5 +1,5 @@
 /** A print request, a take of it and its order, as the server answers. */
-import type { DrukArmyOrder, DrukArmyRequest, DrukArmyUnorderedTake } from '../../api/client';
+import type { DrukArmyAsk, DrukArmyOrder, DrukArmyRequest, DrukArmyUnorderedTake } from '../../api/client';
 
 export const text = (uk: string | null, en: string | null = null) => ({ uk, en });
 
@@ -65,11 +65,30 @@ export const ORDER: DrukArmyOrder = {
   options,
   taken_by: 'ira',
   mine: true,
-  take: { take_id: 900, state: 'accepted', reserved: 20, printed: 7, shipped: 5, read_at: '2026-12-01T10:00:00', line_id: 10, wanted: 20, rated: false, can_refuse: true },
+  take: {
+    take_id: 900,
+    state: 'accepted',
+    reserved: 20,
+    printed: 7,
+    shipped: 5,
+    read_at: '2026-12-01T10:00:00',
+    ours: 20,
+    correction: 0,
+    ask: null,
+    sending: null,
+    trouble: null,
+    cancels_on: null,
+    connected: true,
+    can_refuse: true,
+  },
   files: [
     { ...file, name: 'case.stl', qty: 1, state: 'ready', library_file_id: 71 },
     { ...file, name: 'bush.stl', qty: 4, state: 'ready', library_file_id: null },
   ],
   notes: [],
   can_retry: false,
+  sync_held: false,
 };
+
+/** Both sides changed: the order asks for 20 and DrukArmy for 16. */
+export const ASK: DrukArmyAsk = { why: 'both', theirs: 16, keep: true, adopt: 16, stays_closed: false };

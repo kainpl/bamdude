@@ -18,10 +18,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from backend.app.core.auth import generate_api_key
 from backend.app.models.api_key import APIKey
+from backend.app.models.drukarmy import DrukArmyTake
 from backend.app.models.notification_template import NotificationTemplate
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
@@ -157,6 +158,27 @@ async def test_the_page_is_still_only_of_who_took_it(held):
     other, _ = await _make_user(held.farm.client, username="hers", permissions=["orders:read", "drukarmy:auth"])
     resp = await held.farm.client.post(f"{API}/orders/{held.project}/read", headers=other)
     assert resp.status_code == 403, resp.text
+
+
+async def test_the_pages_say_so(held):
+    async def said() -> tuple[bool, bool, int | None]:
+        account = held.farm.said(await held.farm.client.get(f"{API}/account"))
+        order = held.farm.said(await held.farm.client.get(f"{API}/orders/{held.project}"))
+        assert order["take"]["ours"] == 25
+        return account["sync_held"], order["sync_held"], order["take"]["sending"]
+
+    assert await said() == (True, True, None)
+    assert (await resumes(held)).status_code == 204
+    assert await said() == (False, False, 25)
+
+
+async def test_a_question_from_before_the_copy_can_be_answered(held):
+    held.lands(30)
+    await held.db.execute(update(DrukArmyTake).values(reserved=30))
+    await held.db.commit()
+    order = held.farm.said(await held.presses("here"))
+    assert (order["sync_held"], order["take"]["ask"], order["take"]["reserved"]) == (True, None, 25)
+    assert held.there.puts == [{"reserved": 25}]
 
 
 async def test_what_a_person_presses_works(held):

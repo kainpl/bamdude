@@ -28,7 +28,7 @@ from backend.app.services.notification_service import notification_service
 from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
-from backend.tests.integration.test_drukarmy_sync import ROUND, Kept, kept  # noqa: F401
+from backend.tests.integration.test_drukarmy_sync import ROUND, Kept, _both, kept  # noqa: F401
 from backend.tests.integration.test_drukarmy_takes import API, card, farm, ukrainian  # noqa: F401
 from backend.tests.integration.test_library_folder_ownership import _make_user
 
@@ -315,6 +315,29 @@ async def test_a_connection_that_ended_under_a_changed_line_is_told(kept):  # no
     kept.there.close_connection()
     await kept.passes(1)
     assert await headlines(kept) == ["підключення скінчилося"]
+
+
+async def test_a_connection_that_ended_under_a_press_is_told_to_its_person(kept):  # noqa: F811
+    await _both(kept)
+    await kept.passes(ROUND)
+    asked = await headlines(kept)
+    pressed = {"side": "here", "ours": 25, "theirs": 30}
+    hers, _ = await _make_user(kept.farm.client, username="hers", permissions=["orders:read", "orders:update"])
+    kept.there.close_connection()
+    assert (await kept.presses("here", hers)).json()["detail"]["error"] == "drukarmy_taker_disconnected"
+    assert await headlines(kept) == [*asked, "підключення скінчилося"]
+    # Nobody is asked for again with it, whoever presses.
+    resp = await kept.farm.client.post(f"{API}/orders/{kept.project}/quantity", json=pressed)
+    assert (resp.status_code, len(await inbox(kept))) == (409, len(asked) + 1)
+
+
+async def test_who_pressed_reads_of_the_end_at_once(kept):  # noqa: F811
+    await _both(kept)
+    await kept.passes(ROUND)
+    asked = await headlines(kept)
+    kept.there.close_connection()
+    assert (await kept.presses("here")).json()["detail"]["error"] == "drukarmy_taker_disconnected"
+    assert await headlines(kept) == asked
 
 
 # --- to whom ------------------------------------------------------------------------------------------

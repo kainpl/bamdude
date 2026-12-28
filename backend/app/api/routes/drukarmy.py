@@ -16,6 +16,8 @@
     GET  /drukarmy/takes              what this person took and has no order for
     POST /drukarmy/takes/{id}/order   make the order of one
     GET  /drukarmy/orders/{id}        what an order knows of its request; null for an ordinary one
+    POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
+    POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
     POST /drukarmy/orders/{id}/files  load what is missing of its files
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
@@ -46,6 +48,7 @@ from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
+    DrukArmyDecision,
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
@@ -89,7 +92,7 @@ async def _person(current_user: User | None = RequirePermission(Permission.DRUKA
     return _a_person(current_user)
 
 
-def _status(conn: Connection) -> DrukArmyStatus:
+async def _status(db: AsyncSession, conn: Connection) -> DrukArmyStatus:
     pairing = None
     if conn.pairing and not conn.connected and conn.user_code and conn.uri:
         pairing = DrukArmyPairing(user_code=conn.user_code, verification_uri=conn.uri, expires_in=conn.pairing_seconds)
@@ -102,19 +105,20 @@ def _status(conn: Connection) -> DrukArmyStatus:
         valid_until=conn.valid_until,
         pairing=pairing,
         pairing_expired=conn.pairing_expired,
+        sync_held=await drukarmy_sync.held(db),
     )
 
 
 @router.get("/status", response_model=DrukArmyStatus)
 async def get_status(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     """What is stored, without asking DrukArmy."""
-    return _status(await drukarmy_connection.load(db, user))
+    return await _status(db, await drukarmy_connection.load(db, user))
 
 
 @router.post("/device/start", response_model=DrukArmyStatus)
 async def device_start(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     """Start connecting; the answer carries the code to approve."""
-    return _status(await drukarmy_connection.start(db, user))
+    return await _status(db, await drukarmy_connection.start(db, user))
 
 
 @router.post("/device/poll", response_model=DrukArmyPollResponse)
@@ -126,7 +130,7 @@ async def device_poll(db: AsyncSession = Depends(get_db), user: User = Depends(_
 @router.post("/device/cancel", response_model=DrukArmyStatus)
 async def device_cancel(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
     await drukarmy_connection.cancel(db, user)
-    return _status(await drukarmy_connection.load(db, user))
+    return await _status(db, await drukarmy_connection.load(db, user))
 
 
 @router.get("/account", response_model=DrukArmyStatus)
@@ -134,8 +138,8 @@ async def get_account(db: AsyncSession = Depends(get_db), user: User = Depends(_
     """Ask DrukArmy whose account this is, refreshing the connection when it is due. The card asks whenever
     it is opened, so a farm held after a restore answers with what is stored."""
     if await drukarmy_sync.held(db):
-        return _status(await drukarmy_connection.load(db, user))
-    return _status(await drukarmy_connection.account(db, user))
+        return await _status(db, await drukarmy_connection.load(db, user))
+    return await _status(db, await drukarmy_connection.account(db, user))
 
 
 @router.post("/disconnect", response_model=DrukArmyDisconnectResponse)
@@ -287,7 +291,7 @@ async def refuse_take(take_id: Number, db: AsyncSession = Depends(get_db), user:
 
 async def _block(request: Request, db: AsyncSession, project_id: int, user: User) -> DrukArmyOrder | None:
     scope = await library_name_scope(request, db, user)
-    return await drukarmy_takes.block(db, project_id, user, lambda file: file_name_visible(file, user, scope))
+    return await drukarmy_sync.block(db, project_id, user, lambda file: file_name_visible(file, user, scope))
 
 
 @router.get("/orders/{project_id}", response_model=DrukArmyOrder | None)
@@ -314,6 +318,37 @@ async def read_order(
     take_id = await drukarmy_takes.own_take(db, user, project_id)
     if not await drukarmy_sync.held(db):
         await drukarmy_sync.settle(db, take_id)
+    return await _block(request, db, project_id, user)
+
+
+async def _changer(
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE),
+) -> User:
+    """Whoever may change the order's quantity decides about it, with the connection of who took the request."""
+    return _a_person(current_user)
+
+
+@router.post("/orders/{project_id}/quantity", response_model=DrukArmyOrder | None)
+async def decide_quantity(
+    project_id: Number,
+    decision: DrukArmyDecision,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_changer),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """Answer the question the order's page asks: both sides become the order's quantity or DrukArmy's."""
+    numbers = {"ours": decision.ours, "theirs": decision.theirs}
+    await drukarmy_sync.choose(db, user, creds, project_id, decision.side, **numbers)
+    return await _block(request, db, project_id, user)
+
+
+@router.post("/orders/{project_id}/prolong", response_model=DrukArmyOrder | None)
+async def prolong_take(
+    project_id: Number, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(_changer)
+):
+    """Tell DrukArmy that the take is in work, so that it does not cancel it."""
+    await drukarmy_sync.prolong(db, user, project_id)
     return await _block(request, db, project_id, user)
 
 

@@ -60,6 +60,7 @@ export const ORDER_VIEW_KEYS = [
   // spec workshop-order-queue: the order's queue section — a plan enqueue, a
   // line change or a status change moves what the order has waiting.
   'project-queue',
+  'drukarmyOrder', // what the take of an order's request asks of its lines
   'order-forecast', 'orders-forecast', // spec 2026-09-06: the ETA moves with the plan
   'order-draft-forecast', 'order-draft-filament',
   'order-filament', 'orders-filament', // spec 2026-09-07: the need moves with the plan

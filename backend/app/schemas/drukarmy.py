@@ -36,6 +36,8 @@ class DrukArmyStatus(BaseModel):
     valid_until: datetime | None = None
     pairing: DrukArmyPairing | None = None
     pairing_expired: bool = False
+    #: After a restore BamDude asks DrukArmy nothing by itself until an administrator lets it go on.
+    sync_held: bool = False
 
 
 class DrukArmyPollResponse(BaseModel):
@@ -294,8 +296,43 @@ class DrukArmyOrderFile(BaseModel):
     params: PartPrintParams | None = None
 
 
+class DrukArmyAsk(BaseModel):
+    """What a person decides between two quantities, in the order's units."""
+
+    #: How it came to it: ``drukarmy_quantity``'s reasons; ``trouble`` – the line refused theirs; and of a take
+    #: that is over or an order that is: ``cancelled``, ``nothing_left``, ``reopen``.
+    why: Literal[
+        "both",
+        "lines",
+        "unsure",
+        "closes",
+        "finished",
+        "zero",
+        "trouble",
+        "cancelled",
+        "nothing_left",
+        "reopen",
+    ]
+    #: What DrukArmy asks of the order.
+    theirs: int
+    #: The order's quantity may be sent there; False – only giving the take back does it.
+    keep: bool
+    #: What DrukArmy's quantity makes of the line; None – which line, or whether, is the person's to say.
+    adopt: int | None
+    #: The request has its makers: the number is added to the take, and it stays over there.
+    stays_closed: bool = False
+
+
+class DrukArmyDecision(BaseModel):
+    """The two numbers are the ones the page showed: with others nothing is done."""
+
+    side: Literal["here", "there"]
+    ours: int
+    theirs: int
+
+
 class DrukArmyOrderTake(BaseModel):
-    """How the take of an order stood at DrukArmy when it was last read."""
+    """How the take of an order stood at DrukArmy when it was last read, and the order beside it."""
 
     take_id: int
     state: str  # application / accepted / rejected – in work; fulfilled / cancelled – over
@@ -303,11 +340,20 @@ class DrukArmyOrderTake(BaseModel):
     printed: int
     shipped: int
     read_at: datetime | None
-    #: The order's line, and the quantity the take asks of it now; 0 – nothing is left for the order.
-    line_id: int | None
-    wanted: int
-    #: A recipient has rated a shipment, so a smaller number may be what they found defective.
-    rated: bool
+    #: What the order's lines ask for; None – no line of the take's product is left.
+    ours: int | None
+    #: Why the order asks for more than DrukArmy (defects, which nobody prints again) or, below zero, for
+    #: less (what went out before the order was made).
+    correction: int
+    ask: DrukArmyAsk | None
+    #: The number on its way to DrukArmy, its own.
+    sending: int | None
+    #: Why a side did not take the other's number.
+    trouble: str | None
+    #: The day after which DrukArmy cancels a take nobody seems to work on.
+    cancels_on: date | None
+    #: BamDude can reach DrukArmy for who took it.
+    connected: bool
     #: It is not over, and this person may give it back.
     can_refuse: bool
 
@@ -326,6 +372,7 @@ class DrukArmyOrder(BaseModel):
     notes: list[dict[str, Any]]
     #: Something is missing, and this person may ask for it again.
     can_retry: bool
+    sync_held: bool
 
 
 class DrukArmyUnorderedTake(BaseModel):

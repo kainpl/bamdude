@@ -283,6 +283,7 @@ class TestPairing:
             "valid_until": None,
             "pairing": None,
             "pairing_expired": False,
+            "sync_held": False,
         }
         started = (await async_client.post(f"{API}/device/start")).json()
         assert started["pairing"]["user_code"] == "ABCD-0001"

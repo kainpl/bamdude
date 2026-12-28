@@ -1,12 +1,12 @@
 /** The DrukArmy block of an order: the request, how far its files are, and what a person should know. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { focusManager } from '@tanstack/react-query';
+import { focusManager, useQuery } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 
-import { api, type DrukArmyNote, type DrukArmyOrder, type Order } from '../../api/client';
+import type { DrukArmyAsk, DrukArmyNote, DrukArmyOrder, Order } from '../../api/client';
 import { OrderDrukarmy } from '../../components/drukarmy/OrderDrukarmy';
-import { ORDER } from '../fixtures/drukarmy';
+import { ASK, ORDER } from '../fixtures/drukarmy';
 import { makeLine, makeOrder } from '../fixtures/orderDetail';
 import { server } from '../mocks/server';
 import { render } from '../utils';
@@ -35,6 +35,22 @@ const stands = (over: Partial<DrukArmyOrder['take']>, more: Partial<DrukArmyOrde
   ...more,
   take: { ...ORDER.take, ...over },
 });
+/** Two quantities, and what a person may do about them. */
+const asks = (ask: Partial<DrukArmyAsk> = {}, take: Partial<DrukArmyOrder['take']> = {}, more: Partial<DrukArmyOrder> = {}) =>
+  stands({ ask: { ...ASK, ...ask }, ...take }, more);
+/** Answers the button that decides, and keeps what it sent. */
+function decides(answer: DrukArmyOrder | [number, string]) {
+  const posted: unknown[] = [];
+  server.use(
+    http.post('/api/v1/drukarmy/orders/12/quantity', async ({ request }) => {
+      posted.push(await request.json());
+      return Array.isArray(answer)
+        ? HttpResponse.json({ detail: { error: 'x', message: answer[1] } }, { status: answer[0] })
+        : HttpResponse.json(answer);
+    }),
+  );
+  return posted;
+}
 /** What PrintArmy says when the taker's own page asks it. */
 const live = (answer: DrukArmyOrder | [number, string]) =>
   server.use(
@@ -59,6 +75,7 @@ const files = (...states: Partial<DrukArmyOrder['files'][number]>[]) => ({
   files: states.map((file, index) => ({ ...ORDER.files[0], name: `part ${index}.stl`, library_file_id: null, ...file })),
 });
 const block = () => screen.findByTestId('order-drukarmy');
+const buttons = (shown: HTMLElement) => within(shown).queryAllByRole('button').map((button) => button.textContent);
 
 beforeEach(() => {
   asked = 0;
@@ -255,138 +272,246 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByText(`${words} · 20 taken · 7 printed · 5 shipped`)).toBeInTheDocument();
   });
 
-  it('offers the quantity PrintArmy has now, and writes it only on the press', async () => {
+  it('says nothing of a quantity both sides agree on', async () => {
     serve(ORDER);
-    live(stands({ reserved: 10, printed: 0, shipped: 0, wanted: 10 }));
-    const update = vi.spyOn(api, 'updateOrderLine').mockResolvedValue(makeOrder({ id: 12 }));
+    live(ORDER);
     show();
-    const change = await screen.findByRole('button', { name: 'Change to 10' });
+    await waitFor(() => expect(read).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(await block()).not.toHaveTextContent(/By PrintArmy|expects nothing|defective|before the order|Sending|cancels/);
+    expect(buttons(await block())).toEqual([REFUSE]);
+  });
+
+  it.each([
+    ['Keep 20 as here', 'here'],
+    ['Use 16 as at PrintArmy', 'there'],
+  ])('answers "%s" with the two numbers it shows', async (label, side) => {
+    serve(asks());
+    live(asks());
+    const posted = decides(ORDER);
+    show();
+    const button = await screen.findByRole('button', { name: label });
+    expect(await block()).toHaveTextContent('By PrintArmy this order needs 16, and it asks for 20.');
+    expect(posted).toEqual([]);
+    serve(ORDER);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByText(/^By PrintArmy/)).toBeNull());
+    expect(posted).toEqual([{ side, ours: 20, theirs: 16 }]);
+  });
+
+  it('says why nothing was done, and shows the numbers as they are now', async () => {
+    serve(asks());
+    live(asks());
+    decides([409, 'The numbers have changed since.']);
+    show();
+    const button = await screen.findByRole('button', { name: 'Use 16 as at PrintArmy' });
+    serve(asks({ theirs: 18, adopt: 18 }));
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The numbers have changed since.');
+    expect(await screen.findByRole('button', { name: 'Use 18 as at PrintArmy' })).toBeEnabled();
+  });
+
+  const NEEDS = 'By PrintArmy this order needs 16, and it asks for 20.';
+  const SEVERAL = 'The order has several lines of this product: change the quantity in one of them.';
+  it.each<[string, Partial<DrukArmyAsk>, Partial<DrukArmyOrder['take']>, string[], string[]]>([
+    ['our number would close the take', { why: 'closes' }, {}, [NEEDS], ['Close the take at what was shipped', 'Use 16 as at PrintArmy']],
+    ['the take is finished', { why: 'finished' }, {}, [NEEDS], ['Raise the take to 20', 'Use 16 as at PrintArmy']],
+    [
+      'the take stays finished',
+      { why: 'finished', stays_closed: true },
+      {},
+      [NEEDS, 'The request has its makers already, so PrintArmy takes the number and leaves the take done. The rest can be shipped with this same take all the same.'],
+      ['Raise the take to 20', 'Use 16 as at PrintArmy'],
+    ],
+    ['the order has several lines', { why: 'lines', adopt: null }, {}, [NEEDS, SEVERAL], ['Keep 20 as here']],
+    ['a finished take has several lines', { why: 'finished', adopt: null }, {}, [NEEDS, SEVERAL], ['Raise the take to 20']],
+    [
+      'nothing is left for the order',
+      { why: 'zero', theirs: 0, adopt: null },
+      {},
+      ['By PrintArmy this order needs 0, and it asks for 20.'],
+      ['Keep 20 as here', 'Cancel order'],
+    ],
+    [
+      'the line refused the number',
+      { why: 'trouble' },
+      { trouble: 'The quantity cannot go below what is issued (18)' },
+      [NEEDS, 'The quantity cannot go below what is issued (18)'],
+      ['Keep 20 as here', 'Use 16 as at PrintArmy'],
+    ],
+    ['the take was given back', { why: 'cancelled', keep: false }, { state: 'cancelled' }, [NEEDS], ['Change to 16']],
+    ['the take of several lines was given back', { why: 'cancelled', keep: false, adopt: null }, { state: 'cancelled' }, [NEEDS, SEVERAL], []],
+    [
+      'nothing is left of the take',
+      { why: 'nothing_left', theirs: 0, keep: false, adopt: null },
+      { state: 'cancelled', ours: null },
+      ['PrintArmy expects nothing more from this order.'],
+      ['Cancel order'],
+    ],
+    ['more was taken after the order was completed', { why: 'reopen', keep: false, adopt: null }, {}, [NEEDS], ['Reopen the order']],
+  ])('when %s, says so and offers what can be done', async (_when, ask, take, words, offered) => {
+    const answer = asks(ask, { can_refuse: false, ...take });
+    serve(answer);
+    live(answer);
+    show();
+    for (const said of words) expect(await screen.findByText(said)).toBeInTheDocument();
     const shown = await block();
-    expect(shown).toHaveTextContent('By PrintArmy this order needs 10, and it asks for 20.');
-    expect(update).not.toHaveBeenCalled();
-    fireEvent.click(change);
-    await waitFor(() => expect(update).toHaveBeenCalledWith(12, 10, { quantity: 10 }));
+    await waitFor(() => expect(buttons(shown)).toEqual(offered));
+    if (!words.includes(SEVERAL)) expect(shown).not.toHaveTextContent('several lines');
+    if (!ask.stays_closed) expect(shown).not.toHaveTextContent('has its makers');
   });
 
-  it('says why the quantity was not changed', async () => {
-    serve(ORDER);
-    live(stands({ wanted: 10 }));
-    vi.spyOn(api, 'updateOrderLine').mockRejectedValue(new Error('The quantity cannot go below what is issued (12)'));
+  it.each([true, false])('says that the take can only be given back, to who took it: %s', async (mine) => {
+    const answer = asks({ why: 'closes', keep: false }, { can_refuse: mine }, { mine });
+    serve(answer);
+    live(answer);
     show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Change to 10' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('cannot go below what is issued (12)');
+    expect(
+      await screen.findByText(
+        mine ? 'A number does not close this take, it can only be given back.' : 'A number does not close this take, and only ira can give it back.',
+      ),
+    ).toBeInTheDocument();
+    const adopt = 'Use 16 as at PrintArmy';
+    await waitFor(async () => expect(buttons(await block())).toEqual(mine ? [REFUSE, adopt] : [adopt]));
   });
 
-  // PrintArmy takes defects off its own numbers; whoever shipped has done their part.
-  it.each<[string, Partial<DrukArmyOrder['take']>]>([
-    ['a part of it', { state: 'fulfilled', reserved: 17, printed: 17, shipped: 17, wanted: 17 }],
-    ['all of it', { state: 'fulfilled', reserved: 0, printed: 0, shipped: 0, wanted: 0 }],
-    ['a part of the first lot', { reserved: 18, printed: 8, shipped: 8, wanted: 18 }],
-    ['the whole first lot', { reserved: 10, printed: 0, shipped: 0, wanted: 10 }],
-  ])('asks nothing of the order when the recipient found %s defective', async (_what, take) => {
-    const rated = stands({ ...take, rated: true });
-    serve(rated);
-    live(rated);
+  it.each<[string, Partial<DrukArmyAsk>, 'cancel' | 'reopen']>([
+    ['Cancel order', { why: 'nothing_left', keep: false, adopt: null }, 'cancel'],
+    ['Cancel order', { why: 'zero', adopt: null }, 'cancel'],
+    ['Reopen the order', { why: 'reopen', keep: false, adopt: null }, 'reopen'],
+  ])('leaves "%s" to the page of the order', async (label, ask, action) => {
+    serve(asks(ask));
+    live(asks(ask));
     show();
+    fireEvent.click(await screen.findByRole('button', { name: label }));
+    expect(onOrderAction.mock.calls).toEqual([[action]]);
+  });
+
+  it('offers nothing to who may not change orders', async () => {
+    const answer = asks({ why: 'lines', adopt: null }, { can_refuse: false, cancels_on: '2026-12-30' });
+    serve(answer);
+    live(answer);
+    show({}, false);
+    expect(await screen.findByText(NEEDS)).toBeInTheDocument();
     await waitFor(() => expect(read).toBe(1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(await block()).toHaveTextContent(`${take.reserved} taken · ${take.printed} printed · ${take.shipped} shipped`);
-    expect(await block()).not.toHaveTextContent(/By PrintArmy|PrintArmy expects/);
-    expect(screen.queryByRole('button', { name: /^Change to|^Cancel order/ })).toBeNull();
+    expect(await block()).toHaveTextContent('PrintArmy cancels the take');
+    expect(buttons(await block())).toEqual([]);
+    expect(await block()).not.toHaveTextContent('several lines');
   });
 
-  it('still says when more was taken after a shipment was rated', async () => {
-    serve(ORDER);
-    live(stands({ reserved: 30, printed: 20, shipped: 20, wanted: 30, rated: true }));
+  it.each<[string, Partial<DrukArmyOrder>, string]>([
+    ['who took it', {}, 'BamDude no longer follows this take: connect PrintArmy again in Settings.'],
+    ['a colleague', { mine: false, taken_by: 'ira' }, 'BamDude no longer follows this take: ira has to connect PrintArmy again.'],
+    ['anybody, when the taker is deleted', { mine: false, taken_by: null }, 'BamDude no longer follows this take: whoever took it is gone.'],
+  ])('names who has to connect to %s, and offers what needs no connection', async (_who, over, words) => {
+    const answer = asks({ why: 'zero', adopt: null }, { connected: false, cancels_on: '2026-12-30' }, over);
+    serve(answer);
     show();
-    expect(await screen.findByRole('button', { name: 'Change to 30' })).toBeInTheDocument();
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(buttons(await block())).toEqual(['Cancel order']);
+    expect(read).toBe(0);
   });
 
-  it('offers to cancel the order when nothing is left of the take', async () => {
-    serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 0, printed: 0, shipped: 0, wanted: 0, can_refuse: false }));
+  it.each<[string, Partial<Order>, Partial<DrukArmyOrder['take']>]>([
+    ['the order is completed', { status: 'completed' }, {}],
+    ['the take is over', {}, { state: 'cancelled', can_refuse: false }],
+  ])('does not call for a connection when %s', async (_why, order, take) => {
+    serve(stands({ connected: false, ...take }));
+    show(order);
+    expect(await block()).not.toHaveTextContent('no longer follows');
+  });
+
+  it.each([
+    [2, '2 defective'],
+    [-5, '5 shipped before the order'],
+  ])('says why the numbers differ by %i', async (correction, words) => {
+    serve(stands({ correction }));
+    live(stands({ correction }));
     show();
-    expect(await screen.findByText('PrintArmy expects nothing more from this order.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: REFUSE })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
-    expect(onOrderAction.mock.calls).toEqual([['cancel']]);
+    expect(await screen.findByText(`In work · 20 taken · 7 printed · 5 shipped · ${words}`)).toBeInTheDocument();
   });
 
-  it('says that nothing is left when the line is gone too', async () => {
-    serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 0, printed: 0, shipped: 0, wanted: 0, line_id: null, can_refuse: false }));
-    show({ lines: [] });
-    expect(await screen.findByText('PrintArmy expects nothing more from this order.')).toBeInTheDocument();
-  });
-
-  it.each([false, true])('offers what was shipped before the refusal, rated: %s', async (rated) => {
-    serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 5, printed: 5, shipped: 5, wanted: 5, rated, can_refuse: false }));
+  it('says that our number is on its way until it has arrived', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    auth.granted.delete('drukarmy:auth');
+    serve(stands({ ours: 25, sending: 25 }), stands({ ours: 25, sending: 25 }), stands({ ours: 25, reserved: 25 }));
     show();
-    expect(await screen.findByRole('button', { name: 'Change to 5' })).toBeInTheDocument();
+    expect(await screen.findByText('Sending to PrintArmy: 25')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(await block()).toHaveTextContent('Sending to PrintArmy: 25');
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(await block()).toHaveTextContent('25 taken');
+    expect(await block()).not.toHaveTextContent('Sending');
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(asked).toBe(3);
   });
 
-  it('never offers less than was issued of the order after a refusal', async () => {
+  it('says why PrintArmy did not take our number', async () => {
+    const answer = stands({ ours: 25, trouble: 'PrintArmy did not accept this change.' });
+    serve(answer);
+    live(answer);
+    show();
+    expect(await screen.findByText('PrintArmy did not accept this change.')).toBeInTheDocument();
+  });
+
+  it('warns that the take will be cancelled, and keeps it on the press', async () => {
+    const warned = stands({ cancels_on: '2026-12-30' });
+    serve(warned);
+    live(warned);
+    let kept = 0;
+    server.use(
+      http.post('/api/v1/drukarmy/orders/12/prolong', () => {
+        kept += 1;
+        return kept === 1
+          ? HttpResponse.json({ detail: { error: 'drukarmy_unreachable', message: 'PrintArmy did not answer.' } }, { status: 502 })
+          : HttpResponse.json(ORDER);
+      }),
+    );
+    show();
+    expect(await screen.findByText(/^PrintArmy cancels the take after .*30.* if nothing changes\.$/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep it' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('PrintArmy did not answer.');
     serve(ORDER);
-    // 10 of 30 went out before the order was made; 5 of its own were issued and found defective.
-    live(stands({ state: 'cancelled', reserved: 10, printed: 10, shipped: 10, wanted: 0, rated: true, can_refuse: false }));
-    show({ lines: [makeLine({ id: 10, quantity: 20, issued: 5 })] });
-    expect(await screen.findByRole('button', { name: 'Change to 5' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    await waitFor(() => expect(screen.queryByText(/cancels the take/)).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(kept).toBe(2);
   });
 
-  it('counts every line of the same thing, and leaves a split quantity to its person', async () => {
-    serve(ORDER);
-    live(stands({ wanted: 20 }));
-    const other = [makeLine({ id: 12, product_id: 2, quantity: 50 }), makeLine({ id: 13, config_key: 'big', quantity: 50 })];
-    const { unmount } = show({ lines: [makeLine({ id: 10, quantity: 12 }), makeLine({ id: 11, quantity: 8 }), ...other] });
-    expect(await screen.findByText(/^In work/)).toBeInTheDocument();
-    await waitFor(() => expect(read).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(await block()).not.toHaveTextContent('By PrintArmy');
-    unmount();
-    show({ lines: [makeLine({ id: 10, quantity: 12 }), makeLine({ id: 11, quantity: 6 }), ...other] });
-    expect(await screen.findByText('By PrintArmy this order needs 20, and it asks for 18.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Change to/ })).toBeNull();
+  it('asks nothing while the sync is paused, says so, and takes an answer', async () => {
+    serve(asks({}, {}, { sync_held: true }));
+    const posted = decides({ ...ORDER, sync_held: true });
+    show();
+    expect(await screen.findByText('The PrintArmy sync is paused after a restore, so the numbers may be old. It is resumed in Settings.')).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(buttons(await block())).toEqual([REFUSE, 'Keep 20 as here', 'Use 16 as at PrintArmy']);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep 20 as here' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(read).toBe(0);
   });
 
-  it('offers to reopen a completed order when more was taken on the site', async () => {
-    serve(ORDER);
-    live(stands({ reserved: 30, printed: 20, shipped: 20, wanted: 30 }));
-    const { unmount } = show({ status: 'completed' });
-    expect(await screen.findByText('By PrintArmy this order needs 30, and it asks for 20.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Change to/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Reopen the order' }));
-    expect(onOrderAction.mock.calls).toEqual([['reopen']]);
-    unmount();
-    // Less than was made is what a recipient's defects look like: the order stays closed.
-    live(stands({ state: 'fulfilled', reserved: 17, shipped: 17, wanted: 17 }));
-    show({ status: 'completed' });
-    expect(await screen.findByText(/^Done · 17 taken/)).toBeInTheDocument();
-    expect(await block()).not.toHaveTextContent('By PrintArmy');
-  });
-
-  it.each<[string, Partial<DrukArmyOrder['take']>]>([
-    ['shipped whole', { state: 'fulfilled', reserved: 20, printed: 20, shipped: 20, wanted: 20 }],
-    ['given back', { state: 'cancelled', reserved: 20, printed: 20, shipped: 20, wanted: 20, can_refuse: false }],
-  ])('leaves a completed order of fewer alone when its take was %s', async (_what, take) => {
-    serve(stands(take));
-    live(stands(take));
-    show({ status: 'completed', lines: [makeLine({ id: 10, quantity: 15 })] });
-    await waitFor(() => expect(read).toBe(1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(await block()).toHaveTextContent('20 shipped');
-    expect(await block()).not.toHaveTextContent('By PrintArmy');
+  it('reads the order again when its line followed PrintArmy', async () => {
+    const followed = stands({ reserved: 30, ours: 30 });
+    serve(ORDER, followed);
+    live(followed);
+    let reads = 0;
+    function OrderPage() {
+      useQuery({ queryKey: ['project', 12], queryFn: () => (reads += 1), staleTime: Infinity });
+      return <OrderDrukarmy order={makeOrder({ id: 12 })} canEdit onOrderAction={onOrderAction} />;
+    }
+    render(<OrderPage />);
+    expect(await screen.findByText(/30 taken/)).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBe(2));
   });
 
   it('asks again when a person comes back from another window', async () => {
-    serve(stands({ wanted: 10 }));
-    live(stands({ wanted: 10 }));
+    serve(asks({ theirs: 10, adopt: 10 }));
+    live(asks({ theirs: 10, adopt: 10 }));
     show();
-    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
-    live(stands({ wanted: 16 }));
+    expect(await screen.findByRole('button', { name: 'Use 10 as at PrintArmy' })).toBeEnabled();
+    live(asks());
     act(() => { window.dispatchEvent(new Event('focus')); });
-    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Use 16 as at PrintArmy' })).toBeEnabled();
     expect(read).toBe(2);
     // A tab that comes to the front tells both, and is one return.
     act(() => {
@@ -408,58 +533,46 @@ describe('OrderDrukarmy: how the take stands', () => {
   });
 
   it('asks again at every return to the page, and offers nothing until the answer is there', async () => {
-    serve(stands({ wanted: 10 }));
-    live(stands({ wanted: 10 }));
+    serve(asks({ theirs: 10, adopt: 10 }));
+    live(asks({ theirs: 10, adopt: 10 }));
     show();
-    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Use 10 as at PrintArmy' })).toBeEnabled();
     let answer: () => void = () => {};
     server.use(
       http.post('/api/v1/drukarmy/orders/12/read', async () => {
         await new Promise<void>((resolve) => { answer = resolve; });
-        return HttpResponse.json(stands({ wanted: 16 }));
+        return HttpResponse.json(asks());
       }),
     );
     act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Change to 10' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Use 10 as at PrintArmy' })).toBeDisabled());
     answer();
-    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Use 16 as at PrintArmy' })).toBeEnabled();
     focusManager.setFocused(undefined);
   });
 
   it('does not let what was kept before come over what was just read', async () => {
-    serve(stands({ wanted: 10 }));
-    live(stands({ wanted: 10 }));
+    serve(asks({ theirs: 10, adopt: 10 }));
+    live(asks({ theirs: 10, adopt: 10 }));
     show();
-    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Use 10 as at PrintArmy' })).toBeEnabled();
     let answer: () => void = () => {};
     let slow = 0;
     server.use(
       http.get('/api/v1/drukarmy/orders/12', async () => {
         slow += 1;
         await new Promise<void>((resolve) => { answer = resolve; });
-        return HttpResponse.json(stands({ wanted: 10 }));
+        return HttpResponse.json(asks({ theirs: 10, adopt: 10 }));
       }),
     );
-    live(stands({ wanted: 16 }));
+    live(asks());
     act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
-    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Use 16 as at PrintArmy' })).toBeInTheDocument();
     expect(slow).toBe(1);
     answer();
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    expect(screen.getByRole('button', { name: 'Change to 16' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use 16 as at PrintArmy' })).toBeInTheDocument();
     focusManager.setFocused(undefined);
-  });
-
-  it.each<[string, Partial<Order>, boolean]>([
-    ['the order is completed', { status: 'completed' }, true],
-    ['the order is cancelled', { status: 'cancelled' }, true],
-    ['the reader may not change orders', {}, false],
-  ])('leaves the order alone when %s', async (_why, over, canEdit) => {
-    serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 0, wanted: 0, can_refuse: false }));
-    show(over, canEdit);
-    expect(await screen.findByText(/^Cancelled · /)).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('gives the request back after a confirmation and leaves the order to its person', async () => {
@@ -469,13 +582,13 @@ describe('OrderDrukarmy: how the take stands', () => {
     server.use(
       http.post('/api/v1/drukarmy/takes/900/refuse', () => {
         refused += 1;
-        const over = stands({ state: 'cancelled', reserved: 5, printed: 5, wanted: 5, can_refuse: false });
+        const over = asks({ why: 'cancelled', theirs: 5, keep: false, adopt: 5 }, { state: 'cancelled', reserved: 5, printed: 5, can_refuse: false });
         serve(over);
         live(over);
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const update = vi.spyOn(api, 'updateOrderLine');
+    const posted = decides(ORDER);
     show();
     fireEvent.click(await screen.findByRole('button', { name: REFUSE }));
     const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
@@ -486,7 +599,8 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByText('Cancelled · 5 taken · 5 printed · 5 shipped')).toBeInTheDocument();
     expect(refused).toBe(1);
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(update).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Change to 5' })).toBeEnabled();
+    expect(posted).toEqual([]);
     expect(onOrderAction).not.toHaveBeenCalled();
   });
 });

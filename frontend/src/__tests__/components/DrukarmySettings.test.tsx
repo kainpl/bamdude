@@ -23,6 +23,7 @@ const NONE = {
   valid_until: null,
   pairing: null,
   pairing_expired: false,
+  sync_held: false,
 };
 const PAIRING = {
   ...NONE,
@@ -379,6 +380,60 @@ describe('DrukarmySettings', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Where the files go' }), { target: { value: 'shared' } });
     expect(await screen.findByText('BamDude cannot write there.')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Where the files go' })).toHaveValue('picked'));
+  });
+
+  describe('while the sync is paused after a restore', () => {
+    const PAUSED = /^The PrintArmy sync is paused after a restore/;
+    const may = (...permissions: string[]) =>
+      server.use(
+        http.get('/api/v1/auth/me', () =>
+          HttpResponse.json({ id: 2, username: 'maker', role: 'user', is_admin: false, is_active: true, groups: [], permissions: ['settings:read', 'drukarmy:auth', ...permissions] }),
+        ),
+      );
+
+    it('asks PrintArmy nothing until it is resumed', async () => {
+      const state = serve({ ...CONNECTED, sync_held: true });
+      let [asked, resumed] = [0, 0];
+      server.use(
+        http.get(`${base}/account`, () => {
+          asked += 1;
+          return HttpResponse.json(state.status);
+        }),
+        http.post(`${base}/sync/resume`, () => {
+          resumed += 1;
+          if (resumed === 1) return refuse(500, 'x', 'The database is busy.');
+          state.status = CONNECTED;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      render(<DrukarmySettings />);
+      expect(await screen.findByText(PAUSED)).toBeInTheDocument();
+      expect(screen.getByText('Connected as Maker')).toBeInTheDocument();
+      act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+      fireEvent.click(screen.getByRole('button', { name: 'Resume the sync' }));
+      expect(await screen.findByText('The database is busy.')).toBeInTheDocument();
+      expect(asked).toBe(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Resume the sync' }));
+      await waitFor(() => expect(screen.queryByText(PAUSED)).toBeNull());
+      expect(screen.queryByText('The database is busy.')).toBeNull();
+      await waitFor(() => expect(asked).toBe(1));
+      focusManager.setFocused(undefined);
+    });
+
+    it('says so without a connection of one\'s own too', async () => {
+      serve({ ...NONE, sync_held: true });
+      render(<DrukarmySettings />);
+      expect(await screen.findByText(PAUSED)).toHaveTextContent('If the old farm no longer runs, resume the sync.');
+      expect(screen.getByRole('button', { name: 'Connect PrintArmy' })).toBeInTheDocument();
+    });
+
+    it('leaves the decision to who may change the settings', async () => {
+      may();
+      serve({ ...CONNECTED, sync_held: true });
+      render(<DrukarmySettings />);
+      expect(await screen.findByText(PAUSED)).toHaveTextContent('An administrator can resume it.');
+      expect(screen.queryByRole('button', { name: 'Resume the sync' })).toBeNull();
+    });
   });
 
   it('is not there without the right', async () => {

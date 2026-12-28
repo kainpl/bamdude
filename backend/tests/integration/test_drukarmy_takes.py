@@ -109,7 +109,7 @@ class Farm:
     @staticmethod
     def stands(block: dict) -> tuple:
         take = block["take"]
-        return take["state"], take["reserved"], take["printed"], take["shipped"], take["wanted"]
+        return take["state"], take["reserved"], take["printed"], take["shipped"], take["reserved"] + take["correction"]
 
     async def refuse(self, take_id: int) -> httpx.Response:
         return await self.client.post(f"{API}/takes/{take_id}/refuse")
@@ -639,11 +639,7 @@ async def test_an_order_says_how_its_take_stands(farm):
     assert await farm.read(out) == ("fulfilled", 10, 10, 10, 10)
     block = farm.said(await farm.client.get(f"{API}/orders/{out['project_id']}"))
     (line,) = await farm.all(ProjectLine)
-    assert (block["take"]["take_id"], block["take"]["line_id"], line.quantity) == (
-        901,
-        line.id,
-        20,
-    )  # a person's to change
+    assert (block["take"]["take_id"], block["take"]["ours"], line.quantity) == (901, 20, 20)
     assert block["take"]["can_refuse"] is False
 
 
@@ -656,15 +652,13 @@ async def test_what_went_out_before_the_order_is_not_asked_of_it(farm):
     assert (await farm.read(out))[-1] == 0
 
 
-async def test_the_order_knows_when_its_shipment_was_rated(farm):
+async def test_defects_leave_the_order_as_it_is(farm):
     out = await farm.take(20)
-    path = f"{API}/orders/{out['project_id']}"
     report = farm.fake.ship(901, 20)
-    assert farm.said(await farm.client.post(f"{path}/read"))["take"]["rated"] is False
+    assert await farm.read(out) == ("fulfilled", 20, 20, 20, 20)
     # PrintArmy takes what was found defective off all of its numbers; nobody prints it again.
     farm.fake.rate(report, "mediocre", 14)
     assert await farm.read(out) == ("fulfilled", 14, 14, 14, 20)
-    assert farm.said(await farm.client.get(path))["take"]["rated"] is True
 
 
 async def test_a_refused_take_leaves_its_order_with_nothing_to_print(farm):

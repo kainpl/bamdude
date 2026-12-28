@@ -36,8 +36,8 @@ CASES = [
     (sides(25, 20, lines=2), Decision(SEND, there=25)),
     (sides(25, 20, state="rejected"), Decision(SEND, there=25)),
     (sides(25, 20, state="application"), Decision(SEND, there=25)),
-    (sides(20, 30), Decision(APPLY, here=30)),
-    (sides(20, 10), Decision(APPLY, here=10)),
+    (sides(20, 30), Decision(APPLY, there=20, here=30)),
+    (sides(20, 10), Decision(APPLY, there=20, here=10)),
     (sides(20, 30, lines=2), Decision(ASK, there=20, why="lines")),
     (sides(25, 16), Decision(ASK, there=25, here=16, why="both")),
     (sides(25, 16, lines=2), Decision(ASK, there=25, why="both")),
@@ -49,7 +49,7 @@ CASES = [
     (sides(18, 20, shipped=5, correction=-5), Decision(SEND, there=23)),
     (sides(20, 18, agreed=18, correction=2), NOTHING),
     (sides(25, 18, agreed=18, correction=2), Decision(SEND, there=23)),
-    (sides(20, 28, agreed=18, correction=2), Decision(APPLY, here=30)),
+    (sides(20, 28, agreed=18, correction=2), Decision(APPLY, there=18, here=30)),
     (sides(20, 108, agreed=None, shipped=8), Decision(ASK, there=20, here=108, why="unsure")),
     (sides(20, 4, agreed=None), Decision(ASK, there=20, here=4, why="unsure")),
     (sides(20, 30, agreed=None, lines=2), Decision(ASK, there=20, why="unsure")),
@@ -62,10 +62,10 @@ CASES = [
     (sides(20, 10, shipped=10, lines=2, **FULFILLED), Decision(ASK, there=20, why="finished")),
     (sides(25, 20, shipped=20, **FULFILLED), Decision(ASK, there=25, here=20, why="finished")),
     (sides(15, 20, shipped=20, **FULFILLED), NOTHING),
-    (sides(20, 30, shipped=20, **FULFILLED), Decision(APPLY, here=30)),
+    (sides(20, 30, shipped=20, **FULFILLED), Decision(APPLY, there=20, here=30)),
     (sides(20, 20, shipped=8, **FULFILLED), NOTHING),
     (sides(25, 20, shipped=8, archived=True, **FULFILLED), Decision(ASK, there=25, here=20, why="finished")),
-    (sides(20, 30, shipped=8, archived=True, **FULFILLED), Decision(APPLY, here=30)),
+    (sides(20, 30, shipped=8, archived=True, **FULFILLED), Decision(APPLY, there=20, here=30)),
     (sides(100, 0, agreed=0, correction=100, **FULFILLED), NOTHING),
     (sides(90, 0, agreed=0, correction=100, **FULFILLED), NOTHING),
     (sides(105, 0, agreed=0, correction=100, **FULFILLED), Decision(ASK, there=5, here=100, why="finished")),
@@ -81,7 +81,7 @@ def test_every_case(asked, expected):
     assert decide(asked) == expected
 
 
-@pytest.mark.parametrize("asked", [asked for asked, expected in CASES if expected.move is ASK])
+@pytest.mark.parametrize("asked", [asked for asked, expected in CASES if expected.move in (ASK, APPLY)])
 def test_nothing_is_asked_twice(asked):
     """Each button leaves the two sides equal, or DrukArmy's number shipped whole."""
     decision = decide(asked)

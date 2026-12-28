@@ -6537,6 +6537,8 @@ export interface DrukArmyStatus {
   pairing: { user_code: string; verification_uri: string; expires_in: number } | null;
   /** The last code ran out unseen; the next poll says so and removes it. */
   pairing_expired: boolean;
+  /** After a restore: BamDude asks DrukArmy nothing by itself until an administrator says so. */
+  sync_held: boolean;
 }
 
 export type DrukArmyPollStatus =
@@ -6678,7 +6680,20 @@ export interface DrukArmyNote {
   theirs?: unknown;
 }
 
-/** How the take of an order stood at DrukArmy when it was last read. */
+/** What a person decides between two quantities, in the order's units. */
+export interface DrukArmyAsk {
+  why: 'both' | 'lines' | 'unsure' | 'closes' | 'finished' | 'zero' | 'trouble' | 'cancelled' | 'nothing_left' | 'reopen';
+  /** What DrukArmy asks of the order. */
+  theirs: number;
+  /** The order's quantity may be sent there; false – only giving the take back does it. */
+  keep: boolean;
+  /** What DrukArmy's quantity makes of the line; null – which line, or whether, is the person's to say. */
+  adopt: number | null;
+  /** DrukArmy adds the number to the take and leaves it done. */
+  stays_closed: boolean;
+}
+
+/** How the take of an order stood at DrukArmy when it was last read, and the order beside it. */
 export interface DrukArmyOrderTake {
   take_id: number;
   /** application, accepted, rejected – in work; fulfilled, cancelled – over. */
@@ -6687,11 +6702,20 @@ export interface DrukArmyOrderTake {
   printed: number;
   shipped: number;
   read_at: string | null;
-  /** The order's line, and the quantity the take asks of it now; 0 – nothing is left for the order. */
-  line_id: number | null;
-  wanted: number;
-  /** A recipient has rated a shipment, so a smaller number may be what they found defective. */
-  rated: boolean;
+  /** What the order's lines ask for; null – no line of the take's product is left. */
+  ours: number | null;
+  /** The order asks for so many more than DrukArmy: defective ones; below zero – fewer, for they were
+   *  shipped before the order was made. */
+  correction: number;
+  ask: DrukArmyAsk | null;
+  /** The number on its way to DrukArmy. */
+  sending: number | null;
+  /** Why a side did not take the other's number. */
+  trouble: string | null;
+  /** The day after which DrukArmy cancels a take nobody seems to work on. */
+  cancels_on: string | null;
+  /** BamDude can reach DrukArmy for who took it. */
+  connected: boolean;
   /** It is not over, and this person may give it back. */
   can_refuse: boolean;
 }
@@ -6708,6 +6732,7 @@ export interface DrukArmyOrder {
   notes: DrukArmyNote[];
   /** Something is missing, and this person may ask for it again. */
   can_retry: boolean;
+  sync_held: boolean;
 }
 
 export interface DrukArmyRequestFilters {
@@ -15371,6 +15396,12 @@ export const api = {
   /** The same, once DrukArmy has said how the take stands now. Only for who took the request. */
   drukarmyReadOrder: (orderId: number) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/read`, { method: 'POST' }),
+  /** `here` – both sides become the order's quantity, `there` – DrukArmy's; `ours` and `theirs` as they are shown. */
+  drukarmyDecide: (orderId: number, decision: { side: 'here' | 'there'; ours: number; theirs: number }) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/quantity`, { method: 'POST', body: JSON.stringify(decision) }),
+  drukarmyProlong: (orderId: number) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/prolong`, { method: 'POST' }),
+  drukarmyResumeSync: () => request<void>('/drukarmy/sync/resume', { method: 'POST' }),
   drukarmyLoadFiles: (orderId: number) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files`, { method: 'POST' }),
   drukarmyFolder: () => request<DrukArmyFolderSetting>('/drukarmy/settings'),

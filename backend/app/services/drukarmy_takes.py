@@ -99,7 +99,7 @@ _REQUEST_PAGE = "https://app.drukarmy.org.ua/print-tasks/{}"
 _CUSTOMER_NAMES = {"uk": "ДрукАрмія", "en": "PrintArmy"}
 _CUSTOMER_SETTING = "drukarmy_customer_id"
 _PRIORITIES = {"low": "low", "high": "high", "urgent": "urgent"}  # their medium is our normal
-_OVER = ("cancelled", "fulfilled")
+OVER = ("cancelled", "fulfilled")
 # A write whose answer was lost may still be carried out for so long.
 _LANDS_WITHIN = timedelta(hours=1)
 
@@ -292,7 +292,7 @@ async def _settle(db: AsyncSession, intent: DrukArmyTake, account: str | None, s
 async def _made_by(db: AsyncSession, intent: DrukArmyTake, shown: list[TakeFacts]) -> int | None:
     """The take that was not there before the press: the one of the asked quantity, else the newest."""
     known = set(intent.known_ids or ())
-    new = [t for t in shown if t.request_id == intent.request_id and t.take_id not in known and t.state not in _OVER]
+    new = [t for t in shown if t.request_id == intent.request_id and t.take_id not in known and t.state not in OVER]
     recorded = set(await db.scalars(select(DrukArmyTake.da_id).where(DrukArmyTake.da_id.in_([t.take_id for t in new]))))
     new = [t for t in new if t.take_id not in recorded]
     found = next((t for t in new if t.reserved == intent.asked), new[0] if new else None)
@@ -336,7 +336,7 @@ async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]
 
 
 def _is_left(facts: TakeFacts) -> bool:
-    return facts.state not in _OVER and facts.reserved > facts.shipped
+    return facts.state not in OVER and facts.reserved > facts.shipped
 
 
 def _is_open(facts: TakeFacts) -> bool:
@@ -548,12 +548,18 @@ _ANEW = dict.fromkeys(
 )
 
 
+async def made_of(db: AsyncSession, project_id: int) -> DrukArmyTake:
+    """The take an order was made of."""
+    row = await of_order(db, project_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="This order was not made of a PrintArmy request.")
+    return row
+
+
 async def own_take(db: AsyncSession, user: User, project_id: int) -> int:
     """The number of an order's take, for who took it and with the account it was taken with."""
     user_id = user.id
-    row = await _of_order(db, project_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="This order was not made of a PrintArmy request.")
+    row = await made_of(db, project_id)
     if row.user_id != user_id:
         raise _refusal(403, "drukarmy_not_yours", "Only the person who took this print request can do this.")
     take_id = row.da_id
@@ -777,13 +783,16 @@ async def requests_of(db: AsyncSession, project_ids: Iterable[int]) -> dict[int,
 
 
 async def block(
-    db: AsyncSession, project_id: int, reader: User, sees: Callable[[LibraryFile], bool]
-) -> DrukArmyOrder | None:
-    """What the order's page says of the request, from what is kept; None – an ordinary order. ``sees`` –
-    whether the reader may open a library file."""
-    row = await _of_order(db, project_id)
-    if row is None:
-        return None
+    db: AsyncSession,
+    row: DrukArmyTake,
+    reader: User,
+    sees: Callable[[LibraryFile], bool],
+    *,
+    take: DrukArmyOrderTake,
+    sync_held: bool,
+) -> DrukArmyOrder:
+    """What the order's page says of the request, from what is kept (``drukarmy_sync.block`` has how the
+    ``take`` stands beside the order). ``sees`` – whether the reader may open a library file."""
     units = dict(row.files or ())
     made = await _files_of(db, units)
     copies = await drukarmy_files.copies(db, row.user_id, list(units))
@@ -810,21 +819,11 @@ async def block(
         options=[DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()],
         taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
         mine=mine,
-        take=DrukArmyOrderTake(
-            take_id=row.da_id,
-            state=row.da_state,
-            reserved=row.reserved,
-            printed=row.printed,
-            shipped=row.shipped,
-            read_at=row.read_at,
-            line_id=row.line_id,
-            wanted=max(0, row.reserved + row.correction),
-            rated=any(accepted is not None for accepted, _ in (_known_reports(row) or {}).values()),
-            can_refuse=mine and row.da_state not in _OVER,
-        ),
+        take=take,
         files=files,
         notes=row.notes or [],
         can_retry=mine and any(file.state in ("failed", "withheld") for file in files),
+        sync_held=sync_held,
     )
 
 
@@ -835,7 +834,7 @@ async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, a
     _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
     async with _making():
         await db.commit()
-        row = await _of_order(db, project_id)
+        row = await of_order(db, project_id)
         files = await _files_of(db, [file_id for file_id, _ in row.files or ()]) if row is not None else []
         if not files:
             return
@@ -849,7 +848,7 @@ async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, a
         file_runtime.submit(job)
 
 
-async def _of_order(db: AsyncSession, project_id: int) -> DrukArmyTake | None:
+async def of_order(db: AsyncSession, project_id: int) -> DrukArmyTake | None:
     return await db.scalar(
         select(DrukArmyTake).where(DrukArmyTake.project_id == project_id).execution_options(populate_existing=True)
     )

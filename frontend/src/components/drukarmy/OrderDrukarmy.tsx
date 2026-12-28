@@ -16,7 +16,7 @@ import { WorkshopPanel } from '../workshop/WorkshopPanel';
 import { OrderTake } from './OrderTake';
 import { useVariantWords } from './requestText';
 
-/** Our own server is asked, and only while files are on their way. */
+/** Our own server is asked, and only while files or our number are on their way. */
 const POLL_MS = 3000;
 const onTheWay = ({ state }: DrukArmyOrderFile) => state === 'waiting' || state === 'loading';
 
@@ -108,7 +108,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
     queryKey,
     queryFn: () => api.drukarmyOrder(orderId),
     staleTime: 0,
-    refetchInterval: (query) => (query.state.data?.files.some(onTheWay) ? POLL_MS : false),
+    refetchInterval: ({ state: { data: kept } }) => (kept && (kept.take.sending !== null || kept.files.some(onTheWay)) ? POLL_MS : false),
   });
   const load = useMutation({
     mutationFn: () => api.drukarmyLoadFiles(orderId),
@@ -126,6 +126,13 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
     }
     seen.current = ready;
   }, [ready, queryClient]);
+  // The line follows DrukArmy by itself, a reading included: the rest of the page shows it too.
+  const ours = data?.take.ours;
+  const seenOurs = useRef(ours);
+  useEffect(() => {
+    if (seenOurs.current !== undefined && ours !== seenOurs.current) invalidateOrderViews(queryClient);
+    seenOurs.current = ours;
+  }, [ours, queryClient]);
 
   if (!data) return error && !isFetching ? <FailureNote text={error.message} onRetry={() => void refetch()} /> : null;
   const mayLoad = data.can_retry && hasPermission('drukarmy:auth') && hasPermission('library:upload');
@@ -158,7 +165,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
       }
     >
       <div className="space-y-3">
-        <OrderTake order={order} block={data} canEdit={canEdit} onOrderAction={onOrderAction} />
+        <OrderTake orderId={orderId} active={order.status === 'active'} block={data} canEdit={canEdit} onOrderAction={onOrderAction} />
         {data.files.length > 0 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">

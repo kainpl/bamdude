@@ -34,6 +34,7 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
   const { showToast } = useToast();
   const { hasPermission } = useAuth();
   const canManage = hasPermission('drukarmy:auth');
+  const mayResume = hasPermission('settings:update');
 
   const [error, setError] = useState<string | null>(null);
   const [notRevoked, setNotRevoked] = useState(false);
@@ -60,7 +61,7 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
   const { data: account, error: accountError } = useQuery({
     queryKey: ['drukarmyAccount', status?.connected_at],
     queryFn: api.drukarmyAccount,
-    enabled: canManage && connected,
+    enabled: canManage && connected && !status?.sync_held,
     retry: false,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
@@ -101,6 +102,8 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
       refreshStatus();
     },
   });
+
+  const resume = useMutation({ mutationFn: api.drukarmyResumeSync, onSettled: refreshStatus });
 
   // Also in the background: the person is on DrukArmy's page while the code is approved.
   const {
@@ -168,6 +171,21 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-bambu-gray">{t('drukarmy.description')}</p>
+
+        {status?.sync_held && (
+          <div className="space-y-2">
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {t('drukarmy.held')} {t(mayResume ? 'drukarmy.heldResume' : 'drukarmy.heldWait')}
+            </p>
+            {mayResume && (
+              <Button size="sm" onClick={() => resume.mutate()} disabled={resume.isPending}>
+                {resume.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                {t('drukarmy.resume')}
+              </Button>
+            )}
+            {resume.error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{resume.error.message}</p>}
+          </div>
+        )}
 
         {!status ? (
           !statusError && <Loader2 className="w-5 h-5 text-bambu-green animate-spin" />

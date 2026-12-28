@@ -55,6 +55,7 @@ describe('invalidateOrderViews', () => {
       ['projects', {}],
       ['project-plan', 5],
       ['order-printer-resources', 5],
+      ['drukarmyOrder', 5],
     ]);
 
     invalidateOrderViews(qc);
@@ -64,6 +65,7 @@ describe('invalidateOrderViews', () => {
     expect(stale(qc, ['projects', {}])).toBe(true);
     expect(stale(qc, ['project-plan', 5])).toBe(true);
     expect(stale(qc, ['order-printer-resources', 5])).toBe(true);
+    expect(stale(qc, ['drukarmyOrder', 5])).toBe(true);
   });
 
   it('reaches an order page other than the one that was touched', () => {
@@ -132,6 +134,8 @@ describe('invalidateOrderViews', () => {
       'project-timeline',
       // spec workshop-order-queue: the order's queue section moves with the plan and the lines.
       'project-queue',
+      // What the take of an order's request asks of its lines moves with them.
+      'drukarmyOrder',
       // spec 2026-09-06: the ETA is read off the plan, so it moves with it.
       'order-forecast',
       'orders-forecast',
