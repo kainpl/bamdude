@@ -259,6 +259,11 @@ def test_what_can_be_printed(name, printable):
     assert spec_files([row(name)], FACTS, None)[0].printable is printable
 
 
+def test_a_name_no_table_holds_keeps_its_ending():
+    name = spec_files([row("я" * 300 + ".stl")], FACTS, None)[0].da_name
+    assert len(name) == 255 and name.endswith("я.stl")
+
+
 # --- print parameters -----------------------------------------------------------------
 
 

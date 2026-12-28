@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _MODELS = (".stl", ".obj", ".step", ".stp", ".3mf")
 _VARIANT_NAME_LENGTH = 128
+_FILE_NAME_LENGTH = 255
 _MAX_PICTURES = 10
 
 
@@ -162,7 +163,7 @@ def spec_files(rows: list[dict[str, Any]], facts: TakeFacts, infill_name: str | 
     product's own infill type; a file only gives a number."""
     found = []
     for row in rows:
-        created, name = _second(row.get("created_at")), _str(row.get("stl_filename"))
+        created, name = _second(row.get("created_at")), _file_name(row.get("stl_filename"))
         if created is None or name is None:
             continue
         url = row.get("stl_file_url")
@@ -270,6 +271,12 @@ def _list(value: object) -> list[Any]:
 
 def _str(value: object) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
+
+
+def _file_name(value: object) -> str | None:
+    """A longer one loses its middle: it is known by what is kept of it, and its ending says what it is."""
+    name = _str(value)
+    return name if name is None or len(name) <= _FILE_NAME_LENGTH else name[: _FILE_NAME_LENGTH - 16] + name[-16:]
 
 
 def _label(value: object) -> str | None:
