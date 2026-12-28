@@ -9,7 +9,7 @@ import { MODEL_CHIP, VARIANT_CHIP } from './chips';
 import { LivePartThumb } from '../PartThumb';
 import { bindingLabel } from '../products/partBinding';
 import { CountInput } from './add-to-order/CountInput';
-import { basePer, isConfigurationStale, standardUnder, type LineKitDraft } from './useLineKitDraft';
+import { isConfigurationStale, standardUnder, type LineKitDraft } from './useLineKitDraft';
 import { isCombinationRefusal, optionLabel, optionState, reasonsText } from './useCombinationState';
 
 const HEAD = 'px-3 py-2 text-left text-xs font-normal text-bambu-gray whitespace-nowrap';
@@ -43,8 +43,8 @@ export function LineKitSection({
 }) {
   const { t } = useTranslation();
   const {
-    line, product, productQuery, isParts, groups, choices, initialChoices, choose, parts, editingSaved, saved,
-    savedStandards, chosenSet, inheritedCounts, editedCounts, body, savedEdits, catalogEdits, setCount, reset,
+    line, product, productQuery, isParts, groups, choices, initialChoices, choose, parts, editingSaved,
+    savedStandards, chosenSet, untouched, editedCounts, body, savedEdits, catalogEdits, setCount, reset,
     overrides, nonStandardOptions, sourcesOf, sources, combination, combinationClosed, markId, preview, settled,
     refresh, refreshing, refreshDraft, reviewRequired, reviewVersion, reviewConfirmed, revision, bodyKey,
     setConfirmed, choicesChanged, dirty, pending,
@@ -190,13 +190,9 @@ export function LineKitSection({
                 </thead>
                 <tbody>
                   {parts.map((part) => {
-                    const base = editingSaved
-                      ? (part.document?.qty ?? saved.get(part.id) ?? 0)
-                      : isParts || part.archived ? 0 : basePer(part, chosenSet, groups);
+                    const { base, qty: unedited } = untouched(part);
                     const standard = editingSaved ? savedStandards.get(part.id) ?? base : base;
-                    const inherited = editingSaved || part.archived ? undefined : inheritedCounts[part.id];
-                    const manual = !editingSaved && part.document?.manual ? part.document.qty : undefined;
-                    const shown = editedCounts[part.key] ?? inherited ?? manual ?? base;
+                    const shown = editedCounts[part.key] ?? unedited;
                     const off = !isParts && shown === 0;
                     const variant = bindingLabel(groups, part.variant_option_ids);
                     return (
