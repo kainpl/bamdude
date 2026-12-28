@@ -75,6 +75,8 @@ class Takes(Requests):
         if request.url.host != "api.drukarmy.org.ua":
             return await super().__call__(request)
         if path.startswith(TAKES):
+            if request.method == "POST" and (hook := self.before.get(path)):
+                await hook()
             return self.fulfillment(request)
         parts = path.removeprefix("/api/requests/").split("/")
         if path.startswith("/api/requests/") and path not in self.answers:
@@ -215,15 +217,14 @@ class TestTaking:
 
 
 class TestReading:
-    async def test_a_page_of_takes(self, signed_in):
+    async def test_the_takes_of_a_person(self, signed_in):
         first = await drukarmy.take(TOKEN, 7, 1)
         signed_in.takes[0]["archived"] = True
         second = await drukarmy.take(TOKEN, 7, 2)
-        page = await drukarmy.takes_page(TOKEN, 1, request_id=7)
-        assert [take["id"] for take in page["results"]] == [second, first]
+        assert [take["id"] for take in await drukarmy.takes(TOKEN, request_id=7)] == [second, first]
         assert signed_in.asked[-1] == (TAKES, {"page": "1", "per_page": "50", "request_id": "7"})
-        await drukarmy.takes_page(TOKEN, 2)
-        assert signed_in.asked[-1] == (TAKES, {"page": "2", "per_page": "50"})
+        await drukarmy.takes(TOKEN, archived=False)
+        assert signed_in.asked[-1] == (TAKES, {"page": "1", "per_page": "50", "archived": "false"})
 
     async def test_one_take(self, signed_in):
         number = await drukarmy.take(TOKEN, 7, 1)

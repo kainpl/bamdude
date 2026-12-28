@@ -127,10 +127,13 @@ async def add_lines(
     *,
     actor: User | None,
     visible: Callable[[LibraryFile], bool] | None = None,
+    unsliced_ok: bool = False,
 ) -> list[Intake]:
     """Add every line in ``specs`` to ``project`` with its configuration, stock and
     journal entry; never commits. ``visible`` is the caller's library ownership
-    gate for plate lines — a file it rejects is the same 404 as a missing one."""
+    gate for plate lines — a file it rejects is the same 404 as a missing one.
+    ``unsliced_ok`` — a combination whose parts are not sliced yet is taken
+    (``line_config.seed_line``)."""
     sort_order = max((ln.sort_order for ln in project.lines), default=-1) + 1
     # Phase 1 — the products (one-off plate products made here); phase 2 — the gates
     # of all of them, ascending, before any line is inserted or configured (WS-13 E1
@@ -158,7 +161,9 @@ async def add_lines(
         choices = getattr(spec, "choices", None) or None
         counts = getattr(spec, "part_counts", None) or None
         try:
-            await line_config.seed_line(db, line, choices=choices, counts=counts, sliced_memo=sliced_memo)
+            await line_config.seed_line(
+                db, line, choices=choices, counts=counts, sliced_memo=sliced_memo, unsliced_ok=unsliced_ok
+            )
         except combination_gate.CombinationUnavailable as e:
             raise LineIntakeError(str(e), e.status, e.payload()) from e
         except line_config.LineConfigError as e:

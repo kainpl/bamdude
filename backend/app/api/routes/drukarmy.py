@@ -11,11 +11,14 @@
     GET  /drukarmy/requests           search the requests open to this person
     GET  /drukarmy/requests/filters   what a section can be narrowed by, and how many it holds
     GET  /drukarmy/requests/{id}      one request
+    POST /drukarmy/requests/{id}/take  take it, and make its order
+    GET  /drukarmy/takes              what this person took and has no order for
+    POST /drukarmy/takes/{id}/order   make the order of one
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
-The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s and
-``services/drukarmy_folders``'s.
+The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
+``services/drukarmy_folders``'s and ``services/drukarmy_takes``'s.
 """
 
 from __future__ import annotations
@@ -25,14 +28,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.auth import RequirePermission, require_media_permission
+from backend.app.api.routes._workshop_rights import GATES
+from backend.app.core.auth import RequestCredentials, RequirePermission, request_credentials, require_media_permission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
+    DrukArmyOrderIn,
     DrukArmyPairing,
     DrukArmyPollResponse,
     DrukArmyRequestDetail,
@@ -41,12 +47,18 @@ from backend.app.schemas.drukarmy import (
     DrukArmySearch,
     DrukArmySection,
     DrukArmyStatus,
+    DrukArmyTakeIn,
+    DrukArmyTakeOut,
+    DrukArmyUnorderedTake,
 )
-from backend.app.services import drukarmy_connection, drukarmy_folders, drukarmy_requests
+from backend.app.services import drukarmy_connection, drukarmy_folders, drukarmy_requests, drukarmy_takes
 from backend.app.services.drukarmy_connection import Connection
 from backend.app.services.library_folder_access import FolderActor, request_actor
 
 router = APIRouter(prefix="/drukarmy", tags=["drukarmy"])
+
+# A number of theirs.
+Number = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 
 async def _person(current_user: User | None = RequirePermission(Permission.DRUKARMY_AUTH)) -> User:
@@ -148,11 +160,68 @@ async def request_filters(
 
 @router.get("/requests/{request_id}", response_model=DrukArmyRequestDetail)
 async def get_request(
-    request_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    request_id: Number,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(_person),
 ):
     return await drukarmy_requests.one(db, user, request_id)
+
+
+# --- Taking one -----------------------------------------------------------------
+
+
+async def _taker(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(
+        Permission.DRUKARMY_AUTH,
+        Permission.ORDERS_CREATE,
+        Permission.PRODUCTS_CREATE,
+        Permission.PRODUCTS_UPDATE,
+        Permission.LIBRARY_UPLOAD,
+    ),
+) -> FolderActor:
+    """Who takes a request makes an order, a product and its files."""
+    return await request_actor(request, db, await _person(current_user))
+
+
+async def _from_stock(creds: RequestCredentials = Depends(request_credentials)) -> bool:
+    """Ready units go into the order only by who may move the stock."""
+    return await creds.allows(GATES[Permission.STOCK_MOVE])
+
+
+@router.post("/requests/{request_id}/take", response_model=DrukArmyTakeOut)
+async def take_request(
+    request_id: Number,
+    wanted: DrukArmyTakeIn,
+    db: AsyncSession = Depends(get_db),
+    actor: FolderActor = Depends(_taker),
+    from_stock: bool = Depends(_from_stock),
+):
+    """Take so many at DrukArmy and make the order. Sent once: a second press meanwhile is refused."""
+    out = await drukarmy_takes.take(db, actor, request_id, wanted.quantity, wanted, from_stock=from_stock)
+    if out.reason:
+        out.reason = translate_sentence(out.reason, refusal_language())
+    return out
+
+
+@router.get("/takes", response_model=list[DrukArmyUnorderedTake])
+async def list_unordered(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
+    """What this person took – here or on DrukArmy's site – and has no order for."""
+    return await drukarmy_takes.unordered(db, user)
+
+
+@router.post("/takes/{take_id}/order", response_model=DrukArmyTakeOut)
+async def order_take(
+    take_id: Number,
+    wish: DrukArmyOrderIn,
+    db: AsyncSession = Depends(get_db),
+    actor: FolderActor = Depends(_taker),
+    from_stock: bool = Depends(_from_stock),
+):
+    """Make the order of a take, for what is left to ship of it. Nothing is sent to DrukArmy."""
+    project_id = await drukarmy_takes.order(db, actor, take_id, wish, from_stock=from_stock)
+    return DrukArmyTakeOut(state="ordered", take_id=take_id, project_id=project_id)
 
 
 @router.get("/pictures/{key}")

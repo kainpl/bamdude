@@ -61,8 +61,10 @@ class Built:
     notes: list[dict[str, Any]]
 
 
-async def build(db: AsyncSession, facts: TakeFacts, files: Sequence[SpecFile], lang: str) -> Built:
+async def build(db: AsyncSession, facts: TakeFacts, files: Sequence[SpecFile] | None, lang: str) -> Built:
     """The product, variant and parts of a take. Flushes, never commits; names are stored in ``lang``.
+
+    ``files`` None – DrukArmy does not show the list any more: the product stands as it is.
 
     The caller's transaction has read nothing yet. ``ProductBusy`` – somebody is changing the
     product's orders or stock this moment, and the whole transaction is to be tried again.
@@ -81,7 +83,7 @@ class _Build:
         self.wanted: dict[int, int] = {}  # part → how many the take needs for a unit
         self.notes: list[dict[str, Any]] = []
 
-    async def run(self, files: Sequence[SpecFile]) -> Built:
+    async def run(self, files: Sequence[SpecFile] | None) -> Built:
         db = self.db
         self.da = await _claim(db, self.facts.code)
         created = await self._open_product()
@@ -96,9 +98,14 @@ class _Build:
         )
         self.ours = {row.part_id for row in self.rows} & self.parts.keys()
         da_variant = await self._choose()
-        listed = await self._listed(files)
-        await self._take_parts(listed)
-        self._leave_out({row.id for row, _ in listed})
+        listed = await self._listed(files or ())
+        if files is None:
+            self.notes.append({"code": "files_closed"})
+        else:
+            await self._take_parts(listed)
+            self._leave_out({row.id for row, _ in listed})
+        for part_id in self.loose - self.wanted.keys():
+            self.wanted[part_id] = 0
         await db.flush()
         part_images.mark_changed(db, [self.product.id])
         choices = {self.group.id: self.option} if self.group else {}
@@ -407,8 +414,6 @@ class _Build:
                 continue
             self.wanted.setdefault(row.part_id, 0)
             self._note("file_left", row)
-        for part_id in self.loose - self.wanted.keys():
-            self.wanted[part_id] = 0
 
     async def _for_the_line(self, choices: dict[int, int]) -> dict[int, int]:
         """The counts the product does not give by itself for these choices."""

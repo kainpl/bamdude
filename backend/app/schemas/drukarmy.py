@@ -68,6 +68,32 @@ class DrukArmyFolderChoice(BaseModel):
         return self
 
 
+# --- Taking one --------------------------------------------------------------
+
+
+class DrukArmyOrderIn(BaseModel):
+    """What the order's line says besides the take itself. ``material`` is the farm's word, ``material_name``
+    PrintArmy's own for the same: the files name theirs so."""
+
+    material: str | None = Field(None, max_length=50)
+    material_name: str | None = Field(None, max_length=100)
+    color: str | None = Field(None, max_length=64)
+
+
+class DrukArmyTakeIn(DrukArmyOrderIn):
+    quantity: int = Field(ge=1, le=100_000)
+
+
+class DrukArmyTakeOut(BaseModel):
+    """``taken``: PrintArmy gave it and the order was not made, ``reason`` says why. ``lost``: PrintArmy
+    did not answer, and it is not known whether there is a take."""
+
+    state: Literal["ordered", "taken", "lost"]
+    take_id: int | None = None
+    project_id: int | None = None
+    reason: str | None = None
+
+
 # --- Print requests ----------------------------------------------------------
 #
 # Everything here is DrukArmy's, read leniently: a field that is missing or of another kind is
@@ -238,3 +264,18 @@ class DrukArmyRequestFilters(BaseModel):
     regions: list[str]
     # Requests in each section; a section without a number is not in it.
     counts: dict[DrukArmySection, int]
+
+
+class DrukArmyUnorderedTake(BaseModel):
+    """A take with something left to ship and no order here."""
+
+    take_id: int
+    request_id: int
+    code: str
+    name: DrukArmyText
+    options: list[DrukArmyOption]
+    reserved: int
+    shipped: int
+    minimum: int | None
+    deadline: date | None
+    materials: list[str]

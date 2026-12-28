@@ -1,14 +1,434 @@
-"""Taking a DrukArmy request: the intent, the take, the order made of it (spec drukarmy-orders, §1).
+"""Taking a DrukArmy request, and the order made of it (spec drukarmy-orders, §3).
 
 The one writer of ``drukarmy_takes``.
+
+A take is sent once. The press first writes its intent: a row without a number, holding the numbers of
+the takes the person already has for the request. The database lets one stand per person and request.
+When the answer is lost, the take is looked for among the person's takes – what is not among those
+numbers is the new one – and nothing is sent again before that look.
+
+What is taken stays taken. Everything after it, from reading the take to the order's line, may fail and
+be tried again: the take has its number and no order then, and :func:`unordered` offers it. The order
+is made of the take and its file list, never of the request's card: DrukArmy stops showing one that
+needs nobody else.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import update
+import asyncio
+import logging
+import weakref
+from collections.abc import Iterable
+from datetime import datetime, time, timezone
+from typing import NoReturn
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.i18n import current_language
+from backend.app.models.customer import Customer
 from backend.app.models.drukarmy import DrukArmyTake
+from backend.app.models.project import Project
+from backend.app.models.settings import Settings
+from backend.app.models.user import User
+from backend.app.schemas.drukarmy import DrukArmyOrderIn, DrukArmyTakeOut, DrukArmyUnorderedTake
+from backend.app.schemas.project import BatchProductLineIn, BatchStockIn
+from backend.app.services import (
+    combination_gate,
+    drukarmy,
+    drukarmy_catalog,
+    drukarmy_connection,
+    drukarmy_folders,
+    finished_stock,
+    line_intake,
+    order_journal,
+    part_stock,
+)
+from backend.app.services.drukarmy_connection import _refusal, ask
+from backend.app.services.drukarmy_reading import (
+    SpecFile,
+    TakeFacts,
+    card_infill,
+    in_language,
+    shared_material,
+    spec_files,
+    take_facts,
+    variant_name,
+)
+from backend.app.services.library_folder_access import FolderActor
+from backend.app.services.product_gate import ProductBusy
+
+logger = logging.getLogger(__name__)
+
+_REQUEST_PAGE = "https://app.drukarmy.org.ua/print-tasks/{}"
+_CUSTOMER_NAMES = {"uk": "ДрукАрмія", "en": "PrintArmy"}
+_CUSTOMER_SETTING = "drukarmy_customer_id"
+_PRIORITIES = {"low": "low", "high": "high", "urgent": "urgent"}  # their medium is our normal
+_OVER = ("cancelled", "fulfilled")
+
+# Who is taking what right now, in this process: (person, request).
+_RUNNING: set[tuple[int, int]] = set()
+# Orders are made one by one: two takes of one product would make its folder twice.
+_MAKING: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+# --- Taking ------------------------------------------------------------------------------
+
+
+async def take(
+    db: AsyncSession, actor: FolderActor, request_id: int, quantity: int, wish: DrukArmyOrderIn, *, from_stock: bool
+) -> DrukArmyTakeOut:
+    """Take so many of a request and make the order. After DrukArmy has given it, a failure is a
+    word in the answer and no refusal: the person has it."""
+    running = (actor.user.id, request_id)
+    if running in _RUNNING:
+        _refuse_running()
+    _RUNNING.add(running)
+    try:
+        number = await _take(db, actor, request_id, quantity)
+        if number is None:
+            return DrukArmyTakeOut(state="lost")
+        try:
+            project_id = await order(db, actor, number, wish, from_stock=from_stock)
+        except Exception as e:
+            await db.rollback()
+            return DrukArmyTakeOut(state="taken", take_id=number, reason=_why(number, e))
+        return DrukArmyTakeOut(state="ordered", take_id=number, project_id=project_id)
+    finally:
+        _RUNNING.discard(running)
+
+
+def _refuse_running() -> NoReturn:
+    raise _refusal(409, "drukarmy_take_running", "You are already taking this print request.")
+
+
+def _why(number: int, error: Exception) -> str:
+    if not isinstance(error, HTTPException):
+        logger.error("DrukArmy: no order was made of take %s", number, exc_info=error)
+        error = HTTPException(status_code=500, detail="BamDude could not make the order.")
+    detail = error.detail
+    return detail["message"] if isinstance(detail, dict) else str(detail)
+
+
+async def _take(db: AsyncSession, actor: FolderActor, request_id: int, quantity: int) -> int | None:
+    """The number of the take; None – nobody can say whether there is one, and the intent stays."""
+    user, user_id = actor.user, actor.user.id
+    await drukarmy_folders.check(db, actor)
+    account = await _account(db, user)
+    shown = await _shown(db, user, request_id=request_id)
+    # One left from before: what it made is used, and nothing is sent.
+    for intent in await _intents(db, user_id, request_id):
+        if (found := await _settle(db, intent, account, shown)) is not None:
+            return found
+
+    _, card = await ask(db, user, lambda token: drukarmy.print_request(token, request_id))
+    minimum = card.get("minimal_fulfillment_quantity")
+    if isinstance(minimum, int) and quantity < minimum:
+        raise _refusal(
+            409, "drukarmy_below_minimum", f"PrintArmy asks to take at least {minimum} of this print request."
+        )
+    intent = DrukArmyTake(
+        request_id=request_id,
+        user_id=user_id,
+        account_code=account,
+        asked=quantity,
+        known_ids=[facts.take_id for facts in shown],
+    )
+    db.add(intent)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        _refuse_running()
+
+    async def send(token: str) -> int | None:
+        try:
+            return await drukarmy.take(token, request_id, quantity)
+        except drukarmy.AnswerLost as e:
+            logger.warning("DrukArmy: user %s, request %s: %s", user_id, request_id, e)
+            return None
+
+    try:
+        _, number = await ask(db, user, send)
+    except HTTPException:  # nothing was taken
+        await _forget(db, intent.id)
+        raise
+    if number is None:
+        try:
+            number = await _made_by(db, intent, await _shown(db, user, request_id=request_id))
+        except HTTPException:
+            return None
+    if number is not None:
+        await _found(db, intent.id, number)
+        logger.info("DrukArmy: user %s took %s of request %s: take %s", user_id, quantity, request_id, number)
+    return number
+
+
+async def _account(db: AsyncSession, user: User) -> str | None:
+    """Whose account it is there; refuses a person without a connection."""
+    conn = await drukarmy_connection.load(db, user)
+    if not (conn.connected and conn.code):
+        conn = await drukarmy_connection.account(db, user)
+    return conn.code
+
+
+async def _shown(
+    db: AsyncSession, user: User, *, request_id: int | None = None, archived: bool | None = None
+) -> list[TakeFacts]:
+    """The person's takes, the newest first. What is no print take is passed over."""
+    _, rows = await ask(db, user, lambda token: drukarmy.takes(token, request_id=request_id, archived=archived))
+    found = []
+    for row in rows:
+        try:
+            found.append(take_facts(row))
+        except drukarmy.DrukArmyError as e:
+            logger.debug("DrukArmy: %s", e)
+    return found
+
+
+# --- An intent -----------------------------------------------------------------------------
+
+
+async def _intents(db: AsyncSession, user_id: int, request_id: int | None = None) -> list[DrukArmyTake]:
+    query = select(DrukArmyTake).where(DrukArmyTake.user_id == user_id, DrukArmyTake.da_id.is_(None))
+    if request_id is not None:
+        query = query.where(DrukArmyTake.request_id == request_id)
+    return list(await db.scalars(query.order_by(DrukArmyTake.id).execution_options(populate_existing=True)))
+
+
+async def _settle(db: AsyncSession, intent: DrukArmyTake, account: str | None, shown: list[TakeFacts]) -> int | None:
+    """Close an intent nobody works on: it gets the number of the take it made, or it goes. Another
+    account's takes say nothing of it, and its own will be in the strip when it is back."""
+    ours = None in (intent.account_code, account) or intent.account_code == account
+    number = await _made_by(db, intent, shown) if ours else None
+    if number is None:
+        await _forget(db, intent.id)
+    else:
+        await _found(db, intent.id, number)
+    return number
+
+
+async def _made_by(db: AsyncSession, intent: DrukArmyTake, shown: list[TakeFacts]) -> int | None:
+    """The take that was not there before the press: the one of the asked quantity, else the newest."""
+    known = set(intent.known_ids or ())
+    new = [t for t in shown if t.request_id == intent.request_id and t.take_id not in known and t.state not in _OVER]
+    recorded = set(await db.scalars(select(DrukArmyTake.da_id).where(DrukArmyTake.da_id.in_([t.take_id for t in new]))))
+    new = [t for t in new if t.take_id not in recorded]
+    found = next((t for t in new if t.reserved == intent.asked), new[0] if new else None)
+    return found.take_id if found else None
+
+
+async def _found(db: AsyncSession, intent_id: int, number: int) -> None:
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.id == intent_id).values(da_id=number))
+    await db.commit()
+
+
+async def _forget(db: AsyncSession, intent_id: int) -> None:
+    await db.execute(delete(DrukArmyTake).where(DrukArmyTake.id == intent_id, DrukArmyTake.da_id.is_(None)))
+    await db.commit()
+
+
+# --- What is taken and has no order -----------------------------------------------------------
+
+
+async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
+    """The person's takes with something left to ship and no live order here, wherever they were taken."""
+    user_id = user.id
+    account = await _account(db, user)
+    shown = await _shown(db, user, archived=False)
+    for intent in await _intents(db, user_id):
+        if (user_id, intent.request_id) not in _RUNNING:
+            await _settle(db, intent, account, shown)
+    left = [t for t in shown if not t.archived and _is_left(t)]
+    ordered = set(
+        await db.scalars(
+            select(DrukArmyTake.da_id)
+            .join(Project, Project.id == DrukArmyTake.project_id)
+            .where(DrukArmyTake.da_id.in_([t.take_id for t in left]), Project.status != "cancelled")
+        )
+    )
+    return [
+        DrukArmyUnorderedTake(
+            take_id=t.take_id,
+            request_id=t.request_id,
+            code=t.code,
+            name=t.name,
+            options=list(t.options),
+            reserved=t.reserved,
+            shipped=t.shipped,
+            minimum=t.minimum,
+            deadline=t.deadline,
+            materials=list(t.materials.values()),
+        )
+        for t in left
+        if t.take_id not in ordered
+    ]
+
+
+def _is_left(facts: TakeFacts) -> bool:
+    return facts.state not in _OVER and facts.reserved > facts.shipped
+
+
+# --- The order ------------------------------------------------------------------------------------
+
+
+async def order(db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukArmyOrderIn, *, from_stock: bool) -> int:
+    """Make the order of a take, whole or not at all; its number. A take that has a live order is
+    answered by that one."""
+    account = await _account(db, actor.user)
+    _, (facts, files) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    async with _MAKING.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+        made = await db.scalar(
+            select(Project.id)
+            .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
+            .where(DrukArmyTake.da_id == take_id, Project.status != "cancelled")
+        )
+        await db.commit()
+        if made is not None:
+            return made
+        if not _is_left(facts):
+            raise _refusal(409, "drukarmy_nothing_left", "Nothing is left to print of this PrintArmy take.")
+        try:
+            made = await _make(db, actor, account, facts, files, wish, from_stock)
+        except line_intake.LineIntakeError as e:
+            raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
+        except (ProductBusy, part_stock.PartStockError, finished_stock.FinishedStockError) as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        await db.commit()
+    logger.info("DrukArmy: order %s was made of take %s", made, take_id)
+    return made
+
+
+async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | None]:
+    """A take and its files; None – DrukArmy does not show their list any more."""
+    facts = take_facts(await drukarmy.take_by_id(token, take_id))
+
+    async def rows() -> list[dict] | None:
+        try:
+            return await drukarmy.print_specs(token, facts.request_id)
+        except drukarmy.RequestsRefused as e:
+            if e.reason is not drukarmy.RefusedFor.GONE:
+                raise
+            return None
+
+    async def infill() -> str | None:
+        """Only a word for the print parameters: the order does not wait for it."""
+        try:
+            return card_infill(await drukarmy.request_by_key(token, facts.request_key)) if facts.request_key else None
+        except drukarmy.DrukArmyError as e:
+            logger.info("DrukArmy: the request's card was not read: %s", e)
+            return None
+
+    listed, word = await asyncio.gather(rows(), infill())
+    return facts, None if listed is None else spec_files(listed, facts, word)
+
+
+async def _make(
+    db: AsyncSession,
+    actor: FolderActor,
+    account: str | None,
+    facts: TakeFacts,
+    files: list[SpecFile] | None,
+    wish: DrukArmyOrderIn,
+    from_stock: bool,
+) -> int:
+    lang = current_language()
+    built = await drukarmy_catalog.build(db, facts, files, lang)
+    if built.files:
+        await drukarmy_folders.place(
+            db,
+            actor,
+            built.da_product,
+            built.da_variant,
+            name=drukarmy_folders.folder_name(facts.code, facts.name, lang),
+            variant_name=variant_name(facts.options, lang),
+        )
+    notes, material = built.notes, wish.material
+    if material and shared_material(files or (), wish.material_name or material) is None:
+        notes = [*notes, {"code": "materials_differ", "ours": wish.material_name or material}]
+        material = None
+
+    project = Project(
+        name=f"{facts.code} {in_language(facts.name, lang) or ''}".strip()[: Project.name.type.length],
+        customer_id=await _customer(db, lang),
+        external_id=str(facts.request_id),
+        url=_REQUEST_PAGE.format(facts.request_id),
+        due_date=datetime.combine(facts.deadline, time()) if facts.deadline else None,
+        priority=_PRIORITIES.get(facts.priority or "", "normal"),
+        responsible_id=actor.user.id,
+    )
+    project.lines = []  # before the flush, as ``create_project`` does: a lazy load is refused
+    db.add(project)
+    await db.flush()
+    await order_journal.record(
+        db,
+        project.id,
+        "order_created",
+        {"source": "drukarmy", "request_id": facts.request_id},
+        actor=actor.user,
+    )
+    spec = BatchProductLineIn(
+        kind="product",
+        product_id=built.product.id,
+        quantity=facts.reserved - facts.shipped,
+        material=material,
+        color=wish.color,
+        choices=built.choices,
+        part_counts=built.part_counts,
+        stock="auto" if from_stock else BatchStockIn(from_finished=0, from_kits=0),
+    )
+    # The request is promised already: what is not sliced yet, the order's plan shows.
+    (intake,) = await line_intake.add_lines(db, project, [spec], actor=actor.user, unsliced_ok=True)
+
+    row = await db.scalar(
+        select(DrukArmyTake).where(DrukArmyTake.da_id == facts.take_id).execution_options(populate_existing=True)
+    )
+    if row is None:  # taken on the site
+        row = DrukArmyTake(da_id=facts.take_id, asked=facts.reserved)
+        db.add(row)
+    row.request_id, row.request_key = facts.request_id, facts.request_key
+    row.user_id, row.account_code = actor.user.id, account
+    row.project_id, row.line_id = project.id, intake.line.id
+    row.da_state, row.reserved, row.printed, row.shipped = facts.state, facts.reserved, facts.printed, facts.shipped
+    row.agreed, row.correction = facts.reserved, -facts.shipped
+    row.da_variant_id = built.da_variant.id if built.da_variant else None
+    row.notes, row.read_at = notes, datetime.now(timezone.utc).replace(tzinfo=None)
+    await db.flush()
+    return project.id
+
+
+async def _customer(db: AsyncSession, lang: str) -> int:
+    """DrukArmy as a customer, one for the farm: remembered by its number, else known by its name."""
+    from backend.app.api.routes.settings import get_setting, set_setting
+
+    chosen = await get_setting(db, _CUSTOMER_SETTING)
+    if chosen and chosen.isdigit() and await db.scalar(select(Customer.id).where(Customer.id == int(chosen))):
+        return int(chosen)
+    names = [name.casefold() for name in _CUSTOMER_NAMES.values()]
+    found = await db.scalar(select(Customer.id).where(func.lower(Customer.name).in_(names)).order_by(Customer.id))
+    if found is None:
+        customer = Customer(name=_CUSTOMER_NAMES.get(lang, _CUSTOMER_NAMES["en"]), kind="company")
+        db.add(customer)
+        await db.flush()
+        found = customer.id
+    await set_setting(db, _CUSTOMER_SETTING, str(found))
+    return found
+
+
+async def requests_of(db: AsyncSession, project_ids: Iterable[int]) -> dict[int, int]:
+    """Which of these orders are DrukArmy's: order → the request's number."""
+    ids = sorted(set(project_ids))
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(DrukArmyTake.project_id, DrukArmyTake.request_id).where(DrukArmyTake.project_id.in_(ids))
+    )
+    return dict(rows.tuples().all())
+
+
+# --- What is deleted here ------------------------------------------------------------
 
 
 async def detach_project(db: AsyncSession, project_id: int) -> None:
@@ -20,3 +440,8 @@ async def detach_project(db: AsyncSession, project_id: int) -> None:
 
 async def detach_line(db: AsyncSession, line_id: int) -> None:
     await db.execute(update(DrukArmyTake).where(DrukArmyTake.line_id == line_id).values(line_id=None))
+
+
+async def detach_customer(db: AsyncSession, customer_id: int) -> None:
+    """A customer about to go; the next one may get its number."""
+    await db.execute(delete(Settings).where(Settings.key == _CUSTOMER_SETTING, Settings.value == str(customer_id)))

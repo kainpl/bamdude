@@ -369,6 +369,7 @@ async def seed_line(
     choices: Mapping[int, int] | None,
     counts: Mapping[int, int] | None,
     sliced_memo: dict[int, set[int]] | None = None,
+    unsliced_ok: bool = False,
 ) -> None:
     """A new line's configuration: the given choices, the standard for every other group.
 
@@ -378,11 +379,13 @@ async def seed_line(
     product-part-variant-combinations, п. 13): a closed one is
     ``combination_gate.CombinationUnavailable``, before anything is written.
     ``sliced_memo`` — a caller adding several lines in one call keeps the products'
-    sliced sets there, read once per product (``combination_gate.ensure_available``)."""
+    sliced sets there, read once per product (``combination_gate.ensure_available``).
+    ``unsliced_ok`` — a PrintArmy take: the request is promised there already, and its files
+    are only models yet, so the combination is not asked (``services/drukarmy_takes``)."""
     ledger(db).note_created("project_lines", line.id)
     product = await _product(db, line.product_id)
     new_choices, new_counts = _validate(product, line.mode, choices or {}, counts or {})
-    if line.mode == "product":
+    if line.mode == "product" and not unsliced_ok:
         # Imported here: the gate's refusal is a LineConfigError, so it imports this module.
         from backend.app.services import combination_gate
 

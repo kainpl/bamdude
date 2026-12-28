@@ -659,6 +659,8 @@ class ProjectResponse(BaseModel):
     # Prints filed under this order that no line could take (spec §Line
     # resolution step 3), oldest first — the ids behind ``other_prints_count``.
     other_archive_ids: list[int] = []
+    #: The PrintArmy request the order was made of.
+    drukarmy_request_id: int | None = None
 
 
 class ProjectListResponse(BaseModel):
@@ -715,6 +717,8 @@ class ProjectListResponse(BaseModel):
     #: WS-13 E9 A02 — the order's lines of the product the list is filtered by
     #: (``product_id``), in line order; ``None`` when the list is not filtered by one.
     product_lines: list["ProductLineRef"] | None = None
+    #: As on ``ProjectResponse``: the list and the board mark such an order.
+    drukarmy_request_id: int | None = None
 
 
 class TimelineEvent(BaseModel):

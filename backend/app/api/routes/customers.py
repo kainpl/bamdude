@@ -36,7 +36,7 @@ from backend.app.schemas.customer import (
 )
 from backend.app.schemas.listing import CustomerListPage, CustomersSummary
 from backend.app.schemas.project import RecipientOut
-from backend.app.services import customer_contacts, finished_stock, stock_issues
+from backend.app.services import customer_contacts, drukarmy_takes, finished_stock, stock_issues
 from backend.app.services.entity_codes import code_for, id_from_query
 from backend.app.services.list_paging import (
     SortSpec,
@@ -540,5 +540,6 @@ async def delete_customer(
     await finished_stock.detach_customer(db, customer_id)
     # Its issues stay with the snapshot of its name (spec workshop-order-issue, rule 1).
     await stock_issues.detach_customer(db, customer_id)
+    await drukarmy_takes.detach_customer(db, customer_id)
     await db.delete(customer)
     return {"message": "Customer deleted"}

@@ -680,7 +680,15 @@ class TestWhoMay:
                 )
             )
             await db.commit()
-        for method, path in (("GET", "status"), ("GET", "account"), ("POST", "device/start"), ("POST", "disconnect")):
+        for method, path in (
+            ("GET", "status"),
+            ("GET", "account"),
+            ("POST", "device/start"),
+            ("POST", "disconnect"),
+            ("GET", "takes"),
+            ("POST", "requests/7/take"),
+            ("POST", "takes/7/order"),
+        ):
             request = async_client.build_request(method, f"{API}/{path}")
             request.headers.pop("Authorization", None)
             request.headers["X-API-Key"] = raw

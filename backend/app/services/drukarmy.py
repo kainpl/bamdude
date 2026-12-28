@@ -437,12 +437,14 @@ async def _why_not_taken(access_token: str, request_id: int) -> RefusedFor:
     return RefusedFor.FULL if full else RefusedFor.NOT_ALLOWED
 
 
-async def takes_page(access_token: str, page: int, *, request_id: int | None = None) -> dict[str, Any]:
-    """A page of the person's takes, the newest first, archived ones too."""
-    params = {"page": str(page), "per_page": str(_PER_PAGE)}
-    if request_id is not None:
-        params["request_id"] = str(request_id)
-    return await _read_requests("takes", "/api/fulfillment_requests", access_token, params)
+async def takes(
+    access_token: str, *, request_id: int | None = None, archived: bool | None = None
+) -> list[dict[str, Any]]:
+    """The person's takes, the newest first; ``archived`` None – those in their archive too."""
+    params = {} if request_id is None else {"request_id": str(request_id)}
+    if archived is not None:
+        params["archived"] = str(archived).lower()
+    return await _every_page("takes", "/api/fulfillment_requests", access_token, params)
 
 
 async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
@@ -453,21 +455,25 @@ async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
 
 
 async def print_specs(access_token: str, request_id: int) -> list[dict[str, Any]]:
-    """The files of a request this person has taken, every page of them. Their links live an hour."""
+    """The files of a request this person has taken. Their links live an hour."""
+    return await _every_page(
+        "file list", f"/api/requests/{request_id}/print_specs", access_token, {}, not_found=RefusedFor.GONE
+    )
+
+
+async def _every_page(
+    call: str, path: str, access_token: str, params: dict[str, str], **refused: RefusedFor
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for page in range(1, _MAX_PAGES + 1):
         body = await _read_requests(
-            "file list",
-            f"/api/requests/{request_id}/print_specs",
-            access_token,
-            {"page": str(page), "per_page": str(_PER_PAGE)},
-            not_found=RefusedFor.GONE,
+            call, path, access_token, {"page": str(page), "per_page": str(_PER_PAGE), **params}, **refused
         )
         found = body.get("results")
         rows += [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
         if not found or page >= _seconds(body.get("total_pages"), 1):
             return rows
-    raise DrukArmyError("file list: it does not end")
+    raise DrukArmyError(f"{call}: it does not end")
 
 
 async def request_by_key(access_token: str, key: str) -> dict[str, Any]:

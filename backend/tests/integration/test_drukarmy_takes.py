@@ -1,0 +1,525 @@
+"""Taking a PrintArmy request, and the order made of it (spec drukarmy-orders, §3).
+
+Nothing is sent twice: a press writes its intent before PrintArmy is asked, and a take whose answer
+was lost is looked for among the person's takes. What is taken stays taken – when the order cannot be
+made, the take waits in the strip above the requests. The same tests run on PostgreSQL
+(``test_drukarmy_takes_postgres.py``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+
+from backend.app.i18n import set_language_cache
+from backend.app.models.customer import Customer
+from backend.app.models.drukarmy import DrukArmySettings, DrukArmyTake
+from backend.app.models.library import LibraryFolder
+from backend.app.models.product import Product
+from backend.app.models.project import Project, ProjectEvent
+from backend.app.models.project_line import ProjectLine
+from backend.app.models.settings import Settings
+from backend.app.models.user import User
+from backend.app.services import drukarmy_catalog, drukarmy_takes, finished_stock
+from backend.tests.integration.test_drukarmy_calls import TAKES, fulfillment, takes  # noqa: F401
+from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file, of
+from backend.tests.integration.test_drukarmy_connection import _connect, clock  # noqa: F401
+from backend.tests.integration.test_library_folder_ownership import _make_user
+from backend.tests.unit.test_drukarmy_reading import take as raw_take
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+API = "/api/v1/drukarmy"
+REQUEST = 61719
+RIGHTS = ["drukarmy:auth", "orders:create", "products:create", "products:update", "library:upload"]
+
+
+@pytest.fixture(autouse=True)
+def ukrainian():
+    set_language_cache("uk")
+    drukarmy_takes._RUNNING.clear()
+    yield
+    set_language_cache("en")
+
+
+def card(number: int = REQUEST, variant: tuple[str, ...] | None = None, code: str = "W02453", **changes) -> dict:
+    """A request as PrintArmy shows it, with whose it is."""
+    return {
+        **raw_take(options=of(variant) if variant else None, product={"code": code})["request"],
+        "id": number,
+        "request_key": f"key{number}",
+        "quantity": 100,
+        "reserved": 40,
+        "minimal_fulfillment_quantity": 4,
+        "address": "Львів, SECRET",
+        "customer_address": {"phone": "SECRET"},
+        **changes,
+    }
+
+
+class Farm:
+    """A maker's BamDude in front of PrintArmy."""
+
+    def __init__(self, client, db, fake):
+        self.client, self.db, self.fake = client, db, fake
+
+    def shows(self, request: dict, *files: dict) -> None:
+        self.fake.requests_by_id[request["id"]] = request
+        self.fake.specs[request["id"]] = list(files)
+
+    def taken_there(self, quantity: int, request: int = REQUEST, **changes) -> int:
+        """Taken on PrintArmy's own site."""
+        self.fake.next_take += 1
+        self.fake.takes.append(fulfillment(self.fake.next_take, self.fake.requests_by_id[request], quantity, **changes))
+        return self.fake.next_take
+
+    async def press(self, quantity: int = 20, request: int = REQUEST, **wish) -> httpx.Response:
+        return await self.client.post(f"{API}/requests/{request}/take", json={"quantity": quantity, **wish})
+
+    async def take(self, quantity: int = 20, request: int = REQUEST, **wish) -> dict:
+        return self.said(await self.press(quantity, request, **wish))
+
+    async def strip(self) -> list[dict]:
+        return self.said(await self.client.get(f"{API}/takes"))
+
+    async def order(self, take_id: int, **wish) -> dict:
+        return self.said(await self.client.post(f"{API}/takes/{take_id}/order", json=wish))
+
+    @staticmethod
+    def said(resp: httpx.Response):
+        assert resp.status_code == 200, resp.text
+        assert "SECRET" not in resp.text
+        return resp.json()
+
+    async def all(self, model, *where):
+        return list(
+            await self.db.scalars(
+                select(model).where(*where).order_by(model.id).execution_options(populate_existing=True)
+            )
+        )
+
+    async def made(self, out: dict) -> tuple[Project, ProjectLine, DrukArmyTake]:
+        """The order an answer names, its only line and its take."""
+        assert (out["state"], out["reason"]) == ("ordered", None)
+        (project,) = await self.all(Project, Project.id == out["project_id"])
+        (line,) = await self.all(ProjectLine, ProjectLine.project_id == project.id)
+        (row,) = await self.all(DrukArmyTake, DrukArmyTake.da_id == out["take_id"])
+        assert (row.project_id, row.line_id) == (project.id, line.id)
+        return project, line, row
+
+
+@pytest.fixture
+async def farm(committing_client, db_session, takes, clock):  # noqa: F811
+    await _connect(committing_client, takes, clock)
+    assert (await committing_client.get(f"{API}/account")).status_code == 200
+    farm = Farm(committing_client, db_session, takes)
+    farm.shows(card(), file("корпус.stl", 2, filament_type_ids=[2]), file("кришка.stl", at=1))
+    takes.asked.clear()
+    return farm
+
+
+def refused(resp: httpx.Response, status: int, code: str) -> None:
+    assert (resp.status_code, resp.json()["detail"]["error"]) == (status, code), resp.text
+
+
+# --- the order ----------------------------------------------------------------------------
+
+
+async def test_a_take_gives_a_ready_order(farm):
+    out = await farm.take(20, material="petg", material_name="PETG", color="чорний")
+    order, line, row = await farm.made(out)
+    assert farm.fake.posts == [{"request_id": REQUEST, "reserved_quantity": 20}]
+    me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
+    assert (order.name, order.external_id, order.priority) == ("W02453 Корпус", "61719", "high")
+    assert order.url == "https://app.drukarmy.org.ua/print-tasks/61719"
+    assert (order.due_date, order.responsible_id, order.stage) == (datetime(2026, 12, 28), me, "prep")
+    (customer,) = await farm.all(Customer)
+    assert (order.customer_id, customer.name, customer.kind) == (customer.id, "ДрукАрмія", "company")
+    assert (line.quantity, line.material, line.color) == (20, "PETG", "чорний")
+    (product,) = await farm.all(Product)
+    assert (line.product_id, product.status, product.sku) == (product.id, "draft", "W02453")
+    assert (row.request_id, row.request_key, row.user_id, row.account_code) == (REQUEST, "key61719", me, "ab12")
+    assert (row.da_state, row.reserved, row.printed, row.shipped) == ("application", 20, 0, 0)
+    assert (row.asked, row.agreed, row.correction, row.notes) == (20, 20, 0, [])
+    assert row.read_at is not None
+
+
+async def test_the_order_is_in_the_journal_and_its_folder_is_there(farm):
+    order, _, _ = await farm.made(await farm.take())
+    events = await farm.all(ProjectEvent, ProjectEvent.project_id == order.id)
+    assert [(e.kind, e.user_name) for e in events] == [("order_created", "test_admin"), ("line_added", "test_admin")]
+    assert events[0].payload == {"source": "drukarmy", "request_id": REQUEST}
+    assert [f.name for f in await farm.all(LibraryFolder)] == ["ДрукАрмія", "W02453 Корпус"]
+
+
+async def test_the_variant_has_a_folder_and_a_place_in_the_line(farm):
+    farm.shows(card(variant=SMALL), file("корпус.stl", 2))
+    order, line, row = await farm.made(await farm.take())
+    names = [f.name for f in await farm.all(LibraryFolder)]
+    assert names == ["ДрукАрмія", "W02453 Корпус", "600, чорний"]
+    resp = await farm.client.get(f"/api/v1/projects/{order.id}")
+    (group,) = resp.json()["lines"][0]["configuration"]["choices"]
+    assert "600, чорний" in str(group) and row.da_variant_id is not None
+
+
+async def test_an_order_says_what_request_it_is_of(farm):
+    out = await farm.take()
+    by_hand = (await farm.client.post("/api/v1/projects/", json={"name": "Власне"})).json()
+    one = (await farm.client.get(f"/api/v1/projects/{out['project_id']}")).json()
+    assert (one["drukarmy_request_id"], by_hand["drukarmy_request_id"]) == (REQUEST, None)
+    listed = (await farm.client.get("/api/v1/projects/")).json()
+    rows = listed["items"] if isinstance(listed, dict) else listed
+    assert {r["id"]: r["drukarmy_request_id"] for r in rows} == {out["project_id"]: REQUEST, by_hand["id"]: None}
+
+
+async def test_there_is_one_customer_however_it_is_called(farm):
+    await farm.take()
+    (customer,) = await farm.all(Customer)
+    customer.name = "ДА"
+    await farm.db.commit()
+    farm.shows(card(7, code="W2"), file("інший.stl"))
+    order, _, _ = await farm.made(await farm.take(request=7))
+    assert order.customer_id == customer.id
+    # Deleted, it is made anew – and never another customer that got its number.
+    assert (await farm.client.delete(f"/api/v1/customers/{customer.id}")).status_code == 200
+    assert (await farm.client.post("/api/v1/customers/", json={"name": "Інший"})).status_code in (200, 201)
+    farm.shows(card(8, code="W3"), file("третій.stl"))
+    order, _, _ = await farm.made(await farm.take(request=8))
+    assert {c.id: c.name for c in await farm.all(Customer)}[order.customer_id] == "ДрукАрмія"
+
+
+async def test_a_customer_of_that_name_is_the_one(farm):
+    made = await farm.client.post("/api/v1/customers/", json={"name": "друкармія", "kind": "regular"})
+    order, _, _ = await farm.made(await farm.take())
+    assert order.customer_id == made.json()["id"]
+    assert await farm.db.scalar(select(Settings.value).where(Settings.key == "drukarmy_customer_id")) == str(
+        order.customer_id
+    )
+
+
+async def test_files_that_need_different_materials_leave_the_line_without_one(farm):
+    farm.shows(card(), file("корпус.stl", filament_type_ids=[2]), file("втулка.stl", at=1, filament_type_ids=[1]))
+    _, line, row = await farm.made(await farm.take(material="PETG", material_name="PETG"))
+    assert line.material is None
+    assert row.notes == [{"code": "materials_differ", "ours": "PETG"}]
+
+
+async def test_the_same_product_again_is_the_same_product(farm):
+    await farm.take()
+    farm.shows(card(7), file("корпус.stl", 2, filament_type_ids=[2]), file("кришка.stl", at=1))
+    out = await farm.take(4, request=7)
+    assert (await farm.made(out))[1].quantity == 4
+    assert len(await farm.all(Product)) == 1 and len(await farm.all(LibraryFolder)) == 2
+
+
+async def test_a_variant_without_sliced_files_is_ordered_here_and_refused_elsewhere(farm):
+    farm.shows(card(variant=SMALL), file("корпус.stl"))
+    order, line, _ = await farm.made(await farm.take())
+    choices = await farm.db.scalar(select(func.count()).select_from(DrukArmyTake))
+    assert choices == 1
+    by_hand = await farm.client.post(
+        "/api/v1/projects/", json={"name": "Власне", "lines": [{"product_id": line.product_id, "quantity": 1}]}
+    )
+    refused(by_hand, 409, "combination_unavailable")
+
+
+async def test_ready_units_of_this_variant_are_taken_from_stock(farm):
+    farm.shows(card(variant=SMALL), file("корпус.stl"))
+    _, line, _ = await farm.made(await farm.take())
+    farm.shows(card(7, variant=BIG), file("довгий.stl", at=3))
+    _, other, _ = await farm.made(await farm.take(request=7))
+    item = await finished_stock.position_for_line(farm.db, line, create=True)
+    await finished_stock.receive(farm.db, item, 5)
+    await farm.db.commit()
+    farm.shows(card(8, variant=BIG), file("довгий.stl", at=3))
+    _, big, _ = await farm.made(await farm.take(request=8))
+    farm.shows(card(9, variant=SMALL), file("корпус.stl"))
+    _, small, _ = await farm.made(await farm.take(request=9))
+    held = [await finished_stock.held_for_line(farm.db, one.id) for one in (other, big, small)]
+    assert held == [0, 0, 5]
+
+
+async def test_a_begun_take_is_ordered_for_the_rest(farm):
+    number = farm.taken_there(20, printed=9, shipped=8)
+    _, line, row = await farm.made(await farm.order(number))
+    assert line.quantity == 12
+    assert (row.agreed, row.correction, row.reserved, row.shipped) == (20, -8, 20, 8)
+
+
+async def test_the_card_is_gone_and_the_order_is_still_made(farm):
+    """PrintArmy stops showing a request by its number once it needs nobody else."""
+    number = farm.taken_there(60)
+    farm.fake.answers[f"/api/requests/{REQUEST}"] = farm.fake.error(404, "not_found")
+    farm.fake.answers["/api/requests/key61719"] = farm.fake.error(404, "not_found")
+    order, _, _ = await farm.made(await farm.order(number))
+    assert order.external_id == "61719"
+
+
+async def test_a_closed_file_list_gives_an_order_without_files(farm):
+    farm.fake.answers[f"/api/requests/{REQUEST}/print_specs"] = farm.fake.error(404, "not_found")
+    order, line, row = await farm.made(await farm.order(farm.taken_there(20)))
+    assert row.notes == [{"code": "files_closed"}] and line.quantity == 20
+    assert await farm.all(LibraryFolder) == []
+
+
+async def test_a_closed_file_list_leaves_a_known_product_as_it_is(farm):
+    await farm.take()
+    farm.fake.answers[f"/api/requests/{REQUEST}/print_specs"] = farm.fake.error(404, "not_found")
+    order, _, row = await farm.made(await farm.order(farm.taken_there(10)))
+    assert row.notes == [{"code": "files_closed"}]
+    parts = (await farm.client.get(f"/api/v1/projects/{order.id}")).json()["lines"][0]["parts"]
+    assert {part["name"]: part["qty_per_unit"] for part in parts} == {"корпус": 2, "кришка": 1}
+
+
+async def nothing(*_args) -> list:
+    return []
+
+
+# --- one press, one take ---------------------------------------------------------------------------
+
+
+async def test_the_answer_is_lost_after_drukarmy_wrote_it(farm):
+    farm.fake.lost = httpx.ReadTimeout("SECRET")
+    _, line, row = await farm.made(await farm.take())
+    assert (len(farm.fake.posts), line.quantity, row.da_id) == (1, 20, 901)
+
+
+async def test_an_older_take_is_never_accepted_for_a_lost_one(farm):
+    older = farm.taken_there(20)
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), False
+    out = await farm.take()
+    assert out == {"state": "lost", "take_id": None, "project_id": None, "reason": None}
+    assert [t["take_id"] for t in await farm.strip()] == [older]
+
+
+async def test_lost_and_not_there_is_sent_again_only_after_reading(farm):
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), False
+    assert (await farm.take())["state"] == "lost"
+    assert [row.da_id for row in await farm.all(DrukArmyTake)] == [None]
+    farm.fake.recorded = True
+    farm.fake.asked.clear()
+    _, _, row = await farm.made(await farm.take(12))
+    assert [path for path, _ in farm.fake.asked][0] == TAKES and len(farm.fake.posts) == 2
+    assert row.asked == 12 and len(await farm.all(DrukArmyTake)) == 1
+
+
+async def test_a_lost_take_that_was_made_is_used_and_nothing_is_sent(farm):
+    """PrintArmy finished it after BamDude had looked."""
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), False
+    await farm.take(20)
+    late = farm.taken_there(20)
+    farm.taken_there(5)
+    out = await farm.take(12)
+    assert out["take_id"] == late and len(farm.fake.posts) == 1
+    assert (await farm.made(out))[1].quantity == 20
+
+
+async def test_an_intent_left_by_a_crash_ends_in_the_strip(farm):
+    me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
+    old = farm.taken_there(20)
+    number = farm.taken_there(30)
+    farm.db.add(DrukArmyTake(request_id=REQUEST, user_id=me, asked=20, known_ids=[old], account_code="ab12"))
+    await farm.db.commit()
+    assert [t["take_id"] for t in await farm.strip()] == [number, old]
+    assert [(row.da_id, row.asked) for row in await farm.all(DrukArmyTake)] == [(number, 20)]
+
+
+async def test_an_intent_of_another_account_takes_nothing_of_this_one(farm):
+    me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
+    farm.db.add(DrukArmyTake(request_id=REQUEST, user_id=me, asked=20, known_ids=[], account_code="zz99"))
+    await farm.db.commit()
+    farm.taken_there(20)
+    assert len(await farm.strip()) == 1
+    assert await farm.all(DrukArmyTake) == []
+
+
+async def test_a_second_press_waits_for_the_first(farm):
+    asked, answer = asyncio.Event(), asyncio.Event()  # the first one's request is at PrintArmy
+
+    async def hold():
+        asked.set()
+        await answer.wait()
+
+    farm.fake.before[TAKES] = hold
+    first = asyncio.create_task(farm.press())
+    await asyncio.wait_for(asked.wait(), 10)
+    refused(await farm.press(), 409, "drukarmy_take_running")
+    assert len(await farm.strip()) == 0  # and opening the tab leaves the first one alone
+    assert [row.da_id for row in await farm.all(DrukArmyTake)] == [None]
+    answer.set()
+    await farm.made(farm.said(await first))
+    assert len(farm.fake.posts) == 1
+
+
+async def test_another_process_pressing_is_told_by_the_database(farm, monkeypatch):
+    me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
+    shown = drukarmy_takes._shown
+
+    async def read(*args, **kwargs):
+        found = await shown(*args, **kwargs)
+        farm.db.add(DrukArmyTake(request_id=REQUEST, user_id=me, asked=4, known_ids=[]))
+        await farm.db.commit()
+        return found
+
+    monkeypatch.setattr(drukarmy_takes, "_shown", read)
+    monkeypatch.setattr(drukarmy_takes, "_intents", nothing)
+    refused(await farm.press(), 409, "drukarmy_take_running")
+    assert farm.fake.posts == []
+
+
+# --- refusals ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "code"),
+    [
+        ((422, "total_fulfilled"), 409, "drukarmy_request_full"),
+        ((422, "printer_size_error"), 409, "drukarmy_printer_too_small"),
+        ((422, "validation_error"), 409, "drukarmy_take_limit"),
+        ((404, "not_found"), 409, "drukarmy_request_not_allowed"),
+        ((429, "too_many"), 502, "drukarmy_unreachable"),
+    ],
+)
+async def test_a_refused_take_leaves_nothing(farm, answer, status, code):
+    farm.fake.lost, farm.fake.recorded = farm.fake.error(*answer), False
+    refused(await farm.press(), status, code)
+    assert await farm.all(DrukArmyTake) == []
+    assert (await farm.take())["state"] == "ordered"  # and the next press is a new one
+
+
+async def test_less_than_the_smallest_batch_is_not_asked_for(farm):
+    refused(await farm.press(3), 409, "drukarmy_below_minimum")
+    assert (farm.fake.posts, await farm.all(DrukArmyTake)) == ([], [])
+
+
+async def test_a_folder_that_cannot_be_written_to_stops_it_before_drukarmy(farm):
+    me = await farm.db.scalar(select(User.id).where(User.username == "test_admin"))
+    farm.db.add(DrukArmySettings(user_id=me, folder_kind="picked", folder_id=None))
+    await farm.db.commit()
+    refused(await farm.press(), 409, "drukarmy_folder_unwritable")
+    assert farm.fake.asked == []
+
+
+async def test_without_a_connection_nothing_is_written(farm):
+    farm.said(await farm.client.post(f"{API}/disconnect"))
+    refused(await farm.press(), 409, "drukarmy_not_connected")
+    assert await farm.all(DrukArmyTake) == []
+
+
+@pytest.mark.parametrize("wish", [{"quantity": 0}, {"quantity": 100001}, {"quantity": 5, "color": "x" * 65}])
+async def test_what_an_order_could_not_hold_is_refused_before_it_is_taken(farm, wish):
+    assert (await farm.client.post(f"{API}/requests/{REQUEST}/take", json=wish)).status_code == 422
+    assert farm.fake.asked == []
+
+
+@pytest.mark.parametrize("missing", RIGHTS)
+async def test_each_right_is_needed(farm, missing):
+    auth, _ = await _make_user(
+        farm.client, username="da_maker", permissions=[right for right in RIGHTS if right != missing]
+    )
+    for path in (f"requests/{REQUEST}/take", "takes/901/order"):
+        resp = await farm.client.post(f"{API}/{path}", json={"quantity": 20}, headers=auth)
+        assert resp.status_code == 403, resp.text
+    assert farm.fake.asked == []
+
+
+async def test_a_maker_without_the_stock_right_takes_nothing_from_the_shelf(farm):
+    _, line, _ = await farm.made(await farm.take())
+    await finished_stock.receive(farm.db, await finished_stock.position_for_line(farm.db, line, create=True), 5)
+    await farm.db.commit()
+    auth, user_id = await _make_user(farm.client, username="da_maker", permissions=RIGHTS)
+    farm.client.headers.update(auth)
+    await _connect(farm.client, farm.fake, farm.fake.clock)
+    order, line, row = await farm.made(await farm.order(farm.taken_there(10)))
+    assert (order.responsible_id, row.user_id) == (user_id, user_id)
+    assert await finished_stock.held_for_line(farm.db, line.id) == 0
+
+
+# --- what is taken stays taken ----------------------------------------------------------------------
+
+
+async def test_a_failure_after_the_take_keeps_it(farm, monkeypatch):
+    build = drukarmy_catalog.build
+
+    async def broken(db, *args):
+        await build(db, *args)
+        raise RuntimeError("SECRET")
+
+    monkeypatch.setattr(drukarmy_catalog, "build", broken)
+    out = await farm.take()
+    assert (out["state"], out["take_id"], out["project_id"]) == ("taken", 901, None) and out["reason"]
+    assert await farm.all(Product) == [] and await farm.all(Project) == []
+    monkeypatch.setattr(drukarmy_catalog, "build", build)
+    assert [t["take_id"] for t in await farm.strip()] == [901]
+    await farm.made(await farm.order(901))
+    assert await farm.strip() == [] and len(farm.fake.posts) == 1
+
+
+async def test_a_take_that_could_not_be_read_waits(farm):
+    farm.fake.answers[f"/api/requests/{REQUEST}/print_specs"] = httpx.ReadTimeout("SECRET")
+    out = await farm.take()
+    assert out["state"] == "taken" and "ДрукАрмія не відповіла" in out["reason"]
+    del farm.fake.answers[f"/api/requests/{REQUEST}/print_specs"]
+    await farm.made(await farm.order(out["take_id"]))
+
+
+async def test_the_strip_shows_what_has_no_order(farm):
+    farm.shows(card(8, variant=BIG), file("довгий.stl"))
+    shown = farm.taken_there(20, request=8, shipped=5)
+    farm.taken_there(20, archived=True)
+    farm.taken_there(20, state="cancelled")
+    farm.taken_there(20, state="fulfilled")
+    farm.taken_there(20, shipped=20)
+    farm.shows(card(9, type="soldering"))
+    farm.taken_there(20, request=9)
+    (take,) = await farm.strip()
+    assert (take["take_id"], take["request_id"], take["code"]) == (shown, 8, "W02453")
+    assert take["name"] == {"uk": "Корпус", "en": "Case"}
+    assert [option["value"]["uk"] for option in take["options"]] == list(BIG)
+    assert (take["reserved"], take["shipped"], take["minimum"], take["deadline"]) == (20, 5, 4, "2026-12-28")
+    assert take["materials"] == ["PLA", "PETG"]
+
+
+async def test_a_cancelled_or_deleted_order_returns_the_take_to_the_strip(farm):
+    out = await farm.take()
+    assert await farm.strip() == []
+    url = f"/api/v1/projects/{out['project_id']}"
+    assert (await farm.client.patch(url, json={"status": "cancelled"})).status_code == 200
+    assert [t["take_id"] for t in await farm.strip()] == [out["take_id"]]
+    again = await farm.order(out["take_id"])
+    assert again["project_id"] != out["project_id"]
+    assert (await farm.client.delete(f"/api/v1/projects/{again['project_id']}")).status_code == 200
+    assert [t["take_id"] for t in await farm.strip()] == [out["take_id"]]
+    assert len(farm.fake.posts) == 1
+
+
+async def test_a_take_is_ordered_once(farm):
+    number = farm.taken_there(20)
+    first, second = await farm.order(number), await farm.order(number)
+    assert first == second and len(await farm.all(Project)) == 1
+
+
+async def test_what_is_not_there_to_order(farm):
+    refused(await farm.client.post(f"{API}/takes/5/order", json={}), 404, "drukarmy_request_gone")
+    sent = farm.taken_there(20, shipped=20)
+    refused(await farm.client.post(f"{API}/takes/{sent}/order", json={}), 409, "drukarmy_nothing_left")
+    assert await farm.all(DrukArmyTake) == []
+
+
+async def test_no_address_reaches_the_log_or_an_answer(farm, caplog):
+    """Every answer of the other tests is checked where it is read (``Farm.said``)."""
+    caplog.set_level(logging.DEBUG)
+    farm.fake.lost = httpx.ReadTimeout("SECRET")
+    await farm.take()
+    await farm.order(farm.taken_there(6))
+    await farm.strip()
+    farm.fake.answers["/api/requests/key61719"] = httpx.Response(200, text="SECRET")
+    await farm.order(farm.taken_there(7))
+    assert farm.fake.posts and "SECRET" not in caplog.text
+    for row in await farm.all(DrukArmyTake):
+        assert "SECRET" not in str(vars(row))

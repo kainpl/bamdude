@@ -577,6 +577,7 @@ async def _response(db: AsyncSession, project_id: int) -> ProjectResponse:
         ),
         counts=ProjectCountsOut(prints=prints_count or 0, issues=issues_count or 0),
         other_archive_ids=[a.id for a in other],
+        drukarmy_request_id=(await drukarmy_takes.requests_of(db, [project.id])).get(project.id),
     )
 
 
@@ -872,6 +873,7 @@ async def _list_rows(db: AsyncSession, projects: Sequence[Project]) -> list[Proj
     part_counters = await part_stock.line_part_stock(
         db, [line.id for project in projects for line in project.lines if line.mode == "parts"]
     )
+    drukarmy_requests = await drukarmy_takes.requests_of(db, [project.id for project in projects])
     out: list[ProjectListResponse] = []
     for project in projects:
         pf = figures.get(project.id)
@@ -926,6 +928,7 @@ async def _list_rows(db: AsyncSession, projects: Sequence[Project]) -> list[Proj
                     LineProductOut(product_id=product_id, has_cover=product_id in covered)
                     for product_id in dict.fromkeys(line.product_id for line in lines)
                 ],
+                drukarmy_request_id=drukarmy_requests.get(project.id),
             )
         )
     return out
