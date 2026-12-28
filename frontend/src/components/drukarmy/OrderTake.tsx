@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
@@ -39,6 +40,14 @@ export function OrderTake({ order, block, canEdit, onOrderAction }: {
     refetchOnWindowFocus: 'always',
     retry: false,
   });
+  // The query itself sees only a tab that comes to the front, not a return from another window.
+  const { refetch } = live;
+  useEffect(() => {
+    if (!asks) return;
+    const again = () => void refetch({ cancelRefetch: false });
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [asks, refetch]);
   const { take } = block;
   // A person may split the take over several lines of the same thing.
   const line = order.lines.find(({ id }) => id === take.line_id);
@@ -52,12 +61,12 @@ export function OrderTake({ order, block, canEdit, onOrderAction }: {
 
   const active = order.status === 'active';
   const over = !live.isLoading && active && take.wanted === 0;
-  // A completed order made what it made: only more than that is news.
-  const more = order.status === 'completed' && take.wanted > ours;
+  // A completed order made what it made: only more than that, and still to ship, is news.
+  const more = order.status === 'completed' && take.wanted > ours && take.reserved > take.shipped;
   const differs = !live.isLoading && line !== undefined && take.wanted > 0 && (active ? take.wanted !== ours : more);
   // DrukArmy takes defects off every number and does not say so. Only a take that was given back
-  // explains itself, as long as no more was issued here than DrukArmy counts as shipped.
-  const givenBack = take.state === 'cancelled' && issued <= take.shipped;
+  // explains itself: it wants what was shipped of this order, unless more was issued here.
+  const givenBack = take.state === 'cancelled' && issued <= take.wanted;
   const maybeDefective = (over || (differs && take.wanted < ours)) && !givenBack;
   const old = !live.isLoading && !live.isSuccess;
   const offer = !(over || differs) ? null

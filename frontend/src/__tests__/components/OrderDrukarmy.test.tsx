@@ -314,6 +314,14 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByText(/found some defective/)).toBeInTheDocument();
   });
 
+  it('sets what was shipped before the order apart from what was issued of it', async () => {
+    serve(ORDER);
+    // 10 of 30 went out before the order was made; 5 of its own were issued and found defective.
+    live(stands({ state: 'cancelled', reserved: 10, printed: 10, shipped: 10, wanted: 0, can_refuse: false }));
+    show({ lines: [makeLine({ id: 10, quantity: 20, issued: 5 })] });
+    expect(await screen.findByText(/found some defective/)).toBeInTheDocument();
+  });
+
   it('counts every line of the same thing, and leaves a split quantity to its person', async () => {
     serve(ORDER);
     live(stands({ wanted: 20 }));
@@ -343,6 +351,47 @@ describe('OrderDrukarmy: how the take stands', () => {
     show({ status: 'completed' });
     expect(await screen.findByText(/^Done · 17 taken/)).toBeInTheDocument();
     expect(await block()).not.toHaveTextContent('By PrintArmy');
+  });
+
+  it.each<[string, Partial<DrukArmyOrder['take']>]>([
+    ['shipped whole', { state: 'fulfilled', reserved: 20, printed: 20, shipped: 20, wanted: 20 }],
+    ['given back', { state: 'cancelled', reserved: 20, printed: 20, shipped: 20, wanted: 20, can_refuse: false }],
+  ])('leaves a completed order of fewer alone when its take was %s', async (_what, take) => {
+    serve(stands(take));
+    live(stands(take));
+    show({ status: 'completed', lines: [makeLine({ id: 10, quantity: 15 })] });
+    await waitFor(() => expect(read).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(await block()).toHaveTextContent('20 shipped');
+    expect(await block()).not.toHaveTextContent('By PrintArmy');
+  });
+
+  it('asks again when a person comes back from another window', async () => {
+    serve(stands({ wanted: 10 }));
+    live(stands({ wanted: 10 }));
+    show();
+    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
+    live(stands({ wanted: 16 }));
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeEnabled();
+    expect(read).toBe(2);
+    // A tab that comes to the front tells both, and is one return.
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(read).toBe(3);
+  });
+
+  it('asks nothing for a reader when they come back', async () => {
+    serve({ ...ORDER, mine: false });
+    live(ORDER);
+    show();
+    await block();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(read).toBe(0);
   });
 
   it('asks again at every return to the page, and offers nothing until the answer is there', async () => {

@@ -353,7 +353,9 @@ async def _read_state(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
 
     _, (asked_at, facts) = await ask(db, user, state)
     # A slow answer never replaces one that was asked for after it, a refusal's above all.
-    older = or_(DrukArmyTake.read_at.is_(None), DrukArmyTake.read_at <= asked_at)
+    # A time still to come is a clock that was set back, not a later reading.
+    read_at = DrukArmyTake.read_at
+    older = or_(read_at.is_(None), read_at <= asked_at, read_at > _now())
     kept = update(DrukArmyTake).where(DrukArmyTake.da_id == take_id, older)
     await db.execute(kept.values(**_standing(facts, asked_at)))
     await db.commit()

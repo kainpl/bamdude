@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from backend.app.i18n import set_language_cache
 from backend.app.models.customer import Customer
@@ -719,6 +719,15 @@ async def test_a_reading_that_began_before_a_refusal_does_not_undo_it(farm, monk
     assert (await farm.refuse(901)).status_code == 204
     held.set()
     assert await late == await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
+
+
+async def test_a_clock_set_back_does_not_stop_the_readings(farm):
+    out = await farm.take(20)
+    ahead = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2)
+    await farm.db.execute(update(DrukArmyTake).values(read_at=ahead))
+    await farm.db.commit()
+    assert (await farm.refuse(901)).status_code == 204
+    assert await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
 
 
 async def test_a_refusal_needs_the_right_to_take(farm):
