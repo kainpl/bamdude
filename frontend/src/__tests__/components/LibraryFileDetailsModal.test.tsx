@@ -352,6 +352,31 @@ describe('LibraryFileDetailsModal – versions (spec library-file-new-version r3
     expect(screen.queryByRole('button', { name: 'Return the previous version' })).not.toBeInTheDocument();
   });
 
+  const mesh = { ...listed, filename: 'case.stl', file_type: 'stl' } as LibraryFileListItem;
+  const kept = { previous: { file_hash: 'b'.repeat(64), origin: 'upload', created_at: null, has_bytes: true }, lag: null };
+
+  it('returns the previous version of a mesh from PrintArmy, and nothing else', async () => {
+    versionState = kept;
+    serve(detail({ ...mesh, drukarmy: true }));
+    render(<LibraryFileDetailsModal file={mesh} canEdit onClose={() => {}} />);
+
+    const versions = await screen.findByRole('region', { name: 'Versions' });
+    expect(within(versions).getAllByRole('button').map((button) => button.textContent)).toEqual(['Return the previous version']);
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>, boolean]>([
+    ['any other mesh', { drukarmy: false }, kept, true],
+    ['one PrintArmy has not changed', { drukarmy: true }, { previous: null, lag: null }, true],
+    ['who may not edit it', { drukarmy: true }, kept, false],
+  ])('says nothing of versions for %s', async (_whose, extra, state, canEdit) => {
+    versionState = state;
+    serve(detail({ ...mesh, ...extra }));
+    render(<LibraryFileDetailsModal file={mesh} canEdit={canEdit} onClose={() => {}} />);
+    await screen.findByText('Lamps');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('region', { name: 'Versions' })).toBeNull();
+  });
+
   it('a viewer who may not edit sees no version actions', async () => {
     serve(detail());
     await show(false);

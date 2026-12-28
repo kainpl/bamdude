@@ -75,7 +75,7 @@ from backend.app.services import (
     part_stock,
 )
 from backend.app.services.drukarmy_connection import _refusal, ask
-from backend.app.services.drukarmy_files import Job, file_runtime
+from backend.app.services.drukarmy_files import CopyState, Job, file_runtime
 from backend.app.services.drukarmy_reading import (
     Report,
     SpecFile,
@@ -633,14 +633,6 @@ async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | N
     """A take, its files (None – DrukArmy does not show their list any more) and its pictures."""
     facts = take_facts(await drukarmy.take_by_id(token, take_id))
 
-    async def rows() -> list[dict] | None:
-        try:
-            return await drukarmy.print_specs(token, facts.request_id)
-        except drukarmy.RequestsRefused as e:
-            if e.reason is not drukarmy.RefusedFor.GONE:
-                raise
-            return None
-
     async def card() -> dict[str, Any]:
         """Only a word for the print parameters, and pictures: the order does not wait for it."""
         try:
@@ -649,8 +641,18 @@ async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | N
             logger.info("DrukArmy: the request's card was not read: %s", e)
             return {}
 
-    listed, shown = await asyncio.gather(rows(), card())
+    listed, shown = await asyncio.gather(_specs(token, facts.request_id), card())
     return facts, None if listed is None else spec_files(listed, facts, card_infill(shown)), card_pictures(shown)
+
+
+async def _specs(token: str, request_id: int) -> list[dict] | None:
+    """A request's files; None – DrukArmy does not show their list any more."""
+    try:
+        return await drukarmy.print_specs(token, request_id)
+    except drukarmy.RequestsRefused as e:
+        if e.reason is not drukarmy.RefusedFor.GONE:
+            raise
+        return None
 
 
 async def _make(
@@ -671,8 +673,8 @@ async def _make(
     job = Job(user_id=actor.user.id, authority=authority)
     if built.files:
         folders = await _folders(db, actor, built.da_product, built.da_variant, facts)
-        job, said = await drukarmy_files.plan(db, actor, authority, built.files, folders, built.da_variant)
-        notes = [*notes, *said]
+        await drukarmy_files.compare(db, actor.user.id, built.files)
+        job = await drukarmy_files.plan(db, actor, authority, built.files, folders, built.da_variant)
     if built.created:
         job = replace(job, product_id=built.product.id, pictures=pictures)
     if material and shared_material(files or (), wish.material_name or material) is None:
@@ -724,6 +726,7 @@ async def _make(
     row.da_variant_id = built.da_variant.id if built.da_variant else None
     row.notes = notes
     if files is not None:
+        row.files_checked_at = asked_at
         units: dict[int, int] = defaultdict(int)  # one file may be listed twice
         for file, asked in built.files:
             units[file.id] += asked.qty
@@ -798,20 +801,21 @@ async def block(
     copies = await drukarmy_files.copies(db, row.user_id, list(units))
     variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
     # A deleted person's copies went with them; the library's files did not.
-    none = ("failed", "deleted", None) if row.user_id is not None else ("unknown", None, None)
-    files = []
-    for file in made:
-        state, error, here = copies.get(file.id, none)
-        files.append(
-            DrukArmyOrderFile(
-                name=file.library_name,
-                qty=units[file.id],
-                state=state,
-                error=error,
-                library_file_id=here.id if here is not None and sees(here) else None,
-                params=PartPrintParams.read(file.params),
-            )
+    none = CopyState("failed", "deleted") if row.user_id is not None else CopyState("unknown")
+    stand = [copies.get(file.id, none) for file in made]
+    files = [
+        DrukArmyOrderFile(
+            name=file.library_name,
+            qty=units[file.id],
+            state=copy.state,
+            error=copy.error,
+            newer=copy.newer,
+            updating=copy.updating,
+            library_file_id=copy.file.id if copy.file is not None and sees(copy.file) else None,
+            params=PartPrintParams.read(file.params),
         )
+        for file, copy in zip(made, stand, strict=True)
+    ]
     mine = row.user_id == reader.id
     return DrukArmyOrder(
         request_id=row.request_id,
@@ -823,15 +827,22 @@ async def block(
         files=files,
         notes=row.notes or [],
         can_retry=mine and any(file.state in ("failed", "withheld") for file in files),
+        can_update=mine and any(copy.can_update for copy in stand),
         sync_held=sync_held,
     )
 
 
-async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, authority: Any) -> None:
-    """Ask for what is missing of an order's files again, with fresh links."""
+async def load_files(
+    db: AsyncSession, actor: FolderActor, project_id: int, *, authority: Any, newer: bool = False
+) -> None:
+    """Ask for what is missing of an order's files again, with fresh links; ``newer`` – and for what
+    DrukArmy has changed since."""
     take_id = await own_take(db, actor.user, project_id)
     await drukarmy_folders.check(db, actor)
+    asked_at = _now()
     _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    if listed is None and newer:
+        raise _refusal(409, "drukarmy_files_closed", "PrintArmy no longer shows the files of this print request.")
     async with _making():
         await db.commit()
         row = await of_order(db, project_id)
@@ -841,11 +852,33 @@ async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, a
         da_product = await db.get(DrukArmyProduct, files[0].da_product_id, populate_existing=True)
         variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
         folders = await _folders(db, actor, da_product, variant, facts)
-        job, said = await drukarmy_files.plan(db, actor, authority, _said_now(files, listed or ()), folders, variant)
-        notes = row.notes or []
-        row.notes = [*notes, *(note for note in said if note not in notes)]
+        said = _said_now(files, listed or ())
+        if listed is not None:
+            await drukarmy_files.compare(db, actor.user.id, said)
+        job = await drukarmy_files.plan(db, actor, authority, said, folders, variant, newer=newer)
+        row.files_checked_at = asked_at
         await db.commit()
         file_runtime.submit(job)
+
+
+async def compare_files(db: AsyncSession, user: User, take_id: int) -> list[str]:
+    """Look what DrukArmy has now of the files a take's order was made with; the names of those it has
+    changed since it was last asked. With the list shown no more, what is known stays."""
+    row = await of_take(db, take_id)
+    request_id, asked_at = row.request_id, _now()
+    _, listed = await ask(db, user, lambda token: _specs(token, request_id))
+    changed: list[str] = []
+    async with _making():
+        await db.commit()
+        row = await of_take(db, take_id)
+        if row is None:
+            return []
+        if listed is not None:
+            files = await _files_of(db, [file_id for file_id, _ in row.files or ()])
+            changed = await drukarmy_files.compare(db, user.id, _said_now(files, spec_files(listed)))
+        row.files_checked_at = asked_at
+        await db.commit()
+    return changed
 
 
 async def of_order(db: AsyncSession, project_id: int) -> DrukArmyTake | None:

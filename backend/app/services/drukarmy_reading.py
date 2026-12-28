@@ -213,9 +213,12 @@ def in_language(text: DrukArmyText, lang: str) -> str | None:
 # --- Its files ---------------------------------------------------------------------
 
 
-def spec_files(rows: list[dict[str, Any]], facts: TakeFacts, infill_name: str | None) -> list[SpecFile]:
+def spec_files(
+    rows: list[dict[str, Any]], facts: TakeFacts | None = None, infill_name: str | None = None
+) -> list[SpecFile]:
     """The files a take is printed from, in DrukArmy's order. ``infill_name`` is the word for the
-    product's own infill type; a file only gives a number."""
+    product's own infill type; a file only gives a number. Without ``facts`` their print parameters are
+    left out."""
     found = []
     for row in rows:
         created, name = _second(row.get("created_at")), _file_name(row.get("stl_filename"))
@@ -235,7 +238,7 @@ def spec_files(rows: list[dict[str, Any]], facts: TakeFacts, infill_name: str | 
                     url=url if drukarmy.is_storage_link(url) else None,
                     qty=quantity if quantity and quantity > 0 else 1,
                     printable=name.lower().endswith(_MODELS) and not is_sliced_file(name),
-                    params=_params(row, facts, infill_name),
+                    params=_params(row, facts, infill_name) if facts is not None else {},
                 ),
             )
         )
@@ -244,7 +247,7 @@ def spec_files(rows: list[dict[str, Any]], facts: TakeFacts, infill_name: str | 
             "DrukArmy: %d of %d files of request %s say no name or no moment",
             len(rows) - len(found),
             len(rows),
-            facts.request_id,
+            facts.request_id if facts is not None else "–",
         )
     return [file for _, file in sorted(found, key=lambda entry: (entry[0], entry[1].created_at, entry[1].da_name))]
 

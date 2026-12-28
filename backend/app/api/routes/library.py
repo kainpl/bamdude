@@ -5687,6 +5687,42 @@ def _ticket(job: dict | None):
     return None if job is None else ThumbnailJobTicket(**{k: job.get(k) for k in ThumbnailJobTicket.model_fields})
 
 
+async def render_picture(db: AsyncSession, file: LibraryFile, authority, *, pause_budget=None) -> dict | None:
+    """The picture of a stored mesh or PDF, after its bytes are committed: drawn here, or for a STEP file asked for
+    in the background — the ticket is the answer. Any other type has its picture from its own bytes."""
+    if is_cad_preview(file.file_type):
+        return _queue_step_thumbnail(file, authority)
+    # One picture rendered by the preview child, attached by main. A PDF (its first page) has no smallest usable
+    # size of a mesh's kind.
+    mesh = file.file_type in ("stl", "obj") and file.file_size >= MIN_USABLE_STL_BYTES
+    if not (mesh or is_pdf_preview(file.file_type)):
+        return None
+    # The bytes are durable, including product/folder inheritance. No checked-out
+    # connection during admission, file transfer or rendering.
+    source = PreviewSource.capture(file, authority=authority, permission=Permission.LIBRARY_UPLOAD.value)
+    try:
+        if pause_budget is None:
+            await generate_library_preview(db, source)
+        else:
+            await generate_library_preview(db, source, pause_budget=pause_budget)
+    except asyncio.CancelledError:
+        # The mesh was committed before preview. Cancellation cannot undo
+        # it; let open clients learn about the durable row best-effort.
+        from backend.app.core.websocket import ws_manager
+        from backend.app.services.preview_artifacts import owned
+
+        try:
+            await owned(
+                asyncio.wait_for(ws_manager.send_library_file_added({"id": source.id, "filename": source.filename}), 2)
+            )
+        except Exception:
+            pass
+        raise
+    except Exception:
+        logger.warning("Preview skipped for saved library file %s", source.id, exc_info=True)
+    return None
+
+
 async def store_library_upload(
     db: AsyncSession,
     *,
@@ -5739,7 +5775,6 @@ async def store_library_upload(
     first bytes, and the file is moved to its library path -- a rename on one filesystem, a copy otherwise -- by the
     owned initial write (``upload_writes``). The caller's staging block removes whatever is left of it.
     """
-    ext = os.path.splitext(filename)[1].lower()
     file_type = detect_file_type(filename)
     folder_id = target_folder.id if target_folder else None
 
@@ -5867,38 +5902,9 @@ async def store_library_upload(
     if on_created is not None:
         await on_created(db, library_file)
     await db.commit()
-    # A mesh, or a PDF (its first page): one picture rendered by the preview child, attached by main. A PDF has
-    # no smallest usable size of a mesh's kind.
-    pictured = (ext in (".stl", ".obj") and content_size >= MIN_USABLE_STL_BYTES) or is_pdf_preview(file_type)
-    if pictured and generate_stl_thumbnails:
-        # Ingest is durable, including product/folder inheritance. No checked-out
-        # connection during admission, file transfer or rendering.
-        source = PreviewSource.capture(library_file, authority=authority, permission=Permission.LIBRARY_UPLOAD.value)
-        try:
-            if preview_pause_budget is None:
-                await generate_library_preview(db, source)
-            else:
-                await generate_library_preview(db, source, pause_budget=preview_pause_budget)
-        except asyncio.CancelledError:
-            # The mesh was committed before preview. Cancellation cannot undo
-            # it; let open clients learn about the durable row best-effort.
-            from backend.app.core.websocket import ws_manager
-            from backend.app.services.preview_artifacts import owned
-
-            try:
-                await owned(
-                    asyncio.wait_for(
-                        ws_manager.send_library_file_added({"id": source.id, "filename": source.filename}), 2
-                    )
-                )
-            except Exception:
-                pass
-            raise
-        except Exception:
-            logger.warning("Preview skipped for saved library file %s", source.id, exc_info=True)
     thumbnail_job = None
-    if is_cad_preview(file_type) and generate_stl_thumbnails:
-        thumbnail_job = _queue_step_thumbnail(library_file, authority)
+    if generate_stl_thumbnails:
+        thumbnail_job = await render_picture(db, library_file, authority, pause_budget=preview_pause_budget)
     await db.refresh(library_file)
 
     # Tell open browsers the library changed. ``library_file_added`` was
@@ -7527,10 +7533,12 @@ async def get_file(
     from backend.app.services.library_versions import version_dates
 
     version_at = (await version_dates(db, [file.id])).get(file.id)
+    from backend.app.services import drukarmy_files
 
     return FileResponseSchema(
         version_lag=lag,
         version_at=version_at,
+        drukarmy=await drukarmy_files.is_theirs(db, file.id),
         id=file.id,
         folder_id=file.folder_id,
         folder_name=folder_name,

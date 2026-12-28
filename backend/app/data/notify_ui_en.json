@@ -76,7 +76,7 @@
     },
     "files": {
       "headline": "files were updated",
-      "what": "PrintArmy has a newer version of {names}. Load it on the order's page."
+      "what": "PrintArmy has a newer version of {names}. See the order's page."
     },
     "disconnected": {
       "headline": "the connection ended",

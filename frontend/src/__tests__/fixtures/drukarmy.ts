@@ -57,7 +57,7 @@ export const TAKE: DrukArmyUnorderedTake = {
   materials: ['PLA', 'PETG'],
 };
 
-const file = { error: null, params: null };
+const file = { error: null, newer: false, updating: false, params: null };
 
 export const ORDER: DrukArmyOrder = {
   request_id: 48213,
@@ -87,6 +87,7 @@ export const ORDER: DrukArmyOrder = {
   ],
   notes: [],
   can_retry: false,
+  can_update: false,
   sync_held: false,
 };
 

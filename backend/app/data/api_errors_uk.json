@@ -1190,6 +1190,7 @@
   "PrintArmy is already connected.": "ДрукАрмію вже підключено.",
   "PrintArmy is not connected. Connect it in Settings.": "ДрукАрмію не підключено. Підключіть її в налаштуваннях.",
   "PrintArmy no longer offers this print request.": "ДрукАрмія більше не пропонує цей запит на друк.",
+  "PrintArmy no longer shows the files of this print request.": "ДрукАрмія більше не показує файлів цього запиту на друк.",
   "PrintArmy shows no print requests to this account: it is not a maker's.": "ДрукАрмія не показує цьому акаунту запитів на друк: у нього немає ролі друкаря.",
   "PrintArmy shows no print requests until your profile there has a country.": "ДрукАрмія не показує запитів на друк, поки у вашому профілі там не вказано країну.",
   "PrintArmy shows no print requests until your profile there has a printer.": "ДрукАрмія не показує запитів на друк, поки у вашому профілі там немає принтера.",

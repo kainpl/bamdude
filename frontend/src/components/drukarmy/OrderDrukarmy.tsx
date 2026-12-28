@@ -1,12 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { AlertTriangle, Check, CircleSlash, Clock, ExternalLink, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Check, CircleSlash, Clock, Download, ExternalLink, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
 
 import { api, type DrukArmyNote, type DrukArmyOrderFile, type Order } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
-import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
+import { invalidateOrderViews, invalidateProductCatalog, PRODUCT_FILE_KEYS } from '../../utils/queryInvalidation';
 import { DrukarmyIcon } from '../BrandIcons';
 import { Button } from '../Button';
 import { FailureNote } from '../FailureNote';
@@ -18,7 +18,7 @@ import { useVariantWords } from './requestText';
 
 /** Our own server is asked, and only while files or our number are on their way. */
 const POLL_MS = 3000;
-const onTheWay = ({ state }: DrukArmyOrderFile) => state === 'waiting' || state === 'loading';
+const onTheWay = ({ state, updating }: DrukArmyOrderFile) => updating || state === 'waiting' || state === 'loading';
 
 const STATE_ICON = {
   waiting: <Clock className="w-3.5 h-3.5 text-bambu-gray" />,
@@ -29,12 +29,30 @@ const STATE_ICON = {
   unknown: <HelpCircle className="w-3.5 h-3.5 text-bambu-gray" />,
 };
 
-function FileRow({ file }: { file: DrukArmyOrderFile }) {
+const wordsTone = ({ state, newer, updating }: DrukArmyOrderFile) => {
+  if (state === 'failed') return 'text-red-600 dark:text-red-400';
+  return newer && !updating ? 'text-amber-700 dark:text-amber-400' : 'text-bambu-gray';
+};
+
+/** How a file stands, in words; null – it is here and there is nothing to add. */
+function useFileWords() {
   const { t } = useTranslation();
-  const why = file.error && t(`drukarmyOrder.why.${file.error}`, { defaultValue: file.error });
+  return ({ state, error, newer, updating }: DrukArmyOrderFile): string | null => {
+    const why = error && t(`drukarmyOrder.why.${error}`, { defaultValue: error });
+    if (state === 'unknown') return null;
+    if (state !== 'ready') return state === 'failed' && why ? t('drukarmyOrder.failed', { why }) : t(`drukarmyOrder.state.${state}`);
+    if (updating) return t('drukarmyOrder.updating');
+    if (newer) return why ? t('drukarmyOrder.newerFailed', { why }) : t('drukarmyOrder.newer');
+    // Any other reason was of a version that is not there any more.
+    return error === 'unlisted' ? why : null;
+  };
+}
+
+function FileRow({ file }: { file: DrukArmyOrderFile }) {
+  const words = useFileWords()(file);
   return (
     <li className="flex items-start gap-2 text-sm">
-      <span className="mt-0.5 shrink-0">{STATE_ICON[file.state]}</span>
+      <span className="mt-0.5 shrink-0">{STATE_ICON[file.updating ? 'loading' : file.state]}</span>
       <div className="min-w-0">
         <p className="break-words text-white">
           {file.library_file_id !== null ? (
@@ -44,11 +62,7 @@ function FileRow({ file }: { file: DrukArmyOrderFile }) {
           )}{' '}
           <span className="text-bambu-gray">×{file.qty}</span>
         </p>
-        {file.state !== 'ready' && file.state !== 'unknown' && (
-          <p className={`text-xs ${file.state === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-bambu-gray'}`}>
-            {file.state === 'failed' && why ? t('drukarmyOrder.failed', { why }) : t(`drukarmyOrder.state.${file.state}`)}
-          </p>
-        )}
+        {words && <p className={`text-xs ${wordsTone(file)}`}>{words}</p>}
         <PartPrintParams params={file.params} />
       </div>
     </li>
@@ -111,21 +125,24 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
     refetchInterval: ({ state: { data: kept } }) => (kept && (kept.take.sending !== null || kept.files.some(onTheWay)) ? POLL_MS : false),
   });
   const load = useMutation({
-    mutationFn: () => api.drukarmyLoadFiles(orderId),
+    mutationFn: (newer: boolean) => api.drukarmyLoadFiles(orderId, newer),
     onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
   });
 
-  // A file that has come is a part's source and stands in the library: the page and the product show it.
-  const ready = data?.files.filter(({ state }) => state === 'ready').length;
-  const seen = useRef(ready);
+  // A file that has come, or its new version, is a part's source and stands in the library: the page and the
+  // product show it.
+  const current = data?.files.filter(({ state, newer }) => state === 'ready' && !newer).length;
+  const seen = useRef(current);
   useEffect(() => {
-    if (seen.current !== undefined && ready !== undefined && ready > seen.current) {
+    if (seen.current !== undefined && current !== undefined && current > seen.current) {
       invalidateOrderViews(queryClient);
       invalidateProductCatalog(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['library-files'] });
+      for (const key of ['library-files', 'library-file', 'library-version', ...PRODUCT_FILE_KEYS]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
     }
-    seen.current = ready;
-  }, [ready, queryClient]);
+    seen.current = current;
+  }, [current, queryClient]);
   // The line follows DrukArmy by itself, a reading included: the rest of the page shows it too.
   const ours = data?.take.ours;
   const seenOurs = useRef(ours);
@@ -135,7 +152,14 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   }, [ours, queryClient]);
 
   if (!data) return error && !isFetching ? <FailureNote text={error.message} onRetry={() => void refetch()} /> : null;
-  const mayLoad = data.can_retry && hasPermission('drukarmy:auth') && hasPermission('library:upload');
+  const mayLoad = hasPermission('drukarmy:auth') && hasPermission('library:upload');
+  const ready = data.files.filter(({ state }) => state === 'ready').length;
+  const loadButton = (newer: boolean, icon: ReactNode, label: string) => (
+    <Button size="sm" variant="secondary" onClick={() => load.mutate(newer)} disabled={load.isPending}>
+      {load.isPending && load.variables === newer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : icon}
+      {label}
+    </Button>
+  );
   return (
     <WorkshopPanel
       data-testid="order-drukarmy"
@@ -174,11 +198,11 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
                   ? t('drukarmyOrder.takerGone')
                   : t('drukarmyOrder.loaded', { ready, total: data.files.length })}
               </p>
-              {mayLoad && (
-                <Button size="sm" variant="secondary" onClick={() => load.mutate()} disabled={load.isPending}>
-                  {load.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                  {t('common.retry')}
-                </Button>
+              {mayLoad && (data.can_retry || data.can_update) && (
+                <div className="flex flex-wrap gap-2">
+                  {data.can_update && loadButton(true, <Download className="w-3.5 h-3.5" />, t('drukarmyOrder.loadNewer'))}
+                  {data.can_retry && loadButton(false, <RotateCcw className="w-3.5 h-3.5" />, t('common.retry'))}
+                </div>
               )}
             </div>
             {load.error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{load.error.message}</p>}

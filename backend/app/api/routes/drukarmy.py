@@ -362,11 +362,16 @@ async def _loader(
 
 @router.post("/orders/{project_id}/files", response_model=DrukArmyOrder | None)
 async def load_order_files(
-    project_id: Number, request: Request, db: AsyncSession = Depends(get_db), actor: FolderActor = Depends(_loader)
+    project_id: Number,
+    request: Request,
+    newer: bool = False,
+    db: AsyncSession = Depends(get_db),
+    actor: FolderActor = Depends(_loader),
 ):
-    """Load what is missing of the order's files, with fresh links. Only for who took the request."""
+    """Load what is missing of the order's files, with fresh links; ``newer`` – and what DrukArmy has changed
+    since, as new versions of the files here. Only for who took the request."""
     authority = await request_authority(request, actor.user)
-    await drukarmy_takes.load_files(db, actor, project_id, authority=authority)
+    await drukarmy_takes.load_files(db, actor, project_id, authority=authority, newer=newer)
     return await _block(request, db, project_id, actor.user)
 
 

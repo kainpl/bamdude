@@ -18,6 +18,7 @@ from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import GATES, ensure_consequence
+from backend.app.api.routes.library_thumbnail_jobs import request_authority
 from backend.app.core.auth import (
     RequestCredentials,
     request_credentials,
@@ -39,7 +40,7 @@ from backend.app.schemas.library_version import (
     VersionState,
     VersionWritten,
 )
-from backend.app.services import library_versions as versions
+from backend.app.services import drukarmy_files, library_versions as versions
 from backend.app.services.library_identity import LibraryIdentity
 
 router = APIRouter(prefix="/library", tags=["library"])
@@ -68,7 +69,6 @@ async def _changeable_file(db: AsyncSession, file_id: int, read, update) -> Libr
 
 
 async def _access(db: AsyncSession, request: Request, current_user: User | None):
-    from backend.app.api.routes.library_thumbnail_jobs import request_authority
     from backend.app.services.library_ingest import read_access
 
     return await read_access(db, authority=await request_authority(request, current_user))
@@ -126,6 +126,7 @@ async def _stage(db, request, row, staged: Path, read, current_user, *, origin: 
             actor_id=_actor_id(read),
             origin=origin,
             access=await _access(db, request, current_user),
+            theirs=await drukarmy_files.is_theirs(db, row.id),
         )
     except versions.VersionRefused as refused:
         raise versions.refusal_http(refused) from refused
@@ -247,6 +248,8 @@ async def commit_version(
             actor=current_user,
             origin=stage.origin,
             decision=decision,
+            theirs=await drukarmy_files.is_theirs(db, file_id),
+            authority=await request_authority(request, current_user),
         )
     except versions.VersionRefused as refused:
         raise versions.refusal_http(refused) from refused

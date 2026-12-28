@@ -290,7 +290,12 @@ class DrukArmyOrderFile(BaseModel):
     name: str
     qty: int
     state: str  # waiting / loading / ready / failed / withheld; unknown – the taker's account is gone
+    #: Beside ``ready``: why DrukArmy's newer version was not loaded, or cannot be.
     error: str | None = None
+    #: DrukArmy has another version than the library.
+    newer: bool = False
+    #: That one is on its way.
+    updating: bool = False
     #: None too when the reader may not see it.
     library_file_id: int | None = None
     params: PartPrintParams | None = None
@@ -372,6 +377,8 @@ class DrukArmyOrder(BaseModel):
     notes: list[dict[str, Any]]
     #: Something is missing, and this person may ask for it again.
     can_retry: bool
+    #: DrukArmy has another version of something, and this person may ask for it.
+    can_update: bool
     sync_held: bool
 
 

@@ -412,8 +412,9 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
             await m331.upgrade(conn)
             await m332.upgrade(conn)
         for statement in (
-            "INSERT INTO drukarmy_takes (id, da_id, request_id, asked, reserved, agreed, rated, created_at)"
-            " VALUES (5, 901, 501, 20, 18, 20, TRUE, '2026-12-28 10:00:00')",
+            "INSERT INTO drukarmy_takes (id, da_id, request_id, asked, reserved, agreed, rated, notes, created_at)"
+            ' VALUES (5, 901, 501, 20, 18, 20, TRUE, \'[{"code": "file_changed", "file": "a.stl"},'
+            ' {"code": "sku_taken"}]\', \'2026-12-28 10:00:00\')',
             "INSERT INTO drukarmy_products (id, code) VALUES (3, 'W1')",
             "INSERT INTO drukarmy_files (id, da_product_id, da_created_at, da_name, library_name, printable)"
             " VALUES (4, 3, '2026-12-01 10:00:00', 'a.stl', 'a.stl', TRUE)",
@@ -430,6 +431,7 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
     take, copy = await _row(db_session, DrukArmyTake, 5), await _row(db_session, DrukArmyFileCopy, 6)
     assert (take.da_id, take.reserved, take.agreed, take.reports, take.archived) == (901, 18, 20, None, None)
     assert copy.newest_at == copy.da_updated_at == datetime(2026, 12, 2, 10, 0)
+    assert take.notes == [{"code": "sku_taken"}]  # a changed file is marked beside its name now
     json_text = "JSON" if conn.dialect.name == "postgresql" else "TEXT"
     for table, (columns_of, *rest) in fresh.items():
         assert migrated[table][0] == {

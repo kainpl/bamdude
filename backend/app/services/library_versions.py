@@ -314,6 +314,10 @@ async def _refuse_unversionable(db: AsyncSession, row: LibraryFile) -> None:
     """A version is a re-slice: printable files only, and never into a read-only share folder."""
     if (row.file_type or "").lower() not in PRINTABLE_TYPES:
         raise VersionRefused("version_not_printable")
+    await _refuse_readonly(db, row)
+
+
+async def _refuse_readonly(db: AsyncSession, row: LibraryFile) -> None:
     folder = await db.get(LibraryFolder, row.folder_id) if row.folder_id is not None else None
     if row.is_external and folder is not None and folder.external_readonly:
         raise VersionRefused("version_folder_readonly")
@@ -348,6 +352,8 @@ async def write_version(
     origin: str,
     decision: PairingDecision | None = None,
     before_commit: Callable[[AsyncSession, LibraryFile], Awaitable[None]] | None = None,
+    theirs: bool = False,
+    authority=None,
 ) -> VersionOutcome:
     """Write ``staged`` as the new version of the row ``identity`` names. The row keeps its id, folder, name,
     owner and links; its previous bytes become its previous version.
@@ -355,11 +361,14 @@ async def write_version(
     ``decision`` is the operator's pairing (§2); ``None`` pairs automatically and marks what it cannot pair.
     ``before_commit`` runs inside the version's transaction after every write of the door — a MakerWorld refresh
     rechecks its authority and writes its source metadata there.
+    ``theirs`` — a file that came from DrukArmy (``drukarmy_files.is_theirs``), which changes its meshes too: any
+    type takes a version, a file with the same bytes elsewhere does not stand in the way, and bytes that are here
+    already are ``same_bytes`` in a read-only folder as well. ``authority`` draws the picture of a mesh.
     Raises :class:`VersionRefused` for a version the door will not write; the staging file is the caller's.
     """
     from backend.app.api.routes import library as routes
     from backend.app.core.database import take_write_lock
-    from backend.app.services import swap_compatibility
+    from backend.app.services import drukarmy_files, swap_compatibility
     from backend.app.services.library_delete_cleanup import finish
     from backend.app.services.library_delete_scope import lock_library
     from backend.app.services.library_file_runtime import upload_writes
@@ -368,13 +377,16 @@ async def write_version(
     row = await db.get(LibraryFile, identity.id, populate_existing=True)
     if row is None or row.deleted_at is not None or not identity.matches(row) or not access.allows(row):
         raise VersionRefused("source_changed")
-    await _refuse_unversionable(db, row)
+    if not theirs:
+        await _refuse_unversionable(db, row)
     routes.validate_print_file_upload(row.filename, await asyncio.to_thread(routes._file_head, staged))
     new_hash = await asyncio.to_thread(sha256_file, staged)
     if new_hash == row.file_hash:
         await db.commit()
         return VersionOutcome(row, "same_bytes")
-    duplicate = await _visible_duplicate(db, new_hash, row.id, access)
+    if theirs:
+        await _refuse_readonly(db, row)
+    duplicate = None if theirs else await _visible_duplicate(db, new_hash, row.id, access)
     if duplicate is not None:
         raise VersionRefused("version_duplicate_of", duplicate_of=duplicate)
     old_path, old_hash, old_size = row.file_path, row.file_hash, row.file_size
@@ -455,6 +467,7 @@ async def write_version(
                 await db.flush()
                 await sync_system_tags(db, row)
                 await apply_pairing(db, row.id, old_meta, chosen)
+                await drukarmy_files.not_theirs(db, row.id)
                 if before_commit is not None:
                     await before_commit(db, row)
                 committing = True
@@ -478,6 +491,10 @@ async def write_version(
     await finish(db)
     await _discard_unreferenced_thumbnail(db, old_thumbnail)
     row = await db.get(LibraryFile, identity.id, populate_existing=True)
+    await db.commit()
+    if row is not None:
+        await routes.render_picture(db, row, authority)
+        row = await db.get(LibraryFile, identity.id, populate_existing=True)
     version = await db.scalar(select(LibraryFileVersion).where(LibraryFileVersion.library_file_id == identity.id))
     await db.commit()
     from backend.app.core.websocket import ws_manager
@@ -677,18 +694,29 @@ def compare(old_meta: dict | None, new_meta: dict | None, file_type: str | None 
 
 
 async def stage_version(
-    db: AsyncSession, *, row: LibraryFile, staged: Path, actor_id: int | None, origin: str, access
+    db: AsyncSession,
+    *,
+    row: LibraryFile,
+    staged: Path,
+    actor_id: int | None,
+    origin: str,
+    access,
+    theirs: bool = False,
 ) -> tuple[StagedVersion, dict]:
     """Read ``staged`` (the caller's spooled upload) as the next version of ``row`` and register it for the
-    caller; returns the stage and the comparison. The file passes to the stage only on success."""
+    caller; returns the stage and the comparison. The file passes to the stage only on success. ``theirs`` as in
+    :func:`write_version`."""
     from backend.app.api.routes import library as routes
 
-    await _refuse_unversionable(db, row)
+    if not theirs:
+        await _refuse_unversionable(db, row)
     routes.validate_print_file_upload(row.filename, await asyncio.to_thread(routes._file_head, staged))
     prepared = await routes._prepare_library_source(staged, row.filename)
     new_meta = routes._without_print_name(prepared.metadata)
     same_bytes = prepared.digest == row.file_hash
-    duplicate_of = None if same_bytes else await _visible_duplicate(db, prepared.digest, row.id, access)
+    if theirs and not same_bytes:
+        await _refuse_readonly(db, row)
+    duplicate_of = None if same_bytes or theirs else await _visible_duplicate(db, prepared.digest, row.id, access)
     _prune_stages()
     stage = StagedVersion(
         stage_id=uuid.uuid4().hex,
@@ -778,6 +806,8 @@ async def record_scan_previous(db: AsyncSession, row: LibraryFile, new_meta: dic
     """A share file rewritten outside BamDude: its bytes are gone, its description is not. Records a
     metadata-only previous version (``relative_path`` NULL, origin ``scan``) of ``row`` as it stands — call it
     before the row takes the new hash — and returns the automatic pairing (§2: unambiguous pairs only)."""
+    from backend.app.services import drukarmy_files
+
     decision = auto_decision(row.file_metadata, new_meta)
     await supersede(db, row.id)
     db.add(
@@ -792,6 +822,7 @@ async def record_scan_previous(db: AsyncSession, row: LibraryFile, new_meta: dic
             origin="scan",
         )
     )
+    await drukarmy_files.not_theirs(db, row.id)
     await db.flush()
     return decision
 

@@ -64,6 +64,8 @@ _ROUND = 30 * 60.0
 _RETRY = 5 * 60.0
 #: A take is read at most so many times in one go, with a write between two readings.
 _READINGS = 3
+#: How often the files of a take are compared with DrukArmy's.
+_FILES = timedelta(days=1)
 #: DrukArmy takes back a small take that stood still for two days, and warns after one.
 _SAID_IN_WORK_AFTER = timedelta(hours=20)
 #: A queue nobody prints is no work: it would hold somebody else's request for ever.
@@ -394,6 +396,17 @@ async def settle(db: AsyncSession, take_id: int, *, facts: tuple[TakeFacts, date
             await drukarmy_news.tell(take_id, what, **said)
 
 
+async def _files(db: AsyncSession, take_id: int) -> None:
+    """Once a day, while a take is in work: tell its person what DrukArmy has changed of its files."""
+    row, now = await drukarmy_takes.of_take(db, take_id), drukarmy_takes._now()
+    in_work = row is not None and row.project_id is not None and row.da_state not in drukarmy_takes.OVER
+    due = in_work and row.files and (row.files_checked_at is None or now - row.files_checked_at >= _FILES)
+    user = await taker(db, row) if due else None
+    await db.commit()
+    if user is not None and (names := await drukarmy_takes.compare_files(db, user, take_id)):
+        await drukarmy_news.tell(take_id, "files", names=", ".join(names))
+
+
 def _became(reading: drukarmy_takes.Reading) -> list[News]:
     """What a changed state says to the person. What BamDude did itself was read by who did it."""
     before, facts = reading.before, reading.facts
@@ -674,14 +687,19 @@ class SyncRuntime:
             if not self._open():
                 break
             facts = shown.get(number)
-            answered &= await self._settled(number, (facts, asked_at) if facts is not None else None)
+            answered &= await self._settled(number, (facts, asked_at) if facts is not None else None, files=True)
         return answered
 
-    async def _settled(self, take_id: int, facts: tuple[TakeFacts, datetime] | None = None) -> bool:
-        """Settle one take. One that fails does not hold the others; False – it is worth another try soon."""
+    async def _settled(
+        self, take_id: int, facts: tuple[TakeFacts, datetime] | None = None, *, files: bool = False
+    ) -> bool:
+        """Settle one take, and look after its ``files``. One that fails does not hold the others; False –
+        it is worth another try soon."""
         try:
             async with database.async_session() as db:
                 await settle(db, take_id, facts=facts)
+                if files:
+                    await _files(db, take_id)
         except HTTPException as e:
             logger.info("DrukArmy: take %s was not settled: %s", take_id, _words(e))
             await _ended(take_id, e)

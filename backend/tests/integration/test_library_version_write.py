@@ -379,3 +379,123 @@ async def test_an_uncertain_commit_keeps_the_bytes_the_row_may_name(db_session, 
     fresh = await db_session.get(LibraryFile, row_id, populate_existing=True)
     assert to_absolute_path(fresh.file_path).is_file()
     assert digest(to_absolute_path(fresh.file_path)) == fresh.file_hash
+
+
+# --- a file that came from PrintArmy (spec drukarmy-progress, §6) ------------------------------------
+
+
+def mesh(text: str) -> bytes:
+    return text.encode()[:80].ljust(80) + b"\0\0\0\0"
+
+
+async def a_mesh_row(db, content: bytes, *, name: str = "case.stl", folder: LibraryFolder | None = None) -> LibraryFile:
+    path = get_library_files_dir() / f"{uuid.uuid4().hex}{Path(name).suffix}"
+    if folder is not None:
+        path = Path(folder.external_path) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    row = LibraryFile(
+        folder_id=folder.id if folder else None,
+        is_external=folder is not None,
+        filename=name,
+        file_path=str(path) if folder else to_relative_path(path),
+        file_type=Path(name).suffix.removeprefix("."),
+        file_size=len(content),
+        file_hash=digest(path),
+    )
+    db.add(row)
+    await db.commit()
+    return row
+
+
+async def renew(db, row: LibraryFile, tmp_path: Path, content: bytes, **how):
+    new = tmp_path / "staging" / uuid.uuid4().hex
+    new.parent.mkdir(parents=True, exist_ok=True)
+    new.write_bytes(content)
+    said = {"access": ALL, "actor": None, "origin": "upload", "theirs": True, **how}
+    return await write_version(db, identity=LibraryIdentity.capture(row), staged=new, **said)
+
+
+async def test_a_mesh_from_drukarmy_takes_a_version(db_session, tmp_path):
+    row = await a_mesh_row(db_session, mesh("one"))
+    old_path, old_hash = row.file_path, row.file_hash
+    outcome = await renew(db_session, row, tmp_path, mesh("two"))
+    assert (outcome.kind, outcome.file.id, outcome.file.filename) == ("written", row.id, "case.stl")
+    assert to_absolute_path(outcome.file.file_path).read_bytes() == mesh("two")
+    assert outcome.file.file_path.endswith(".stl")
+    assert (outcome.previous.file_hash, outcome.previous.relative_path) == (old_hash, old_path)
+
+
+@pytest.mark.parametrize("name", ["case.stl", "case.step"])
+async def test_any_other_mesh_takes_none(db_session, tmp_path, name):
+    row = await a_mesh_row(db_session, mesh("one"), name=name)
+    with pytest.raises(VersionRefused) as refused:
+        await renew(db_session, row, tmp_path, mesh("two"), theirs=False)
+    assert refused.value.code == "version_not_printable"
+
+
+async def test_the_same_bytes_elsewhere_do_not_stand_in_drukarmys_way(db_session, tmp_path):
+    row = await a_mesh_row(db_session, mesh("one"))
+    await a_mesh_row(db_session, mesh("one"))
+    await a_mesh_row(db_session, mesh("two"))
+    assert (await renew(db_session, row, tmp_path, mesh("two"))).kind == "written"
+    row = await db_session.get(LibraryFile, row.id, populate_existing=True)
+    back = await renew(db_session, row, tmp_path, mesh("one"), origin="revert")
+    assert (back.kind, back.previous.origin) == ("written", "revert")
+
+
+async def test_a_version_has_a_picture_of_its_own(db_session, tmp_path, monkeypatch):
+    from backend.app.api.routes import library
+
+    drawn, queued = [], []
+
+    async def draw(_db, source, **_how):
+        drawn.append((source.id, source.file_hash))
+
+    monkeypatch.setattr(library, "generate_library_preview", draw)
+    monkeypatch.setattr(library, "MIN_USABLE_STL_BYTES", 1)
+    monkeypatch.setattr(library, "_queue_step_thumbnail", lambda row, authority: queued.append((row.id, authority)))
+    row = await a_mesh_row(db_session, mesh("one"))
+    outcome = await renew(db_session, row, tmp_path, mesh("two"))
+    assert drawn == [(row.id, outcome.file.file_hash)]
+    step = await a_mesh_row(db_session, b"ISO-10303-21; one", name="case.step")
+    await renew(db_session, step, tmp_path, b"ISO-10303-21; two", authority="whoever")
+    assert queued == [(step.id, "whoever")] and len(drawn) == 1
+
+
+async def test_a_picture_that_was_not_drawn_leaves_the_version(db_session, tmp_path, monkeypatch):
+    from backend.app.api.routes import library
+
+    async def draw(_db, _source, **_how):
+        raise RuntimeError("no picture today")
+
+    monkeypatch.setattr(library, "generate_library_preview", draw)
+    monkeypatch.setattr(library, "MIN_USABLE_STL_BYTES", 1)
+    row = await a_mesh_row(db_session, mesh("one"))
+    assert (await renew(db_session, row, tmp_path, mesh("two"))).kind == "written"
+
+
+async def a_share(db, tmp_path: Path, *, readonly: bool = False) -> LibraryFolder:
+    share = tmp_path / "share"
+    share.mkdir()
+    folder = LibraryFolder(name="share", is_external=True, external_path=str(share), external_readonly=readonly)
+    db.add(folder)
+    await db.commit()
+    return folder
+
+
+async def test_a_mesh_on_a_share_is_replaced_in_place(db_session, tmp_path):
+    row = await a_mesh_row(db_session, mesh("one"), folder=await a_share(db_session, tmp_path))
+    outcome = await renew(db_session, row, tmp_path, mesh("two"))
+    assert outcome.kind == "written" and outcome.file.file_path == row.file_path
+    assert (tmp_path / "share" / "case.stl").read_bytes() == mesh("two")
+    assert to_absolute_path(outcome.previous.relative_path).read_bytes() == mesh("one")
+
+
+async def test_a_read_only_share_already_has_drukarmys_bytes(db_session, tmp_path):
+    row = await a_mesh_row(db_session, mesh("one"), folder=await a_share(db_session, tmp_path, readonly=True))
+    assert (await renew(db_session, row, tmp_path, mesh("one"))).kind == "same_bytes"
+    with pytest.raises(VersionRefused) as refused:
+        await renew(db_session, row, tmp_path, mesh("two"))
+    assert refused.value.code == "version_folder_readonly"
+    assert (tmp_path / "share" / "case.stl").read_bytes() == mesh("one")

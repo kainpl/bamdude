@@ -268,15 +268,6 @@ async def test_a_file_in_the_trash_is_fetched_again(depot):
     assert len(await depot.all(LibraryFile)) == 3
 
 
-async def test_an_older_copy_of_a_changed_file_is_named(depot):
-    await depot.come(await depot.take())
-    case = depot.keeps("корпус.stl", stl("нова версія"), qty=2, stl_file_updated_at="2026-12-20T10:00:00Z")
-    depot.shows(card(), case, depot.keeps("кришка.stl", at=1))
-    block = await depot.come(await depot.take(4))
-    assert block["notes"] == [{"code": "file_changed", "file": "корпус.stl"}]
-    assert states(block)["корпус.stl"] == READY
-
-
 # --- what does not come -----------------------------------------------------------------------
 
 

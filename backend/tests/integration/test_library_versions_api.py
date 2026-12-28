@@ -23,7 +23,7 @@ from backend.app.models.product import Product
 from backend.app.services import library_versions
 from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.product_sync import sync_product_for_file
-from backend.tests.integration.test_library_version_write import ALL, sliced
+from backend.tests.integration.test_library_version_write import ALL, a_mesh_row, mesh, sliced
 from backend.tests.integration.test_media_token import _make_user
 
 pytestmark = pytest.mark.integration
@@ -356,3 +356,55 @@ async def test_a_file_tells_when_its_current_version_arrived(async_client, db_se
     assert one["version_at"].startswith(previous.created_at.isoformat()[:19])
     assert listed[row.id]["version_at"] == one["version_at"]
     assert listed[other.id]["version_at"] is None
+
+
+# --- a file that came from PrintArmy (spec drukarmy-progress, §6) ------------------------------------
+
+
+async def of_drukarmy(db, row: LibraryFile) -> None:
+    """Somebody's PrintArmy file lies in this row."""
+    from datetime import datetime
+
+    from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProduct, DrukArmyProductFile
+    from backend.app.models.user import User
+
+    product = DrukArmyProduct(code="W1")
+    db.add(product)
+    await db.flush()
+    file = DrukArmyProductFile(
+        da_product_id=product.id, da_created_at=datetime(2026, 5, 1), da_name="a", library_name="a", printable=True
+    )
+    db.add(file)
+    await db.flush()
+    owner = await db.scalar(select(User.id).order_by(User.id))
+    db.add(DrukArmyFileCopy(file_id=file.id, user_id=owner, library_file_id=row.id, state="ready"))
+    await db.commit()
+
+
+async def test_drukarmys_mesh_takes_a_version_and_its_previous_one_back(async_client, db_session):
+    row = await a_mesh_row(db_session, mesh("one"))
+    await a_mesh_row(db_session, mesh("one"))  # a colleague's file holds the same bytes
+    await of_drukarmy(db_session, row)
+    assert (await async_client.get(f"/api/v1/library/files/{row.id}")).json()["drukarmy"] is True
+    first = row.file_hash
+
+    staged = await async_client.post(
+        f"/api/v1/library/files/{row.id}/versions/stage", files={"file": ("case.stl", mesh("two"), "model/stl")}
+    )
+    assert staged.status_code == 200, staged.text
+    resp = await commit(async_client, row, staged.json())
+    assert resp.status_code == 200, resp.text
+    back = await async_client.post(f"/api/v1/library/files/{row.id}/versions/stage-previous")
+    assert back.status_code == 200 and back.json()["duplicate_of"] is None, back.text
+    resp = await commit(async_client, row, back.json())
+    assert resp.status_code == 200 and resp.json()["file_hash"] == first, resp.text
+
+
+async def test_any_other_mesh_is_refused_as_before(async_client, db_session):
+    row = await a_mesh_row(db_session, mesh("one"))
+    assert (await async_client.get(f"/api/v1/library/files/{row.id}")).json()["drukarmy"] is False
+    staged = await async_client.post(
+        f"/api/v1/library/files/{row.id}/versions/stage", files={"file": ("case.stl", mesh("two"), "model/stl")}
+    )
+    assert staged.status_code == 409
+    assert staged.json()["detail"]["error"] == "version_not_printable"

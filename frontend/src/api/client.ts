@@ -6666,7 +6666,12 @@ export interface DrukArmyOrderFile {
   qty: number;
   /** `unknown`: whoever took the request is deleted. */
   state: 'waiting' | 'loading' | 'ready' | 'failed' | 'withheld' | 'unknown';
+  /** Beside `ready`: why DrukArmy's newer version was not loaded, or cannot be. */
   error: string | null;
+  /** DrukArmy has another version than the library. */
+  newer: boolean;
+  /** That one is on its way. */
+  updating: boolean;
   /** Null too when the reader may not see it. */
   library_file_id: number | null;
   params: PartPrintParams | null;
@@ -6732,6 +6737,8 @@ export interface DrukArmyOrder {
   notes: DrukArmyNote[];
   /** Something is missing, and this person may ask for it again. */
   can_retry: boolean;
+  /** DrukArmy has another version of something, and this person may ask for it. */
+  can_update: boolean;
   sync_held: boolean;
 }
 
@@ -15402,8 +15409,9 @@ export const api = {
   drukarmyProlong: (orderId: number) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/prolong`, { method: 'POST' }),
   drukarmyResumeSync: () => request<void>('/drukarmy/sync/resume', { method: 'POST' }),
-  drukarmyLoadFiles: (orderId: number) =>
-    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files`, { method: 'POST' }),
+  /** Loads what is missing; `newer` – and what DrukArmy has changed since, as new versions. */
+  drukarmyLoadFiles: (orderId: number, newer: boolean) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files${newer ? '?newer=true' : ''}`, { method: 'POST' }),
   drukarmyFolder: () => request<DrukArmyFolderSetting>('/drukarmy/settings'),
   drukarmyChooseFolder: (choice: Pick<DrukArmyFolderSetting, 'kind' | 'folder_id'>) =>
     request<DrukArmyFolderSetting>('/drukarmy/settings', { method: 'PUT', body: JSON.stringify(choice) }),
@@ -19922,6 +19930,8 @@ export interface LibraryFile {
   fs_modified_at: string | null;
   /** When the current bytes arrived — a new version keeps the row and its created_at; null without one. */
   version_at?: string | null;
+  /** It came from DrukArmy: a mesh takes versions too. */
+  drukarmy?: boolean;
   // Metadata fields
   print_name: string | null;
   print_time_seconds: number | null;

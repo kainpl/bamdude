@@ -190,6 +190,8 @@ class FileResponse(BaseModel):
     version_lag: VersionLagOut | None = None
     #: When the current bytes arrived (a new version keeps the row and its ``created_at``); ``None`` without one.
     version_at: datetime | None = None
+    #: It came from DrukArmy: a mesh takes versions too.
+    drukarmy: bool = False
     id: int
     folder_id: int | None
     folder_name: str | None = None

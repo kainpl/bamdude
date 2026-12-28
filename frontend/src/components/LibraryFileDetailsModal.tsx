@@ -84,8 +84,9 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     const { data: versionState } = useQuery({
       queryKey: ['library-version', file.id],
       queryFn: () => api.getLibraryVersion(file.id),
-      enabled: canEdit && versioned,
+      enabled: canEdit && (versioned || !!data?.drukarmy),
     });
+    const hasPrevious = canEdit && !!versionState?.previous?.has_bytes;
     // The box follows the saved link until the operator types in it.
     useEffect(() => {
       if (!touched) setDraft(savedLink ?? '');
@@ -171,26 +172,31 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
             )}
           </dl>
 
-          {versioned && (data?.version_lag || canEdit) && (
+          {/* DrukArmy changes its meshes too: such a version can be taken back, and that is all there is to it. */}
+          {(versioned ? data?.version_lag || canEdit : hasPrevious) && (
             <section className="space-y-2 border-t border-bambu-dark-tertiary pt-4" aria-label={t('fileDetails.versions')}>
               <h3 className="text-sm font-medium text-white">{t('fileDetails.versions')}</h3>
               <VersionLagBadge lag={data?.version_lag} onOpen={canEdit ? () => setVersionAction('migrate') : undefined} />
               {canEdit && (
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => setVersionAction('upload')}>
-                    <Upload className="h-4 w-4" />
-                    {t('versionMigration.actions.uploadNew')}
-                  </Button>
-                  {versionState?.previous?.has_bytes && (
+                  {versioned && (
+                    <Button variant="secondary" size="sm" onClick={() => setVersionAction('upload')}>
+                      <Upload className="h-4 w-4" />
+                      {t('versionMigration.actions.uploadNew')}
+                    </Button>
+                  )}
+                  {hasPrevious && (
                     <Button variant="secondary" size="sm" onClick={() => setVersionAction('previous')}>
                       <RotateCcw className="h-4 w-4" />
                       {t('versionMigration.actions.returnPrevious')}
                     </Button>
                   )}
-                  <Button variant="secondary" size="sm" onClick={() => setVersionAction('replace')}>
-                    <History className="h-4 w-4" />
-                    {t('versionMigration.actions.moveJobs')}
-                  </Button>
+                  {versioned && (
+                    <Button variant="secondary" size="sm" onClick={() => setVersionAction('replace')}>
+                      <History className="h-4 w-4" />
+                      {t('versionMigration.actions.moveJobs')}
+                    </Button>
+                  )}
                 </div>
               )}
             </section>

@@ -177,6 +177,8 @@ function PartChange({ part }: { part: PartDiff }) {
 
 function SummaryLine({ summary }: { summary: VersionPlateSummary }) {
   const { t } = useTranslation();
+  // A mesh: no filament, no weight, nothing sliced.
+  if (!summary.sliced && summary.filaments.length === 0 && summary.grams === null) return null;
   const bits = [
     t('fileManager.version.pairing.slots', { count: summary.filaments.length }),
     summary.grams !== null ? t('fileManager.version.pairing.grams', { grams: Math.round(summary.grams * 10) / 10 }) : null,

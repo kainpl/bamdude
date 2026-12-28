@@ -10,6 +10,12 @@ waits for its person, who asks for fresh links.
 ``waiting`` and ``loading`` are true only while this process holds the copy. Read at any other moment
 they say that the work was cut off (:func:`copies`), so nothing has to be put right after a crash, a
 restart or a restore.
+
+DrukArmy changes a file after it was taken too. ``da_updated_at`` is the time of the version a copy has,
+empty when its library file was changed by anybody else (:func:`not_theirs`), ``newest_at`` the time of the
+one DrukArmy was seen to have (:func:`compare`). A newer one is loaded when its person asks and becomes the
+next version of the same library file (``library_versions``); until then, and when it does not come, the
+copy stays ``ready`` with the file it has, and ``error`` says why.
 """
 
 from __future__ import annotations
@@ -21,22 +27,29 @@ import traceback
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, select, update
+from sqlalchemy import ColumnElement, and_, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.app.core import database
+from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product
+from backend.app.models.user import User
 from backend.app.services import drukarmy, drukarmy_folders, product_files
+from backend.app.services.domain_authority import guard
 from backend.app.services.drukarmy_reading import SpecFile
 from backend.app.services.library_folder_access import FolderActor
+from backend.app.services.library_helpers import detect_file_type
+from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.library_ingest import LibraryReadAccess, read_access, visible_clause
+from backend.app.services.library_versions import VersionRefused, write_version
 from backend.app.services.model_import import ensure_space, import_slot, new_staging_file, staging
 from backend.app.utils.image_type import image_type
 
@@ -48,6 +61,9 @@ _HEAD_BYTES = 512
 _PAGES = (b"<!doctype html", b"<html", b"<?xml")
 _MARKUP = (".html", ".htm", ".xml", ".svg")
 _PICTURE_ENDINGS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+#: Why what DrukArmy has now can be no version of the file here. True until its list says otherwise.
+_NO_VERSION = ("unlisted", "other_type")
+_REFUSED = {"version_folder_readonly": "refused", "share_changed_unscanned": "share_changed"}
 
 
 @dataclass(frozen=True)
@@ -58,6 +74,9 @@ class Wanted:
     name: str
     size: int | None  # as DrukArmy says
     url: str = field(repr=False)
+    updated_at: datetime | None = None
+    #: The library file this becomes the next version of.
+    replaces: int | None = None
 
 
 @dataclass(frozen=True)
@@ -90,13 +109,15 @@ async def plan(
     files: Iterable[tuple[DrukArmyProductFile, SpecFile | None]],
     folders: Mapping[int | None, LibraryFolder],
     variant: DrukArmyVariant | None,
-) -> tuple[Job, list[dict[str, Any]]]:
-    """The job of these files, and what the person should know. ``folders`` – the variant's by its
-    number, the product's own under None. A file without what is said of it now is one DrukArmy
-    does not list any more. Flushes; submit the job after the commit.
+    *,
+    newer: bool = False,
+) -> Job:
+    """The job of these files. ``folders`` – the variant's by its number, the product's own under None.
+    A file without what is said of it now is one DrukArmy does not list any more. Flushes; submit the
+    job after the commit.
 
     A copy that is in the library already is left alone, but for its place: what several variants
-    need lies in the product's folder.
+    need lies in the product's folder. ``newer`` – one that DrukArmy has changed since is loaded again.
     """
     user_id = actor.user.id
     listed: dict[int, tuple[DrukArmyProductFile, SpecFile | None]] = {}
@@ -107,8 +128,7 @@ async def plan(
     access = await read_access(db, user_id=user_id)
 
     places: list[tuple[DrukArmyFileCopy, int]] = []
-    wanted: list[tuple[DrukArmyFileCopy, DrukArmyProductFile, SpecFile]] = []
-    notes: list[dict[str, Any]] = []
+    wanted: list[tuple[DrukArmyFileCopy, DrukArmyProductFile, SpecFile, int | None]] = []
     for row, said in listed.values():
         alone = variant is not None and set(row.counts or {}) == {variant.set_key}
         folder = folders[variant.id if alone else None]
@@ -116,32 +136,45 @@ async def plan(
         if here is not None:
             if not alone and here.folder_id in of_variants and not here.is_external:
                 here.folder_id = folder.id
-            if said and said.updated_at and copy.da_updated_at and said.updated_at > copy.da_updated_at:
-                notes.append({"code": "file_changed", "file": row.library_name})
+            if newer and _copy(copy, here).can_update:
+                copy.error = "withheld" if said.url is None else None if may_change(actor.user, here) else "no_right"
+                if copy.error is None:
+                    wanted.append((copy, row, said, here.id))
+                    places.append((copy, folder.id))
             continue
         if copy is not None and file_runtime.holds(copy.id):
             places.append((copy, folder.id))
             continue
-        state, theirs = "withheld", None
-        if said is not None and said.url is not None:
+        state, error, theirs = "withheld", None, None
+        if said is not None and _other_type(said, detect_file_type(row.library_name)):
+            state, error = "failed", "other_type"
+        elif said is not None and said.url is not None:
             theirs = await _in_folder(db, row, said, folder.id, access)
             state = "waiting" if theirs is None else "ready"
         if copy is None:
             copy = DrukArmyFileCopy(file_id=row.id, user_id=user_id)
             db.add(copy)
-        copy.state, copy.error, copy.library_file_id = state, None, theirs
-        copy.da_updated_at = said.updated_at if said else None
+        copy.state, copy.error, copy.library_file_id = state, error, theirs
+        copy.da_updated_at = copy.newest_at = said.updated_at if said else None
         if state == "waiting":
-            wanted.append((copy, row, said))
+            wanted.append((copy, row, said, None))
             places.append((copy, folder.id))
     await db.flush()
-    job = Job(
+    return Job(
         user_id=user_id,
         authority=authority,
-        files=tuple(Wanted(copy.id, row.library_name, said.size, said.url) for copy, row, said in wanted),
+        files=tuple(
+            Wanted(copy.id, row.library_name, said.size, said.url, said.updated_at, replaces)
+            for copy, row, said, replaces in wanted
+        ),
         folders={copy.id: folder_id for copy, folder_id in places},
     )
-    return job, notes
+
+
+def may_change(user: User, file: LibraryFile) -> bool:
+    """The right the library asks before a file takes a new version."""
+    own = file.created_by_id == user.id and user.has_permission(Permission.LIBRARY_UPDATE_OWN)
+    return own or user.has_permission(Permission.LIBRARY_UPDATE_ALL)
 
 
 async def _library_files(
@@ -164,6 +197,8 @@ async def _in_folder(
     db: AsyncSession, row: DrukArmyProductFile, said: SpecFile, folder_id: int, access: LibraryReadAccess
 ) -> int | None:
     """A colleague's copy of the same version in the folder this one goes to: theirs is used."""
+    if said.updated_at is None:
+        return None
     return await db.scalar(
         LibraryFile.active()
         .with_only_columns(LibraryFile.id)
@@ -180,19 +215,39 @@ async def _in_folder(
     )
 
 
-async def copies(
-    db: AsyncSession, user_id: int | None, file_ids: Sequence[int]
-) -> dict[int, tuple[str, str | None, LibraryFile | None]]:
-    """How this person's copies stand: state, what went wrong, the library's file."""
-    found = {}
-    for file_id, (copy, file) in (await _library_files(db, user_id, file_ids)).items():
-        state, error = copy.state, copy.error
-        if state == "ready" and file is None:
-            state, error = "failed", "deleted"
-        elif state in ("waiting", "loading") and not file_runtime.holds(copy.id):
-            state, error = "failed", "interrupted"
-        found[file_id] = state, error, file
-    return found
+@dataclass(frozen=True)
+class CopyState:
+    """How a person's copy stands."""
+
+    state: str
+    error: str | None = None
+    file: LibraryFile | None = None
+    #: DrukArmy has another version than the library.
+    newer: bool = False
+    #: That one is on its way, and the file here is still the old one.
+    updating: bool = False
+
+    @property
+    def can_update(self) -> bool:
+        return self.newer and not self.updating and self.error not in _NO_VERSION
+
+
+def _copy(copy: DrukArmyFileCopy, file: LibraryFile | None) -> CopyState:
+    held = file_runtime.holds(copy.id)
+    if copy.state == "ready":
+        if file is None:
+            return CopyState("failed", "deleted")
+        theirs, newest = copy.da_updated_at, copy.newest_at
+        newer = newest is not None and (theirs is None or theirs < newest)
+        return CopyState("ready", copy.error, file, newer, held)
+    if copy.state in ("waiting", "loading") and not held:
+        return CopyState("failed", "interrupted", file)
+    return CopyState(copy.state, copy.error, file)
+
+
+async def copies(db: AsyncSession, user_id: int | None, file_ids: Sequence[int]) -> dict[int, CopyState]:
+    """This person's copies, by their files."""
+    return {file_id: _copy(*found) for file_id, found in (await _library_files(db, user_id, file_ids)).items()}
 
 
 async def detach_library_file(db: AsyncSession, file_id: int) -> None:
@@ -202,6 +257,59 @@ async def detach_library_file(db: AsyncSession, file_id: int) -> None:
         update(DrukArmyFileCopy)
         .where(DrukArmyFileCopy.library_file_id == file_id)
         .values(library_file_id=None, state="failed", error="deleted")
+    )
+
+
+# --- Whose version it is ----------------------------------------------------------------
+
+
+async def compare(
+    db: AsyncSession, user_id: int, files: Iterable[tuple[DrukArmyProductFile, SpecFile | None]]
+) -> list[str]:
+    """Keep beside this person's copies what DrukArmy has now; the names of those it has changed since it
+    was last asked. Flushes."""
+    said = {row.id: (row, now) for row, now in files}
+    changed = []
+    for file_id, (copy, here) in (await _library_files(db, user_id, said)).items():
+        row, now = said[file_id]
+        if here is None:  # it comes with what is said of it then
+            continue
+        no_version = "unlisted" if now is None else "other_type" if _other_type(now, here.file_type) else None
+        if no_version or copy.error in _NO_VERSION:
+            copy.error = no_version
+        if now is None or now.updated_at is None:
+            continue
+        known, copy.newest_at = copy.newest_at, now.updated_at
+        theirs = copy.da_updated_at
+        if known is not None and known < now.updated_at and (theirs is None or theirs < now.updated_at):
+            changed.append(row.library_name)
+    await db.flush()
+    return changed
+
+
+def _other_type(now: SpecFile, file_type: str) -> bool:
+    return detect_file_type(now.da_name) != file_type
+
+
+async def is_theirs(db: AsyncSession, library_file_id: int) -> bool:
+    """Whether a library file came from DrukArmy, whatever was made of it since."""
+    return await db.scalar(select(exists().where(DrukArmyFileCopy.library_file_id == library_file_id)))
+
+
+async def not_theirs(db: AsyncSession, library_file_id: int) -> None:
+    """The file has other bytes now, and nobody says they are DrukArmy's: for everybody whose copy it is
+    there is another version. In the caller's transaction."""
+    await db.execute(
+        update(DrukArmyFileCopy).where(DrukArmyFileCopy.library_file_id == library_file_id).values(da_updated_at=None)
+    )
+
+
+async def _theirs(db: AsyncSession, library_file_id: int, at: datetime | None, *where: ColumnElement[bool]) -> None:
+    """The file is DrukArmy's version of that moment, for everybody whose copy it is."""
+    await db.execute(
+        update(DrukArmyFileCopy)
+        .where(DrukArmyFileCopy.library_file_id == library_file_id, *where)
+        .values(da_updated_at=at, newest_at=at, error=None)
     )
 
 
@@ -284,7 +392,8 @@ class FileRuntime:
             await _add_pictures(job.product_id, job.pictures)
 
     async def _bring(self, job: Job, wanted: Wanted) -> None:
-        if not await _mark(wanted.copy_id, "waiting", state="loading"):
+        fresh = wanted.replaces is None  # a new version changes nothing of the copy before it is written
+        if fresh and not await _mark(wanted.copy_id, "waiting", state="loading"):
             return  # its person was deleted
         try:
             await self._fetch(job, wanted)
@@ -294,7 +403,10 @@ class FileRuntime:
                 _log_unexpected(f"{wanted.name!r} was not loaded", e)
             else:
                 logger.info("DrukArmy: %r was not loaded: %s", wanted.name, why)
-            await _mark(wanted.copy_id, "loading", state="failed", error=why)
+            if fresh:
+                await _mark(wanted.copy_id, "loading", state="failed", error=why)
+            else:
+                await _mark(wanted.copy_id, "ready", state="ready", error=why)
 
     async def _fetch(self, job: Job, wanted: Wanted) -> None:
         """Load a file into the library."""
@@ -312,7 +424,8 @@ class FileRuntime:
             if not size or wanted.size not in (None, size):
                 raise _NotLoaded("damaged")
             await asyncio.to_thread(_check, wanted.name, staged)
-            await self._store(job, wanted, staged)
+            if wanted.replaces is None or not await _renew(job, wanted, staged):
+                await self._store(job, wanted, staged)
 
     async def _store(self, job: Job, wanted: Wanted, staged: Path) -> None:
         from backend.app.api.routes.library import store_library_upload
@@ -321,8 +434,9 @@ class FileRuntime:
             await db.execute(
                 update(DrukArmyFileCopy)
                 .where(DrukArmyFileCopy.id == wanted.copy_id)
-                .values(state="ready", error=None, library_file_id=file.id)
+                .values(state="ready", library_file_id=file.id)
             )
+            await _theirs(db, file.id, wanted.updated_at)
 
         async with database.async_session() as db:
             folder = await db.scalar(
@@ -345,6 +459,37 @@ class FileRuntime:
 
 
 file_runtime = FileRuntime()
+
+
+async def _renew(job: Job, wanted: Wanted, staged: Path) -> bool:
+    """Make what was loaded the next version of the library file. False – that one was deleted meanwhile."""
+    async with database.async_session() as db:
+        row = await db.scalar(LibraryFile.active().where(LibraryFile.id == wanted.replaces))
+        if row is None:
+            return False
+
+        async def ready(db: AsyncSession, file: LibraryFile) -> None:
+            _, principal = await guard(db, job.authority, permissions=(Permission.LIBRARY_UPLOAD.value,))
+            if not may_change(principal.user, file):
+                raise _NotLoaded("no_right")
+            await _theirs(db, file.id, wanted.updated_at)
+
+        outcome = await write_version(
+            db,
+            identity=LibraryIdentity.capture(row),
+            staged=staged,
+            access=await read_access(db, authority=job.authority),
+            actor=await db.get(User, job.user_id),
+            origin="upload",
+            before_commit=ready,
+            theirs=True,
+            authority=job.authority,
+        )
+        if outcome.kind == "same_bytes":
+            same = exists().where(LibraryFile.id == row.id, LibraryFile.file_hash == outcome.file.file_hash)
+            await _theirs(db, row.id, wanted.updated_at, same)
+            await db.commit()
+    return True
 
 
 async def _mark(copy_id: int, was: str, *, state: str, error: str | None = None) -> bool:
@@ -377,6 +522,8 @@ def _why(error: Exception) -> str:
     """The code the order's block puts into words."""
     if isinstance(error, _NotLoaded):
         return error.why
+    if isinstance(error, VersionRefused):
+        return _REFUSED.get(error.code, "failed")
     if isinstance(error, drukarmy.DrukArmyError | TimeoutError):
         return "unreachable"
     if isinstance(error, HTTPException):

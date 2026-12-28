@@ -1,7 +1,7 @@
 /** The DrukArmy block of an order: the request, how far its files are, and what a person should know. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { focusManager, useQuery } from '@tanstack/react-query';
+import { focusManager, QueryClient, useQuery } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 
 import type { DrukArmyAsk, DrukArmyNote, DrukArmyOrder, Order } from '../../api/client';
@@ -161,6 +161,7 @@ describe('OrderDrukarmy', () => {
       failed: 'BamDude could not store it',
       interrupted: 'the loading was interrupted',
       deleted: 'the file was deleted from the library',
+      other_type: 'PrintArmy has a file of another type in its place now: get it on their site',
     };
     auth.granted.add('drukarmy:auth');
     live([502, 'PrintArmy did not answer.']);
@@ -198,13 +199,89 @@ describe('OrderDrukarmy', () => {
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
+  const NEWER = 'PrintArmy has another version';
+  it('marks a file PrintArmy has changed, and says why it is still the old one', async () => {
+    const codes = {
+      no_right: 'you may not change this file in the library',
+      share_changed: 'the file in the folder was changed outside BamDude: scan the folder first',
+      other_type: 'PrintArmy has a file of another type in its place now: get it on their site',
+      withheld: 'PrintArmy does not give the file',
+      unlisted: 'PrintArmy does not list it any more',
+      unreachable: 'PrintArmy did not give the file',
+      something_new: 'something_new',
+    };
+    serve(
+      files(
+        { state: 'ready' },
+        { state: 'ready', newer: true },
+        { state: 'ready', newer: true, updating: true, error: 'unreachable' },
+        { state: 'ready', error: 'unlisted' },
+        { state: 'ready', error: 'unreachable' },
+        ...Object.keys(codes).map((error) => ({ state: 'ready' as const, newer: true, error })),
+      ),
+    );
+    show();
+    const shown = await block();
+    const [plain, marked, updating, unlisted, over, ...failed] = within(shown).getAllByRole('listitem').map((row) => row.textContent);
+    expect(plain).toBe('part 0.stl ×1');
+    expect(marked).toBe(`part 1.stl ×1${NEWER}`);
+    expect(updating).toBe('part 2.stl ×1loading the new version');
+    expect(unlisted).toBe('part 3.stl ×1PrintArmy does not list it any more');
+    expect(over).toBe('part 4.stl ×1'); // a new version that did not come, and is not there any more
+    expect(failed).toEqual(Object.values(codes).map((words, index) => `part ${index + 5}.stl ×1${NEWER}, not loaded: ${words}`));
+    // The old file is in the library all the same.
+    expect(shown).toHaveTextContent('Files: 12 of 12 loaded');
+  });
+
+  it('loads the new version for who took it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    auth.granted.add('drukarmy:auth');
+    live([502, 'PrintArmy did not answer.']);
+    const stale: string[] = [];
+    vi.spyOn(QueryClient.prototype, 'invalidateQueries').mockImplementation(async (filters) => {
+      stale.push(String(filters?.queryKey?.[0]));
+    });
+    const marked = { ...files({ state: 'ready', newer: true }, { state: 'failed', error: 'unreachable' }), can_update: true, can_retry: true };
+    serve(marked);
+    const posted: string[] = [];
+    server.use(
+      http.post('/api/v1/drukarmy/orders/12/files', ({ request }) => {
+        posted.push(new URL(request.url).search);
+        return HttpResponse.json(files({ state: 'ready', newer: true, updating: true }, { state: 'failed', error: 'unreachable' }));
+      }),
+    );
+    show();
+    const button = await screen.findByRole('button', { name: 'Load the new version' });
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(async () => expect(await block()).toHaveTextContent('loading the new version'));
+    expect(posted).toEqual(['?newer=true']);
+    expect(screen.queryByRole('button', { name: 'Load the new version' })).toBeNull();
+    expect(stale).not.toContain('library-files');
+    serve(files({ state: 'ready' }, { state: 'failed', error: 'unreachable' }));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(async () => expect(await block()).not.toHaveTextContent(/new version|another version/));
+    expect(stale).toEqual(expect.arrayContaining(['library-files', 'library-file', 'library-version', 'product']));
+    const read = asked;
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(asked).toBe(read);
+  });
+
+  it.each(['drukarmy:auth', 'library:upload'])('offers no new version without %s', async (missing) => {
+    auth.granted.add('drukarmy:auth').delete(missing);
+    live([502, 'PrintArmy did not answer.']);
+    serve({ ...files({ state: 'ready', newer: true }), can_update: true });
+    show();
+    expect(await block()).toHaveTextContent(NEWER);
+    expect(screen.queryByRole('button', { name: 'Load the new version' })).toBeNull();
+  });
+
   it.each<[DrukArmyNote, string]>([
     [{ code: 'files_closed' }, 'PrintArmy no longer gives the files of this take, so the order was made without them.'],
     [{ code: 'file_not_printable', file: 'a.pdf' }, '"a.pdf" is no model. If there are parts in it, add them to the product yourself.'],
     [{ code: 'file_withheld', file: 'a.stl' }, 'PrintArmy does not give the file "a.stl".'],
     [{ code: 'file_new', file: 'a.stl' }, 'PrintArmy added the file "a.stl".'],
     [{ code: 'file_left', file: 'a.stl' }, 'PrintArmy does not need the file "a.stl" any more: its count in the line is 0.'],
-    [{ code: 'file_changed', file: 'a.stl' }, 'The file "a.stl" was changed at PrintArmy after it was loaded. The library has the earlier version.'],
     [{ code: 'count_kept', file: 'a.stl', ours: 0, theirs: 3 }, 'PrintArmy asks for 3 of "a.stl" per unit, and the product says 0. BamDude did not change the product.'],
     [
       { code: 'params_kept', file: 'a.stl', ours: { layer_height: 0.2, materials: ['PLA'], supports: true }, theirs: { layer_height: 0.3, materials: null, supports: false } },

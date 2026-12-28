@@ -91,6 +91,14 @@ describe('VersionPairingStep', () => {
     expect(screen.getByText('4 → 6')).toBeInTheDocument();
   });
 
+  it('says nothing of the filament of a mesh', () => {
+    const mesh = { filaments: [], grams: null, time_seconds: null, model: null, nozzle: null, sliced: false };
+    const plate = { old: 0, new: 0, kind: 'paired' as const, candidates: [], parts: [], renames: [], old_summary: mesh, new_summary: mesh };
+    render(<VersionPairingStep comparison={comparison({ plates: [plate] })} onDecide={() => {}} />);
+    expect(screen.getByRole('listitem').textContent).toBe('Plate 1Plate 1');
+    expect(screen.getByRole('button', { name: 'Save version' })).toBeEnabled();
+  });
+
   it('rename_proposals_start_unchecked', async () => {
     const onDecide = vi.fn();
     const user = userEvent.setup();
