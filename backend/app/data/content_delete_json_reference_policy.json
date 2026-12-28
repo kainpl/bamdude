@@ -454,6 +454,11 @@
     "column": "known_ids",
     "policy": "DrukArmy's numbers of the person's earlier takes: remote ids, never local ones."
   },
+  "drukarmy_takes.files": {
+    "table": "drukarmy_takes",
+    "column": "files",
+    "policy": "Numbers of drukarmy_files rows, which nothing deletes; the library files stand in drukarmy_file_copies"
+  },
   "drukarmy_takes.notes": {
     "table": "drukarmy_takes",
     "column": "notes",

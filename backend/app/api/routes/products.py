@@ -198,6 +198,7 @@ from backend.app.services.product_files import (
     CATEGORY_EXTENSIONS,
     COVER_EXTENSIONS,
     SOURCE_MANUAL,
+    add_attachment,
     attachment_entry,
     attachment_limit,
     category_entries,
@@ -205,7 +206,6 @@ from backend.app.services.product_files import (
     exceeds_attachment_limit,
     image_media_type,
     import_limit,
-    next_sort_order,
     product_attachments_dir,
     safe_attachment_name,
     sorted_attachments,
@@ -2910,34 +2910,14 @@ async def upload_attachment(
     if exceeds_attachment_limit(getattr(file, "size", None)):
         raise HTTPException(status_code=413, detail=f"An attachment may be at most {attachment_limit()} bytes")
 
-    directory = product_attachments_dir(product_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    stored = f"{uuid.uuid4().hex}{ext}"
-    path = (
-        directory / stored
-    )  # SEC-PATH-OK: stored = uuid4().hex + an extension validated against this category's allowlist just above
     content = await file.read()
     if exceeds_attachment_limit(len(content)):
         raise HTTPException(status_code=413, detail=f"An attachment may be at most {attachment_limit()} bytes")
     try:
-        # Off the loop: an attachment is up to 50 MB and a write to a NAS-backed
-        # archive directory blocks for as long as that mount feels like.
-        await asyncio.to_thread(path.write_bytes, content)
+        entry = await add_attachment(product, category, original_name, content, SOURCE_MANUAL)
     except OSError as e:
-        logger.error("Failed to save product attachment %s: %s", path, e)
+        logger.error("Failed to save an attachment of product %s: %s", product_id, e)
         raise HTTPException(status_code=500, detail="Failed to save attachment") from e
-
-    entry = {
-        "category": category,
-        "filename": stored,
-        "original_name": original_name,
-        "size": len(content),
-        "sort_order": next_sort_order(product, category),
-        "source": SOURCE_MANUAL,
-        # UTC and aware — see the same stamp in ``product_card``.
-        "uploaded_at": datetime.now(UTC).isoformat(),
-    }
-    product.attachments = [*(product.attachments or []), entry]
     await db.flush()
     return entry
 

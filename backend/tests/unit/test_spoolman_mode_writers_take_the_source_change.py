@@ -150,6 +150,7 @@ NOT_THE_MODE = {
     ("services/drukarmy_connection.py", "_end_pairing"): "the person's DrukArmy columns",
     ("services/drukarmy_connection.py", "_write_for_account"): "the person's DrukArmy columns",
     ("services/drukarmy_connection.py", "disconnect"): "the person's DrukArmy columns",
+    ("services/drukarmy_takes.py", "detach_customer"): "which customer stands for DrukArmy",
     ("services/archive_cleanup_service.py", "ArchiveCleanupService._stamp_last_run"): "the cleanup's last-run stamps",
     ("services/archive_purge.py", "ArchivePurgeService.set_retention_days"): "the archive trash retention",
     ("services/bambu_cloud_credentials.py", "_persist_renewed"): "the Bambu Cloud token keys",

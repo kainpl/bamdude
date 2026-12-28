@@ -12,6 +12,9 @@ a row for a named reason; there is deliberately no "any extension" fallback and
 no way to reach the writer without passing one of them.
 """
 
+import asyncio
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -272,6 +275,30 @@ def effective_cover(product: Any) -> str | None:
         return product.cover_image_filename
     pictures = category_entries(product, "pictures")
     return pictures[0]["filename"] if pictures else None
+
+
+async def add_attachment(product: Any, category: str, name: str, content: bytes, source: str) -> dict:
+    """Write a file under the product and list it last in its category. The caller has asked
+    :data:`CATEGORY_EXTENSIONS` and the size, and flushes. ``OSError`` – it could not be written."""
+    directory = product_attachments_dir(product.id)
+    directory.mkdir(parents=True, exist_ok=True)
+    stored = f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
+    path = directory / stored  # SEC-PATH-OK: uuid4().hex + an extension the caller found in the category's allowlist
+    # Off the loop: an attachment is up to 50 MB and a write to a NAS-backed
+    # archive directory blocks for as long as that mount feels like.
+    await asyncio.to_thread(path.write_bytes, content)
+    entry = {
+        "category": category,
+        "filename": stored,
+        "original_name": name,
+        "size": len(content),
+        "sort_order": next_sort_order(product, category),
+        "source": source,
+        # UTC and aware — see the same stamp in ``product_card``.
+        "uploaded_at": datetime.now(UTC).isoformat(),
+    }
+    product.attachments = [*(product.attachments or []), entry]
+    return entry
 
 
 def next_sort_order(product: Any, category: str) -> int:

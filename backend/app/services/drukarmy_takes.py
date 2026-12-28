@@ -18,9 +18,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import weakref
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 from datetime import datetime, time, timezone
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
@@ -29,17 +31,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.i18n import current_language
 from backend.app.models.customer import Customer
-from backend.app.models.drukarmy import DrukArmyTake
+from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
-from backend.app.schemas.drukarmy import DrukArmyOrderIn, DrukArmyTakeOut, DrukArmyUnorderedTake
+from backend.app.schemas.drukarmy import (
+    DrukArmyOption,
+    DrukArmyOrder,
+    DrukArmyOrderFile,
+    DrukArmyOrderIn,
+    DrukArmyTakeOut,
+    DrukArmyUnorderedTake,
+)
 from backend.app.schemas.project import BatchProductLineIn, BatchStockIn
 from backend.app.services import (
     combination_gate,
     drukarmy,
     drukarmy_catalog,
     drukarmy_connection,
+    drukarmy_files,
     drukarmy_folders,
     finished_stock,
     line_intake,
@@ -47,10 +58,12 @@ from backend.app.services import (
     part_stock,
 )
 from backend.app.services.drukarmy_connection import _refusal, ask
+from backend.app.services.drukarmy_files import Job, file_runtime
 from backend.app.services.drukarmy_reading import (
     SpecFile,
     TakeFacts,
     card_infill,
+    card_pictures,
     in_language,
     shared_material,
     spec_files,
@@ -74,11 +87,22 @@ _RUNNING: set[tuple[int, int]] = set()
 _MAKING: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 
 
+def _making() -> asyncio.Lock:
+    return _MAKING.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
+
 # --- Taking ------------------------------------------------------------------------------
 
 
 async def take(
-    db: AsyncSession, actor: FolderActor, request_id: int, quantity: int, wish: DrukArmyOrderIn, *, from_stock: bool
+    db: AsyncSession,
+    actor: FolderActor,
+    request_id: int,
+    quantity: int,
+    wish: DrukArmyOrderIn,
+    *,
+    authority: Any,
+    from_stock: bool,
 ) -> DrukArmyTakeOut:
     """Take so many of a request and make the order. After DrukArmy has given it, a failure is a
     word in the answer and no refusal: the person has it."""
@@ -91,7 +115,7 @@ async def take(
         if number is None:
             return DrukArmyTakeOut(state="lost")
         try:
-            project_id = await order(db, actor, number, wish, from_stock=from_stock)
+            project_id = await order(db, actor, number, wish, authority=authority, from_stock=from_stock)
         except Exception as e:
             await db.rollback()
             return DrukArmyTakeOut(state="taken", take_id=number, reason=_why(number, e))
@@ -274,12 +298,14 @@ def _is_left(facts: TakeFacts) -> bool:
 # --- The order ------------------------------------------------------------------------------------
 
 
-async def order(db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukArmyOrderIn, *, from_stock: bool) -> int:
+async def order(
+    db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukArmyOrderIn, *, authority: Any, from_stock: bool
+) -> int:
     """Make the order of a take, whole or not at all; its number. A take that has a live order is
-    answered by that one."""
+    answered by that one. Its files come after it, with ``authority`` – the person's."""
     account = await _account(db, actor.user)
-    _, (facts, files) = await ask(db, actor.user, lambda token: _read(token, take_id))
-    async with _MAKING.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+    _, (facts, files, pictures) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    async with _making():
         made = await db.scalar(
             select(Project.id)
             .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
@@ -291,18 +317,19 @@ async def order(db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukAr
         if not _is_left(facts):
             raise _refusal(409, "drukarmy_nothing_left", "Nothing is left to print of this PrintArmy take.")
         try:
-            made = await _make(db, actor, account, facts, files, wish, from_stock)
+            made, job = await _make(db, actor, authority, account, facts, files, pictures, wish, from_stock)
         except line_intake.LineIntakeError as e:
             raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
         except (ProductBusy, part_stock.PartStockError, finished_stock.FinishedStockError) as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
         await db.commit()
+        file_runtime.submit(job)
     logger.info("DrukArmy: order %s was made of take %s", made, take_id)
     return made
 
 
-async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | None]:
-    """A take and its files; None – DrukArmy does not show their list any more."""
+async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | None, tuple[str, ...]]:
+    """A take, its files (None – DrukArmy does not show their list any more) and its pictures."""
     facts = take_facts(await drukarmy.take_by_id(token, take_id))
 
     async def rows() -> list[dict] | None:
@@ -313,39 +340,39 @@ async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | N
                 raise
             return None
 
-    async def infill() -> str | None:
-        """Only a word for the print parameters: the order does not wait for it."""
+    async def card() -> dict[str, Any]:
+        """Only a word for the print parameters, and pictures: the order does not wait for it."""
         try:
-            return card_infill(await drukarmy.request_by_key(token, facts.request_key)) if facts.request_key else None
+            return await drukarmy.request_by_key(token, facts.request_key) if facts.request_key else {}
         except drukarmy.DrukArmyError as e:
             logger.info("DrukArmy: the request's card was not read: %s", e)
-            return None
+            return {}
 
-    listed, word = await asyncio.gather(rows(), infill())
-    return facts, None if listed is None else spec_files(listed, facts, word)
+    listed, shown = await asyncio.gather(rows(), card())
+    return facts, None if listed is None else spec_files(listed, facts, card_infill(shown)), card_pictures(shown)
 
 
 async def _make(
     db: AsyncSession,
     actor: FolderActor,
+    authority: Any,
     account: str | None,
     facts: TakeFacts,
     files: list[SpecFile] | None,
+    pictures: tuple[str, ...],
     wish: DrukArmyOrderIn,
     from_stock: bool,
-) -> int:
+) -> tuple[int, Job]:
     lang = current_language()
     built = await drukarmy_catalog.build(db, facts, files, lang)
-    if built.files:
-        await drukarmy_folders.place(
-            db,
-            actor,
-            built.da_product,
-            built.da_variant,
-            name=drukarmy_folders.folder_name(facts.code, facts.name, lang),
-            variant_name=variant_name(facts.options, lang),
-        )
     notes, material = built.notes, wish.material
+    job = Job(user_id=actor.user.id, authority=authority)
+    if built.files:
+        folders = await _folders(db, actor, built.da_product, built.da_variant, facts)
+        job, said = await drukarmy_files.plan(db, actor, authority, built.files, folders, built.da_variant)
+        notes = [*notes, *said]
+    if built.created:
+        job = replace(job, product_id=built.product.id, pictures=pictures)
     if material and shared_material(files or (), wish.material_name or material) is None:
         notes = [*notes, {"code": "materials_differ", "ours": wish.material_name or material}]
         material = None
@@ -395,8 +422,31 @@ async def _make(
     row.agreed, row.correction = facts.reserved, -facts.shipped
     row.da_variant_id = built.da_variant.id if built.da_variant else None
     row.notes, row.read_at = notes, datetime.now(timezone.utc).replace(tzinfo=None)
+    if files is not None:
+        units: dict[int, int] = defaultdict(int)  # one file may be listed twice
+        for file, asked in built.files:
+            units[file.id] += asked.qty
+        row.files = [list(entry) for entry in units.items()]
     await db.flush()
-    return project.id
+    return project.id, job
+
+
+async def _folders(
+    db: AsyncSession,
+    actor: FolderActor,
+    da_product: DrukArmyProduct,
+    da_variant: DrukArmyVariant | None,
+    facts: TakeFacts,
+) -> dict[int | None, LibraryFolder]:
+    """The product's folder under None, and its variant's."""
+    lang = current_language()
+    name = drukarmy_folders.folder_name(facts.code, facts.name, lang)
+    folders = {None: await drukarmy_folders.place(db, actor, da_product, None, name=name)}
+    if da_variant is not None:
+        folders[da_variant.id] = await drukarmy_folders.place(
+            db, actor, da_product, da_variant, name=name, variant_name=variant_name(facts.options, lang)
+        )
+    return folders
 
 
 async def _customer(db: AsyncSession, lang: str) -> int:
@@ -426,6 +476,116 @@ async def requests_of(db: AsyncSession, project_ids: Iterable[int]) -> dict[int,
         select(DrukArmyTake.project_id, DrukArmyTake.request_id).where(DrukArmyTake.project_id.in_(ids))
     )
     return dict(rows.tuples().all())
+
+
+# --- An order of theirs --------------------------------------------------------------------
+
+
+async def block(
+    db: AsyncSession, project_id: int, reader: User, sees: Callable[[LibraryFile], bool]
+) -> DrukArmyOrder | None:
+    """What the order's page says of the request; None – an ordinary order. ``sees`` – whether the
+    reader may open a library file."""
+    row = await _of_order(db, project_id)
+    if row is None:
+        return None
+    units = dict(row.files or ())
+    made = await _files_of(db, units)
+    copies = await drukarmy_files.copies(db, row.user_id, list(units))
+    variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+    files = []
+    for file in made:
+        state, error, here = copies.get(file.id, ("failed", "deleted", None))
+        files.append(
+            DrukArmyOrderFile(
+                name=file.library_name,
+                qty=units[file.id],
+                state=state,
+                error=error,
+                library_file_id=here.id if here is not None and sees(here) else None,
+                params={name: value for name, value in (file.params or {}).items() if name != "source"},
+            )
+        )
+    mine = row.user_id == reader.id
+    return DrukArmyOrder(
+        request_id=row.request_id,
+        url=_REQUEST_PAGE.format(row.request_id),
+        options=[DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()],
+        taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
+        mine=mine,
+        files=files,
+        notes=row.notes or [],
+        can_retry=mine and any(file.state in ("failed", "withheld") for file in files),
+    )
+
+
+async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, authority: Any) -> None:
+    """Ask for what is missing of an order's files again, with fresh links."""
+    user_id = actor.user.id
+    row = await _of_order(db, project_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="This order was not made of a PrintArmy request.")
+    if row.user_id != user_id:
+        raise _refusal(403, "drukarmy_not_yours", "Only the person who took this print request can load its files.")
+    take_id, theirs = row.da_id, row.account_code
+    account = await _account(db, actor.user)
+    if theirs is not None and theirs != account:
+        raise _refusal(
+            409,
+            "drukarmy_other_account",
+            "This print request was taken with another PrintArmy account. Connect that one to load its files.",
+        )
+    await drukarmy_folders.check(db, actor)
+    _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    async with _making():
+        await db.commit()
+        row = await _of_order(db, project_id)
+        files = await _files_of(db, [file_id for file_id, _ in row.files or ()]) if row is not None else []
+        if not files:
+            return
+        da_product = await db.get(DrukArmyProduct, files[0].da_product_id, populate_existing=True)
+        variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+        folders = await _folders(db, actor, da_product, variant, facts)
+        job, said = await drukarmy_files.plan(db, actor, authority, _said_now(files, listed or ()), folders, variant)
+        notes = row.notes or []
+        row.notes = [*notes, *(note for note in said if note not in notes)]
+        await db.commit()
+        file_runtime.submit(job)
+
+
+async def _of_order(db: AsyncSession, project_id: int) -> DrukArmyTake | None:
+    return await db.scalar(
+        select(DrukArmyTake).where(DrukArmyTake.project_id == project_id).execution_options(populate_existing=True)
+    )
+
+
+async def _files_of(db: AsyncSession, ids: Iterable[int]) -> list[DrukArmyProductFile]:
+    """In the order asked for."""
+    wanted = list(ids)
+    rows = await db.scalars(
+        select(DrukArmyProductFile).where(DrukArmyProductFile.id.in_(wanted)).execution_options(populate_existing=True)
+    )
+    return sorted(rows, key=lambda row: wanted.index(row.id))
+
+
+def _said_now(
+    rows: Sequence[DrukArmyProductFile], listed: Sequence[SpecFile]
+) -> list[tuple[DrukArmyProductFile, SpecFile | None]]:
+    """Each file with what DrukArmy says of it now. One renamed there is the only one left of its moment."""
+    named = {(file.created_at, file.da_name): file for file in listed}
+    ours = {(row.da_created_at, row.da_name) for row in rows}
+    renamed: dict[datetime, list[SpecFile]] = defaultdict(list)
+    for key, file in named.items():
+        if key not in ours:
+            renamed[file.created_at].append(file)
+    lost = [row.da_created_at for row in rows if (row.da_created_at, row.da_name) not in named]
+
+    def now(row: DrukArmyProductFile) -> SpecFile | None:
+        same = named.get((row.da_created_at, row.da_name))
+        others = renamed[row.da_created_at]
+        return same or (others[0] if len(others) == 1 == lost.count(row.da_created_at) else None)
+
+    return [(row, now(row)) for row in rows]
 
 
 # --- What is deleted here ------------------------------------------------------------

@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from backend.app.i18n import current_language
 from backend.app.models.drukarmy import DrukArmyFolder, DrukArmyProduct, DrukArmySettings, DrukArmyVariant
@@ -206,6 +206,22 @@ async def place(
     if da_variant is not None:
         folder = await _product_folder(db, actor, root, folder, da_product, da_variant, variant_name or "")
     return folder
+
+
+async def variant_folders(db: AsyncSession, folder_id: int) -> set[int]:
+    """The folders of the variants of the product whose own folder this is, under the same root."""
+    own = aliased(DrukArmyFolder)
+    return set(
+        await db.scalars(
+            select(DrukArmyFolder.folder_id)
+            .join(
+                own,
+                (own.root_folder_id == DrukArmyFolder.root_folder_id)
+                & (own.da_product_id == DrukArmyFolder.da_product_id),
+            )
+            .where(own.folder_id == folder_id, own.da_variant_id.is_(None), DrukArmyFolder.da_variant_id.is_not(None))
+        )
+    )
 
 
 async def _product_folder(

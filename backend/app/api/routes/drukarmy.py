@@ -14,6 +14,8 @@
     POST /drukarmy/requests/{id}/take  take it, and make its order
     GET  /drukarmy/takes              what this person took and has no order for
     POST /drukarmy/takes/{id}/order   make the order of one
+    GET  /drukarmy/orders/{id}        what an order knows of its request; null for an ordinary one
+    POST /drukarmy/orders/{id}/files  load what is missing of its files
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
@@ -23,13 +25,21 @@ The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import GATES
-from backend.app.core.auth import RequestCredentials, RequirePermission, request_credentials, require_media_permission
+from backend.app.api.routes.library import file_name_visible
+from backend.app.api.routes.library_thumbnail_jobs import request_authority
+from backend.app.core.auth import (
+    RequestCredentials,
+    RequirePermission,
+    library_name_scope,
+    request_credentials,
+    require_media_permission,
+)
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
@@ -38,6 +48,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
+    DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
     DrukArmyPollResponse,
@@ -61,10 +72,14 @@ router = APIRouter(prefix="/drukarmy", tags=["drukarmy"])
 Number = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 
-async def _person(current_user: User | None = RequirePermission(Permission.DRUKARMY_AUTH)) -> User:
-    if current_user is None:  # pragma: no cover - the right is denied to every key
+def _a_person(user: User | None) -> User:
+    if user is None:
         raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
-    return current_user
+    return user
+
+
+async def _person(current_user: User | None = RequirePermission(Permission.DRUKARMY_AUTH)) -> User:
+    return _a_person(current_user)
 
 
 def _status(conn: Connection) -> DrukArmyStatus:
@@ -182,7 +197,12 @@ async def _taker(
     ),
 ) -> FolderActor:
     """Who takes a request makes an order, a product and its files."""
-    return await request_actor(request, db, await _person(current_user))
+    return await request_actor(request, db, _a_person(current_user))
+
+
+async def _authority(request: Request, actor: FolderActor = Depends(_taker)) -> Any:
+    """Whose word the files are loaded on once the request is answered."""
+    return await request_authority(request, actor.user)
 
 
 async def _from_stock(creds: RequestCredentials = Depends(request_credentials)) -> bool:
@@ -196,10 +216,13 @@ async def take_request(
     wanted: DrukArmyTakeIn,
     db: AsyncSession = Depends(get_db),
     actor: FolderActor = Depends(_taker),
+    authority: Any = Depends(_authority),
     from_stock: bool = Depends(_from_stock),
 ):
     """Take so many at DrukArmy and make the order. Sent once: a second press meanwhile is refused."""
-    out = await drukarmy_takes.take(db, actor, request_id, wanted.quantity, wanted, from_stock=from_stock)
+    out = await drukarmy_takes.take(
+        db, actor, request_id, wanted.quantity, wanted, authority=authority, from_stock=from_stock
+    )
     if out.reason:
         out.reason = translate_sentence(out.reason, refusal_language())
     return out
@@ -217,11 +240,49 @@ async def order_take(
     wish: DrukArmyOrderIn,
     db: AsyncSession = Depends(get_db),
     actor: FolderActor = Depends(_taker),
+    authority: Any = Depends(_authority),
     from_stock: bool = Depends(_from_stock),
 ):
     """Make the order of a take, for what is left to ship of it. Nothing is sent to DrukArmy."""
-    project_id = await drukarmy_takes.order(db, actor, take_id, wish, from_stock=from_stock)
+    project_id = await drukarmy_takes.order(db, actor, take_id, wish, authority=authority, from_stock=from_stock)
     return DrukArmyTakeOut(state="ordered", take_id=take_id, project_id=project_id)
+
+
+# --- Its order ---------------------------------------------------------------------
+
+
+async def _block(request: Request, db: AsyncSession, project_id: int, user: User) -> DrukArmyOrder | None:
+    scope = await library_name_scope(request, db, user)
+    return await drukarmy_takes.block(db, project_id, user, lambda file: file_name_visible(file, user, scope))
+
+
+@router.get("/orders/{project_id}", response_model=DrukArmyOrder | None)
+async def get_order(
+    project_id: Number,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """What an order knows of the request it was made of, for whoever reads the order. DrukArmy is not asked."""
+    return await _block(request, db, project_id, _a_person(current_user))
+
+
+async def _loader(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.DRUKARMY_AUTH, Permission.LIBRARY_UPLOAD),
+) -> FolderActor:
+    return await request_actor(request, db, _a_person(current_user))
+
+
+@router.post("/orders/{project_id}/files", response_model=DrukArmyOrder | None)
+async def load_order_files(
+    project_id: Number, request: Request, db: AsyncSession = Depends(get_db), actor: FolderActor = Depends(_loader)
+):
+    """Load what is missing of the order's files, with fresh links. Only for who took the request."""
+    authority = await request_authority(request, actor.user)
+    await drukarmy_takes.load_files(db, actor, project_id, authority=authority)
+    return await _block(request, db, project_id, actor.user)
 
 
 @router.get("/pictures/{key}")

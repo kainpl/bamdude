@@ -113,6 +113,10 @@ class GrantEnded(DrukArmyError):
     """A refresh was refused: the connection is over."""
 
 
+class TooLarge(DrukArmyError):
+    """A file with more bytes than were allowed."""
+
+
 class TokenRejected(DrukArmyError):
     """A resource was asked with an access token DrukArmy does not accept."""
 
@@ -548,7 +552,7 @@ async def download_file(url: str, destination: Path, *, limit: int) -> int:
             async for chunk in resp.aiter_bytes(_FILE_CHUNK):
                 written += len(chunk)
                 if written > limit:
-                    raise DrukArmyError(f"{call}: too large")
+                    raise TooLarge(f"{call}: too large")
                 await asyncio.to_thread(file.write, chunk)
             await asyncio.to_thread(file.close)
         except BaseException:

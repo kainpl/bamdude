@@ -29,7 +29,8 @@ from backend.app.services.product_files import (
 
 pytestmark = pytest.mark.unit
 
-# The three modules that build an attachment entry. m158 writes ``manual`` too
+# The modules that name an attachment's source: the upload route hands it to
+# ``product_files.add_attachment``, the card builds its entries itself. m158 writes ``manual`` too
 # and is deliberately absent: migrations are frozen, so it cannot be made to
 # import these constants and cannot drift either.
 # ⚠️ Anchored on THIS file, never on the working directory. These were bare
@@ -40,8 +41,10 @@ pytestmark = pytest.mark.unit
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _WRITERS = (
     _REPO_ROOT / "backend/app/api/routes/products.py",
+    _REPO_ROOT / "backend/app/services/drukarmy_files.py",
     _REPO_ROOT / "backend/app/services/product_card.py",
 )
+_NAMED = re.compile(r'(?:"source":\s*|add_attachment\([^)]*?)(?:product_files\.)?(SOURCE_[A-Z0-9_]+)')
 
 
 def test_the_source_set_is_the_three_the_frontend_knows():
@@ -53,21 +56,21 @@ def test_the_source_set_is_the_three_the_frontend_knows():
 def test_no_writer_spells_a_source_of_its_own(path: Path):
     """A literal is how a fourth value gets in.
 
-    Every writer assigns one of the constants above, so a bare ``"source": "…"``
+    Every writer names one of the constants above, so a bare ``"source": "…"``
     in these files is either a value nobody added to the set or a copy of one
-    that will not move when the set does. The upload route, the 3MF fill and the
-    ZIP import are the three; there is no fourth.
+    that will not move when the set does. The upload route, the 3MF fill, the
+    ZIP import and PrintArmy's pictures are the writers; there is no fifth.
     """
     text = path.read_text(encoding="utf-8")
     literals = re.findall(r'"source":\s*"([^"]*)"', text)
     assert literals == [], f"{path} writes a literal source: {literals}"
-    assert re.findall(r'"source":\s*(SOURCE_[A-Z0-9_]+)', text), f"{path} builds no attachment entry any more"
+    assert _NAMED.search(text), f"{path} builds no attachment entry any more"
 
 
 def test_every_source_a_writer_uses_is_in_the_set():
     used = set()
     for path in _WRITERS:
-        used.update(re.findall(r'"source":\s*(SOURCE_[A-Z0-9_]+)', path.read_text(encoding="utf-8")))
+        used.update(_NAMED.findall(path.read_text(encoding="utf-8")))
     from backend.app.services import product_files
 
     for name in used:

@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -264,6 +264,33 @@ class DrukArmyRequestFilters(BaseModel):
     regions: list[str]
     # Requests in each section; a section without a number is not in it.
     counts: dict[DrukArmySection, int]
+
+
+class DrukArmyOrderFile(BaseModel):
+    """A file one unit is printed from, as it stands in its taker's library."""
+
+    name: str
+    qty: int
+    state: str  # waiting / loading / ready / failed / withheld
+    error: str | None = None
+    #: None too when the reader may not see it.
+    library_file_id: int | None = None
+    params: dict[str, Any] = {}
+
+
+class DrukArmyOrder(BaseModel):
+    """What an order knows of the request it was made of."""
+
+    request_id: int
+    url: str
+    options: list[DrukArmyOption]
+    taken_by: str | None
+    mine: bool
+    files: list[DrukArmyOrderFile]
+    #: ``{"code", …}`` – what the person should know about how the order was made.
+    notes: list[dict[str, Any]]
+    #: Something is missing, and this person may ask for it again.
+    can_retry: bool
 
 
 class DrukArmyUnorderedTake(BaseModel):

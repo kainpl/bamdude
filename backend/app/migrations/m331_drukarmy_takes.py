@@ -100,6 +100,7 @@ def _tables(sqlite: bool) -> dict[str, str]:
             agreed INTEGER,
             correction INTEGER,
             da_variant_id INTEGER REFERENCES drukarmy_variants(id) ON DELETE SET NULL,
+            files {json},
             notes {json},
             read_at {ts},
             created_at {ts} NOT NULL,

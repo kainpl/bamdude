@@ -191,6 +191,8 @@ class DrukArmyTake(Base):
     da_variant_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_variants.id", ondelete="SET NULL"), nullable=True
     )
+    #: What a unit was made of when the order was: ``[[drukarmy_files.id, count], …]``.
+    files: Mapped[list | None] = mapped_column(JSON, nullable=True)
     #: What the person should know about how the order was made: ``[{"code", …}]``.
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

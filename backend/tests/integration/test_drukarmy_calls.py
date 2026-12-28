@@ -73,6 +73,8 @@ class Takes(Requests):
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.url.host != "api.drukarmy.org.ua":
+            if hook := self.before.get(str(request.url).partition("?")[0]):
+                await hook()
             return await super().__call__(request)
         if path.startswith(TAKES):
             if request.method == "POST" and (hook := self.before.get(path)):

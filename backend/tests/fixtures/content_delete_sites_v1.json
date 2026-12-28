@@ -1594,6 +1594,22 @@
     },
     {
       "site": [
+        "services/drukarmy_takes.py::_forget",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyTake"
+      ],
+      "owner_policy": "DrukArmy orders (m331): services/drukarmy_takes.py::_forget drops one intent to take whose press made nothing at DrukArmy (da_id IS NULL), in a transaction of its own; a row with a take's number is never deleted, and no parent purge reaches it"
+    },
+    {
+      "site": [
+        "services/drukarmy_takes.py::detach_customer",
+        "sqlalchemy.delete",
+        "backend.app.models.settings.Settings"
+      ],
+      "owner_policy": "Outside C parent purge: services/drukarmy_takes.py::detach_customer forgets the setting that remembers a deleted customer as DrukArmy's, in the customer delete's own transaction; the next order finds the customer by name or makes one"
+    },
+    {
+      "site": [
         "services/failure_detection_restore.py::deliver_restore_notice",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"

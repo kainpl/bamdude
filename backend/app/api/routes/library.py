@@ -15,6 +15,7 @@ import shutil
 import unicodedata
 import uuid
 import zipfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -5696,8 +5697,14 @@ async def store_library_upload(
     created_by_id: int | None = None,
     authority=None,
     preview_pause_budget=None,
+    reuse: bool = True,
+    on_created: Callable[[AsyncSession, LibraryFile], Awaitable[None]] | None = None,
 ) -> IngestResult:
     """Put an uploaded file in the library. Returns an :class:`IngestResult`.
+
+    ``reuse=False`` – the file becomes a row of its own, whatever the library holds with the same
+    bytes: a folder that must be whole is filled this way (DrukArmy's files). ``on_created`` writes
+    what is to stand with the new row in the row's own transaction.
 
     ⚠️ **Use ``result.file``** — on a ``deduped`` or ``restored`` outcome it is
     a row this call did not create, and carrying on with anything else
@@ -5780,9 +5787,11 @@ async def store_library_upload(
     from backend.app.services.library_ingest import prepare_reuse
 
     try:
-        presence = await prepare_reuse(
-            db, content_hash=file_hash, access=await read_access(db, user_id=created_by_id, authority=authority)
-        )
+        presence = None
+        if reuse:
+            presence = await prepare_reuse(
+                db, content_hash=file_hash, access=await read_access(db, user_id=created_by_id, authority=authority)
+            )
         target_folder, principal = await _guard_ingest(db, authority, target_folder)
         if principal is not None:
             created_by_id = principal.user.id
@@ -5796,12 +5805,14 @@ async def store_library_upload(
     # it. ``find_reusable_row`` is the one place that answers this; this function
     # used to answer it separately, as an id it returned and acted on in no way.
     try:
-        reusable = await find_reusable_row(
-            db,
-            content_hash=file_hash,
-            presence=presence,
-            access=await read_access(db, user_id=created_by_id, authority=authority),
-        )
+        reusable = None
+        if reuse:
+            reusable = await find_reusable_row(
+                db,
+                content_hash=file_hash,
+                presence=presence,
+                access=await read_access(db, user_id=created_by_id, authority=authority),
+            )
     except BaseException:
         await db.rollback()
         await _discard_ingest_stage(file_path, thumbnail_path)
@@ -5853,6 +5864,8 @@ async def store_library_upload(
     # 3MF dropped into a product-tagged folder shows up in the product's
     # recipe automatically.
     await inherit_folder_products(db, library_file, target_folder)
+    if on_created is not None:
+        await on_created(db, library_file)
     await db.commit()
     # A mesh, or a PDF (its first page): one picture rendered by the preview child, attached by main. A PDF has
     # no smallest usable size of a mesh's kind.
