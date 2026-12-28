@@ -5064,6 +5064,8 @@ export default {
     changeFolder: 'Change',
     taken: 'The request is yours at PrintArmy, but no order was made. {{reason}}',
     lost: 'No answer came, so it is not known whether the request is yours. "{{retry}}" checks that first and takes the request only if there is no take.',
+    already: 'You have already taken {{taken}} of this request at PrintArmy, so nothing was taken now.',
+    more: 'Take {{quantity}} more',
     untaken: 'Taken by you: {{count}} without an order',
     reserved: '{{count}} taken',
     shipped: '{{count}} shipped',

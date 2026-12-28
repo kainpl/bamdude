@@ -6,8 +6,7 @@ DrukArmy is the source; these seven tables keep what ties its things to ours:
   DrukArmy is asked, so that a lost answer leaves something to look for (``da_id`` NULL, the takes
   the person already had in ``known_ids``), and a partial unique index lets one such intent stand
   per person and request. The row outlives its order, line, product and person: what was taken
-  there is still taken, and only DrukArmy ends it. ``press_id`` is the page's number for the press:
-  the same one again (its answer never reached the page) is the same take.
+  there is still taken, and only DrukArmy ends it.
 - ``drukarmy_products`` / ``_variants`` / ``_files`` -- DrukArmy's product, found by its code, its
   variants by their set of values, its files by when they were made (it gives no number for them).
 - ``drukarmy_file_copies`` -- one person's copy of a file in the library: DrukArmy's files are
@@ -93,7 +92,6 @@ def _tables(sqlite: bool) -> dict[str, str]:
             project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
             line_id INTEGER REFERENCES project_lines(id) ON DELETE SET NULL,
             known_ids {json},
-            press_id VARCHAR(36),
             asked INTEGER NOT NULL,
             da_state VARCHAR(32),
             reserved INTEGER,

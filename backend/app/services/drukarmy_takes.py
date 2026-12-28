@@ -7,7 +7,9 @@ the takes the person already has for the request. The database lets one stand pe
 When the answer is lost, the take is looked for among the person's takes – what is not among those
 numbers is the new one – and nothing is sent again before that look. Only a press closes an intent:
 reading the strip closed it once, and the next press, which found nothing open, took it all again.
-When it is the page that got no answer, its press comes again under the number it gave it.
+
+An answer may be lost after BamDude too, and the page that waited for it reloaded or left for another
+device. So a press names the takes its person was told of: what they have besides is told, not added to.
 
 What is taken stays taken. Everything after it, from reading the take to the order's line, may fail and
 be tried again: the take has its number and no order then, and :func:`unordered` offers it. The order
@@ -43,6 +45,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrder,
     DrukArmyOrderFile,
     DrukArmyOrderIn,
+    DrukArmyOwnTake,
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
 )
@@ -104,20 +107,20 @@ async def take(
     quantity: int,
     wish: DrukArmyOrderIn,
     *,
-    press_id: str | None,
+    known: Iterable[int],
     authority: Any,
     from_stock: bool,
 ) -> DrukArmyTakeOut:
-    """Take so many of a request and make the order. After DrukArmy has given it, a failure is a
-    word in the answer and no refusal: the person has it."""
+    """Take so many of a request, beside the ``known`` takes of it, and make the order. After DrukArmy
+    has given it, a failure is a word in the answer and no refusal: the person has it."""
     running = (actor.user.id, request_id)
     if running in _RUNNING:
         _refuse_running()
     _RUNNING.add(running)
     try:
-        number = await _take(db, actor, request_id, quantity, press_id)
-        if number is None:
-            return DrukArmyTakeOut(state="lost")
+        number = await _take(db, actor, request_id, quantity, frozenset(known))
+        if isinstance(number, DrukArmyTakeOut):
+            return number
         try:
             project_id = await order(db, actor, number, wish, authority=authority, from_stock=from_stock)
         except Exception as e:
@@ -141,19 +144,24 @@ def _why(number: int, error: Exception) -> str:
 
 
 async def _take(
-    db: AsyncSession, actor: FolderActor, request_id: int, quantity: int, press_id: str | None
-) -> int | None:
-    """The number of the take; None – nobody can say whether there is one, and the intent stays."""
+    db: AsyncSession, actor: FolderActor, request_id: int, quantity: int, known: frozenset[int]
+) -> int | DrukArmyTakeOut:
+    """The number of the take, or the answer without one."""
     user, user_id = actor.user, actor.user.id
-    if press_id is not None and (made := await _pressed(db, user_id, request_id, press_id)) is not None:
-        return made
     await drukarmy_folders.check(db, actor)
     account = await _account(db, user)
     shown = await _shown(db, user, request_id=request_id)
     # One left from before: what it made is used, and nothing is sent.
     for intent in await _intents(db, user_id, request_id):
-        if (found := await _settle(db, intent, account, shown, press_id)) is not None:
+        if (found := await _settle(db, intent, account, shown)) is not None:
             return found
+    open_ones = [facts for facts in shown if _is_open(facts)]
+    if any(facts.take_id not in known for facts in open_ones):
+        orders = await _orders_of(db, open_ones)
+        own = [
+            DrukArmyOwnTake(take_id=t.take_id, reserved=t.reserved, project_id=orders.get(t.take_id)) for t in open_ones
+        ]
+        return DrukArmyTakeOut(state="already", own=own)
 
     _, card = await ask(db, user, lambda token: drukarmy.print_request(token, request_id))
     minimum = card.get("minimal_fulfillment_quantity")
@@ -167,7 +175,6 @@ async def _take(
         account_code=account,
         asked=quantity,
         known_ids=[facts.take_id for facts in shown],
-        press_id=press_id,
     )
     db.add(intent)
     try:
@@ -192,10 +199,11 @@ async def _take(
         try:
             number = await _made_by(db, intent, await _shown(db, user, request_id=request_id))
         except HTTPException:
-            return None
-    if number is not None:
-        await _found(db, intent.id, number, press_id)
-        logger.info("DrukArmy: user %s took %s of request %s: take %s", user_id, quantity, request_id, number)
+            number = None
+    if number is None:  # nobody can say whether there is one, and the intent stays
+        return DrukArmyTakeOut(state="lost")
+    await _found(db, intent.id, number)
+    logger.info("DrukArmy: user %s took %s of request %s: take %s", user_id, quantity, request_id, number)
     return number
 
 
@@ -224,18 +232,6 @@ async def _shown(
 # --- An intent -----------------------------------------------------------------------------
 
 
-async def _pressed(db: AsyncSession, user_id: int, request_id: int, press_id: str) -> int | None:
-    """The take this very press made before, when its answer did not reach the page."""
-    return await db.scalar(
-        select(DrukArmyTake.da_id).where(
-            DrukArmyTake.user_id == user_id,
-            DrukArmyTake.request_id == request_id,
-            DrukArmyTake.press_id == press_id,
-            DrukArmyTake.da_id.is_not(None),
-        )
-    )
-
-
 async def _intents(db: AsyncSession, user_id: int, request_id: int) -> list[DrukArmyTake]:
     query = select(DrukArmyTake).where(
         DrukArmyTake.user_id == user_id, DrukArmyTake.request_id == request_id, DrukArmyTake.da_id.is_(None)
@@ -243,9 +239,7 @@ async def _intents(db: AsyncSession, user_id: int, request_id: int) -> list[Druk
     return list(await db.scalars(query.order_by(DrukArmyTake.id).execution_options(populate_existing=True)))
 
 
-async def _settle(
-    db: AsyncSession, intent: DrukArmyTake, account: str | None, shown: list[TakeFacts], press_id: str | None
-) -> int | None:
+async def _settle(db: AsyncSession, intent: DrukArmyTake, account: str | None, shown: list[TakeFacts]) -> int | None:
     """Close an intent for the press that comes after it: the take it made is this press's now, or it
     goes. Another account's takes say nothing of it, and its own will be in the strip when it is back."""
     ours = None in (intent.account_code, account) or intent.account_code == account
@@ -253,7 +247,7 @@ async def _settle(
     if number is None:
         await _forget(db, intent.id)
     else:
-        await _found(db, intent.id, number, press_id)
+        await _found(db, intent.id, number)
     return number
 
 
@@ -267,8 +261,8 @@ async def _made_by(db: AsyncSession, intent: DrukArmyTake, shown: list[TakeFacts
     return found.take_id if found else None
 
 
-async def _found(db: AsyncSession, intent_id: int, number: int, press_id: str | None) -> None:
-    await db.execute(update(DrukArmyTake).where(DrukArmyTake.id == intent_id).values(da_id=number, press_id=press_id))
+async def _found(db: AsyncSession, intent_id: int, number: int) -> None:
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.id == intent_id).values(da_id=number))
     await db.commit()
 
 
@@ -283,15 +277,8 @@ async def _forget(db: AsyncSession, intent_id: int) -> None:
 async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
     """The person's takes with something left to ship and no live order here, wherever they were taken.
     It only reads: an open intent is the next press's to close."""
-    shown = await _shown(db, user, archived=False)
-    left = [t for t in shown if not t.archived and _is_left(t)]
-    ordered = set(
-        await db.scalars(
-            select(DrukArmyTake.da_id)
-            .join(Project, Project.id == DrukArmyTake.project_id)
-            .where(DrukArmyTake.da_id.in_([t.take_id for t in left]), Project.status != "cancelled")
-        )
-    )
+    left = [t for t in await _shown(db, user, archived=False) if _is_open(t)]
+    ordered = await _orders_of(db, left)
     return [
         DrukArmyUnorderedTake(
             take_id=t.take_id,
@@ -312,6 +299,20 @@ async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]
 
 def _is_left(facts: TakeFacts) -> bool:
     return facts.state not in _OVER and facts.reserved > facts.shipped
+
+
+def _is_open(facts: TakeFacts) -> bool:
+    return not facts.archived and _is_left(facts)
+
+
+async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, int]:
+    """Which of these takes have a live order here: take → order."""
+    rows = await db.execute(
+        select(DrukArmyTake.da_id, Project.id)
+        .join(Project, Project.id == DrukArmyTake.project_id)
+        .where(DrukArmyTake.da_id.in_([t.take_id for t in shown]), Project.status != "cancelled")
+    )
+    return dict(rows.tuples().all())
 
 
 # --- The order ------------------------------------------------------------------------------------

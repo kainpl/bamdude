@@ -83,21 +83,30 @@ class DrukArmyOrderIn(BaseModel):
 
 
 class DrukArmyTakeIn(DrukArmyOrderIn):
-    """``press_id`` – the page's own number for the press. The same one again, when no answer came back,
-    is the same take."""
+    """``known`` – the takes of this request the person was told of (``already``) and takes more beside."""
 
     quantity: int = Field(ge=1, le=100_000)
-    press_id: str | None = Field(None, pattern=r"^[0-9a-f-]{36}$")
+    known: list[int] = Field([], max_length=1000)
+
+
+class DrukArmyOwnTake(BaseModel):
+    """``project_id`` – its order; None – it has no live one."""
+
+    take_id: int
+    reserved: int
+    project_id: int | None
 
 
 class DrukArmyTakeOut(BaseModel):
     """``taken``: PrintArmy gave it and the order was not made, ``reason`` says why. ``lost``: PrintArmy
-    did not answer, and it is not known whether there is a take."""
+    did not answer, and it is not known whether there is a take. ``already``: nothing was taken, for the
+    person has ``own`` takes of the request the page did not name, the newest first."""
 
-    state: Literal["ordered", "taken", "lost"]
+    state: Literal["ordered", "taken", "lost", "already"]
     take_id: int | None = None
     project_id: int | None = None
     reason: str | None = None
+    own: list[DrukArmyOwnTake] = []
 
 
 # --- Print requests ----------------------------------------------------------

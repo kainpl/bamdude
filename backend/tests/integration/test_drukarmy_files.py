@@ -60,6 +60,10 @@ class Depot(Farm):
         links = [url.partition("?")[0] for url, _ in self.fake.asked if url.startswith(STORAGE)]
         return [unquote(link).removeprefix(f"{STORAGE}/") for link in links]
 
+    async def take(self, quantity: int = 20, request: int = REQUEST, **wish) -> dict:
+        """By somebody who knows of every take there is."""
+        return await super().take(quantity, request, known=[take["id"] for take in self.fake.takes], **wish)
+
     async def come(self, out: dict) -> dict:
         """The order's block once nothing is being loaded any more."""
         await asyncio.wait_for(file_runtime.idle(), 20)

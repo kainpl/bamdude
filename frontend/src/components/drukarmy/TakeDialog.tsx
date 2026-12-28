@@ -7,7 +7,6 @@ import { Loader2 } from 'lucide-react';
 import { api, ApiError, type DrukArmyRequest, type DrukArmyUnorderedTake } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
-import { newOperationId } from '../../utils/swapCompatibility';
 import { formatWeight } from '../../utils/weight';
 import { Button } from '../Button';
 import { Select } from '../Select';
@@ -26,9 +25,6 @@ const NO_COLOR = ['any', 'indesc'];
 /** Refusals that are cured in Settings: the connection, or the folder. */
 const CURED_IN_SETTINGS = ['drukarmy_take_scope_missing', 'drukarmy_not_connected', 'drukarmy_ended', 'drukarmy_folder_unwritable'];
 
-/** Request → the number of the press nobody has answered yet. Pressed again, also in a window opened
- *  anew, it is the same press, and the server answers it by the take it made. */
-const PRESSES = new Map<number, string>();
 /** BamDude said no in words, so nothing was taken. After a broken connection or a proxy's page nobody knows. */
 const isRefusal = (error: Error) => error instanceof ApiError && (error.code !== undefined || error.status < 500);
 
@@ -47,8 +43,8 @@ function SettingsLink({ label }: { label: string }) {
  * Takes a DrukArmy request and makes its order, or makes the order of a take there already is.
  *
  * A take is a promise to people: one press sends one request, and nothing is ever sent by itself.
- * After an answer that was lost, on whichever side of BamDude, the server looks for the take before
- * it asks for another.
+ * Whoever has takes of the request already, from a lost answer or another device, is told of them
+ * and takes more beside them by a button of its own.
  */
 export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnorderedTake; onClose: () => void }) {
   const { t } = useTranslation();
@@ -59,6 +55,8 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   const variantWords = useVariantWords();
   const request = 'take_id' in of ? null : of;
   const [takeId, setTakeId] = useState('take_id' in of ? of.take_id : null);
+  /** The takes of this request the person was told of and takes more beside. */
+  const known = useRef<number[]>([]);
 
   const minimum = of.minimum ?? 1;
   const [quantity, setQuantity] = useState(String(minimum));
@@ -80,19 +78,16 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
 
   const sending = useRef(false);
   const send = useMutation({
-    mutationFn: () => {
+    mutationFn: (take: number | null) => {
       const wish = {
         material: material?.type ?? null,
         material_name: material?.type ? material.name : null,
         color: color.trim() || null,
       };
-      if (takeId !== null || !request) return api.drukarmyOrderTake(takeId as number, wish);
-      const press_id = PRESSES.get(request.id) ?? newOperationId();
-      PRESSES.set(request.id, press_id);
-      return api.drukarmyTake(request.id, { quantity: Number(quantity), press_id, ...wish });
+      if (take !== null || !request) return api.drukarmyOrderTake(take as number, wish);
+      return api.drukarmyTake(request.id, { quantity: Number(quantity), known: known.current, ...wish });
     },
     onSuccess: ({ state, take_id, project_id }) => {
-      if (request && state !== 'lost') PRESSES.delete(request.id);
       if (state === 'taken') setTakeId(take_id);
       if (state !== 'ordered' || project_id === null) return;
       invalidateOrderViews(queryClient);
@@ -106,16 +101,19 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
     },
   });
   // A disabled button is drawn after the press: a second one may come before that.
-  const press = () => {
+  const press = (take = takeId) => {
     if (sending.current) return;
     sending.current = true;
-    send.mutate();
+    send.mutate(take);
   };
 
   const answer = send.data?.state;
+  const own = (takeId === null && answer === 'already' && send.data?.own) || [];
+  const latest = own.at(0);
   const lost = takeId === null && (answer === 'lost' || (send.error !== null && !isRefusal(send.error)));
   const alert =
     lost ? t('drukarmyTake.lost', { retry: t('common.retry') })
+    : latest ? t('drukarmyTake.already', { taken: own.reduce((sum, { reserved }) => sum + reserved, 0) })
     : answer === 'taken' ? t('drukarmyTake.taken', { reason: send.data?.reason ?? '' })
     : send.error ? (
       <>
@@ -128,7 +126,21 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
     : undefined;
   const left = request && request.quantity !== null && request.reserved !== null ? Math.max(0, request.quantity - request.reserved) : null;
   const action =
-    takeId !== null ? t('drukarmyTake.createOrder') : lost ? t('common.retry') : t('drukarmyTake.title');
+    latest && latest.project_id !== null ? t('orders.fromFiles.openOrder')
+    : latest || takeId !== null ? t('drukarmyTake.createOrder')
+    : lost ? t('common.retry')
+    : t('drukarmyTake.title');
+  const act = () => {
+    if (!latest) return press();
+    if (latest.project_id !== null) return navigate(`/projects/${latest.project_id}`);
+    setTakeId(latest.take_id);
+    setQuantity(String(latest.reserved));
+    press(latest.take_id);
+  };
+  const takeMore = () => {
+    known.current = own.map(({ take_id }) => take_id);
+    press();
+  };
 
   return (
     <WorkshopDialog
@@ -143,7 +155,13 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
             {/* What was taken stays taken. */}
             {t(request && takeId !== null ? 'common.close' : 'common.cancel')}
           </Button>
-          <Button onClick={press} disabled={send.isPending || (takeId === null && !quantityReads)}>
+          {/* Never where the pressed button was: a second click of it takes nothing. */}
+          {latest && (
+            <Button variant="secondary" onClick={takeMore} disabled={!quantityReads}>
+              {t('drukarmyTake.more', { quantity })}
+            </Button>
+          )}
+          <Button onClick={act} disabled={send.isPending || (takeId === null && !latest && !quantityReads)}>
             {send.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {action}
           </Button>

@@ -180,8 +180,6 @@ class DrukArmyTake(Base):
     line_id: Mapped[int | None] = mapped_column(ForeignKey("project_lines.id", ondelete="SET NULL"), nullable=True)
     #: The numbers of the takes this person already had for the request: what is not among them is the new one.
     known_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    #: The page's own number for the press: repeated, it is answered by this take and nothing is sent.
-    press_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     asked: Mapped[int] = mapped_column(Integer, nullable=False)
     da_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
     reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)

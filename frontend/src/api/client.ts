@@ -6634,12 +6634,14 @@ export interface DrukArmyLineWish {
 }
 
 /** `taken`: DrukArmy gave it and no order was made, `reason` says why. `lost`: it did not answer, and
- *  nobody knows yet whether there is a take. */
+ *  nobody knows yet whether there is a take. `already`: nothing was taken, for the person has takes of
+ *  the request that were not named: `own`, the newest first, each with its order if there is one. */
 export interface DrukArmyTakeResult {
-  state: 'ordered' | 'taken' | 'lost';
+  state: 'ordered' | 'taken' | 'lost' | 'already';
   take_id: number | null;
   project_id: number | null;
   reason: string | null;
+  own: { take_id: number; reserved: number; project_id: number | null }[];
 }
 
 /** A take with something left to ship and no order here. */
@@ -15334,8 +15336,8 @@ export const api = {
   drukarmyRequestFilters: (section: string) =>
     request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
   drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
-  /** `press_id` – the page's own number: the same one again is the same take. */
-  drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; press_id: string }) =>
+  /** `known` – the takes of this request the person was told of and takes more beside. */
+  drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; known: number[] }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
