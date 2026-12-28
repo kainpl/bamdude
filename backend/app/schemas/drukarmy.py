@@ -94,6 +94,7 @@ class DrukArmyOwnTake(BaseModel):
 
     take_id: int
     reserved: int
+    shipped: int
     project_id: int | None
 
 
@@ -293,6 +294,22 @@ class DrukArmyOrderFile(BaseModel):
     params: PartPrintParams | None = None
 
 
+class DrukArmyOrderTake(BaseModel):
+    """How the take of an order stood at DrukArmy when it was last read."""
+
+    take_id: int
+    state: str  # application / accepted / rejected – in work; fulfilled / cancelled – over
+    reserved: int
+    printed: int
+    shipped: int
+    read_at: datetime | None
+    #: The order's line, and the quantity the take asks of it now; 0 – nothing is left for the order.
+    line_id: int | None
+    wanted: int
+    #: It is not over, and this person may give it back.
+    can_refuse: bool
+
+
 class DrukArmyOrder(BaseModel):
     """What an order knows of the request it was made of."""
 
@@ -301,6 +318,7 @@ class DrukArmyOrder(BaseModel):
     options: list[DrukArmyOption]
     taken_by: str | None
     mine: bool
+    take: DrukArmyOrderTake
     files: list[DrukArmyOrderFile]
     #: ``{"code", …}`` – what the person should know about how the order was made.
     notes: list[dict[str, Any]]

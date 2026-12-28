@@ -445,6 +445,23 @@ async def _why_not_taken(access_token: str, request_id: int) -> RefusedFor:
     return RefusedFor.FULL if full else RefusedFor.NOT_ALLOWED
 
 
+async def refuse(access_token: str, take_id: int) -> None:
+    """Give back what is not shipped of a take. One that is over already is ``GONE``, like one that is
+    not this person's: the take itself tells them apart, and an ``AnswerLost`` from what was done."""
+    call = "refusal"
+    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", token=access_token)
+    if resp.is_success:
+        return
+    if resp.is_server_error:
+        raise AnswerLost(f"{call}: answered {resp.status_code}")
+    if resp.status_code == 401:
+        raise TokenRejected(f"{call}: answered 401")
+    if resp.status_code == 404 or _code(resp) == "insufficient_scope":
+        held = await _holds(access_token, _TAKE_REQUESTS)
+        raise RequestsRefused(call, RefusedFor.GONE if held else RefusedFor.TAKE_SCOPE)
+    raise _failure(call, resp)
+
+
 async def takes(
     access_token: str, *, request_id: int | None = None, archived: bool | None = None
 ) -> list[dict[str, Any]]:

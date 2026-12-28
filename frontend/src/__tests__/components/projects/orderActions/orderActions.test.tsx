@@ -191,6 +191,20 @@ describe('the order action host', () => {
     expect(update).toHaveBeenCalledWith(1, { status: 'cancelled' });
   });
 
+  it('says of an order made of a PrintArmy request that the request is given back apart', async () => {
+    const { unmount } = render(<Page initial={[row({ drukarmy_request_id: 48213 })]} />);
+    openMenu();
+    pick('Cancel');
+    expect(await screen.findByRole('dialog', { name: 'Cancel order?' })).toHaveTextContent(
+      'If the PrintArmy request is still yours, give it back in the PrintArmy block of the order.',
+    );
+    unmount();
+    render(<Page initial={[row()]} />);
+    openMenu();
+    pick('Cancel');
+    expect(await screen.findByRole('dialog', { name: 'Cancel order?' })).not.toHaveTextContent('PrintArmy');
+  });
+
   it('sends one request however often a pending confirmation is clicked', async () => {
     const update = vi.spyOn(api, 'updateOrder').mockReturnValue(new Promise(() => {}));
     render(<Page initial={[row()]} />);

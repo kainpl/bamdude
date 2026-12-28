@@ -58,9 +58,10 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   /** The takes of this request the person was told of and takes more beside. */
   const known = useRef<number[]>([]);
 
-  const minimum = of.minimum ?? 1;
-  const [quantity, setQuantity] = useState(String(minimum));
-  const quantityReads = /^[0-9]+$/.test(quantity) && Number(quantity) >= minimum && Number(quantity) <= QUANTITY_MAX;
+  // The smallest batch is DrukArmy's wish: makers agree on less with the curator, and it is taken.
+  const [quantity, setQuantity] = useState(String(of.minimum ?? 1));
+  const quantityReads = /^[0-9]+$/.test(quantity) && Number(quantity) >= 1 && Number(quantity) <= QUANTITY_MAX;
+  const isBelow = takeId === null && of.minimum !== null && Number(quantity) < of.minimum;
 
   // The names as DrukArmy's filter gives them, so the farm's stock is counted the same way.
   const stock = useFarmFilament(useMemo(() => of.materials.map((name, id) => ({ id, name, count: null })), [of.materials]));
@@ -113,7 +114,7 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   const lost = takeId === null && (answer === 'lost' || (send.error !== null && !isRefusal(send.error)));
   const alert =
     lost ? t('drukarmyTake.lost', { retry: t('common.retry') })
-    : latest ? t('drukarmyTake.already', { taken: own.reduce((sum, { reserved }) => sum + reserved, 0) })
+    : latest ? t('drukarmyTake.already', { left: own.reduce((sum, { reserved, shipped }) => sum + reserved - shipped, 0) })
     : answer === 'taken' ? t('drukarmyTake.taken', { reason: send.data?.reason ?? '' })
     : send.error ? (
       <>
@@ -177,17 +178,17 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
             hint={
               quantityReads
                 ? [
-                    of.minimum !== null && t('drukarmyTake.minimum', { count: of.minimum }),
+                    of.minimum !== null && t(isBelow ? 'drukarmyTake.belowMinimum' : 'drukarmyTake.minimum', { count: of.minimum }),
                     left !== null && t('drukarmyTake.left', { count: left }),
                   ].filter(Boolean).join(' · ') || undefined
-                : <span className="text-red-600 dark:text-red-400">{t('drukarmyTake.wholeNumber', { minimum, maximum: QUANTITY_MAX })}</span>
+                : <span className="text-red-600 dark:text-red-400">{t('drukarmyTake.wholeNumber', { maximum: QUANTITY_MAX })}</span>
             }
           >
             <input
               id="drukarmy-take-quantity"
               type="number"
               inputMode="numeric"
-              min={minimum}
+              min={1}
               max={QUANTITY_MAX}
               step={1}
               value={quantity}

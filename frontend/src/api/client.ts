@@ -6641,7 +6641,7 @@ export interface DrukArmyTakeResult {
   take_id: number | null;
   project_id: number | null;
   reason: string | null;
-  own: { take_id: number; reserved: number; project_id: number | null }[];
+  own: { take_id: number; reserved: number; shipped: number; project_id: number | null }[];
 }
 
 /** A take with something left to ship and no order here. */
@@ -6678,6 +6678,22 @@ export interface DrukArmyNote {
   theirs?: unknown;
 }
 
+/** How the take of an order stood at DrukArmy when it was last read. */
+export interface DrukArmyOrderTake {
+  take_id: number;
+  /** application, accepted, rejected – in work; fulfilled, cancelled – over. */
+  state: string;
+  reserved: number;
+  printed: number;
+  shipped: number;
+  read_at: string | null;
+  /** The order's line, and the quantity the take asks of it now; 0 – nothing is left for the order. */
+  line_id: number | null;
+  wanted: number;
+  /** It is not over, and this person may give it back. */
+  can_refuse: boolean;
+}
+
 /** What an order knows of the request it was made of. */
 export interface DrukArmyOrder {
   request_id: number;
@@ -6685,6 +6701,7 @@ export interface DrukArmyOrder {
   options: DrukArmyRequest['options'];
   taken_by: string | null;
   mine: boolean;
+  take: DrukArmyOrderTake;
   files: DrukArmyOrderFile[];
   notes: DrukArmyNote[];
   /** Something is missing, and this person may ask for it again. */
@@ -15343,7 +15360,12 @@ export const api = {
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
     request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
   /** Null for an order that came from elsewhere. */
+  /** Gives back what is not shipped of a take. The order stays. */
+  drukarmyRefuse: (takeId: number) => request<void>(`/drukarmy/takes/${takeId}/refuse`, { method: 'POST' }),
   drukarmyOrder: (orderId: number) => request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}`),
+  /** The same, once DrukArmy has said how the take stands now. Only for who took the request. */
+  drukarmyReadOrder: (orderId: number) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/read`, { method: 'POST' }),
   drukarmyLoadFiles: (orderId: number) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files`, { method: 'POST' }),
   drukarmyFolder: () => request<DrukArmyFolderSetting>('/drukarmy/settings'),

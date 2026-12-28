@@ -7,6 +7,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { canTakeFromDrukarmy } from '../../utils/workshopRights';
 import { Button } from '../Button';
 import { FailureNote } from '../FailureNote';
+import { RefuseTake } from './RefuseTake';
 import { TakeDialog } from './TakeDialog';
 import { takenWords, usePick, useVariantWords } from './requestText';
 
@@ -45,6 +46,7 @@ export function UntakenOrders({ connection, silent = false }: {
                 <Button size="sm" variant="secondary" onClick={() => setChosen(take)}>
                   {t('drukarmyTake.createOrder')}
                 </Button>
+                <RefuseTake takeId={take.take_id} left={take.reserved - take.shipped} />
               </li>
             ))}
           </ul>

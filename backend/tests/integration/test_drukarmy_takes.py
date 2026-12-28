@@ -90,6 +90,29 @@ class Farm:
     async def order(self, take_id: int, **wish) -> dict:
         return self.said(await self.client.post(f"{API}/takes/{take_id}/order", json=wish))
 
+    def there(self, take_id: int, **changes) -> None:
+        """What becomes of a take on PrintArmy's own site."""
+        next(take for take in self.fake.takes if take["id"] == take_id).update(changes)
+
+    async def read(self, out: dict) -> tuple:
+        """How the take of an order stands there now: state, taken, printed, shipped, and what it asks of the line."""
+        return self.stands(self.said(await self.client.post(f"{API}/orders/{out['project_id']}/read")))
+
+    async def kept(self, out: dict) -> tuple:
+        """The same as it was last read: PrintArmy is not asked."""
+        self.fake.asked.clear()
+        block = self.said(await self.client.get(f"{API}/orders/{out['project_id']}"))
+        assert self.fake.asked == []
+        return self.stands(block)
+
+    @staticmethod
+    def stands(block: dict) -> tuple:
+        take = block["take"]
+        return take["state"], take["reserved"], take["printed"], take["shipped"], take["wanted"]
+
+    async def refuse(self, take_id: int) -> httpx.Response:
+        return await self.client.post(f"{API}/takes/{take_id}/refuse")
+
     @staticmethod
     def said(resp: httpx.Response):
         assert resp.status_code == 200, resp.text
@@ -336,6 +359,7 @@ async def test_the_strip_leaves_a_lost_take_to_the_next_press(farm, seen):
 def own(out: dict) -> list[tuple]:
     """The takes an answer names instead of taking."""
     assert (out["state"], out["take_id"], out["project_id"], out["reason"]) == ("already", None, None, None)
+    assert all(take["shipped"] == 0 for take in out["own"])
     return [(take["take_id"], take["reserved"], take["project_id"]) for take in out["own"]]
 
 
@@ -378,6 +402,26 @@ async def test_what_is_over_or_shipped_asks_nothing(farm):
     farm.taken_there(20, state="fulfilled")
     farm.taken_there(20, shipped=20)
     await farm.made(await farm.take(4))
+
+
+async def test_what_was_shipped_is_taken_anew_without_a_question(farm):
+    """Taken, printed, shipped – and the same request once more: a take of its own and an order of its own."""
+    first = await farm.take(20)
+    farm.there(901, state="fulfilled", printed=20, shipped=20)
+    second = await farm.take(12)
+    order, line, row = await farm.made(second)
+    assert (row.da_id, line.quantity, order.external_id) == (902, 12, "61719")
+    assert order.id != first["project_id"] and len(farm.fake.posts) == 2
+    assert len(await farm.all(Product)) == 1
+    assert [f.name for f in await farm.all(LibraryFolder)] == ["ДрукАрмія", "W02453 Корпус"]
+    assert await farm.strip() == []
+
+
+async def test_a_begun_take_is_named_with_what_went_out(farm):
+    out = await farm.take(20)
+    farm.there(901, state="accepted", printed=15, shipped=10)
+    (take,) = (await farm.take(4))["own"]
+    assert take == {"take_id": 901, "reserved": 20, "shipped": 10, "project_id": out["project_id"]}
 
 
 async def test_an_intent_left_by_a_crash_is_ordered_from_the_strip(farm):
@@ -458,9 +502,11 @@ async def test_a_refused_take_leaves_nothing(farm, answer, status, code):
     assert (await farm.take())["state"] == "ordered"  # and the next press is a new one
 
 
-async def test_less_than_the_smallest_batch_is_not_asked_for(farm):
-    refused(await farm.press(3), 409, "drukarmy_below_minimum")
-    assert (farm.fake.posts, await farm.all(DrukArmyTake)) == ([], [])
+async def test_less_than_the_smallest_batch_is_taken(farm):
+    """The smallest batch is what the requester would like, and PrintArmy takes less: 10 of a batch of 100."""
+    farm.shows(card(minimal_fulfillment_quantity=100, quantity=500), file("корпус.stl", 2))
+    _, line, _ = await farm.made(await farm.take(10))
+    assert (line.quantity, farm.fake.posts) == (10, [{"request_id": REQUEST, "reserved_quantity": 10}])
 
 
 async def test_a_folder_that_cannot_be_written_to_stops_it_before_drukarmy(farm):
@@ -577,6 +623,126 @@ async def test_what_is_not_there_to_order(farm):
     assert await farm.all(DrukArmyTake) == []
 
 
+# --- what becomes of it there -----------------------------------------------------------------------
+
+
+async def test_an_order_says_how_its_take_stands(farm):
+    out = await farm.take(20)
+    assert await farm.kept(out) == ("application", 20, 0, 0, 20)
+    # The batch is 100, and 10 were agreed: corrected by hand on the site.
+    farm.there(901, state="accepted", reserved=10, printed=4)
+    assert await farm.kept(out) == ("application", 20, 0, 0, 20)
+    assert await farm.read(out) == ("accepted", 10, 4, 0, 10)
+    assert await farm.kept(out) == ("accepted", 10, 4, 0, 10)
+    farm.there(901, state="fulfilled", printed=10, shipped=10, archived=True)
+    assert await farm.read(out) == ("fulfilled", 10, 10, 10, 10)
+    block = farm.said(await farm.client.get(f"{API}/orders/{out['project_id']}"))
+    (line,) = await farm.all(ProjectLine)
+    assert (block["take"]["take_id"], block["take"]["line_id"], line.quantity) == (
+        901,
+        line.id,
+        20,
+    )  # a person's to change
+    assert block["take"]["can_refuse"] is False
+
+
+async def test_what_went_out_before_the_order_is_not_asked_of_it(farm):
+    out = await farm.order(farm.taken_there(20, shipped=8, printed=8))
+    assert await farm.kept(out) == ("application", 20, 8, 8, 12)
+    farm.there(901, reserved=30)
+    assert (await farm.read(out))[-1] == 22
+    farm.there(901, state="cancelled", reserved=8)
+    assert (await farm.read(out))[-1] == 0
+
+
+async def test_a_refused_take_leaves_its_order_with_nothing_to_print(farm):
+    out = await farm.take(20)
+    assert (await farm.refuse(901)).status_code == 204
+    assert farm.fake.refusals == [901] and await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
+    (order,) = await farm.all(Project)
+    assert order.status == "active"  # a person's to cancel
+    assert await farm.strip() == []
+    # What did not work out once may be taken again: nothing of the old take stands in the way.
+    again = await farm.take(12)
+    assert (await farm.made(again))[2].da_id == 902
+
+
+async def test_what_was_shipped_stays_with_a_refused_take(farm):
+    out = await farm.take(20)
+    farm.there(901, state="accepted", printed=9, shipped=5)
+    assert (await farm.refuse(901)).status_code == 204
+    assert await farm.kept(out) == ("cancelled", 5, 5, 5, 5)
+
+
+async def test_a_take_without_an_order_is_refused_too(farm):
+    number = farm.taken_there(20)
+    assert (await farm.refuse(number)).status_code == 204
+    assert (await farm.strip(), await farm.all(DrukArmyTake)) == ([], [])
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_lost_answer_to_a_refusal_is_looked_up(farm, recorded):
+    out = await farm.take(20)
+    farm.fake.lost, farm.fake.recorded = httpx.ReadTimeout("SECRET"), recorded
+    resp = await farm.refuse(901)
+    if not recorded:
+        refused(resp, 502, "drukarmy_unreachable")
+        assert (await farm.kept(out))[0] == "application"
+        resp = await farm.refuse(901)
+    assert resp.status_code == 204 and (await farm.kept(out))[0] == "cancelled"
+
+
+async def test_what_is_over_there_is_said_so(farm):
+    out = await farm.take(20)
+    farm.there(901, state="cancelled", reserved=0)  # refused on the site, or by PrintArmy itself
+    assert (await farm.refuse(901)).status_code == 204
+    farm.there(901, state="fulfilled", reserved=20, printed=20, shipped=20)
+    refused(await farm.refuse(901), 409, "drukarmy_nothing_left")
+    assert await farm.kept(out) == ("fulfilled", 20, 20, 20, 20)
+    refused(await farm.refuse(5), 404, "drukarmy_request_gone")
+
+
+async def test_a_refusal_needs_the_right_to_take(farm):
+    out = await farm.take(20)
+    farm.fake.scope = "user read:requests"
+    refused(await farm.refuse(901), 409, "drukarmy_take_scope_missing")
+    assert (await farm.kept(out))[0] == "application"
+
+
+async def test_a_take_restored_there_is_offered_again(farm):
+    out = await farm.take(20)
+    await farm.refuse(901)
+    url = f"/api/v1/projects/{out['project_id']}"
+    assert (await farm.client.patch(url, json={"status": "cancelled"})).status_code == 200
+    assert await farm.strip() == []
+    farm.there(901, state="accepted", reserved=4)
+    assert [(t["take_id"], t["reserved"]) for t in await farm.strip()] == [(901, 4)]
+    _, line, _ = await farm.made(await farm.order(901))
+    assert line.quantity == 4
+
+
+async def test_only_who_took_it_reads_and_refuses(farm):
+    out = await farm.take(20)
+    read = f"{API}/orders/{out['project_id']}/read"
+    by_hand = (await farm.client.post("/api/v1/projects/", json={"name": "Власне"})).json()
+    assert (await farm.client.post(f"{API}/orders/{by_hand['id']}/read")).status_code == 404
+    auth, _ = await _make_user(farm.client, username="reader", permissions=["orders:read"])
+    for path in (read, f"{API}/takes/901/refuse"):
+        assert (await farm.client.post(path, headers=auth)).status_code == 403
+    assert (
+        farm.said(await farm.client.get(f"{API}/orders/{out['project_id']}", headers=auth))["take"]["can_refuse"]
+        is False
+    )
+    auth, _ = await _make_user(farm.client, username="colleague", permissions=["orders:read", "drukarmy:auth"])
+    refused(await farm.client.post(read, headers=auth), 403, "drukarmy_not_yours")
+    (row,) = await farm.all(DrukArmyTake)
+    row.account_code = "zz99"
+    await farm.db.commit()
+    refused(await farm.client.post(read), 409, "drukarmy_other_account")
+    refused(await farm.refuse(901), 409, "drukarmy_other_account")
+    assert farm.fake.refusals == []
+
+
 async def test_no_address_reaches_the_log_or_an_answer(farm, caplog):
     """Every answer of the other tests is checked where it is read (``Farm.said``)."""
     caplog.set_level(logging.DEBUG)
@@ -585,7 +751,9 @@ async def test_no_address_reaches_the_log_or_an_answer(farm, caplog):
     await farm.order(farm.taken_there(6))
     await farm.strip()
     farm.fake.answers["/api/requests/key61719"] = httpx.Response(200, text="SECRET")
-    await farm.order(farm.taken_there(7))
+    await farm.read(await farm.order(farm.taken_there(7)))
+    farm.fake.lost = httpx.ReadTimeout("SECRET")
+    assert (await farm.refuse(901)).status_code == 204
     assert farm.fake.posts and "SECRET" not in caplog.text
     for row in await farm.all(DrukArmyTake):
         assert "SECRET" not in str(vars(row))

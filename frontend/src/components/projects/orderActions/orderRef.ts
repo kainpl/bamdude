@@ -13,6 +13,8 @@ export interface OrderRef {
   customer_name: string | null;
   bankable_surplus: number;
   due_date: string | null;
+  /** Made of a DrukArmy request: cancelling the order does not give the request back. */
+  drukarmy_request_id?: number | null;
 }
 
 /** The full detail rather than a list row — the one test the action model asks. */
@@ -33,6 +35,7 @@ export function toOrderRef(order: Order | OrderListItem): OrderRef {
     status: order.status,
     customer_name: order.customer_name,
     due_date: order.due_date,
+    drukarmy_request_id: order.drukarmy_request_id,
     bankable_surplus: isOrderDetail(order) ? order.figures.bankable_surplus : (order.bankable_surplus ?? 0),
   };
 }

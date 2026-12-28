@@ -51,7 +51,8 @@ class Takes(Requests):
         self.takes: list[dict] = []
         self.next_take = 900
         self.posts: list[dict] = []
-        # What the answer to the next take is instead; ``recorded`` says whether it was carried out.
+        self.refusals: list[int] = []
+        # What the answer to the next take or refusal is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
         self.recorded = True
         #: How many reads of the takes after the next POST get no answer either.
@@ -103,6 +104,8 @@ class Takes(Requests):
         needed = "manage:requests" if request.method == "POST" else "read:requests"
         if needed not in self.scope and "manage:requests" not in self.scope:
             return self.error(404, "insufficient_scope", required_scope=needed)
+        if request.method == "POST" and path.endswith("/cancel"):
+            return self.refused(int(path.split("/")[-2]))
         if request.method == "POST":
             return self.taken({k: int(v[0]) for k, v in parse_qs(request.content.decode()).items()})
         if path == TAKES:
@@ -127,6 +130,18 @@ class Takes(Requests):
         self.next_take += 1
         self.takes.append(fulfillment(self.next_take, card, form["reserved_quantity"]))
         return self.give(lost) if lost is not None else httpx.Response(201, json=self.takes[-1])
+
+    def refused(self, number: int) -> httpx.Response:
+        """What is not shipped goes back; one that is over already is a 404 like one that is not there."""
+        self.refusals.append(number)
+        lost, self.lost = self.lost, None
+        if lost is not None and not self.recorded:
+            return self.give(lost)
+        found = [t for t in self.takes if t["id"] == number and t["state"] in ("application", "accepted", "rejected")]
+        if not found:
+            return self.error(404, "not_found")
+        found[0].update(state="cancelled", reserved=found[0]["shipped"], printed=found[0]["shipped"])
+        return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
 
     @staticmethod
     def give(answer: httpx.Response | Exception) -> httpx.Response:
@@ -226,6 +241,42 @@ class TestTaking:
         with pytest.raises(DrukArmyError) as e:
             await drukarmy.take(TOKEN, 7, 12)
         assert not isinstance(e.value, AnswerLost) and "SECRET" not in str(e.value)
+
+
+# --- refusing one -----------------------------------------------------------------
+
+
+class TestRefusing:
+    async def test_the_rest_of_a_take_goes_back(self, signed_in):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        assert await drukarmy.refuse(TOKEN, number) is None
+        assert (signed_in.refusals, signed_in.takes[0]["state"]) == ([number], "cancelled")
+
+    @pytest.mark.parametrize(
+        ("answer", "scope", "reason"),
+        [
+            ((404, "not_found"), None, RefusedFor.GONE),
+            ((404, "insufficient_scope"), "user read:requests", RefusedFor.TAKE_SCOPE),
+        ],
+    )
+    async def test_a_refusal_has_its_reason(self, signed_in, answer, scope, reason):
+        signed_in.scope = scope or signed_in.scope
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.refuse(TOKEN, 5)
+        assert e.value.reason is reason
+
+    async def test_an_unknown_token_refused_nothing(self, signed_in):
+        with pytest.raises(TokenRejected):
+            await drukarmy.refuse("another", 5)
+        assert signed_in.refusals == []
+
+    @pytest.mark.parametrize("answer", [httpx.ReadTimeout("SECRET"), httpx.Response(502, text="<html>")])
+    async def test_a_lost_answer_is_told(self, signed_in, answer):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        signed_in.lost = answer
+        with pytest.raises(AnswerLost) as e:
+            await drukarmy.refuse(TOKEN, number)
+        assert "SECRET" not in str(e.value)
 
 
 # --- reading a take ----------------------------------------------------------------

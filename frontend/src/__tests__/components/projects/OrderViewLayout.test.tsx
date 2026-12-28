@@ -86,10 +86,23 @@ describe('OrderView composition', () => {
   it('says of an order made of a PrintArmy request where it came from, above its lines', async () => {
     mockOrderDetailApi(makeOrder({ drukarmy_request_id: 48213 }));
     const read = vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(ORDER);
+    vi.spyOn(api, 'drukarmyReadOrder').mockResolvedValue(ORDER);
     renderPage();
     const block = await screen.findByTestId('order-drukarmy');
     expect(screen.getByTestId('order-banners')).toContainElement(block);
     expect(read).toHaveBeenCalledWith(1);
+  });
+
+  it('cancels an order PrintArmy expects nothing of through the page’s own confirmation', async () => {
+    mockOrderDetailApi(makeOrder({ drukarmy_request_id: 48213 }));
+    const answer = { ...ORDER, take: { ...ORDER.take, state: 'cancelled', reserved: 0, shipped: 0, wanted: 0, can_refuse: false } };
+    vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(answer);
+    vi.spyOn(api, 'drukarmyReadOrder').mockResolvedValue(answer);
+    const write = vi.spyOn(api, 'updateOrder');
+    renderPage();
+    fireEvent.click(await within(await screen.findByTestId('order-drukarmy')).findByRole('button', { name: 'Cancel order' }));
+    expect(await screen.findByRole('dialog', { name: 'Cancel order?' })).toBeInTheDocument();
+    expect(write).not.toHaveBeenCalled();
   });
 
   it('asks nothing about PrintArmy for any other order', async () => {

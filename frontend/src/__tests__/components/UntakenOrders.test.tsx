@@ -58,6 +58,42 @@ describe('UntakenOrders', () => {
     expect(dialog).toHaveTextContent('W2');
   });
 
+  it('gives a take back only after it is confirmed, and the strip is read again', async () => {
+    serve([TAKE]);
+    const refused: string[] = [];
+    server.use(
+      http.post('/api/v1/drukarmy/takes/:id/refuse', ({ params }) => {
+        refused.push(String(params.id));
+        serve([]);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    render(<UntakenOrders connection="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Give the request back' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
+    expect(dialog).toHaveTextContent('15 not shipped yet go back to the request');
+    expect(dialog).not.toHaveTextContent('order');
+    expect(refused).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Give the request back' }));
+    await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
+    expect(refused).toEqual(['900']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says why a take was not given back, in its window', async () => {
+    serve([TAKE]);
+    server.use(
+      http.post('/api/v1/drukarmy/takes/900/refuse', () =>
+        HttpResponse.json({ detail: { error: 'drukarmy_nothing_left', message: 'Nothing is left to print of this PrintArmy take.' } }, { status: 409 }),
+      ),
+    );
+    render(<UntakenOrders connection="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Give the request back' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Give the request back' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Nothing is left to print');
+  });
+
   it('says that it could not be read, and asks again', async () => {
     serve(null);
     render(<UntakenOrders connection="a" />);

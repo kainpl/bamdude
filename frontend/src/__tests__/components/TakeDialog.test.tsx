@@ -14,7 +14,7 @@ import { server } from '../mocks/server';
 import { render } from '../utils';
 
 let sent: { to: string; body: Record<string, unknown> }[] = [];
-type Own = { take_id: number; reserved: number; project_id: number | null };
+type Own = { take_id: number; reserved: number; shipped: number; project_id: number | null };
 type Answer = { state: string; take_id?: number; project_id?: number; reason?: string; own?: Own[] } | [number, string, string] | Response;
 
 const spool = (material: string, remaining_g: number) => ({
@@ -66,12 +66,21 @@ describe('TakeDialog', () => {
     expect(sent[0]).toMatchObject({ to: 'take', body: { quantity: 50 } });
   });
 
-  it.each(['3', '', '4.5', '100001'])('takes nothing for a quantity of «%s»', async (typed) => {
+  it('takes less than the minimum batch, and says that it is less', async () => {
+    serve([{ state: 'ordered', take_id: 900, project_id: 12 }]);
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    fireEvent.change(await quantity(), { target: { value: '3' } });
+    expect(screen.getByText('less than the minimum batch of 4 · 36 left')).toBeInTheDocument();
+    fireEvent.click(await button('Take to print'));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ quantity: 3 }));
+  });
+
+  it.each(['0', '', '4.5', '100001'])('takes nothing for a quantity of «%s»', async (typed) => {
     serve([{ state: 'ordered', take_id: 900, project_id: 12 }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.change(await quantity(), { target: { value: typed } });
     expect(await button('Take to print')).toBeDisabled();
-    expect(screen.getByText('Enter a whole number from 4 to 100000')).toBeInTheDocument();
+    expect(screen.getByText('Enter a whole number from 1 to 100000')).toBeInTheDocument();
   });
 
   it('offers first the allowed material the farm has most of', async () => {
@@ -142,7 +151,7 @@ describe('TakeDialog', () => {
     ['a broken connection', () => HttpResponse.error()],
     ["a proxy's page", () => new HttpResponse('<html>504 Gateway Time-out</html>', { status: 504, headers: { 'Content-Type': 'text/html' } })],
   ])('opens the order that was made behind %s', async (_what, broken) => {
-    serve([broken(), { state: 'already', own: [{ take_id: 900, reserved: 20, project_id: 12 }] }]);
+    serve([broken(), { state: 'already', own: [{ take_id: 900, reserved: 20, shipped: 0, project_id: 12 }] }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came/);
@@ -154,13 +163,13 @@ describe('TakeDialog', () => {
 
   it('offers the order of a take that has none before it takes more', async () => {
     serve([
-      { state: 'already', own: [{ take_id: 900, reserved: 20, project_id: null }, { take_id: 899, reserved: 5, project_id: 11 }] },
+      { state: 'already', own: [{ take_id: 900, reserved: 20, shipped: 0, project_id: null }, { take_id: 899, reserved: 9, shipped: 4, project_id: 11 }] },
       [409, 'x', 'Still busy.'],
       { state: 'ordered', take_id: 900, project_id: 12 },
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('You have already taken 25 of this request at PrintArmy, so nothing was taken now.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This request is yours at PrintArmy already, with 25 still to ship, so nothing was taken now.');
     fireEvent.click(await button('Create an order'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Still busy.'));
     // From here on it is that take's window: how many it holds stands, and nothing is taken.
@@ -173,11 +182,11 @@ describe('TakeDialog', () => {
   });
 
   it('takes more only beside the takes it has named', async () => {
-    const own = [{ take_id: 900, reserved: 20, project_id: 12 }];
+    const own = [{ take_id: 900, reserved: 20, shipped: 0, project_id: 12 }];
     serve([
       { state: 'already', own },
       HttpResponse.error(),
-      { state: 'already', own: [{ take_id: 901, reserved: 7, project_id: 13 }, ...own] },
+      { state: 'already', own: [{ take_id: 901, reserved: 7, shipped: 0, project_id: 13 }, ...own] },
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
@@ -185,13 +194,13 @@ describe('TakeDialog', () => {
     const more = await button('Take 4 more');
     const names = within(more.closest('[data-workshop-dialog-footer]') as HTMLElement).getAllByRole('button');
     expect(names.map(({ textContent }) => textContent)).toEqual(['Take 4 more', 'Cancel', 'Open order']);
-    fireEvent.change(await quantity(), { target: { value: '3' } });
-    expect(await button('Take 3 more')).toBeDisabled();
+    fireEvent.change(await quantity(), { target: { value: '0' } });
+    expect(await button('Take 0 more')).toBeDisabled();
     fireEvent.change(await quantity(), { target: { value: '7' } });
     fireEvent.click(await button('Take 7 more'));
     await waitFor(() => expect(sent).toHaveLength(2));
     fireEvent.click(await button('Retry'));
-    expect(await screen.findByText(/^You have already taken 27 of this request/)).toBeInTheDocument();
+    expect(await screen.findByText(/with 27 still to ship/)).toBeInTheDocument();
     expect(sent.map(({ body }) => [body.quantity, body.known])).toEqual([[4, []], [7, [900]], [7, [900]]]);
     fireEvent.click(await button('Open order'));
     await waitFor(() => expect(window.location.pathname).toBe('/projects/13'));

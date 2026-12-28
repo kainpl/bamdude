@@ -15,6 +15,10 @@ What is taken stays taken. Everything after it, from reading the take to the ord
 be tried again: the take has its number and no order then, and :func:`unordered` offers it. The order
 is made of the take and its file list, never of the request's card: DrukArmy stops showing one that
 needs nobody else.
+
+A take is not for ever: its person corrects it, ships it, gives it back or takes the request once more,
+here or on DrukArmy's site. A take that is over stands in nobody's way, and what became of the one an
+order was made of is read (:func:`read`) and told; the order's line and status stay a person's to change.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrder,
     DrukArmyOrderFile,
     DrukArmyOrderIn,
+    DrukArmyOrderTake,
     DrukArmyOwnTake,
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
@@ -159,16 +164,12 @@ async def _take(
     if any(facts.take_id not in known for facts in open_ones):
         orders = await _orders_of(db, open_ones)
         own = [
-            DrukArmyOwnTake(take_id=t.take_id, reserved=t.reserved, project_id=orders.get(t.take_id)) for t in open_ones
+            DrukArmyOwnTake(take_id=t.take_id, reserved=t.reserved, shipped=t.shipped, project_id=orders.get(t.take_id))
+            for t in open_ones
         ]
         return DrukArmyTakeOut(state="already", own=own)
 
-    _, card = await ask(db, user, lambda token: drukarmy.print_request(token, request_id))
-    minimum = card.get("minimal_fulfillment_quantity")
-    if isinstance(minimum, int) and quantity < minimum:
-        raise _refusal(
-            409, "drukarmy_below_minimum", f"PrintArmy asks to take at least {minimum} of this print request."
-        )
+    # The request's smallest batch is a wish: DrukArmy gives less, and makers agree on less with the curator.
     intent = DrukArmyTake(
         request_id=request_id,
         user_id=user_id,
@@ -315,6 +316,92 @@ async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, 
     return dict(rows.tuples().all())
 
 
+# --- What becomes of a take ------------------------------------------------------------------
+
+
+async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
+    """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
+    itself tells what became of it."""
+    await _same_account(db, user, await _of_take(db, take_id))
+
+    async def send(token: str) -> None:
+        try:
+            await drukarmy.refuse(token, take_id)
+        except drukarmy.AnswerLost as e:
+            logger.warning("DrukArmy: take %s: %s", take_id, e)
+        except drukarmy.RequestsRefused as e:  # over already, or not there
+            if e.reason is not drukarmy.RefusedFor.GONE:
+                raise
+
+    await ask(db, user, send)
+    facts = await _read_state(db, user, take_id)
+    if facts.state == "fulfilled":
+        _refuse_nothing_left()
+    if facts.state != "cancelled":
+        raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.")
+    logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
+
+
+async def read(db: AsyncSession, user: User, project_id: int) -> None:
+    """Ask DrukArmy how the take of an order stands now, and keep it for whoever reads the order."""
+    await _read_state(db, user, await _own_take(db, user, project_id))
+
+
+async def _read_state(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
+    async def state(token: str) -> TakeFacts:
+        return take_facts(await drukarmy.take_by_id(token, take_id))
+
+    _, facts = await ask(db, user, state)
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**_standing(facts)))
+    await db.commit()
+    return facts
+
+
+def _standing(facts: TakeFacts) -> dict[str, Any]:
+    """What a take's row keeps of the last reading."""
+    return {
+        "da_state": facts.state,
+        "reserved": facts.reserved,
+        "printed": facts.printed,
+        "shipped": facts.shipped,
+        "read_at": datetime.now(timezone.utc).replace(tzinfo=None),
+    }
+
+
+async def _own_take(db: AsyncSession, user: User, project_id: int) -> int:
+    """The number of an order's take, for who took it and with the account it was taken with."""
+    user_id = user.id
+    row = await _of_order(db, project_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="This order was not made of a PrintArmy request.")
+    if row.user_id != user_id:
+        raise _refusal(403, "drukarmy_not_yours", "Only the person who took this print request can do this.")
+    take_id = row.da_id
+    await _same_account(db, user, row)
+    return take_id
+
+
+async def _same_account(db: AsyncSession, user: User, row: DrukArmyTake | None) -> None:
+    theirs = row.account_code if row is not None else None
+    account = await _account(db, user)
+    if theirs is not None and theirs != account:
+        raise _refusal(
+            409,
+            "drukarmy_other_account",
+            "This print request was taken with another PrintArmy account. Connect that one first.",
+        )
+
+
+async def _of_take(db: AsyncSession, take_id: int) -> DrukArmyTake | None:
+    return await db.scalar(
+        select(DrukArmyTake).where(DrukArmyTake.da_id == take_id).execution_options(populate_existing=True)
+    )
+
+
+def _refuse_nothing_left() -> NoReturn:
+    raise _refusal(409, "drukarmy_nothing_left", "Nothing is left to print of this PrintArmy take.")
+
+
 # --- The order ------------------------------------------------------------------------------------
 
 
@@ -335,7 +422,7 @@ async def order(
         if made is not None:
             return made
         if not _is_left(facts):
-            raise _refusal(409, "drukarmy_nothing_left", "Nothing is left to print of this PrintArmy take.")
+            _refuse_nothing_left()
         try:
             made, job = await _make(db, actor, authority, account, facts, files, pictures, wish, from_stock)
         except line_intake.LineIntakeError as e:
@@ -429,19 +516,18 @@ async def _make(
     # The request is promised already: what is not sliced yet, the order's plan shows.
     (intake,) = await line_intake.add_lines(db, project, [spec], actor=actor.user, unsliced_ok=True)
 
-    row = await db.scalar(
-        select(DrukArmyTake).where(DrukArmyTake.da_id == facts.take_id).execution_options(populate_existing=True)
-    )
+    row = await _of_take(db, facts.take_id)
     if row is None:  # taken on the site
         row = DrukArmyTake(da_id=facts.take_id, asked=facts.reserved)
         db.add(row)
     row.request_id, row.request_key = facts.request_id, facts.request_key
     row.user_id, row.account_code = actor.user.id, account
     row.project_id, row.line_id = project.id, intake.line.id
-    row.da_state, row.reserved, row.printed, row.shipped = facts.state, facts.reserved, facts.printed, facts.shipped
+    for name, value in _standing(facts).items():
+        setattr(row, name, value)
     row.agreed, row.correction = facts.reserved, -facts.shipped
     row.da_variant_id = built.da_variant.id if built.da_variant else None
-    row.notes, row.read_at = notes, datetime.now(timezone.utc).replace(tzinfo=None)
+    row.notes = notes
     if files is not None:
         units: dict[int, int] = defaultdict(int)  # one file may be listed twice
         for file, asked in built.files:
@@ -504,8 +590,8 @@ async def requests_of(db: AsyncSession, project_ids: Iterable[int]) -> dict[int,
 async def block(
     db: AsyncSession, project_id: int, reader: User, sees: Callable[[LibraryFile], bool]
 ) -> DrukArmyOrder | None:
-    """What the order's page says of the request; None – an ordinary order. ``sees`` – whether the
-    reader may open a library file."""
+    """What the order's page says of the request, from what is kept; None – an ordinary order. ``sees`` –
+    whether the reader may open a library file."""
     row = await _of_order(db, project_id)
     if row is None:
         return None
@@ -535,6 +621,17 @@ async def block(
         options=[DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()],
         taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
         mine=mine,
+        take=DrukArmyOrderTake(
+            take_id=row.da_id,
+            state=row.da_state,
+            reserved=row.reserved,
+            printed=row.printed,
+            shipped=row.shipped,
+            read_at=row.read_at,
+            line_id=row.line_id,
+            wanted=max(0, row.reserved + row.correction),
+            can_refuse=mine and row.da_state not in _OVER,
+        ),
         files=files,
         notes=row.notes or [],
         can_retry=mine and any(file.state in ("failed", "withheld") for file in files),
@@ -543,20 +640,7 @@ async def block(
 
 async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, authority: Any) -> None:
     """Ask for what is missing of an order's files again, with fresh links."""
-    user_id = actor.user.id
-    row = await _of_order(db, project_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="This order was not made of a PrintArmy request.")
-    if row.user_id != user_id:
-        raise _refusal(403, "drukarmy_not_yours", "Only the person who took this print request can load its files.")
-    take_id, theirs = row.da_id, row.account_code
-    account = await _account(db, actor.user)
-    if theirs is not None and theirs != account:
-        raise _refusal(
-            409,
-            "drukarmy_other_account",
-            "This print request was taken with another PrintArmy account. Connect that one to load its files.",
-        )
+    take_id = await _own_take(db, actor.user, project_id)
     await drukarmy_folders.check(db, actor)
     _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
     async with _making():

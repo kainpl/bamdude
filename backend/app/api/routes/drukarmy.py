@@ -256,6 +256,12 @@ async def order_take(
     return DrukArmyTakeOut(state="ordered", take_id=take_id, project_id=project_id)
 
 
+@router.post("/takes/{take_id}/refuse", status_code=204)
+async def refuse_take(take_id: Number, db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
+    """Give back at DrukArmy what is not shipped of a take, with an order here or without. The order stays."""
+    await drukarmy_takes.refuse(db, user, take_id)
+
+
 # --- Its order ---------------------------------------------------------------------
 
 
@@ -273,6 +279,19 @@ async def get_order(
 ):
     """What an order knows of the request it was made of, for whoever reads the order. DrukArmy is not asked."""
     return await _block(request, db, project_id, _a_person(current_user))
+
+
+@router.post("/orders/{project_id}/read", response_model=DrukArmyOrder | None)
+async def read_order(
+    project_id: Number,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
+):
+    """The same, once DrukArmy has said how the take stands now. Only for who took the request."""
+    user = _a_person(current_user)
+    await drukarmy_takes.read(db, user, project_id)
+    return await _block(request, db, project_id, user)
 
 
 async def _loader(

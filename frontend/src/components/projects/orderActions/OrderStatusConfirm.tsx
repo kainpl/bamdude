@@ -114,6 +114,9 @@ export function OrderStatusConfirm({
     >
       {/* The mockup's confirmation body is the secondary text colour (`.m-confirm`). */}
       <p className="text-sm text-bambu-gray-light">{body}</p>
+      {kind === 'cancel' && order.drukarmy_request_id != null && (
+        <p className="mt-2 text-sm text-bambu-gray-light">{t('orders.confirm.cancelDrukarmy')}</p>
+      )}
     </WorkshopDialog>
   );
 }

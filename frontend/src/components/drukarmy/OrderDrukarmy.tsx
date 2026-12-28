@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { AlertTriangle, Check, CircleSlash, Clock, ExternalLink, HelpCircle, Loader2, RotateCcw } from 'lucide-react';
 
-import { api, type DrukArmyNote, type DrukArmyOrderFile } from '../../api/client';
+import { api, type DrukArmyNote, type DrukArmyOrderFile, type Order } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
 import { DrukarmyIcon } from '../BrandIcons';
@@ -13,6 +13,7 @@ import { FailureNote } from '../FailureNote';
 import { PARAM_KEYS, useParamWords, type ParamKey } from '../products/detail/paramWords';
 import { PartPrintParams } from '../products/detail/PartPrintParams';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
+import { OrderTake } from './OrderTake';
 import { useVariantWords } from './requestText';
 
 /** Our own server is asked, and only while files are on their way. */
@@ -87,10 +88,17 @@ function NoteText({ note }: { note: DrukArmyNote }) {
 }
 
 /**
- * The DrukArmy request an order was made of: how far its files are, and what a person should know of
- * how the order was made. DrukArmy's own figures are not here: nothing keeps them fresh.
+ * The DrukArmy request an order was made of: how its take stands, how far its files are, and what a
+ * person should know of how the order was made.
  */
-export function OrderDrukarmy({ orderId, headingLevel = 2 }: { orderId: number; headingLevel?: 2 | 3 }) {
+export function OrderDrukarmy({ order, canEdit, onCancelOrder, headingLevel = 2 }: {
+  order: Order;
+  canEdit: boolean;
+  /** Opens the page's own confirmation. */
+  onCancelOrder: () => void;
+  headingLevel?: 2 | 3;
+}) {
+  const orderId = order.id;
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
@@ -150,6 +158,7 @@ export function OrderDrukarmy({ orderId, headingLevel = 2 }: { orderId: number; 
       }
     >
       <div className="space-y-3">
+        <OrderTake order={order} block={data} canEdit={canEdit} onCancelOrder={onCancelOrder} />
         {data.files.length > 0 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">

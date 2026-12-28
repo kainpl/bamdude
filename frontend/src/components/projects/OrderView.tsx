@@ -360,7 +360,14 @@ export function OrderView({
       </div>
 
       <div data-testid="order-banners" className="space-y-4 [&:not(:empty)]:mb-4">
-        {order.drukarmy_request_id != null && <OrderDrukarmy orderId={order.id} headingLevel={embedded ? 3 : 2} />}
+        {order.drukarmy_request_id != null && (
+          <OrderDrukarmy
+            order={order}
+            canEdit={canEdit}
+            onCancelOrder={() => actions.run('cancel', ref, extra)}
+            headingLevel={embedded ? 3 : 2}
+          />
+        )}
         {canEdit && (
           <CloseSuggestionBanner
             order={order}
