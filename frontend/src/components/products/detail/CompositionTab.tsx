@@ -15,6 +15,7 @@ import { MergePartDialog } from '../MergePartDialog';
 import { ProductPartDialog } from '../ProductPartDialog';
 import { ProductVariantsDialog } from '../ProductVariantsDialog';
 import { PartDeleteConfirm } from './PartDeleteConfirm';
+import { PartPrintParams } from './PartPrintParams';
 import { OwnCountsNote } from '../OwnCountsNote';
 import { bindingLabel, bindingVariants, ownCounts, variantsTitle } from '../partBinding';
 import { PartThumb } from '../../PartThumb';
@@ -309,6 +310,7 @@ export function CompositionTab({
                               {t('products.composition.fromFile')}
                             </span>
                           )}
+                          <PartPrintParams params={part.print_params} />
                         </span>
                       </span>
                     </td>

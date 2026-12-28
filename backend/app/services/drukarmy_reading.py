@@ -202,21 +202,27 @@ def _params(row: dict[str, Any], facts: TakeFacts, infill_name: str | None) -> d
         for entry in _list(row.get("filament_type_ids"))
         if (number := _int(entry)) is not None and number in facts.materials
     ]
+    numbers = {
+        "layer_height": (row.get("layer_height"), _numeric),
+        "wall_loops": (row.get("wall_lines_count"), _count),
+        "top_layers": (row.get("top_layers"), _count),
+        "bottom_layers": (row.get("bottom_layers"), _count),
+        "infill_percent": (row.get("infill"), _numeric),
+        "print_minutes": (row.get("print_time"), _numeric),
+        "weight_g": (row.get("print_weight"), _numeric),
+        "supports_g": (row.get("supports_weight"), _numeric),
+    }
+    counted = {name: number(said) for name, (said, number) in numbers.items()}
+    unread = {name: text for name, (said, _) in numbers.items() if counted[name] is None and (text := _label(said))}
     read = {
-        "layer_height": _numeric(row.get("layer_height")),
-        "wall_loops": _count(row.get("wall_lines_count")),
-        "top_layers": _count(row.get("top_layers")),
-        "bottom_layers": _count(row.get("bottom_layers")),
-        "infill_percent": _numeric(row.get("infill")),
+        **counted,
         "infill_type": infill_name if infill_type is not None and infill_type == facts.infill_type_id else None,
         "supports": supports if isinstance(supports, bool) else None,
         "materials": materials or None,
         "nozzles": _strings(row.get("nozzle_diameters")) or None,
         "color": _str(row.get("color")),
-        "print_minutes": _numeric(row.get("print_time")),
-        "weight_g": _numeric(row.get("print_weight")),
-        "supports_g": _numeric(row.get("supports_weight")),
         "notes": in_language(_prose(row, "description"), "uk"),
+        "unread": unread or None,  # what was said and is no number, by our names: shown as it came
     }
     source = {
         "from": "drukarmy",

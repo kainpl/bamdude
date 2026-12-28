@@ -44,6 +44,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
 )
+from backend.app.schemas.product import PartPrintParams
 from backend.app.schemas.project import BatchProductLineIn, BatchStockIn
 from backend.app.services import (
     combination_gate,
@@ -503,7 +504,7 @@ async def block(
                 state=state,
                 error=error,
                 library_file_id=here.id if here is not None and sees(here) else None,
-                params={name: value for name, value in (file.params or {}).items() if name != "source"},
+                params=PartPrintParams.read(file.params),
             )
         )
     mine = row.user_id == reader.id

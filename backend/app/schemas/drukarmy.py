@@ -6,6 +6,8 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.app.schemas.product import PartPrintParams
+
 
 class DrukArmyPairing(BaseModel):
     """What the person needs to approve the connection. The device code stays on the server.
@@ -275,7 +277,7 @@ class DrukArmyOrderFile(BaseModel):
     error: str | None = None
     #: None too when the reader may not see it.
     library_file_id: int | None = None
-    params: dict[str, Any] = {}
+    params: PartPrintParams | None = None
 
 
 class DrukArmyOrder(BaseModel):

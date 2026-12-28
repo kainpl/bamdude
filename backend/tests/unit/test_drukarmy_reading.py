@@ -300,6 +300,7 @@ def test_print_parameters_are_read_and_the_rest_is_kept():
         "weight_g": 42.5,
         "supports_g": 0,
         "notes": "Без кайми",
+        "unread": {"wall_loops": "3-4"},
     }
     assert (source["from"], source["updated_at"]) == ("drukarmy", "2026-06-01T10:00:00Z")
     assert source["raw"]["wall_lines_count"] == "3-4"
@@ -311,7 +312,10 @@ def test_print_parameters_are_read_and_the_rest_is_kept():
     ("sent", "height"), [("0,2", 0.2), (" 0.28 ", 0.28), (0.3, 0.3), ("0.2 мм", None), ("", None), (True, None)]
 )
 def test_only_a_whole_number_is_read(sent, height):
-    assert params(layer_height=sent).get("layer_height") == height
+    read = params(layer_height=sent)
+    assert read.get("layer_height") == height
+    # What was said and is no number is shown as it came; nothing said is nothing.
+    assert read.get("unread") == ({"layer_height": sent} if sent == "0.2 мм" else None)
 
 
 @pytest.mark.parametrize(("sent", "loops"), [("3", 3), ("3.0", 3), ("3.5", None), ("0", 0), (None, None)])
@@ -328,7 +332,9 @@ def test_the_infill_is_named_only_when_it_is_the_products():
 
 
 def test_an_unknown_material_is_not_guessed():
+    """And not shown: a number says nothing to a person."""
     assert params(filament_type_ids=[2, 99])["materials"] == ["PETG"]
+    assert "unread" not in params(filament_type_ids=[99], product_infill_type_id=8)
     assert "materials" not in params(filament_type_ids=[99])
     assert params(filament_type_ids=[99])["source"]["raw"]["filament_type_ids"] == [99]
 

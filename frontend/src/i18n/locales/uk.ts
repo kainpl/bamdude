@@ -11761,6 +11761,28 @@ export default {
       remarks: 'Примітки',
       variant: 'Варіант',
     },
+    // Параметри друку деталі, як їх дало джерело (ДрукАрмія).
+    partParams: {
+      mm: '{{value}} мм',
+      wallCount_one: '{{count}} стінка',
+      wallCount_few: '{{count}} стінки',
+      wallCount_many: '{{count}} стінок',
+      wallCount_other: '{{count}} стінки',
+      infillPercent: '{{value}} %',
+      fact: '{{name}}: {{value}}',
+      layerHeight: 'Висота шару',
+      walls: 'Стінки',
+      topLayers: 'Верхні шари',
+      bottomLayers: 'Нижні шари',
+      infill: 'Заповнення',
+      infillType: 'Тип заповнення',
+      supports: 'Підтримки',
+      nozzle: 'Сопло',
+      color: 'Колір',
+      printTime: 'Час друку',
+      weight: 'Вага',
+      supportsWeight: 'Вага підтримок',
+    },
     // WS-13 E10 C01–C07: діалог деталі — одна форма, один запит.
     partDialog: {
       extraPercent: 'Додаткові деталі, %',

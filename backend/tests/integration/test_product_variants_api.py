@@ -751,3 +751,82 @@ async def test_an_import_drops_a_count_that_cannot_be(committing_client, jar):
     assert await cap_counts([good], qty=0) == {}  # a part out of the kit has none
     for shapeless in (None, "8", {"Weight": 8}, 8):
         assert await cap_counts(shapeless) == {}
+
+
+# --- how a part is printed (spec drukarmy-orders, «Параметри друку») --------------------------------
+
+PRINTED_AS = {
+    "layer_height": 0.2,
+    "infill_percent": 15,
+    "materials": ["PETG"],
+    "notes": "Без кайми",
+    "unread": {"wall_loops": "3-4"},
+    "source": {"from": "drukarmy", "updated_at": "2026-06-01T10:00:00Z", "raw": {"wall_lines_count": "3-4"}},
+}
+
+
+@pytest.fixture
+async def printed_jar(jar, db_session):
+    (await db_session.get(ProductPart, jar.cap)).print_params = PRINTED_AS
+    await db_session.commit()
+    return jar
+
+
+def _cap_params(product: dict) -> dict | None:
+    return _named(product, "screw cap")["print_params"]
+
+
+async def _stored(db_session, product: dict) -> dict | None:
+    return (await db_session.get(ProductPart, _named(product, "screw cap")["id"], populate_existing=True)).print_params
+
+
+@pytest.mark.asyncio
+async def test_a_part_says_how_it_is_printed(committing_client, printed_jar):
+    product = (await committing_client.get(f"/api/v1/products/{printed_jar.id}")).json()
+    read = {name: value for name, value in _cap_params(product).items() if value is not None}
+    assert read == {**PRINTED_AS, "source": {"from": "drukarmy", "updated_at": "2026-06-01T10:00:00Z"}}
+    assert _named(product, "body 400 solid")["print_params"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_copy_and_an_archive_keep_how_a_part_is_printed(committing_client, printed_jar, db_session):
+    copied = await committing_client.post(f"/api/v1/products/{printed_jar.id}/duplicate", json={})
+    assert await _stored(db_session, copied.json()) == PRINTED_AS
+    exported = await committing_client.get(f"/api/v1/products/{printed_jar.id}/export")
+    product = await _import(committing_client, exported.content)
+    assert await _stored(db_session, product) == PRINTED_AS
+    assert _named(product, "body 400 solid")["print_params"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "0.2 mm",
+        [0.2],
+        7,
+        {**PRINTED_AS, "notes": "x" * 100_000},
+        {"layer_height": "0.2 mm"},
+        {"layer_height": float("inf")},
+        {"materials": "PETG"},
+        {"source": "drukarmy"},
+        {"notes": "nul \x00 byte"},
+    ],
+    ids=["text", "list", "number", "100 KB", "no number", "infinite", "no list", "no source", "nul"],
+)
+async def test_an_import_leaves_out_print_parameters_that_are_none(committing_client, printed_jar, db_session, bad):
+    exported = await committing_client.get(f"/api/v1/products/{printed_jar.id}/export")
+
+    def change(manifest: dict) -> None:
+        next(part for part in manifest["parts"] if part["name"] == "screw cap")["print_params"] = bad
+
+    product = await _import(committing_client, _rewrite_manifest(exported.content, change))
+    assert _cap_params(product) is None and await _stored(db_session, product) is None
+
+
+@pytest.mark.asyncio
+async def test_a_product_with_broken_print_parameters_still_opens(committing_client, printed_jar, db_session):
+    (await db_session.get(ProductPart, printed_jar.cap)).print_params = {"materials": 5}
+    await db_session.commit()
+    answer = await committing_client.get(f"/api/v1/products/{printed_jar.id}")
+    assert answer.status_code == 200 and _cap_params(answer.json()) is None

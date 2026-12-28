@@ -3999,6 +3999,27 @@ export interface PartOrders {
     | null;
 }
 
+/** How a part is printed, as its source says (spec drukarmy-orders). Shown and kept, never applied by itself. */
+export interface PartPrintParams {
+  layer_height: number | null;
+  wall_loops: number | null;
+  top_layers: number | null;
+  bottom_layers: number | null;
+  infill_percent: number | null;
+  infill_type: string | null;
+  supports: boolean | null;
+  materials: string[] | null;
+  nozzles: string[] | null;
+  color: string | null;
+  print_minutes: number | null;
+  weight_g: number | null;
+  supports_g: number | null;
+  notes: string | null;
+  /** What was said and could not be read, by the names above, as it came. */
+  unread: Record<string, string>;
+  source: { from: string; updated_at: string | null } | null;
+}
+
 export interface ProductPart {
   /** Additional printed parts, rounded up once over an order line. */
   extra_percent?: number;
@@ -4045,6 +4066,7 @@ export interface ProductPart {
    *  takes `qty_per_unit` (spec drukarmy-orders, §3). They all belong to one group. Always sent;
    *  read it through `basePer` / `partBinding.ownCounts`. */
   variant_option_counts?: Record<number, number>;
+  print_params?: PartPrintParams | null;
   /** The part's picture (spec part-thumbnails §11.3); always sent, optional until a surface reads it. */
   image?: PartImageRef | null;
   /** The editor's state (spec part-thumbnails §10.4) — on the product page and the part's doors only. */

@@ -73,7 +73,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product, ProductPart, ProductPlate, product_files
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, variant_key
-from backend.app.schemas.product import CardNote
+from backend.app.schemas.product import CardNote, PartPrintParams
 from backend.app.services import part_images, product_variants
 from backend.app.services.library_folder_access import FolderActor
 from backend.app.services.library_identity import LibraryIdentity
@@ -121,6 +121,9 @@ _CARD_TO_COLUMN: dict[str, str] = {
 # than truncating it the way SQLite does. A designer name from a hostile 3MF is
 # not worth a 500 on the product page.
 _COLUMN_LIMITS: dict[str, int] = {"name": 255, "designer": 255, "license": 255, "design_id": 64}
+
+# How a part is printed comes with its source's own words; a hand-made file could say anything there.
+_PRINT_PARAMS_LIMIT = 64 * 1024
 
 
 def resolve_disk_path(library_file: Any) -> Path | None:
@@ -684,6 +687,7 @@ def _part_manifest(
         # ``[group, option, qty]`` for each option the part has its own count beside; an
         # archive without the key imports with none.
         "variant_counts": list(variant_counts or []),
+        "print_params": part.print_params,
         "image": part_images.manifest_entry(part, exported_photos),  # spec part-thumbnails §10.3
     }
 
@@ -1293,6 +1297,7 @@ async def import_zip(
                     sourcing_url=_text(raw.get("sourcing_url"), 512),
                     remarks=_text(raw.get("remarks")),
                     sort_order=_whole(raw.get("sort_order"), position),
+                    print_params=_print_params_of(raw.get("print_params")),
                     option_links=[],
                 )
                 # Through the one binding writer; the part is new, so nothing freezes.
@@ -1474,6 +1479,19 @@ def _own_counts_of(raw_part: dict, option_by_pair: dict[tuple[str, str], int], b
         if named == group:
             own.setdefault(option_id, qty)
     return own
+
+
+def _print_params_of(value: Any) -> dict | None:
+    """How a part is printed, its source's own words included, or nothing when a hand-made file
+    says something else in its place."""
+    if not isinstance(value, dict) or PartPrintParams.read(value) is None:
+        return None
+    kept = {name: value[name] for name in PartPrintParams.model_fields if name in value}
+    try:
+        text = json.dumps(kept, allow_nan=False, ensure_ascii=False).encode()
+    except ValueError:  # an endless number, half a character
+        return None
+    return kept if kept and len(text) <= _PRINT_PARAMS_LIMIT and b"\\u0000" not in text else None
 
 
 async def _ingest_into_library(

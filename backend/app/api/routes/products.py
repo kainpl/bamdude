@@ -1604,6 +1604,7 @@ async def duplicate_product(
             sourcing_url=part.sourcing_url,
             remarks=part.remarks,
             sort_order=part.sort_order,
+            print_params=part.print_params,
             option_links=[],
         )
         product_variants.copy_part_options(part, new, option_map, group_map)

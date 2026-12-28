@@ -8,7 +8,7 @@ every read from the linked file's ``file_metadata``.
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, StrictBool, ValidationError, field_validator, model_validator
 
 from backend.app.schemas.farm_forecast import EstimateReasonOut
 from backend.app.schemas.part_image import ImageChoice, InstanceImageRef, PartImageRef
@@ -279,6 +279,46 @@ class ProductPartAlias(BaseModel):
     name_key: str = Field(min_length=1, max_length=512)
 
 
+PrintNumber = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+PrintCount = Annotated[int, Field(strict=True, ge=0)]
+
+
+class PartPrintParamsSource(BaseModel):
+    from_: str = Field(alias="from")
+    updated_at: str | None = None
+
+
+class PartPrintParams(BaseModel):
+    """How a part is printed, as its source says (spec drukarmy-orders, «Параметри друку»). Shown and
+    kept, never applied by itself. The stored value has ``source.raw`` too, the source's own words."""
+
+    layer_height: PrintNumber | None = None
+    wall_loops: PrintCount | None = None
+    top_layers: PrintCount | None = None
+    bottom_layers: PrintCount | None = None
+    infill_percent: PrintNumber | None = None
+    infill_type: str | None = None
+    supports: StrictBool | None = None
+    materials: list[str] | None = None
+    nozzles: list[str] | None = None
+    color: str | None = None
+    print_minutes: PrintNumber | None = None
+    weight_g: PrintNumber | None = None
+    supports_g: PrintNumber | None = None
+    notes: str | None = None
+    #: What was said and could not be read, by the names above, as it came.
+    unread: dict[str, str] = {}
+    source: PartPrintParamsSource | None = None
+
+    @classmethod
+    def read(cls, stored: Any) -> "PartPrintParams | None":
+        """A stored value; one that is no print parameters is none, and its product still opens."""
+        try:
+            return cls.model_validate(stored) if stored else None
+        except ValidationError:
+            return None
+
+
 class ProductPartResponse(BaseModel):
     id: int
     composition_identity: str | None = None
@@ -310,6 +350,7 @@ class ProductPartResponse(BaseModel):
     # balance to have and reads 0 for good.
     # Null for a caller without stock:read (WS-13 E13 O12).
     stock_balance: int | None = 0
+    print_params: PartPrintParams | None = None
     #: The part's picture (spec part-thumbnails §11.3) -- filled by ``part_images.fill`` after the
     #: answer is built; ``None`` where the route is not one that shows pictures.
     image: PartImageRef | None = None
@@ -323,6 +364,11 @@ class ProductPartResponse(BaseModel):
         printed-only. Reaching the field with ``None`` would fail validation on
         a row that is perfectly valid, so the wire type stays a list either way."""
         return list(v or [])
+
+    @field_validator("print_params", mode="before")
+    @classmethod
+    def _print_params(cls, v: Any) -> PartPrintParams | None:
+        return PartPrintParams.read(v)
 
     @field_validator("variant_option_ids", mode="before")
     @classmethod

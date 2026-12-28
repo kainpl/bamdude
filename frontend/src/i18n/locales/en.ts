@@ -11452,6 +11452,26 @@ export default {
       remarks: 'Remarks',
       variant: 'Variant',
     },
+    // How a part is printed, as its source (PrintArmy) says.
+    partParams: {
+      mm: '{{value}} mm',
+      wallCount_one: '{{count}} wall',
+      wallCount_other: '{{count}} walls',
+      infillPercent: '{{value}}% infill',
+      fact: '{{name}}: {{value}}',
+      layerHeight: 'Layer height',
+      walls: 'Walls',
+      topLayers: 'Top layers',
+      bottomLayers: 'Bottom layers',
+      infill: 'Infill',
+      infillType: 'Infill type',
+      supports: 'Supports',
+      nozzle: 'Nozzle',
+      color: 'Colour',
+      printTime: 'Print time',
+      weight: 'Weight',
+      supportsWeight: 'Weight of the supports',
+    },
     // WS-13 E10 C01–C07: the part dialog — one form, one request.
     partDialog: {
       extraPercent: 'Additional parts, %',

@@ -557,7 +557,7 @@ async def test_the_block_hides_nothing_an_order_reader_may_see_and_names_no_addr
     assert [option["value"]["uk"] for option in theirs["options"]] == ["600", "чорний"]
     (entry,) = theirs["files"]
     assert (entry["qty"], entry["state"], entry["params"]["layer_height"]) == (2, "ready", 0.2)
-    assert "source" not in entry["params"]
+    assert set(entry["params"]["source"]) == {"from", "updated_at"}
     # The file is in the maker's own folder: the reader gets no number to open it by.
     assert entry["library_file_id"] is None and mine["files"][0]["library_file_id"] is not None
     auth, _ = await _make_user(depot.client, username="da_nobody", permissions=["library:read_all"])
