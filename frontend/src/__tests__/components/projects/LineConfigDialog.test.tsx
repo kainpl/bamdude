@@ -755,6 +755,38 @@ describe('a part’s own count beside a variant (spec drukarmy-orders, §3)', ()
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12, 4: 21 }, part_counts: {} }));
   });
 
+  it('a count put back to the option’s own is no change on a saved line either: it follows the next choice', async () => {
+    const saved1200 = {
+      ...line,
+      configuration: {
+        choices: [choice(12, '1200'), solid], changed_parts: [], revision: 1,
+        saved_parts: [{ part_id: 5, identity: 'bushing', name: 'Bushing', kind: 'printed', qty: 8, in_catalog: true, manual: false }],
+      },
+    } as unknown as ProjectLine;
+    vi.mocked(api.getProduct).mockResolvedValue({
+      ...jar, parts: jar.parts.map((p) => (p.id === 5 ? { ...p, composition_identity: 'bushing' } : p)),
+    });
+    const write = vi.spyOn(api, 'setLineConfiguration');
+    const onClose = vi.fn();
+    render(<EditLine line={saved1200} onClose={onClose} />);
+    await openKit();
+    expect(await field()).toHaveValue(8);
+    await pick('Weight', '600');
+    expect(await field()).toHaveValue(4);
+    const inKit = screen.getByLabelText('Bushing – in the kit');
+    fireEvent.click(inKit);
+    expect(await field()).toHaveValue(0);
+    fireEvent.click(inKit);
+    expect(await field()).toHaveValue(4);
+    await pick('Weight', '1200');
+    expect(await field()).toHaveValue(8);
+    expect(within(screen.getByTestId('config-part-5')).queryByText('changed')).not.toBeInTheDocument();
+    // The line is as it was: Save writes no configuration.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('«Reset to standard» gives the standard option’s own count', async () => {
     const standard1200 = {
       ...jar, variant_groups: jar.variant_groups.map((g) => (g.id === 3 ? { ...g, default_option_id: 12 } : g)),

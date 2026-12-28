@@ -340,9 +340,26 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     },
   });
 
+  /** The row before a person touches it: `base` – what the kit gives, `qty` – with the count the line keeps. */
+  const untouched = (part: EditablePart) => {
+    const base = editingSaved
+      ? (part.document?.qty ?? saved.get(part.id) ?? 0)
+      : isParts || part.archived ? 0 : basePer(part, chosenSet, groups);
+    const inherited = editingSaved || part.archived ? undefined : inheritedCounts[part.id];
+    const manual = !editingSaved && part.document?.manual ? part.document.qty : undefined;
+    return { base, qty: inherited ?? manual ?? base };
+  };
+
   const setCount = (part: EditablePart, qty: number) => {
     if (revision != null) {
-      setEditedCounts((prev) => ({ ...prev, [part.key]: qty }));
+      // A count put back is no edit: kept, it would stay when the next option has another one.
+      const back = qty === untouched(part).qty;
+      setEditedCounts((prev) => {
+        const next = { ...prev };
+        if (back) delete next[part.key];
+        else next[part.key] = qty;
+        return next;
+      });
       return;
     }
     setCounts((prev) => {
@@ -439,10 +456,9 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     choose,
     parts,
     editingSaved,
-    saved,
     savedStandards,
     chosenSet,
-    inheritedCounts,
+    untouched,
     editedCounts,
     body,
     savedEdits,

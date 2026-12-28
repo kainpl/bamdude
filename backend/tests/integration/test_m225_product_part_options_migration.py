@@ -16,7 +16,7 @@ from sqlalchemy import Boolean, Column, ForeignKey, Integer, MetaData, String, T
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from backend.app.migrations import m225_product_part_options as m225
+from backend.app.migrations import m225_product_part_options as m225, m330_part_count_per_variant as m330
 from backend.app.migrations.helpers import column_exists
 from backend.app.models.product import ProductPart  # noqa: F401 — registers product_parts for the FK below
 from backend.app.models.product_variant import ProductPartOption
@@ -256,14 +256,17 @@ async def test_the_rest_of_product_parts_survives(legacy_db):
 
 
 async def test_the_table_matches_a_fresh_install(migrated_db):
+    columns, fks, indexes = await _shape(migrated_db, "product_part_options")
     fresh = create_async_engine("sqlite+aiosqlite:///:memory:")
     try:
+        # The part's own count beside an option came later (m330).
+        async with migrated_db.begin() as conn:
+            await m330.upgrade(conn)
         async with fresh.begin() as conn:
             await conn.run_sync(ProductPartOption.__table__.create)
         assert await _shape(migrated_db, "product_part_options") == await _shape(fresh, "product_part_options")
     finally:
         await fresh.dispose()
-    columns, fks, indexes = await _shape(migrated_db, "product_part_options")
     assert [(c[0], c[2], c[4]) for c in columns] == [("part_id", 1, 1), ("option_id", 1, 2), ("group_id", 1, 0)]
     assert fks == {
         ("product_parts", "part_id", "id", "CASCADE"),
