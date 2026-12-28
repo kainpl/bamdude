@@ -470,7 +470,7 @@ def _interrupted_dispatch(f: RecoveryFacts) -> dict | None:
 
 
 def _interrupted_print(f: RecoveryFacts) -> dict | None:
-    """Close only a single proven execution, after fresh local telemetry has settled on IDLE."""
+    """Close only a single proven execution, after fresh local telemetry has settled on an inactive state."""
     q, i, a, r = f.queue, f.item, f.archive, f.repair_runtime or {}
     if not (
         f.target_kind == "item"
@@ -484,7 +484,12 @@ def _interrupted_print(f: RecoveryFacts) -> dict | None:
 
     reasons = _runtime_ownership_reasons(r, r.get("current"))
     telemetry = r.get("telemetry") or {}
-    if telemetry.get("fresh") is not True or telemetry.get("state") != "IDLE" or not f.live.get("stable_inactive"):
+    if (
+        telemetry.get("fresh") is not True
+        or telemetry.get("state") not in _IDLE_STATES
+        or not f.live.get("stable_inactive")
+        or f.live.get("observation_unproven")
+    ):
         reasons.add("live_unknown")
     if f.live.get("busy") or f.live.get("effects") or r.get("terminal_accepted") is not False:
         reasons.add("effects_pending")
@@ -988,14 +993,16 @@ def plan_action(
         }
         return plan
     if action == CLOSE_PRINT_ACTION:
-        if confirmed_idle is not True or operator_outcome not in ("interrupted", "unknown"):
+        if confirmed_idle is not True or operator_outcome not in ("interrupted", "unknown", "completed"):
             raise ValueError("recovery_not_allowed")
         unknown = operator_outcome == "unknown"
-        code = NO_STATUS_UPDATE if unknown else OTHER
-        status = "cancelled" if unknown else "failed"
-        # The swap macros asked for after this print go with it: the close runs no completion effect and the
-        # run is not a completed one, so nothing would ever take the list off -- and left standing it reads as
-        # an owed swap to the context release and the reconciliation. The record keeps what was dropped.
+        status, code = {
+            "interrupted": ("failed", OTHER),
+            "unknown": ("cancelled", NO_STATUS_UPDATE),
+            "completed": ("completed", None),
+        }[operator_outcome]
+        # An operator records the result after inspecting the plate. Even a confirmed success
+        # never runs post-print macros. Preserve the unused intents in the audit trail.
         kept = dict(a.get("extra_data") or {})
         dropped = kept.pop("swap_macro_events_pending", None)
         record = {"outcome": operator_outcome, "archive_identity": a["recovery_identity"]}

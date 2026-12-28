@@ -45,7 +45,7 @@ export function PrintStateRecoveryDialog({ issue, action, onClose, onApplied }: 
   const [completed, setCompleted] = useState(false);
   const [idle, setIdle] = useState(false);
   const [manualSwap, setManualSwap] = useState(false);
-  const [operatorOutcome, setOperatorOutcome] = useState<'interrupted' | 'unknown' | null>(null);
+  const [operatorOutcome, setOperatorOutcome] = useState<'interrupted' | 'unknown' | 'completed' | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -146,6 +146,10 @@ export function PrintStateRecoveryDialog({ issue, action, onClose, onApplied }: 
         {(group || settlement || closePrint) && <label className="flex gap-2 items-start"><input type="checkbox" checked={idle} onChange={e => setIdle(e.target.checked)} /><span>{t('printStateRecovery.idleAssertion')}</span></label>}
         {closePrint && <fieldset className="space-y-2">
           <legend className="mb-2 font-medium">{t('printStateRecovery.closePrintOutcome')}</legend>
+          {issue.can_confirm_completed && <label className="flex gap-2 items-start">
+            <input type="radio" name="operatorOutcome" checked={operatorOutcome === 'completed'} onChange={() => setOperatorOutcome('completed')} />
+            {t('printStateRecovery.closePrintCompleted')}
+          </label>}
           <label className="flex gap-2 items-start"><input type="radio" name="operatorOutcome" checked={operatorOutcome === 'interrupted'} onChange={() => setOperatorOutcome('interrupted')} />{t('printStateRecovery.closePrintInterrupted')}</label>
           <label className="flex gap-2 items-start"><input type="radio" name="operatorOutcome" checked={operatorOutcome === 'unknown'} onChange={() => setOperatorOutcome('unknown')} />{t('printStateRecovery.closePrintUnknown')}</label>
         </fieldset>}

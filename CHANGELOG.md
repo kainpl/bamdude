@@ -2,6 +2,7 @@
 
 ### Added
 
+- **Record a successful print after an interruption.** In System, check the plate and choose the actual result for a stuck job. A stable IDLE, FAILED or FINISH state allows review. Success requires archive editing rights. The queue stays paused and no printer commands are sent.
 - **Prometheus sums known filament losses from defects, failed prints and stops over 24 hours, 7 days and 30 days.** It counts plates with known weight and cost separately and keeps unverified full-plate estimates apart.
 - **Prometheus sums known usable output estimates for reviewed and unreviewed plates over the same periods.** It shows how many plates contributed to each sum, including fully rejected plates at zero grams.
 - **Count one box of identical parts in an order.** In **Recount actual parts**, choose **Whole box** to include pieces held for this line. The dialog says how many pieces reserved from free stock to leave out, and the review shows how the loose balance changes while the held stock stays put. A count below the held balance points to **Stock & issue** for a separate check.
