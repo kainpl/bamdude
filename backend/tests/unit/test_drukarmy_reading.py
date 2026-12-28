@@ -198,6 +198,13 @@ def test_a_variant_is_known_by_its_set_of_values():
 # --- files --------------------------------------------------------------------------
 
 
+def test_a_checked_maker_is_in_work_as_their_site_says():
+    # Another take of the product passed: theirs then calls the waiting one accepted.
+    assert take_facts({**take(), "state": "application"}).state == "application"
+    assert take_facts({**take(), "state": "application", "has_accepted_before": True}).state == "accepted"
+    assert take_facts({**take(), "state": "rejected", "has_accepted_before": True}).state == "rejected"
+
+
 def test_a_file():
     file = spec_files([row(quantity=4)], FACTS, None)[0]
     assert (file.da_name, file.title, file.size, file.qty) == (

@@ -33,7 +33,7 @@ from datetime import datetime, time, timezone
 from typing import Any, NoReturn
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -348,23 +348,30 @@ async def read(db: AsyncSession, user: User, project_id: int) -> None:
 
 
 async def _read_state(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
-    async def state(token: str) -> TakeFacts:
-        return take_facts(await drukarmy.take_by_id(token, take_id))
+    async def state(token: str) -> tuple[datetime, TakeFacts]:
+        return _now(), take_facts(await drukarmy.take_by_id(token, take_id))
 
-    _, facts = await ask(db, user, state)
-    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**_standing(facts)))
+    _, (asked_at, facts) = await ask(db, user, state)
+    # A slow answer never replaces one that was asked for after it, a refusal's above all.
+    older = or_(DrukArmyTake.read_at.is_(None), DrukArmyTake.read_at <= asked_at)
+    kept = update(DrukArmyTake).where(DrukArmyTake.da_id == take_id, older)
+    await db.execute(kept.values(**_standing(facts, asked_at)))
     await db.commit()
     return facts
 
 
-def _standing(facts: TakeFacts) -> dict[str, Any]:
-    """What a take's row keeps of the last reading."""
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:
+    """What a take's row keeps of the last reading, and when that reading was asked for."""
     return {
         "da_state": facts.state,
         "reserved": facts.reserved,
         "printed": facts.printed,
         "shipped": facts.shipped,
-        "read_at": datetime.now(timezone.utc).replace(tzinfo=None),
+        "read_at": asked_at,
     }
 
 
@@ -523,7 +530,7 @@ async def _make(
     row.request_id, row.request_key = facts.request_id, facts.request_key
     row.user_id, row.account_code = actor.user.id, account
     row.project_id, row.line_id = project.id, intake.line.id
-    for name, value in _standing(facts).items():
+    for name, value in _standing(facts, _now()).items():
         setattr(row, name, value)
     row.agreed, row.correction = facts.reserved, -facts.shipped
     row.da_variant_id = built.da_variant.id if built.da_variant else None

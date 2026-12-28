@@ -9,19 +9,17 @@ import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
 import { RefuseTake } from './RefuseTake';
 
-/** Coming back to the page asks DrukArmy again, but not at every glance. */
-const FRESH_MS = 30_000;
-
 /**
  * How the take of an order stands at DrukArmy. The page of who took it asks DrukArmy, everybody else
- * sees that reading. A take is corrected, shipped and given back on DrukArmy's site as well, so when
- * the order asks for another quantity this says so and offers the change: nothing changes by itself.
+ * sees that reading. A take is corrected, shipped and given back on DrukArmy's site as well, so every
+ * return to the page asks again, and when the order asks for another quantity this says so and offers
+ * the change: nothing changes by itself.
  */
-export function OrderTake({ order, block, canEdit, onCancelOrder }: {
+export function OrderTake({ order, block, canEdit, onOrderAction }: {
   order: Order;
   block: DrukArmyOrder;
   canEdit: boolean;
-  onCancelOrder: () => void;
+  onOrderAction: (action: 'cancel' | 'reopen') => void;
 }) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
@@ -31,25 +29,42 @@ export function OrderTake({ order, block, canEdit, onCancelOrder }: {
     queryKey: ['drukarmyTakeState', order.id],
     queryFn: async () => {
       const answer = await api.drukarmyReadOrder(order.id);
+      // What was kept before must not come over what was just read.
+      await queryClient.cancelQueries({ queryKey: ['drukarmyOrder', order.id] });
       queryClient.setQueryData(['drukarmyOrder', order.id], answer);
       return answer?.take ?? null;
     },
     enabled: asks,
-    staleTime: FRESH_MS,
+    staleTime: 0,
+    refetchOnWindowFocus: 'always',
     retry: false,
   });
   const { take } = block;
+  // A person may split the take over several lines of the same thing.
   const line = order.lines.find(({ id }) => id === take.line_id);
+  const lines = order.lines.filter((l) => line && l.product_id === line.product_id && l.config_key === line.config_key);
+  const ours = lines.reduce((sum, { quantity }) => sum + quantity, 0);
+  const issued = lines.reduce((sum, l) => sum + l.issued, 0);
   const change = useMutation({
     mutationFn: (lineId: number) => api.updateOrderLine(order.id, lineId, { quantity: take.wanted }),
     onSettled: () => invalidateOrderViews(queryClient),
   });
 
-  // Nothing is offered by an old reading while a new one is on its way.
-  const open = order.status === 'active' && !live.isLoading;
-  const over = open && take.wanted === 0;
-  const differs = open && take.wanted > 0 && line !== undefined && line.quantity !== take.wanted;
+  const active = order.status === 'active';
+  const over = !live.isLoading && active && take.wanted === 0;
+  // A completed order made what it made: only more than that is news.
+  const more = order.status === 'completed' && take.wanted > ours;
+  const differs = !live.isLoading && line !== undefined && take.wanted > 0 && (active ? take.wanted !== ours : more);
+  // DrukArmy takes defects off every number and does not say so. Only a take that was given back
+  // explains itself, as long as no more was issued here than DrukArmy counts as shipped.
+  const givenBack = take.state === 'cancelled' && issued <= take.shipped;
+  const maybeDefective = (over || (differs && take.wanted < ours)) && !givenBack;
   const old = !live.isLoading && !live.isSuccess;
+  const offer = !(over || differs) ? null
+    : over ? { label: t('orders.confirm.cancelYes'), run: () => onOrderAction('cancel') }
+    : !active ? { label: t('drukarmyOrder.reopen'), run: () => onOrderAction('reopen') }
+    : lines.length === 1 ? { label: t('drukarmyOrder.change', { quantity: take.wanted }), run: () => change.mutate(lines[0].id) }
+    : null; // which of the lines to change is the person's choice
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -68,19 +83,14 @@ export function OrderTake({ order, block, canEdit, onCancelOrder }: {
       {(over || differs) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 flex-1 basis-60 text-amber-700 dark:text-amber-400">
-            {over ? t('drukarmyOrder.nothingLeft') : t('drukarmyOrder.differs', { theirs: take.wanted, ours: line?.quantity })}
-            {/* A take that was given back says itself why it is smaller. */}
-            {differs && take.wanted < line.quantity && take.shipped > 0 && take.state !== 'cancelled' && (
-              <> {t('drukarmyOrder.maybeDefective')}</>
-            )}
+            {over ? t('drukarmyOrder.nothingLeft') : t('drukarmyOrder.differs', { theirs: take.wanted, ours })}
+            {maybeDefective && <> {t('drukarmyOrder.maybeDefective')}</>}
           </p>
-          {canEdit && over && (
-            <Button size="sm" variant="secondary" onClick={onCancelOrder}>{t('orders.confirm.cancelYes')}</Button>
-          )}
-          {canEdit && differs && (
-            <Button size="sm" variant="secondary" onClick={() => change.mutate(line.id)} disabled={change.isPending}>
+          {/* Nothing is done by an old reading while a new one is on its way. */}
+          {canEdit && offer && (
+            <Button size="sm" variant="secondary" onClick={offer.run} disabled={live.isFetching || change.isPending}>
               {change.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {t('drukarmyOrder.change', { quantity: take.wanted })}
+              {offer.label}
             </Button>
           )}
         </div>

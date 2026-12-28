@@ -25,7 +25,7 @@ from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
-from backend.app.services import drukarmy_catalog, drukarmy_takes, finished_stock
+from backend.app.services import drukarmy, drukarmy_catalog, drukarmy_takes, finished_stock
 from backend.tests.integration.test_drukarmy_calls import TAKES, fulfillment, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file, of
 from backend.tests.integration.test_drukarmy_connection import _connect, clock  # noqa: F401
@@ -700,6 +700,25 @@ async def test_what_is_over_there_is_said_so(farm):
     refused(await farm.refuse(901), 409, "drukarmy_nothing_left")
     assert await farm.kept(out) == ("fulfilled", 20, 20, 20, 20)
     refused(await farm.refuse(5), 404, "drukarmy_request_gone")
+
+
+async def test_a_reading_that_began_before_a_refusal_does_not_undo_it(farm, monkeypatch):
+    out = await farm.take(20)
+    real, begun, held = drukarmy.take_by_id, asyncio.Event(), asyncio.Event()
+
+    async def first_is_slow(token, take_id):
+        answer = dict(await real(token, take_id))
+        if not begun.is_set():
+            begun.set()
+            await held.wait()
+        return answer
+
+    monkeypatch.setattr(drukarmy, "take_by_id", first_is_slow)
+    late = asyncio.create_task(farm.read(out))
+    await asyncio.wait_for(begun.wait(), 10)
+    assert (await farm.refuse(901)).status_code == 204
+    held.set()
+    assert await late == await farm.kept(out) == ("cancelled", 0, 0, 0, 0)
 
 
 async def test_a_refusal_needs_the_right_to_take(farm):

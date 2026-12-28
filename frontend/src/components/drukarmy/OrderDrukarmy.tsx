@@ -91,11 +91,11 @@ function NoteText({ note }: { note: DrukArmyNote }) {
  * The DrukArmy request an order was made of: how its take stands, how far its files are, and what a
  * person should know of how the order was made.
  */
-export function OrderDrukarmy({ order, canEdit, onCancelOrder, headingLevel = 2 }: {
+export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 }: {
   order: Order;
   canEdit: boolean;
   /** Opens the page's own confirmation. */
-  onCancelOrder: () => void;
+  onOrderAction: (action: 'cancel' | 'reopen') => void;
   headingLevel?: 2 | 3;
 }) {
   const orderId = order.id;
@@ -158,7 +158,7 @@ export function OrderDrukarmy({ order, canEdit, onCancelOrder, headingLevel = 2 
       }
     >
       <div className="space-y-3">
-        <OrderTake order={order} block={data} canEdit={canEdit} onCancelOrder={onCancelOrder} />
+        <OrderTake order={order} block={data} canEdit={canEdit} onOrderAction={onOrderAction} />
         {data.files.length > 0 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">

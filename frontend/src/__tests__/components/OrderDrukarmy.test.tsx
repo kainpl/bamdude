@@ -1,6 +1,7 @@
 /** The DrukArmy block of an order: the request, how far its files are, and what a person should know. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 
 import { api, type DrukArmyNote, type DrukArmyOrder, type Order } from '../../api/client';
@@ -19,7 +20,7 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => {
 let asked = 0;
 let read = 0;
 let loads = 0;
-const cancelOrder = vi.fn();
+const onOrderAction = vi.fn();
 /** What the order answers, one read after another; the last one stays. */
 function serve(...answers: (DrukArmyOrder | null)[]) {
   server.use(
@@ -50,7 +51,7 @@ const show = (over: Partial<Order> = {}, canEdit = true) =>
     <OrderDrukarmy
       order={makeOrder({ id: 12, lines: [makeLine({ id: 10, quantity: 20 })], ...over })}
       canEdit={canEdit}
-      onCancelOrder={cancelOrder}
+      onOrderAction={onOrderAction}
     />,
   );
 const files = (...states: Partial<DrukArmyOrder['files'][number]>[]) => ({
@@ -63,7 +64,7 @@ beforeEach(() => {
   asked = 0;
   read = 0;
   loads = 0;
-  cancelOrder.mockReset();
+  onOrderAction.mockReset();
   // Without `drukarmy:auth` nothing is asked of PrintArmy: the tests of the state grant it.
   auth.granted = new Set(['orders:read', 'library:upload', 'library:read_all']);
 });
@@ -262,7 +263,6 @@ describe('OrderDrukarmy: how the take stands', () => {
     const change = await screen.findByRole('button', { name: 'Change to 10' });
     const shown = await block();
     expect(shown).toHaveTextContent('By PrintArmy this order needs 10, and it asks for 20.');
-    expect(shown).not.toHaveTextContent('defective');
     expect(update).not.toHaveBeenCalled();
     fireEvent.click(change);
     await waitFor(() => expect(update).toHaveBeenCalledWith(12, 10, { quantity: 10 }));
@@ -277,9 +277,14 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('cannot go below what is issued (12)');
   });
 
-  it('warns that a smaller number may be what the recipient found defective', async () => {
+  it.each<[string, Partial<DrukArmyOrder['take']>]>([
+    ['a part of what was shipped', { state: 'fulfilled', reserved: 17, printed: 17, shipped: 17, wanted: 17 }],
+    // DrukArmy forgets such a parcel: nothing says any more that something was shipped.
+    ['the only parcel of a take in work', { reserved: 10, printed: 0, shipped: 0, wanted: 10 }],
+    ['everything', { state: 'fulfilled', reserved: 0, printed: 0, shipped: 0, wanted: 0 }],
+  ])('warns that the recipient may have found %s defective', async (_what, take) => {
     serve(ORDER);
-    live(stands({ state: 'fulfilled', reserved: 17, printed: 17, shipped: 17, wanted: 17 }));
+    live(stands(take));
     show();
     expect(await screen.findByText(/PrintArmy also counts less when the recipient found some defective/)).toBeInTheDocument();
   });
@@ -288,10 +293,10 @@ describe('OrderDrukarmy: how the take stands', () => {
     serve(ORDER);
     live(stands({ state: 'cancelled', reserved: 0, printed: 0, shipped: 0, wanted: 0, can_refuse: false }));
     show();
-    expect(await screen.findByText('PrintArmy expects nothing more from this order.')).toBeInTheDocument();
+    expect((await screen.findByText(/^PrintArmy expects/)).textContent).toBe('PrintArmy expects nothing more from this order.');
     expect(screen.queryByRole('button', { name: REFUSE })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
-    expect(cancelOrder).toHaveBeenCalledTimes(1);
+    expect(onOrderAction.mock.calls).toEqual([['cancel']]);
   });
 
   it('offers what was shipped before the refusal, without a word of defects', async () => {
@@ -302,8 +307,90 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await block()).not.toHaveTextContent('defective');
   });
 
+  it('warns of defects after a refusal too when more was issued than PrintArmy counts', async () => {
+    serve(ORDER);
+    live(stands({ state: 'cancelled', reserved: 3, printed: 3, shipped: 3, wanted: 3, can_refuse: false }));
+    show({ lines: [makeLine({ id: 10, quantity: 5, issued: 5 })] });
+    expect(await screen.findByText(/found some defective/)).toBeInTheDocument();
+  });
+
+  it('counts every line of the same thing, and leaves a split quantity to its person', async () => {
+    serve(ORDER);
+    live(stands({ wanted: 20 }));
+    const other = [makeLine({ id: 12, product_id: 2, quantity: 50 }), makeLine({ id: 13, config_key: 'big', quantity: 50 })];
+    const { unmount } = show({ lines: [makeLine({ id: 10, quantity: 12 }), makeLine({ id: 11, quantity: 8 }), ...other] });
+    expect(await screen.findByText(/^In work/)).toBeInTheDocument();
+    await waitFor(() => expect(read).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await block()).not.toHaveTextContent('By PrintArmy');
+    unmount();
+    show({ lines: [makeLine({ id: 10, quantity: 12 }), makeLine({ id: 11, quantity: 6 }), ...other] });
+    expect(await screen.findByText('By PrintArmy this order needs 20, and it asks for 18.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Change to/ })).toBeNull();
+  });
+
+  it('offers to reopen a completed order when more was taken on the site', async () => {
+    serve(ORDER);
+    live(stands({ reserved: 30, printed: 20, shipped: 20, wanted: 30 }));
+    const { unmount } = show({ status: 'completed' });
+    expect(await screen.findByText('By PrintArmy this order needs 30, and it asks for 20.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Change to/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen the order' }));
+    expect(onOrderAction.mock.calls).toEqual([['reopen']]);
+    unmount();
+    // Less than was made is what a recipient's defects look like: the order stays closed.
+    live(stands({ state: 'fulfilled', reserved: 17, shipped: 17, wanted: 17 }));
+    show({ status: 'completed' });
+    expect(await screen.findByText(/^Done · 17 taken/)).toBeInTheDocument();
+    expect(await block()).not.toHaveTextContent('By PrintArmy');
+  });
+
+  it('asks again at every return to the page, and offers nothing until the answer is there', async () => {
+    serve(stands({ wanted: 10 }));
+    live(stands({ wanted: 10 }));
+    show();
+    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
+    let answer: () => void = () => {};
+    server.use(
+      http.post('/api/v1/drukarmy/orders/12/read', async () => {
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return HttpResponse.json(stands({ wanted: 16 }));
+      }),
+    );
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change to 10' })).toBeDisabled());
+    answer();
+    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeEnabled();
+    focusManager.setFocused(undefined);
+  });
+
+  it('does not let what was kept before come over what was just read', async () => {
+    serve(stands({ wanted: 10 }));
+    live(stands({ wanted: 10 }));
+    show();
+    expect(await screen.findByRole('button', { name: 'Change to 10' })).toBeEnabled();
+    let answer: () => void = () => {};
+    let slow = 0;
+    server.use(
+      http.get('/api/v1/drukarmy/orders/12', async () => {
+        slow += 1;
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return HttpResponse.json(stands({ wanted: 10 }));
+      }),
+    );
+    live(stands({ wanted: 16 }));
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    expect(await screen.findByRole('button', { name: 'Change to 16' })).toBeInTheDocument();
+    expect(slow).toBe(1);
+    answer();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.getByRole('button', { name: 'Change to 16' })).toBeInTheDocument();
+    focusManager.setFocused(undefined);
+  });
+
   it.each<[string, Partial<Order>, boolean]>([
-    ['the order is closed', { status: 'completed' }, true],
+    ['the order is completed', { status: 'completed' }, true],
+    ['the order is cancelled', { status: 'cancelled' }, true],
     ['the reader may not change orders', {}, false],
   ])('leaves the order alone when %s', async (_why, over, canEdit) => {
     serve(ORDER);
@@ -338,6 +425,6 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(refused).toBe(1);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(update).not.toHaveBeenCalled();
-    expect(cancelOrder).not.toHaveBeenCalled();
+    expect(onOrderAction).not.toHaveBeenCalled();
   });
 });

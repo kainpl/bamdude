@@ -84,9 +84,13 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
     code = _str(product.get("code"))
     if take_id is None or request_id is None or reserved is None or code is None:
         raise drukarmy.DrukArmyError("take: answered without its number, request, quantity or product")
+    state = _str(raw.get("state")) or ""
+    # Whose earlier take of the product passed the check prints at once: their site says "accepted" too.
+    if state == "application" and raw.get("has_accepted_before") is True:
+        state = "accepted"
     return TakeFacts(
         take_id=take_id,
-        state=_str(raw.get("state")) or "",
+        state=state,
         archived=raw.get("archived") is True,
         request_id=request_id,
         request_key=_str(request.get("request_key")),

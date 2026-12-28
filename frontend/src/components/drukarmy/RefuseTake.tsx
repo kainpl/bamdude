@@ -32,6 +32,7 @@ export function RefuseTake({ takeId, left, ordered = false }: { takeId: number; 
           title={t('drukarmyTake.refuseTitle')}
           message={[t('drukarmyTake.refuseBody', { left }), ordered && t('drukarmyTake.refuseOrderStays')].filter(Boolean).join(' ')}
           confirmText={t('drukarmyTake.refuse')}
+          cancelText={t('drukarmyTake.refuseNo')}
           isLoading={refuse.isPending}
           onConfirm={() => refuse.mutate()}
           onCancel={() => setAsked(false)}

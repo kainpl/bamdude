@@ -73,6 +73,8 @@ describe('UntakenOrders', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
     expect(dialog).toHaveTextContent('15 not shipped yet go back to the request');
     expect(dialog).not.toHaveTextContent('order');
+    // «Cancel» beside a refusal would say either.
+    expect(within(dialog).getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Keep the request', 'Give the request back']);
     expect(refused).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Give the request back' }));
     await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
