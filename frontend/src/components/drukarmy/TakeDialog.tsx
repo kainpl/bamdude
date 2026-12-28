@@ -149,18 +149,18 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
       pending={send.isPending}
       error={alert}
       onClose={onClose}
+      // On the left, for the others wrap on a phone: never where the pressed button was, so a second tap takes nothing.
+      summary={latest && (
+        <Button variant="secondary" onClick={takeMore} disabled={!quantityReads}>
+          {t('drukarmyTake.more', { quantity })}
+        </Button>
+      )}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={send.isPending}>
             {/* What was taken stays taken. */}
             {t(request && takeId !== null ? 'common.close' : 'common.cancel')}
           </Button>
-          {/* Never where the pressed button was: a second click of it takes nothing. */}
-          {latest && (
-            <Button variant="secondary" onClick={takeMore} disabled={!quantityReads}>
-              {t('drukarmyTake.more', { quantity })}
-            </Button>
-          )}
           <Button onClick={act} disabled={send.isPending || (takeId === null && !latest && !quantityReads)}>
             {send.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {action}

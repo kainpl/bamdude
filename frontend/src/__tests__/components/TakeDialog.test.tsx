@@ -147,7 +147,6 @@ describe('TakeDialog', () => {
     fireEvent.click(await button('Take to print'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came/);
     fireEvent.click(await button('Retry'));
-    // Where the pressed button was there is one that takes nothing: a second click does no harm.
     fireEvent.click(await button('Open order'));
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
     expect(sent.map(({ to }) => to)).toEqual(['take', 'take']);
@@ -182,7 +181,10 @@ describe('TakeDialog', () => {
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.click(await button('Take to print'));
-    await button('Take 4 more');
+    // Apart from the others, on the left: on a phone a second tap of the pressed button must not find it.
+    const more = await button('Take 4 more');
+    const names = within(more.closest('[data-workshop-dialog-footer]') as HTMLElement).getAllByRole('button');
+    expect(names.map(({ textContent }) => textContent)).toEqual(['Take 4 more', 'Cancel', 'Open order']);
     fireEvent.change(await quantity(), { target: { value: '3' } });
     expect(await button('Take 3 more')).toBeDisabled();
     fireEvent.change(await quantity(), { target: { value: '7' } });
