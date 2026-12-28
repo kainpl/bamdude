@@ -56,6 +56,7 @@ class TakeFacts:
     variant_sku: str | None
     materials: Mapping[int, str]
     infill_type_id: int | None
+    rated: bool  # a recipient has rated a shipment
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,10 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
             if (number := _int(entry.get("id"))) is not None and (name := _str(entry.get("name")))
         },
         infill_type_id=_int(product.get("product_infill_type_id")),
+        rated=any(
+            _str(_dict(report).get("quality")) not in (None, "unknown")
+            for report in _list(raw.get("fulfillment_reports"))
+        ),
     )
 
 

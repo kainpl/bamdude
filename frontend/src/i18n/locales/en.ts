@@ -5093,7 +5093,6 @@ export default {
     differs: 'By PrintArmy this order needs {{theirs}}, and it asks for {{ours}}.',
     change: 'Change to {{quantity}}',
     reopen: 'Reopen the order',
-    maybeDefective: 'PrintArmy also counts less when the recipient found some defective; then leave the order as it is.',
     nothingLeft: 'PrintArmy expects nothing more from this order.',
     loaded: 'Files: {{ready}} of {{total}} loaded',
     takerGone: 'The person who took this request was deleted from BamDude, so it is not known where its files are in the library.',

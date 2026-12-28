@@ -655,6 +655,19 @@ async def test_what_went_out_before_the_order_is_not_asked_of_it(farm):
     assert (await farm.read(out))[-1] == 0
 
 
+async def test_the_order_knows_when_its_shipment_was_rated(farm):
+    out = await farm.take(20)
+    path = f"{API}/orders/{out['project_id']}"
+    sent = {"id": 7, "quality": "unknown", "quantity_sent": 20}
+    farm.there(901, state="fulfilled", printed=20, shipped=20, fulfillment_reports=[sent])
+    assert farm.said(await farm.client.post(f"{path}/read"))["take"]["rated"] is False
+    # PrintArmy takes what was found defective off all of its numbers.
+    left = dict.fromkeys(("reserved", "printed", "shipped"), 14)
+    farm.there(901, **left, fulfillment_reports=[{**sent, "quality": "mediocre", "quantity_sent": 14}])
+    assert farm.said(await farm.client.post(f"{path}/read"))["take"]["rated"] is True
+    assert farm.said(await farm.client.get(path))["take"]["rated"] is True
+
+
 async def test_a_refused_take_leaves_its_order_with_nothing_to_print(farm):
     out = await farm.take(20)
     assert (await farm.refuse(901)).status_code == 204

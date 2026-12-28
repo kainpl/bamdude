@@ -54,25 +54,27 @@ export function OrderTake({ order, block, canEdit, onOrderAction }: {
   const lines = order.lines.filter((l) => line && l.product_id === line.product_id && l.config_key === line.config_key);
   const ours = lines.reduce((sum, { quantity }) => sum + quantity, 0);
   const issued = lines.reduce((sum, l) => sum + l.issued, 0);
+  const active = order.status === 'active';
+  const givenBack = take.state === 'cancelled';
+  // What was issued of an order stays issued, whatever the recipient thought of it.
+  const wanted = givenBack ? Math.max(take.wanted, issued) : take.wanted;
+  // Once a shipment was rated, a smaller number is what the recipient found defective: DrukArmy takes
+  // that off by itself, and whoever shipped owes nothing for it. Before that it is a person's correction.
+  const settled = take.rated && !givenBack;
+  const over = !live.isLoading && active && wanted === 0 && !settled;
+  const fewer = active && wanted < ours && !settled;
+  // A completed order made what it made: only more than that, and still to ship, is news.
+  const more = wanted > ours && (active || (order.status === 'completed' && take.reserved > take.shipped));
+  const differs = !live.isLoading && line !== undefined && wanted > 0 && (more || fewer);
   const change = useMutation({
-    mutationFn: (lineId: number) => api.updateOrderLine(order.id, lineId, { quantity: take.wanted }),
+    mutationFn: (lineId: number) => api.updateOrderLine(order.id, lineId, { quantity: wanted }),
     onSettled: () => invalidateOrderViews(queryClient),
   });
-
-  const active = order.status === 'active';
-  const over = !live.isLoading && active && take.wanted === 0;
-  // A completed order made what it made: only more than that, and still to ship, is news.
-  const more = order.status === 'completed' && take.wanted > ours && take.reserved > take.shipped;
-  const differs = !live.isLoading && line !== undefined && take.wanted > 0 && (active ? take.wanted !== ours : more);
-  // DrukArmy takes defects off every number and does not say so. Only a take that was given back
-  // explains itself: it wants what was shipped of this order, unless more was issued here.
-  const givenBack = take.state === 'cancelled' && issued <= take.wanted;
-  const maybeDefective = (over || (differs && take.wanted < ours)) && !givenBack;
   const old = !live.isLoading && !live.isSuccess;
   const offer = !(over || differs) ? null
     : over ? { label: t('orders.confirm.cancelYes'), run: () => onOrderAction('cancel') }
     : !active ? { label: t('drukarmyOrder.reopen'), run: () => onOrderAction('reopen') }
-    : lines.length === 1 ? { label: t('drukarmyOrder.change', { quantity: take.wanted }), run: () => change.mutate(lines[0].id) }
+    : lines.length === 1 ? { label: t('drukarmyOrder.change', { quantity: wanted }), run: () => change.mutate(lines[0].id) }
     : null; // which of the lines to change is the person's choice
   return (
     <div className="space-y-2 text-sm">
@@ -92,8 +94,7 @@ export function OrderTake({ order, block, canEdit, onOrderAction }: {
       {(over || differs) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 flex-1 basis-60 text-amber-700 dark:text-amber-400">
-            {over ? t('drukarmyOrder.nothingLeft') : t('drukarmyOrder.differs', { theirs: take.wanted, ours })}
-            {maybeDefective && <> {t('drukarmyOrder.maybeDefective')}</>}
+            {over ? t('drukarmyOrder.nothingLeft') : t('drukarmyOrder.differs', { theirs: wanted, ours })}
           </p>
           {/* Nothing is done by an old reading while a new one is on its way. */}
           {canEdit && offer && (

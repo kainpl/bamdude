@@ -306,6 +306,8 @@ class DrukArmyOrderTake(BaseModel):
     #: The order's line, and the quantity the take asks of it now; 0 – nothing is left for the order.
     line_id: int | None
     wanted: int
+    #: A recipient has rated a shipment, so a smaller number may be what they found defective.
+    rated: bool
     #: It is not over, and this person may give it back.
     can_refuse: bool
 

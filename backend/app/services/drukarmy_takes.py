@@ -373,6 +373,7 @@ def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:
         "reserved": facts.reserved,
         "printed": facts.printed,
         "shipped": facts.shipped,
+        "rated": facts.rated,
         "read_at": asked_at,
     }
 
@@ -639,6 +640,7 @@ async def block(
             read_at=row.read_at,
             line_id=row.line_id,
             wanted=max(0, row.reserved + row.correction),
+            rated=bool(row.rated),
             can_refuse=mine and row.da_state not in _OVER,
         ),
         files=files,

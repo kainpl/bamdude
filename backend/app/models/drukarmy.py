@@ -185,6 +185,8 @@ class DrukArmyTake(Base):
     reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
     printed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     shipped: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: A recipient has rated a shipment: DrukArmy may have taken defects off its numbers.
+    rated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     #: The quantity both sides stood at when they last agreed, and how much the order's line differs from it.
     agreed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     correction: Mapped[int | None] = mapped_column(Integer, nullable=True)

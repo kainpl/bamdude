@@ -205,6 +205,13 @@ def test_a_checked_maker_is_in_work_as_their_site_says():
     assert take_facts({**take(), "state": "rejected", "has_accepted_before": True}).state == "rejected"
 
 
+def test_whether_a_recipient_has_rated_a_shipment():
+    assert take_facts(take()).rated is False
+    sent, rated = {"id": 1, "quality": "unknown"}, {"id": 2, "quality": "mediocre"}
+    assert take_facts({**take(), "fulfillment_reports": [sent, {"id": 3}, None]}).rated is False
+    assert take_facts({**take(), "fulfillment_reports": [sent, rated]}).rated is True
+
+
 def test_a_file():
     file = spec_files([row(quantity=4)], FACTS, None)[0]
     assert (file.da_name, file.title, file.size, file.qty) == (

@@ -352,10 +352,11 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
-    """m331 on a database of the version before it, against ``create_all``: columns, uniqueness, indexes."""
+    """m331 and m332 on a database of the version before them, against ``create_all``: columns, uniqueness,
+    indexes."""
     from sqlalchemy import inspect
 
-    from backend.app.migrations import m331_drukarmy_takes as m331
+    from backend.app.migrations import m331_drukarmy_takes as m331, m332_drukarmy_take_rated as m332
 
     # The migration helpers ask the configured dialect, as in a running install.
     monkeypatch.setattr(settings, "database_url", test_engine.url.render_as_string(hide_password=False))
@@ -399,8 +400,9 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         for table in tables:
             await conn.exec_driver_sql(f"DROP TABLE {table}")
         await conn.exec_driver_sql("ALTER TABLE product_parts DROP COLUMN print_params")
-        await m331.upgrade(conn)
-        await m331.upgrade(conn)
+        for _ in range(2):
+            await m331.upgrade(conn)
+            await m332.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
     json_text = "JSON" if conn.dialect.name == "postgresql" else "TEXT"

@@ -277,49 +277,62 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('cannot go below what is issued (12)');
   });
 
+  // PrintArmy takes defects off its own numbers; whoever shipped has done their part.
   it.each<[string, Partial<DrukArmyOrder['take']>]>([
-    ['a part of what was shipped', { state: 'fulfilled', reserved: 17, printed: 17, shipped: 17, wanted: 17 }],
-    // DrukArmy forgets such a parcel: nothing says any more that something was shipped.
-    ['the only parcel of a take in work', { reserved: 10, printed: 0, shipped: 0, wanted: 10 }],
-    ['everything', { state: 'fulfilled', reserved: 0, printed: 0, shipped: 0, wanted: 0 }],
-  ])('warns that the recipient may have found %s defective', async (_what, take) => {
-    serve(ORDER);
-    live(stands(take));
+    ['a part of it', { state: 'fulfilled', reserved: 17, printed: 17, shipped: 17, wanted: 17 }],
+    ['all of it', { state: 'fulfilled', reserved: 0, printed: 0, shipped: 0, wanted: 0 }],
+    ['a part of the first lot', { reserved: 18, printed: 8, shipped: 8, wanted: 18 }],
+    ['the whole first lot', { reserved: 10, printed: 0, shipped: 0, wanted: 10 }],
+  ])('asks nothing of the order when the recipient found %s defective', async (_what, take) => {
+    const rated = stands({ ...take, rated: true });
+    serve(rated);
+    live(rated);
     show();
-    expect(await screen.findByText(/PrintArmy also counts less when the recipient found some defective/)).toBeInTheDocument();
+    await waitFor(() => expect(read).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(await block()).toHaveTextContent(`${take.reserved} taken · ${take.printed} printed · ${take.shipped} shipped`);
+    expect(await block()).not.toHaveTextContent(/By PrintArmy|PrintArmy expects/);
+    expect(screen.queryByRole('button', { name: /^Change to|^Cancel order/ })).toBeNull();
+  });
+
+  it('still says when more was taken after a shipment was rated', async () => {
+    serve(ORDER);
+    live(stands({ reserved: 30, printed: 20, shipped: 20, wanted: 30, rated: true }));
+    show();
+    expect(await screen.findByRole('button', { name: 'Change to 30' })).toBeInTheDocument();
   });
 
   it('offers to cancel the order when nothing is left of the take', async () => {
     serve(ORDER);
     live(stands({ state: 'cancelled', reserved: 0, printed: 0, shipped: 0, wanted: 0, can_refuse: false }));
     show();
-    expect((await screen.findByText(/^PrintArmy expects/)).textContent).toBe('PrintArmy expects nothing more from this order.');
+    expect(await screen.findByText('PrintArmy expects nothing more from this order.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: REFUSE })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
     expect(onOrderAction.mock.calls).toEqual([['cancel']]);
   });
 
-  it('offers what was shipped before the refusal, without a word of defects', async () => {
+  it('says that nothing is left when the line is gone too', async () => {
     serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 5, printed: 5, shipped: 5, wanted: 5, can_refuse: false }));
+    live(stands({ state: 'cancelled', reserved: 0, printed: 0, shipped: 0, wanted: 0, line_id: null, can_refuse: false }));
+    show({ lines: [] });
+    expect(await screen.findByText('PrintArmy expects nothing more from this order.')).toBeInTheDocument();
+  });
+
+  it.each([false, true])('offers what was shipped before the refusal, rated: %s', async (rated) => {
+    serve(ORDER);
+    live(stands({ state: 'cancelled', reserved: 5, printed: 5, shipped: 5, wanted: 5, rated, can_refuse: false }));
     show();
     expect(await screen.findByRole('button', { name: 'Change to 5' })).toBeInTheDocument();
-    expect(await block()).not.toHaveTextContent('defective');
   });
 
-  it('warns of defects after a refusal too when more was issued than PrintArmy counts', async () => {
-    serve(ORDER);
-    live(stands({ state: 'cancelled', reserved: 3, printed: 3, shipped: 3, wanted: 3, can_refuse: false }));
-    show({ lines: [makeLine({ id: 10, quantity: 5, issued: 5 })] });
-    expect(await screen.findByText(/found some defective/)).toBeInTheDocument();
-  });
-
-  it('sets what was shipped before the order apart from what was issued of it', async () => {
+  it('never offers less than was issued of the order after a refusal', async () => {
     serve(ORDER);
     // 10 of 30 went out before the order was made; 5 of its own were issued and found defective.
-    live(stands({ state: 'cancelled', reserved: 10, printed: 10, shipped: 10, wanted: 0, can_refuse: false }));
+    live(stands({ state: 'cancelled', reserved: 10, printed: 10, shipped: 10, wanted: 0, rated: true, can_refuse: false }));
     show({ lines: [makeLine({ id: 10, quantity: 20, issued: 5 })] });
-    expect(await screen.findByText(/found some defective/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Change to 5' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
   });
 
   it('counts every line of the same thing, and leaves a split quantity to its person', async () => {

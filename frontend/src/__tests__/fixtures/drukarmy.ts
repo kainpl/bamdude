@@ -65,7 +65,7 @@ export const ORDER: DrukArmyOrder = {
   options,
   taken_by: 'ira',
   mine: true,
-  take: { take_id: 900, state: 'accepted', reserved: 20, printed: 7, shipped: 5, read_at: '2026-12-01T10:00:00', line_id: 10, wanted: 20, can_refuse: true },
+  take: { take_id: 900, state: 'accepted', reserved: 20, printed: 7, shipped: 5, read_at: '2026-12-01T10:00:00', line_id: 10, wanted: 20, rated: false, can_refuse: true },
   files: [
     { ...file, name: 'case.stl', qty: 1, state: 'ready', library_file_id: 71 },
     { ...file, name: 'bush.stl', qty: 4, state: 'ready', library_file_id: null },
