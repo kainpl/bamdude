@@ -926,6 +926,13 @@ class ProductPartVariantOut(BaseModel):
     options: list[str]
 
 
+class OwnCountOut(BaseModel):
+    """A part's own count beside one of its options (spec drukarmy-orders, §3): «600 – 8»."""
+
+    option: str
+    qty: int
+
+
 class StockBalanceOut(BaseModel):
     """One counted part and what is on the shelf for it.
 
@@ -946,6 +953,9 @@ class StockBalanceOut(BaseModel):
     #: WS-13 E1 ST4 — the groups the part is bound in and its values there, in the
     #: groups' order; ``[]`` for a part in every configuration.
     variants: list[ProductPartVariantOut] = []
+    #: The part's own counts beside its options, in the group's order; ``qty_per_unit`` is
+    #: the general count, for every option without one.
+    own_counts: list[OwnCountOut] = []
     #: The part's picture (spec part-thumbnails §11.3) -- filled by ``part_images.fill`` after the
     #: answer is built; ``None`` where the route is not one that shows pictures.
     image: PartImageRef | None = None

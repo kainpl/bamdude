@@ -10,7 +10,7 @@ single writer is ``services/part_stock.py``.
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Literal
 
-from sqlalchemy import exists, func, or_, select, union
+from sqlalchemy import Row, exists, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.finished_stock import StockItem, StockItemMovement
@@ -19,7 +19,7 @@ from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
-from backend.app.schemas.product import KitsByOptionOut, ProductPartVariantOut, StockMovementOut
+from backend.app.schemas.product import KitsByOptionOut, OwnCountOut, ProductPartVariantOut, StockMovementOut
 from backend.app.schemas.stock_batches import PickablePage, PickableProduct, PickableRow
 from backend.app.services import part_stock, product_skus
 from backend.app.services.entity_codes import id_from_query
@@ -82,18 +82,12 @@ async def kits_by_option(
     return out
 
 
-async def binding_labels(db: AsyncSession, parts: Iterable[ProductPart]) -> dict[int, list[ProductPartVariantOut]]:
-    """``part_id → [{group, options}]`` for the parts a page shows — one statement.
-
-    A part bound across several groups names each group once, with the values it takes
-    there (spec product-part-variant-combinations): groups in their position order, the
-    values in their group's. A part with no binding is absent (the caller's ``[]``). The
-    parts' ``option_links`` must be loaded (any query of ``ProductPart`` loads them)."""
-    bound = {part.id: {link.option_id for link in part.option_links} for part in parts}
-    option_ids = set().union(*bound.values()) if bound else set()
+async def _options_in_order(db: AsyncSession, option_ids: set[int]) -> Sequence[Row]:
+    """``(option id, group id, group name, option name)`` of the options asked for: the groups
+    in their position order, the values in their group's."""
     if not option_ids:
-        return {}
-    rows = (
+        return []
+    return (
         await db.execute(
             select(ProductVariantOption.id, ProductVariantGroup.id, ProductVariantGroup.name, ProductVariantOption.name)
             .join(ProductVariantGroup, ProductVariantGroup.id == ProductVariantOption.group_id)
@@ -106,6 +100,29 @@ async def binding_labels(db: AsyncSession, parts: Iterable[ProductPart]) -> dict
             )
         )
     ).all()
+
+
+async def own_count_labels(db: AsyncSession, parts: Iterable[ProductPart]) -> dict[int, list[OwnCountOut]]:
+    """``part_id → [{option, qty}]`` for the parts that have their own count beside an option
+    (spec drukarmy-orders, §3), in the group's order — one statement. A part without one is
+    absent (the caller's ``[]``)."""
+    own = {part.id: counts for part in parts if (counts := part.own_counts)}
+    rows = await _options_in_order(db, {option_id for counts in own.values() for option_id in counts})
+    return {
+        part_id: [OwnCountOut(option=name, qty=counts[oid]) for oid, _gid, _group, name in rows if oid in counts]
+        for part_id, counts in own.items()
+    }
+
+
+async def binding_labels(db: AsyncSession, parts: Iterable[ProductPart]) -> dict[int, list[ProductPartVariantOut]]:
+    """``part_id → [{group, options}]`` for the parts a page shows — one statement.
+
+    A part bound across several groups names each group once, with the values it takes
+    there (spec product-part-variant-combinations): groups in their position order, the
+    values in their group's. A part with no binding is absent (the caller's ``[]``). The
+    parts' ``option_links`` must be loaded (any query of ``ProductPart`` loads them)."""
+    bound = {part.id: {link.option_id for link in part.option_links} for part in parts}
+    rows = await _options_in_order(db, set().union(*bound.values()))
     out: dict[int, list[ProductPartVariantOut]] = {}
     for part_id, options in bound.items():
         names: dict[tuple[int, str], list[str]] = {}  # insertion order = the groups' order

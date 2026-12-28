@@ -146,6 +146,9 @@ async def get_product(db, access, args: ProductIdInput, request_id):
                 "name": part.name,
                 "kind": part.kind,
                 "qty_per_unit": standard_per(part),
+                "own_counts": [
+                    {"option_id": option_id, "qty": qty} for option_id, qty in sorted(part.own_counts.items())
+                ],
                 "extra_percent": part.extra_percent,
                 "unit_price": part.unit_price,
                 "ignored": part.ignored,

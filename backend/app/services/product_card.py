@@ -78,6 +78,7 @@ from backend.app.services import part_images, product_variants
 from backend.app.services.library_folder_access import FolderActor
 from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.library_ingest import external_hash_is_stale, find_reusable_row, read_access
+from backend.app.services.line_config import MAX_COUNT
 from backend.app.services.order_metrics import grouped_figures, units_delivered
 from backend.app.services.part_names import canonicalize, name_key
 from backend.app.services.product_composition import purchased_name_key
@@ -640,6 +641,13 @@ def _part_variants(part: Any, pairs: list[tuple[int, list[str]]]) -> list[list[s
     return [list(pair) for option_id, pair in pairs if option_id in bound]
 
 
+def _part_variant_counts(part: Any, pairs: list[tuple[int, list[str]]]) -> list[list]:
+    """A part's own counts as ``[group, option, qty]`` (spec drukarmy-orders, §3) — only the
+    options that have one, in the same order as its bindings."""
+    own = part.own_counts
+    return [[*pair, own[option_id]] for option_id, pair in pairs if option_id in own]
+
+
 def imported_mark(raw: dict, kind: str, qty: int) -> bool:
     """«Не рахувати» of an imported part (spec workshop-order-issue-followups, rule 34).
 
@@ -652,7 +660,10 @@ def imported_mark(raw: dict, kind: str, qty: int) -> bool:
 
 
 def _part_manifest(
-    part: Any, variants: list[list[str]] | None = None, exported_photos: frozenset | set = frozenset()
+    part: Any,
+    variants: list[list[str]] | None = None,
+    exported_photos: frozenset | set = frozenset(),
+    variant_counts: list[list] | None = None,
 ) -> dict:
     return {
         "kind": part.kind,
@@ -670,6 +681,9 @@ def _part_manifest(
         # Every ``[group, option]`` the part is bound to; an archive written before parts
         # took several values carried one pair as ``"variant"`` (still read on import).
         "variants": list(variants or []),
+        # ``[group, option, qty]`` for each option the part has its own count beside; an
+        # archive without the key imports with none.
+        "variant_counts": list(variant_counts or []),
         "image": part_images.manifest_entry(part, exported_photos),  # spec part-thumbnails §10.3
     }
 
@@ -873,7 +887,7 @@ async def export_zip(db: AsyncSession, product: Any, *, visible=None) -> ExportA
             "design_id": product.design_id,
         },
         [
-            _part_manifest(p, _part_variants(p, option_pairs), exported_photos)
+            _part_manifest(p, _part_variants(p, option_pairs), exported_photos, _part_variant_counts(p, option_pairs))
             for p in sorted(product.parts, key=lambda p: (p.sort_order, p.id))
         ],
         variant_groups,
@@ -1282,7 +1296,9 @@ async def import_zip(
                     option_links=[],
                 )
                 # Through the one binding writer; the part is new, so nothing freezes.
-                await product_variants.set_part_options(db, new, _variants_of(raw, option_by_pair))
+                bound = _variants_of(raw, option_by_pair)
+                own = _own_counts_of(raw, option_by_pair, bound) if qty else {}
+                await product_variants.set_part_options(db, new, bound, own)
                 db.add(new)
                 pairs.append((new, raw.get("image")))
             await db.flush()
@@ -1436,6 +1452,28 @@ def _variants_of(raw_part: dict, option_by_pair: dict[tuple[str, str], int]) -> 
         pairs = [raw_part.get("variant")]
     found = (_variant_of(pair, option_by_pair) for pair in pairs)
     return list(dict.fromkeys(option_id for option_id in found if option_id is not None))
+
+
+def _own_counts_of(raw_part: dict, option_by_pair: dict[tuple[str, str], int], bound: list[int]) -> dict[int, int]:
+    """A manifest part's own counts (spec drukarmy-orders, §3) as the binding writer takes
+    them. What it would refuse is dropped here, so a hand-made file never fails on a count:
+    an option the part is not bound to, a count that is no whole number from 1 to 9999, a
+    second group beside the first one named."""
+    entries = raw_part.get("variant_counts")
+    own: dict[int, int] = {}
+    group = None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, list) or len(entry) != 3:
+            continue
+        option_id, qty = _variant_of(entry[:2], option_by_pair), entry[2]
+        if option_id not in bound or type(qty) is not int or not 1 <= qty <= MAX_COUNT:
+            continue
+        named = variant_key(entry[0])
+        if group is None:
+            group = named
+        if named == group:
+            own.setdefault(option_id, qty)
+    return own
 
 
 async def _ingest_into_library(

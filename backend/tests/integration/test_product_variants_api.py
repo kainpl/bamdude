@@ -702,3 +702,52 @@ async def test_a_merged_part_keeps_the_targets_own_counts(committing_client, jar
     assert r.status_code == 200, r.text
     assert r.json()["variant_option_counts"] == {str(jar.w600): 8}
     assert r.json()["qty_per_unit"] == 1
+
+
+@pytest.mark.asyncio
+async def test_zip_roundtrip_keeps_the_own_counts(committing_client, jar, legacy_zip):
+    await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, jar.screw, counts={jar.w600: 8})
+    exported = await committing_client.get(f"/api/v1/products/{jar.id}/export")
+    assert exported.status_code == 200, exported.text
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(exported.content)).read("product.json").decode("utf-8"))
+    by_name = {p["name"]: p for p in manifest["parts"]}
+    assert by_name["screw cap"]["variant_counts"] == [["Weight", "600", 8]]
+    assert by_name["body 400 solid"]["variant_counts"] == []
+
+    product = await _import(committing_client, exported.content)
+    names = _options_by_name(product)
+    assert _named(product, "screw cap")["variant_option_counts"] == {str(names[("Weight", "600")]): 8}
+    # An archive written before the counts has no key: the bindings come, the counts do not.
+    old = await _import(committing_client, legacy_zip)
+    assert [p["variant_option_counts"] for p in old["parts"]] == [{}, {}, {}]
+
+
+@pytest.mark.asyncio
+async def test_an_import_drops_a_count_that_cannot_be(committing_client, jar):
+    """A hand-made manifest never fails on a count: the part comes with what stands."""
+    await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, jar.screw, counts={jar.w600: 8})
+    await _own(committing_client, jar, jar.body_400_solid, jar.w400, counts={jar.w400: 2})
+    exported = await committing_client.get(f"/api/v1/products/{jar.id}/export")
+
+    async def cap_counts(counts, qty: int = 1) -> dict:
+        def change(manifest: dict) -> None:
+            for part in manifest["parts"]:
+                if part["name"] == "screw cap":
+                    part["variant_counts"], part["qty_per_unit"] = counts, qty
+
+        product = await _import(committing_client, _rewrite_manifest(exported.content, change))
+        assert len(_named(product, "screw cap")["variant_option_ids"]) == 3
+        assert len(_named(product, "body 400 solid")["variant_option_counts"]) == 1
+        names = {option_id: name for name, option_id in _options_by_name(product).items()}
+        return {names[int(o)]: n for o, n in _named(product, "screw cap")["variant_option_counts"].items()}
+
+    good, kept = ["Weight", "600", 8], {("Weight", "600"): 8}
+    assert await cap_counts([good, ["Weight", "1200", 3]]) == kept  # not bound to it
+    assert await cap_counts([good, ["Weight", "9000", 3], ["Colour", "red", 3]]) == kept  # no such option
+    assert await cap_counts([good, ["Cap", "screw", 3]]) == kept  # a second group
+    for bad in (0, -1, 10000, "3", 2.5, True, None, [3]):
+        assert await cap_counts([good, ["Weight", "400", bad]]) == kept, bad
+    assert await cap_counts([good, ["Weight", "400"], "Weight", 7, None, [["Weight"], "400", 3]]) == kept
+    assert await cap_counts([good], qty=0) == {}  # a part out of the kit has none
+    for shapeless in (None, "8", {"Weight": 8}, 8):
+        assert await cap_counts(shapeless) == {}

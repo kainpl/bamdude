@@ -97,7 +97,8 @@ of the current Spoolman; `spoolman_source_unknown` when it cannot be told).
 Rights: `products:read`. `query` (name, SKU or `PR-…`), `category_id`, `include_adhoc` (needs
 `orders:read`). Row: `code`, `name`, `category`, `origin`, `status`, `is_active`, `version`, `sku`,
 `parts_count`, `plates_count`, `skus_count`. `bamdude_get_product(product_id)`: `parts` (kind
-`printed`/`purchased`, `qty_per_unit`, `unit_price` of purchased parts, `ignored`), `plates`
+`printed`/`purchased`, `qty_per_unit`, `own_counts` – the part's count under one `option_id` of
+`variants` instead of `qty_per_unit`, `unit_price` of purchased parts, `ignored`), `plates`
 (file, plate, `sliced`, the `parts` each plate yields, slicer time and grams, materials),
 `variants` (groups and options), `skus` (`option_ids` of each SKU combination).
 

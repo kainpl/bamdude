@@ -350,6 +350,31 @@ async def test_kits_by_option_varies_one_group_at_a_time(committing_client, db_s
 
 
 @pytest.mark.asyncio
+async def test_a_part_names_its_own_counts_on_both_stock_pages(committing_client, db_session):
+    """Spec drukarmy-orders §3: the balance's «per kit» is the general count, and the own
+    counts beside the options stand next to it, in the group's order."""
+    pid, ids, _shade, _size, options = await _shaded_lamp(committing_client, db_session)
+    r = await committing_client.patch(
+        f"/api/v1/products/{pid}/parts/{ids['round shade']}",
+        json={
+            "variant_option_ids": [options["square"], options["round"]],
+            "variant_option_counts": {str(options["square"]): 8, str(options["round"]): 2},
+        },
+    )
+    assert r.status_code == 200, r.text
+    items = {r["id"]: r for r in (await committing_client.get("/api/v1/stock?page=1")).json()["items"]}
+    rows = {p["name"]: p for p in items[pid]["parts"]}
+    assert rows["round shade"]["own_counts"] == [{"option": "round", "qty": 2}, {"option": "square", "qty": 8}]
+    assert rows["round shade"]["qty_per_unit"] == 1
+    assert rows["square shade"]["own_counts"] == [] and rows["lid"]["own_counts"] == []
+    # The kits of an option are counted by the part's count under it: two round shades, one kit of round.
+    kits = {k["option_name"]: k["kits"] for k in items[pid]["kits_by_option"]}
+    assert kits["round"] == 1 and kits["square"] == 0
+    balances = (await committing_client.get(f"/api/v1/products/{pid}/stock")).json()["balances"]
+    assert {b["name"]: b["own_counts"] for b in balances} == {name: row["own_counts"] for name, row in rows.items()}
+
+
+@pytest.mark.asyncio
 async def test_the_row_counts_its_shelf_and_the_shelf_key_orders_by_it(committing_client, db_session):
     """ST4: ``parts_on_shelf`` = Σ counted balances; ``shelf`` sorts by it, not by kits —
     a pile of lids with no base leads the shelf and trails the kits."""

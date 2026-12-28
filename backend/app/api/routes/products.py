@@ -2318,6 +2318,7 @@ async def get_product_stock(
         else {}
     )
     labels = await stock_views.binding_labels(db, product.parts)
+    own_counts = await stock_views.own_count_labels(db, product.parts)
     return ProductStockOut(
         balances=[
             StockBalanceOut(
@@ -2327,6 +2328,7 @@ async def get_product_stock(
                 balance=part_balances[p.id],
                 held_for_orders=held.get(p.id, 0),
                 variants=labels.get(p.id, []),
+                own_counts=own_counts.get(p.id, []),
             )
             for p in sorted(product.parts, key=lambda p: (p.sort_order, p.id))
             if p.id in part_balances

@@ -7,7 +7,7 @@ import pytest
 from backend.app.models.library import LibraryFile
 from backend.app.models.product import Product, ProductPart, ProductPlate, ProductSku, ProductSkuOption
 from backend.app.models.product_category import ProductCategory
-from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
+from backend.app.models.product_variant import ProductPartOption, ProductVariantGroup, ProductVariantOption
 from backend.app.services.farm_diagnostics.access import DiagnosticError
 from backend.app.services.mcp_reads.catalog import ProductIdInput, ProductsInput, get_product, list_products
 from backend.tests.integration.test_mcp_reports_prints import grant
@@ -92,6 +92,7 @@ async def test_get_product_parts_plates_skus(db_session):
     db_session.add(red)
     db_session.add(ProductPlate(product_id=product.id, library_file_id=library.id, plate_index=2))
     await db_session.flush()
+    db_session.add(ProductPartOption(part_id=shade.id, option_id=red.id, group_id=group.id, qty=8))
     own = ProductSku(product_id=product.id, sku="LAMP", sku_key="lamp", set_key="")
     red_sku = ProductSku(product_id=product.id, sku="LAMP-R", sku_key="lamp-r", set_key=str(red.id))
     db_session.add_all([own, red_sku])
@@ -103,6 +104,7 @@ async def test_get_product_parts_plates_skus(db_session):
     parts = {part["name"]: part for part in data["parts"]}
     assert parts["Shade"]["kind"] == "printed" and parts["Shade"]["qty_per_unit"] == 1
     assert parts["Bulb"]["unit_price"] == 2.5
+    assert parts["Shade"]["own_counts"] == [{"option_id": red.id, "qty": 8}] and parts["Bulb"]["own_counts"] == []
     [plate] = data["plates"]
     assert (plate["library_file_id"], plate["plate_index"], plate["file"]) == (library.id, 2, "lamp.3mf")
     assert plate["parts"] == [{"part_id": shade.id, "count": 2}]
