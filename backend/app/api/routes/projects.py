@@ -179,6 +179,7 @@ from backend.app.services import (
     archive_listing,
     archive_parts,
     combination_gate,
+    drukarmy_takes,
     farm_forecast,
     filament_needs,
     finished_stock,
@@ -1967,6 +1968,8 @@ async def _delete_project_in_lanes(
     await stock_issues.detach_project(db, project_id)
     # Its write-off acts stay as documents with the order's code and name.
     await stock_write_offs.detach_project(db, project_id)
+    # Taken at DrukArmy it still is: the take stays and says the order is gone.
+    await drukarmy_takes.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this
     # order any more and there is nothing left to look them up by.
     unfiled = (await db.execute(select(PrintArchive).where(PrintArchive.project_id == project_id))).scalars().all()
@@ -2740,6 +2743,7 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
         await db.execute(update(model).where(model.project_line_id == line_id).values(project_line_id=None))
     await part_stock.detach_line(db, line_id)
     await finished_stock.detach_line(db, line_id)
+    await drukarmy_takes.detach_line(db, line_id)
     await line_config.forget_line(db, line_id)
     product = await db.get(Product, line.product_id)
     await order_journal.record(

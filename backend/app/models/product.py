@@ -179,6 +179,9 @@ class ProductPart(Base):
     image_plate_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     image_identify_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # a slicer id is u32
     image_photo: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # How the part is printed, as its source says (spec drukarmy-orders, §11): materials, nozzles, walls,
+    # infill, weights. Shown and kept, never applied by itself; its keys are ``drukarmy_reading.print_params``'s.
+    print_params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     product: Mapped["Product"] = relationship(back_populates="parts")
     # spec product-part-variant-combinations (m225): the options the part is bound

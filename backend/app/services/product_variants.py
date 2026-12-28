@@ -291,6 +291,8 @@ async def update_group(db: AsyncSession, product_id: int, group_id: int, fields:
 async def delete_group(db: AsyncSession, product_id: int, group_id: int) -> None:
     """Refused while an order line or a stock position has a choice in it, or a part
     is bound to one of its options — each would change a kit somebody relies on."""
+    from backend.app.services import drukarmy_catalog  # it makes groups through this module
+
     await _gate(db, product_id)
     group = await _group(db, product_id, group_id)
     lines, held, bound = await _group_counts(db, group)
@@ -303,6 +305,7 @@ async def delete_group(db: AsyncSession, product_id: int, group_id: int) -> None
     # The group points at one of its options: clear that first, so the options
     # can go before the group on a backend that enforces the key.
     await product_skus.drop_for_options(db, [o.id for o in group.options])
+    await drukarmy_catalog.detach_group(db, group.id)
     group.default_option_id = None
     await db.flush()
     await db.delete(group)
@@ -339,6 +342,8 @@ async def update_option(
 async def delete_option(db: AsyncSession, product_id: int, group_id: int, option_id: int) -> None:
     """Refused for the standard option, for one an order line chose, one a stock
     position holds and one parts are bound to (spec workshop-product-variants)."""
+    from backend.app.services import drukarmy_catalog  # it makes groups through this module
+
     await _gate(db, product_id)
     group = await _group(db, product_id, group_id)
     option = _option(group, option_id)
@@ -352,6 +357,7 @@ async def delete_option(db: AsyncSession, product_id: int, group_id: int, option
     if bound:
         raise VariantError(409, f"{bound} parts are bound to this option")
     await product_skus.drop_for_options(db, [option.id])
+    await drukarmy_catalog.detach_options(db, [option.id])
     group.options.remove(option)
     await db.flush()
 
@@ -481,6 +487,8 @@ def _ordered(group: ProductVariantGroup) -> list[ProductVariantOption]:
 async def apply(db: AsyncSession, product_id: int, seen_revision: str, draft: Sequence[GroupDraft]) -> bool:
     """Make the product's variants equal ``draft`` in this transaction (spec VR5).
     Returns False when the draft changed nothing (and nothing was written, VR7)."""
+    from backend.app.services import drukarmy_catalog  # it makes groups through this module
+
     _check_form(draft)
     await _gate(db, product_id, footprint=any(group.id is None for group in draft))
     current = await groups(db, product_id)
@@ -622,6 +630,9 @@ async def apply(db: AsyncSession, product_id: int, seen_revision: str, draft: Se
     await product_skus.drop_for_options(
         db, [o.id for o in dropped_options] + [o.id for g in dropped_groups for o in g.options]
     )
+    await drukarmy_catalog.detach_options(db, [o.id for o in dropped_options])
+    for group in dropped_groups:
+        await drukarmy_catalog.detach_group(db, group.id)
     for option in dropped_options:
         by_group[owner[option.id]].options.remove(option)
     await db.flush()

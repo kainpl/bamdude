@@ -238,5 +238,13 @@
   "printer_file_records.archive_id": {
     "policy": "preserve audit hint with its existing immutable identity/scope; never re-authorize or relink a reused numeric id",
     "nullable": true
+  },
+  "drukarmy_takes.da_id": {
+    "policy": "DrukArmy's own number of the take; never a local id",
+    "nullable": true
+  },
+  "drukarmy_takes.request_id": {
+    "policy": "DrukArmy's own number of the request; never a local id",
+    "nullable": false
   }
 }

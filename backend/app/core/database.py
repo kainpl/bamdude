@@ -428,6 +428,7 @@ def import_all_models() -> None:
         credential_rollout,
         customer,
         downtime,
+        drukarmy,
         energy_price_history,
         external_input_setting,
         external_link,

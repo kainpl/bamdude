@@ -139,6 +139,7 @@ from backend.app.schemas.product import (
 )
 from backend.app.services import (
     combination_gate,
+    drukarmy_catalog,
     finished_stock,
     finished_stock_views,
     line_config,
@@ -1970,6 +1971,7 @@ async def delete_part(
         await line_config.forget_part(db, part_id)
     except line_config.LineConfigError as e:
         raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
+    await drukarmy_catalog.detach_part(db, part_id)
     part_images.forget_part(db, part)  # its photo goes after the commit (spec part-thumbnails §10.3)
     await db.delete(part)
     return {"message": "Part deleted"}
@@ -2031,6 +2033,7 @@ async def merge_part(
     # the acquired counts onto the target: PostgreSQL's cascade would drop them
     # anyway, and a backend-dependent answer here is worse than a plain one.
     await db.execute(delete(ProjectProcurement).where(ProjectProcurement.product_part_id == source.id))
+    await drukarmy_catalog.repoint_part(db, source.id, target.id)
     # The target keeps its own picture choice, as it keeps its name; the source's photo goes after the commit.
     part_images.absorb(db, target, source)
     await db.delete(source)

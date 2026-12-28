@@ -1062,5 +1062,69 @@
     "target": "printers.id",
     "ondelete": null,
     "policy": "Runtime record of our file on that printer's storage; the printer delete removes its rows explicitly (printer_file_reuse.forget_printer) - SQLite keeps FK actions off"
+  },
+  "drukarmy_takes.project_id": {
+    "table": "drukarmy_takes",
+    "column": "project_id",
+    "nullable": true,
+    "target": "projects.id",
+    "ondelete": "SET NULL",
+    "policy": "What was taken at DrukArmy is still taken when the order goes: the order delete nulls the link and its line's (drukarmy_takes.detach_project) - SQLite keeps FK actions off"
+  },
+  "drukarmy_takes.user_id": {
+    "table": "drukarmy_takes",
+    "column": "user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "The take outlives the person; the account delete nulls the reference with the other user edges"
+  },
+  "drukarmy_settings.user_id": {
+    "table": "drukarmy_settings",
+    "column": "user_id",
+    "nullable": false,
+    "target": "users.id",
+    "ondelete": "CASCADE",
+    "policy": "A person's own setting goes with the account, deleted with the other user edges"
+  },
+  "drukarmy_settings.folder_id": {
+    "table": "drukarmy_settings",
+    "column": "folder_id",
+    "nullable": true,
+    "target": "library_folders.id",
+    "ondelete": "SET NULL",
+    "policy": "A deleted picked folder brings the person back to their own one (drukarmy_folders.detach_folders) - SQLite keeps FK actions off"
+  },
+  "drukarmy_file_copies.user_id": {
+    "table": "drukarmy_file_copies",
+    "column": "user_id",
+    "nullable": false,
+    "target": "users.id",
+    "ondelete": "CASCADE",
+    "policy": "A person's record of their own copies goes with the account; the library files follow the account's own choice"
+  },
+  "drukarmy_file_copies.library_file_id": {
+    "table": "drukarmy_file_copies",
+    "column": "library_file_id",
+    "nullable": true,
+    "target": "library_files.id",
+    "ondelete": "SET NULL",
+    "policy": "A purged library file leaves the copy failed / deleted, to be loaded again (drukarmy_files.detach_library_file); a trashed one keeps it - SQLite keeps FK actions off"
+  },
+  "drukarmy_folders.root_folder_id": {
+    "table": "drukarmy_folders",
+    "column": "root_folder_id",
+    "nullable": false,
+    "target": "library_folders.id",
+    "ondelete": "CASCADE",
+    "policy": "The place is a derived row: a deleted root takes it, the next file makes it anew (drukarmy_folders.detach_folders) - SQLite keeps FK actions off"
+  },
+  "drukarmy_folders.folder_id": {
+    "table": "drukarmy_folders",
+    "column": "folder_id",
+    "nullable": false,
+    "target": "library_folders.id",
+    "ondelete": "CASCADE",
+    "policy": "The place is a derived row: a deleted folder takes it, the next file makes it anew (drukarmy_folders.detach_folders) - SQLite keeps FK actions off"
   }
 }

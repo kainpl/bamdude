@@ -126,9 +126,10 @@ async def library_rows(db, file: LibraryFile, *, reason=queue_source_release.REA
     await queue_source_release.source_purged(db, library_file_ids=[file.id], reason=reason)
     await purge_file_product_links(db, [file.id])
     await library_file_photos.forget_files(db, [file.id])
-    from backend.app.services import library_import_meta
+    from backend.app.services import drukarmy_files, library_import_meta
 
     await library_import_meta.forget_files(db, [file.id])
+    await drukarmy_files.detach_library_file(db, file.id)
     await forget_file_notes(db, [file.id])
     await db.execute(delete(LibraryFileTag).where(LibraryFileTag.file_id == file.id))
     await db.execute(delete(LibraryFileMakerworldMeta).where(LibraryFileMakerworldMeta.library_file_id == file.id))
@@ -195,6 +196,7 @@ async def folder_rows(db, folder_ids):
     """Disposable folder links, after its files have all been trashed/detached."""
     from backend.app.models.library_scan import LibraryScanJob
     from backend.app.models.virtual_printer import VirtualPrinter
+    from backend.app.services import drukarmy_folders
     from backend.app.services.library_delete_cleanup import stage
     from backend.app.services.product_sync import purge_folder_product_links
 
@@ -203,6 +205,7 @@ async def folder_rows(db, folder_ids):
         return
     await purge_folder_product_links(db, ids)
     await db.execute(delete(LibraryScanJob).where(LibraryScanJob.folder_id.in_(ids)))
+    await drukarmy_folders.detach_folders(db, ids)
     vp_ids = tuple(await db.scalars(select(VirtualPrinter.id).where(VirtualPrinter.target_folder_id.in_(ids))))
     await db.execute(
         update(VirtualPrinter).where(VirtualPrinter.target_folder_id.in_(ids)).values(target_folder_id=None)

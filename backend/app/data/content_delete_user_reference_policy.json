@@ -342,5 +342,29 @@
     "target": "users.id",
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_takes.user_id": {
+    "table": "drukarmy_takes",
+    "column": "user_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_settings.user_id": {
+    "table": "drukarmy_settings",
+    "column": "user_id",
+    "nullable": false,
+    "target": "users.id",
+    "ondelete": "CASCADE",
+    "policy": "delete the person's own DrukArmy setting in the same transaction"
+  },
+  "drukarmy_file_copies.user_id": {
+    "table": "drukarmy_file_copies",
+    "column": "user_id",
+    "nullable": false,
+    "target": "users.id",
+    "ondelete": "CASCADE",
+    "policy": "delete the person's own copy records in the same transaction; the library files follow the account delete's choice"
   }
 }

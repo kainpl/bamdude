@@ -25,6 +25,7 @@ from backend.app.models.finished_stock import StockItem
 from backend.app.models.product import Product, ProductOrigin, ProductPart
 from backend.app.models.project_line import ProjectLine, ProjectProcurement
 from backend.app.services import (
+    drukarmy_catalog,
     finished_stock,
     part_images,
     part_stock,
@@ -53,6 +54,7 @@ async def delete_product(db: AsyncSession, product: Product) -> None:
     # A note's lines keep their text; only the link goes (spec workshop-dispatch-notes, rule 8).
     await stock_issues.detach_product(db, product.id)
     await stock_write_offs.detach_product(db, product.id)
+    await drukarmy_catalog.detach_product(db, product.id)
     product.library_files = []
     product.library_folders = []
     await db.execute(

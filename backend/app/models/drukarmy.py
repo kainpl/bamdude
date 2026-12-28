@@ -1,0 +1,196 @@
+"""What BamDude keeps of the DrukArmy requests its people took (spec drukarmy-orders).
+
+DrukArmy is the source; these rows are the links between its things and the Workshop's:
+
+- a *take* (their ``fulfillment request``) and the order made of it. The row is written before
+  DrukArmy is asked, so a lost answer leaves something to look for, and it outlives its order: a
+  take whose order was deleted here is still taken there;
+- a *product*, its *variants* and *files*, found by DrukArmy's own keys, never by a name a person
+  can change here;
+- a person's *copy* of a file in the library, and the *folders* the copies lie in.
+
+Each table has one writer (``tests/unit/test_drukarmy_tables_have_one_writer.py``), which also
+clears the links when the other side is deleted: SQLite runs no foreign key action and may hand
+the number out again. Nothing here holds an address, a phone or a signed link.
+"""
+
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.app.core.database import Base
+from backend.app.models.finished_stock import utcnow
+
+
+class DrukArmySettings(Base):
+    """Where one person's files go; no row – their own folder."""
+
+    __tablename__ = "drukarmy_settings"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    #: ``own`` · ``shared`` · ``picked`` (then ``folder_id``).
+    folder_kind: Mapped[str] = mapped_column(String(8), nullable=False, default="own")
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("library_folders.id", ondelete="SET NULL"), nullable=True)
+
+
+class DrukArmyProduct(Base):
+    """A DrukArmy product and the Workshop's product made of it."""
+
+    __tablename__ = "drukarmy_products"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: The variant group that stands for DrukArmy's variants.
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product_variant_groups.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class DrukArmyVariant(Base):
+    __tablename__ = "drukarmy_variants"
+    __table_args__ = (
+        UniqueConstraint("da_product_id", "set_key", name="uq_drukarmy_variants_set"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    da_product_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_products.id", ondelete="CASCADE"), nullable=False)
+    #: Its set of values, in any order (``drukarmy_reading.set_key``).
+    set_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    options: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    option_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product_variant_options.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class DrukArmyProductFile(Base):
+    """One file of a DrukArmy product. It gives no number for it: a file is known by when it was made."""
+
+    __tablename__ = "drukarmy_files"
+    __table_args__ = (
+        UniqueConstraint("da_product_id", "da_created_at", "da_name", name="uq_drukarmy_files_made"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    da_product_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_products.id", ondelete="CASCADE"), nullable=False)
+    da_created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    da_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: What it is called in the library, the same in everybody's copy.
+    library_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    part_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product_parts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: A model; anything else (an archive, a PDF) lies beside the models and is no part.
+    printable: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: How many a unit takes, as DrukArmy last said: ``{set_key, or "" for a request without a variant: count}``.
+    counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: The print parameters as DrukArmy last said them.
+    params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class DrukArmyFileCopy(Base):
+    """One person's copy of a file: DrukArmy's files are never shared between them unasked."""
+
+    __tablename__ = "drukarmy_file_copies"
+    __table_args__ = (
+        UniqueConstraint("file_id", "user_id", name="uq_drukarmy_file_copies_person"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    file_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_files.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    library_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("library_files.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    da_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: ``waiting`` · ``loading`` · ``ready`` · ``failed`` · ``withheld`` (DrukArmy gives no link for it).
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class DrukArmyFolder(Base):
+    """The folder of a product, or of its variant, under one root. Known by its number: a person may
+    rename or move it."""
+
+    __tablename__ = "drukarmy_folders"
+    __table_args__ = (
+        Index("ix_drukarmy_folders_place", "root_folder_id", "da_product_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    root_folder_id: Mapped[int] = mapped_column(ForeignKey("library_folders.id", ondelete="CASCADE"), nullable=False)
+    da_product_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_products.id", ondelete="CASCADE"), nullable=False)
+    #: NULL – the product's own folder.
+    da_variant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("drukarmy_variants.id", ondelete="CASCADE"), nullable=True
+    )
+    folder_id: Mapped[int] = mapped_column(ForeignKey("library_folders.id", ondelete="CASCADE"), nullable=False)
+
+
+class DrukArmyTake(Base):
+    """What a person took from a request, and the order made of it."""
+
+    __tablename__ = "drukarmy_takes"
+    __table_args__ = (
+        # One press at a time: the intent is written before DrukArmy is asked.
+        Index(
+            "ux_drukarmy_takes_open",
+            "user_id",
+            "request_id",
+            unique=True,
+            sqlite_where=text("da_id IS NULL"),
+            postgresql_where=text("da_id IS NULL"),
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    #: The take's number at DrukArmy; NULL – asked for, and the answer not known yet.
+    da_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True)
+    request_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    request_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    #: Whose DrukArmy account took it: the person may connect another one since.
+    account_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    line_id: Mapped[int | None] = mapped_column(ForeignKey("project_lines.id", ondelete="SET NULL"), nullable=True)
+    #: The numbers of the takes this person already had for the request: what is not among them is the new one.
+    known_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    asked: Mapped[int] = mapped_column(Integer, nullable=False)
+    da_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reserved: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    printed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shipped: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The quantity both sides stood at when they last agreed, and how much the order's line differs from it.
+    agreed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    correction: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    da_variant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("drukarmy_variants.id", ondelete="SET NULL"), nullable=True
+    )
+    #: What the person should know about how the order was made: ``[{"code", …}]``.
+    notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

@@ -1586,6 +1586,14 @@
     },
     {
       "site": [
+        "services/drukarmy_folders.py::detach_folders",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyFolder"
+      ],
+      "owner_policy": "DrukArmy orders (m331): services/drukarmy_folders.py::detach_folders drops the place rows of library folders about to go, called by content_delete_rows.folder_rows in the folder delete's own transaction; a place is derived and made anew with the next file"
+    },
+    {
+      "site": [
         "services/failure_detection_restore.py::deliver_restore_notice",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"

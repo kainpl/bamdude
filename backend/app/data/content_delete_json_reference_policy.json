@@ -433,5 +433,35 @@
     "table": "printers",
     "column": "filament_low_announced",
     "policy": "Global tray ids and tray identities of the Spoolman-bound slots already announced low (services/filament_low.py, m298): device facts, never local parent ids; the printer deletion owner removes the row."
+  },
+  "drukarmy_variants.options": {
+    "table": "drukarmy_variants",
+    "column": "options",
+    "policy": "DrukArmy's names and values of the variant: remote text, never local ids; the row stays when the product goes."
+  },
+  "drukarmy_files.counts": {
+    "table": "drukarmy_files",
+    "column": "counts",
+    "policy": "DrukArmy's counts by its own variant key: never local ids."
+  },
+  "drukarmy_files.params": {
+    "table": "drukarmy_files",
+    "column": "params",
+    "policy": "DrukArmy's print parameters: remote facts, never local ids."
+  },
+  "drukarmy_takes.known_ids": {
+    "table": "drukarmy_takes",
+    "column": "known_ids",
+    "policy": "DrukArmy's numbers of the person's earlier takes: remote ids, never local ones."
+  },
+  "drukarmy_takes.notes": {
+    "table": "drukarmy_takes",
+    "column": "notes",
+    "policy": "Codes and names of what the order was made with, for the person to read: never read as authority over a row."
+  },
+  "product_parts.print_params": {
+    "table": "product_parts",
+    "column": "print_params",
+    "policy": "How the part is printed, as its source says: remote facts, never local ids; the row goes with its part."
   }
 }
