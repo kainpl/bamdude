@@ -211,7 +211,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **A Workshop entity's code is derived from its id, in one place** (`services/entity_codes.py`). Vault: `inv-workshop-codes-derived-from-id`.
 - **An order's journal has one writer; its stage is a manual column** (`services/order_journal.py`). Vault: `inv-order-journal-single-writer`.
 - **A product's stored facets have one writer, and it follows the plate writer** (`services/product_facets.py`). Vault: `inv-product-facets-single-writer`.
-- **An order line's kit has one reader, and its configuration one writer** (`services/line_composition.py`, `services/line_config.py`). Vault: `inv-line-composition-one-reader`, `inv-line-configuration-one-writer`, `inv-part-binding-and-combination-availability`.
+- **An order line's kit has one reader, and its configuration one writer** (`services/line_composition.py`, `services/line_config.py`). A part's count for a kit is the own count of the option the line chose (`product_part_options.qty`, m330; one group of the part only), else the general one, and only the reader says which. Vault: `inv-line-composition-one-reader`, `inv-line-configuration-one-writer`, `inv-part-binding-and-combination-availability`.
 - **Every door that moves a product's configuration, orders or stock goes through the product gate, and locks in one order** (`services/product_gate.py`). Vault: `inv-product-gate`.
 - **Finished goods are columns and a ledger with one writer** (`services/finished_stock.py`). Vault: `inv-finished-stock-single-writer`.
 - **What an order line takes from stock is decided by ONE function** (`services/stock_pick.suggest`), **and lines are added in ONE transaction**. Vault: `inv-stock-pick-one-function`.

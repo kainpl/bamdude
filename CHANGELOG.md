@@ -2,6 +2,7 @@
 
 ### Added
 
+- **A product's part can be needed in another number by one variant.** Six screws for the round case and eight for the square one used to be two parts with two stocks. In the part's dialog each ticked option now has a number beside it – how many parts per unit for that option alone; empty means the general count. Orders, reservations, the print plan, kits on the shelf and plate fit count that number, the **Composition** tab and the stock pages show it beside the general one (*Round – 6, Square – 8*), and it stays one part with one balance. The counts live in one variant group of the part. Orders and stock positions already saved keep their kits; export, import and **Duplicate** carry the counts, and the API takes them as `variant_option_counts`.
 - **Prometheus sums known filament losses from defects, failed prints and stops over 24 hours, 7 days and 30 days.** It counts plates with known weight and cost separately and keeps unverified full-plate estimates apart.
 - **Prometheus sums known usable output estimates for reviewed and unreviewed plates over the same periods.** It shows how many plates contributed to each sum, including fully rejected plates at zero grams.
 - **Count one box of identical parts in an order.** In **Recount actual parts**, choose **Whole box** to include pieces held for this line. The dialog says how many pieces reserved from free stock to leave out, and the review shows how the loose balance changes while the held stock stays put. A count below the held balance points to **Stock & issue** for a separate check.
