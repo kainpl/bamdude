@@ -11,7 +11,7 @@ the atomic ``PUT /products/{id}/variants`` (``apply``), a product copy
 (``copy_groups``) and the ZIP import (``create_group`` with ``record_lines=False``).
 
 It is also the one writer of ``product_part_options`` — which options a part is bound
-to, across groups (spec product-part-variant-combinations, rule 3;
+to, across groups, and its own count beside one (spec product-part-variant-combinations, rule 3;
 ``tests/unit/test_part_options_have_one_writer.py``): a part's own door
 (``set_part_options`` — create, edit, the ZIP import) and a product copy
 (``copy_part_options``). A part's deletion takes its rows through the ORM cascade.
@@ -53,6 +53,9 @@ from backend.app.services.product_gate import PRODUCT_BUSY, ProductBusy, lock_co
 GROUP_TAKEN = "A group with this name already exists"
 OPTION_TAKEN = "An option with this name already exists"
 FOREIGN_OPTION = "That option does not belong to this product"
+COUNT_NOT_BOUND = "A count needs its option ticked"
+COUNT_RANGE = "A part's own count must be between 1 and 9999"
+COUNT_ONE_GROUP = "A part can have its own counts in one variant group only"
 
 
 class VariantError(Exception):
@@ -118,9 +121,16 @@ async def _bound_parts(db: AsyncSession, option_ids: Sequence[int]) -> int:
 # ---------- a part's bindings (spec product-part-variant-combinations, rules 3, 4, 8) ----------
 
 
-async def set_part_options(db: AsyncSession, part: ProductPart, option_ids: Sequence[int]) -> None:
+async def set_part_options(
+    db: AsyncSession, part: ProductPart, option_ids: Sequence[int], counts: Mapping[int, int] | None = None
+) -> None:
     """Bind ``part`` to exactly ``option_ids`` — options of any of its product's groups;
     an empty list puts it in every configuration (rule 4).
+
+    ``counts`` — ``option id → the part's own count`` beside it (spec drukarmy-orders, §3):
+    the WHOLE set of them, an option left out taking the general count. ``None`` — an option
+    that stays bound keeps the count it had. An own count needs its option bound, is 1 to
+    9999, and lives in one group only: two groups would answer one kit with two numbers.
 
     An option that is not one of the product's own is a 422 and nothing changes. A part
     already in the database freezes first (``line_config.freeze_binding``, rule 8): every
@@ -150,12 +160,20 @@ async def set_part_options(db: AsyncSession, part: ProductPart, option_ids: Sequ
             )
         if len(group_of) != len(wanted):
             raise VariantError(422, FOREIGN_OPTION)
+    if counts is None:
+        counts = {option_id: qty for option_id, qty in part.own_counts.items() if option_id in group_of}
+    if any(option_id not in group_of for option_id in counts):
+        raise VariantError(422, COUNT_NOT_BOUND)
+    if any(not 1 <= qty <= line_config.MAX_COUNT for qty in counts.values()):
+        raise VariantError(422, COUNT_RANGE)
+    if len({group_of[option_id] for option_id in counts}) > 1:
+        raise VariantError(422, COUNT_ONE_GROUP)
     new_bound: dict[int, set[int]] = {}
     for option_id in wanted:
         new_bound.setdefault(group_of[option_id], set()).add(option_id)
     if not new:
         await line_config.freeze_binding(
-            db, part, {group_id: frozenset(options) for group_id, options in new_bound.items()}
+            db, part, {group_id: frozenset(options) for group_id, options in new_bound.items()}, counts
         )
     kept = [link for link in part.option_links if link.option_id in group_of]
     have = {link.option_id for link in kept}
@@ -166,15 +184,17 @@ async def set_part_options(db: AsyncSession, part: ProductPart, option_ids: Sequ
     ]
     if added or len(kept) != len(part.option_links):
         part.option_links = kept + added
+    for link in part.option_links:
+        link.qty = counts.get(link.option_id)
 
 
 def copy_part_options(
     source: ProductPart, target: ProductPart, option_map: Mapping[int, int], group_map: Mapping[int, int]
 ) -> None:
-    """A product copy's part takes the source part's bindings, through the copy's own
+    """A product copy's part takes the source part's bindings and own counts, through the copy's own
     options and groups (``copy_groups``' maps). The target is new — nothing to freeze."""
     target.option_links = [
-        ProductPartOption(option_id=option_map[link.option_id], group_id=group_map[link.group_id])
+        ProductPartOption(option_id=option_map[link.option_id], group_id=group_map[link.group_id], qty=link.qty)
         for link in source.option_links
         if link.option_id in option_map and link.group_id in group_map
     ]

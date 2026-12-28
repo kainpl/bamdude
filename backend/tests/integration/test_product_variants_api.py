@@ -12,6 +12,8 @@ from sqlalchemy import select
 from backend.app.models.line_config import ProjectLineChoice
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_variant import ProductPartOption, ProductVariantGroup, ProductVariantOption
+from backend.app.models.project_line import ProjectLine
+from backend.app.services import finished_stock, part_stock, stock_pick
 from backend.tests.fixtures.sliced_sources import slice_parts
 
 pytestmark = pytest.mark.integration
@@ -503,3 +505,200 @@ async def test_a_merged_part_keeps_the_targets_binding(committing_client, db_ses
     assert sorted(r.json()["variant_option_ids"]) == sorted([jar.w400, jar.solid])
     assert await _links(db_session, jar.body_600_solid) == []
     assert await _links(db_session, jar.body_400_solid) == sorted([(jar.w400, jar.weight), (jar.solid, jar.view)])
+
+
+# ---------- a part's own count beside a variant (spec drukarmy-orders, §3) ----------
+
+
+async def _own(client, jar, part_id: int, *options: int, counts: dict[int, int]) -> dict:
+    r = await client.patch(
+        _jar_part(jar, part_id),
+        json={"variant_option_ids": list(options), "variant_option_counts": {str(o): n for o, n in counts.items()}},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _order_line(client, jar, *options: int, quantity: int = 1) -> dict:
+    """A line of a fresh order that chose ``options`` – weights and views alike."""
+    group_of = {o["id"]: g["id"] for g in (await _product(client, jar.id))["variant_groups"] for o in g["options"]}
+    r = await client.post(
+        "/api/v1/projects/",
+        json={
+            "name": "O",
+            "lines": [{"product_id": jar.id, "quantity": quantity, "choices": {str(group_of[o]): o for o in options}}],
+        },
+    )
+    assert r.status_code in (200, 201), r.text
+    return {"order": r.json()["id"], **r.json()["lines"][0]}
+
+
+async def _line_counts(db_session, line_id: int) -> dict[int, int]:
+    line = await db_session.get(ProjectLine, line_id, populate_existing=True)
+    return {part.id: per for part, per in await part_stock.line_composition_of(db_session, line)}
+
+
+@pytest.fixture
+async def sliced_jar(db_session, jar):
+    """The jar with every part sliced: an ordinary order takes any variant of it."""
+    parts = (await db_session.execute(select(ProductPart).where(ProductPart.product_id == jar.id))).scalars().all()
+    await slice_parts(db_session, jar.id, parts)
+    group = await db_session.get(ProductVariantGroup, jar.view)
+    group.requires_part = False  # no part is bound to a view here
+    await db_session.commit()
+    return jar
+
+
+@pytest.mark.asyncio
+async def test_an_own_count_is_written_and_read(committing_client, jar):
+    answer = await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    assert answer["variant_option_counts"] == {str(jar.w600): 8}
+    product = await _product(committing_client, jar.id)
+    assert part_of(product, jar.cap)["variant_option_counts"] == {str(jar.w600): 8}
+    assert part_of(product, jar.body_400_solid)["variant_option_counts"] == {}
+    # The map is the whole set: an empty one takes the own count away and keeps the binding.
+    r = await committing_client.patch(_jar_part(jar, jar.cap), json={"variant_option_counts": {}})
+    assert r.status_code == 200, r.text
+    assert r.json()["variant_option_counts"] == {}
+    assert r.json()["variant_option_ids"] == [jar.w400, jar.w600]
+
+
+@pytest.mark.asyncio
+async def test_a_new_part_is_born_with_its_own_counts(committing_client, jar):
+    url = f"/api/v1/products/{jar.id}/parts"
+    body = {"kind": "printed", "name": "bushing", "qty_per_unit": 4, "variant_option_ids": [jar.w400, jar.w600]}
+    r = await committing_client.post(url, json={**body, "variant_option_counts": {str(jar.w600): 8}})
+    assert r.status_code == 200, r.text
+    assert r.json()["variant_option_counts"] == {str(jar.w600): 8}
+    out = await committing_client.post(
+        url, json={**body, "name": "spare", "qty_per_unit": 0, "variant_option_counts": {str(jar.w600): 8}}
+    )
+    assert out.status_code == 422
+    assert out.json()["detail"] == "A part out of the kit has no counts of its own"
+
+
+@pytest.mark.asyncio
+async def test_an_old_client_that_sends_only_the_options_keeps_the_counts(committing_client, jar):
+    await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    r = await committing_client.patch(
+        _jar_part(jar, jar.cap), json={"variant_option_ids": [jar.w1200, jar.w600, jar.w400]}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["variant_option_counts"] == {str(jar.w600): 8}
+    # An option that is unticked takes its count with it, and ticked back comes without one.
+    assert (await _bind(committing_client, jar, jar.cap, jar.w400))["variant_option_counts"] == {}
+    assert (await _bind(committing_client, jar, jar.cap, jar.w400, jar.w600))["variant_option_counts"] == {}
+
+
+NOT_TICKED = "A count needs its option ticked"
+ONE_GROUP = "A part can have its own counts in one variant group only"
+BETWEEN = "A part's own count must be between 1 and 9999"
+OUT_OF_KIT = "A part out of the kit has no counts of its own"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "counts", "extra", "detail"),
+    [
+        (["w400"], {"w600": 8}, {}, NOT_TICKED),
+        (["w600", "solid"], {"w600": 8, "solid": 2}, {}, ONE_GROUP),
+        (None, {"w600": 0}, {}, BETWEEN),
+        (None, {"w600": 10000}, {}, BETWEEN),
+        (None, None, {"qty_per_unit": 0}, OUT_OF_KIT),
+        (None, {"w400": 3}, {"qty_per_unit": 0}, OUT_OF_KIT),
+    ],
+)
+async def test_an_impossible_own_count_is_refused_and_nothing_is_written(
+    committing_client, jar, options, counts, extra, detail
+):
+    await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    before = part_of(await _product(committing_client, jar.id), jar.cap)
+    body = dict(extra)
+    if options is not None:
+        body["variant_option_ids"] = [getattr(jar, name) for name in options]
+    if counts is not None:
+        body["variant_option_counts"] = {str(getattr(jar, name)): qty for name, qty in counts.items()}
+    r = await committing_client.patch(_jar_part(jar, jar.cap), json=body)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == detail
+    assert part_of(await _product(committing_client, jar.id), jar.cap) == before
+
+
+@pytest.mark.asyncio
+async def test_a_null_map_is_refused_and_a_zero_with_an_empty_map_is_taken(committing_client, jar):
+    await _own(committing_client, jar, jar.cap, jar.w600, counts={jar.w600: 8})
+    url = _jar_part(jar, jar.cap)
+    assert (await committing_client.patch(url, json={"variant_option_counts": None})).status_code == 422
+    r = await committing_client.patch(url, json={"qty_per_unit": 0, "variant_option_counts": {}})
+    assert r.status_code == 200, r.text
+    assert (r.json()["qty_per_unit"], r.json()["variant_option_counts"]) == (0, {})
+
+
+@pytest.mark.asyncio
+async def test_saved_kits_keep_their_counts_and_new_lines_take_the_new_one(committing_client, db_session, sliced_jar):
+    jar, client = sliced_jar, committing_client
+    await _own(client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    old = await _order_line(client, jar, jar.w600)
+    # A line without its document – none is left since m258 – reads the catalog, own count and all.
+    bare = await _order_line(client, jar, jar.w600)
+    (await db_session.get(ProjectLine, bare["id"])).composition_revisions = None
+    choices = {jar.weight: jar.w600}
+    shelf = await finished_stock.item_for(db_session, jar.id, choices, create=True)
+    await finished_stock.receive(db_session, shelf, 2)
+    await db_session.commit()
+    assert (await _line_counts(db_session, old["id"]))[jar.cap] == 8
+
+    await _own(client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 9})
+    kit = {part.id: per for part, per in await finished_stock.item_composition(db_session, shelf)}
+    assert (await _line_counts(db_session, old["id"]))[jar.cap] == 8
+    assert kit[jar.cap] == 8
+    assert (await _line_counts(db_session, bare["id"]))[jar.cap] == 9
+
+    new = await _order_line(client, jar, jar.w600)
+    assert (await _line_counts(db_session, new["id"]))[jar.cap] == 9
+    # The position of ×8 is another kit: a line of ×9 is not offered it, one of ×8 is.
+    wanted = [stock_pick.PickRequest(jar.id, {}, {}, quantity=1, line_id=line["id"]) for line in (new, old)]
+    offered = await stock_pick.suggest(db_session, wanted)
+    assert [s.finished_free for s in offered] == [0, 2]
+
+    # «Any» ticked back moves no saved kit either.
+    assert (await _bind(client, jar, jar.cap))["variant_option_counts"] == {}
+    assert (await _line_counts(db_session, old["id"]))[jar.cap] == 8
+    assert (await _line_counts(db_session, new["id"]))[jar.cap] == 9
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_extras_refuses_a_changed_own_count(committing_client, sliced_jar):
+    jar, client = sliced_jar, committing_client
+    await _own(client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    r = await client.patch(_jar_part(jar, jar.cap), json={"extra_percent": 10.0})
+    assert r.status_code == 200, r.text
+    await _order_line(client, jar, jar.w600)
+    refused = await client.patch(_jar_part(jar, jar.cap), json={"variant_option_counts": {str(jar.w600): 9}})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "This part has additional quantities in an order; keep it as a separate part"
+    assert part_of(await _product(client, jar.id), jar.cap)["variant_option_counts"] == {str(jar.w600): 8}
+    # The same map again is no change.
+    same = await client.patch(_jar_part(jar, jar.cap), json={"variant_option_counts": {str(jar.w600): 8}})
+    assert same.status_code == 200, same.text
+
+
+@pytest.mark.asyncio
+async def test_a_copy_of_the_product_carries_the_own_counts(committing_client, jar):
+    await _own(committing_client, jar, jar.cap, jar.w400, jar.w600, counts={jar.w600: 8})
+    r = await committing_client.post(f"/api/v1/products/{jar.id}/duplicate", json={})
+    assert r.status_code == 200, r.text
+    names = _options_by_name(r.json())
+    assert _named(r.json(), "screw cap")["variant_option_counts"] == {str(names[("Weight", "600")]): 8}
+
+
+@pytest.mark.asyncio
+async def test_a_merged_part_keeps_the_targets_own_counts(committing_client, jar):
+    await _own(committing_client, jar, jar.body_400_solid, jar.w400, jar.w600, counts={jar.w600: 8})
+    await _own(committing_client, jar, jar.body_600_solid, jar.w400, jar.w600, counts={jar.w400: 3})
+    r = await committing_client.post(
+        _jar_part(jar, jar.body_400_solid) + "/merge", json={"source_part_id": jar.body_600_solid}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["variant_option_counts"] == {str(jar.w600): 8}
+    assert r.json()["qty_per_unit"] == 1

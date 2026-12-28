@@ -20,7 +20,7 @@ else that writes the rows is a second writer and fails here. The scan sees:
   (``select(ProductPartOption)``, ``get(ProductPartOption, …)``) — followed through
   assignments, ``for`` loops and comprehensions within one function — passing it to
   ``add`` / ``add_all`` / ``delete`` / ``merge``, or writing its ``part_id`` /
-  ``option_id`` / ``group_id`` (by assignment or ``setattr``).
+  ``option_id`` / ``group_id`` / ``qty`` (by assignment or ``setattr``).
 
 The field rule is deliberately tied to link objects, not to the attribute name: other
 models carry ``part_id`` / ``option_id`` / ``group_id`` too (line and position count and
@@ -51,7 +51,7 @@ ALLOWED = {APP / "services" / "product_variants.py", APP / "models" / "product_v
 MODEL = "ProductPartOption"
 TABLE = "product_part_options"
 COLLECTION = "option_links"
-LINK_FIELDS = {"part_id", "option_id", "group_id"}
+LINK_FIELDS = {"part_id", "option_id", "group_id", "qty"}
 _STATEMENTS = {"insert", "update", "delete"}
 _MUTATORS = {"append", "extend", "insert", "remove", "pop", "clear"}
 _SESSION_WRITES = {"add", "add_all", "delete", "merge"}
@@ -322,6 +322,7 @@ _WRITERS = [
     "for link in source.option_links:\n    link.part_id = target.id",
     "link = part.option_links[0]\nlink.option_id = 7",
     "part.option_links[0].group_id = 4",
+    "for link in part.option_links:\n    link.qty = 3",
     "link = next(x for x in part.option_links if x.option_id == 1)\nsetattr(link, 'part_id', 9)",
     "async def merge(db, source, target):\n    for link in list(source.option_links):\n        link.part_id = target.id",
 ]
@@ -351,6 +352,7 @@ def test_a_part_built_unbound_and_a_read_are_not_writes():
         "count = ProjectLinePartCount(line_id=1, part_id=2, qty=3)\ncount.part_id = 5\ndb.add(count)",
         "db.add(ProjectLineChoice(line_id=1, group_id=2, option_id=3))",
         "row.part_id = target.id",
+        "position.qty = 3",
         "await db.delete(part)",
         "await db.execute(LibraryFileTag.__table__.insert(), rows)",
         "def one(part):\n    link = part.option_links[0]\n\nasync def two(db, link):\n    await db.delete(link)",

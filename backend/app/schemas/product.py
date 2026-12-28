@@ -182,6 +182,9 @@ class ProductPartCreate(BaseModel):
     #: (A05, K22). Empty: in every configuration. The older ``variant_option_id`` is read
     #: as a list of one.
     variant_option_ids: list[int] = Field(default_factory=list)
+    #: ``option id → the part's own count`` beside it (spec drukarmy-orders, §3); an option
+    #: without one takes ``qty_per_unit``.
+    variant_option_counts: dict[int, int] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod
@@ -215,6 +218,10 @@ class ProductPartUpdate(BaseModel):
     #: rules 4, 16). Absent: unchanged. The route refuses an option of another product.
     #: The older ``variant_option_id`` is read as a list of one (``null`` as ``[]``).
     variant_option_ids: list[int] | None = None
+    #: The own counts beside the options, ``option id → count`` — the WHOLE set, ``{}`` for
+    #: none. Absent: an option that stays bound keeps its count (a client that does not know
+    #: the field never clears it).
+    variant_option_counts: dict[int, int] | None = None
     #: «Не рахувати» (spec workshop-order-issue-followups, rule 34). The route refuses it on
     #: a part in the kit (422) and on one that holds stock or is ordered (409).
     ignored: bool | None = None
@@ -229,7 +236,9 @@ class ProductPartUpdate(BaseModel):
     def _name_is_never_null_and_is_clean(cls, v: Any) -> Any:
         return _clean_name(_never_null(v, "name"))
 
-    @field_validator("qty_per_unit", "sort_order", "ignored", "extra_percent", "variant_option_ids")
+    @field_validator(
+        "qty_per_unit", "sort_order", "ignored", "extra_percent", "variant_option_ids", "variant_option_counts"
+    )
     @classmethod
     def _number_is_never_null(cls, v: int | None) -> int | None:
         return _never_null(v, "value")
@@ -288,6 +297,10 @@ class ProductPartResponse(BaseModel):
     #: rule 16) — read off the ORM part's ``option_links``; ``[]`` = in every configuration.
     variant_option_ids: list[int] = Field(
         default_factory=list, validation_alias=AliasChoices("variant_option_ids", "option_links")
+    )
+    #: The part's own counts beside its options, ``option id → count`` — only the set ones.
+    variant_option_counts: dict[int, int] = Field(
+        default_factory=dict, validation_alias=AliasChoices("variant_option_counts", "own_counts")
     )
     ignored: bool = False
     # How many of this part are on the shelf (pass 8, Decision 6). A SUM over

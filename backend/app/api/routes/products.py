@@ -1657,6 +1657,8 @@ async def duplicate_product(
 # spec workshop-order-issue-followups, rule 34: «не рахувати» only on a zero, and never on a
 # part that holds stock or that a line or a stock position wants.
 _NOT_IN_KIT = "A part that is not counted cannot be in the kit"
+# A zero says «not in the kit» for every variant; an own count beside one would say the opposite.
+_NO_OWN_COUNTS = "A part out of the kit has no counts of its own"
 _CANNOT_IGNORE = "This part holds stock or is ordered; it cannot be marked as not counted"
 # A bought part is never on a plate, so «not a part of it» never applies (final review I3).
 _PRINTED_ONLY = "Only a printed part can be marked as not counted"
@@ -1735,9 +1737,11 @@ async def create_part(
     )
     # The new part and its bindings enter the catalog in one transaction.
     try:
-        await product_variants.set_part_options(db, part, data.variant_option_ids)
+        await product_variants.set_part_options(db, part, data.variant_option_ids, data.variant_option_counts)
     except product_variants.VariantError as e:
         raise _variant_refusal(e) from e
+    if part.qty_per_unit == 0 and part.own_counts:
+        raise HTTPException(status_code=422, detail=_NO_OWN_COUNTS)
     if any(key == p.name_key or key in (p.aliases or []) for p in product.parts):
         raise HTTPException(status_code=409, detail="A part with this name already exists")
     if data.aliases is not None:
@@ -1762,7 +1766,7 @@ async def update_part(
     if data.model_fields_set & {"name", "extra_percent"}:
         await product_gate.product_gate(db, [product.id])
         product = await _get(db, product_id, fresh=True)
-    if data.model_fields_set & {"variant_option_ids", "qty_per_unit", "ignored"}:
+    if data.model_fields_set & {"variant_option_ids", "variant_option_counts", "qty_per_unit", "ignored"}:
         # Composition edits affect saved lines too. Serialize the snapshot guard
         # with order configuration and stock writers using the existing gate.
         # Rebinding rewrites the configurations of the product's lines and positions:
@@ -1781,17 +1785,22 @@ async def update_part(
         raise HTTPException(status_code=422, detail="Extra percentages apply to printed parts only")
     if data.aliases is not None and part.kind != "printed":
         raise HTTPException(status_code=400, detail="Purchased parts have no aliases")
-    if "variant_option_ids" in data.model_fields_set:
+    own_before, own_moved = part.own_counts, False
+    if data.model_fields_set & {"variant_option_ids", "variant_option_counts"}:
         # Through the one binding writer: the options checked against the product, then
         # saved order lines and stock positions keep the kit they had (spec
         # workshop-product-variants; product-part-variant-combinations, rule 8), then the
         # new binding is written over the one read behind the gate.
+        ticked = {link.option_id for link in part.option_links}
+        options = data.variant_option_ids if data.variant_option_ids is not None else sorted(ticked)
         try:
-            await product_variants.set_part_options(db, part, data.variant_option_ids)
+            await product_variants.set_part_options(db, part, options, data.variant_option_counts)
         except product_variants.VariantError as e:
             raise _variant_refusal(e) from e
         except line_config.LineConfigError as e:
             raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
+        own_after = part.own_counts
+        own_moved = any(own_before.get(o) != own_after.get(o) for o in ticked & set(options))
     # A PURCHASED part IS its name — ``name_key`` is derived from it (there is no
     # 3MF object to key off), so a rename that left the key behind made the two
     # disagree for good and let a second "M4 screw" be created beside the first.
@@ -1806,7 +1815,9 @@ async def update_part(
             raise HTTPException(status_code=409, detail="A part with this name already exists")
     ignored_after = data.ignored if "ignored" in data.model_fields_set else part.ignored
     qty_after = data.qty_per_unit if "qty_per_unit" in data.model_fields_set else part.qty_per_unit
-    if qty_after != part.qty_per_unit or (ignored_after and not part.ignored):
+    if qty_after == 0 and part.own_counts:
+        raise HTTPException(status_code=422, detail=_NO_OWN_COUNTS)
+    if qty_after != part.qty_per_unit or own_moved or (ignored_after and not part.ignored):
         # The percent is snapshotted, but its base count comes from composition.
         # Removing or changing that base in the catalog must not erase an order's
         # extras, including when no explicit line-count row was ever needed.
@@ -1828,7 +1839,7 @@ async def update_part(
             or await line_config.part_in_use(db, part.id)
         ):
             raise HTTPException(status_code=409, detail=_CANNOT_IGNORE)
-    for field_name in data.model_fields_set - {"aliases", "variant_option_ids"}:
+    for field_name in data.model_fields_set - {"aliases", "variant_option_ids", "variant_option_counts"}:
         setattr(part, field_name, getattr(data, field_name))
     if data.aliases is not None:
         # The whole list, through the alias writers — never a bare setattr (A05, R04).
