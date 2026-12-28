@@ -1176,6 +1176,8 @@ class GroupedLineFigures:
     from_stock_units: int = 0
     #: ``product`` or ``parts`` — a parts line's numbers are parts, not units.
     mode: str = "product"
+    #: ``LineFigures.covered_units``: prints and the shelf together, issued ones too, never above ``need``.
+    covered_units: int = 0
 
 
 @dataclass(slots=True)
@@ -1415,6 +1417,7 @@ async def grouped_figures(
                         usable_units=figs.units_printed,
                         from_stock_units=figs.from_stock_units,
                         mode=figs.mode,
+                        covered_units=figs.covered_units,
                     )
                     for figs in (line_figures[line.id] for line in ctx.lines)
                 ],

@@ -9,17 +9,22 @@ them. PrintArmy is the fake of ``test_drukarmy_calls``. The same tests run on Po
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 
 import httpx
 import pytest
 from sqlalchemy import select, update
 
+from backend.app.models.archive import PrintArchive
+from backend.app.models.archive_part import PrintArchivePart
+from backend.app.models.auto_queue import AutoQueueItem
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyTake, DrukArmyVariant
 from backend.app.models.group import Group
+from backend.app.models.product import ProductPart
 from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
-from backend.app.services import drukarmy_sync, finished_stock, line_config
+from backend.app.services import archive_defects, drukarmy_sync, drukarmy_takes, finished_stock, line_config
 from backend.app.services.drukarmy_quantity import Move, decide
 from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file
@@ -41,6 +46,14 @@ class Kept(Taken):
         for _ in range(minutes):
             self.there.clock.forward(60)
             await self.runtime.tick()
+
+    async def lives(self, days: float) -> None:
+        """So many days, a pass every half an hour, and PrintArmy's own check once a day."""
+        for half_hour in range(1, round(days * 48) + 1):
+            self.there.clock.forward(ROUND * 60)
+            await self.runtime.tick()
+            if half_hour % 48 == 0:
+                self.there.daily()
 
     async def restarts(self) -> None:
         """BamDude goes and comes back: what it only remembered is gone."""
@@ -88,12 +101,34 @@ class Kept(Taken):
         await self.db.execute(update(Project).where(Project.id == self.project).values(status=status))
         await self.db.commit()
 
+    async def prints(self, quantity: int, status: str = "completed", line: int = 0) -> int:
+        """A print for a line, the first unless said otherwise, with so many of the only part of its product."""
+        line = (await self.lines())[line]
+        (part, *_) = await self.farm.all(ProductPart, ProductPart.product_id == line.product_id)
+        ended = drukarmy_takes._now() if status != "printing" else None
+        row = PrintArchive(
+            project_id=self.project, project_line_id=line.id, filename="п.3mf", file_path="", file_size=0
+        )
+        row.status, row.quantity, row.completed_at = status, 1, ended
+        self.db.add(row)
+        await self.db.flush()
+        self.db.add(PrintArchivePart(archive_id=row.id, name=part.name, name_key=part.name_key, quantity=quantity))
+        await self.db.commit()
+        return row.id
+
+    async def queues(self) -> None:
+        self.db.add(AutoQueueItem(project_id=self.project))
+        await self.db.commit()
+
+    def touches(self) -> int:
+        return self.there.puts.count({"touch": True})
+
     # --- the take ---
     async def asks(self) -> tuple[int | None, int | None] | None:
         """What is asked of the person: PrintArmy's number after «as here» and the line's after «as there»."""
-        sides, _ = await drukarmy_sync.standing(self.db, await self.row())
+        stand = await drukarmy_sync.standing(self.db, await self.row())
         await self.db.commit()
-        decision = decide(sides)
+        decision = decide(stand.sides)
         return (decision.there, decision.here) if decision.move is Move.ASK else None
 
     def reads(self) -> list[str]:
@@ -242,7 +277,8 @@ async def test_a_line_that_cannot_shrink_says_why(kept):
     kept.lands(5)
     await kept.passes(5)
     said = "The quantity cannot go below what is issued and held for this order (8)"
-    assert (await kept.quantities(), (await kept.row()).trouble, kept.there.puts) == ([20], said, [])
+    # What is held for the order is ready, so that much is told; the quantity itself is not.
+    assert (await kept.quantities(), (await kept.row()).trouble, kept.there.puts) == ([20], said, [{"printed": 5}])
     await kept.passes(10)
     assert (await kept.row()).trouble == said
     await kept.db.execute(update(ProjectLine).values(issued=0))
@@ -499,6 +535,220 @@ async def test_a_connection_that_may_only_read(kept):
     await kept.sets(25)
     await kept.passes(2)
     assert "does not let BamDude take requests" in (await kept.row()).trouble
+
+
+# --- what is printed --------------------------------------------------------------------------------------------
+
+
+async def test_printed_units_are_reported(kept):
+    await kept.of()
+    await kept.prints(12)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 12}]
+    assert (kept.there.one(kept.number)["printed"], (await kept.row()).sent_printed) == (12, 12)
+    await kept.passes(2 * ROUND)
+    assert len(kept.there.puts) == 1
+
+
+async def test_a_line_of_parts_is_not_the_requests(kept):
+    await kept.of()
+    (part,) = await kept.farm.all(ProductPart)
+    await kept.adds(30, mode="parts", counts={part.id: 1})
+    await kept.prints(12, line=1)
+    await kept.passes(ROUND)
+    assert kept.there.puts == []
+    await kept.prints(5)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 5}]
+
+
+async def test_a_new_quantity_and_what_is_printed_go_together(kept):
+    await kept.of()
+    await kept.prints(12)
+    await kept.sets(25)
+    await kept.passes(2)
+    assert kept.there.puts == [{"reserved": 25, "printed": 12}]
+
+
+async def test_more_is_printed_than_was_taken_until_now(kept):
+    await kept.of()
+    await kept.sets(25)
+    await kept.prints(23)
+    await kept.passes(2)
+    assert kept.there.puts == [{"reserved": 25, "printed": 23}]
+
+
+async def test_a_line_that_followed_them_reports_at_once(kept):
+    await kept.of()
+    await kept.prints(25)
+    kept.lands(30)
+    await kept.passes(5)
+    assert (await kept.quantities(), kept.there.puts) == ([30], [{"printed": 25}])
+
+
+@pytest.mark.parametrize("state", ["application", "rejected"])
+async def test_before_the_verdict_nothing_is_reported(kept, state):
+    await kept.of(state=state)
+    await kept.prints(12)
+    await kept.passes(ROUND)
+    assert kept.there.puts == []
+    kept.farm.there(kept.number, state="accepted")
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 12}]
+
+
+async def test_a_larger_number_typed_there_stays(kept):
+    await kept.of()
+    await kept.prints(5)
+    await kept.passes(5)
+    kept.there.type_printed(kept.number, 8, page=20)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 5}]
+    await kept.prints(4)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 5}, {"printed": 9}]
+
+
+async def test_our_own_number_comes_down_after_a_defect(kept):
+    await kept.of()
+    print_id = await kept.prints(12)
+    await kept.passes(5)
+    part = await kept.db.scalar(select(PrintArchivePart.id).where(PrintArchivePart.archive_id == print_id))
+    archive = await kept.db.get(PrintArchive, print_id, populate_existing=True)
+    await archive_defects.record_defects(kept.db, archive, archive_defects.DefectsWrite(parts=((part, 3),)))
+    await kept.db.commit()
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 12}, {"printed": 9}]
+
+
+async def test_an_order_for_the_rest_adds_what_was_shipped(kept):
+    kept.farm.shows(card(minimal_fulfillment_quantity=100), file("корпус.stl"))
+    kept.number = kept.farm.taken_there(20, state="accepted")
+    kept.there.ship(kept.number, 5)
+    kept.project = (await kept.farm.order(kept.number))["project_id"]
+    assert await kept.quantities() == [15]
+    await kept.prints(3)
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 8}]
+
+
+async def test_issued_units_still_count(kept):
+    await kept.of()
+    await kept.prints(12)
+    (line,) = await kept.lines()
+    body = {"lines": [{"line_id": line.id, "receive": 12, "issue": 7}]}
+    resp = await kept.farm.client.post(f"/api/v1/projects/{kept.project}/fulfilment", json=body)
+    assert resp.status_code == 200, resp.text
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 12}]
+
+
+async def test_a_completed_order_reports_its_last_prints(kept):
+    await kept.of()
+    await kept.prints(20)
+    await kept.becomes("completed")
+    await kept.passes(ROUND)
+    assert kept.there.puts == [{"printed": 20}]
+    kept.reads()
+    await kept.passes(ROUND)
+    assert kept.reads() == [""]  # nothing is shipped yet
+
+
+async def test_a_cancelled_order_reports_nothing(kept):
+    await kept.of()
+    await kept.prints(12)
+    await kept.becomes("cancelled")
+    await kept.opens()
+    assert kept.there.puts == []
+
+
+async def test_a_printed_number_whose_answer_was_lost(kept):
+    await kept.of()
+    await kept.prints(12)
+    kept.there.lost, kept.there.recorded = httpx.ReadTimeout("SECRET"), False
+    await kept.passes(5)
+    assert kept.there.puts == [{"printed": 12}] * 2
+    assert kept.there.one(kept.number)["printed"] == 12
+
+
+async def test_a_refused_printed_number_is_forgotten(kept):
+    await kept.of()
+    await kept.prints(12)
+    kept.there.changed = lambda number, form: kept.there.error(422, "validation_error")
+    await kept.passes(5)
+    row = await kept.row()
+    assert (row.sent_printed, row.trouble) == (None, "PrintArmy did not accept this change.")
+
+
+# --- a take in work ---------------------------------------------------------------------------------------------
+
+
+async def test_a_long_print_keeps_the_take(kept):
+    await kept.of(print_details={"print_weight": 200})
+    await kept.prints(1, "printing")
+    await kept.lives(4)
+    assert (kept.there.one(kept.number)["state"], kept.there.warned) == ("accepted", [])
+    assert kept.there.puts == [{"touch": True}] * 4
+
+
+async def test_waiting_for_the_verdict_keeps_it(kept):
+    await kept.of(state="application", quality_checks=[{"id": 1}])
+    await kept.lives(8)
+    assert (kept.there.one(kept.number)["state"], kept.touches()) == ("application", 9)
+
+
+async def test_a_forgotten_queue_keeps_it_for_three_days(kept):
+    await kept.of(print_details={"print_weight": 200})
+    await kept.queues()
+    await kept.lives(3)
+    assert (kept.touches(), kept.there.warned) == (3, [])
+    await kept.lives(1)
+    assert kept.touches() == 3
+    await kept.prints(2)
+    await kept.lives(3)
+    assert (kept.there.one(kept.number)["state"], kept.there.one(kept.number)["printed"]) == ("accepted", 2)
+    assert kept.touches() == 6
+    await kept.lives(3)
+    assert (kept.touches(), kept.there.one(kept.number)["state"]) == (6, "cancelled")
+
+
+@pytest.mark.parametrize("status", ["active", "completed", "photos of an accepted one"])
+async def test_an_idle_take_is_not_kept(kept, status):
+    photos = [{"id": 1}] if status.startswith("photos") else []
+    await kept.of(state="application" if status == "active" else "accepted", quality_checks=photos)
+    if status == "completed":  # a print running on is none of the request's any more
+        await kept.prints(1, "printing")
+        await kept.becomes("completed")
+    await kept.lives(8)
+    assert (kept.touches(), kept.there.one(kept.number)["state"]) == (0, "cancelled")
+
+
+async def test_a_take_of_no_known_time_is_not_touched(kept):
+    await kept.of(updated_at=None)
+    await kept.prints(1, "printing")
+    await kept.lives(2)
+    assert kept.there.puts == []
+
+
+async def test_a_number_sent_is_a_sign_of_work_too(kept):
+    await kept.of()
+    await kept.prints(1, "printing")
+    await kept.lives(0.5)
+    await kept.sets(25)
+    await kept.lives(0.5)
+    assert kept.there.puts == [{"reserved": 25}]
+    await kept.lives(0.5)
+    assert kept.there.puts == [{"reserved": 25}, {"touch": True}]
+
+
+async def test_a_number_goes_without_a_touch(kept):
+    await kept.of()
+    await kept.prints(1, "printing")
+    await kept.sets(25)
+    await kept.passes(1)
+    kept.there.one(kept.number)["updated_at"] = (kept.there.clock.now - timedelta(days=1)).isoformat()
+    await kept.passes(1)
+    assert kept.there.puts == [{"reserved": 25}]
 
 
 # --- whom BamDude asks, and when --------------------------------------------------------------------------------

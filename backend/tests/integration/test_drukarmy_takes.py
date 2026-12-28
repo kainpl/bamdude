@@ -75,6 +75,7 @@ class Farm:
     def taken_there(self, quantity: int, request: int = REQUEST, **changes) -> int:
         """Taken on PrintArmy's own site."""
         self.fake.next_take += 1
+        changes = {"updated_at": self.fake.clock.now.isoformat(), **changes}
         self.fake.takes.append(fulfillment(self.fake.next_take, self.fake.requests_by_id[request], quantity, **changes))
         return self.fake.next_take
 

@@ -9,6 +9,8 @@ there -- shipped, rated, cancelled, restored, a number typed on its page -- move
 
 from __future__ import annotations
 
+import math
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -64,6 +66,7 @@ class Takes(Requests):
         #: What the maker sent, by report: kept once a rating changed it, else 0. Only the report itself says it.
         self.sent_by: dict[int, int] = {}
         self.hidden: set[int] = set()  # reports it does not show
+        self.warned: list[int] = []
         # What the answer to the next take, refusal or change is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
         self.recorded = True
@@ -147,7 +150,8 @@ class Takes(Requests):
             return self.error(404, "not_found")
         card["reserved"] += form["reserved_quantity"]
         self.next_take += 1
-        self.takes.append(fulfillment(self.next_take, card, form["reserved_quantity"]))
+        made = fulfillment(self.next_take, card, form["reserved_quantity"], updated_at=self.clock.now.isoformat())
+        self.takes.append(made)
         return self.give(lost) if lost is not None else httpx.Response(201, json=self.takes[-1])
 
     def refused(self, number: int) -> httpx.Response:
@@ -255,6 +259,19 @@ class Takes(Requests):
         take.update(state="accepted", reserved=shipped, printed=shipped, archived=False)
         self.settled(take)
         self.put(number, reserved=shipped + batch)
+
+    def daily(self) -> None:
+        """Their check at 12:20: whoever let a take stand still is warned, and a day later it is taken back."""
+        for take in self.takes:
+            if take["state"] not in _ACTIVE or take["reserved"] <= 0 or take["updated_at"] is None:
+                continue
+            weight = take["print_details"].get("print_weight") or 0
+            days = math.ceil(weight / 333) if weight > 0 else 6
+            idle = self.clock.now - datetime.fromisoformat(take["updated_at"])
+            if idle > timedelta(days=days + 1):
+                take.update(state="cancelled", reserved=take["shipped"], printed=take["shipped"])
+            elif idle > timedelta(days=days):
+                self.warned.append(take["id"])
 
     def type_printed(self, number: int, printed: int, page: int) -> None:
         """A printed number typed on the site: its page sends the taken one it was opened with beside it."""
