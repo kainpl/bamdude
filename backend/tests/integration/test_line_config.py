@@ -249,6 +249,57 @@ async def test_forget_part_and_line_remove_their_rows(db_session, pipe):
     assert await _choices(db_session, line.id) == {}
 
 
+async def _mount(db):
+    """«Mount»: bushing ×4, ×8 in «1200»; spacer ×1 – a line and a stock position on «1200»."""
+    product = Product(name="Mount")
+    db.add(product)
+    await db.flush()
+    group, (w600, w1200) = await _group(db, product, "Size", ["600", "1200"])
+    bushing = ProductPart(product_id=product.id, kind="printed", name="bushing", name_key="bushing", qty_per_unit=4)
+    spacer = ProductPart(product_id=product.id, kind="printed", name="spacer", name_key="spacer", qty_per_unit=1)
+    db.add_all([bind(bushing, w600, w1200, counts={w1200.id: 8}), bind(spacer)])
+    project = Project(name="O")
+    db.add(project)
+    await db.flush()
+    await slice_parts(db, product.id, [bushing, spacer])
+    line = await _line(db, project, product, {group.id: w1200.id})
+    await db.commit()
+    return {"product": product, "group": group, "w1200": w1200, "bushing": bushing, "spacer": spacer, "line": line}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("changed", "merged"), [({"spacer": 3}, 11), ({"bushing": 5, "spacer": 3}, 8)])
+async def test_a_merge_starts_from_the_lines_own_standard(db_session, changed, merged):
+    """On a «1200» line the target's standard is its own 8: a line that changed only the
+    source adds to 8, not to the general 4 – and a sum that IS 8 is no change at all."""
+    mount = await _mount(db_session)
+    line, bushing, spacer = mount["line"], mount["bushing"], mount["spacer"]
+    counts = {mount[name].id: qty for name, qty in changed.items()}
+    await line_config.set_configuration(db_session, line, choices={}, counts=counts, actor=None)
+    line.composition_revisions = None  # a line saved before the documents
+    await db_session.commit()
+    await line_config.repoint_part(db_session, spacer.id, bushing.id)
+    assert await _counts(db_session, line.id) == ({} if merged == 8 else {bushing.id: merged})
+
+
+@pytest.mark.asyncio
+async def test_a_part_offered_to_a_line_comes_with_the_lines_own_standard(db_session):
+    mount = await _mount(db_session)
+    offered = await line_config.candidates_for_line(db_session, mount["line"])
+    assert {p.name: p.suggested_qty for p in offered.parts} == {"bushing": 8, "spacer": 1}
+
+
+@pytest.mark.asyncio
+async def test_an_unbound_option_freezes_its_own_count_on_a_line_without_a_document(db_session):
+    mount = await _mount(db_session)
+    line, bushing = mount["line"], mount["bushing"]
+    line.composition_revisions = None
+    await db_session.commit()
+    w600 = next(link.option_id for link in bushing.option_links if link.option_id != mount["w1200"].id)
+    assert await line_config.freeze_binding(db_session, bushing, {mount["group"].id: frozenset({w600})}, {}) == 1
+    assert await _counts(db_session, line.id) == {bushing.id: 8}
+
+
 async def _box(db, bound):
     """«Box»: body ×2 bound to the weights named in ``bound``; weight 400 (standard) / 600 /
     1200; one order with a saved line that chose 400 and one that chose 600.

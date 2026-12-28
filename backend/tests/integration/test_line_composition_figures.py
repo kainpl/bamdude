@@ -6,8 +6,9 @@ from sqlalchemy import select
 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
+from backend.app.models.library import LibraryFile
 from backend.app.models.line_config import ProjectLineChoice
-from backend.app.models.product import Product, ProductPart
+from backend.app.models.product import Product, ProductPart, ProductPlate
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.models.project_line import ProjectLine
 from backend.app.services import part_stock
@@ -211,3 +212,75 @@ async def test_a_line_with_no_choice_row_reads_the_standard_option(committing_cl
     await db_session.commit()
     line = (await committing_client.get(f"/api/v1/projects/{body['id']}")).json()["lines"][0]
     assert set(_parts(line)) == {"flask", "straight"}
+
+
+@pytest.fixture
+async def mount(db_session):
+    """«Mount»: a bushing ×4 in either size, but ×8 in «1200» – its own count beside the variant."""
+    product = Product(name="Mount")
+    db_session.add(product)
+    await db_session.flush()
+    group = ProductVariantGroup(product_id=product.id, name="Size", position=0)
+    db_session.add(group)
+    await db_session.flush()
+    w600 = ProductVariantOption(group_id=group.id, name="600", position=0)
+    w1200 = ProductVariantOption(group_id=group.id, name="1200", position=1)
+    db_session.add_all([w600, w1200])
+    await db_session.flush()
+    group.default_option_id = w600.id
+    bushing = ProductPart(product_id=product.id, kind="printed", name="bushing", name_key="bushing", qty_per_unit=4)
+    db_session.add(bind(bushing, w600, w1200, counts={w1200.id: 8}))
+    # One plate gives 12 bushings: one and a half kits of «1200», three of «600».
+    sliced = LibraryFile(
+        filename="bushings.gcode.3mf",
+        file_path="bushings.gcode.3mf",
+        file_size=1,
+        file_type="gcode",
+        file_metadata={
+            "plates": [
+                {
+                    "index": 1,
+                    "printable_objects": {str(i): "bushing" for i in range(1, 13)},
+                    "print_time_seconds": 600,
+                }
+            ]
+        },
+    )
+    db_session.add(sliced)
+    await db_session.flush()
+    db_session.add(ProductPlate(product_id=product.id, library_file_id=sliced.id, plate_index=0))
+    await db_session.commit()
+    return {"product": product, "group": group, "w600": w600, "w1200": w1200, "bushing": bushing}
+
+
+@pytest.mark.asyncio
+async def test_need_stock_kits_and_plan_count_the_own_number(committing_client, db_session, mount):
+    client, bushing = committing_client, mount["bushing"].id
+    choice = {str(mount["group"].id): mount["w1200"].id}
+    created = await client.post(
+        "/api/v1/projects/",
+        json={"name": "O", "lines": [{"product_id": mount["product"].id, "quantity": 3, "choices": choice}]},
+    )
+    assert created.status_code in (200, 201), created.text
+    [line] = created.json()["lines"]
+    order = created.json()["id"]
+    assert _parts(line) == {"bushing": (8, 24, 0)}
+
+    # A plate suggestion for the same line: 3 kits of «1200» are 24 bushings – two plates, not one.
+    fit = await client.post(f"/api/v1/projects/{order}/lines/{line['id']}/plate-fit", json={"around": 3})
+    assert fit.status_code == 200, fit.text
+    exact = next(o for o in fit.json()["options"] if o["quantity"] == 3)
+    assert [p["required"] for p in exact["parts"]] == [24]
+    assert [run["count"] for run in exact["runs"]] == [2]
+
+    # 16 bushings on the shelf: 4 kits of «600», 2 of «1200».
+    await _shelf(db_session, {"bushing": mount["bushing"]}, bushing=16)
+    stock = (await client.get(f"/api/v1/products/{mount['product'].id}/stock")).json()
+    assert stock["kits_available"] == 4  # the product's own kit is the standard «600»
+    assert {k["option_name"]: k["kits"] for k in stock["kits_by_option"]} == {"600": 4, "1200": 2}
+
+    taken = await client.patch(f"/api/v1/projects/{order}/lines/{line['id']}", json={"from_stock_units": 2})
+    assert taken.status_code == 200, taken.text
+    assert (await part_stock.balances(db_session, mount["product"].id))[bushing] == 0  # 2 kits = 16
+    [planned] = (await client.get(f"/api/v1/projects/{order}/plan")).json()["lines"]
+    assert {p["part_id"]: p["count"] for p in planned["outstanding_before"]} == {bushing: 8}

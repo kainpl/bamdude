@@ -2,14 +2,15 @@
 
 Every figure that asks "which parts, how many per unit, for THIS line" asks
 here: the order figures, the reservation, the stock tab, the filing of prints.
-The product's own ``qty_per_unit`` is only the STANDARD answer; a line may
-choose options and change counts (``services/line_config.py`` writes that).
+The product's own count – ``qty_per_unit``, or the one a chosen option has of
+its own (:func:`standard_per`) – is only the STANDARD answer; a line may choose
+options and change counts (``services/line_config.py`` writes that).
 Outside the product's authoring code and the stock ledger's own "has a shelf"
 predicate, nothing reads ``qty_per_unit`` —
 ``tests/unit/test_line_composition_is_the_one_reader.py`` scans for it.
 """
 
-from collections.abc import Iterable, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, Decimal
 
@@ -85,7 +86,7 @@ def composition(parts: Sequence[ProductPart], mode: str, chosen: set[int], count
         if p.id in counts:
             per = counts[p.id]
         elif in_kit(p.bound, chosen):
-            per = p.qty_per_unit
+            per = standard_per(p, chosen)
         else:
             continue
         if per > 0:
@@ -307,10 +308,20 @@ def per_by_line(compositions: Mapping[int, Composition]) -> dict[int, dict[int, 
     return {line_id: {p.id: per for p, per in counted(comp)} for line_id, comp in compositions.items()}
 
 
-def standard_per(part: ProductPart) -> int:
-    """A part's per-unit count in the product's own kit — the named door for a
-    reader that shows the product's standard (the stock shelf's row)."""
-    return part.qty_per_unit
+def standard_per(part: ProductPart, chosen: Collection[int] = ()) -> int:
+    """A part's per-unit count in a kit that chose ``chosen``, before any change on the
+    line: the chosen option's own count, else the general one. With nothing chosen — the
+    general count: what the stock shelf's row and a parts line show."""
+    return standard_under(part.qty_per_unit, part.own_counts, chosen)
+
+
+def standard_under(general: int, own_counts: Mapping[int, int], chosen: Collection[int]) -> int:
+    """:func:`standard_per` over counts given apart from the part (a binding about to be
+    written). A general count of 0 is «out of the kit», whatever the options say; own counts
+    live in one group (``product_variants.set_part_options``), so at most one is chosen."""
+    if general == 0:
+        return 0
+    return next((qty for option_id, qty in own_counts.items() if option_id in chosen), general)
 
 
 @dataclass(frozen=True)

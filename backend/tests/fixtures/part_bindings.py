@@ -10,11 +10,17 @@ query): under async SQLAlchemy, assigning the collection of a part flushed witho
 ``MissingGreenlet``.
 """
 
+from collections.abc import Mapping
+
 from backend.app.models.product import ProductPart
 from backend.app.models.product_variant import ProductPartOption, ProductVariantOption
 
 
-def bind(part: ProductPart, *options: ProductVariantOption) -> ProductPart:
-    """Bind ``part`` to exactly ``options`` (none: always in the kit) and return it."""
-    part.option_links = [ProductPartOption(option_id=option.id, group_id=option.group_id) for option in options]
+def bind(part: ProductPart, *options: ProductVariantOption, counts: Mapping[int, int] | None = None) -> ProductPart:
+    """Bind ``part`` to exactly ``options`` (none: always in the kit) and return it;
+    ``counts`` – ``option id → the part's own count`` beside it (m330)."""
+    own = counts or {}
+    part.option_links = [
+        ProductPartOption(option_id=option.id, group_id=option.group_id, qty=own.get(option.id)) for option in options
+    ]
     return part

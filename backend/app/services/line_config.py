@@ -59,6 +59,7 @@ from backend.app.services.line_composition import (
     snapshot_extra_percentages,
     snapshot_parts,
     standard_per,
+    standard_under,
 )
 
 MAX_COUNT = 9999
@@ -539,15 +540,16 @@ def part_candidates(line: ProjectLine, product: Product, config: LineConfig) -> 
         and all(option in current[group] for group, option in selected.items())
     )
     ordered = sorted((p for p in product.parts if not p.ignored), key=lambda p: (p.sort_order or 0, p.id))
+    chosen = set(selected.values())
     candidates = [
         LinePartCandidate(
             id=part.id,
             part_identity=part_identity(part),
             name=part.name,
             kind=part.kind,
-            compatible=variant_available and in_kit(part.bound, set(selected.values())),
+            compatible=variant_available and in_kit(part.bound, chosen),
             saved_qty=saved.get(part.composition_identity, 0),
-            suggested_qty=max(1, min(MAX_COUNT, standard_per(part))) if line.mode == "product" else 1,
+            suggested_qty=max(1, min(MAX_COUNT, standard_per(part, chosen))) if line.mode == "product" else 1,
             extra_percent=(part.extra_percent or 0) if line.mode == "product" and part.kind == "printed" else 0,
         )
         for part in ordered
@@ -964,20 +966,33 @@ async def set_configuration(
     return ConfigOutcome(reserved_before, after, [], line.config_key)
 
 
-def _per_under(part: ProductPart, bound: Mapping[int, frozenset[int]], chosen: set[int]) -> int:
-    """The part's standard count on a line that chose ``chosen``, were it bound to ``bound``."""
-    return standard_per(part) if in_kit(bound, chosen) else 0
+def _per_under(
+    part: ProductPart, bound: Mapping[int, frozenset[int]], chosen: set[int], own_counts: Mapping[int, int]
+) -> int:
+    """The part's standard count on a line that chose ``chosen``, were it bound to ``bound``
+    with ``own_counts`` beside the options."""
+    return standard_under(standard_per(part), own_counts, chosen) if in_kit(bound, chosen) else 0
 
 
-async def freeze_binding(db: AsyncSession, part: ProductPart, new_bound: Mapping[int, frozenset[int]]) -> int:
+async def freeze_binding(
+    db: AsyncSession,
+    part: ProductPart,
+    new_bound: Mapping[int, frozenset[int]],
+    new_counts: Mapping[int, int] | None = None,
+) -> int:
     """A part's binding is about to change: every saved product line whose kit
     that would change keeps it, through an explicit count row (the principle
     rule 5 applies to a new group or a new standard — a saved order's kit does
     not move under it). Lines created afterwards follow the new binding.
     ``new_bound`` is the ``group_id → option ids`` about to be written over
     ``part.bound``; a group with no options in it is no condition («any»), never
-    «none», and is dropped. Returns the number of lines and stock positions frozen."""
-    current = part.bound
+    «none», and is dropped. ``new_counts`` – the own counts written with it (``None``: the
+    part's stay). A binding that stays the same freezes nothing: a changed own count, like
+    a changed general one, is already held by every saved kit's document. Returns the
+    number of lines and stock positions frozen."""
+    current, own = part.bound, part.own_counts
+    if new_counts is None:
+        new_counts = own
     new_bound = {group_id: frozenset(options) for group_id, options in new_bound.items() if options}
     if current == new_bound:
         return 0
@@ -987,8 +1002,8 @@ async def freeze_binding(db: AsyncSession, part: ProductPart, new_bound: Mapping
         if part.id in cfg.counts:
             continue
         chosen = set({**defaults, **cfg.choices}.values())
-        before = _per_under(part, current, chosen)
-        if before != _per_under(part, new_bound, chosen):
+        before = _per_under(part, current, chosen, own)
+        if before != _per_under(part, new_bound, chosen, new_counts):
             frozen_items[item_id] = LineConfig(dict(cfg.choices), {**cfg.counts, part.id: before})
     await _apply_item_configs(db, part.product_id, frozen_items)
     line_ids = (
@@ -1013,8 +1028,8 @@ async def freeze_binding(db: AsyncSession, part: ProductPart, new_bound: Mapping
         if part.id in cfg.counts:
             continue  # the line already says how many it wants
         chosen = set({**defaults, **cfg.choices}.values())
-        before = _per_under(part, current, chosen)
-        if before != _per_under(part, new_bound, chosen):
+        before = _per_under(part, current, chosen, own)
+        if before != _per_under(part, new_bound, chosen, new_counts):
             rows.append({"line_id": line_id, "part_id": part.id, "qty": before})
     if rows:
         await db.execute(insert(ProjectLinePartCount), rows)
@@ -1110,10 +1125,11 @@ async def repoint_part(db: AsyncSession, source_id: int, target_id: int) -> None
         if source_id not in cfg.counts and target_id not in cfg.counts:
             continue
         chosen = set({**defaults, **cfg.choices}.values())
-        standard = _per_under(target, target.bound, chosen)
+        standard = _per_under(target, target.bound, chosen, target.own_counts)
         merged = min(
             MAX_COUNT,
-            cfg.counts.get(target_id, standard) + cfg.counts.get(source_id, _per_under(source, source.bound, chosen)),
+            cfg.counts.get(target_id, standard)
+            + cfg.counts.get(source_id, _per_under(source, source.bound, chosen, source.own_counts)),
         )
         counts = {pid: n for pid, n in cfg.counts.items() if pid not in (source_id, target_id)}
         if merged != standard:
@@ -1147,9 +1163,9 @@ async def repoint_part(db: AsyncSession, source_id: int, target_id: int) -> None
             merged, standard = cfg.counts.get(target_id, 0) + cfg.counts.get(source_id, 0), 0
         else:
             chosen = set({**defaults, **cfg.choices}.values())
-            standard = _per_under(target, target.bound, chosen)
+            standard = _per_under(target, target.bound, chosen, target.own_counts)
             merged = cfg.counts.get(target_id, standard) + cfg.counts.get(
-                source_id, _per_under(source, source.bound, chosen)
+                source_id, _per_under(source, source.bound, chosen, source.own_counts)
             )
         merged = min(MAX_COUNT, merged)
         if merged != standard:

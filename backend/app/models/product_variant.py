@@ -77,3 +77,5 @@ class ProductPartOption(Base):
     group_id: Mapped[int] = mapped_column(
         ForeignKey("product_variant_groups.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # The part's own count in a kit with this option (m330); NULL – the part's general count.
+    qty: Mapped[int | None] = mapped_column(Integer, nullable=True)

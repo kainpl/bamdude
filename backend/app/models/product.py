@@ -193,6 +193,11 @@ class ProductPart(Base):
             grouped.setdefault(link.group_id, set()).add(link.option_id)
         return {group_id: frozenset(options) for group_id, options in grouped.items()}
 
+    @property
+    def own_counts(self) -> dict[int, int]:
+        """``option_id → qty`` where a variant needs another number than ``qty_per_unit`` (m330)."""
+        return {link.option_id: link.qty for link in self.option_links if link.qty is not None}
+
 
 class ProductPlate(Base):
     """One plate of one linked file. ``plate_index`` 0 = the whole file
