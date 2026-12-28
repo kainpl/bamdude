@@ -9,6 +9,7 @@ import { AssembleDialog } from '../stock/AssembleDialog';
 import { LoadFailedNote } from '../workshop/LoadFailedNote';
 import { RefreshFailedNote } from '../workshop/RefreshFailedNote';
 import { AdjustStockDialog } from './AdjustStockDialog';
+import { OwnCountsNote } from './OwnCountsNote';
 
 interface ProductStockProps {
   productId: number;
@@ -126,7 +127,10 @@ export function ProductStock({ productId, productName, canEdit, hasVariants = fa
                         <span className="min-w-0 break-words">{b.name}</span>
                       </span>
                     </td>
-                    <td className="p-2 tabular-nums">{`× ${b.qty_per_unit}`}</td>
+                    <td className="p-2 tabular-nums">
+                      <span className="whitespace-nowrap">{`× ${b.qty_per_unit}`}</span>
+                      <OwnCountsNote counts={b.own_counts} />
+                    </td>
                     <td className="p-2 tabular-nums" data-testid={`stock-balance-${b.part_id}`}>
                       {b.balance}
                     </td>

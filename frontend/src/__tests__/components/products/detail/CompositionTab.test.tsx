@@ -231,6 +231,18 @@ describe('CompositionTab', () => {
   });
 
   describe('D02 printed parts', () => {
+    it('an own count stands beside the general one, for a printed and a purchased part (spec drukarmy-orders, §3)', () => {
+      const bound = { variant_option_ids: [10, 11], variant_option_counts: { 11: 8 } };
+      const counted = {
+        ...product,
+        parts: [part({ id: 6, name: 'Bushing', qty_per_unit: 4, ...bound }), part({ id: 8, name: 'Nut', kind: 'purchased', ...bound })],
+      };
+      render(<Host product={counted} />);
+      expect(within(row(6)).getByText('× 4')).toBeInTheDocument();
+      expect(within(row(6)).getByTestId('part-own-counts')).toHaveTextContent('Cork – 8');
+      expect(within(row(8)).getByTestId('part-own-counts')).toHaveTextContent('Cork – 8');
+    });
+
     it('reads the table – no fields', async () => {
       render(<Host />);
       expect(within(row(1)).queryByRole('textbox')).not.toBeInTheDocument();
@@ -239,6 +251,7 @@ describe('CompositionTab', () => {
       expect(within(row(1)).getByText('× 1')).toBeInTheDocument();
       expect(within(row(1)).getByText('always')).toBeInTheDocument();
       expect(within(row(1)).getByText('body_v2')).toBeInTheDocument();
+      expect(within(row(1)).queryByTestId('part-own-counts')).not.toBeInTheDocument();
       // A zero: out of the kit (a shelf) or not counted (marked) — never an empty cell.
       expect(within(row(2)).getByText('out of kit')).toBeInTheDocument();
       expect(within(row(2)).getByText('Cork')).toHaveAttribute('data-hint', 'Lid type: Cork');

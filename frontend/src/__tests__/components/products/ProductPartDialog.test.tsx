@@ -306,6 +306,135 @@ describe('ProductPartDialog', () => {
       expect(save()).toBeDisabled();
     });
 
+    // A part's own count beside a variant (spec drukarmy-orders, §3).
+    const own = (option: string) => screen.queryByLabelText(`Per unit for «${option}»`);
+    const typeOwn = (option: string, value: string) => fireEvent.change(own(option)!, { target: { value } });
+    const bushing = { ...body, qty_per_unit: 4, variant_option_ids: [21, 22] };
+
+    it('sends an own count with the options, and nothing when nothing moved', async () => {
+      const update = vi.spyOn(api, 'updateProductPart').mockResolvedValue(body as never);
+      const { unmount } = render(<ProductPartDialog product={jar} part={{ ...body, qty_per_unit: 4 }} onClose={noop} />);
+      expect(own('600')).not.toBeInTheDocument(); // an option not ticked has no count
+      tick('Weight', '400');
+      tick('Weight', '600');
+      expect(own('400')).toHaveAttribute('placeholder', '4');
+      typeOwn('600', '8');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith(7, 1, { variant_option_ids: [21, 22], variant_option_counts: { 22: 8 } }),
+      );
+      unmount();
+
+      update.mockClear();
+      const onClose = vi.fn();
+      render(<ProductPartDialog product={jar} part={{ ...bushing, variant_option_counts: { 22: 8 } }} onClose={onClose} />);
+      expect(own('600')).toHaveValue('8');
+      expect(own('400')).toHaveValue('');
+      fireEvent.click(save());
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('a changed and a cleared count go alone: the binding did not move', async () => {
+      const update = vi.spyOn(api, 'updateProductPart').mockResolvedValue(body as never);
+      const saved = { ...bushing, variant_option_counts: { 21: 2, 22: 8 } };
+      render(<ProductPartDialog product={jar} part={saved} onClose={noop} />);
+      typeOwn('400', '');
+      typeOwn('600', '9');
+      fireEvent.click(save());
+      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { variant_option_counts: { 22: 9 } }));
+    });
+
+    it('a new part takes its own counts in the one POST', async () => {
+      const create = vi.spyOn(api, 'createProductPart').mockResolvedValue(body as never);
+      render(<ProductPartDialog product={jar} onClose={noop} />);
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bushing' } });
+      tick('Weight', '600');
+      typeOwn('600', '8');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          7,
+          expect.objectContaining({ variant_option_ids: [22], variant_option_counts: { 22: 8 } }),
+        ),
+      );
+    });
+
+    it('offers the field in one group only', () => {
+      render(<ProductPartDialog product={jar} part={{ ...bushing, variant_option_ids: [21, 22, 31] }} onClose={noop} />);
+      expect(own('solid')).toBeInTheDocument();
+      typeOwn('600', '8');
+      expect(own('solid')).not.toBeInTheDocument();
+      expect(own('400')).toBeInTheDocument();
+      typeOwn('600', '');
+      expect(own('solid')).toBeInTheDocument();
+    });
+
+    it('drops the count of an option that is unticked', async () => {
+      const update = vi.spyOn(api, 'updateProductPart').mockResolvedValue(body as never);
+      const saved = { ...bushing, variant_option_counts: { 21: 2, 22: 8 } };
+      const { unmount } = render(<ProductPartDialog product={jar} part={saved} onClose={noop} />);
+      tick('Weight', '600');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith(7, 1, { variant_option_ids: [21], variant_option_counts: { 21: 2 } }),
+      );
+      unmount();
+      update.mockClear();
+      render(<ProductPartDialog product={jar} part={saved} onClose={noop} />);
+      tick('Weight', 'any');
+      tick('Weight', '600'); // ticked again: a new binding, without the old count
+      expect(own('600')).toHaveValue('');
+      fireEvent.click(save());
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith(7, 1, { variant_option_ids: [22], variant_option_counts: {} }),
+      );
+    });
+
+    it('hides the fields and sends {} when the general count becomes 0', async () => {
+      const update = vi.spyOn(api, 'updateProductPart').mockResolvedValue(body as never);
+      render(<ProductPartDialog product={jar} part={{ ...bushing, variant_option_counts: { 22: 8 } }} onClose={noop} />);
+      fireEvent.change(screen.getByLabelText('Per unit'), { target: { value: '0' } });
+      expect(own('600')).not.toBeInTheDocument();
+      fireEvent.click(save());
+      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { qty_per_unit: 0, variant_option_counts: {} }));
+    });
+
+    it('a general count being retyped keeps the fields and what is in them', () => {
+      render(<ProductPartDialog product={jar} part={{ ...bushing, variant_option_counts: { 22: 8 } }} onClose={noop} />);
+      fireEvent.change(screen.getByLabelText('Per unit'), { target: { value: '' } });
+      expect(own('600')).toHaveValue('8');
+      fireEvent.change(screen.getByLabelText('Per unit'), { target: { value: '0' } });
+      fireEvent.change(screen.getByLabelText('Per unit'), { target: { value: '5' } });
+      expect(own('600')).toHaveValue('8');
+      expect(own('400')).toHaveAttribute('placeholder', '5');
+    });
+
+    it.each(['0', '1.5', '10000', '8 pcs'])('refuses %s in words and keeps the focus in the field', async (typed) => {
+      const update = vi.spyOn(api, 'updateProductPart');
+      render(<ProductPartDialog product={jar} part={bushing} onClose={noop} />);
+      typeOwn('600', typed);
+      fireEvent.click(save());
+      expect(await screen.findByRole('alert')).toHaveTextContent('A count beside a variant is a whole number from 1 to 9999.');
+      expect(own('600')).toHaveFocus();
+      expect(own('600')).toHaveValue(typed);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('a refused save keeps the typed count for the retry', async () => {
+      const saved = { ...bushing, variant_option_counts: { 22: 8 } };
+      const update = vi.spyOn(api, 'updateProductPart').mockRejectedValueOnce(new ApiError('Busy', 409)).mockResolvedValue(saved as never);
+      const onClose = vi.fn();
+      render(<ProductPartDialog product={jar} part={bushing} onClose={onClose} />);
+      typeOwn('600', '8');
+      fireEvent.click(save());
+      expect(await screen.findByRole('alert')).toHaveTextContent('Busy');
+      expect(own('600')).toHaveValue('8'); // what was typed stays for the retry
+      fireEvent.click(save());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(update).toHaveBeenLastCalledWith(7, 1, { variant_option_counts: { 22: 8 } });
+    });
+
     it('a product without variants shows no variant block', () => {
       render(<ProductPartDialog product={{ ...product, variant_groups: [] } as Product} part={body} onClose={noop} />);
       expect(screen.queryByRole('group', { name: 'Variant' })).not.toBeInTheDocument();

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import type { CombinationReason, ProductPartVariant } from '../../api/client';
+import type { CombinationReason, OwnCount, ProductPartVariant } from '../../api/client';
 
 /**
  * A part's binding to variant options, named (spec product-part-variant-combinations, п. 5,
@@ -64,6 +64,15 @@ export function variantsLabel(variants: readonly ProductPartVariant[]): string |
 /** The long form, for a title: «Кришка: закрутка · Вага: 400, 600». */
 export function variantsTitle(variants: readonly ProductPartVariant[]): string | null {
   return variants.length === 0 ? null : variants.map((v) => `${v.group}: ${v.options.join(', ')}`).join(' · ');
+}
+
+/** A part's own counts beside its options, named, in position order — the shape the stock views
+ *  receive from the server (spec drukarmy-orders, §3). An option the groups do not hold is left out. */
+export function ownCounts(groups: readonly BindingGroup[], counts: Record<number, number> | undefined): OwnCount[] {
+  const own = counts ?? {};
+  return walk(groups, Object.keys(own).map(Number)).flatMap(({ options }) =>
+    options.map((o) => ({ option: o.name, qty: own[o.id] })),
+  );
 }
 
 /**

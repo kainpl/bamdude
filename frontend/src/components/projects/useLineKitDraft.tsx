@@ -51,7 +51,10 @@ import {
  * NOW (WS-13 E4 final review M2), and `expected_revision` refuses a write over a newer one.
  */
 
-export type EditablePart = Pick<ProductPart, 'id' | 'kind' | 'name' | 'qty_per_unit' | 'variant_option_ids' | 'image'> & {
+export type EditablePart = Pick<
+  ProductPart,
+  'id' | 'kind' | 'name' | 'qty_per_unit' | 'variant_option_ids' | 'variant_option_counts' | 'image'
+> & {
   key: string;
   catalogIdentity?: string | null;
   document?: LineSavedPart;
@@ -84,17 +87,33 @@ function defaultsOf(product: Product | undefined): Record<number, number> {
   return out;
 }
 
+/** How many of a part a kit with these options has when the part is in it: the chosen option's own
+ *  count, else the general one — a general 0 is «out of the kit» whatever the options say. The
+ *  server's `line_composition.standard_per`. */
+export function standardUnder(
+  part: Pick<ProductPart, 'variant_option_counts' | 'qty_per_unit'>,
+  chosen: ReadonlySet<number>,
+): number {
+  if (part.qty_per_unit === 0) return 0;
+  const own = Object.entries(part.variant_option_counts ?? {}).find(([optionId]) => chosen.has(Number(optionId)));
+  return own ? own[1] : part.qty_per_unit;
+}
+
 /** A part's count per unit under the chosen options, before the line's own changes: in the kit when,
  *  in every group it is bound in, the chosen option is one of its options («and» across groups, «or»
  *  within one); a part bound to nothing is always in. An option the product's groups do not hold
  *  is a group nobody can choose in — never «always in the kit». */
-export function basePer(part: Pick<ProductPart, 'variant_option_ids' | 'qty_per_unit'>, chosen: Set<number>, groups: readonly BindingGroup[]): number {
+export function basePer(
+  part: Pick<ProductPart, 'variant_option_ids' | 'variant_option_counts' | 'qty_per_unit'>,
+  chosen: ReadonlySet<number>,
+  groups: readonly BindingGroup[],
+): number {
   const known = new Set(groups.flatMap((group) => group.options.map((option) => option.id)));
   if (part.variant_option_ids.some((id) => !known.has(id))) return 0;
   for (const optionIds of bindingByGroup(groups, part.variant_option_ids).values()) {
     if (!optionIds.some((id) => chosen.has(id))) return 0;
   }
-  return part.qty_per_unit;
+  return standardUnder(part, chosen);
 }
 
 /**
@@ -201,7 +220,7 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     if (isLive(row)) continue;
     parts.push({
       id: row.part_id, name: row.name, kind: row.kind, key: row.identity, archived: true,
-      qty_per_unit: row.qty, variant_option_ids: [], document: row,
+      qty_per_unit: row.qty, variant_option_ids: [], variant_option_counts: {}, document: row,
     });
   }
 

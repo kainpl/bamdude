@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { StockListItem } from '../../api/client';
 import { LivePartThumb } from '../PartThumb';
+import { OwnCountsNote } from '../products/OwnCountsNote';
 import { variantsTitle } from '../products/partBinding';
 import { Button } from '../Button';
 import { SortableHeader } from '../SortableHeader';
@@ -193,7 +194,10 @@ export function StockProductsTable({ products, canEdit, onAdjust, onAssemble, so
                                 </td>
                                 <td className="p-1 tabular-nums">
                                   {b.qty_per_unit > 0 ? (
-                                    `× ${b.qty_per_unit}`
+                                    <>
+                                      <span className="whitespace-nowrap">{`× ${b.qty_per_unit}`}</span>
+                                      <OwnCountsNote counts={b.own_counts} />
+                                    </>
                                   ) : (
                                     <small className="text-xs text-bambu-gray">{t('stock.outOfKit')}</small>
                                   )}

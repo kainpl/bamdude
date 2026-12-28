@@ -27,6 +27,7 @@ const row: StockListItem = {
       part_id: 12,
       name: 'shade',
       qty_per_unit: 2,
+      own_counts: [{ option: 'Huge', qty: 3 }],
       balance: 3,
       variants: [
         { group: 'Shade', options: ['Large', 'Huge'] },
@@ -187,6 +188,9 @@ describe('StockProductsTable', () => {
     expect(within(rows[1]).getByText('variant')).toHaveAttribute('data-hint', 'Shade: Large, Huge · Mount: wall');
     expect(within(rows[0]).getByText('× 1')).toBeInTheDocument();
     expect(within(rows[1]).getByText('× 2')).toBeInTheDocument();
+    // An own count beside a variant stands by the general one (spec drukarmy-orders, §3).
+    expect(within(rows[1]).getByTestId('part-own-counts')).toHaveTextContent('Huge – 3');
+    expect(within(rows[0]).queryByTestId('part-own-counts')).toBeNull();
     expect(within(rows[2]).getByText('Out of kit')).toBeInTheDocument();
     expect(within(details).getByTestId('stock-balance-13')).toHaveTextContent('1');
     // The reservations moved into their column; the expanded row is the parts only.

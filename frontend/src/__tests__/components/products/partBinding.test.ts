@@ -11,6 +11,7 @@ import {
   bindingByGroup,
   bindingLabel,
   bindingVariants,
+  ownCounts,
   reasonText,
   variantsLabel,
   variantsTitle,
@@ -108,6 +109,20 @@ describe('variantsLabel / variantsTitle – the server’s name snapshots', () =
   it('no groups: null', () => {
     expect(variantsLabel([])).toBeNull();
     expect(variantsTitle([])).toBeNull();
+  });
+});
+
+describe('ownCounts – a part’s own count beside a variant (spec drukarmy-orders, §3)', () => {
+  it('names each option with its count, in position order', () => {
+    expect(ownCounts(groups, { 23: 8, 22: 6 })).toEqual([
+      { option: '600', qty: 6 },
+      { option: '1200', qty: 8 },
+    ]);
+  });
+
+  it('none, or an option the product does not have: nothing to name', () => {
+    expect(ownCounts(groups, undefined)).toEqual([]);
+    expect(ownCounts(groups, { 99: 8 })).toEqual([]);
   });
 });
 

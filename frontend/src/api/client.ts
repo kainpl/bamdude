@@ -4041,6 +4041,10 @@ export interface ProductPart {
    *  has options in, the choice is one of them — «and» between groups, «or» within one
    *  (spec product-part-variant-combinations, п. 5). Name it with `partBinding.ts`. */
   variant_option_ids: number[];
+  /** `option id → the part's own count` beside it, only the set ones; an option without one
+   *  takes `qty_per_unit` (spec drukarmy-orders, §3). They all belong to one group. Always sent;
+   *  read it through `basePer` / `partBinding.ownCounts`. */
+  variant_option_counts?: Record<number, number>;
   /** The part's picture (spec part-thumbnails §11.3); always sent, optional until a surface reads it. */
   image?: PartImageRef | null;
   /** The editor's state (spec part-thumbnails §10.4) — on the product page and the part's doors only. */
@@ -4225,6 +4229,8 @@ export interface ProductPartCreate {
   aliases?: string[] | null;
   /** Created already bound to these options (A05); `[]` — always in the kit. */
   variant_option_ids?: number[];
+  /** Own counts beside the bound options, `option id → count` (1 to 9999, one group). */
+  variant_option_counts?: Record<number, number>;
 }
 
 export interface ProductPartUpdate {
@@ -4238,6 +4244,8 @@ export interface ProductPartUpdate {
   sort_order?: number;
   /** Absent — unchanged; a list — the whole binding (`[]` — always in the kit). */
   variant_option_ids?: number[];
+  /** Absent — an option that stays bound keeps its count; a map — the whole set (`{}` — none). */
+  variant_option_counts?: Record<number, number>;
   /** «Не рахувати» — 422 on a part in the kit, 409 while it holds stock or is ordered. */
   ignored?: boolean;
   /** Absent or `null` — unchanged; a list — the whole list, own key kept (A05). */
@@ -4598,6 +4606,12 @@ export const STOCK_NOTE_TOKENS = [
 
 export type StockNoteToken = (typeof STOCK_NOTE_TOKENS)[number];
 
+/** A part's own count beside one of its options: «1200 – 8» (spec drukarmy-orders, §3). */
+export interface OwnCount {
+  option: string;
+  qty: number;
+}
+
 /** One counted part and what is on its shelf. `qty_per_unit` rides along
  *  because the page's question is "how many kits", which is
  *  `balance / qty_per_unit` per part. */
@@ -4614,6 +4628,9 @@ export interface StockBalance {
   /** WS-13 E1 ST4 — the groups the part is bound in and its options there, in the groups'
    *  order; `[]` (or absent) for a part in every configuration. */
   variants?: ProductPartVariant[];
+  /** The part's own counts beside its options, in the group's order; `qty_per_unit` is the
+   *  general count, for every option without one. */
+  own_counts?: OwnCount[];
   /** The part's picture (spec part-thumbnails §11.3); always sent, optional until a surface reads it. */
   image?: PartImageRef | null;
 }

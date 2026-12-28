@@ -688,3 +688,95 @@ describe('«Edit line» – which combinations an order can take', () => {
     expect(describeCombination).not.toHaveBeenCalled();
   });
 });
+
+describe('a part’s own count beside a variant (spec drukarmy-orders, §3)', () => {
+  /** A jar whose bushing goes 4 to a unit, and 8 under «1200». */
+  const jar = {
+    id: 7,
+    name: 'Jar',
+    parts: [
+      { id: 5, kind: 'printed', name: 'Bushing', qty_per_unit: 4, sort_order: 0, variant_option_ids: [11, 12], variant_option_counts: { 12: 8 } },
+      // In the kit of «1200» with «mesh» only; its own count is under «1200».
+      { id: 6, kind: 'printed', name: 'Net', qty_per_unit: 1, sort_order: 1, variant_option_ids: [12, 22], variant_option_counts: { 12: 3 } },
+    ],
+    variant_groups: [
+      {
+        id: 3, name: 'Weight', position: 0, default_option_id: 11,
+        options: [
+          { id: 11, name: '600', position: 0, lines_count: 1, parts_count: 1 },
+          { id: 12, name: '1200', position: 1, lines_count: 0, parts_count: 1 },
+        ],
+      },
+      {
+        id: 4, name: 'View', position: 1, default_option_id: 21,
+        options: [
+          { id: 21, name: 'solid', position: 0, lines_count: 1, parts_count: 0 },
+          { id: 22, name: 'mesh', position: 1, lines_count: 0, parts_count: 1 },
+        ],
+      },
+    ],
+  } as unknown as Product;
+  const choice = (option_id: number, option_name: string) => ({
+    group_id: 3, group_name: 'Weight', option_id, option_name, is_default: option_id === 11,
+  });
+  const solid = { group_id: 4, group_name: 'View', option_id: 21, option_name: 'solid', is_default: true };
+  const on600 = { ...line, configuration: { choices: [choice(11, '600'), solid], changed_parts: [] } } as unknown as ProjectLine;
+  const field = () => screen.findByRole('spinbutton', { name: 'Bushing – per unit' });
+  const pick = async (group: string, option: string) =>
+    fireEvent.click(within(await screen.findByRole('group', { name: group })).getByRole('radio', { name: new RegExp(`^${option}`) }));
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(api, 'getProduct').mockResolvedValue(jar);
+    vi.spyOn(api, 'previewLineConfiguration').mockResolvedValue({
+      reserved_before: 0, reserved_after: 0, finished_before: 0, finished_after: 0, dropping: [],
+    });
+  });
+
+  it('the kit follows the choice: 4 on «600», 8 on «1200», neither of them «changed»', async () => {
+    render(<EditLine line={on600} onClose={() => {}} />);
+    await openKit();
+    expect(await field()).toHaveValue(4);
+    await pick('Weight', '1200');
+    expect(await field()).toHaveValue(8);
+    const row = screen.getByTestId('config-part-5');
+    expect(within(row).getByText('standard 8')).toBeInTheDocument();
+    expect(within(row).queryByText('changed')).not.toBeInTheDocument();
+  });
+
+  it('typing the option’s own count is no change; another one is', async () => {
+    const preview = vi.mocked(api.previewLineConfiguration);
+    render(<EditLine line={on600} onClose={() => {}} />);
+    await openKit();
+    await pick('Weight', '1200');
+    fireEvent.change(await field(), { target: { value: '6' } });
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12, 4: 21 }, part_counts: { 5: 6 } }));
+    fireEvent.change(await field(), { target: { value: '8' } });
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(9, 21, { choices: { 3: 12, 4: 21 }, part_counts: {} }));
+  });
+
+  it('«Reset to standard» gives the standard option’s own count', async () => {
+    const standard1200 = {
+      ...jar, variant_groups: jar.variant_groups.map((g) => (g.id === 3 ? { ...g, default_option_id: 12 } : g)),
+    };
+    vi.mocked(api.getProduct).mockResolvedValue(standard1200);
+    const changed = {
+      ...line,
+      configuration: { choices: [choice(11, '600'), solid], changed_parts: [{ part_id: 5, name: 'Bushing', qty: 5, standard_qty: 4 }] },
+    } as unknown as ProjectLine;
+    render(<EditLine line={changed} onClose={() => {}} />); // a changed kit is open at once
+    expect(await field()).toHaveValue(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to standard' }));
+    expect(await field()).toHaveValue(8);
+  });
+
+  it('a part the choices leave out comes in with the count its option has', async () => {
+    render(<EditLine line={on600} onClose={() => {}} />);
+    await openKit();
+    await pick('Weight', '1200');
+    const net = screen.getByRole('spinbutton', { name: 'Net – per unit' });
+    expect(net).toHaveValue(0);
+    fireEvent.click(screen.getByLabelText('Net – in the kit'));
+    expect(net).toHaveValue(3);
+  });
+});

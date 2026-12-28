@@ -43,6 +43,9 @@ const NAME_MAX: Record<ProductPartKind, number> = { printed: 512, purchased: 502
 const ALIAS_MAX = 512;
 const URL_MAX = 512;
 
+/** An own count beside a variant (spec drukarmy-orders, §3): the server's bounds. */
+const OWN_COUNT_MAX = 9999;
+
 /** An alias as the server stores it (`product_composition.normalise_alias`). */
 function normaliseAlias(raw: string): string {
   return raw.trim().toLowerCase();
@@ -57,6 +60,16 @@ function sameSet(a: readonly number[], b: readonly number[]): boolean {
   const left = new Set(a);
   const right = new Set(b);
   return left.size === right.size && [...left].every((id) => right.has(id));
+}
+
+/** The own counts the part has, as the fields hold them: `option id → text`. */
+function countTexts(part: ProductPart | null): Record<number, string> {
+  return Object.fromEntries(Object.entries(part?.variant_option_counts ?? {}).map(([id, qty]) => [id, String(qty)]));
+}
+
+function sameCounts(a: Record<number, number>, b: Record<number, number>): boolean {
+  const ids = Object.keys(a).map(Number);
+  return ids.length === Object.keys(b).length && ids.every((id) => a[id] === b[id]);
 }
 
 /** The saved picture as the server says it now (plan E5 r2, D15) — not the editing base. */
@@ -108,6 +121,9 @@ interface ProductPartDialogProps {
  * The binding is a row per variant group — «any» (nothing ticked) or the ticked options of that
  * group (spec product-part-variant-combinations п. 22): «and» between groups, «or» within one. It
  * is a set, sent whole as `variant_option_ids` — on an edit only when the set differs from the base.
+ * Beside a ticked option stands the part's own count for it (spec drukarmy-orders, §3): empty — the
+ * general one, its placeholder. They belong to ONE group: a count typed in a group puts the fields of
+ * the others away. The map is sent whole as `variant_option_counts`, on an edit only when it moved.
  *
  * The kind is chosen at creation only (K2): the server has no `kind` on a PATCH.
  * «Not counted» belongs to a printed part with nothing per unit (K4); a count typed on a
@@ -139,6 +155,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     qty: useId(),
     extra: useId(),
     variant: useId(),
+    ownCount: useId(),
     aliases: useId(),
     aliasNote: useId(),
     ignore: useId(),
@@ -160,6 +177,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
   const [extra, setExtra] = useState(String(base?.extra_percent ?? 0));
   const [ignored, setIgnored] = useState(base?.ignored ?? false);
   const [bound, setBound] = useState<number[]>(base?.variant_option_ids ?? []);
+  const [counts, setCounts] = useState<Record<number, string>>(() => countTexts(base));
   const [price, setPrice] = useState(base?.unit_price != null ? String(base.unit_price) : '');
   const [url, setUrl] = useState(base?.sourcing_url ?? '');
   const [remarks, setRemarks] = useState(base?.remarks ?? '');
@@ -206,12 +224,24 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
   // What is sent: the ticked options the product has, in its groups' order.
   const boundIds = [...bindingByGroup(groups, bound).values()].flat();
 
+  // A part out of the kit has no counts of its own; a count being retyped keeps the fields.
+  const takesOwnCounts = qtyNumber !== 0;
+  const typedCounts = takesOwnCounts
+    ? boundIds.flatMap((id) => ((counts[id] ?? '').trim() === '' ? [] : [[id, counts[id].trim()] as const]))
+    : [];
+  const countGroup = groups.find((g) => g.options.some((o) => typedCounts.some(([id]) => id === o.id)))?.id;
+  const offersCounts = (groupId: number) => takesOwnCounts && (countGroup === undefined || countGroup === groupId);
+  const ownCountId = (optionId: number) => `${ids.ownCount}-${optionId}`;
+
   function tick(optionId: number, on: boolean) {
+    // An option unticked forgets its count: ticked again, it starts from the general one.
+    if (!on) setCounts((prev) => ({ ...prev, [optionId]: '' }));
     setBound((prev) => (on ? (prev.includes(optionId) ? prev : [...prev, optionId]) : prev.filter((id) => id !== optionId)));
   }
 
   /** «Any» in a group: none of its options is a condition any more. */
   function clearGroup(optionIds: number[]) {
+    setCounts((prev) => ({ ...prev, ...Object.fromEntries(optionIds.map((id) => [id, ''])) }));
     setBound((prev) => prev.filter((id) => !optionIds.includes(id)));
   }
 
@@ -238,6 +268,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     setQty(String(saved.qty_per_unit));
     setIgnored(saved.ignored);
     setBound(saved.variant_option_ids);
+    setCounts(countTexts(saved));
     setPrice(saved.unit_price != null ? String(saved.unit_price) : '');
     setUrl(saved.sourcing_url ?? '');
     setRemarks(saved.remarks ?? '');
@@ -284,8 +315,9 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
   }
 
   /** What «Save part» sends for the part itself; `null` when an edit changed nothing (C07). */
-  function fieldsBody(tokens: string[], optionIds: number[], unitPrice: number | null) {
+  function fieldsBody(tokens: string[], optionIds: number[], own: Record<number, number>, unitPrice: number | null) {
     if (!base) {
+      const ownCounts = Object.keys(own).length > 0 ? { variant_option_counts: own } : {};
       return printed
         ? {
             kind,
@@ -295,12 +327,14 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
             ignored: ignoredNow,
             aliases: tokens,
             variant_option_ids: optionIds,
+            ...ownCounts,
           }
         : {
             kind,
             name: name.trim(),
             qty_per_unit: qtyNumber,
             variant_option_ids: optionIds,
+            ...ownCounts,
             unit_price: unitPrice,
             sourcing_url: url.trim() || null,
             remarks: remarks.trim() || null,
@@ -312,6 +346,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     if (name.trim() !== base.name) data.name = name.trim();
     if (qtyNumber !== base.qty_per_unit) data.qty_per_unit = qtyNumber;
     if (!sameSet(optionIds, base.variant_option_ids)) data.variant_option_ids = optionIds;
+    if (!sameCounts(own, base.variant_option_counts ?? {})) data.variant_option_counts = own;
     if (printed) {
       if (extraNumber !== (base.extra_percent ?? 0)) data.extra_percent = extraNumber;
       if (ignoredNow !== base.ignored) data.ignored = ignoredNow;
@@ -330,6 +365,13 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     if (name.trim() === '') return refuse(t('products.partDialog.nameRequired'), ids.name);
     if (!qtyValid) return refuse(t('products.partDialog.qtyInvalid'), ids.qty);
     if (printed && !extraValid) return refuse(t('products.partDialog.extraInvalid'), ids.extra);
+    const own: Record<number, number> = {};
+    for (const [optionId, text] of typedCounts) {
+      own[optionId] = /^\d+$/.test(text) ? Number(text) : 0;
+      if (own[optionId] < 1 || own[optionId] > OWN_COUNT_MAX) {
+        return refuse(t('products.partDialog.ownCountInvalid'), ownCountId(optionId));
+      }
+    }
     let unitPrice: number | null = null;
     if (!printed && price.trim() !== '') {
       unitPrice = Number(price);
@@ -346,7 +388,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
       tokens = taken;
     }
     if (needsPhotoFile(imageDraft, facts.choice)) return refuse(t('products.partImage.photoRequired'), ids.photo);
-    const body = fieldsBody(tokens, boundIds, unitPrice);
+    const body = fieldsBody(tokens, boundIds, own, unitPrice);
     const request = pendingImageRequest(imageDraft, facts.choice); // the LIVE saved choice (D16)
     if (body === null && request === null) {
       // a partial success earlier in this dialog IS a saved part: say so on the way out (final review 4)
@@ -526,16 +568,35 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
                       {t('products.partDialog.variantAny')}
                     </label>
                     {group.options.map((option) => (
-                      <label key={option.id} className="inline-flex min-w-0 items-center gap-1.5 text-sm text-white">
-                        <input
-                          type="checkbox"
-                          checked={bound.includes(option.id)}
-                          onChange={(e) => tick(option.id, e.target.checked)}
-                          disabled={pending}
-                          className="accent-bambu-green"
-                        />
-                        <span className="wrap-anywhere">{option.name}</span>
-                      </label>
+                      <span key={option.id} className="inline-flex min-w-0 items-center gap-2">
+                        <label className="inline-flex min-w-0 items-center gap-1.5 text-sm text-white">
+                          <input
+                            type="checkbox"
+                            checked={bound.includes(option.id)}
+                            onChange={(e) => tick(option.id, e.target.checked)}
+                            disabled={pending}
+                            className="accent-bambu-green"
+                          />
+                          <span className="wrap-anywhere">{option.name}</span>
+                        </label>
+                        {bound.includes(option.id) && offersCounts(group.id) && (
+                          <input
+                            id={ownCountId(option.id)}
+                            type="text"
+                            inputMode="numeric"
+                            value={counts[option.id] ?? ''}
+                            placeholder={qtyValid ? String(qtyNumber) : undefined}
+                            onChange={(e) => {
+                              setCounts((prev) => ({ ...prev, [option.id]: e.target.value }));
+                              setLocalError(null);
+                            }}
+                            aria-label={t('products.partDialog.ownCount', { option: option.name })}
+                            aria-describedby={`${ids.ownCount}-hint`}
+                            className="w-16 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-secondary px-2 py-1 text-right text-sm tabular-nums text-white placeholder:text-bambu-gray focus:border-bambu-green focus:outline-none"
+                            disabled={pending}
+                          />
+                        )}
+                      </span>
                     ))}
                   </fieldset>
                 );
@@ -562,6 +623,11 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
               <p id={`${ids.variant}-hint`} className="text-xs leading-[18px] text-bambu-gray">
                 {variantGone ? t('products.partDialog.variantGoneHint') : t('products.partDialog.variantHint')}
               </p>
+              {takesOwnCounts && boundIds.length > 0 && (
+                <p id={`${ids.ownCount}-hint`} className="text-xs leading-[18px] text-bambu-gray">
+                  {t('products.partDialog.ownCountHint')}
+                </p>
+              )}
             </fieldset>
           )}
 

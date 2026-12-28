@@ -9,7 +9,7 @@ import { MODEL_CHIP, VARIANT_CHIP } from './chips';
 import { LivePartThumb } from '../PartThumb';
 import { bindingLabel } from '../products/partBinding';
 import { CountInput } from './add-to-order/CountInput';
-import { basePer, isConfigurationStale, type LineKitDraft } from './useLineKitDraft';
+import { basePer, isConfigurationStale, standardUnder, type LineKitDraft } from './useLineKitDraft';
 import { isCombinationRefusal, optionLabel, optionState, reasonsText } from './useCombinationState';
 
 const HEAD = 'px-3 py-2 text-left text-xs font-normal text-bambu-gray whitespace-nowrap';
@@ -212,7 +212,7 @@ export function LineKitSection({
                               checked={shown > 0}
                               aria-label={t('orders.lineConfig.inKitFor', { name: part.name })}
                               onChange={() =>
-                                setCount(part, shown > 0 ? 0 : base > 0 ? base : Math.max(1, part.qty_per_unit))
+                                setCount(part, shown > 0 ? 0 : base > 0 ? base : Math.max(1, standardUnder(part, chosenSet)))
                               }
                               className="accent-bambu-green"
                             />

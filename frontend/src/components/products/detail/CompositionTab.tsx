@@ -15,7 +15,8 @@ import { MergePartDialog } from '../MergePartDialog';
 import { ProductPartDialog } from '../ProductPartDialog';
 import { ProductVariantsDialog } from '../ProductVariantsDialog';
 import { PartDeleteConfirm } from './PartDeleteConfirm';
-import { bindingLabel, bindingVariants, variantsTitle } from '../partBinding';
+import { OwnCountsNote } from '../OwnCountsNote';
+import { bindingLabel, bindingVariants, ownCounts, variantsTitle } from '../partBinding';
 import { PartThumb } from '../../PartThumb';
 import { CombinationsTable } from './CombinationsTable';
 import { ProductSkusCard } from './ProductSkusCard';
@@ -139,6 +140,7 @@ export function CompositionTab({
   const perUnit = (part: ProductPart) =>
     part.qty_per_unit > 0 ? (
       <>{t('products.detail.composition.times', { count: part.qty_per_unit })}
+        <OwnCountsNote counts={ownCounts(groups, part.variant_option_counts)} />
         {(part.extra_percent ?? 0) > 0 && <small className="ml-2 text-amber-700 dark:text-amber-400">{t('products.partDialog.extraBadge', { percent: part.extra_percent })}</small>}
       </>
     ) : (

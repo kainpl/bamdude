@@ -414,6 +414,21 @@ describe('ProductStock · parts held for orders and parts out of the kit', () =>
   });
 
   // spec workshop-order-issue-followups, rules 34 and 49.
+  it('an own count beside a variant stands by the general one (spec drukarmy-orders, §3)', async () => {
+    vi.spyOn(api, 'getProductStock').mockResolvedValue({ kits_by_option: [],
+      balances: [
+        { part_id: 1, name: 'bushing', qty_per_unit: 4, balance: 4, own_counts: [{ option: '600', qty: 6 }, { option: '1200', qty: 8 }] },
+        { part_id: 2, name: 'lid', qty_per_unit: 1, balance: 5, own_counts: [] },
+      ],
+      kits_available: 1,
+      movements: [],
+    });
+    render(<ProductStock productId={5} productName="Flask kit" canEdit={false} />);
+    expect(await screen.findByText('× 4')).toBeInTheDocument();
+    expect(screen.getAllByTestId('part-own-counts')).toHaveLength(1);
+    expect(screen.getByTestId('part-own-counts')).toHaveTextContent('600 – 6, 1200 – 8');
+  });
+
   it('shows what orders hold and puts out-of-kit parts in their own group', async () => {
     vi.spyOn(api, 'getProductStock').mockResolvedValue({ kits_by_option: [],
       balances: [
