@@ -464,6 +464,16 @@
     "column": "notes",
     "policy": "Codes and names of what the order was made with, for the person to read: never read as authority over a row."
   },
+  "drukarmy_takes.reports": {
+    "table": "drukarmy_takes",
+    "column": "reports",
+    "policy": "DrukArmy's own numbers of its reports and what they say: remote facts, never local ids."
+  },
+  "drukarmy_takes.told": {
+    "table": "drukarmy_takes",
+    "column": "told",
+    "policy": "The numbers and days its person was told of: quantities and dates, never ids."
+  },
   "product_parts.print_params": {
     "table": "product_parts",
     "column": "print_params",

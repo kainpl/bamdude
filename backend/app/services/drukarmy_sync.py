@@ -1,0 +1,401 @@
+"""A DrukArmy take and its order kept at one number (spec drukarmy-progress, §1–§4).
+
+There is no queue of what is to be sent: the difference between the two sides is the work. A take is read,
+the numbers say which side changed (``drukarmy_quantity``), one move is made, and the take is read again –
+nothing is taken from a write's own answer. Everything sent is an absolute number, so a move cut off in the
+middle is made again by whoever reads next, after a restart too. :func:`settle` does it for one take, under
+the take's lock; the order's page calls it, and so does the :class:`SyncRuntime`.
+
+No door that changes a line knows of DrukArmy. The runtime looks at the lines of the followed takes once a
+minute, and a number of ours counts only when it has stood still for a minute, whoever reads: a line split in
+two passes through a number nobody meant.
+
+BamDude asks with the connection of who took the request. Whether that person may still be asked for is seen
+before anything goes out (:func:`taker`), for a token's refresh is a request too.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime
+
+from fastapi import HTTPException
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core import database
+from backend.app.core.permissions import Permission
+from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.project import Project
+from backend.app.models.project_line import ProjectLine
+from backend.app.models.user import User
+from backend.app.schemas.project import ProjectLineUpdate
+from backend.app.services import cloud_credentials, drukarmy, drukarmy_connection, drukarmy_takes
+from backend.app.services.drukarmy_quantity import Move, Sides, decide
+from backend.app.services.drukarmy_reading import TakeFacts
+from backend.app.services.order_line_edit import LineChanged, edit_line
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "drukarmy"
+#: How long our number stands still before anything follows from it.
+_QUIET = 60.0
+_PASS = 60.0
+_ROUND = 30 * 60.0
+_RETRY = 5 * 60.0
+#: A take is read at most so many times in one go, with a write between two readings.
+_READINGS = 3
+_STOPS_WITHIN = 10.0
+
+# The next reading may well go through: nothing for the person to do.
+_PASSING = ("drukarmy_unreachable", "cloud_credentials_changed")
+# The block says it from the connection itself.
+_UNCONNECTED = ("drukarmy_not_connected", "drukarmy_ended")
+_MAY_NOT = "Who took this request may not change orders."
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+@dataclass
+class _Seen:
+    """Our number of a take, and since when it stands."""
+
+    ours: int
+    since: float
+    settled: bool = False  # a pass has acted on it; what failed waits for the round
+
+    @property
+    def quiet(self) -> bool:
+        return _monotonic() - self.since >= _QUIET
+
+
+_SEEN: dict[int, _Seen] = {}
+
+
+def _seen(take_id: int, ours: int) -> _Seen:
+    seen = _SEEN.get(take_id)
+    if seen is None or seen.ours != ours:
+        seen = _SEEN[take_id] = _Seen(ours, _monotonic())
+    return seen
+
+
+# --- Which takes, whose, and where they stand ---------------------------------------------------
+
+
+async def followed(db: AsyncSession, user_id: int | None = None) -> list[DrukArmyTake]:
+    """The takes to keep in step: every one of an active order, for a cancelled one may be restored and a
+    fulfilled one added to; and of a completed order while something is still to be shipped."""
+    left = and_(
+        DrukArmyTake.da_state.is_distinct_from("cancelled"),
+        func.coalesce(DrukArmyTake.archived, False).is_(False),
+        DrukArmyTake.shipped < DrukArmyTake.reserved,
+    )
+    query = (
+        select(DrukArmyTake)
+        .join(Project, Project.id == DrukArmyTake.project_id)
+        .where(
+            DrukArmyTake.da_id.is_not(None),
+            or_(Project.status == "active", and_(Project.status == "completed", left)),
+        )
+    )
+    if user_id is not None:
+        query = query.where(DrukArmyTake.user_id == user_id)
+    return list(await db.scalars(query.order_by(DrukArmyTake.da_id).execution_options(populate_existing=True)))
+
+
+async def taker(db: AsyncSession, row: DrukArmyTake) -> User | None:
+    """Who took it, if BamDude may still ask for them: active, with the right, and connected to the
+    account it was taken with. Nothing is asked to find out."""
+    theirs = row.account_code
+    user = await db.get(User, row.user_id, populate_existing=True) if row.user_id is not None else None
+    if user is None or not user.is_active or not user.has_permission(Permission.DRUKARMY_AUTH):
+        return None
+    conn = await drukarmy_connection.load(db, user)
+    return user if conn.connected and theirs in (None, conn.code) else None
+
+
+async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
+    """The take's product: its line's, and with the line gone the one its files or its variant stand for."""
+    if row.line_id is not None:
+        line = select(ProjectLine.product_id).where(
+            ProjectLine.id == row.line_id, ProjectLine.project_id == row.project_id
+        )
+        if (product_id := await db.scalar(line)) is not None:
+            return product_id
+    if row.files:
+        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
+    else:
+        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
+    return await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery()))
+
+
+async def standing(db: AsyncSession, row: DrukArmyTake) -> tuple[Sides, list[int]]:
+    """Both sides as they are kept here, and the order's lines that count."""
+    product_id = await product_of(db, row)
+    lines = await db.execute(
+        select(ProjectLine.id, ProjectLine.quantity)
+        .where(
+            ProjectLine.project_id == row.project_id,
+            ProjectLine.product_id == product_id,
+            ProjectLine.mode == "product",
+        )
+        .order_by(ProjectLine.id)
+    )
+    quantities = dict(lines.tuples().all())
+    sides = Sides(
+        state=row.da_state or "",
+        archived=bool(row.archived),
+        reserved=row.reserved or 0,
+        shipped=row.shipped or 0,
+        agreed=row.agreed,
+        correction=row.correction or 0,
+        ours=sum(quantities.values()),
+        lines=len(quantities),
+        active=await db.scalar(select(Project.status).where(Project.id == row.project_id)) == "active",
+    )
+    return sides, list(quantities)
+
+
+# --- One take -------------------------------------------------------------------------------------
+
+
+async def settle(db: AsyncSession, take_id: int, *, facts: tuple[TakeFacts, datetime] | None = None) -> None:
+    """Read a take and carry out what its numbers ask for. ``facts`` – what a list has just said of it, and
+    when it was asked. Raises when DrukArmy does not answer or does not show it; what it or the line
+    refuses is written beside the take."""
+    async with drukarmy_takes.lock(take_id):
+        for left in reversed(range(_READINGS)):
+            row = await drukarmy_takes.of_take(db, take_id)
+            if row is None or row.project_id is None or (user := await taker(db, row)) is None:
+                await db.commit()
+                return
+            try:
+                await drukarmy_takes.look(db, user, take_id, facts)
+            except HTTPException as e:
+                await _read_failed(db, take_id, e)
+                raise
+            facts = None
+            if not await _move(db, user, take_id, may_send=left > 0):
+                return
+
+
+async def _move(db: AsyncSession, user: User, take_id: int, *, may_send: bool) -> bool:
+    """One move by the numbers just read. True – DrukArmy was written to, and the take is to be read again."""
+    row = await drukarmy_takes.of_take(db, take_id)
+    sides, lines = await standing(db, row)
+    await db.commit()
+    decision, trouble = decide(sides), None
+    quiet = _seen(take_id, sides.ours).quiet
+    if decision.move is Move.SEND:
+        if not (quiet and may_send):
+            return False
+        trouble = await _send(db, user, row, decision.there)
+        if trouble is None:
+            return True
+    elif decision.move is Move.APPLY:
+        trouble = await _apply(user, row, lines[0], sides.ours, decision.here)
+    elif decision.move is Move.REMEMBER:
+        await drukarmy_takes.note(db, take_id, agreed=sides.reserved)
+    if trouble != row.trouble:
+        await drukarmy_takes.note(db, take_id, trouble=trouble)
+    return False
+
+
+async def _send(db: AsyncSession, user: User, row: DrukArmyTake, reserved: int) -> str | None:
+    """Send our number, written down before it goes; why DrukArmy did not take it."""
+    take_id, before = row.da_id, {"sent_reserved": row.sent_reserved, "sent_at": row.sent_at}
+    await drukarmy_takes.note(db, take_id, sent_reserved=reserved, sent_at=drukarmy_takes._now())
+
+    async def change(token: str) -> None:
+        try:
+            await drukarmy.change(token, take_id, reserved=reserved)
+        except drukarmy.AnswerLost as e:
+            logger.warning("DrukArmy: take %s: %s", take_id, e)
+
+    try:
+        await drukarmy_connection.ask(db, user, change)
+    except HTTPException as e:  # nothing was changed there
+        await drukarmy_takes.note(db, take_id, **before)
+        if _code(e) in (*_PASSING, *_UNCONNECTED):
+            raise
+        return _words(e)
+    logger.info("DrukArmy: take %s of user %s: %s taken now", take_id, user.id, reserved)
+    return None
+
+
+async def _apply(user: User, row: DrukArmyTake, line_id: int, ours: int, quantity: int) -> str | None:
+    """Make the line what DrukArmy says, in a transaction of its own; why it could not be."""
+    if not user.has_permission(Permission.ORDERS_UPDATE):
+        return _MAY_NOT
+    take_id, agreed = row.da_id, row.reserved
+    async with database.async_session() as db:
+        actor = await db.get(User, user.id)
+        await db.commit()
+        try:
+            data = ProjectLineUpdate(quantity=quantity)
+            await edit_line(db, row.project_id, line_id, data, actor=actor, creds=None, source=SOURCE, expected=ours)
+            await drukarmy_takes.note(db, take_id, agreed=agreed)
+        except LineChanged:  # somebody was quicker: the next pass decides anew
+            await db.rollback()
+        except HTTPException as e:
+            await db.rollback()
+            logger.info("DrukArmy: take %s: the line stays %s, not %s: %s", take_id, ours, quantity, _words(e))
+            return _words(e)
+        else:
+            logger.info("DrukArmy: take %s: order %s follows, %s now", take_id, row.project_id, quantity)
+    return None
+
+
+async def _read_failed(db: AsyncSession, take_id: int, error: HTTPException) -> None:
+    """Keep the words of a refusal its person can do something about."""
+    await db.rollback()
+    if _code(error) not in (*_PASSING, *_UNCONNECTED):
+        await drukarmy_takes.note(db, take_id, trouble=_words(error))
+
+
+def _code(error: HTTPException) -> str | None:
+    return error.detail.get("error") if isinstance(error.detail, dict) else None
+
+
+def _words(error: HTTPException) -> str:
+    detail = error.detail
+    return str(detail["message"] if isinstance(detail, dict) else detail)
+
+
+# --- By itself ---------------------------------------------------------------------------------------
+
+
+class SyncRuntime:
+    """BamDude's own passes: over its lines once a minute, over each person's takes every half an hour."""
+
+    def __init__(self) -> None:
+        self.admitting = False
+        self._first = 0.0
+        self._due: dict[int, float] = {}  # person → when their round is
+        self._retried: set[int] = set()
+        self._turn = asyncio.Lock()  # held while a pass runs
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        self.admitting, self._first = True, _monotonic() + _RETRY
+        self._task = asyncio.create_task(self._run(), name="drukarmy-sync")
+
+    def close_admission(self) -> None:
+        """No other take is begun until the process starts anew."""
+        self.admitting = False
+
+    async def quiesce_for_restore(self, timeout: float = 60.0) -> bool:
+        """Wait for the take being settled; the rest are left. False – it is still going."""
+        self.close_admission()
+        try:
+            async with asyncio.timeout(timeout), self._turn:
+                return True
+        except TimeoutError:
+            return False
+
+    async def stop(self) -> None:
+        """The call under way is let to its end: a pair of tokens cut off between DrukArmy and the
+        database would be a lost connection."""
+        await self.quiesce_for_restore(_STOPS_WITHIN)
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.wait({self._task}, timeout=5)
+
+    async def _run(self) -> None:
+        while True:
+            await asyncio.sleep(_PASS)
+            try:
+                await self.tick()
+            except Exception:
+                logger.exception("DrukArmy: a pass failed")
+
+    def _open(self) -> bool:
+        return self.admitting and cloud_credentials.admission_open()
+
+    async def tick(self) -> None:
+        async with self._turn:
+            if not self._open():
+                return
+            people = await self._lines()
+            for user_id in self._due.keys() - people:
+                del self._due[user_id]
+            for user_id in sorted(people):
+                if self._open() and _monotonic() >= self._due.setdefault(user_id, self._first):
+                    self._after(user_id, await self._round(user_id))
+
+    async def _lines(self) -> set[int]:
+        """Settle the takes whose number here has just stood still for long enough. Whose takes are followed."""
+        async with database.async_session() as db:
+            stands = [(row, (await standing(db, row))[0]) for row in await followed(db)]
+        for take_id in _SEEN.keys() - {row.da_id for row, _ in stands}:
+            del _SEEN[take_id]
+        for row, sides in stands:
+            seen = _seen(row.da_id, sides.ours)
+            if seen.settled or not seen.quiet:
+                continue
+            seen.settled = True
+            if self._open() and _asks_for_a_reading(row, sides) and not await self._settled(row.da_id):
+                self._due[row.user_id] = min(self._due.get(row.user_id, self._first), _monotonic() + _RETRY)
+        return {row.user_id for row, _ in stands if row.user_id is not None}
+
+    async def _round(self, user_id: int) -> bool:
+        """Every followed take of a person: one request for the fifty newest, one for each that is not
+        among them. False – DrukArmy did not answer."""
+        async with database.async_session() as db:
+            user, numbers = None, []
+            for row in await followed(db, user_id):
+                if (found := await taker(db, row)) is not None:
+                    user = found
+                    numbers.append(row.da_id)
+            if user is None:
+                return True
+            asked_at = drukarmy_takes._now()
+            try:
+                shown = {facts.take_id: facts for facts in await drukarmy_takes.newest(db, user)}
+            except HTTPException as e:
+                for number in numbers:
+                    await _read_failed(db, number, e)
+                return _code(e) not in _PASSING
+        answered = True
+        for number in numbers:
+            if not self._open():
+                break
+            facts = shown.get(number)
+            answered &= await self._settled(number, (facts, asked_at) if facts is not None else None)
+        return answered
+
+    async def _settled(self, take_id: int, facts: tuple[TakeFacts, datetime] | None = None) -> bool:
+        """Settle one take. One that fails does not hold the others; False – it is worth another try soon."""
+        try:
+            async with database.async_session() as db:
+                await settle(db, take_id, facts=facts)
+        except HTTPException as e:
+            logger.info("DrukArmy: take %s was not settled: %s", take_id, _words(e))
+            return _code(e) not in _PASSING
+        except Exception:
+            logger.exception("DrukArmy: take %s was not settled", take_id)
+        return True
+
+    def _after(self, user_id: int, answered: bool) -> None:
+        """When this person's next round is: without an answer soon, and then with everybody's pace."""
+        soon = not answered and user_id not in self._retried
+        if soon:
+            self._retried.add(user_id)
+        elif answered:
+            self._retried.discard(user_id)
+        self._due[user_id] = _monotonic() + (_RETRY if soon else _ROUND)
+
+
+def _asks_for_a_reading(row: DrukArmyTake, sides: Sides) -> bool:
+    """Whether our number asks for anything that is not done or told yet."""
+    move = decide(sides).move
+    told = (row.told or {}).get("asks")
+    return move in (Move.SEND, Move.REMEMBER) or (move is Move.ASK and told != [sides.ours, sides.reserved])
+
+
+sync_runtime = SyncRuntime()

@@ -62,7 +62,13 @@ from backend.app.schemas.drukarmy import (
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
 )
-from backend.app.services import drukarmy_connection, drukarmy_folders, drukarmy_requests, drukarmy_takes
+from backend.app.services import (
+    drukarmy_connection,
+    drukarmy_folders,
+    drukarmy_requests,
+    drukarmy_sync,
+    drukarmy_takes,
+)
 from backend.app.services.drukarmy_connection import Connection
 from backend.app.services.library_folder_access import FolderActor, request_actor
 
@@ -288,9 +294,10 @@ async def read_order(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
 ):
-    """The same, once DrukArmy has said how the take stands now. Only for who took the request."""
+    """The same, once DrukArmy has said how the take stands now and what follows from it was done. Only for
+    who took the request."""
     user = _a_person(current_user)
-    await drukarmy_takes.read(db, user, project_id)
+    await drukarmy_sync.settle(db, await drukarmy_takes.own_take(db, user, project_id))
     return await _block(request, db, project_id, user)
 
 

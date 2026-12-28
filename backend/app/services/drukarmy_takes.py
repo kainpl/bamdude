@@ -242,10 +242,17 @@ async def _account(db: AsyncSession, user: User) -> str | None:
 
 
 async def _shown(
-    db: AsyncSession, user: User, *, request_id: int | None = None, archived: bool | None = None
+    db: AsyncSession,
+    user: User,
+    *,
+    request_id: int | None = None,
+    archived: bool | None = None,
+    pages: int | None = None,
 ) -> list[TakeFacts]:
     """The person's takes, the newest first. What is no print take is passed over."""
-    _, rows = await ask(db, user, lambda token: drukarmy.takes(token, request_id=request_id, archived=archived))
+    _, rows = await ask(
+        db, user, lambda token: drukarmy.takes(token, request_id=request_id, archived=archived, pages=pages)
+    )
     found = []
     for row in rows:
         try:
@@ -253,6 +260,11 @@ async def _shown(
         except drukarmy.DrukArmyError as e:
             logger.debug("DrukArmy: %s", e)
     return found
+
+
+async def newest(db: AsyncSession, user: User) -> list[TakeFacts]:
+    """The person's last takes, by one request."""
+    return await _shown(db, user, pages=1)
 
 
 # --- An intent -----------------------------------------------------------------------------
@@ -348,7 +360,7 @@ async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
     itself tells what became of it."""
     async with lock(take_id):
-        await _same_account(db, user, await _of_take(db, take_id))
+        await _same_account(db, user, await of_take(db, take_id))
         facts = await _refuse(db, user, take_id)
     if facts.state == "fulfilled":
         _refuse_nothing_left()
@@ -371,13 +383,6 @@ async def _refuse(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
     return (await look(db, user, take_id)).facts
 
 
-async def read(db: AsyncSession, user: User, project_id: int) -> None:
-    """Ask DrukArmy how the take of an order stands now, and keep it for whoever reads the order."""
-    take_id = await _own_take(db, user, project_id)
-    async with lock(take_id):
-        await look(db, user, take_id)
-
-
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -397,13 +402,17 @@ class Reading:
     facts: TakeFacts
 
 
-async def look(db: AsyncSession, user: User, take_id: int) -> Reading:
-    """Read a take and what was rated of it, and keep what that says. Under the take's :func:`lock`."""
-    known = _known_reports(await _of_take(db, take_id))
+async def look(db: AsyncSession, user: User, take_id: int, listed: tuple[TakeFacts, datetime] | None = None) -> Reading:
+    """Read a take and what was rated of it, and keep what that says. ``listed`` – what a list has just
+    said of the take, and when it was asked. Under the take's :func:`lock`."""
+    known = _known_reports(await of_take(db, take_id))
 
     async def state(token: str) -> tuple[TakeFacts, datetime, Defects]:
-        asked_at = _now()
-        facts = take_facts(await drukarmy.take_by_id(token, take_id))
+        if listed is not None:
+            facts, asked_at = listed
+        else:
+            asked_at = _now()
+            facts = take_facts(await drukarmy.take_by_id(token, take_id))
         return facts, asked_at, await defects(token, facts, known)
 
     _, (facts, asked_at, found) = await ask(db, user, state)
@@ -444,7 +453,7 @@ async def defects(token: str, facts: TakeFacts, known: Mapping[int, Report] | No
 async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datetime, found: Defects) -> Reading:
     """Write a reading down. A slow answer never replaces one that was asked for after it, a refusal's
     above all: the stored numbers are the reading then."""
-    row = await _of_take(db, take_id)
+    row = await of_take(db, take_id)
     if row is None:  # taken on the site, and no order made of it
         await db.commit()
         return Reading(None, facts)
@@ -539,7 +548,7 @@ _ANEW = dict.fromkeys(
 )
 
 
-async def _own_take(db: AsyncSession, user: User, project_id: int) -> int:
+async def own_take(db: AsyncSession, user: User, project_id: int) -> int:
     """The number of an order's take, for who took it and with the account it was taken with."""
     user_id = user.id
     row = await _of_order(db, project_id)
@@ -563,7 +572,7 @@ async def _same_account(db: AsyncSession, user: User, row: DrukArmyTake | None) 
         )
 
 
-async def _of_take(db: AsyncSession, take_id: int) -> DrukArmyTake | None:
+async def of_take(db: AsyncSession, take_id: int) -> DrukArmyTake | None:
     return await db.scalar(
         select(DrukArmyTake).where(DrukArmyTake.da_id == take_id).execution_options(populate_existing=True)
     )
@@ -696,7 +705,7 @@ async def _make(
     # The request is promised already: what is not sliced yet, the order's plan shows.
     (intake,) = await line_intake.add_lines(db, project, [spec], actor=actor.user, unsliced_ok=True)
 
-    row = await _of_take(db, facts.take_id)
+    row = await of_take(db, facts.take_id)
     if row is None:  # taken on the site
         row = DrukArmyTake(da_id=facts.take_id, asked=facts.reserved)
         db.add(row)
@@ -821,7 +830,7 @@ async def block(
 
 async def load_files(db: AsyncSession, actor: FolderActor, project_id: int, *, authority: Any) -> None:
     """Ask for what is missing of an order's files again, with fresh links."""
-    take_id = await _own_take(db, actor.user, project_id)
+    take_id = await own_take(db, actor.user, project_id)
     await drukarmy_folders.check(db, actor)
     _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
     async with _making():

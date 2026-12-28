@@ -14619,6 +14619,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
 
     drukarmy_file_runtime.start()  # nothing resumes: a file cut off waits for its person
+    from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
+
+    drukarmy_sync_runtime.start()  # the first round in five minutes
     # The slot weight sender (G03 §W) may own its Spoolman retry task and passes from now on.
     from backend.app.services import slot_filament_weight
 
@@ -15041,6 +15044,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     await label_sender.stop()
+    from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
+
+    await drukarmy_sync_runtime.stop()  # the take being settled is let to its end, the rest are left
     from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
 
     await drukarmy_file_runtime.stop()  # the file being loaded is dropped with its staging file

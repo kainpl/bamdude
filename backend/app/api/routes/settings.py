@@ -1903,6 +1903,7 @@ async def _restore_backup(
                 from backend.app.services.cloud_credentials import close_admission as close_cloud_admission
                 from backend.app.services.credential_rollout import credential_rollout
                 from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
+                from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
                 from backend.app.services.geometry_preview import geometry_preview_cache
                 from backend.app.services.git_backup import git_backup_service
                 from backend.app.services.label_sender import label_sender
@@ -1930,6 +1931,7 @@ async def _restore_backup(
                 git_backup_service.close_admission()
                 label_sender.close_admission()
                 drukarmy_file_runtime.close_admission()
+                drukarmy_sync_runtime.close_admission()
                 # Worker group spec §3: no restart cycle may start a worker beside the restore. Closed before the
                 # first worker is read; a cycle still stopping or starting past a minute refuses the restore.
                 from backend.app.services import worker_group
@@ -1960,6 +1962,8 @@ async def _restore_backup(
                     raise HTTPException(409, "Label printing has not stopped; restart before restoring")
                 if not await drukarmy_file_runtime.quiesce_for_restore():
                     raise HTTPException(409, "PrintArmy files are still loading; retry restore after they finish")
+                if not await drukarmy_sync_runtime.quiesce_for_restore():
+                    raise HTTPException(409, "PrintArmy takes are still being read; retry restore in a minute")
                 if not await slice_dispatch.quiesce_for_restore():
                     raise HTTPException(409, "Slicing work has not stopped; restart before restoring")
                 if not await geometry_preview_cache.quiesce_for_restore():

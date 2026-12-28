@@ -1192,6 +1192,7 @@
   "PrintArmy shows no print requests to this account: it is not a maker's.": "ДрукАрмія не показує цьому акаунту запитів на друк: у нього немає ролі друкаря.",
   "PrintArmy shows no print requests until your profile there has a country.": "ДрукАрмія не показує запитів на друк, поки у вашому профілі там не вказано країну.",
   "PrintArmy shows no print requests until your profile there has a printer.": "ДрукАрмія не показує запитів на друк, поки у вашому профілі там немає принтера.",
+  "PrintArmy takes are still being read; retry restore in a minute": "Взяття з ДрукАрмії ще звіряються; повторіть відновлення за хвилину",
   "Printed one by one, the objects collide with the print head. Space them further apart in the project, or print them by layer.": "Під час друку по одному об'єкти зачіпають друкувальну голову. Розставте їх у проєкті далі один від одного або друкуйте пошарово.",
   "Printer archives changed during deletion; retry the operation.": "Архіви принтера змінилися під час видалення. Повторіть спробу.",
   "printer buffer full": "буфер принтера заповнений",

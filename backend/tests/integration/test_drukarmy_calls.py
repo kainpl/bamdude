@@ -94,6 +94,8 @@ class Takes(Requests):
         if path.startswith((TAKES, REPORTS)):
             if (hook := self.before.get(path)) and (request.method == "POST" or path.startswith(REPORTS)):
                 await hook()
+            if hook := self.before.get(f"{request.method} {path}"):
+                await hook()
             return self.fulfillment(request)
         parts = path.removeprefix("/api/requests/").split("/")
         if path.startswith("/api/requests/") and path not in self.answers:

@@ -490,13 +490,14 @@ async def change(
 
 
 async def takes(
-    access_token: str, *, request_id: int | None = None, archived: bool | None = None
+    access_token: str, *, request_id: int | None = None, archived: bool | None = None, pages: int | None = None
 ) -> list[dict[str, Any]]:
-    """The person's takes, the newest first; ``archived`` None – those in their archive too."""
+    """The person's takes, the newest first; ``archived`` None – those in their archive too. ``pages`` –
+    how many pages of fifty at most."""
     params = {} if request_id is None else {"request_id": str(request_id)}
     if archived is not None:
         params["archived"] = str(archived).lower()
-    return await _every_page("takes", "/api/fulfillment_requests", access_token, params)
+    return await _every_page("takes", "/api/fulfillment_requests", access_token, params, pages=pages)
 
 
 async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
@@ -520,7 +521,7 @@ async def print_specs(access_token: str, request_id: int) -> list[dict[str, Any]
 
 
 async def _every_page(
-    call: str, path: str, access_token: str, params: dict[str, str], **refused: RefusedFor
+    call: str, path: str, access_token: str, params: dict[str, str], *, pages: int | None = None, **refused: RefusedFor
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for page in range(1, _MAX_PAGES + 1):
@@ -529,7 +530,7 @@ async def _every_page(
         )
         found = body.get("results")
         rows += [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
-        if not found or page >= _seconds(body.get("total_pages"), 1):
+        if not found or page == pages or page >= _seconds(body.get("total_pages"), 1):
             return rows
     raise DrukArmyError(f"{call}: it does not end")
 
