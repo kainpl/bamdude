@@ -376,6 +376,7 @@ async def prepare_stuck_print(db, printer_factory, archive_factory, monkeypatch,
         ("interrupted", "failed", True),
         ("unknown", "cancelled", True),
         ("unknown", "cancelled", False),
+        ("completed", "completed", False),
     ],
 )
 async def test_close_stopped_print_after_explicit_confirmation(
@@ -477,3 +478,26 @@ async def test_stopped_print_preview_refuses_changed_identity_or_evidence(
     assert a.status == item.status == "printing"
     assert current_print_run(printer_manager, p.id) is held
     assert await db_session.scalar(select(func.count()).select_from(PrintStateRecoveryAction)) == 0
+
+
+@pytest.mark.parametrize("action", ["align_terminal_item", "delete_stale_item"])
+async def test_a_recovered_success_releases_only_the_failures_before_it(
+    db_session, test_engine, printer_factory, archive_factory, telemetry, action
+):
+    """The row's print ended well, but its close never ran: what failed before that end stops gating. A failure
+    after it is newer than the success and keeps gating."""
+    p, q, a, item, _ = await prepare(db_session, printer_factory, archive_factory)
+    before = PrintQueueItem(
+        queue_id=q.id, status="failed", position=98, completed_at=a.completed_at - timedelta(minutes=5)
+    )
+    after = PrintQueueItem(
+        queue_id=q.id, status="failed", position=99, completed_at=a.completed_at + timedelta(minutes=5)
+    )
+    db_session.add_all([before, after])
+    await db_session.commit()
+    preview = await store.make_preview(db_session, p.id, "item", item.id, action, "user:1", confirmed_completed=True)
+    factory = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+    await store.apply_preview(factory, tokens.verify(preview["preview_token"]), "user:1", "Operator")
+    for row in (before, after):
+        await db_session.refresh(row)
+    assert (before.gate_acknowledged, after.gate_acknowledged) == (True, False)

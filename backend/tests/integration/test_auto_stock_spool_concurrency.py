@@ -22,7 +22,10 @@ from backend.tests.unit.services.test_auto_stock_spool import GROUP, event, mana
 @pytest.mark.integration
 @pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
 @pytest.mark.parametrize("added_full", [True, None])
-async def test_two_printers_cannot_claim_the_same_spool(test_engine, tmp_path, monkeypatch, dialect, added_full):
+@pytest.mark.parametrize("operator_first", [None, False, True])
+async def test_two_printers_cannot_claim_the_same_spool(
+    test_engine, tmp_path, monkeypatch, dialect, added_full, operator_first
+):
     from backend.app.services.auto_stock_spool import available_groups, claim_on_insertion
 
     admin = None
@@ -70,9 +73,21 @@ async def test_two_printers_cannot_claim_the_same_spool(test_engine, tmp_path, m
             # separately constructed expression. Exercise the live selector.
             assert await available_groups(db) == [GROUP | {"available_count": 1}]
 
+        from backend.app.schemas.auto_stock_spool import StockClaim
+        from backend.app.services.auto_stock_spool import stock_choices
+
+        operator = ids[0] if operator_first else ids[1]
+        pm, state, _ = manager()
+        state.state = "IDLE"
+        async with sessions() as db:
+            (option,) = await stock_choices(db, operator, pm)
+            answer = StockClaim.model_validate(option)
+
         async def claim(pid):
-            pm, _, _ = manager()
             async with sessions() as db:
+                if operator_first is not None and pid == operator:
+                    claimed = await stock_choices(db, pid, pm, claim=answer)
+                    return {"reason": "assigned" if claimed else "no_full_stock"}
                 return await claim_on_insertion(db, printer_id=pid, event=event(), manager=pm)
 
         first = asyncio.create_task(claim(ids[0]))

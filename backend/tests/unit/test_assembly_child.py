@@ -1,12 +1,17 @@
 """The packing child of "Assemble project", run in-process on a staged directory."""
 
+import io
 import json
 import struct
+import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from platenest.bambu3mf import read_project
 
+from backend.app import assembly_child
 from backend.app.assembly_child import run
 from backend.app.services.assembly import record
 from backend.app.services.assembly.record import RECORD_MEMBER
@@ -322,3 +327,15 @@ def test_default_auto_brim_override_preserves_the_packer_spacing(tmp_path, monke
     (root / printer["settings"]).write_text('{"brim_type":"auto_brim","brim_width":"24"}', encoding="utf-8")
     assert run(root)["outcome"] == "ok"
     assert measured == [1.25]
+
+
+def test_the_solvers_temporary_files_go_with_the_job(tmp_path, monkeypatch):
+    # The service stops the process in the middle of an attempt, so nothing there cleans up after itself.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    line = json.dumps({"root": str(tmp_path)}).encode() + b"\n"
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(line)))
+    seen = []
+    monkeypatch.setattr(assembly_child, "run", lambda *a: seen.append(tempfile.gettempdir()) or {"outcome": "ok"})
+    assert assembly_child.main() == 0
+    assert [Path(p) for p in seen] == [tmp_path.resolve()]

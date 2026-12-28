@@ -6,8 +6,9 @@ task counted in print hours does from the printer's hours: they live on the prin
 archive, or a spool's usage row, takes nothing back.
 
 A print is counted once, when its filament has been booked to its archive (owner 2026-12-12: the
-grams are exact there): by the live completion after the usage tracker or Spoolman, and by the
-reconcile of a print that completed while BamDude was down. ``PrintArchive.printer_counted`` makes a
+grams are exact there): by the live completion after the usage tracker or Spoolman, by the
+reconcile of a print that completed while BamDude was down, and after a person's close of a stopped
+print as completed (``print_state_recovery_store``). ``PrintArchive.printer_counted`` makes a
 second end of the same print (a repeated completion, a reconcile after the live end) count nothing.
 A completed print whose end BamDude did not finish handling -- the process stopped, or the count
 failed -- is counted when its printer first connects after a restart (``count_missed_prints``); a

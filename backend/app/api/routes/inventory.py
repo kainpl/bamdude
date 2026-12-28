@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, delete, func, literal, or_, select
+from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -50,7 +50,7 @@ from backend.app.models.spool_catalog import SpoolCatalogEntry
 from backend.app.models.spool_k_profile import SpoolKProfile
 from backend.app.models.user import User
 from backend.app.schemas.archive import PaginationMeta
-from backend.app.schemas.auto_stock_spool import AvailableStockSpoolGroup
+from backend.app.schemas.auto_stock_spool import AvailableStockSpoolGroup, StockChoice, StockClaim, StockClaimed
 from backend.app.schemas.forecast import (
     ForecastChartResponse,
     ForecastChartSeries,
@@ -3114,6 +3114,104 @@ async def _refuse_in_spoolman_mode(db: AsyncSession) -> None:
                 "message": "Spoolman is the inventory: assign spools to slots from Spoolman",
             },
         )
+
+
+@router.get("/assignments/next-full/{printer_id}", response_model=list[StockChoice])
+async def preview_next_full(
+    printer_id: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(
+        Permission.INVENTORY_READ, Permission.INVENTORY_VIEW_ASSIGNMENTS, Permission.INVENTORY_UPDATE
+    ),
+):
+    """Eligible slots and the next interchangeable reel. No reservation or hardware command."""
+    from backend.app.services.auto_stock_spool import stock_choices
+    from backend.app.services.printer_manager import printer_manager
+
+    response.headers["Cache-Control"] = "no-store"
+    await _refuse_in_spoolman_mode(db)
+    return await stock_choices(db, printer_id, printer_manager)
+
+
+@router.post("/assignments/next-full/{printer_id}", response_model=StockClaimed)
+async def claim_next_full(
+    printer_id: int,
+    data: StockClaim,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(
+        Permission.INVENTORY_READ, Permission.INVENTORY_VIEW_ASSIGNMENTS, Permission.INVENTORY_UPDATE
+    ),
+):
+    """Accept exactly the previewed replacement. On conflict read the slot again, never retry blind."""
+    from backend.app.main import _get_ams_assignment_lock
+    from backend.app.services import ams_advertised_overlay, spoolman_activity
+    from backend.app.services.auto_stock_spool import stock_choices
+    from backend.app.services.print_usage_journal import journal_lock
+    from backend.app.services.printer_manager import printer_manager
+
+    async with (
+        spoolman_activity.slot_write("next_full"),
+        spoolman_activity.first_evidence("next_full"),
+        _get_ams_assignment_lock(printer_id),
+        journal_lock(printer_id),
+    ):
+        await _refuse_in_spoolman_mode(db)
+        result = await stock_choices(db, printer_id, printer_manager, claim=data)
+        if not result:
+            await db.rollback()
+            raise HTTPException(
+                409,
+                detail={
+                    "error": "stock_choice_changed",
+                    "message": "The slot or the stock changed after this choice was shown. Refresh it and confirm again.",
+                },
+            )
+        ams_advertised_overlay.forget(printer_id, data.ams_id, data.tray_id)
+        configured = await _set_up_claimed_slot(db, printer_id, data.ams_id, data.tray_id, result[0])
+    await ws_manager.broadcast(
+        {
+            "type": "spool_assignment_changed",
+            "printer_id": printer_id,
+            "ams_id": data.ams_id,
+            "tray_id": data.tray_id,
+        }
+    )
+    return {"spool_id": result[0], "configured": configured}
+
+
+async def _set_up_claimed_slot(db: AsyncSession, printer_id: int, ams_id: int, tray_id: int, spool_id: int) -> bool:
+    """Send the claimed reel's settings to its slot, as the other two doors do; whether they went out.
+
+    Not into a slot a print feeds from now (``services/slot_feeding``). What did not go out stays owed: without a
+    fingerprint the AMS pass (``main.on_ams_change``) sends it, for a feeding slot once the print is over.
+    """
+    from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.slot_feeding import running_print_feeds
+
+    configured = False
+    if not running_print_feeds(printer_manager.get_status(printer_id), ams_id, tray_id, printer_id=printer_id):
+        spool = await db.scalar(select(Spool).options(selectinload(Spool.k_profiles)).where(Spool.id == spool_id))
+        try:
+            configured = await apply_spool_to_slot_via_mqtt(
+                db=db, current_user=None, spool=spool, printer_id=printer_id, ams_id=ams_id, tray_id=tray_id
+            )
+        except Exception:
+            logger.exception("Next full spool %s: slot settings not sent to printer %s", spool_id, printer_id)
+            await db.rollback()
+    if not configured:
+        await db.execute(
+            update(SpoolAssignment)
+            .where(
+                SpoolAssignment.printer_id == printer_id,
+                SpoolAssignment.ams_id == ams_id,
+                SpoolAssignment.tray_id == tray_id,
+                SpoolAssignment.spool_id == spool_id,
+            )
+            .values(fingerprint_color=None, fingerprint_type=None)
+        )
+        await db.commit()
+    return configured
 
 
 @router.post("/assignments", response_model=SpoolAssignmentResponse)

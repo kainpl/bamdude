@@ -151,6 +151,7 @@ class TestBuildTodo:
             "no_stock": False,
             "short": False,
             "short_trays": [],
+            "slots": "",
             "required_grams": None,
         }
 

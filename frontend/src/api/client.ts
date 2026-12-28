@@ -72,6 +72,7 @@ export interface QueueLeftoversRetireResult {
   skipped: { kind: QueueLeftover['kind']; item_id: number | null; auto_item_id: number | null; reason: string }[];
 }
 export interface PrintStateIssue extends Partial<PrintStateRuntimeView>, Partial<PrintStateEpisodeView> {
+  can_confirm_completed?: boolean;
   /** Shown for information and never counted as a problem: a phase still under way, a stall gone quiet. */
   observation?: boolean;
   last_repair?: PrintStateLastRepair | null;
@@ -91,7 +92,7 @@ export interface PrintStateIssuePage {
 export interface PrintStatePreviewInput {
   kind: 'item' | 'header' | 'runtime' | 'archive'; target_id: number; action: PrintStateAction; confirmed_completed: boolean;
   confirmed_idle?: boolean; confirmed_manual_swap?: boolean;
-  operator_outcome?: 'interrupted' | 'unknown';
+  operator_outcome?: 'interrupted' | 'unknown' | 'completed';
   note: string;
 }
 /** What an in-memory repair removes: the held run, and whether its start and dispatch's registrations go too. */
@@ -126,7 +127,7 @@ export interface PrintStateAudit {
   /** Apply of the in-memory repair: its answer. */
   operation_id?: string; reason?: string | null; queue_paused?: boolean; queue_was_paused?: boolean;
   outcome?: PrintStateRuntimeOutcome | PrintStateOutcomeRecord | null;
-  operator_outcome?: 'interrupted' | 'unknown';
+  operator_outcome?: 'interrupted' | 'unknown' | 'completed';
   /** Response-only observation after closing a stopped print; absent in history and on replay. */
   context_released?: boolean;
   /** History of the in-memory repair: an intent whose process ended before an outcome was recorded. */

@@ -543,6 +543,26 @@ describe('Releasing a finished context', () => {
   });
 });
 
+it('previews an explicitly confirmed successful print without applying it', async () => {
+  const stopped: PrintStateIssue = { ...issue, code: 'interrupted_print', actions: ['close_interrupted_print'], can_confirm_completed: true };
+  vi.mocked(api.previewPrintState).mockResolvedValue({
+    ...preview, action: 'close_interrupted_print',
+    after: { ...preview.after, item: { status: 'completed' }, archive: { status: 'completed' } },
+  });
+  const user = userEvent.setup();
+  render(<PrintStateRecoveryDialog issue={stopped} action="close_interrupted_print" onClose={vi.fn()} onApplied={vi.fn()} />);
+  const prepare = screen.getByRole('button', { name: 'Preview change' });
+  await user.click(screen.getByRole('radio', { name: /finished successfully/i }));
+  expect(prepare).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: 'I confirm that this printer is idle.' }));
+  await user.click(prepare);
+  expect(api.previewPrintState).toHaveBeenCalledWith(7, expect.objectContaining({
+    action: 'close_interrupted_print', confirmed_idle: true, operator_outcome: 'completed',
+  }));
+  expect(await screen.findByText('Print completed successfully')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Apply this change' })).toBeDisabled();
+});
+
 it.each([
   [true, 'The old print context is no longer held.'],
   [false, /its context could not be released/],
