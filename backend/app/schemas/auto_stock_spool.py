@@ -30,3 +30,19 @@ class AutoStockSpoolPolicy(BaseModel):
 
 class AvailableStockSpoolGroup(StockSpoolGroup):
     available_count: int
+
+
+class StockChoice(BaseModel):
+    ams_id: int
+    tray_id: int
+    previous_spool_id: int | None
+    group: StockSpoolGroup
+    spool_id: int | None = None
+    preview_token: str | None = None
+
+
+class StockClaim(BaseModel):
+    ams_id: int = Field(ge=0, le=255, strict=True)
+    tray_id: int = Field(ge=0, le=255, strict=True)
+    spool_id: int = Field(gt=0, strict=True)
+    preview_token: str = Field(min_length=1, max_length=8192)

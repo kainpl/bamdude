@@ -61,6 +61,8 @@ def _external_feed_loaded(state, runout: PrintUsageEvent, printer_model: str | N
 
 
 def available_filters():
+    from backend.app.models.print_usage_event import EVENT_RUNOUT
+
     return [
         Spool.archived_at.is_(None),
         # The ordinary internal create/bulk-create API leaves this optional
@@ -73,6 +75,11 @@ def available_filters():
         Spool.filament_diameter == "1.75",
         func.coalesce(Spool.extra_colors, "") == "",
         Spool.last_used.is_(None),
+        # Consumption is posted at print completion. A reel exhausted on its
+        # first print can otherwise look untouched as soon as it is unbound.
+        ~select(PrintUsageEvent.id)
+        .where(PrintUsageEvent.spool_id == Spool.id, PrintUsageEvent.event == EVENT_RUNOUT)
+        .exists(),
         func.coalesce(Spool.tag_uid, "").in_(["", "0000000000000000"]),
         func.coalesce(Spool.tray_uuid, "").in_(["", "00000000000000000000000000000000"]),
         ~select(SpoolAssignment.id).where(SpoolAssignment.spool_id == Spool.id).exists(),
@@ -110,6 +117,166 @@ async def available_groups(db):
     return groups
 
 
+def _stock_query(group):
+    columns = group_columns()
+    return (
+        select(Spool)
+        .where(*available_filters(), *(columns[k] == v for k, v in group.items()))
+        .order_by(Spool.created_at, Spool.id)
+        .limit(1)
+    )
+
+
+async def _take_stock(db, query):
+    spool = (await db.execute(query.with_for_update(skip_locked=True))).scalar_one_or_none()
+    # Under READ COMMITTED a competing transaction may have committed a binding
+    # between the SELECT snapshot and the row lock. Recheck after taking it.
+    if spool and not await db.scalar(select(SpoolAssignment.id).where(SpoolAssignment.spool_id == spool.id)):
+        return spool
+    return None
+
+
+def _reported_slots(state, layout):
+    """Never invent a side on a dual-input machine or override a tag."""
+    raw = state.raw_data or {}
+    units = raw.get("ams") or []
+    if isinstance(units, dict):
+        units = units.get("ams") or []
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        for tray in unit.get("tray") or []:
+            if not isinstance(tray, dict) or spool_present(tray) is not True:
+                continue
+            try:
+                ams, slot = int(unit["id"]), int(tray["id"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if 0 <= ams < 254 and layout.accepts_slot(ams, slot):
+                yield ams, slot, tray
+    for tray in raw.get("vt_tray") or []:
+        if isinstance(tray, dict) and str(tray.get("id")) in ("254", "255"):
+            yield 255, external_slot_index(int(tray["id"])), tray
+
+
+async def stock_choices(db, printer_id, manager, *, claim=None):
+    """Preview or conditionally claim the exact offer. The caller holds the slot and journal lanes on writes."""
+    from backend.app.models.print_usage_event import EVENT_RUNOUT, EVENT_SPOOL_LOADED
+    from backend.app.services import print_state_recovery_preview as previews, slot_unlink_hold
+    from backend.app.services.print_usage_journal import active_archive_id, load_events
+    from backend.app.services.printer_manager import tray_layout_of
+
+    query = select(Printer).where(Printer.id == printer_id).execution_options(populate_existing=True)
+    if claim:
+        await take_write_lock(db, Printer.__table__, printer_id)
+        query = query.with_for_update()
+    printer = await db.scalar(query)
+    policy = policy_for(printer)
+    if not printer or printer.archived or not printer.is_active or not policy.enabled:
+        return []
+    bindings = {
+        (row.ams_id, row.tray_id): (row, reel)
+        for row, reel in await db.execute(
+            select(SpoolAssignment, Spool)
+            .join(Spool)
+            .where(SpoolAssignment.printer_id == printer_id)
+            .execution_options(populate_existing=True)
+        )
+    }
+    archive = await active_archive_id(db, printer_id)
+    events = await load_events(db, printer_id, archive) if archive else []
+    group = policy.group.model_dump()
+    stock = _stock_query(group)
+    spool = await _take_stock(db, stock.where(Spool.id == claim.spool_id)) if claim else await db.scalar(stock)
+    state = manager.get_status(printer_id)
+    if not state or not state.connected:
+        return []
+    if state.state not in (("PAUSE", "RUNNING") if archive else ("IDLE", "FINISH")):
+        return []
+    layout = tray_layout_of(printer_id, manager, printer.model)
+    choices = []
+    for ams, slot, tray in _reported_slots(state, layout):
+        if claim and (ams, slot) != (claim.ams_id, claim.tray_id):
+            continue
+        if is_valid_tag(tray.get("tag_uid"), tray.get("tray_uuid")):
+            continue
+        old, outgoing = bindings.get((ams, slot), (None, None))
+        if old and (
+            slot_unlink_hold.is_open((printer_id, ams, slot), row_id=old.id)
+            or is_valid_tag(outgoing.tag_uid, outgoing.tray_uuid)
+        ):
+            continue
+        last = None
+        if archive:
+            # An active print needs an open runout of THIS spool on THIS input.
+            # A previous pause or a delayed resume does not authorize a new boundary.
+            last = next(
+                (
+                    e
+                    for e in reversed(events)
+                    if e.global_tray_id == layout.global_tray_id(ams, slot)
+                    and e.event in (EVENT_RUNOUT, EVENT_SPOOL_LOADED)
+                ),
+                None,
+            )
+            if (
+                not old
+                or not last
+                or last.event != EVENT_RUNOUT
+                or last.spool_id != old.spool_id
+                or old.created_at > last.created_at
+            ):
+                continue
+        elif old and not outgoing.weight_used and not outgoing.last_used:
+            # Includes a fresh claim that beat the phone to this slot.
+            continue
+        if not spool:
+            if claim:
+                return []
+            choices.append(
+                {"ams_id": ams, "tray_id": slot, "group": group, "previous_spool_id": old.spool_id if old else None}
+            )
+            continue
+        proof = previews.digest(
+            [
+                "next-full",
+                printer_id,
+                printer.connector_identity,
+                ams,
+                slot,
+                group,
+                spool.id,
+                [old.id, old.spool_id, old.created_at] if old else None,
+                archive,
+                last.id if last else None,
+                state.connection_generation,
+                state.state,
+                tray.get("tray_type"),
+                tray.get("tray_color"),
+            ]
+        )
+        if not claim:
+            choices.append(
+                {
+                    "ams_id": ams,
+                    "tray_id": slot,
+                    "group": group,
+                    "previous_spool_id": old.spool_id if old else None,
+                    "spool_id": spool.id,
+                    "preview_token": previews.sign({"next_full": proof}),
+                }
+            )
+            continue
+        try:
+            if previews.verify(claim.preview_token).get("next_full") != proof:
+                return []
+        except ValueError:
+            return []
+        await _bind_stock_spool(db, printer_id, ams, slot, tray, old, spool, last.layer_num if last else 0)
+        return [spool.id]
+    return choices
+
+
 async def claim_on_insertion(
     db, *, printer_id: int, event: dict, manager, external_runout: PrintUsageEvent | None = None
 ) -> dict:
@@ -131,7 +298,7 @@ async def claim_on_insertion(
         KIND_PAUSE,
     )
     from backend.app.services import slot_unlink_hold
-    from backend.app.services.print_usage_journal import active_archive_id, load_events, note_assignment_change
+    from backend.app.services.print_usage_journal import active_archive_id, load_events
     from backend.app.utils.color_utils import colors_similar
 
     ams_id, tray_id = event["ams_id"], event["tray_id"]
@@ -239,7 +406,6 @@ async def claim_on_insertion(
             or any(e.event == EVENT_RESUME and e.id > last.id for e in events)
         ):
             return {"reason": "assignment_priority"}
-    columns = group_columns()
     group = policy.group.model_dump()
     if external:
         outgoing = (await db.execute(select(Spool).where(Spool.id == existing.spool_id))).scalar_one_or_none()
@@ -248,15 +414,7 @@ async def claim_on_insertion(
             for k, v in group.items()
         ):
             return {"reason": "assignment_priority"}
-    spool = (
-        await db.execute(
-            select(Spool)
-            .where(*available_filters(), *(columns[k] == v for k, v in group.items()))
-            .order_by(Spool.created_at, Spool.id)
-            .limit(1)
-            .with_for_update(skip_locked=True)
-        )
-    ).scalar_one_or_none()
+    spool = await _take_stock(db, _stock_query(group))
     if spool is None:
         return {"reason": "no_full_stock"}
     # Recheck the live connection immediately before writing; a reconnect while
@@ -287,7 +445,22 @@ async def claim_on_insertion(
         return {"reason": "rfid_priority"}
     if external and await active_archive_id(db, printer_id) != event["archive_id"]:
         return {"reason": "no_active_print"}
-    from backend.app.services.print_usage_journal import ensure_tail_recorded
+    await _bind_stock_spool(
+        db,
+        printer_id,
+        ams_id,
+        tray_id,
+        tray,
+        existing,
+        spool,
+        last.layer_num if external else getattr(state, "layer_num", 0),
+        now,
+    )
+    return {"reason": "assigned", "spool_id": spool.id}
+
+
+async def _bind_stock_spool(db, printer_id, ams_id, tray_id, tray, existing, spool, layer_num, now=None):
+    from backend.app.services.print_usage_journal import ensure_tail_recorded, note_assignment_change
 
     # An open runout tail on this slot is recorded with the reel going out before the
     # binding names the stock reel, and both commit together (post-rebuild F-R3). The
@@ -308,7 +481,7 @@ async def claim_on_insertion(
         # the next material report replays our slot plan instead of unlinking
         # the stock claim on an intermediate default profile.
         fingerprint_type=tray.get("tray_type") or "",
-        created_at=now,
+        created_at=now or datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(assignment)
     await db.flush()
@@ -323,11 +496,10 @@ async def claim_on_insertion(
         ams_id=ams_id,
         tray_id=tray_id,
         spool_id=spool.id,
-        layer_num=last.layer_num if external else getattr(state, "layer_num", 0),
+        layer_num=layer_num,
     )
     await db.commit()
     logger.info("Stock insertion: assigned spool %s to printer %s AMS%s-T%s", spool.id, printer_id, ams_id, tray_id)
-    return {"reason": "assigned", "spool_id": spool.id}
 
 
 async def claim_on_external_resume(db, *, printer_id: int, event: dict, manager) -> dict:
