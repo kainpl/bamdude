@@ -172,6 +172,21 @@ def _fresh_worker_group():
 
 
 @pytest.fixture(autouse=True)
+def _system_language_restored():
+    """The remembered system language is put back after every test.
+
+    ``i18n.get_language`` keeps what it read from the settings for the whole process, and refusals are worded in
+    it. A test that saves Ukrainian and calls a route that reads it (``test_notifications_api``) left the worker
+    Ukrainian: the next tests to read a refusal in English failed, whichever they were (15 order tests, 2026-12-28).
+    """
+    from backend.app import i18n
+
+    saved = i18n._current_language
+    yield
+    i18n._current_language = saved
+
+
+@pytest.fixture(autouse=True)
 def _virtual_printer_sign_ins_start_uncounted():
     """Every test starts with no virtual-printer sign-in counted against any address.
 
