@@ -10753,6 +10753,9 @@ export default {
         drukarmy: 'Order created from PrintArmy request {{request}}',
         copy: 'Created as a copy of {{code}}',
       },
+      changed: {
+        drukarmy: 'Changed at PrintArmy: {{product}} ({{fields}})',
+      },
       cover: {
         set: 'Cover image set',
         removed: 'Cover image removed',

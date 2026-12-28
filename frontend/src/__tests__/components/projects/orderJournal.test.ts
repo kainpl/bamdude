@@ -40,6 +40,12 @@ describe('the order journal · stock of a line', () => {
       'Line changed: Pipe (ready from stock)',
     );
   });
+
+  it('says that a change came from DrukArmy, in both languages', () => {
+    const changed = event('line_changed', { product: 'Pipe', source: 'drukarmy', changes: { quantity: [20, 30] } });
+    expect(journalText(changed, t)).toBe('Changed at PrintArmy: Pipe (quantity)');
+    expect(journalText(changed, i18n.getFixedT('uk'))).toBe('Змінено в ДрукАрмії: «Pipe» (кількість)');
+  });
 });
 
 describe('the order journal · prints of the order (WS-13 E13 O08, ARC-07)', () => {

@@ -3341,7 +3341,7 @@
     {
       "site": [
         "api/routes/projects.py::update_line",
-        "backend.app.services.plate_fit.remove_reviewed_pending"
+        "backend.app.services.order_line_edit.edit_line"
       ],
       "owner_policy": "Outside C parent purge: api/routes/projects.py::update_line retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
     },
@@ -3820,6 +3820,13 @@
         "backend.app.services.plate_answers.answer_plate_run"
       ],
       "owner_policy": "Outside C parent purge: services/order_auto_eject.py::dispatch_check retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/order_line_edit.py::edit_line",
+        "backend.app.services.plate_fit.remove_reviewed_pending"
+      ],
+      "owner_policy": "Outside C parent purge: services/order_line_edit.py::edit_line retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
     },
     {
       "site": [

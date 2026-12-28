@@ -11010,6 +11010,9 @@ export default {
         drukarmy: 'Замовлення створено із запиту ДрукАрмії {{request}}',
         copy: 'Створено як копію {{code}}',
       },
+      changed: {
+        drukarmy: 'Змінено в ДрукАрмії: «{{product}}» ({{fields}})',
+      },
       cover: {
         set: 'Встановлено обкладинку',
         removed: 'Прибрано обкладинку',

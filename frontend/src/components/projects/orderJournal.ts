@@ -102,7 +102,8 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
     }
     case 'line_changed': {
       const changes = m.changes && typeof m.changes === 'object' ? Object.keys(m.changes) : [];
-      return t('orders.timeline.events.line_changed', { product: named(m.product), fields: fieldList(changes, t) });
+      const key = m.source === 'drukarmy' ? 'orders.timeline.changed.drukarmy' : 'orders.timeline.events.line_changed';
+      return t(key, { product: named(m.product), fields: fieldList(changes, t) });
     }
     case 'goods_received': {
       // A parts line receives part by part: `parts` is `[[name, n], …]` (spec workshop-order-issue, rule 24).

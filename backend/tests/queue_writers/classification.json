@@ -541,7 +541,7 @@
   "r3": "listed",
   "rule": "R14"
  },
- "backend/app/api/routes/projects.py::update_line": {
+ "backend/app/services/order_line_edit.py::edit_line": {
   "class": "shared NOWAIT (plate_fit)",
   "lock": "shared",
   "owner": "request session",
