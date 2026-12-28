@@ -1,5 +1,6 @@
 """Formulas and the attribution rule, on in-memory rows."""
 
+import random
 from contextlib import contextmanager
 from math import ceil
 
@@ -1037,3 +1038,28 @@ async def test_an_order_without_lines_is_never_all_printed(db_session):
     await db_session.commit()
     [figures] = await grouped_figures(db_session, project_ids=[order.id])
     assert figures.all_printed is False
+
+
+def test_dealing_gives_the_exact_shortage():
+    """Prints filed to no line, some received and some given to free stock: wherever they land, what the
+    order lacks is its need less what it still holds."""
+    rnd = random.Random(20261228)
+    for case in range(500):
+        printed = rnd.randint(0, 40)
+        free = printed
+        lines, banked = [], {}
+        for index in range(rnd.randint(1, 3)):
+            line = _line(100 + index, 10, rnd.randint(1, 20), sort=index)
+            line.received = rnd.randint(0, min(line.quantity, free)) if rnd.random() < 0.6 else 0
+            free -= line.received
+            lines.append(line)
+        for line in lines:
+            if rnd.random() < 0.4:
+                banked[(line.id, 1)] = rnd.randint(0, min(8, free))
+                free -= banked[(line.id, 1)]
+        batches = [5] * (printed // 5) + [printed % 5]
+        archives = [_archive(i + 1, file_id=5, plate=1) for i in range(len(batches))]
+        made = {i + 1: [_ap(i + 1, "a", quantity)] for i, quantity in enumerate(batches)}
+        figs, _other = attribute(_ctx(lines, [_part(1, 10, "a", 1)], archives, made, {(5, 1): 10}, banked=banked))
+        lacks = max(0, sum(line.quantity for line in lines) - (printed - sum(banked.values())))
+        assert sum(f.parts[0].remaining for f in figs.values()) == lacks, (case, printed, banked)

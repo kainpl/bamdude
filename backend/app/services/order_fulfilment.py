@@ -194,19 +194,21 @@ class LineRequest:
 def _order_parts(
     ctx: OrderContext, figures: dict[int, LineFigures], counters: dict[int, dict[int, ProjectLinePartStock]]
 ) -> tuple[dict[int, int], dict[int, int]]:
-    """``(usable, received)`` per part over the WHOLE order: the good parts its prints
-    made, and the parts its lines already received (a product line — ``received × per``).
+    """``(kept, received)`` per part over the WHOLE order: the good parts its prints made
+    and did not give to free stock, and the parts its lines already received (a product
+    line — ``received × per``).
 
     Receiving is capped by the order's prints, not by a line's share of them (final
     review C2): ``attribute`` hands prints out by each line's remaining need, and that
     share moves when a quantity, a take or a deletion changes the needs — a line's own
     ``received`` stays where it was, so a per-line bound alone received one print twice."""
-    usable: dict[int, int] = defaultdict(int)
+    kept: dict[int, int] = defaultdict(int)
     received: dict[int, int] = defaultdict(int)
     for line in ctx.lines:
         figs = figures[line.id]
         for pf in figs.parts:
-            usable[pf.part_id] += pf.usable
+            # Not ``pf.kept``: a line short of what it gave away owes it to the order.
+            kept[pf.part_id] += pf.usable - pf.already_banked
         if line.mode == "parts":
             for part_id, row in counters.get(line.id, {}).items():
                 received[part_id] += row.received
@@ -215,7 +217,7 @@ def _order_parts(
                 if pf.per > 0:
                     received[pf.part_id] += max(0, (line.received or 0) * pf.per - pf.stock_used_qty)
                     received[pf.part_id] += ctx.made_by_line_part.get((line.id, pf.part_id), 0)
-    return usable, received
+    return kept, received
 
 
 def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: dict[int, int], counters) -> LineState:
@@ -252,7 +254,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
                         max(0, room[pf.part_id]),
                         max(
                             0,
-                            pf.usable
+                            pf.kept
                             - max(0, received * pf.per - pf.stock_used_qty)
                             - ctx.made_by_line_part.get((line.id, pf.part_id), 0),
                         ),
@@ -286,7 +288,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
         # main kit. Its maximum receipt has already claimed printed components.
         eligible = max(
             0,
-            pf.usable
+            pf.kept
             - max(0, received * pf.per - pf.stock_used_qty)
             - ctx.made_by_line_part.get((line.id, pf.part_id), 0)
             - max(0, can_receive * pf.per - partial[pf.part_id]),
@@ -337,7 +339,7 @@ def _parts_line(
         received = row.received if row is not None else 0
         written_off = row.written_off if row is not None else 0
         # A written-off part is to be made again (followups, rule 47).
-        can_receive = min(max(0, min(pf.per + written_off, pf.usable) - received), max(0, room[pf.part_id]))
+        can_receive = min(max(0, min(pf.per + written_off, pf.kept) - received), max(0, room[pf.part_id]))
         room[pf.part_id] -= can_receive
         parts.append(
             PartState(
@@ -423,9 +425,9 @@ def state_from_context(
     to_stock: bool,
 ) -> OrderState:
     """Use the same snapshot for the order summary and the issue dialog."""
-    usable, received = _order_parts(ctx, figures, counters)
+    kept, received = _order_parts(ctx, figures, counters)
     # What the order's prints hold beyond what its lines received — shared out in line order.
-    room: dict[int, int] = defaultdict(int, {pid: usable[pid] - received[pid] for pid in set(usable) | set(received)})
+    room: dict[int, int] = defaultdict(int, {pid: kept[pid] - received[pid] for pid in set(kept) | set(received)})
     lines = []
     for line in ctx.lines:
         product = ctx.products_by_id.get(line.product_id)
@@ -470,13 +472,13 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     counters = await part_stock.line_part_stock(
         db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
     )
-    _usable, received = _order_parts(ctx, attribute(ctx)[0], counters)
+    _kept, received = _order_parts(ctx, attribute(ctx)[0], counters)
     if not any(received.values()):
         return
     leaving = set(archive_ids)
     ctx.archives = [archive for archive in ctx.archives if archive.id not in leaving]
-    usable_after, _received = _order_parts(ctx, attribute(ctx)[0], counters)
-    if any(usable_after.get(part_id, 0) < n for part_id, n in received.items() if n > 0):
+    kept_after, _received = _order_parts(ctx, attribute(ctx)[0], counters)
+    if any(kept_after.get(part_id, 0) < n for part_id, n in received.items() if n > 0):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 

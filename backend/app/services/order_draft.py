@@ -95,7 +95,10 @@ def from_context(ctx, recipes, queued, price, *, baseline=None):
                     line.product_id,
                     line.material,
                     line.outstanding_before,
-                    [(p.part_id, p.per, p.need, p.usable, p.in_progress) for p in figures[line.line_id].parts],
+                    [
+                        (p.part_id, p.per, p.need, p.usable, p.already_banked, p.in_progress)
+                        for p in figures[line.line_id].parts
+                    ],
                 )
                 for line in baseline.lines
             ],

@@ -336,7 +336,7 @@ async def _dropping(
     if ctx is not None:
         figures, _other = attribute(ctx)
         if line.id in figures:
-            usable = {pf.part_id: pf.usable for pf in figures[line.id].parts}
+            usable = {pf.part_id: pf.kept for pf in figures[line.id].parts}
     recipes = await recipes_for_products(db, [product])
     queued = await queued_yield_by_line(db, recipes, [line], {line.id: {p.id for p, _per in counted(old)}})
     line_queued = queued.get(line.id, {})

@@ -15,7 +15,7 @@ rather than looped, why its ``IN`` lists are chunked, and why its parity with
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -128,6 +128,10 @@ class PartFigures:
     ``already_banked`` is Σ ``surplus_banked`` for this (line, part) and
     ``bankable`` the part of the surplus still to move — one computation, read
     by the button's gate and by the button itself (Ruling 30).
+
+    ``usable`` is what the prints made; ``kept`` is what of it the order still
+    holds. What went to free stock lies on a shelf for whoever comes first, so it
+    covers nothing here: every «is it covered, may it be received» asks ``kept``.
     """
 
     part_id: int
@@ -161,6 +165,10 @@ class PartFigures:
     extra_stock_received_qty: int = 0
     extra_written_off_qty: int = 0
 
+    @property
+    def kept(self) -> int:
+        return max(0, self.usable - self.already_banked)
+
 
 @dataclass
 class LineFigures:
@@ -183,6 +191,8 @@ class LineFigures:
     #: parts line counts PARTS — ``quantity`` is the parts it wants.
     mode: str = "product"
     units_printed: int = 0
+    #: Of them, what did not go to free stock — uncapped as well.
+    units_kept: int = 0
     from_stock_units: int = 0
     #: The split of ``from_stock_units`` (spec workshop-add-to-order, rule 14): ready
     #: units the line took off the finished-goods shelf (the ``project_lines`` column)
@@ -616,7 +626,7 @@ def _new_line_figures(
     return figs
 
 
-def _units_printed(figs: LineFigures) -> int:
+def _whole_units(figs: LineFigures, count: Callable[[PartFigures], int]) -> int:
     # ``per == 0`` rows are parts the line's configuration dropped (see
     # ``attribute``): all surplus, never a unit.
     kit = [p for p in figs.parts if p.per > 0]
@@ -624,8 +634,13 @@ def _units_printed(figs: LineFigures) -> int:
         return 0
     if figs.mode == "parts":
         # A written-off part was printed and broke: it covers nothing (followups, rule 47).
-        return sum(min(max(0, p.usable - p.written_off), p.per) for p in kit)
-    return min(p.usable // p.per for p in kit)
+        return sum(min(max(0, count(p) - p.written_off), p.per) for p in kit)
+    return min(count(p) // p.per for p in kit)
+
+
+def _own_received(figs: LineFigures, p: PartFigures) -> int:
+    """The line's own prints of this part that it has received already."""
+    return p.per * figs.received - p.stock_used_qty + p.extra_received_qty - p.extra_stock_received_qty
 
 
 def _finish(figs: LineFigures) -> None:
@@ -640,13 +655,7 @@ def _finish(figs: LineFigures) -> None:
     for p in figs.parts:
         # A received unit is covered even when its print's defects were recorded after the
         # receipt (final review M3): the plan never asks to print what is on the shelf.
-        p.remaining = max(
-            0,
-            p.need
-            - max(
-                p.usable, p.per * figs.received - p.stock_used_qty + p.extra_received_qty - p.extra_stock_received_qty
-            ),
-        )
+        p.remaining = max(0, p.need - max(p.kept, _own_received(figs, p)))
         # A print that replaces a written-off unit is not surplus (followups, rule 47).
         wanted = (
             p.per + p.written_off
@@ -655,7 +664,8 @@ def _finish(figs: LineFigures) -> None:
         )
         p.surplus = max(0, p.usable - wanted)
         p.bankable = max(0, p.surplus - p.already_banked) if p.shelf else 0
-    figs.units_printed = _units_printed(figs)
+    figs.units_printed = _whole_units(figs, lambda p: p.usable)
+    figs.units_kept = _whole_units(figs, lambda p: p.kept)
     # Capped on the wire: ``progress`` is what a bar fills from, and a bar
     # cannot be 300% full. The excess is not lost — ``units_printed`` and each
     # part's ``surplus`` carry it uncapped, which is where the overprint is
@@ -669,7 +679,7 @@ def _finish(figs: LineFigures) -> None:
     kit = [p for p in figs.parts if p.per > 0]
     mixed_covered = min(
         (
-            (max(p.usable, p.per * figs.received - p.stock_used_qty) + p.allocated_qty + p.stock_used_qty) // p.per
+            (max(p.kept, p.per * figs.received - p.stock_used_qty) + p.allocated_qty + p.stock_used_qty) // p.per
             for p in kit
         ),
         default=0,
@@ -682,7 +692,7 @@ def _finish(figs: LineFigures) -> None:
             max(mixed_covered, figs.received + reserved_kits) + figs.from_finished + figs.assembled - figs.written_off,
         )
         if figs.mode == "product"
-        else max(0, figs.units_printed),
+        else max(0, figs.units_kept),
     )
     figs.progress = round(figs.covered_units / figs.quantity, 4) if figs.quantity else 0.0
 
@@ -718,12 +728,12 @@ def row_quantity(row: PrintArchivePart, status: str) -> int:
     return row.quantity or 0
 
 
-def _room(pf: PartFigures, status: str) -> int:
-    """How many of this part the line still needs, never below zero. A print in
+def _room(pf: PartFigures, status: str, wanted: int) -> int:
+    """How many of this part the line still lacks up to ``wanted``, never below zero. A print in
     progress competes with what is already on other printers; a finished one
     does not."""
     taken = pf.usable if status == _DONE else pf.usable + pf.in_progress
-    return max(0, pf.need - taken)
+    return max(0, wanted - taken)
 
 
 def _award(pf: PartFigures, status: str, quantity: int) -> None:
@@ -870,9 +880,13 @@ def attribute(
         """Deal every part row out over ``lines`` greedily; return the ids of the
         lines that got something.
 
-        Each row goes to the first line that counts the part and still needs it,
-        the remainder to the next, and whatever survives every need to the first
-        line that counts the part at all — surplus is visible, never dropped. A
+        Each row goes first to the lines that received such parts or gave them to
+        free stock, up to that many: those pieces are gone, and only a line's own
+        prints can answer for them. Then to the first line that counts the part and
+        still needs it, the remainder to the next, and whatever survives every need to
+        the first line that counts the part at all — surplus is visible, never dropped.
+        Both rounds are needed for the order's shortage to come out exact; which line
+        shows it is not promised. A
         row no line counts goes, as surplus, to the first of ``spares`` (default:
         ``lines``) whose product has a shelf for it (``spare``); one no product
         counts at all is skipped, exactly like a ``qty_per_unit = 0`` part.
@@ -897,8 +911,9 @@ def attribute(
             quantity = row_quantity(row, archive.status)
             if pooled and archive.status == _DONE and quantity and redistributable_to is not None:
                 redistributable_to.update(line.id for line, _ in takers)
-            for line, pf in takers:
-                give = min(quantity, _room(pf, archive.status))
+            gone = [(ln, pf, pf.already_banked + max(0, _own_received(figures[ln.id], pf))) for ln, pf in takers]
+            for line, pf, wanted in [*gone, *((ln, pf, pf.need + pf.already_banked) for ln, pf in takers)]:
+                give = min(quantity, _room(pf, archive.status, wanted))
                 if not give:
                     continue
                 award(archive, line, pf, give)
@@ -1058,7 +1073,7 @@ def _units_complete(ctx: OrderContext, line_figures: Mapping[int, LineFigures]) 
         # Mixed kits (some reserved parts, the rest printed) are complete too.
         # Keep the existing uncapped whole-print overproduction reading, while
         # coverage contributes only units this line actually ordered.
-        units = max(figs.covered_units, figs.units_printed + min(figs.from_stock_units, figs.quantity))
+        units = max(figs.covered_units, figs.units_kept + min(figs.from_stock_units, figs.quantity))
         purchased = [(p, per) for p, per in composition_of(ctx, line) if p.kind == "purchased" and per > 0]
         for part, per in purchased:
             units = min(units, left.get(part.id, 0) // per)

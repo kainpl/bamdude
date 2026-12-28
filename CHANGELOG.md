@@ -130,6 +130,7 @@
 
 ### Fixed
 
+- **A part given to free stock no longer counts for the order that printed it.** With 20 ordered, 25 printed and the 5 over given to free stock, a line raised to 25 said it was covered and offered all 25 to receive, while 5 of them lay in free stock for anybody. The order now shows that 5 are missing: take them back from stock or print them. The same goes for a defect or a write-off found later – the pieces given away no longer hide it.
 - **A large 3MF no longer runs the server out of memory (#165).** With **Quick Vibration Check** off or **Inject G-code snippets** on, BamDude held the G-code of every plate in memory several times over, and on a small server the job ended with a MemoryError. The file is now repacked a little at a time: an 85 MB 3MF takes 7 MB of memory.
 - **Quick Vibration Check**, switched off, now switches off the whole check on the A1, A2L, P2S, X2D, H2, H3C and P3C. On these models one of its measuring commands (`M970.2`) still ran.
 - The hint of **Inject G-code snippets** names the place where the end snippet really goes: before `EXECUTABLE_BLOCK_END`, not at the end of the file.
