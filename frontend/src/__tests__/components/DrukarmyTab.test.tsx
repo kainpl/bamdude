@@ -89,6 +89,16 @@ const CONNECTED = {
   pairing_expired: false,
 };
 
+const TAKING = ['drukarmy:auth', 'orders:create', 'products:create', 'products:update', 'library:upload'];
+const person = (permissions: string[]) =>
+  http.get('/api/v1/auth/me', () =>
+    HttpResponse.json({ id: 2, username: 'maker', role: 'user', is_admin: false, is_active: true, groups: [], permissions }),
+  );
+const TAKEN = {
+  take_id: 900, request_id: 61719, code: 'W02453', name: text('Корпус', 'Case'), options: [], reserved: 20, shipped: 0,
+  minimum: null, deadline: null, materials: [],
+};
+
 let asked: URLSearchParams[] = [];
 const lastList = () => asked.filter((search) => search.get('for_me') !== 'true').at(-1);
 
@@ -97,6 +107,7 @@ function drukarmy({
   forMe = [] as object[],
   forMeTotal = 0,
   refusal = null as null | [number, string, string],
+  takes = [] as object[],
 } = {}) {
   server.use(
     http.get('/api/v1/drukarmy/status', () => HttpResponse.json(status)),
@@ -116,6 +127,8 @@ function drukarmy({
       }),
     ),
     http.get('/api/v1/drukarmy/requests/61719', () => HttpResponse.json(DETAIL)),
+    http.get('/api/v1/drukarmy/takes', () => HttpResponse.json(takes)),
+    http.get('/api/v1/drukarmy/settings', () => HttpResponse.json({ kind: 'own', folder_id: null, path: 'PrintArmy' })),
   );
 }
 
@@ -537,6 +550,45 @@ describe('DrukarmyTab', () => {
     expect(within(dialog).getByRole('img', { name: 'Case' })).toHaveAttribute('src', expect.stringContaining('d'.repeat(64)));
   });
 
+  it('offers to take an open request, and shows what was taken and not ordered', async () => {
+    server.use(person(TAKING));
+    drukarmy({ takes: [TAKEN] });
+    render(<DrukarmyTab />);
+    expect(await screen.findByRole('region', { name: 'Taken by you: 1 without an order' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Case' }));
+    const request = await screen.findByRole('dialog', { name: 'Case' });
+    fireEvent.click(await within(request).findByRole('button', { name: 'Take to print' }));
+    expect(await screen.findByRole('dialog', { name: 'Take to print' })).toHaveTextContent('W02453 Case · Black, Lid: Yes');
+    // The site keeps its place beside it.
+    expect(within(request).getByRole('link', { name: 'Open on PrintArmy' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['in the international section', 'international', TAKING],
+    ...TAKING.slice(1).map((right): [string, string, string[]] => [`without ${right}`, 'engineering', TAKING.filter((other) => other !== right)]),
+  ])('does not offer it %s', async (_case, section, rights) => {
+    server.use(person(rights));
+    drukarmy();
+    window.history.replaceState({}, '', `/model-sources?tab=drukarmy&section=${section}&request=61719`);
+    render(<DrukarmyTab />);
+    const request = await screen.findByRole('dialog', { name: 'Case' });
+    expect(within(request).getByRole('link', { name: 'Open on PrintArmy' })).toBeInTheDocument();
+    expect(within(request).queryByRole('button', { name: 'Take to print' })).toBeNull();
+  });
+
+  it('does not say twice that DrukArmy cannot be reached', async () => {
+    drukarmy({ refusal: [502, 'drukarmy_unreachable', 'No answer.'] });
+    server.use(
+      http.get('/api/v1/drukarmy/takes', () => {
+        return HttpResponse.json({ detail: { error: 'drukarmy_unreachable', message: 'No answer.' } }, { status: 502 });
+      }),
+    );
+    render(<DrukarmyTab />);
+    await screen.findByRole('alert');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
   it.each([
     ['never connected', { ...CONNECTED, connected: false, connected_at: null }, /Connect your PrintArmy account/],
     ['ended', { ...CONNECTED, connected: false, ended: true }, /ended or was revoked/],
@@ -544,7 +596,7 @@ describe('DrukarmyTab', () => {
     drukarmy({ status });
     render(<DrukarmyTab />);
     expect(await screen.findByText(sentence)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open connection settings' })).toHaveAttribute('href', '/settings?tab=network');
+    expect(screen.getByRole('link', { name: 'Open connection settings' })).toHaveAttribute('href', '/settings?tab=network#card-drukarmy');
     expect(asked).toHaveLength(0);
   });
 

@@ -16,7 +16,9 @@ type DrukarmyColor = (typeof DRUKARMY_COLORS)[number];
 /** What is left of one material, or of one colour of it, and the filters that ask for what it can print. */
 export interface FarmFilament {
   key: string;
+  /** The material's name on the farm, and the form it is compared by. */
   material: string;
+  type: string;
   /** Null: every colour of the material together. */
   color: DrukarmyColor | null;
   grams: number;
@@ -116,6 +118,7 @@ export function farmFilament(rows: ColorStockRow[], materials: Material[]): Farm
       const entry = (group: ColorStockRow[], color: DrukarmyColor | null, colors: string[]): FarmFilament => ({
         key: `${key} ${color ?? ''}`,
         material: name,
+        type: key,
         color,
         grams: total(group),
         asks: { material: ids, color: colors, batch_weight_max: [String(Math.min(total(group), WEIGHT_MAX))] },
@@ -129,6 +132,20 @@ export function farmFilament(rows: ColorStockRow[], materials: Material[]): Farm
         .sort((a, b) => b.grams - a.grams);
       return [entry(spools, null, []), ...byColor];
     });
+}
+
+/** The materials something may be printed in, by what the farm has: the most first, the rest as they came.
+ *  `type` is our word for it; for a name of several it is the one there is more of. */
+export function byFarmStock(names: string[], stock: FarmFilament[]): { name: string; type: string | null; grams: number }[] {
+  const gramsOf = (type: string) => stock.find((entry) => entry.type === type && entry.color === null)?.grams ?? 0;
+  return names
+    .map((name) => {
+      const [most] = materialsOf(name)
+        .map((type) => ({ type, grams: gramsOf(type) }))
+        .sort((a, b) => b.grams - a.grams);
+      return { name, type: most?.type ?? null, grams: most?.grams ?? 0 };
+    })
+    .sort((a, b) => b.grams - a.grams);
 }
 
 /** What is left in the inventory in use, ours or Spoolman; empty for who may not see it. */

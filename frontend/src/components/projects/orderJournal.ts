@@ -73,6 +73,7 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
       return t('orders.timeline.events.plan_submission_cancelled', { count: Number(m.count) || 0, author: named(m.original_author) }) + (m.note ? ` · ${text(m.note)}` : '');
     case 'order_created':
       if (m.source === 'copy') return t('orders.timeline.created.copy', { code: text(m.from_code) });
+      if (m.source === 'drukarmy') return t('orders.timeline.created.drukarmy', { request: text(m.request_id) });
       if (m.source === 'files') return t('orders.timeline.created.files');
       return t('orders.timeline.events.order_created');
     case 'status_changed':

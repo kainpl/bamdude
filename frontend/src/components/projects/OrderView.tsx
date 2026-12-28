@@ -6,6 +6,7 @@ import { ChevronRight, Loader2 } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { canFileFuturePrint } from '../../utils/workshopRights';
+import { OrderDrukarmy } from '../drukarmy/OrderDrukarmy';
 import { OrderHeader } from './OrderHeader';
 import { OrderStageStepper } from './OrderStageStepper';
 import { CloseSuggestionBanner } from './CloseSuggestionBanner';
@@ -359,6 +360,7 @@ export function OrderView({
       </div>
 
       <div data-testid="order-banners" className="space-y-4 [&:not(:empty)]:mb-4">
+        {order.drukarmy_request_id != null && <OrderDrukarmy orderId={order.id} headingLevel={embedded ? 3 : 2} />}
         {canEdit && (
           <CloseSuggestionBanner
             order={order}

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { OrderListItem } from '../../api/client';
+import { DrukarmyMark } from '../drukarmy/DrukarmyMark';
 import { SortableHeader } from '../SortableHeader';
 import { WorkshopPanel, WorkshopTableScroll } from '../workshop/WorkshopPanel';
 import { PriorityBadge } from './PriorityBadge';
@@ -85,8 +86,9 @@ export function OrdersTable({
                 className="border-t border-bambu-dark-tertiary text-white align-top hover:bg-bambu-dark-tertiary/30 [&>td]:px-3 [&>td]:py-2.5"
               >
                 <td className="min-w-[12rem]">
-                  <span className="block text-xs text-bambu-gray break-words">
-                    {orderCodeLabel(t, o.code, o.external_id)}
+                  <span className="flex items-center gap-1.5 text-xs text-bambu-gray">
+                    <span className="min-w-0 break-words">{orderCodeLabel(t, o.code, o.external_id)}</span>
+                    <DrukarmyMark request={o.drukarmy_request_id} />
                   </span>
                   <Link to={`/projects/${o.id}`} className="font-medium hover:underline">
                     {o.name}

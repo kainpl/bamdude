@@ -17,6 +17,7 @@ import { RequestCard } from './RequestCard';
 import { chosenFilters, FILTER_KEYS } from './filterKeys';
 import { RequestFilters } from './RequestFilters';
 import { RequestModal } from './RequestModal';
+import { UntakenOrders } from './UntakenOrders';
 
 const SECTIONS: DrukArmySection[] = ['engineering', 'medical', 'mockups', 'international', 'quality'];
 const SORTS = ['priority', 'created_at', 'progress', 'deadline_date'] as const;
@@ -44,7 +45,7 @@ function ConnectNote({ text }: { text: string }) {
         <AlertCircle className="w-8 h-8 text-bambu-gray" />
         <p className="text-white">{text}</p>
         {hasPermission('settings:read') && (
-          <Link to="/settings?tab=network" className="inline-flex items-center gap-2 text-sm text-bambu-green hover:underline mt-2">
+          <Link to="/settings?tab=network#card-drukarmy" className="inline-flex items-center gap-2 text-sm text-bambu-green hover:underline mt-2">
             <Settings className="w-4 h-4" />
             {t('drukarmyRequests.openSettings')}
           </Link>
@@ -57,7 +58,7 @@ function ConnectNote({ text }: { text: string }) {
 /**
  * DrukArmy's print requests open to the person whose account is connected: their sections,
  * search and filters, and a request's details. The list grows as it is scrolled.
- * Nothing is taken or changed here.
+ * What the person took and has no order for stands above it.
  *
  * The place lives in the address, under the names the server takes: a reload, Back and a
  * shared link keep the section, the search, the filters and the open request.
@@ -195,6 +196,7 @@ export function DrukarmyTab() {
         {i18n.language.startsWith('uk') && <DrukarmyLogo className="h-11 w-auto shrink-0 text-white" />}
         <p className="text-bambu-gray">{t('drukarmyRequests.intro')}</p>
       </div>
+      <UntakenOrders connection={connection} silent={requests.isError} />
       <div role="group" aria-label={t('drukarmyRequests.sections.title')} className="flex flex-wrap gap-2">
         {SECTIONS.map((id) => {
           const count = filters.data?.counts[id];
@@ -294,7 +296,7 @@ export function DrukarmyTab() {
           </div>
         </div>
       </div>
-      {openId !== null && <RequestModal key={openId} id={openId} connection={connection} dateFormat={dateFormat} onClose={() => goTo({ request: null })} />}
+      {openId !== null && <RequestModal key={openId} id={openId} connection={connection} forAbroad={section === 'international'} dateFormat={dateFormat} onClose={() => goTo({ request: null })} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useDraggable } from '@dnd-kit/core';
 import { GripVertical } from 'lucide-react';
 import type { OrderListItem, OrderStage } from '../../../api/client';
 import { PriorityBadge } from '../PriorityBadge';
+import { DrukarmyMark } from '../../drukarmy/DrukarmyMark';
 import { StageBadge } from '../StageBadge';
 import { orderCodeLabel } from '../orderCode';
 import { OrderActionMenu } from '../orderActions/OrderActionMenu';
@@ -80,6 +81,7 @@ export function BoardCard({ order, column, draggable, actions, pending, onStage 
           >
             {orderCodeLabel(t, order.code, order.external_id)}
           </span>
+          <DrukarmyMark request={order.drukarmy_request_id} />
           <span className="ml-auto flex flex-shrink-0 items-center gap-1">
             {draggable ? (
               <BoardStageMenu

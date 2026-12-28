@@ -1,44 +1,33 @@
 import { useTranslation } from 'react-i18next';
 import type { PartPrintParams as Params } from '../../../api/client';
-import { formatDuration } from '../../../utils/date';
-import { formatWeight } from '../../../utils/weight';
-import { useLabels } from '../../drukarmy/requestText';
+import { useParamWords, type ParamKey } from './paramWords';
+
+/** What does not fit the line of the slicer's settings. The colour is a wish, the times and weights an estimate. */
+const REST = [
+  'top_layers', 'bottom_layers', 'infill_type', 'supports', 'nozzles', 'color', 'print_minutes', 'weight_g', 'supports_g',
+] as const satisfies readonly ParamKey[];
 
 /** How a part is printed, as its source says: what the slicer is set to in one line, the rest in its
  *  hint. A value nobody could read stands as it came. Nothing for a part without any. */
 export function PartPrintParams({ params }: { params: Params | null | undefined }) {
   const { t } = useTranslation();
-  const label = useLabels();
+  const words = useParamWords();
   if (!params) return null;
 
-  const named = (name: string, value: string) =>
-    t('products.partParams.fact', { name: t(`products.partParams.${name}`), value });
-  const said = <K extends keyof Params>(key: K, name: string, word: (value: NonNullable<Params[K]>) => string) => {
+  /** What was read, in the words given; else what nobody could read, under its name. */
+  const said = <K extends ParamKey>(key: K, word: (value: NonNullable<Params[K]>) => string) => {
     const value = params[key];
     if (value !== null && value !== undefined) return word(value);
-    return key in params.unread ? named(name, params.unread[key]) : null;
+    return key in params.unread ? words.fact(key, params.unread[key]) : null;
   };
-  const plain = (name: string) => (value: string | number) => named(name, String(value));
-  const grams = (name: string) => (value: number) => (value > 0 ? named(name, formatWeight(value, t)) : null) as string;
-
   const slicer = [
-    said('layer_height', 'layerHeight', (value) => t('products.partParams.mm', { value })),
-    said('wall_loops', 'walls', (count) => t('products.partParams.wallCount', { count })),
-    said('infill_percent', 'infill', (value) => t('products.partParams.infillPercent', { value })),
-    params.materials?.join(', '),
+    said('layer_height', (value) => t('products.partParams.mm', { value })),
+    said('wall_loops', (count) => t('products.partParams.wallCount', { count })),
+    said('infill_percent', (value) => t('products.partParams.infillPercent', { value })),
+    said('materials', (value) => value.join(', ')),
   ].filter(Boolean);
-  const rest = [
-    said('top_layers', 'topLayers', plain('topLayers')),
-    said('bottom_layers', 'bottomLayers', plain('bottomLayers')),
-    said('infill_type', 'infillType', plain('infillType')),
-    said('supports', 'supports', (value) => named('supports', t(value ? 'common.yes' : 'common.no'))),
-    params.nozzles && named('nozzle', params.nozzles.join(', ')),
-    said('color', 'color', (value) => named('color', label.color(value))),
-    said('print_minutes', 'printTime', (value) => named('printTime', formatDuration(value * 60, t))),
-    said('weight_g', 'weight', grams('weight')),
-    said('supports_g', 'supportsWeight', grams('supportsWeight')),
-    params.notes,
-  ].filter(Boolean);
+  // A weight of nothing is a weight nobody gave.
+  const rest = [...REST.map((key) => said(key, (value) => (value === 0 && key.endsWith('_g') ? '' : words.fact(key, value)))), params.notes].filter(Boolean);
   if (slicer.length + rest.length === 0) return null;
   return (
     <small

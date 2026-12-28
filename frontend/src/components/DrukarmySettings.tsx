@@ -9,6 +9,7 @@ import { DrukarmyIcon } from './BrandIcons';
 import { Card, CardContent, CardHeader } from './Card';
 import { Button } from './Button';
 import { ConfirmModal } from './ConfirmModal';
+import { FolderSetting } from './drukarmy/FolderSetting';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 
@@ -198,6 +199,7 @@ export function DrukarmySettings({ dateFormat }: { dateFormat?: DateFormat }) {
                 {t('drukarmy.endsSoon', { date: validUntil })}
               </p>
             )}
+            <FolderSetting />
           </>
         ) : pairing ? (
           <div className="max-w-lg p-4 bg-bambu-dark rounded-lg border border-bambu-dark-tertiary space-y-3">

@@ -7,6 +7,14 @@ const t = i18n.t.bind(i18n);
 const event = (event_type: string, metadata: Record<string, unknown>) =>
   ({ event_type, timestamp: '2026-09-27T10:00:00Z', title: '', description: null, metadata }) as TimelineEvent;
 
+describe('the order journal · where an order came from', () => {
+  it('names the DrukArmy request, in both languages', () => {
+    const made = event('order_created', { source: 'drukarmy', request_id: 48213 });
+    expect(journalText(made, t)).toBe('Order created from PrintArmy request 48213');
+    expect(journalText(made, i18n.getFixedT('uk'))).toBe('Замовлення створено із запиту ДрукАрмії 48213');
+  });
+});
+
 describe('the order journal · stock of a line', () => {
   it('says how many ready units and kits a new line took from stock', () => {
     expect(

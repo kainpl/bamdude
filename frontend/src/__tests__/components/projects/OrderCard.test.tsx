@@ -47,6 +47,14 @@ describe('OrderCard (WS-13 E7 E)', () => {
     expect(code).toHaveAttribute('data-hint', 'OR-0001 (DA-12345)');
   });
 
+  it('marks an order made of a PrintArmy request, and no other', () => {
+    const { unmount } = card({ ...base, drukarmy_request_id: 48213 });
+    expect(screen.getByRole('img', { name: 'PrintArmy request 48213' })).toBeInTheDocument();
+    unmount();
+    card();
+    expect(screen.queryByRole('img', { name: /PrintArmy/ })).toBeNull();
+  });
+
   it('draws the order colour as a 3 px rail, a neutral one without a colour', () => {
     const { unmount } = card();
     const rail = screen.getByTestId('order-1-card').querySelector('[data-part="rail"]') as HTMLElement;

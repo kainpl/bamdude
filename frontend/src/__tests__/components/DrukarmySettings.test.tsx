@@ -324,6 +324,63 @@ describe('DrukarmySettings', () => {
     expect(screen.queryByText('WXYZ-1234')).not.toBeInTheDocument();
   }, 16_000);
 
+  it('names what the connection lets BamDude do, taking requests included', async () => {
+    serve(NONE);
+    render(<DrukarmySettings />);
+    expect(await screen.findByText(/shows the print requests open to it and takes one when you press "Take to print"/)).toBeInTheDocument();
+  });
+
+  it('saves the folder choice with its hint', async () => {
+    serve(CONNECTED);
+    const folder = (id: number, name: string, children: object[] = []) => ({
+      id, name, parent_id: null, products: [], is_external: false, external_path: null, external_readonly: false, file_count: 0,
+      latest_activity_at: null, created_by_id: 1, shared: false, can_write: true, can_rename: true, can_share: true, can_delete: true, children,
+    });
+    let setting: { kind: string; folder_id: number | null; path: string | null } = { kind: 'own', folder_id: null, path: 'PrintArmy' };
+    const saved: object[] = [];
+    server.use(
+      http.get(`${base}/settings`, () => HttpResponse.json(setting)),
+      http.put(`${base}/settings`, async ({ request }) => {
+        const choice = (await request.json()) as { kind: string; folder_id: number | null };
+        saved.push(choice);
+        setting = { ...choice, path: choice.kind === 'picked' ? 'Volunteers' : 'PrintArmy' };
+        return HttpResponse.json(setting);
+      }),
+      http.get('/api/v1/library/folders', () => HttpResponse.json([folder(5, 'Volunteers')])),
+    );
+    render(<DrukarmySettings />);
+    const place = await screen.findByRole('combobox', { name: 'Where the files go' });
+    expect(place).toHaveValue('own');
+    expect(screen.getByText(/A colleague who may not see the whole library cannot assemble/)).toBeInTheDocument();
+
+    fireEvent.change(place, { target: { value: 'shared' } });
+    expect(await screen.findByText(/Everyone on the farm will see the files\. PrintArmy forbids/)).toBeInTheDocument();
+    await waitFor(() => expect(saved).toEqual([{ kind: 'shared', folder_id: null }]));
+
+    // «Another folder» says nothing until there is one.
+    fireEvent.change(place, { target: { value: 'picked' } });
+    expect(await screen.findByText(/Everyone who reaches this folder will see the files/)).toBeInTheDocument();
+    expect(saved).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a folder' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Volunteers/ }));
+    await waitFor(() => expect(saved.at(-1)).toEqual({ kind: 'picked', folder_id: 5 }));
+    expect(await screen.findByRole('button', { name: 'Volunteers' })).toBeInTheDocument();
+  });
+
+  it('says when the chosen folder is gone, and when a choice was not saved', async () => {
+    serve(CONNECTED);
+    server.use(
+      http.get(`${base}/settings`, () => HttpResponse.json({ kind: 'picked', folder_id: 77, path: null })),
+      http.put(`${base}/settings`, () => refuse(409, 'x', 'BamDude cannot write there.')),
+      http.get('/api/v1/library/folders', () => HttpResponse.json([])),
+    );
+    render(<DrukarmySettings />);
+    expect(await screen.findByText(/The folder you chose is not there any more/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Where the files go' }), { target: { value: 'shared' } });
+    expect(await screen.findByText('BamDude cannot write there.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Where the files go' })).toHaveValue('picked'));
+  });
+
   it('is not there without the right', async () => {
     let asked = false;
     server.use(

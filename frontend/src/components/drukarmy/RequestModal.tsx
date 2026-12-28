@@ -1,18 +1,22 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ExternalLink, FileText } from 'lucide-react';
+import { ExternalLink, FileText, Printer } from 'lucide-react';
 
 import { api, ApiError, type DrukArmyRequestDetail, type DrukArmyText } from '../../api/client';
 import { formatDateOnly, type DateFormat } from '../../utils/date';
 import { formatFileSize } from '../../utils/file';
 import { formatWeight } from '../../utils/weight';
+import { useAuth } from '../../contexts/AuthContext';
+import { canTakeFromDrukarmy } from '../../utils/workshopRights';
+import { Button } from '../Button';
 import { FailureNote } from '../FailureNote';
 import { LoadingBlock } from '../LoadingBlock';
 import { Modal } from '../Modal';
 import { RequestBadges, RequestDeadline } from './RequestCard';
 import { RequestProgress } from './RequestProgress';
 import { RequestPicture } from './RequestPicture';
+import { TakeDialog } from './TakeDialog';
 import { cleanMarkup, useLabels, useOptionWords, usePick, useSize } from './requestText';
 
 const siteUrl = (id: number) => `https://app.drukarmy.org.ua/print-tasks/${id}`;
@@ -154,21 +158,26 @@ function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDeta
   );
 }
 
-/** One request with everything DrukArmy shows of it. It is taken on DrukArmy's own site. */
+/** One request with everything DrukArmy shows of it, and the way to take it: here, for who may, or on its own site. */
 export function RequestModal({
   id,
   connection,
+  forAbroad,
   dateFormat,
   onClose,
 }: {
   id: number;
   /** Whose eyes the request is seen with: another connection is another answer. */
   connection: string;
+  /** Opened in the international section: its requests are taken on DrukArmy's own site only. */
+  forAbroad: boolean;
   dateFormat: DateFormat;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
   const pick = usePick();
+  const [taking, setTaking] = useState(false);
   const { data, dataUpdatedAt, error, isFetching, refetch } = useQuery({
     queryKey: ['drukarmyRequest', connection, id],
     queryFn: () => api.drukarmyRequest(id),
@@ -185,10 +194,23 @@ export function RequestModal({
       subheader={<p className="px-4 py-3 text-sm text-bambu-gray">{number}</p>}
       bodyClassName="px-4 pb-4"
       footer={
-        <a href={siteUrl(id)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-bambu-green hover:bg-bambu-green-light text-white text-sm font-medium">
-          <ExternalLink className="w-4 h-4" />
-          {t('drukarmyRequests.openOnSite')}
-        </a>
+        <>
+          <a
+            href={siteUrl(id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] md:min-h-0 rounded-lg border border-bambu-dark-tertiary bg-bambu-dark-tertiary hover:bg-bambu-gray-dark text-white text-sm font-medium"
+          >
+            <ExternalLink className="w-4 h-4" />
+            {t('drukarmyRequests.openOnSite')}
+          </a>
+          {data && !gone && !forAbroad && canTakeFromDrukarmy(hasPermission) && (
+            <Button onClick={() => setTaking(true)}>
+              <Printer className="w-4 h-4" />
+              {t('drukarmyTake.title')}
+            </Button>
+          )}
+        </>
       }
     >
       {data && !gone ? (
@@ -198,6 +220,7 @@ export function RequestModal({
       ) : (
         <FailureNote text={error?.message ?? ''} onRetry={() => void refetch()} />
       )}
+      {taking && data && <TakeDialog of={data} onClose={() => setTaking(false)} />}
     </Modal>
   );
 }

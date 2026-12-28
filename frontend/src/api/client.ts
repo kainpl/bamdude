@@ -3256,6 +3256,8 @@ export interface Order {
   url: string | null;
   /** The order's number in another system (m285); always sent — optional only for older fixtures. */
   external_id?: string | null;
+  /** The DrukArmy request it was made of; always sent — optional only for older fixtures. */
+  drukarmy_request_id?: number | null;
   cover_image_filename: string | null;
   created_at: string;
   updated_at: string;
@@ -3272,6 +3274,8 @@ export interface OrderListItem {
   code: string;
   /** Shown beside `code` through `orderCodeLabel`; always sent — optional only for older fixtures. */
   external_id?: string | null;
+  /** The DrukArmy request it was made of; always sent — optional only for older fixtures. */
+  drukarmy_request_id?: number | null;
   name: string;
   customer_id: number | null;
   customer_name: string | null;
@@ -6613,6 +6617,75 @@ export interface DrukArmyRequestDetail extends DrukArmyRequest {
   walls: string | null;
   top_layers: string | null;
   bottom_layers: string | null;
+}
+
+/** Where a person's PrintArmy files go; `path` is null when they do not reach the folder any more. */
+export interface DrukArmyFolderSetting {
+  kind: 'own' | 'shared' | 'picked';
+  folder_id: number | null;
+  path: string | null;
+}
+
+/** What the order's line says besides the take; `material` is the farm's word, `material_name` DrukArmy's. */
+export interface DrukArmyLineWish {
+  material: string | null;
+  material_name: string | null;
+  color: string | null;
+}
+
+/** `taken`: DrukArmy gave it and no order was made, `reason` says why. `lost`: it did not answer, and
+ *  nobody knows yet whether there is a take. */
+export interface DrukArmyTakeResult {
+  state: 'ordered' | 'taken' | 'lost';
+  take_id: number | null;
+  project_id: number | null;
+  reason: string | null;
+}
+
+/** A take with something left to ship and no order here. */
+export interface DrukArmyUnorderedTake {
+  take_id: number;
+  request_id: number;
+  code: string;
+  name: DrukArmyText;
+  options: DrukArmyRequest['options'];
+  reserved: number;
+  shipped: number;
+  minimum: number | null;
+  deadline: string | null;
+  materials: string[];
+}
+
+/** A file one unit is printed from. */
+export interface DrukArmyOrderFile {
+  name: string;
+  qty: number;
+  state: 'waiting' | 'loading' | 'ready' | 'failed' | 'withheld';
+  error: string | null;
+  /** Null too when the reader may not see it. */
+  library_file_id: number | null;
+  params: PartPrintParams | null;
+}
+
+/** Something to know about how the order was made. */
+export interface DrukArmyNote {
+  code: string;
+  file?: string;
+  ours?: unknown;
+  theirs?: unknown;
+}
+
+/** What an order knows of the request it was made of. */
+export interface DrukArmyOrder {
+  request_id: number;
+  url: string;
+  options: DrukArmyRequest['options'];
+  taken_by: string | null;
+  mine: boolean;
+  files: DrukArmyOrderFile[];
+  notes: DrukArmyNote[];
+  /** Something is missing, and this person may ask for it again. */
+  can_retry: boolean;
 }
 
 export interface DrukArmyRequestFilters {
@@ -15260,6 +15333,18 @@ export const api = {
   drukarmyRequestFilters: (section: string) =>
     request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
   drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
+  drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number }) =>
+    request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
+  drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
+  drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
+    request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
+  /** Null for an order that came from elsewhere. */
+  drukarmyOrder: (orderId: number) => request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}`),
+  drukarmyLoadFiles: (orderId: number) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files`, { method: 'POST' }),
+  drukarmyFolder: () => request<DrukArmyFolderSetting>('/drukarmy/settings'),
+  drukarmyChooseFolder: (choice: Pick<DrukArmyFolderSetting, 'kind' | 'folder_id'>) =>
+    request<DrukArmyFolderSetting>('/drukarmy/settings', { method: 'PUT', body: JSON.stringify(choice) }),
   drukarmyPictureUrl: (key: string) => withMediaToken(`${API_BASE}/drukarmy/pictures/${key}`),
   threedfpDeviceStart: () =>
     request<ThreeDfpDeviceStartResponse>('/threedfp/device/start', { method: 'POST' }),

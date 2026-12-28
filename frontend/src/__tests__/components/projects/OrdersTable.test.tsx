@@ -54,6 +54,12 @@ describe('OrdersTable (WS-13 E7 D)', () => {
     expect(region.parentElement?.contains(bar)).toBe(true);
   });
 
+  it('marks an order made of a PrintArmy request, and no other', () => {
+    render(<OrdersTable orders={[row({ id: 1, drukarmy_request_id: 48213 }), row({ id: 2, code: 'OR-0002', name: 'B' })]} {...noSort} />);
+    expect(within(cell(1, 0)).getByRole('img', { name: 'PrintArmy request 48213' })).toBeInTheDocument();
+    expect(within(cell(2, 0)).queryByRole('img')).toBeNull();
+  });
+
   it('names the order, its code above, the customer and the lines below', () => {
     render(<OrdersTable orders={[row({ id: 1, customer_name: 'ACME', lines_count: 3 }), row({ id: 2, code: 'OR-0002', name: 'B' })]} {...noSort} />);
     const first = cell(1, 0);

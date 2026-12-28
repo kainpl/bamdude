@@ -614,6 +614,17 @@
     "drukarmy.ended",
     "drukarmy.endedNamed",
     "drukarmy.endsSoon",
+    "drukarmy.folder.choose",
+    "drukarmy.folder.failed",
+    "drukarmy.folder.gone",
+    "drukarmy.folder.note",
+    "drukarmy.folder.own",
+    "drukarmy.folder.ownHint",
+    "drukarmy.folder.picked",
+    "drukarmy.folder.pickedHint",
+    "drukarmy.folder.shared",
+    "drukarmy.folder.sharedHint",
+    "drukarmy.folder.title",
     "drukarmy.notRevoked",
     "drukarmy.openSecurity",
     "drukarmy.pairing.instruction",
@@ -621,7 +632,8 @@
     "drukarmy.pairing.waiting",
     "drukarmy.reconnect",
     "drukarmy.title",
-    "drukarmy.validUntil"
+    "drukarmy.validUntil",
+    "fileManager.folderViewOnly"
   ],
   "card-drying-schedules": [
     "printers.drying.deleteSchedule",

@@ -56,6 +56,13 @@ describe('OrdersBoard', () => {
     }
     expect(within(screen.getByRole('region', { name: 'Quality check' })).getByText('Drop a card here')).toBeInTheDocument();
   });
+  it('marks an order made of a PrintArmy request, and no other', async () => {
+    vi.spyOn(api, 'getOrderBoard').mockResolvedValue(board({ prep: { items: [order({ id: 1, drukarmy_request_id: 48213 })], total: 1 } }));
+    render(<OrdersBoard filters={{}} onOpenList={() => {}} actions={NO_ACTIONS} />);
+    const marks = await screen.findAllByRole('img', { name: 'PrintArmy request 48213' });
+    expect(marks).toHaveLength(1);
+    expect(screen.getByTestId('board-card-1')).toContainElement(marks[0]);
+  });
   it('a card shows code, name, customer, coverage, the live prints and who is responsible', async () => {
     vi.spyOn(api, 'getOrderBoard').mockResolvedValue(board());
     render(<OrdersBoard filters={{}} onOpenList={() => {}} actions={NO_ACTIONS} />);

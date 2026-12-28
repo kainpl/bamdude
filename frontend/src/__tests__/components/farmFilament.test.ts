@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ColorStockRow } from '../../utils/inventoryGrouping';
-import { farmFilament } from '../../components/drukarmy/farmFilament';
+import { byFarmStock, farmFilament } from '../../components/drukarmy/farmFilament';
 
 const left = (material: string, rgba: string | null, remaining_g: number, more: Partial<ColorStockRow> = {}): ColorStockRow => ({
   material, rgba, remaining_g, subtype: null, brand: null, color_name: null, extra_colors: null, effect_type: null, count: 1, ...more,
@@ -75,5 +75,24 @@ describe('farmFilament', () => {
 
   it('leaves out filament for supports', () => {
     expect(farmFilament([left('PLA', '000000FF', 500, { subtype: 'Support' })], MATERIALS)).toEqual([]);
+  });
+});
+
+describe('byFarmStock', () => {
+  const stock = farmFilament([left('PETG', null, 900), left('PETG-CF', null, 40), left('ASA', null, 300), left('ABS', null, 20)], MATERIALS);
+
+  it('puts first what the farm has most of, and keeps the order of the rest', () => {
+    expect(byFarmStock(['PLA', 'TPU 95A', 'PETG Carboon', 'PETG'], stock)).toEqual([
+      { name: 'PETG', type: 'PETG', grams: 900 },
+      { name: 'PETG Carboon', type: 'PETG-CF', grams: 40 },
+      { name: 'PLA', type: 'PLA', grams: 0 },
+      { name: 'TPU 95A', type: 'TPU', grams: 0 },
+    ]);
+  });
+
+  it('reads a name of two materials as the one the farm has more of', () => {
+    expect(byFarmStock(['ABS/ASA'], stock)).toEqual([{ name: 'ABS/ASA', type: 'ASA', grams: 300 }]);
+    expect(byFarmStock(['ABS/ASA'], [])).toEqual([{ name: 'ABS/ASA', type: 'ABS', grams: 0 }]);
+    expect(byFarmStock(['!'], stock)).toEqual([{ name: '!', type: null, grams: 0 }]);
   });
 });

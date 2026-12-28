@@ -1,0 +1,184 @@
+import { useEffect, useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { AlertTriangle, Check, CircleSlash, Clock, ExternalLink, Loader2, RotateCcw } from 'lucide-react';
+
+import { api, type DrukArmyNote, type DrukArmyOrderFile } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
+import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
+import { DrukarmyIcon } from '../BrandIcons';
+import { Button } from '../Button';
+import { FailureNote } from '../FailureNote';
+import { PARAM_KEYS, useParamWords, type ParamKey } from '../products/detail/paramWords';
+import { PartPrintParams } from '../products/detail/PartPrintParams';
+import { WorkshopPanel } from '../workshop/WorkshopPanel';
+import { useVariantWords } from './requestText';
+
+/** Our own server is asked, and only while files are on their way. */
+const POLL_MS = 3000;
+const onTheWay = ({ state }: DrukArmyOrderFile) => state === 'waiting' || state === 'loading';
+
+const STATE_ICON = {
+  waiting: <Clock className="w-3.5 h-3.5 text-bambu-gray" />,
+  loading: <Loader2 className="w-3.5 h-3.5 animate-spin text-bambu-gray" />,
+  ready: <Check className="w-3.5 h-3.5 text-bambu-green" />,
+  failed: <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />,
+  withheld: <CircleSlash className="w-3.5 h-3.5 text-bambu-gray" />,
+};
+
+function FileRow({ file }: { file: DrukArmyOrderFile }) {
+  const { t } = useTranslation();
+  const why = file.error && t(`drukarmyOrder.why.${file.error}`, { defaultValue: file.error });
+  return (
+    <li className="flex items-start gap-2 text-sm">
+      <span className="mt-0.5 shrink-0">{STATE_ICON[file.state]}</span>
+      <div className="min-w-0">
+        <p className="break-words text-white">
+          {file.library_file_id !== null ? (
+            <Link to={`/files?selected=${file.library_file_id}`} className="hover:text-bambu-green hover:underline">{file.name}</Link>
+          ) : (
+            file.name
+          )}{' '}
+          <span className="text-bambu-gray">×{file.qty}</span>
+        </p>
+        {file.state !== 'ready' && (
+          <p className={`text-xs ${file.state === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-bambu-gray'}`}>
+            {file.state === 'failed' && why ? t('drukarmyOrder.failed', { why }) : t(`drukarmyOrder.state.${file.state}`)}
+          </p>
+        )}
+        <PartPrintParams params={file.params} />
+      </div>
+    </li>
+  );
+}
+
+/** The parameters DrukArmy changed and the product did not: "Walls: 3 → 4; Infill: 15 → 20". */
+function useChangeWords() {
+  const { t } = useTranslation();
+  const words = useParamWords();
+  // What nobody could read stands apart from the rest, under the same names.
+  const flat = (said: unknown) => {
+    const { unread, ...read } = (said ?? {}) as Record<string, unknown>;
+    return { ...read, ...(unread as Record<string, unknown> | undefined) };
+  };
+  return ({ ours, theirs }: DrukArmyNote) => {
+    const [before, after] = [flat(ours), flat(theirs)];
+    const value = (key: ParamKey, said: unknown) => (said === null || said === undefined ? '–' : words.value(key, said));
+    return PARAM_KEYS.filter((key) => key in before || key in after)
+      .map((key) => t('drukarmyOrder.note.change', { name: words.name(key), ours: value(key, before[key]), theirs: value(key, after[key]) }))
+      .join('; ');
+  };
+}
+
+function NoteText({ note }: { note: DrukArmyNote }) {
+  const { t } = useTranslation();
+  const changes = useChangeWords();
+  // A code this build does not know is still worth reading.
+  const unknown = [note.code, note.file].filter(Boolean).join(': ');
+  return t(`drukarmyOrder.note.${note.code}`, {
+    defaultValue: unknown,
+    file: note.file,
+    ours: note.ours,
+    theirs: note.theirs,
+    changes: note.code === 'params_kept' ? changes(note) : undefined,
+  });
+}
+
+/**
+ * The DrukArmy request an order was made of: how far its files are, and what a person should know of
+ * how the order was made. DrukArmy's own figures are not here: nothing keeps them fresh.
+ */
+export function OrderDrukarmy({ orderId, headingLevel = 2 }: { orderId: number; headingLevel?: 2 | 3 }) {
+  const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const queryClient = useQueryClient();
+  const variantWords = useVariantWords();
+  const queryKey = ['drukarmyOrder', orderId];
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey,
+    queryFn: () => api.drukarmyOrder(orderId),
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.files.some(onTheWay) ? POLL_MS : false),
+  });
+  const load = useMutation({
+    mutationFn: () => api.drukarmyLoadFiles(orderId),
+    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
+  });
+
+  // A file that has come is a part's source and stands in the library: the page and the product show it.
+  const ready = data?.files.filter(({ state }) => state === 'ready').length;
+  const seen = useRef(ready);
+  useEffect(() => {
+    if (seen.current !== undefined && ready !== undefined && ready > seen.current) {
+      invalidateOrderViews(queryClient);
+      invalidateProductCatalog(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['library-files'] });
+    }
+    seen.current = ready;
+  }, [ready, queryClient]);
+
+  if (!data) return error && !isFetching ? <FailureNote text={error.message} onRetry={() => void refetch()} /> : null;
+  const mayLoad = data.can_retry && hasPermission('drukarmy:auth') && hasPermission('library:upload');
+  return (
+    <WorkshopPanel
+      data-testid="order-drukarmy"
+      headingLevel={headingLevel}
+      title={
+        <span className="flex items-center gap-2">
+          <DrukarmyIcon className="w-5 h-5 shrink-0" />
+          <span className="min-w-0 break-words">
+            {[t('drukarmyOrder.title', { request: data.request_id }), variantWords(data.options)].filter(Boolean).join(' · ')}
+          </span>
+        </span>
+      }
+      actions={
+        <>
+          {!data.mine && data.taken_by && <span className="text-sm text-bambu-gray">{t('drukarmyOrder.takenBy', { name: data.taken_by })}</span>}
+          <a
+            href={data.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t('drukarmyOrder.open')}
+            data-hint={t('drukarmyOrder.open')}
+            className="text-bambu-gray hover:text-white"
+          >
+            <ExternalLink className="w-4 h-4" />
+          </a>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {data.files.length > 0 && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="status" className="text-sm text-white">{t('drukarmyOrder.loaded', { ready, total: data.files.length })}</p>
+              {mayLoad && (
+                <Button size="sm" variant="secondary" onClick={() => load.mutate()} disabled={load.isPending}>
+                  {load.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                  {t('common.retry')}
+                </Button>
+              )}
+            </div>
+            {load.error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{load.error.message}</p>}
+            <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+              {data.files.map((file, index) => (
+                <FileRow key={index} file={file} />
+              ))}
+            </ul>
+          </>
+        )}
+        {data.notes.length > 0 && (
+          <section>
+            <p id={`drukarmy-notes-${orderId}`} className="text-sm font-medium text-white">{t('drukarmyOrder.notes')}</p>
+            <ul aria-labelledby={`drukarmy-notes-${orderId}`} className="mt-1 list-disc space-y-1 pl-5 text-sm text-bambu-gray-light break-words">
+              {data.notes.map((note, index) => (
+                <li key={index}><NoteText note={note} /></li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    </WorkshopPanel>
+  );
+}

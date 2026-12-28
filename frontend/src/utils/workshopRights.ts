@@ -92,6 +92,21 @@ export function keepsOrderOnCopy(projectId: number | null | undefined, hasPermis
 }
 
 /**
+ * Taking a DrukArmy request, or making the order of a take: the person's own connection, and what
+ * the order brings with it – itself, a product, the product's parts and the files. Loading the files
+ * again asks only for the connection and the upload.
+ */
+export function canTakeFromDrukarmy(hasPermission: HasPermission) {
+  return (
+    hasPermission('drukarmy:auth') &&
+    hasPermission('orders:create') &&
+    hasPermission('products:create') &&
+    hasPermission('products:update') &&
+    hasPermission('library:upload')
+  );
+}
+
+/**
  * Would moving these files into a folder with these products change which products
  * any of them belongs to? A move REPLACES a file's products with the folder's — the
  * root has none — so such a move needs `products:update` too (B01).

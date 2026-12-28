@@ -1,8 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import DOMPurify from 'dompurify';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import type { DrukArmyRequest, DrukArmyText } from '../../api/client';
+import type { DrukArmyRequest, DrukArmyText, DrukArmyUnorderedTake } from '../../api/client';
 
 export const DRUKARMY_COLORS = [
   'any',
@@ -26,14 +27,15 @@ export const DRUKARMY_COLORS = [
 export const DRUKARMY_DIFFICULTIES = ['unknown', 'easy', 'normal', 'hard'] as const;
 export const DRUKARMY_NOZZLES = ['0.2', '0.4', '0.6', '0.8'] as const;
 
-/** The reader's language of a DrukArmy text, or the other one when there is no translation. */
+/** A DrukArmy text in this language, or in the other one when there is no translation. */
+export function inLanguage(text: DrukArmyText, language: string): string | null {
+  return language.startsWith('uk') ? text.uk ?? text.en : text.en ?? text.uk;
+}
+
+/** A DrukArmy text for the reader. */
 export function usePick() {
-  const { i18n } = useTranslation();
-  const ukrainian = i18n.language.startsWith('uk');
-  return useCallback(
-    (text: DrukArmyText): string | null => (ukrainian ? text.uk ?? text.en : text.en ?? text.uk),
-    [ukrainian],
-  );
+  const { language } = useTranslation().i18n;
+  return useCallback((text: DrukArmyText) => inLanguage(text, language), [language]);
 }
 
 /** What makes a variant of the product, as its name and value; a yes or no comes as `true` / `false`. */
@@ -44,6 +46,26 @@ export function useOptionWords() {
     const said = pick(value);
     return [pick(name) ?? '', said === 'true' ? t('common.yes') : said === 'false' ? t('common.no') : said];
   };
+}
+
+/** The variant in a few words, as it stands beside the product's name: "600, black". */
+export function useVariantWords() {
+  const optionWords = useOptionWords();
+  return (options: DrukArmyRequest['options']): string =>
+    options
+      .map((option) => {
+        const [name, value] = optionWords(option);
+        // A bare yes or no says nothing without its question.
+        return /^(true|false)$/.test(option.value.uk ?? option.value.en ?? '') ? `${name}: ${value}` : value;
+      })
+      .filter(Boolean)
+      .join(', ');
+}
+
+/** How much of a take is taken and shipped. */
+export function takenWords({ reserved, shipped }: DrukArmyUnorderedTake, t: TFunction): string {
+  const taken = t('drukarmyTake.reserved', { count: reserved });
+  return shipped > 0 ? `${taken} · ${t('drukarmyTake.shipped', { count: shipped })}` : taken;
 }
 
 /** A value DrukArmy names by a key; one this build does not know is shown as it came. */

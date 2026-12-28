@@ -12,6 +12,7 @@ import { Routes, Route } from 'react-router';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
 import { OrderPage } from '../../../pages/orders/OrderPage';
+import { ORDER } from '../../fixtures/drukarmy';
 import { makeOrder, mockOrderDetailApi } from '../../fixtures/orderDetail';
 
 const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -80,6 +81,23 @@ describe('OrderView composition', () => {
     expect(screen.getAllByRole('button', { name: 'Adjust without surplus' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Plate quantities' })).not.toBeInTheDocument();
     expect(write).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+  });
+
+  it('says of an order made of a PrintArmy request where it came from, above its lines', async () => {
+    mockOrderDetailApi(makeOrder({ drukarmy_request_id: 48213 }));
+    const read = vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(ORDER);
+    renderPage();
+    const block = await screen.findByTestId('order-drukarmy');
+    expect(screen.getByTestId('order-banners')).toContainElement(block);
+    expect(read).toHaveBeenCalledWith(1);
+  });
+
+  it('asks nothing about PrintArmy for any other order', async () => {
+    mockOrderDetailApi(makeOrder());
+    const read = vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(null);
+    renderPage();
+    await screen.findByTestId('order-main');
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('lays the zones out as head → banners → grid, and the grid as main before side', async () => {

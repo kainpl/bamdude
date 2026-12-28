@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { OrderListItem } from '../../api/client';
+import { DrukarmyMark } from '../drukarmy/DrukarmyMark';
 import { StageBadge } from './StageBadge';
 import { PriorityBadge } from './PriorityBadge';
 import { orderCodeLabel } from './orderCode';
@@ -62,6 +63,7 @@ export function OrderCard({ order, actions, readiness }: OrderCardProps) {
           >
             {orderCodeLabel(t, order.code, order.external_id)}
           </span>
+          <DrukarmyMark request={order.drukarmy_request_id} />
           <span className="ml-auto flex-shrink-0">
             <StageBadge stage={order.stage} status={order.status} />
           </span>
