@@ -30,13 +30,18 @@ INSERTS = {
     ("api/routes/spoolman.py", "link_spool"),
     ("api/routes/spoolman.py", "_create_spool_from_slot"),
     ("api/routes/spoolman_inventory.py", "assign_spoolman_slot"),
-    ("services/auto_stock_spool.py", "claim_on_insertion"),
+    ("services/auto_stock_spool.py", "_bind_stock_spool"),
     ("services/spool_tag_matcher.py", "auto_assign_spool"),
     ("services/spoolman_slot_ledger.py", "<module>"),
 }
 
 # Every caller of a function that inserts (or leads to one), by name.
 CALLERS = {
+    "_bind_stock_spool": {
+        ("services/auto_stock_spool.py", "claim_on_insertion"),
+        ("services/auto_stock_spool.py", "stock_choices"),
+    },
+    "stock_choices": {("api/routes/inventory.py", "claim_next_full"), ("api/routes/inventory.py", "preview_next_full")},
     "_assign_spool": {("api/routes/inventory.py", "assign_spool")},
     "auto_assign_spool": {
         ("api/routes/inventory.py", "create_spool_from_slot"),
@@ -56,6 +61,7 @@ CALLERS = {
 # The doors: each takes the slot-ledger write itself (``admitted_for`` takes it for the manual
 # Spoolman assignment).
 DOORS = {
+    ("api/routes/inventory.py", "claim_next_full"),
     ("api/routes/inventory.py", "assign_spool"),
     ("api/routes/inventory.py", "create_spool_from_slot"),
     # The link of a tag read in a slot (upstream #3658): its slot write when it names the slot,
