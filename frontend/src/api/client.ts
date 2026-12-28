@@ -9814,6 +9814,7 @@ export interface NotificationProvider {
   on_pause_coming_up: boolean;
   on_print_outcome_unchecked: boolean;
   on_external_app_message: boolean;
+  on_drukarmy_take: boolean;
   // Print queue events
   on_queue_job_added: boolean;
   on_queue_job_started: boolean;
@@ -9905,6 +9906,7 @@ export interface NotificationProviderCreate {
   on_pause_coming_up?: boolean;
   on_print_outcome_unchecked?: boolean;
   on_external_app_message?: boolean;
+  on_drukarmy_take?: boolean;
   // Print queue events
   on_queue_job_added?: boolean;
 
@@ -9985,6 +9987,7 @@ export interface NotificationProviderUpdate {
   on_pause_coming_up?: boolean;
   on_print_outcome_unchecked?: boolean;
   on_external_app_message?: boolean;
+  on_drukarmy_take?: boolean;
   // Print queue events
   on_queue_job_added?: boolean;
 

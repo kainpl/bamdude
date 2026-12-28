@@ -155,6 +155,26 @@ describe('InboxTab', () => {
     expect(screen.getAllByRole('link', { name: 'Open smart plugs' })).toHaveLength(1);
   });
 
+  it('opens the page a notice is about, and only a page of this app', async () => {
+    const about = (id: number, event_type: string, url: unknown) => ({
+      id, event_type, severity: 'warning', group: 'system', title: `n${id}`, message: 'x', printer_id: null,
+      printer_name: null, extra_data: { url }, created_at: new Date().toISOString(), read_at: null,
+    });
+    const rows = [
+      about(1, 'drukarmy_take', '/orders/12'),
+      about(2, 'drukarmy_take', '//evil.example/x'),
+      about(3, 'drukarmy_take', '/\\evil.example/x'),
+      about(4, 'drukarmy_take', 'https://evil.example/x'),
+      about(5, 'external_app_message', '/settings'),
+    ];
+    server.use(http.get('/api/v1/inbox/', () => HttpResponse.json(pageOf(rows, 5))));
+    render(<InboxTab />);
+
+    await screen.findByText('n1');
+    const links = screen.getAllByRole('link', { name: 'Open the page' });
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/orders/12']);
+  });
+
   it('names who sent an external app message and opens its link', async () => {
     // Spec external-app-messages-spec: the sender is shown on its own line, never left to the text.
     const external = {

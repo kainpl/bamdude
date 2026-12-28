@@ -175,6 +175,7 @@ EVENT_CATEGORIES = {
         "label": "External apps",
         "events": [
             "external_app_message",
+            "drukarmy_take",
         ],
     },
 }
@@ -227,6 +228,7 @@ EVENT_LABELS = {
     "queue_completed": "Queue completed",
     "printer_queue_completed": "Printer queue completed",
     "external_app_message": "Message from an external app",
+    "drukarmy_take": "PrintArmy request",
 }
 
 

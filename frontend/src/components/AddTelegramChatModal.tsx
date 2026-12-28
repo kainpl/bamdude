@@ -195,6 +195,7 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
     queue_completed: 'notifications.queueComplete',
     printer_queue_completed: 'notifications.printerQueueComplete',
     external_app_message: 'notifications.externalAppMessageLabel',
+    drukarmy_take: 'notifications.drukarmyTakeLabel',
   };
   const CATEGORY_KEYS: Record<string, string> = {
     'Print Lifecycle': 'notifications.printEvents',

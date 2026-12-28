@@ -179,6 +179,9 @@ class NotificationProviderBase(BaseModel):
     # Event triggers - a message another program sent through the external-message API
     on_external_app_message: bool = Field(default=False, description="Messages from external apps")
 
+    # Event triggers - what became of a request taken from PrintArmy
+    on_drukarmy_take: bool = Field(default=False, description="Notify about changes of a PrintArmy request")
+
     # Event triggers - Print queue
     on_queue_job_added: bool = Field(default=False, description="Notify when job is added to queue")
     on_queue_job_started: bool = Field(default=False, description="Notify when queue job starts printing")
@@ -311,6 +314,7 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     on_pause_coming_up: bool | None = None
     on_print_outcome_unchecked: bool | None = None
     on_external_app_message: bool | None = None
+    on_drukarmy_take: bool | None = None
 
     # Event triggers - Print queue
     on_queue_job_added: bool | None = None

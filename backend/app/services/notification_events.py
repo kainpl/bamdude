@@ -45,6 +45,8 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     # Another program of the farm speaking (spec external-app-messages-spec). ``warning`` so the inbox
     # shows it to everybody by default; each message's own level colours its row.
     "external_app_message": _e("warning", "system"),
+    # What became of a PrintArmy take: the inbox of who took it, and the channels that opt in.
+    "drukarmy_take": _e("warning", "system"),
     # print
     "print_start": _e("info", "print"),
     "print_complete": _e("info", "print"),

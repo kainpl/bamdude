@@ -2195,12 +2195,14 @@ class NotificationService:
         variables: dict[str, Any] | None = None,
         chat_filter: Callable[[Any], bool] | None = None,
         inbox_unless_subscribed_to: str | None = None,
+        inbox_only_user_id: int | None = None,
     ):
         """Send notification to multiple providers and log the results.
 
         ``inbox_unless_subscribed_to`` narrows the in-app inbox the way
         ``chat_filter`` narrows Telegram: users subscribed to that other event
-        are left out (they are told by it instead).
+        are left out (they are told by it instead). ``inbox_only_user_id`` leaves the
+        inbox of one person: whose news it is.
 
         All notifications are always sent immediately. If digest mode is enabled,
         the notification is ALSO queued for the daily digest summary.
@@ -2232,6 +2234,7 @@ class NotificationService:
                     printer_name=printer_name,
                     extra_data=extra_data,
                     unless_subscribed_to=inbox_unless_subscribed_to,
+                    only_user_id=inbox_only_user_id,
                 )
             except Exception:
                 logger.exception("Inbox delivery failed for %s", event_type)
@@ -4307,6 +4310,35 @@ class NotificationService:
             len(external),
         )
         return {"inbox_recipients": len(inbox_ids), "channels": len(external)}
+
+    async def on_drukarmy_take(
+        self, db: AsyncSession, *, user_id: int, project_id: int, request: str, order: str, headline: str, what: str
+    ) -> None:
+        """What became of a take from PrintArmy (``drukarmy_news`` has the words): the inbox of who took it
+        (``user_id``), and every provider and Telegram chat that turned ``drukarmy_take`` on."""
+        from backend.app.api.routes.settings import get_setting
+
+        page = f"/orders/{project_id}"
+        external_url = (await get_setting(db, "external_url") or "").strip().rstrip("/")
+        variables = {
+            "request": request,
+            "order": order,
+            "headline": headline,
+            "what": what,
+            "url": f"{external_url}{page}" if external_url else "",
+        }
+        providers = await self._get_providers_for_event(db, "on_drukarmy_take", None)
+        title, message = await self._build_message_from_template(db, "drukarmy_take", variables)
+        await self._send_to_providers(
+            providers,
+            title,
+            message.rstrip(),
+            db,
+            "drukarmy_take",
+            extra_data={"url": page},
+            variables=variables,
+            inbox_only_user_id=user_id,
+        )
 
     async def on_stock_depleted(
         self,

@@ -71,6 +71,7 @@ const createMockProvider = (
   on_pause_coming_up: false,
   on_print_outcome_unchecked: false,
   on_external_app_message: false,
+  on_drukarmy_take: false,
   on_queue_job_added: false,
   on_queue_job_started: false,
   on_queue_job_waiting: true,

@@ -1,0 +1,67 @@
+"""Telling a person what became of their DrukArmy take (spec drukarmy-progress, §5).
+
+One event, ``drukarmy_take``: the inbox of who took it, and the channels that opted in. The words are ours, in
+the system's language, with the order's name and the numbers – never an address or a contact of a request.
+What is news, and that it is told once, is decided by whoever reads the take (``drukarmy_sync``).
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import select
+
+from backend.app.core import database
+from backend.app.core.timezones import server_timezone
+from backend.app.i18n import current_language, t
+from backend.app.models.drukarmy import DrukArmyTake
+from backend.app.models.project import Project
+from backend.app.schemas.drukarmy import DrukArmyText
+from backend.app.services.drukarmy_reading import in_language
+from backend.app.services.notification_service import notification_service
+
+logger = logging.getLogger(__name__)
+
+
+async def tell(take_id: int, what: str, **facts: Any) -> None:
+    """Tell who took it, on a session of its own. Never raises: a notice is no reason to stop a reading."""
+    try:
+        async with database.async_session() as db:
+            found = await db.execute(
+                select(DrukArmyTake.user_id, DrukArmyTake.request_id, Project.id, Project.name)
+                .join(Project, Project.id == DrukArmyTake.project_id)
+                .where(DrukArmyTake.da_id == take_id, DrukArmyTake.user_id.is_not(None))
+            )
+            if (row := found.one_or_none()) is None:
+                return
+            user_id, request_id, project_id, order = row
+            headline, words = _words(what, facts)
+            await notification_service.on_drukarmy_take(
+                db,
+                user_id=user_id,
+                project_id=project_id,
+                request=str(request_id),
+                order=order,
+                headline=headline,
+                what=words,
+            )
+    except Exception:
+        logger.exception("DrukArmy: nobody was told of take %s: %s", take_id, what)
+
+
+def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
+    lang = current_language()
+
+    def said(key: str, **values: Any) -> str:
+        return t(lang, "notify_ui", f"drukarmy.{key}", **values)
+
+    for name, value in facts.items():
+        if isinstance(value, datetime):
+            facts[name] = value.replace(tzinfo=timezone.utc).astimezone(server_timezone()).strftime(said("day"))
+        elif isinstance(value, DrukArmyText):
+            facts[name] = in_language(value, lang)
+    if what == "rejected" and not facts["verdict"]:
+        what = "rejected_plainly"
+    return said(f"{what}.headline"), said(f"{what}.what", **facts)

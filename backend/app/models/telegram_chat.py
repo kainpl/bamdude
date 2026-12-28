@@ -105,6 +105,8 @@ ALL_NOTIFY_EVENTS = [
     "spare_parts_low",
     # Another program's message (spec external-app-messages-spec). Not in DEFAULT_NOTIFY_EVENTS: a chat asks.
     "external_app_message",
+    # What became of a PrintArmy take. Not in DEFAULT_NOTIFY_EVENTS: a chat asks.
+    "drukarmy_take",
 ]
 
 

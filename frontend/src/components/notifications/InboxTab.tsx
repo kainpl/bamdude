@@ -36,6 +36,14 @@ function externalLink(item: InboxItem): string | null {
   }
 }
 
+/** The page of BamDude a notice is about. Only our own events carry one (an external app's address is its
+ *  ``link``), and only a path of this app is one. */
+function ownPage(item: InboxItem): string | null {
+  if (item.event_type === 'external_app_message') return null;
+  const url = item.extra_data?.url;
+  return typeof url === 'string' && /^\/(?![/\\])/.test(url) ? url : null;
+}
+
 const PERIOD_MS = { day: 24 * 3600e3, week: 7 * 24 * 3600e3, month: 30 * 24 * 3600e3 } as const;
 type Period = keyof typeof PERIOD_MS | 'all';
 // The page size the Archives and Inventory tables default to, and remembered
@@ -268,6 +276,11 @@ export function InboxTab() {
                 {item.event_type === 'plug_meter_stalled' && (
                   <Link to="/settings?tab=plugs" className="inline-block mt-1 text-xs text-bambu-green hover:underline">
                     {t('notifications.center.inbox.openPlugs')}
+                  </Link>
+                )}
+                {ownPage(item) && (
+                  <Link to={ownPage(item) ?? ''} className="inline-block mt-1 text-xs text-bambu-green hover:underline">
+                    {t('notifications.center.inbox.openPage')}
                   </Link>
                 )}
                 {externalLink(item) && (

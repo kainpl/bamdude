@@ -107,6 +107,8 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
     "on_spare_parts_low": False,
     # Another program's message (spec external-app-messages-spec): every provider opts in itself.
     "on_external_app_message": False,
+    # What became of a PrintArmy take: its person's inbox, and whoever opts in.
+    "on_drukarmy_take": False,
 }
 
 

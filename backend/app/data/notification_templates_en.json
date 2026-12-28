@@ -239,6 +239,11 @@
     "title_template": "{level_icon} {title}",
     "body_template": "{message}\n{link}"
   },
+  "drukarmy_take": {
+    "name": "PrintArmy Request",
+    "title_template": "PrintArmy: {headline}",
+    "body_template": "Request {request} · {order}\n{what}\n{url}"
+  },
   "user_print_start": {
     "name": "User Print Started Email",
     "title_template": "Your Print Has Started",

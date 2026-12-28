@@ -40,5 +40,48 @@
     "ready": "Ready to print",
     "connecting": "Connecting",
     "waiting": "Waiting for printer status"
+  },
+  "drukarmy": {
+    "accepted": {
+      "headline": "the check is passed",
+      "what": "The curator accepted the sample. The batch can be printed."
+    },
+    "rejected": {
+      "headline": "the sample was returned",
+      "what": "The curator's reason: {verdict}"
+    },
+    "rejected_plainly": {
+      "headline": "the sample was returned",
+      "what": "The curator returned the sample without a reason."
+    },
+    "cancelled": {
+      "headline": "the take is cancelled",
+      "what": "Shipped before that: {shipped}."
+    },
+    "closed": {
+      "headline": "the take is closed",
+      "what": "Shipped {shipped} of the {reserved} taken."
+    },
+    "changed": {
+      "headline": "the quantity changed",
+      "what": "It was changed at PrintArmy, and the order's line followed: {was} → {now}."
+    },
+    "asks": {
+      "headline": "the quantity needs your decision",
+      "what": "By PrintArmy it should be {theirs} here, and the order has {ours}. Choose on the order's page which one stays."
+    },
+    "ends": {
+      "headline": "the take will be cancelled",
+      "what": "PrintArmy sees no work on it and cancels it after {day}. To keep it, press \"Keep it\" on the order's page."
+    },
+    "files": {
+      "headline": "files were updated",
+      "what": "PrintArmy has a newer version of {names}. Load it on the order's page."
+    },
+    "disconnected": {
+      "headline": "the connection ended",
+      "what": "BamDude no longer follows what you have taken. Connect PrintArmy again in Settings."
+    },
+    "day": "%Y-%m-%d"
   }
 }

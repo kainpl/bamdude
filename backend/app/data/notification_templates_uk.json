@@ -239,6 +239,11 @@
     "title_template": "{level_icon} {title}",
     "body_template": "{message}\n{link}"
   },
+  "drukarmy_take": {
+    "name": "Запит ДрукАрмії",
+    "title_template": "ДрукАрмія: {headline}",
+    "body_template": "Запит {request} · {order}\n{what}\n{url}"
+  },
   "user_print_start": {
     "name": "Друк користувача розпочато (лист)",
     "title_template": "Ваш друк розпочато",

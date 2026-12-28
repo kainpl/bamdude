@@ -116,6 +116,16 @@ class Kept(Taken):
         await self.db.commit()
         return row.id
 
+    async def holds(self, quantity: int, issued: int = 0) -> None:
+        """So many finished units are held for the first line, and some of them were issued."""
+        (line, *_) = await self.lines()
+        item = await finished_stock.item_for(self.db, line.product_id, {}, create=True)
+        await finished_stock.receive(self.db, item, quantity)
+        line = await self.db.get(ProjectLine, line.id, populate_existing=True)
+        await finished_stock.reserve_for_line(self.db, line, quantity)
+        line.issued = issued
+        await self.db.commit()
+
     async def queues(self) -> None:
         self.db.add(AutoQueueItem(project_id=self.project))
         await self.db.commit()
@@ -267,13 +277,7 @@ async def test_who_took_it_may_not_change_orders(kept):
 
 async def test_a_line_that_cannot_shrink_says_why(kept):
     await kept.of()
-    (line,) = await kept.lines()
-    item = await finished_stock.item_for(kept.db, line.product_id, {}, create=True)
-    await finished_stock.receive(kept.db, item, 8)
-    line = await kept.db.get(ProjectLine, line.id, populate_existing=True)
-    await finished_stock.reserve_for_line(kept.db, line, 8)
-    line.issued = 3
-    await kept.db.commit()
+    await kept.holds(8, issued=3)
     kept.lands(5)
     await kept.passes(5)
     said = "The quantity cannot go below what is issued and held for this order (8)"

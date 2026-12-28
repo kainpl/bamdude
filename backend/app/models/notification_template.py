@@ -359,6 +359,13 @@ DEFAULT_TEMPLATES = [
         "title_template": "{level_icon} {title}",
         "body_template": "{message}\n{link}",
     },
+    # What became of a PrintArmy take (spec drukarmy-progress §5); the words are in ``notify_ui.drukarmy``.
+    {
+        "event_type": "drukarmy_take",
+        "name": "PrintArmy Request",
+        "title_template": "PrintArmy: {headline}",
+        "body_template": "Request {request} · {order}\n{what}\n{url}",
+    },
     # User email notification templates (sent to the print job owner)
     {
         "event_type": "user_print_start",
