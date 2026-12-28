@@ -352,8 +352,9 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
-    """m331 to m333 on a database of the version before them, against ``create_all``: columns, uniqueness,
-    indexes. A take and a copy made before m333 are still there after it."""
+    """m331 to m334 on a database of the version before them, against ``create_all``: columns, uniqueness,
+    indexes. A take and a copy made before m333 are still there after it, and a product a take made before
+    m334 is BamDude's own."""
     from sqlalchemy import inspect
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -361,6 +362,7 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         m331_drukarmy_takes as m331,
         m332_drukarmy_take_rated as m332,
         m333_drukarmy_progress as m333,
+        m334_drukarmy_known_product as m334,
     )
 
     # The migration helpers ask the configured dialect, as in a running install.
@@ -416,6 +418,7 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
             ' VALUES (5, 901, 501, 20, 18, 20, TRUE, \'[{"code": "file_changed", "file": "a.stl"},'
             ' {"code": "sku_taken"}]\', \'2026-12-28 10:00:00\')',
             "INSERT INTO drukarmy_products (id, code) VALUES (3, 'W1')",
+            "INSERT INTO drukarmy_variants (id, da_product_id, set_key) VALUES (2, 3, '')",
             "INSERT INTO drukarmy_files (id, da_product_id, da_created_at, da_name, library_name, printable)"
             " VALUES (4, 3, '2026-12-01 10:00:00', 'a.stl', 'a.stl', TRUE)",
             "INSERT INTO drukarmy_file_copies (id, file_id, user_id, da_updated_at, state)"
@@ -424,12 +427,15 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
             await conn.exec_driver_sql(statement)
         for _ in range(2):
             await m333.upgrade(conn)
+            await m334.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
     for _ in range(2):
         await m333.seed(async_sessionmaker(test_engine, class_=AsyncSession))
     take, copy = await _row(db_session, DrukArmyTake, 5), await _row(db_session, DrukArmyFileCopy, 6)
     assert (take.da_id, take.reserved, take.agreed, take.reports, take.archived) == (901, 18, 20, None, None)
+    made, variant = await _row(db_session, DrukArmyProduct, 3), await _row(db_session, DrukArmyVariant, 2)
+    assert (made.adopted, variant.adopted) == (False, False)
     assert copy.newest_at == copy.da_updated_at == datetime(2026, 12, 2, 10, 0)
     assert take.notes == [{"code": "sku_taken"}]  # a changed file is marked beside its name now
     json_text = "JSON" if conn.dialect.name == "postgresql" else "TEXT"

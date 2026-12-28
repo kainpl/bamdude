@@ -191,6 +191,48 @@ async def test_the_variant_has_a_folder_and_a_place_in_the_line(farm):
     assert "600, чорний" in str(group) and row.da_variant_id is not None
 
 
+async def by_hand(farm, sku: str = "W02453") -> int:
+    """A product made in the Workshop with PrintArmy's code as its SKU."""
+    made = farm.said(await farm.client.post("/api/v1/products/", json={"name": "Свій корпус", "sku": sku}))
+    return made["id"]
+
+
+async def known(farm, code: str = "W02453"):
+    return farm.said(await farm.client.get(f"{API}/product", params={"code": code}))
+
+
+async def test_a_take_goes_into_the_product_that_has_the_code(farm):
+    assert await known(farm) is None
+    product = await by_hand(farm)
+    assert await known(farm) == {"id": product, "name": "Свій корпус", "linked": False}
+    farm.shows(card(variant=BIG), file("корпус.stl", 2))
+    out = await farm.take()
+    order, line, row = await farm.made(out)
+    assert (line.product_id, [p.id for p in await farm.all(Product)]) == (product, [product])
+    assert row.notes == [{"code": "product_joined", "theirs": "W02453"}]
+    assert (await known(farm))["linked"] is True
+    # The next take asks nothing, and its variant is there already.
+    _, line, row = await farm.made(await farm.take(known=[out["take_id"]]))
+    assert (line.product_id, row.notes) == (product, [])
+
+
+async def test_a_take_makes_a_product_of_its_own_when_its_person_says_so(farm):
+    product = await by_hand(farm)
+    _, line, row = await farm.made(await farm.take(separate_product=True))
+    assert line.product_id != product and row.notes == [{"code": "sku_taken", "theirs": "W02453"}]
+    assert await known(farm) == {"id": line.product_id, "name": "Корпус", "linked": True}
+
+
+async def test_a_take_from_the_strip_says_it_too(farm):
+    product = await by_hand(farm)
+    _, line, _ = await farm.made(await farm.order(farm.taken_there(6)))
+    assert line.product_id == product
+    farm.shows(card(7, code="W2"), file("інший.stl"))
+    other = await by_hand(farm, "W2")
+    _, line, _ = await farm.made(await farm.order(farm.taken_there(7, request=7), separate_product=True))
+    assert line.product_id not in (product, other)
+
+
 async def test_an_order_says_what_request_it_is_of(farm):
     out = await farm.take()
     by_hand = (await farm.client.post("/api/v1/projects/", json={"name": "Власне"})).json()
@@ -538,6 +580,9 @@ async def test_each_right_is_needed(farm, missing):
     for path in (f"requests/{REQUEST}/take", "takes/901/order"):
         resp = await farm.client.post(f"{API}/{path}", json={"quantity": 20}, headers=auth)
         assert resp.status_code == 403, resp.text
+    # What the Workshop has is said to who may take only: the name is a product's.
+    resp = await farm.client.get(f"{API}/product", params={"code": "W02453"}, headers=auth)
+    assert resp.status_code == 403, resp.text
     assert farm.fake.asked == []
 
 

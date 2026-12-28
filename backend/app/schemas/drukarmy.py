@@ -77,11 +77,22 @@ class DrukArmyFolderChoice(BaseModel):
 
 class DrukArmyOrderIn(BaseModel):
     """What the order's line says besides the take itself. ``material`` is the farm's word, ``material_name``
-    PrintArmy's own for the same: the files name theirs so."""
+    PrintArmy's own for the same: the files name theirs so. ``separate_product`` – make a product of its own,
+    though one here has PrintArmy's code as its SKU already (``DrukArmyKnownProduct``)."""
 
     material: str | None = Field(None, max_length=50)
     material_name: str | None = Field(None, max_length=100)
     color: str | None = Field(None, max_length=64)
+    separate_product: bool = False
+
+
+class DrukArmyKnownProduct(BaseModel):
+    """The Workshop's product a take of the code goes into. ``linked`` – an earlier take went there, so it is
+    no question any more; else it is known by its SKU alone."""
+
+    id: int
+    name: str
+    linked: bool
 
 
 class DrukArmyTakeIn(DrukArmyOrderIn):

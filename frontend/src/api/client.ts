@@ -6629,11 +6629,20 @@ export interface DrukArmyFolderSetting {
   path: string | null;
 }
 
-/** What the order's line says besides the take; `material` is the farm's word, `material_name` DrukArmy's. */
+/** What the order's line says besides the take; `material` is the farm's word, `material_name` DrukArmy's.
+ *  `separate_product` – make a product of its own, though one here has the code as its SKU. */
 export interface DrukArmyLineWish {
   material: string | null;
   material_name: string | null;
   color: string | null;
+  separate_product?: true;
+}
+
+/** The product a take of a code goes into: by its SKU alone, or `linked` by an earlier take. */
+export interface DrukArmyKnownProduct {
+  id: number;
+  name: string;
+  linked: boolean;
 }
 
 /** `taken`: DrukArmy gave it and no order was made, `reason` says why. `lost`: it did not answer, and
@@ -15391,15 +15400,18 @@ export const api = {
   drukarmyRequestFilters: (section: string) =>
     request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
   drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
+  /** Null – a take of this code makes a new product. */
+  drukarmyProduct: (code: string) =>
+    request<DrukArmyKnownProduct | null>(`/drukarmy/product?${new URLSearchParams({ code })}`),
   /** `known` – the takes of this request the person was told of and takes more beside. */
   drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; known: number[] }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
     request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
-  /** Null for an order that came from elsewhere. */
   /** Gives back what is not shipped of a take. The order stays. */
   drukarmyRefuse: (takeId: number) => request<void>(`/drukarmy/takes/${takeId}/refuse`, { method: 'POST' }),
+  /** Null for an order that came from elsewhere. */
   drukarmyOrder: (orderId: number) => request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}`),
   /** The same, once DrukArmy has said how the take stands now. Only for who took the request. */
   drukarmyReadOrder: (orderId: number) =>

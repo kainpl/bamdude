@@ -59,12 +59,23 @@ class Shop:
     def __init__(self, db):
         self.db = db
 
-    async def take(self, *rows, variant: tuple[str, ...] | None = None, sku: str | None = None, **product):
-        raw = take(options=of(variant) if variant else None, product={"code": "W1", **product})
-        if variant:
+    async def take(
+        self,
+        *rows,
+        variant: tuple[str, ...] | None = None,
+        sku: str | None = None,
+        options=None,
+        separate=False,
+        **more,
+    ):
+        options = of(variant) if variant else options
+        raw = take(options=options, product={"code": "W1", **more})
+        if options:
             raw["request"]["product_variant"]["sku"] = sku
         facts = take_facts(raw)
-        built = await catalog.build(self.db, facts, spec_files(list(rows), facts, None), "uk")
+        built = await catalog.build(
+            self.db, facts, spec_files(list(rows), facts, None), "uk", separate_product=separate
+        )
         await self.db.commit()
         return built
 
@@ -613,17 +624,6 @@ async def test_a_deleted_part_and_a_deleted_product_come_back(shop, db_session):
 
 
 # --- its SKUs --------------------------------------------------------------------------
-
-
-async def test_a_hand_made_product_with_the_same_sku_is_left_alone(shop, db_session):
-    handmade = Product(name="Свій")
-    db_session.add(handmade)
-    await db_session.flush()
-    await product_skus.set_base(db_session, handmade, "w1")
-    await db_session.commit()
-    built = await shop.take(file("корпус.stl"))
-    assert built.product.id != handmade.id and built.product.sku is None
-    assert built.notes == [{"code": "sku_taken", "theirs": "W1"}]
 
 
 async def test_a_variant_has_its_sku(shop, db_session):

@@ -673,7 +673,7 @@ async def _make(
     from_stock: bool,
 ) -> tuple[int, Job]:
     lang = current_language()
-    built = await drukarmy_catalog.build(db, facts, files, lang)
+    built = await drukarmy_catalog.build(db, facts, files, lang, separate_product=wish.separate_product)
     notes, material = built.notes, wish.material
     job = Job(user_id=actor.user.id, authority=authority)
     if built.files:

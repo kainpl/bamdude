@@ -63,6 +63,8 @@ class DrukArmyProduct(Base):
     group_id: Mapped[int | None] = mapped_column(
         ForeignKey("product_variant_groups.id", ondelete="SET NULL"), nullable=True
     )
+    #: The product was here before its first take, found by its SKU (m334).
+    adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class DrukArmyVariant(Base):
@@ -80,6 +82,8 @@ class DrukArmyVariant(Base):
     option_id: Mapped[int | None] = mapped_column(
         ForeignKey("product_variant_options.id", ondelete="SET NULL"), nullable=True
     )
+    #: The option was its person's: what they made of it is not brought up to date (m334).
+    adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class DrukArmyProductFile(Base):

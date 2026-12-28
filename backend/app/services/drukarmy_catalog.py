@@ -14,12 +14,19 @@ a value that is not that one was changed here and is not written over.
   (``auto``) that zero is ours, and the first variant with the file replaces it.
 - A file is known by the moment it was made, and by its name when several share it.
 
+DrukArmy's code may be a SKU here already: that product is the one that was taken, and the take goes into
+it (``DrukArmyProduct.adopted``; a person may ask for a product of its own instead). The options the SKU
+names are chosen, the variant goes into the person's group of that name, and a part under the file's name
+is the file's part. What was there stays: only a variant BamDude adds itself is written like its own, and
+a difference with one the person had (``DrukArmyVariant.adopted``) is the line's.
+
 The links to the Workshop go by number, and SQLite may hand a number out again: whatever deletes a
 product, a part, an option or a group clears them here first (``detach_*``).
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -33,18 +40,28 @@ from backend.app.core.db_dialect import insert_ignoring_conflicts
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.product import Product, ProductPart, ProductSku, sku_key
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, variant_key
+from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services import line_config, part_images, product_skus, product_variants
-from backend.app.services.drukarmy_reading import SpecFile, TakeFacts, in_language, set_key, variant_name
-from backend.app.services.line_composition import composition, default_options, standard_per
+from backend.app.services.drukarmy_reading import (
+    SpecFile,
+    TakeFacts,
+    in_language,
+    set_key,
+    value_words,
+    variant_name,
+)
+from backend.app.services.line_composition import Composition, composition, default_options, standard_per
 from backend.app.services.part_names import canonicalize, name_key
 from backend.app.services.product_composition import part_index
-from backend.app.services.product_gate import lock_configurations, product_gate
+from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
 from backend.app.utils.filename import MAX_FILENAME_BYTES, safe_path_component
 
 _GROUP = {"uk": ("Варіант", "Варіант ДрукАрмії"), "en": ("Variant", "PrintArmy variant")}
 _NO_VARIANT = {"uk": "Без варіанта", "en": "No variant"}
 _OPTION_LENGTH = 128
 _NAME_LENGTH = 255
+#: DrukArmy's site puts a number before the name of a file saved from it. A size is shorter.
+_SAVED_AS = re.compile(r"^\d{5,}_")
 
 
 @dataclass(frozen=True)
@@ -61,32 +78,58 @@ class Built:
     notes: list[dict[str, Any]]
 
 
-async def build(db: AsyncSession, facts: TakeFacts, files: Sequence[SpecFile] | None, lang: str) -> Built:
+async def build(
+    db: AsyncSession,
+    facts: TakeFacts,
+    files: Sequence[SpecFile] | None,
+    lang: str,
+    *,
+    separate_product: bool = False,
+) -> Built:
     """The product, variant and parts of a take. Flushes, never commits; names are stored in ``lang``.
 
     ``files`` None – DrukArmy does not show the list any more: the product stands as it is.
+    ``separate_product`` – a product of its own, though another has the SKU. Asked once: from then on
+    the code is that product.
 
     The caller's transaction has read nothing yet. ``ProductBusy`` – somebody is changing the
     product's orders or stock this moment, and the whole transaction is to be tried again.
     """
-    return await _Build(db, facts, lang).run(files)
+    return await _Build(db, facts, lang, separate_product).run(files)
+
+
+@dataclass(frozen=True)
+class KnownProduct:
+    """The product a take of the code goes into. ``linked`` – by an earlier take, not only by its SKU."""
+
+    id: int
+    name: str
+    linked: bool
+
+
+async def known_product(db: AsyncSession, code: str) -> KnownProduct | None:
+    made = await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.code == code))
+    found = await db.get(Product, made or await _with_sku(db, code) or 0)
+    return KnownProduct(found.id, found.name, made is not None) if found else None
 
 
 class _Build:
-    def __init__(self, db: AsyncSession, facts: TakeFacts, lang: str) -> None:
+    def __init__(self, db: AsyncSession, facts: TakeFacts, lang: str, separate_product: bool) -> None:
         self.db, self.facts, self.lang = db, facts, lang if lang in _GROUP else "en"
+        self.separate = separate_product  # asked for, though another product has the SKU
         self.key = set_key(facts.options)  # "" – the request names no variant
         self.variant = self.key and (variant_name(facts.options, self.lang) or facts.variant_sku or "?")
         self.group: ProductVariantGroup | None = None
         self.option: int | None = None
+        self.base: dict[int, int] = {}  # group → option: what the code's SKU names in a person's product
         self.loose: set[int] = set()  # parts that could not be bound to «no variant»
         self.wanted: dict[int, int] = {}  # part → how many the take needs for a unit
         self.notes: list[dict[str, Any]] = []
 
     async def run(self, files: Sequence[SpecFile] | None) -> Built:
         db = self.db
-        self.da = await _claim(db, self.facts.code)
-        created = await self._open_product()
+        self.da, known = await _claim(db, self.facts.code, self.separate)
+        created = await self._open_product(known)
         self.parts = {part.id: part for part in await _parts(db, self.product.id)}
         self.rows = list(
             await db.scalars(
@@ -97,37 +140,58 @@ class _Build:
             )
         )
         self.ours = {row.part_id for row in self.rows} & self.parts.keys()
+        # The parts that made the product until now.
+        self.standing = {
+            part.id
+            for part in self.parts.values()
+            if part.id in self.ours or (self.da.adopted and part.kind == "printed" and not part.ignored)
+        }
         da_variant = await self._choose()
+        if self.group is not None:
+            self.base.pop(self.group.id, None)  # the request says it itself
+        choices = {**self.base, **({self.group.id: self.option} if self.group else {})}
+        defaults = (await default_options(db, [self.product.id]))[self.product.id]
+        self.chosen = set({**defaults, **choices}.values())
+        # The kit was here before DrukArmy's: it is compared with the list and never written.
+        self.theirs = bool(self.standing) and (da_variant or self.da).adopted
         listed = await self._listed(files or ())
         if files is None:
             self.notes.append({"code": "files_closed"})
         else:
             await self._take_parts(listed)
             self._leave_out({row.id for row, _ in listed})
+            self._leave_out_unlisted([file for _, file in listed])
         for part_id in self.loose - self.wanted.keys():
             self.wanted[part_id] = 0
         await db.flush()
         part_images.mark_changed(db, [self.product.id])
-        choices = {self.group.id: self.option} if self.group else {}
         return Built(
             self.product,
             self.da,
             da_variant if self.key else None,
             created,
             choices,
-            await self._for_the_line(choices),
+            self._for_the_line(),
             listed,
             self.notes,
         )
 
     # --- the product and its variant -------------------------------------------------
 
-    async def _open_product(self) -> bool:
+    async def _open_product(self, known: int | None) -> bool:
         db, facts = self.db, self.facts
-        product = await db.get(Product, self.da.product_id, populate_existing=True) if self.da.product_id else None
+        product = await db.get(Product, known, populate_existing=True) if known else None
         if product is not None:
             self.product = product
             await lock_configurations(db, product.id)
+            if self.da.product_id is None:
+                self.da.product_id, self.da.group_id, self.da.adopted = product.id, None, True
+                await db.flush()
+                self.notes.append({"code": "product_joined", "theirs": facts.code})
+            if self.da.adopted:
+                rows = (await product_skus.load(db, [product.id]))[product.id]
+                named = next((row.groups for row in rows if sku_key(row.sku) == sku_key(facts.code)), {})
+                self.base = {group: option for option, group in named.items()}
             return False
         self.product = product = Product(
             name=(in_language(facts.name, self.lang) or facts.code)[:_NAME_LENGTH],
@@ -136,7 +200,7 @@ class _Build:
         )
         db.add(product)
         await db.flush()
-        self.da.product_id, self.da.group_id = product.id, None
+        self.da.product_id, self.da.group_id, self.da.adopted = product.id, None, False
         await db.flush()
         await self._name_sku(facts.code, lambda: product_skus.set_base(db, product, facts.code))
         await db.refresh(product, ["sku"])
@@ -155,6 +219,8 @@ class _Build:
         db, product = self.db, self.product
         groups = await product_variants.groups(db, product.id)
         self.group = next((group for group in groups if group.id == self.da.group_id), None)
+        if self.group is None and self.key and self.da.adopted:
+            self.group = await self._persons_group(groups)
         if self.group is None and not self.key:
             return None
         row = await self._variant_row(self.key)
@@ -164,20 +230,53 @@ class _Build:
             option = self.group.options[-1]
         else:
             option = next((option for option in self.group.options if option.id == row.option_id), None)
+            if option is None and self.group.id != self.da.group_id:
+                (value,) = self.facts.options
+                name = variant_name([DrukArmyOption(name=DrukArmyText(), value=value.value)], self.lang) or name
+                words = value_words(value)
+                option = next((option for option in self.group.options if variant_key(option.name) in words), None)
+                if option is not None:
+                    row.option_id, row.adopted = option.id, bool(self.standing)
+                    await db.flush()
             if option is not None:
                 self.option = option.id
                 return row
             name = _option_name(name, self.group.options)
             await product_variants.add_option(db, product.id, self.group.id, name)
             groups = await product_variants.groups(db, product.id)
-            self.group = next(group for group in groups if group.id == self.da.group_id)
+            self.group = next(group for group in groups if group.id == self.group.id)
             option = next(option for option in self.group.options if option.name == name)
         self.option = row.option_id = option.id
+        row.adopted = False
         await db.flush()
         sku = self.key and self.facts.variant_sku
         if sku and len(sku) <= ProductSku.sku.type.length and sku_key(sku) != sku_key(self.facts.code):
-            await self._name_sku(sku, lambda: product_skus.create(db, product.id, sku, [option.id]))
+            await self._name_sku(sku, lambda: product_skus.create(db, product.id, sku, self._ours_in_full()))
         return row
+
+    def _ours_in_full(self) -> list[int]:
+        """The variant with the options its SKU stands on: other combinations of the product are not it."""
+        return [*(option for group, option in self.base.items() if group != self.group.id), self.option]
+
+    async def _persons_group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
+        """The person's own group for the trait DrukArmy's variant differs by. Of several traits none is
+        guessed: DrukArmy lists the files of the whole variant."""
+        if len(self.facts.options) != 1:
+            return None
+        trait = _trait(self.facts.options[0].name.model_dump())
+        named = [group for group in groups if _bare(group.name) in trait]
+        if len(named) == 1:
+            return named[0]
+        # Renamed since? Then the variants that are linked already show it.
+        rows = await self.db.scalars(
+            select(DrukArmyVariant).where(
+                DrukArmyVariant.da_product_id == self.da.id, DrukArmyVariant.option_id.is_not(None)
+            )
+        )
+        there = {
+            row.option_id for row in rows if len(row.options or ()) == 1 and _trait(row.options[0]["name"]) & trait
+        }
+        return next((group for group in groups if there & {option.id for option in group.options}), None)
 
     async def _variant_row(self, key: str) -> DrukArmyVariant:
         """``key`` "" – the option that stands for no variant."""
@@ -195,22 +294,22 @@ class _Build:
 
     async def _open_group(self, groups: Sequence[ProductVariantGroup], name: str) -> None:
         """The product's first variant. The parts it had until now are what stands for no variant: an
-        unbound part would be in every one. A part a person added stays as it is."""
+        unbound part would be in every one. A part a person added to DrukArmy's product stays as it is."""
         taken = {variant_key(group.name) for group in groups}
         options = [name]
-        if self.ours:
+        if self.standing:
             options = [_NO_VARIANT[self.lang], _apart(name, name, _is_free({variant_key(_NO_VARIANT[self.lang])}))]
         self.group = await product_variants.create_group(
             self.db, self.product.id, _apart(*_GROUP[self.lang], _is_free(taken)), options
         )
         self.da.group_id = self.group.id
         await self.db.flush()
-        if not self.ours:
+        if not self.standing:
             return
         none = await self._variant_row("")
-        none.option_id = self.group.options[0].id
+        none.option_id, none.adopted = self.group.options[0].id, self.da.adopted
         await self.db.flush()
-        for part in [self.parts[part_id] for part_id in sorted(self.ours)]:
+        for part in [self.parts[part_id] for part_id in sorted(self.standing)]:
             if not _is_our_zero(part) and not await self._bind(part, {*_options(part), none.option_id}):
                 self.loose.add(part.id)
 
@@ -224,12 +323,19 @@ class _Build:
         found = []
         for file in files:
             row = self._row_of(file, files, names)
+            part = None
+            if file.printable and self.da.adopted and (row is None or row.part_id not in self.parts):
+                part = self._persons_part(file.da_name)
             if row is None:
-                name = self._library_name(file.da_name, taken)
+                name = self._library_name(file.da_name, taken - (_keys(part) if part else set()))
                 taken.add(_key(name))
                 row = DrukArmyProductFile(da_product_id=self.da.id, da_created_at=file.created_at, library_name=name)
                 self.db.add(row)
                 self.rows.append(row)
+            if part is not None:
+                row.part_id = part.id
+                if (key := _key(row.library_name)) not in _keys(part):
+                    part.aliases = [*(part.aliases or [part.name_key]), key]
             row.da_name, row.printable = file.da_name, file.printable
             if not file.printable:
                 self._note("file_not_printable", row)
@@ -261,22 +367,24 @@ class _Build:
     def _library_name(self, name: str, taken: set[str]) -> str:
         """DrukArmy's name, unless another file or part of the product answers to it: then what is
         printed for one would be counted for the other."""
-        stem, dot, ending = name.rpartition(".")
-        if not dot:
-            stem, ending = name, ""
-        tail = f".{safe_path_component(ending, fallback='bin', max_bytes=16)}" if dot else ""
+        stem, tail = _split(name)
         lead = f"{self.variant.replace(': ', ' – ')} – {stem}" if self.variant else stem
         return _apart(
-            stem,
-            lead,
-            lambda made: _key(made) not in taken,
-            lambda text, number: (
-                safe_path_component(
-                    text, fallback="file", max_bytes=MAX_FILENAME_BYTES - len(f"{number}{tail}".encode())
-                )
-                + f"{number}{tail}"
-            ),
+            stem, lead, lambda made: _key(made) not in taken, lambda text, number: _on_disk(text, f"{number}{tail}")
         )
+
+    def _persons_part(self, da_name: str) -> ProductPart | None:
+        """The part a person made of this very file: under its name, or the one the file has when it is
+        saved from DrukArmy's site. A part answers to one file, and of several that fit none is guessed."""
+        key = _key(_on_disk(*_split(da_name)))
+        answered = {row.part_id for row in self.rows}
+        free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
+        exact = next((part for part in free if key in _keys(part)), None)
+        if exact is not None:
+            return exact
+        names = {key, key.rpartition(".")[0]} - {""}  # a slicer may leave the ending out
+        fit = [part for part in free if names & {_SAVED_AS.sub("", known) for known in _keys(part)}]
+        return fit[0] if len(fit) == 1 else None
 
     async def _take_parts(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
         """Every printable file's part, its count and its print parameters."""
@@ -292,8 +400,13 @@ class _Build:
                 # A part deleted here and made again by hand under the file's name is the file's part.
                 part = self.parts.get(row.part_id) or by_key.get(_key(row.library_name))
                 if part is None:
-                    part = await self._make_part(row, file, asked[row.id] if self.key or first else 0)
+                    qty = 0 if self.theirs or not (self.key or first) else asked[row.id]
+                    part = await self._make_part(row, file, qty)
                     made.add(part.id)
+                    if self.theirs:
+                        self._note("part_new_zero", row, theirs=asked[row.id])
+                    elif self.da.adopted and self.standing:
+                        self._note("part_new", row)
                 else:
                     self._take_params(part, row, file)
                 row.part_id = part.id
@@ -306,7 +419,11 @@ class _Build:
                 self._note("count_kept", rows[0], ours=0, theirs=total)
                 continue
             self.wanted[part_id] = total
-            if self.key and part_id not in made:
+            if part_id in made:
+                continue
+            if self.theirs:
+                self._compare(part, total, rows[0])
+            elif self.key:
                 said = [
                     row.counts[self.key]
                     for row in self.rows
@@ -337,7 +454,7 @@ class _Build:
             print_params=file.params,
         )
         if self.option is not None and qty:
-            await product_variants.set_part_options(self.db, part, [self.option])
+            await product_variants.set_part_options(self.db, part, self._ours_in_full())
         self.db.add(part)
         await self.db.flush()
         self.parts[part.id] = part
@@ -349,14 +466,22 @@ class _Build:
         bound = part.bound.get(self.group.id, frozenset())  # none – a person put it in every variant
         joins = last is None and bound and self.option not in bound
         if _is_our_zero(part):
-            await self._write(part, {*_options(part), self.option}, {}, general=total)
+            await self._write(part, {*_options(part), *self._ours_in_full()}, {}, general=total)
         elif standard_per(part) and (joins or (self.option in bound and self._stands(part) == last)):
             own = {option: qty for option, qty in part.own_counts.items() if option != self.option}
             if total != standard_per(part) and not self._counts_elsewhere(part):
                 own[self.option] = total
             await self._write(part, {*_options(part), self.option}, own)
-        if self._stands(part) != total:
-            self._note("count_kept", row, ours=self._stands(part), theirs=total)
+        self._compare(part, total, row)
+
+    def _compare(self, part: ProductPart, total: int, row: DrukArmyProductFile) -> None:
+        ours = dict(self._kit([part])).get(part, 0)
+        if ours != total:
+            self._note("count_kept", row, ours=ours, theirs=total)
+
+    def _kit(self, parts: Iterable[ProductPart]) -> Composition:
+        """How many of these the product itself puts into a unit of the line."""
+        return composition(list(parts), "product", self.chosen, {})
 
     def _stands(self, part: ProductPart) -> int:
         """How many of the part a unit of this variant takes by the product."""
@@ -415,22 +540,38 @@ class _Build:
             self.wanted.setdefault(row.part_id, 0)
             self._note("file_left", row)
 
-    async def _for_the_line(self, choices: dict[int, int]) -> dict[int, int]:
-        """The counts the product does not give by itself for these choices."""
-        defaults = (await default_options(self.db, [self.product.id]))[self.product.id]
-        chosen = set({**defaults, **choices}.values())
-        standard = {part.id: per for part, per in composition(list(self.parts.values()), "product", chosen, {})}
+    def _leave_out_unlisted(self, files: Sequence[SpecFile]) -> None:
+        """A printed part of a person's product that stands in this kit though DrukArmy does not list it: none
+        in the line. Not when DrukArmy lists no model, or an archive that may hold the part."""
+        if not self.da.adopted or not files or not all(file.printable for file in files):
+            return
+        for part, _ in self._kit(self.parts.values()):
+            if part.kind == "printed" and not part.ignored and part.id not in self.wanted:
+                self.wanted[part.id] = 0
+                self.notes.append({"code": "part_unlisted", "file": part.name})
+
+    def _for_the_line(self) -> dict[int, int]:
+        """The counts the product does not give by itself for the line's choices."""
+        standard = {part.id: per for part, per in self._kit(self.parts.values())}
         return {part_id: qty for part_id, qty in sorted(self.wanted.items()) if standard.get(part_id, 0) != qty}
 
     def _note(self, code: str, row: DrukArmyProductFile, **more: Any) -> None:
         self.notes.append({"code": code, "file": row.library_name, **more})
 
 
-async def _claim(db: AsyncSession, code: str) -> DrukArmyProduct:
+async def _with_sku(db: AsyncSession, code: str) -> int | None:
+    """The product that has the code as a SKU, its own or a combination's."""
+    return await db.scalar(select(ProductSku.product_id).where(ProductSku.sku_key == sku_key(code)))
+
+
+async def _claim(db: AsyncSession, code: str, separate_product: bool) -> tuple[DrukArmyProduct, int | None]:
     """The code's row, made if need be, for this transaction alone: two people taking one product meet
-    here. The product's gate comes first, as it does for whoever deletes the product."""
+    here. With it the number of the product it goes into, if there is one. That product's gate comes first,
+    as it does for whoever deletes the product or moves its SKU."""
     await db.execute(insert_ignoring_conflicts(db, DrukArmyProduct.__table__, [{"code": code}], ["code"]))
     product_id = await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.code == code))
+    if product_id is None and not separate_product:
+        product_id = await _with_sku(db, code)
     if product_id is not None:
         await product_gate(db, [product_id])
     row = await db.scalar(
@@ -439,9 +580,14 @@ async def _claim(db: AsyncSession, code: str) -> DrukArmyProduct:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if row.product_id is not None:
-        await product_gate(db, [row.product_id])
-    return row
+    now = row.product_id
+    if now is None and not separate_product:
+        now = await _with_sku(db, code)
+    if now is not None and now != product_id:
+        if product_id is not None:  # gates go ascending: another product now is another transaction
+            raise ProductBusy("products")
+        await product_gate(db, [now])
+    return row, now
 
 
 async def _parts(db: AsyncSession, product_id: int) -> Iterable[ProductPart]:
@@ -456,6 +602,29 @@ async def _parts(db: AsyncSession, product_id: int) -> Iterable[ProductPart]:
 def _key(library_name: str) -> str:
     """What a print of the file is recognised by on a plate."""
     return name_key(canonicalize(library_name))
+
+
+def _keys(part: ProductPart) -> set[str]:
+    return {part.name_key, *(part.aliases or ())}
+
+
+def _bare(name: str | None) -> str:
+    """A trait's or a group's name without its unit: "Вага (г)" and "Вага, г" are "Вага"."""
+    return variant_key(re.split(r"[(,]", name or "")[0])
+
+
+def _trait(name: dict[str, str | None]) -> set[str]:
+    return {_bare(said) for said in name.values()} - {""}
+
+
+def _split(name: str) -> tuple[str, str]:
+    """A file's name and its ending, made fit for a disk."""
+    stem, dot, ending = name.rpartition(".")
+    return (stem, f".{safe_path_component(ending, fallback='bin', max_bytes=16)}") if dot else (name, "")
+
+
+def _on_disk(stem: str, tail: str) -> str:
+    return safe_path_component(stem, fallback="file", max_bytes=MAX_FILENAME_BYTES - len(tail.encode())) + tail
 
 
 def _options(part: ProductPart) -> set[int]:

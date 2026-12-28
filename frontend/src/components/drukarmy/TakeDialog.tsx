@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 
-import { api, ApiError, type DrukArmyRequest, type DrukArmyUnorderedTake } from '../../api/client';
+import { api, ApiError, type DrukArmyLineWish, type DrukArmyRequest, type DrukArmyUnorderedTake } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
-import { invalidateOrderViews, invalidateProductCatalog } from '../../utils/queryInvalidation';
+import { invalidateOrderViews, invalidateProductCatalog, invalidateProductFiles } from '../../utils/queryInvalidation';
 import { formatWeight } from '../../utils/weight';
 import { Button } from '../Button';
 import { Select } from '../Select';
@@ -77,13 +77,25 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   // A folder is named in the farm's language, whoever takes.
   const folderName = [of.code, inLanguage(of.name, preferences.data?.language ?? 'en')].filter(Boolean).join(' ');
 
+  // Somebody may have given a product the code since it was asked last.
+  const product = useQuery({
+    queryKey: ['drukarmyProduct', of.code],
+    queryFn: of.code ? () => api.drukarmyProduct(of.code as string) : skipToken,
+    staleTime: 0,
+  });
+  const { hasPermission } = useAuth();
+  const variant = variantWords(of.options);
+  const [isSeparate, setIsSeparate] = useState(false);
+  const mayBeSeparate = !!product.data && !product.data.linked;
+
   const sending = useRef(false);
   const send = useMutation({
     mutationFn: (take: number | null) => {
-      const wish = {
+      const wish: DrukArmyLineWish = {
         material: material?.type ?? null,
         material_name: material?.type ? material.name : null,
         color: color.trim() || null,
+        ...(mayBeSeparate && isSeparate && { separate_product: true }),
       };
       if (take !== null || !request) return api.drukarmyOrderTake(take as number, wish);
       return api.drukarmyTake(request.id, { quantity: Number(quantity), known: known.current, ...wish });
@@ -92,8 +104,10 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
       if (state === 'taken') setTakeId(take_id);
       if (state !== 'ordered' || project_id === null) return;
       invalidateOrderViews(queryClient);
+      // The take may have changed a product there was.
       invalidateProductCatalog(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['library-folders'] });
+      invalidateProductFiles(queryClient);
+      for (const key of ['product', 'product-estimate', 'library-folders']) void queryClient.invalidateQueries({ queryKey: [key] });
       navigate(`/projects/${project_id}`);
     },
     onSettled: () => {
@@ -146,7 +160,7 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   return (
     <WorkshopDialog
       title={t(request ? 'drukarmyTake.title' : 'drukarmyTake.createOrder')}
-      subtitle={[[of.code, pick(of.name)].filter(Boolean).join(' '), variantWords(of.options)].filter(Boolean).join(' · ')}
+      subtitle={[[of.code, pick(of.name)].filter(Boolean).join(' '), variant].filter(Boolean).join(' · ')}
       pending={send.isPending}
       error={alert}
       onClose={onClose}
@@ -233,6 +247,33 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
           />
         </WorkshopField>
       </WorkshopFormGrid>
+      {product.data && (
+        <div className="mb-3 space-y-2 text-sm">
+          <p className={`break-words ${mayBeSeparate ? 'text-white' : 'text-bambu-gray'}`}>
+            {mayBeSeparate && `${t('drukarmyTake.product.known', { name: product.data.name, code: of.code })} `}
+            {!mayBeSeparate ? t('drukarmyTake.product.linked', { name: product.data.name })
+              : variant ? t('drukarmyTake.product.joinsWithVariant', { variant })
+              : t('drukarmyTake.product.joins')}{' '}
+            {hasPermission('products:read') && (
+              // Beside BamDude: what is typed here stays.
+              <Link to={`/products/${product.data.id}`} target="_blank" className="whitespace-nowrap text-bambu-green hover:underline">
+                {t('drukarmyTake.product.open')}
+              </Link>
+            )}
+          </p>
+          {mayBeSeparate && (
+            <label className="flex items-center gap-2 text-white">
+              <input
+                type="checkbox"
+                checked={isSeparate}
+                onChange={(event) => setIsSeparate(event.target.checked)}
+                disabled={send.isPending}
+              />
+              {t('drukarmyTake.product.separate')}
+            </label>
+          )}
+        </div>
+      )}
       {folder.data && (
         <p className="text-sm text-bambu-gray break-words">
           {folder.data.path === null

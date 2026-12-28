@@ -27,7 +27,11 @@ const reply = (answer: Answer) =>
     : HttpResponse.json({ take_id: null, project_id: null, reason: null, own: [], ...answer });
 
 /** The server's answers, one after another; the last one stays. */
-function serve(answers: Answer[], { path = 'Libra / PrintArmy' as string | null, spools = [spool('PETG', 2400), spool('PLA', 300)] } = {}) {
+function serve(answers: Answer[], {
+  path = 'Libra / PrintArmy' as string | null,
+  spools = [spool('PETG', 2400), spool('PLA', 300)],
+  product = null as { id: number; name: string; linked: boolean } | null,
+} = {}) {
   const next = () => reply(answers.length > 1 ? (answers.shift() as Answer) : answers[0]);
   const door = (to: string) => async ({ request }: { request: Request }) => {
     sent.push({ to, body: (await request.json()) as Record<string, unknown> });
@@ -37,6 +41,8 @@ function serve(answers: Answer[], { path = 'Libra / PrintArmy' as string | null,
     http.get('/api/v1/drukarmy/settings', () => HttpResponse.json({ kind: 'own', folder_id: 5, path })),
     // The farm's language is not the reader's: folders are named in it.
     http.get('/api/v1/settings/ui-preferences', () => HttpResponse.json({ language: 'uk' })),
+    http.get('/api/v1/drukarmy/product', ({ request }) =>
+      HttpResponse.json(new URL(request.url).searchParams.get('code') === 'W12345' ? product : null)),
     http.get('/api/v1/spoolman/status', () => HttpResponse.json({ enabled: false, connected: false })),
     http.get('/api/v1/inventory/stats/by-color', () => HttpResponse.json(spools)),
     http.post('/api/v1/drukarmy/requests/48213/take', door('take')),
@@ -261,6 +267,43 @@ describe('TakeDialog', () => {
     serve([{ state: 'lost' }], { path: null });
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     expect(await screen.findByText(/The folder you chose is not there any more/)).toBeInTheDocument();
+  });
+
+  it('says that a product here has the SKU, and makes a separate one only when asked', async () => {
+    serve([{ state: 'lost' }], { product: { id: 18, name: 'My case', linked: false } });
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    expect(await screen.findByText(
+      /^The Workshop has the product "My case" with the SKU W12345 already\. The order will be for it, and it gets the variant "600, black" if it has none yet\./,
+    )).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the product' })).toHaveAttribute('href', '/products/18');
+    fireEvent.click(await button('Take to print'));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).not.toHaveProperty('separate_product');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Create a separate product' }));
+    fireEvent.click(await button('Retry'));
+    await waitFor(() => expect(sent[1]?.body).toMatchObject({ separate_product: true }));
+  });
+
+  it('speaks of no variant for a request without one', async () => {
+    serve([{ state: 'lost' }], { product: { id: 18, name: 'My case', linked: false } });
+    render(<TakeDialog of={{ ...TAKE, options: [] }} onClose={vi.fn()} />);
+    expect(await screen.findByText(/^The Workshop has the product "My case" with the SKU W12345 already\. The order will be for it\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Create a separate product' }));
+    fireEvent.click(await button('Create an order'));
+    await waitFor(() => expect(sent[0]).toMatchObject({ to: 'order', body: { separate_product: true } }));
+  });
+
+  it('asks nothing about a product an earlier take went into, or when there is none', async () => {
+    serve([{ state: 'lost' }], { product: { id: 18, name: 'My case', linked: true } });
+    const { unmount } = render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    expect(await screen.findByText(/^The order will be for the product "My case"\./)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    unmount();
+    serve([{ state: 'lost' }]);
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    expect(await screen.findByText(/^Files go to/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open the product' })).toBeNull();
   });
 
   it('makes the order of a take, and sends nothing to DrukArmy', async () => {

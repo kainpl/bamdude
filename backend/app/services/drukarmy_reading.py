@@ -205,6 +205,12 @@ def variant_name(options: Sequence[DrukArmyOption], lang: str) -> str:
     return ", ".join(part for part in parts if part)[:_VARIANT_NAME_LENGTH].strip()
 
 
+def value_words(option: DrukArmyOption) -> set[str]:
+    """Everything a person may have called the option's value, in either language."""
+    said = {word.strip().casefold() for word in (option.value.uk, option.value.en) if word}
+    return said | {words[word] for words in _YES_NO.values() for word in said if word in words}
+
+
 def in_language(text: DrukArmyText, lang: str) -> str | None:
     """The reader's language, or the other."""
     return (text.uk or text.en) if lang == "uk" else (text.en or text.uk)

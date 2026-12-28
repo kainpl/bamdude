@@ -287,6 +287,13 @@ describe('OrderDrukarmy', () => {
       { code: 'params_kept', file: 'a.stl', ours: { layer_height: 0.2, materials: ['PLA'], supports: true }, theirs: { layer_height: 0.3, materials: null, supports: false } },
       'PrintArmy changed the print parameters of "a.stl", and the product kept yours. Layer height: 0.2 → 0.3; Supports: Yes → No; Material: PLA → –',
     ],
+    [{ code: 'product_joined', theirs: 'W1' }, 'The Workshop had a product with the SKU W1 already, so the order is for it.'],
+    [{ code: 'part_new', file: 'a.stl' }, 'The product had no part for "a.stl", so BamDude added it. If it is one of the parts that were there, merge the two.'],
+    [
+      { code: 'part_new_zero', file: 'a.stl', theirs: 2 },
+      'The product had no part for "a.stl". BamDude added it with 0 per unit, so that your variant stays as it was, and this order counts 2. If it is one of the parts that were there, merge the two.',
+    ],
+    [{ code: 'part_unlisted', file: 'Lid' }, 'PrintArmy has no part "Lid" in its list: its count in the line is 0.'],
     [{ code: 'sku_taken', theirs: 'W1' }, 'The SKU W1 is taken already, so the product was left without it.'],
     [{ code: 'materials_differ', ours: 'PETG' }, 'Not every file may be printed in PETG, so the line has no material.'],
     [{ code: 'something_new', file: 'a.stl' }, 'something_new: a.stl'],

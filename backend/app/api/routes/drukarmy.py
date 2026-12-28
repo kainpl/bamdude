@@ -12,6 +12,7 @@
     GET  /drukarmy/requests           search the requests open to this person
     GET  /drukarmy/requests/filters   what a section can be narrowed by, and how many it holds
     GET  /drukarmy/requests/{id}      one request
+    GET  /drukarmy/product            the product here a take of a code goes into
     POST /drukarmy/requests/{id}/take  take it, and make its order
     GET  /drukarmy/takes              what this person took and has no order for
     POST /drukarmy/takes/{id}/order   make the order of one
@@ -52,6 +53,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
+    DrukArmyKnownProduct,
     DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
@@ -67,6 +69,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyUnorderedTake,
 )
 from backend.app.services import (
+    drukarmy_catalog,
     drukarmy_connection,
     drukarmy_folders,
     drukarmy_requests,
@@ -232,6 +235,15 @@ async def _authority(request: Request, actor: FolderActor = Depends(_taker)) -> 
 async def _from_stock(creds: RequestCredentials = Depends(request_credentials)) -> bool:
     """Ready units go into the order only by who may move the stock."""
     return await creds.allows(GATES[Permission.STOCK_MOVE])
+
+
+@router.get("/product", response_model=DrukArmyKnownProduct | None)
+async def known_product(
+    code: str = Query(max_length=64), db: AsyncSession = Depends(get_db), _: FolderActor = Depends(_taker)
+):
+    """The product a take of PrintArmy's ``code`` would go into; None – it makes a new one."""
+    found = await drukarmy_catalog.known_product(db, code)
+    return found and DrukArmyKnownProduct(id=found.id, name=found.name, linked=found.linked)
 
 
 @router.post("/requests/{request_id}/take", response_model=DrukArmyTakeOut)
