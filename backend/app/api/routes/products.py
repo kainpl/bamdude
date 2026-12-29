@@ -137,7 +137,7 @@ from backend.app.schemas.product import (
     VariantOptionUpdate,
     VariantsApplyIn,
 )
-from backend.app.schemas.product_merge import MergePreview, MergeRequest
+from backend.app.schemas.product_merge import MergeConfirm, MergePreview, MergeRequest
 from backend.app.services import (
     combination_gate,
     drukarmy_catalog,
@@ -1995,7 +1995,39 @@ async def preview_product_merge(
     try:
         return await product_merge.preview(db, product_id, data.source_id, data.answers, await workshop_view(), may)
     except product_merge.MergeRefused as e:
-        raise HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message}) from e
+        raise _merge_refusal(e) from e
+
+
+@router.post("/{product_id}/merge", response_model=ProductResponse)
+@part_images.attach
+async def merge_products(
+    product_id: int,
+    data: MergeConfirm,
+    db: AsyncSession = Depends(get_db),
+    user: User | None = RequirePermission(Permission.PRODUCTS_UPDATE, Permission.PRODUCTS_DELETE),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """``source_id`` goes into this product and is gone; answers this one (spec workshop-product-merge)."""
+    try:
+        kept = await product_merge.merge(
+            db,
+            product_id,
+            data.source_id,
+            data.answers,
+            data.revision,
+            actor=user,
+            view=await workshop_view(),
+            ask=lambda right: ensure_consequence(creds, right),
+        )
+    except product_merge.MergeRefused as e:
+        raise _merge_refusal(e) from e
+    except product_gate.ProductBusy as e:
+        raise _busy(e) from e
+    return await _response(db, kept, reload_links=True)
+
+
+def _merge_refusal(e: product_merge.MergeRefused) -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message})
 
 
 @router.post("/{product_id}/parts/{part_id}/aliases", response_model=ProductPartResponse)

@@ -14,13 +14,14 @@ import pytest
 from sqlalchemy import delete, select, update
 
 from backend.app.core.database import Base
+from backend.app.models.archive import PrintArchive
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyTake
 from backend.app.models.finished_stock import StockItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.order_working_plan import OrderWorkingPlan
 from backend.app.models.product import Product, ProductPart, ProductPlate, product_files
 from backend.app.models.product_variant import ProductVariantOption
-from backend.app.models.project import Project
+from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.services import finished_stock, line_config, part_stock, product_skus, product_variants
 from backend.app.services.entity_codes import code_for
@@ -119,6 +120,29 @@ class Twins:
         )
         assert answer.status_code == status, answer.text
         return answer.json()
+
+    async def merge(self, headers=None, status=200, first=None, second=None, seen=None, **answers) -> dict:
+        """The merge a person confirms: what they were just shown, or an earlier ``seen``."""
+        if seen is None:
+            seen = (await self.preview(first=first, second=second, **answers))["revision"]
+        answer = await self.client.post(
+            f"/api/v1/products/{first or self.first}/merge",
+            json={"source_id": second or self.second, "answers": answers, "revision": seen},
+            headers=headers,
+        )
+        assert answer.status_code == status, answer.text
+        return answer.json()
+
+
+async def everything(db) -> dict[str, list]:
+    """Every row there is, but for the sessions: a request signs in."""
+    found = {}
+    for table in Base.metadata.sorted_tables:
+        if table.name.startswith("auth_") or "session" in table.name:
+            continue
+        found[table.name] = sorted(map(repr, (await db.execute(select(table))).all()))
+    await db.rollback()
+    return found
 
 
 @pytest.fixture
@@ -252,21 +276,11 @@ async def test_everything_of_the_second_is_named(twins):
 
 
 async def test_nothing_is_written(twins):
-    async def everything() -> dict[str, list]:
-        found = {}
-        for table in Base.metadata.sorted_tables:
-            if table.name.startswith(("auth_", "user_sessions", "sessions")) or "session" in table.name:
-                continue  # a request signs in
-            rows = (await twins.db.execute(select(table))).all()
-            found[table.name] = sorted(map(repr, rows))
-        await twins.db.rollback()
-        return found
-
-    before = await everything()
+    before = await everything(twins.db)
     for _ in range(3):
         await twins.preview()
     await twins.preview(groups={twins.variant: {"name": "Маса"}})
-    assert await everything() == before
+    assert await everything(twins.db) == before
 
 
 async def test_the_revision_stands_while_goods_and_prints_move(twins):
@@ -478,3 +492,148 @@ async def test_a_working_plan_of_the_second(twins):
     assert await review(plates[own.id, 2]) is True  # the lid becomes the first's
     assert await review(plates[both.id, 1]) is True  # the first has this plate already
     assert await db.scalar(select(StockItem.id)) is None
+
+
+# --- the merge itself ----------------------------------------------------------------------------
+
+
+async def test_the_merge(twins):
+    shown = await twins.preview()
+    kept = await twins.merge(seen=shown["revision"])
+    assert (kept["id"], kept["name"], kept["status"]) == (twins.first, "Свій", "ready")
+    assert [(g["name"], [o["name"] for o in g["options"]]) for g in kept["variant_groups"]] == [
+        ("Тип", [FRAG, BLAST]),
+        ("Вага", ["600", "1000"]),
+    ]
+    assert (await twins.client.get(f"/api/v1/products/{twins.second}")).status_code == 404
+    order = (await twins.client.get(f"/api/v1/projects/{twins.order.id}")).json()
+    assert [line["product_id"] for line in order["lines"]] == [twins.first]
+    # An answer that was lost: the same again finds no second product, and changes nothing.
+    before = await everything(twins.db)
+    again = await twins.merge(seen=shown["revision"], status=404)
+    assert again["detail"]["error"] == "product_not_found"
+    assert await everything(twins.db) == before
+
+
+async def test_a_product_with_nothing_but_a_name(committing_client, db_session):
+    first, second = Product(name="Є"), Product(name="Немає")
+    db_session.add_all([first, second])
+    await db_session.commit()
+    source, url = second.id, f"/api/v1/products/{first.id}/merge"
+    seen = (await committing_client.post(f"{url}/preview", json={"source_id": source})).json()["revision"]
+    done = await committing_client.post(url, json={"source_id": source, "revision": seen})
+    assert done.status_code == 200, done.text
+    unseen = await committing_client.post(url, json={"source_id": source})
+    assert unseen.status_code == 422, "a merge nobody has looked at"
+
+
+@pytest.mark.parametrize("what", ["option", "line", "part"])
+async def test_changed_since(twins, what):
+    db, seen = twins.db, (await twins.preview())["revision"]
+    match what:
+        case "option":
+            (await db.get(ProductVariantOption, twins.w1000)).name = "1 кг"
+        case "line":
+            await ordered(db, twins.second, 1)
+        case "part":
+            (await db.get(ProductPart, twins.farm.parts["lid"])).qty_per_unit = 2
+    await db.commit()
+    before = await everything(db)
+    refused = await twins.merge(seen=seen, status=409)
+    assert refused["detail"]["error"] == "merge_changed"
+    assert await everything(db) == before
+
+
+async def test_what_moves_by_itself_is_no_change(twins):
+    db, seen = twins.db, (await twins.preview())["revision"]
+    await db.execute(update(ProjectLine).where(ProjectLine.id == twins.line.id).values(quantity=18))
+    await part_stock.move(db, part_id=twins.theirs["lid"], delta=3, reason="manual")
+    db.add(PrintArchive(filename="a.3mf", file_path="", file_size=0, status="completed", project_id=twins.order.id))
+    await db.commit()
+    await twins.merge(seen=seen)
+    line = await db.get(ProjectLine, twins.line.id, populate_existing=True)
+    assert (line.product_id, line.quantity) == (twins.first, 18)
+
+
+REFUSALS = ["itself", "first_not_catalogue", "not_counted", "names_of_two", "recounted", "unanswered", "submitting"]
+
+
+@pytest.mark.parametrize("why", REFUSALS)
+async def test_every_refusal_writes_nothing(twins, why):
+    db, asked = twins.db, {}
+    lid, ours = await db.get(ProductPart, twins.theirs["lid"]), await db.get(ProductPart, twins.farm.parts["lid"])
+    match why:
+        case "itself":
+            asked = {"second": twins.first}
+        case "first_not_catalogue":
+            await db.execute(update(Product).where(Product.id == twins.first).values(origin="adhoc_job"))
+        case "not_counted":
+            ours.qty_per_unit, ours.ignored = 0, True
+        case "names_of_two":
+            flask = await db.get(ProductPart, twins.theirs["flask"])
+            bottom = await db.get(ProductPart, twins.farm.parts["bottom"])
+            flask.aliases = [*flask.aliases, ours.name_key, bottom.name_key]
+        case "recounted":
+            await ordered(db, twins.first, 3, order=twins.order)
+            twins.line.part_count_adjustments = {str(lid.id): -1}
+        case "unanswered":
+            await db.execute(update(DrukArmyProduct).values(code="W2"))
+        case "submitting":
+            db.add(OrderWorkingPlan(id=twins.order.id, entries=[], facts={}, active_operation="a"))
+    await db.commit()
+    before = await everything(db)
+    status, code = {"unanswered": (422, "merge_incomplete"), "submitting": (409, "product_busy")}.get(
+        why, (409, "merge_refused")
+    )
+    refused = (await twins.merge(status=status, **asked))["detail"]
+    assert refused["error"] == code and refused["message"]
+    if code == "merge_refused":  # the very sentence the preview gave
+        assert refused["message"] == (await twins.preview(**asked))["refusals"][0]["message"]
+    assert await everything(db) == before
+
+
+async def test_a_refusal_in_the_readers_language(twins):
+    said = await twins.merge(second=twins.first, status=409, headers={"X-BamDude-Language": "uk"})
+    assert said["detail"]["message"] == "Виріб не можна злити з самим собою"
+    seen = {"X-BamDude-Language": "uk"}
+    assert "Перегляньте" in (await twins.merge(seen="old", status=409, headers=seen))["detail"]["message"]
+
+
+@pytest.mark.parametrize("right", ["orders:update", "stock:move"])
+async def test_what_the_merge_asks_beside_the_products_rights(twins, right):
+    """A right over the orders when the second is ordered, over the stock when it has been there. Without
+    either nobody is asked for it."""
+    db = twins.db
+    if right == "stock:move":
+        await db.execute(delete(ProjectLine).where(ProjectLine.id == twins.line.id))
+        await part_stock.move(db, part_id=twins.theirs["lid"], delta=1, reason="manual")
+        await db.commit()
+    await _user(db, "d_editor", ["products:read", "products:update"])
+    await _user(db, "d_short", [one for one in FULL if one != right])
+    keeper = await _user(db, "d_full", FULL)
+    raw, narrow = [await _key(db, keeper, can_manage_projects=scope) for scope in (True, False)]
+    before = await everything(db)
+    await twins.merge(headers=await _jwt("d_editor"), status=403)
+    refused = await twins.merge(headers=await _jwt("d_short"), status=403)
+    assert (refused["detail"]["error"], refused["detail"]["right"]) == ("consequence_right_required", right)
+    await twins.merge(headers={"Authorization": f"Bearer {narrow}"}, status=403)
+    after = await everything(db)
+    assert {name for name in before if before[name] != after[name]} <= {"api_keys", "users"}  # who came when
+    await twins.merge(headers={"Authorization": f"Bearer {raw}"})
+
+
+async def test_nothing_ordered_and_nothing_in_stock_asks_for_nothing_more(twins):
+    db = twins.db
+    await db.execute(delete(ProjectLine).where(ProjectLine.id == twins.line.id))
+    await db.commit()
+    await _user(db, "e_editor", EDIT)
+    await twins.merge(headers=await _jwt("e_editor"))
+
+
+async def test_who_merged_is_in_the_orders_journal(twins):
+    await _user(twins.db, "j_full", FULL)
+    await twins.merge(headers=await _jwt("j_full"))
+    said = select(ProjectEvent.user_name).where(
+        ProjectEvent.project_id == twins.order.id, ProjectEvent.kind == "product_merged"
+    )
+    assert (await twins.db.scalars(said)).all() == ["j_full"]

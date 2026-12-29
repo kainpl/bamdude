@@ -162,21 +162,45 @@ async def lock_part_edit(db: AsyncSession, product_id: int, part_ids: Iterable[i
 
 
 async def lock_product_delete(db: AsyncSession, product_id: int) -> None:
-    """Deleting a product: its positions and their movements, its parts with their
-    movements, parts-line counters and procurement rows, its plates, file and folder
-    links and facets — and last the product row itself, ``FOR UPDATE NOWAIT`` (the
-    gate's own mode upgraded without waiting: inserts referencing the product hold
-    KEY SHARE, which a DELETE must not wait behind)."""
+    """Deleting a product: everything that is its own (:func:`_lock_belongings`) — and last
+    the product row itself, ``FOR UPDATE NOWAIT`` (the gate's own mode upgraded without
+    waiting: inserts referencing the product hold KEY SHARE, which a DELETE must not wait
+    behind)."""
+    await _lock_belongings(db, [product_id])
+    await lock_nowait_where(db, Product.__table__, Product.id == product_id)
+
+
+async def lock_product_merge(db: AsyncSession, first_id: int, second_id: int) -> None:
+    """Two products that become one: the orders that have the second and their working plans,
+    everything that is either's own — and last the second's row, which goes, as in a delete."""
+    from backend.app.models.order_working_plan import OrderWorkingPlan
+    from backend.app.models.project import Project
+    from backend.app.models.project_line import ProjectLine
+
+    orders = set(await db.scalars(select(ProjectLine.project_id).where(ProjectLine.product_id == second_id)))
+    await lock_nowait(db, Project.__table__, orders)
+    await _lock_belongings(db, [first_id, second_id])
+    await lock_nowait_where(db, OrderWorkingPlan.__table__, OrderWorkingPlan.id.in_(orders))
+    await lock_nowait_where(db, Product.__table__, Product.id == second_id)
+
+
+async def _lock_belongings(db: AsyncSession, product_ids: Iterable[int]) -> None:
+    """The products' positions with their movements, their order lines of either mode and any
+    status, their parts with the movements, parts-line counters and procurement rows, their
+    plates, file and folder links and facets."""
     from backend.app.models.finished_stock import StockItem, StockItemMovement
     from backend.app.models.part_stock import ProductPartStockMovement
     from backend.app.models.product import ProductFacet, ProductPart, ProductPlate, product_files, product_folders
-    from backend.app.models.project_line import ProjectLinePartStock, ProjectProcurement
+    from backend.app.models.project_line import ProjectLine, ProjectLinePartStock, ProjectProcurement
 
-    item_ids = list(await db.scalars(select(StockItem.id).where(StockItem.product_id == product_id)))
+    products = sorted(set(product_ids))
+    item_ids = list(await db.scalars(select(StockItem.id).where(StockItem.product_id.in_(products))))
     await lock_nowait(db, StockItem.__table__, item_ids)
     if item_ids:
         await lock_nowait_where(db, StockItemMovement.__table__, StockItemMovement.item_id.in_(item_ids))
-    part_ids = list(await db.scalars(select(ProductPart.id).where(ProductPart.product_id == product_id)))
+    lines = select(ProjectLine.id).where(ProjectLine.product_id.in_(products))
+    await lock_nowait(db, ProjectLine.__table__, await db.scalars(lines))
+    part_ids = list(await db.scalars(select(ProductPart.id).where(ProductPart.product_id.in_(products))))
     await lock_nowait(db, ProductPart.__table__, part_ids)
     if part_ids:
         await lock_nowait_where(
@@ -184,8 +208,7 @@ async def lock_product_delete(db: AsyncSession, product_id: int) -> None:
         )
         await lock_nowait_where(db, ProjectLinePartStock.__table__, ProjectLinePartStock.part_id.in_(part_ids))
         await lock_nowait_where(db, ProjectProcurement.__table__, ProjectProcurement.product_part_id.in_(part_ids))
-    await lock_nowait_where(db, ProductPlate.__table__, ProductPlate.product_id == product_id)
-    await lock_nowait_where(db, product_files, product_files.c.product_id == product_id)
-    await lock_nowait_where(db, product_folders, product_folders.c.product_id == product_id)
-    await lock_nowait_where(db, ProductFacet.__table__, ProductFacet.product_id == product_id)
-    await lock_nowait_where(db, Product.__table__, Product.id == product_id)
+    await lock_nowait_where(db, ProductPlate.__table__, ProductPlate.product_id.in_(products))
+    await lock_nowait_where(db, product_files, product_files.c.product_id.in_(products))
+    await lock_nowait_where(db, product_folders, product_folders.c.product_id.in_(products))
+    await lock_nowait_where(db, ProductFacet.__table__, ProductFacet.product_id.in_(products))

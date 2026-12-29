@@ -35,6 +35,12 @@ class MergeRequest(BaseModel):
     answers: MergeAnswers = Field(default_factory=MergeAnswers)
 
 
+class MergeConfirm(MergeRequest):
+    """``revision`` – of the preview a person has seen with these very answers."""
+
+    revision: str = Field(max_length=64)
+
+
 class MergeOptionOut(BaseModel):
     id: int
     name: str

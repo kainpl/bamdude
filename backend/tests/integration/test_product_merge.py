@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select, update
 
+from backend.app.api.routes._workshop_rights import WorkshopView
 from backend.app.core.database import Base
 from backend.app.models.library import LibraryFolder
 from backend.app.models.product import (
@@ -48,12 +49,14 @@ async def side(db, product_id: int) -> Side:
     return (await product_merge.sides(db, product_id, product_id))[0].side
 
 
+async def anything(_right) -> None:
+    """A person with every right."""
+
+
 async def merge(db, first: int, second: int, **answers) -> Product:
     said = MergeAnswers.model_validate(answers)
     seen = product_merge.revision(*await product_merge.sides(db, first, second), said)
-    done = await product_merge.merge(db, first, second, said, seen, actor=None)
-    await db.commit()
-    return done
+    return await product_merge.merge(db, first, second, said, seen, actor=None, view=WorkshopView(), ask=anything)
 
 
 async def broken(db) -> list[str]:

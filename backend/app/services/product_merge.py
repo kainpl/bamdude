@@ -94,7 +94,7 @@ from backend.app.services.product_files import (
     next_sort_order,
     sorted_attachments,
 )
-from backend.app.services.product_gate import ProductBusy, product_gate
+from backend.app.services.product_gate import ProductBusy, lock_product_merge, product_gate
 from backend.app.services.product_merge_plan import (
     CodeView,
     GroupView,
@@ -425,7 +425,11 @@ async def preview(
         was = before.of({**standard, **config.choices}.values())
         return was, None if m is None else after.of(m.choices(config.choices).values())
 
-    refusals = _refusals(first, second, done, view)
+    lang = refusal_language()
+    refusals = [
+        MergeRefusalOut(code=code, message=translate_sentence(sentence, lang))
+        for code, sentence in _refusals(first, second, done, view)
+    ]
     needs = [right.value for right in second.rights if not await may(right)]
     return MergePreview(
         first=_product_out(first),
@@ -588,7 +592,8 @@ def _differences_out(first: Reading, second: Reading, done: MergePlan, names: _N
     ]
 
 
-def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopView) -> list[MergeRefusalOut]:
+def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopView) -> list[tuple[str, str]]:
+    """Why the two cannot become one whatever is answered: codes with their sentences, in English."""
     parts = {part.id: part.name for part in (*first.side.parts, *second.side.parts)}
 
     def said(refusal: Refusal) -> str:
@@ -601,8 +606,7 @@ def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopVi
         found += [("recounted", PRODUCT_MERGE_MESSAGES["recounted"].format(code_for("order", o))) for o in recounted]
     elif recounted:
         found.append(("recounted", PRODUCT_MERGE_MESSAGES["recounted_somewhere"]))
-    lang = refusal_language()
-    return [MergeRefusalOut(code=code, message=translate_sentence(sentence, lang)) for code, sentence in found]
+    return found
 
 
 # --- the merge -------------------------------------------------------------------------------------
@@ -614,9 +618,20 @@ _TAKES_WAIT = 10.0
 
 
 async def merge(
-    db: AsyncSession, first_id: int, second_id: int, answers: MergeAnswers, seen: str, *, actor: User | None
+    db: AsyncSession,
+    first_id: int,
+    second_id: int,
+    answers: MergeAnswers,
+    seen: str,
+    *,
+    actor: User | None,
+    view: WorkshopView,
+    ask: Callable[[Permission], Awaitable[None]],
 ) -> Product:
     """The second product becomes the first: one transaction, committed here.
+
+    ``seen`` – the ``revision`` of the preview the person confirmed; ``ask`` raises when they lack a right the
+    merge needs beside the products' own.
 
     The takes whose number the merge changes are held until it is in the database: a number the sync has
     decided to send by the lines as they were would be the agreed one after it. They are known only by reading,
@@ -629,16 +644,20 @@ async def merge(
     await db.commit()  # nobody waits for a transaction that waits for PrintArmy
     async with _held(held):
         await product_gate(db, [first_id, second_id])
-        if await takes() != held:
-            raise changed()
-        kept = await _merge(db, first_id, second_id, answers, seen, actor)
+        _ensure_same(await takes() == held)
+        await lock_product_merge(db, first_id, second_id)
+        first, second = await sides(db, first_id, second_id)
+        done = plan(first.side, second.side, answers)
+        await _ensure_may_begin(db, first, second, done, answers, seen, view, ask)
+        kept = await _merge(db, first, second, done, actor)
         await drukarmy_takes.forget_agreed(db, held)
         await db.commit()
     return kept
 
 
-def changed() -> MergeRefused:
-    return MergeRefused(409, "merge_changed", "The products have changed since. Look at the merge again.")
+def _ensure_same(same: bool) -> None:
+    if not same:
+        raise MergeRefused(409, "merge_changed", "The products have changed since. Look at the merge again.")
 
 
 @asynccontextmanager
@@ -654,16 +673,33 @@ async def _held(takes: Sequence[int]) -> AsyncIterator[None]:
         yield
 
 
-async def _merge(
-    db: AsyncSession, first_id: int, second_id: int, answers: MergeAnswers, seen: str, actor: User | None
-) -> Product:
+async def _ensure_may_begin(
+    db: AsyncSession,
+    first: Reading,
+    second: Reading,
+    done: MergePlan,
+    answers: MergeAnswers,
+    seen: str,
+    view: WorkshopView,
+    ask: Callable[[Permission], Awaitable[None]],
+) -> None:
+    """Everything a merge is refused for, asked behind its locks and before its first write. A product that is
+    not as it was seen comes first: what is missing or in the way now is then news to the person."""
+    _ensure_same(revision(first, second, answers) == seen)
+    for _, sentence in _refusals(first, second, done, view):
+        raise MergeRefused(409, "merge_refused", sentence)
+    if done.problems:
+        raise MergeRefused(422, "merge_incomplete", "Not everything about the merge is answered. Look at it again.")
+    for right in second.rights:
+        await ask(right)
+    await order_working_plan.ensure_idle(db, second.orders)
+
+
+async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergePlan, actor: User | None) -> Product:
     """Each table is written by its own writer, in the order their references need: the variants and the parts,
     what stands on them, and the second product last, read again so that nothing which moved goes with it."""
-    first, second = await sides(db, first_id, second_id)
-    done = plan(first.side, second.side, answers)
     kept, gone, parts = first.product, second.product, list(second.product.parts)
     has_cover = effective_cover(kept) is not None
-    await order_working_plan.ensure_idle(db, second.orders)
 
     for product in (kept, gone):
         await line_config.capture(db, product.id)
