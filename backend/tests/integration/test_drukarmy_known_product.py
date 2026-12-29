@@ -275,6 +275,67 @@ async def test_another_trait_does_not_go_into_that_group(shop, farm):  # noqa: F
     assert [name for name, _, _ in await shop.groups(built)] == ["Тип", "Вага", "Варіант"]
 
 
+async def test_a_variant_stays_where_it_went(shop, farm):  # noqa: F811
+    """A trait the product has no group for opens BamDude's own; a weight goes on going to the person's."""
+    first = await shop.take(*kit_of(FLASK_1000), options=weight("1000"))
+    was = await shop.kit(first)
+    await shop.take(*kit_of(FLASK_600), options=[raw_option("Колір", "чорний")])
+    before = await shop.rows()
+    again = await shop.take(*kit_of(FLASK_1000), options=weight("1000"))
+    assert (again.choices, again.part_counts, again.notes) == (first.choices, {}, [])
+    assert await shop.rows() == before and await shop.kit(again) == was
+    await shop.take(file("W1_DA_ur_1500.stl", at=9), file(LID, at=1), options=weight("1500"))
+    white = await shop.take(*kit_of(FLASK_600), options=[raw_option("Колір", "білий")])
+    assert [(name, made) for name, made, _ in (await shop.groups(white))[1:]] == [
+        ("Вага", ["600", "1000", "1500"]),
+        ("Варіант", ["Без варіанта", "чорний", "білий"]),
+    ]
+
+
+async def test_several_traits_do_not_take_the_persons_group_away(shop, farm):  # noqa: F811
+    await shop.take(*kit_of(FLASK_600), options=[raw_option("Вага (г)", "600"), raw_option("Колір", "чорний")])
+    built = await shop.take(*kit_of(FLASK_600), options=weight("600"))
+    assert set(built.choices.values()) == {farm.frag, farm.w600}
+    assert [(name, made) for name, made, _ in (await shop.groups(built))[1:]] == [
+        ("Вага", ["600"]),
+        ("Варіант", ["Без варіанта", "600, чорний"]),
+    ]
+    assert built.part_counts == {} and len(await shop.kit(built)) == 3
+
+
+@pytest.mark.parametrize("gone", ["renamed", "deleted"])
+async def test_the_combination_is_remembered_without_its_sku(shop, farm, db_session, gone):  # noqa: F811
+    async def sku():
+        return (await product_skus.load(db_session, [farm.product.id]))[farm.product.id][0]
+
+    await product_skus.update(db_session, farm.product.id, (await sku()).id, sku="W1", option_ids=[farm.blast])
+    await db_session.commit()
+    listed = file(FLASK_1000, at=5), file(LID, at=1)
+    first = await shop.take(*listed, options=weight("1000"))
+    assert farm.blast in first.choices.values()
+    if gone == "renamed":
+        await product_skus.update(db_session, farm.product.id, (await sku()).id, sku="МІЙ-1", option_ids=[farm.blast])
+    else:
+        await product_skus.delete(db_session, farm.product.id, (await sku()).id)
+    await db_session.commit()
+    again = await shop.take(*listed, options=weight("1000"))
+    assert (again.product.id, again.choices, again.notes) == (first.product.id, first.choices, [])
+    # A combination its person moves the SKU to is the one from then on.
+    if gone == "renamed":
+        await product_skus.update(db_session, farm.product.id, (await sku()).id, sku="W1", option_ids=[farm.frag])
+        await db_session.commit()
+        moved = await shop.take(*listed, options=weight("1000"))
+        assert farm.frag in moved.choices.values()
+
+
+async def test_a_deleted_option_is_not_remembered(shop, farm, db_session):  # noqa: F811
+    await shop.take(*kit_of(FLASK_1000), options=weight("1000"))
+    known = select(DrukArmyProduct.sku_options)
+    assert await db_session.scalar(known) == [farm.frag]
+    await catalog.detach_options(db_session, [farm.frag])
+    assert await db_session.scalar(known) == []
+
+
 async def test_a_trait_the_sku_names_is_the_requests(shop, farm, db_session):  # noqa: F811
     """The SKU was put on the one weight its person knew of."""
     row = (await product_skus.load(db_session, [farm.product.id]))[farm.product.id][0]
@@ -336,6 +397,50 @@ async def test_two_codes_are_two_combinations_of_one_product(shop, farm, db_sess
     assert FLASK_1000.lower() in await shop.kit(first) and "w2_flask.stl" not in await shop.kit(first)
 
 
+async def test_a_variant_made_for_one_code_is_filled_for_the_other(shop, farm, db_session):  # noqa: F811
+    await product_skus.create(db_session, farm.product.id, "W2", [farm.blast])
+    await db_session.commit()
+    first = await shop.take(*kit_of(FLASK_1000), options=weight("1000"))
+    listed = file("W2_flask.stl", 2, at=5), file(LID, at=1)
+    other = await shop.take(*listed, options=weight("1000"), code="W2")
+    assert codes(other) == ["product_joined", "part_new"]
+    assert other.part_counts == {} and (await shop.standard(other))["w2_flask.stl"] == 2
+    for rows, code, built in ((listed, "W2", other), (kit_of(FLASK_1000), "W1", first)):
+        again = await shop.take(*rows, options=weight("1000"), code=code)
+        assert (again.choices, again.part_counts, again.notes) == (built.choices, {}, [])
+
+
+async def test_a_code_takes_into_a_shared_variant_only_what_is_its_own(shop, farm, db_session):  # noqa: F811
+    """A part put into the weight of 1000 for one type would be in the other type's 1000 as well."""
+    await product_skus.create(db_session, farm.product.id, "W2", [farm.blast])
+    await part(db_session, farm.product, "гвинт.stl", [farm.w600])
+    await part(db_session, farm.product, "гак.stl", [farm.blast, farm.w600])
+    await db_session.commit()
+    first = await shop.take(*kit_of(FLASK_1000), options=weight("1000"))
+    was = await shop.standard(first)
+    other = await shop.take(
+        file(LID, at=1), file("гвинт.stl", 3, at=2), file("гак.stl", 2, at=3), options=weight("1000"), code="W2"
+    )
+    parts = await shop.parts(other)
+    assert other.part_counts == {parts["гвинт.stl"].id: 3}
+    assert await shop.standard(other) == {f"3388267_{LID}".lower(): 1, "гак.stl": 2}
+    assert await shop.standard(first) == was
+
+
+async def test_a_card_with_two_codes_gets_two_kits(shop, db_session):  # noqa: F811
+    product = await handmade(db_session, sku=None)
+    kind = await product_variants.create_group(db_session, product.id, "Тип", ["А", "Б"])
+    for sku, option in zip(("W1", "W2"), kind.options, strict=True):
+        await product_skus.create(db_session, product.id, sku, [option.id])
+    await db_session.commit()
+    one = await shop.take(file("а.stl", 2))
+    two = await shop.take(file("б.stl", 3), code="W2")
+    assert one.product.id == two.product.id == product.id
+    assert await shop.standard(one) == {"а.stl": 2} and await shop.standard(two) == {"б.stl": 3}
+    assert one.part_counts == two.part_counts == {}
+    assert (await shop.take(file("а.stl", 2))).notes == []
+
+
 async def test_a_variants_sku_stands_on_the_whole_combination(shop, farm, db_session):  # noqa: F811
     built = await shop.take(*kit_of(FLASK_1000), options=weight("1000"), sku="W1-1000")
     rows = (await product_skus.load(db_session, [farm.product.id]))[farm.product.id]
@@ -378,6 +483,17 @@ async def test_a_part_answers_to_one_file(shop, db_session):  # noqa: F811
     built = await shop.take(file("корпус.stl"), file("корпус.stl", 2, at=1))
     assert names(built) == ["корпус.stl", "корпус 2.stl"]
     assert await shop.kit(built) == {"корпус.stl": 1, "корпус 2.stl": 2}
+
+
+async def test_a_part_of_another_variant_is_named_when_it_joins(shop, farm, db_session):  # noqa: F811
+    """One name is all that says it is the same model, so its person is told."""
+    await part(db_session, farm.product, "насадка.stl", [farm.frag, farm.w600])
+    await db_session.commit()
+    listed = *kit_of(FLASK_1000), file("насадка.stl", at=7)
+    built = await shop.take(*listed, options=weight("1000"))
+    assert built.part_counts == {} and "насадка.stl" in await shop.kit(built)
+    assert built.notes[1:] == [{"code": "part_new", "file": FLASK_1000}, {"code": "part_joined", "file": "насадка.stl"}]
+    assert (await shop.take(*listed, options=weight("1000"))).notes == []
 
 
 async def test_a_part_a_person_does_not_count_is_not_asked_for(shop, db_session):  # noqa: F811

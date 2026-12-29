@@ -759,11 +759,14 @@ async def test_prolonging_puts_the_cancellation_off(kept):
 
 
 async def test_the_day_is_the_farms_own(kept, monkeypatch):
-    monkeypatch.setenv("TZ", "Pacific/Kiritimati")  # fourteen hours ahead
+    # A zone where it is another day than in UTC, whatever the hour of this run: it ends two days from now.
+    zone, hours = ("Pacific/Kiritimati", 14) if kept.there.clock.now.hour >= 10 else ("Pacific/Pago_Pago", -11)
+    monkeypatch.setenv("TZ", zone)
     await kept.of(print_details={"print_weight": 200})
     await kept.lives(1.5)
-    day = f"{kept.there.clock.now + timedelta(days=0.5, hours=14):%Y-%m-%d}"
-    assert (await kept.shown())["cancels_on"] == day != f"{kept.there.clock.now + timedelta(days=0.5):%Y-%m-%d}"
+    ends = kept.there.clock.now + timedelta(days=0.5)
+    day = f"{ends + timedelta(hours=hours):%Y-%m-%d}"
+    assert (await kept.shown())["cancels_on"] == day != f"{ends:%Y-%m-%d}"
 
 
 # --- what the page is told --------------------------------------------------------------------------------------

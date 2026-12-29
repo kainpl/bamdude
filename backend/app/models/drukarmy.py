@@ -65,6 +65,8 @@ class DrukArmyProduct(Base):
     )
     #: The product was here before its first take, found by its SKU (m334).
     adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: What that SKU stood on when it was seen last: its person may rename it or take it away (m334).
+    sku_options: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class DrukArmyVariant(Base):

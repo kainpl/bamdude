@@ -52,6 +52,11 @@ function serve(answers: Answer[], {
 
 const quantity = () => screen.findByRole('spinbutton', { name: 'Quantity' });
 const button = (name: string) => screen.findByRole('button', { name });
+/** Pressed once it may be: until then the dialog is finding out which product the take goes into. */
+const press = async (name: string) => {
+  await waitFor(async () => expect(await button(name)).toBeEnabled());
+  fireEvent.click(await button(name));
+};
 const materials = () => screen.findByRole('combobox', { name: 'Material' });
 
 beforeEach(() => {
@@ -67,7 +72,7 @@ describe('TakeDialog', () => {
     expect(await quantity()).toHaveValue(4);
     expect(screen.getByText('minimum batch 4 · 36 left')).toBeInTheDocument();
     fireEvent.change(await quantity(), { target: { value: '50' } });
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ to: 'take', body: { quantity: 50 } });
   });
@@ -77,13 +82,14 @@ describe('TakeDialog', () => {
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     fireEvent.change(await quantity(), { target: { value: '3' } });
     expect(screen.getByText('less than the minimum batch of 4 · 36 left')).toBeInTheDocument();
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent[0]?.body).toMatchObject({ quantity: 3 }));
   });
 
   it.each(['0', '', '4.5', '100001'])('takes nothing for a quantity of «%s»', async (typed) => {
     serve([{ state: 'ordered', take_id: 900, project_id: 12 }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    await waitFor(async () => expect(await button('Take to print')).toBeEnabled());
     fireEvent.change(await quantity(), { target: { value: typed } });
     expect(await button('Take to print')).toBeDisabled();
     expect(screen.getByText('Enter a whole number from 1 to 100000')).toBeInTheDocument();
@@ -97,27 +103,27 @@ describe('TakeDialog', () => {
     );
     expect(await materials()).toHaveDisplayValue('PETG – 2.4kg');
     expect(screen.getByRole('textbox', { name: 'Colour' })).toHaveValue('Black');
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent[0]?.body).toEqual({ quantity: 4, material: 'PETG', material_name: 'PETG', color: 'Black', known: [] }));
   });
 
   it('sends our word for a material beside theirs, and none for a request without any', async () => {
     serve([{ state: 'lost' }], { spools: [] });
     const { unmount } = render(<TakeDialog of={{ ...REQUEST, materials: ['PETG Carbon'], colors: ['any'] }} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent[0]?.body).toMatchObject({ quantity: 4, material: 'PETG-CF', material_name: 'PETG Carbon', color: null }));
     unmount();
     render(<TakeDialog of={{ ...REQUEST, materials: [], colors: [], minimum: null }} onClose={vi.fn()} />);
     expect(await quantity()).toHaveValue(1);
     expect(screen.queryByRole('combobox')).toBeNull();
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent[1]?.body).toMatchObject({ quantity: 1, material: null, material_name: null, color: null }));
   });
 
   it('opens the order after a take', async () => {
     serve([{ state: 'ordered', take_id: 900, project_id: 12 }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
   });
 
@@ -128,15 +134,15 @@ describe('TakeDialog', () => {
       { state: 'ordered', take_id: 900, project_id: 12 },
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The request is yours at PrintArmy, but no order was made. The product is busy.',
     );
     // Nothing is taken again from here on, and how many were taken stands.
     expect(await quantity()).toBeDisabled();
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Still busy.'));
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
     expect(sent.map(({ to }) => to)).toEqual(['take', 'order', 'order']);
     expect(sent[1].body).toEqual({ material: 'PETG', material_name: 'PETG', color: 'Black' });
@@ -145,11 +151,11 @@ describe('TakeDialog', () => {
   it('says a lost answer is being checked and never sends by itself', async () => {
     serve([{ state: 'lost' }, { state: 'ordered', take_id: 900, project_id: 12 }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came, so .* "Retry" checks that first/);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sent).toHaveLength(1);
-    fireEvent.click(await button('Retry'));
+    await press('Retry');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
   });
 
@@ -159,10 +165,10 @@ describe('TakeDialog', () => {
   ])('opens the order that was made behind %s', async (_what, broken) => {
     serve([broken(), { state: 'already', own: [{ take_id: 900, reserved: 20, shipped: 0, project_id: 12 }] }]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByRole('alert')).toHaveTextContent(/^No answer came/);
-    fireEvent.click(await button('Retry'));
-    fireEvent.click(await button('Open order'));
+    await press('Retry');
+    await press('Open order');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
     expect(sent.map(({ to }) => to)).toEqual(['take', 'take']);
   });
@@ -174,15 +180,15 @@ describe('TakeDialog', () => {
       { state: 'ordered', take_id: 900, project_id: 12 },
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByRole('alert')).toHaveTextContent('This request is yours at PrintArmy already, with 25 still to ship, so nothing was taken now.');
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Still busy.'));
     // From here on it is that take's window: how many it holds stands, and nothing is taken.
     expect(await quantity()).toHaveValue(20);
     expect(await quantity()).toBeDisabled();
     expect(screen.queryByRole('button', { name: /more/ })).toBeNull();
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
     expect(sent.map(({ to }) => to)).toEqual(['take', 'order', 'order']);
   });
@@ -195,7 +201,7 @@ describe('TakeDialog', () => {
       { state: 'already', own: [{ take_id: 901, reserved: 7, shipped: 0, project_id: 13 }, ...own] },
     ]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     // Apart from the others, on the left: on a phone a second tap of the pressed button must not find it.
     const more = await button('Take 4 more');
     const names = within(more.closest('[data-workshop-dialog-footer]') as HTMLElement).getAllByRole('button');
@@ -203,20 +209,20 @@ describe('TakeDialog', () => {
     fireEvent.change(await quantity(), { target: { value: '0' } });
     expect(await button('Take 0 more')).toBeDisabled();
     fireEvent.change(await quantity(), { target: { value: '7' } });
-    fireEvent.click(await button('Take 7 more'));
+    await press('Take 7 more');
     await waitFor(() => expect(sent).toHaveLength(2));
-    fireEvent.click(await button('Retry'));
+    await press('Retry');
     expect(await screen.findByText(/with 27 still to ship/)).toBeInTheDocument();
     expect(sent.map(({ body }) => [body.quantity, body.known])).toEqual([[4, []], [7, [900]], [7, [900]]]);
-    fireEvent.click(await button('Open order'));
+    await press('Open order');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/13'));
   });
 
   it('does not say a known take is unknown when its order got no answer', async () => {
     serve([{ state: 'taken', take_id: 900, reason: 'The product is busy.' }, HttpResponse.error()]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
-    fireEvent.click(await button('Create an order'));
+    await press('Take to print');
+    await press('Create an order');
     await waitFor(() => expect(sent).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('The product is busy.'));
     expect(screen.getByRole('alert')).not.toHaveTextContent('No answer came');
@@ -238,6 +244,7 @@ describe('TakeDialog', () => {
     );
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
     const take = await button('Take to print');
+    await waitFor(() => expect(take).toBeEnabled());
     for (let press = 0; press < 5; press += 1) fireEvent.click(take);
     await waitFor(() => expect(sent).toHaveLength(1));
     fireEvent.click(take);
@@ -250,10 +257,10 @@ describe('TakeDialog', () => {
   it('points at Settings when the connection lacks the right', async () => {
     serve([[409, 'drukarmy_take_scope_missing', 'Connect the account again.'], [409, 'drukarmy_request_full', 'All taken.']]);
     render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByText('Connect the account again.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open connection settings' })).toHaveAttribute('href', '/settings?tab=network#card-drukarmy');
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     expect(await screen.findByText('All taken.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open connection settings' })).toBeNull();
   });
@@ -276,12 +283,32 @@ describe('TakeDialog', () => {
       /^The Workshop has the product "My case" with the SKU W12345 already\. The order will be for it, and it gets the variant "600, black" if it has none yet\./,
     )).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the product' })).toHaveAttribute('href', '/products/18');
-    fireEvent.click(await button('Take to print'));
+    await press('Take to print');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).not.toHaveProperty('separate_product');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Create a separate product' }));
-    fireEvent.click(await button('Retry'));
+    await press('Retry');
     await waitFor(() => expect(sent[1]?.body).toMatchObject({ separate_product: true }));
+  });
+
+  it('takes nothing before it is known which product the take goes into', async () => {
+    let answer = (_: Response) => {};
+    serve([{ state: 'lost' }]);
+    server.use(http.get('/api/v1/drukarmy/product', () => new Promise<Response>((resolve) => { answer = resolve; })));
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    expect(await screen.findByText(/^Files go to/)).toBeInTheDocument();
+    expect(await button('Take to print')).toBeDisabled();
+    answer(HttpResponse.json({ id: 18, name: 'My case', linked: false }));
+    expect(await screen.findByRole('checkbox', { name: 'Create a separate product' })).toBeInTheDocument();
+    expect(await button('Take to print')).toBeEnabled();
+  });
+
+  it('takes all the same when BamDude does not say', async () => {
+    serve([{ state: 'ordered', take_id: 900, project_id: 12 }]);
+    server.use(http.get('/api/v1/drukarmy/product', () => new HttpResponse(null, { status: 500 })));
+    render(<TakeDialog of={REQUEST} onClose={vi.fn()} />);
+    await press('Take to print');
+    await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
   });
 
   it('speaks of no variant for a request without one', async () => {
@@ -289,7 +316,7 @@ describe('TakeDialog', () => {
     render(<TakeDialog of={{ ...TAKE, options: [] }} onClose={vi.fn()} />);
     expect(await screen.findByText(/^The Workshop has the product "My case" with the SKU W12345 already\. The order will be for it\.$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Create a separate product' }));
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(sent[0]).toMatchObject({ to: 'order', body: { separate_product: true } }));
   });
 
@@ -311,7 +338,7 @@ describe('TakeDialog', () => {
     render(<TakeDialog of={TAKE} onClose={vi.fn()} />);
     expect(await screen.findByText('20 taken · 5 shipped')).toBeInTheDocument();
     expect(screen.queryByRole('spinbutton')).toBeNull();
-    fireEvent.click(await button('Create an order'));
+    await press('Create an order');
     await waitFor(() => expect(window.location.pathname).toBe('/projects/12'));
     expect(sent.map(({ to }) => to)).toEqual(['order']);
   });

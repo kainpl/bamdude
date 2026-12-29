@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from itertools import chain, count
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.db_dialect import insert_ignoring_conflicts
@@ -121,7 +121,9 @@ class _Build:
         self.variant = self.key and (variant_name(facts.options, self.lang) or facts.variant_sku or "?")
         self.group: ProductVariantGroup | None = None
         self.option: int | None = None
+        self.shared = False  # the option is a variant of another code as well
         self.base: dict[int, int] = {}  # group → option: what the code's SKU names in a person's product
+        self.by_name: set[int] = set()  # a person's parts that this take was the first to know by a file's name
         self.loose: set[int] = set()  # parts that could not be bound to «no variant»
         self.wanted: dict[int, int] = {}  # part → how many the take needs for a unit
         self.notes: list[dict[str, Any]] = []
@@ -153,7 +155,11 @@ class _Build:
         defaults = (await default_options(db, [self.product.id]))[self.product.id]
         self.chosen = set({**defaults, **choices}.values())
         # The kit was here before DrukArmy's: it is compared with the list and never written.
-        self.theirs = bool(self.standing) and (da_variant or self.da).adopted
+        if da_variant is not None:
+            self.theirs = bool(self.standing) and da_variant.adopted
+        else:
+            kit = [part.id for part, _ in self._kit(self.parts.values())]
+            self.theirs = self.da.adopted and not self.standing.isdisjoint(kit)
         listed = await self._listed(files or ())
         if files is None:
             self.notes.append({"code": "files_closed"})
@@ -190,8 +196,16 @@ class _Build:
                 self.notes.append({"code": "product_joined", "theirs": facts.code})
             if self.da.adopted:
                 rows = (await product_skus.load(db, [product.id]))[product.id]
-                named = next((row.groups for row in rows if sku_key(row.sku) == sku_key(facts.code)), {})
-                self.base = {group: option for option, group in named.items()}
+                sku = next((row for row in rows if sku_key(row.sku) == sku_key(facts.code)), None)
+                if sku is not None:
+                    self.da.sku_options = sorted(sku.options)
+                named = self.da.sku_options or ()
+                self.base = {
+                    group.id: option.id
+                    for group in await product_variants.groups(db, product.id)
+                    for option in group.options
+                    if option.id in named
+                }
             return False
         self.product = product = Product(
             name=(in_language(facts.name, self.lang) or facts.code)[:_NAME_LENGTH],
@@ -218,9 +232,7 @@ class _Build:
         """The option the line takes; no group – nothing to choose."""
         db, product = self.db, self.product
         groups = await product_variants.groups(db, product.id)
-        self.group = next((group for group in groups if group.id == self.da.group_id), None)
-        if self.group is None and self.key and self.da.adopted:
-            self.group = await self._persons_group(groups)
+        self.group = await self._group(groups)
         if self.group is None and not self.key:
             return None
         row = await self._variant_row(self.key)
@@ -236,10 +248,13 @@ class _Build:
                 words = value_words(value)
                 option = next((option for option in self.group.options if variant_key(option.name) in words), None)
                 if option is not None:
-                    row.option_id, row.adopted = option.id, bool(self.standing)
+                    here = [other.adopted for other in await self._variants_at(option.id)]
+                    # BamDude made it, for another code of the product? Then it is no person's.
+                    row.option_id, row.adopted = option.id, bool(self.standing) and all(here)
                     await db.flush()
             if option is not None:
                 self.option = option.id
+                self.shared = any(other.da_product_id != self.da.id for other in await self._variants_at(option.id))
                 return row
             name = _option_name(name, self.group.options)
             await product_variants.add_option(db, product.id, self.group.id, name)
@@ -255,8 +270,22 @@ class _Build:
         return row
 
     def _ours_in_full(self) -> list[int]:
-        """The variant with the options its SKU stands on: other combinations of the product are not it."""
+        """What the line takes, with the options its SKU stands on: other combinations of the product are not it."""
+        if self.group is None:
+            return list(self.base.values())
         return [*(option for group, option in self.base.items() if group != self.group.id), self.option]
+
+    async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
+        return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
+
+    async def _group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
+        """The one the variant is in already, the person's own for its trait, BamDude's – the first there is."""
+        ours = next((group for group in groups if group.id == self.da.group_id), None)
+        if not self.key or not self.da.adopted:
+            return ours
+        row = await self._variant_row(self.key)
+        there = next((group for group in groups if row.option_id in {option.id for option in group.options}), None)
+        return there or await self._persons_group(groups) or ours
 
     async def _persons_group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The person's own group for the trait DrukArmy's variant differs by. Of several traits none is
@@ -334,6 +363,7 @@ class _Build:
                 self.rows.append(row)
             if part is not None:
                 row.part_id = part.id
+                self.by_name.add(part.id)
                 if (key := _key(row.library_name)) not in _keys(part):
                     part.aliases = [*(part.aliases or [part.name_key]), key]
             row.da_name, row.printable = file.da_name, file.printable
@@ -453,8 +483,8 @@ class _Build:
             option_links=[],
             print_params=file.params,
         )
-        if self.option is not None and qty:
-            await product_variants.set_part_options(self.db, part, self._ours_in_full())
+        if qty and (options := self._ours_in_full()):
+            await product_variants.set_part_options(self.db, part, options)
         self.db.add(part)
         await self.db.flush()
         self.parts[part.id] = part
@@ -467,11 +497,22 @@ class _Build:
         joins = last is None and bound and self.option not in bound
         if _is_our_zero(part):
             await self._write(part, {*_options(part), *self._ours_in_full()}, {}, general=total)
-        elif standard_per(part) and (joins or (self.option in bound and self._stands(part) == last)):
+        elif (
+            standard_per(part)
+            and (joins or (self.option in bound and self._stands(part) == last))
+            and self._is_apart(part)
+        ):
             own = {option: qty for option, qty in part.own_counts.items() if option != self.option}
             if total != standard_per(part) and not self._counts_elsewhere(part):
                 own[self.option] = total
             await self._write(part, {*_options(part), self.option}, own)
+            if (
+                joins
+                and part.id in self.by_name
+                and self.group.id != self.da.group_id
+                and self.option in _options(part)
+            ):
+                self._note("part_joined", row)  # it was a part of other variants only, and may be another model
         self._compare(part, total, row)
 
     def _compare(self, part: ProductPart, total: int, row: DrukArmyProductFile) -> None:
@@ -487,6 +528,11 @@ class _Build:
         """How many of the part a unit of this variant takes by the product."""
         bound = part.bound.get(self.group.id)
         return standard_per(part, {self.option}) if bound is None or self.option in bound else 0
+
+    def _is_apart(self, part: ProductPart) -> bool:
+        """Written into this option, the part stays out of what another code has under it."""
+        apart = [part.bound.get(group) == {option} for group, option in self.base.items()]
+        return not self.shared or (bool(apart) and all(apart))
 
     def _counts_elsewhere(self, part: ProductPart) -> bool:
         """Its own counts live in a group of the person's: one part cannot have them in two."""
@@ -664,17 +710,24 @@ def _option_name(name: str, options: Iterable[ProductVariantOption]) -> str:
 
 
 async def detach_product(db: AsyncSession, product_id: int) -> None:
-    """A product about to go, with its parts, groups and options: taken again, it is made anew."""
+    """A product about to go, with its parts, groups and options: taken again, it is made anew, and what
+    its lists said last is no word on the new one's parts."""
     parts = select(ProductPart.id).where(ProductPart.product_id == product_id)
+    theirs = select(DrukArmyProduct.id).where(DrukArmyProduct.product_id == product_id)
     options = (
         select(ProductVariantOption.id)
         .join(ProductVariantGroup, ProductVariantGroup.id == ProductVariantOption.group_id)
         .where(ProductVariantGroup.product_id == product_id)
     )
     await db.execute(update(DrukArmyProductFile).where(DrukArmyProductFile.part_id.in_(parts)).values(part_id=None))
+    await db.execute(
+        update(DrukArmyProductFile).where(DrukArmyProductFile.da_product_id.in_(theirs)).values(counts=null())
+    )
     await db.execute(update(DrukArmyVariant).where(DrukArmyVariant.option_id.in_(options)).values(option_id=None))
     await db.execute(
-        update(DrukArmyProduct).where(DrukArmyProduct.product_id == product_id).values(product_id=None, group_id=None)
+        update(DrukArmyProduct)
+        .where(DrukArmyProduct.product_id == product_id)
+        .values(product_id=None, group_id=None, sku_options=null())
     )
 
 
@@ -689,8 +742,13 @@ async def repoint_part(db: AsyncSession, from_id: int, to_id: int) -> None:
 
 async def detach_options(db: AsyncSession, option_ids: Iterable[int]) -> None:
     ids = sorted(set(option_ids))
-    if ids:
-        await db.execute(update(DrukArmyVariant).where(DrukArmyVariant.option_id.in_(ids)).values(option_id=None))
+    if not ids:
+        return
+    await db.execute(update(DrukArmyVariant).where(DrukArmyVariant.option_id.in_(ids)).values(option_id=None))
+    known = select(DrukArmyProduct).where(DrukArmyProduct.sku_options.is_not(None))
+    for row in await db.scalars(known.execution_options(populate_existing=True)):
+        row.sku_options = [option for option in row.sku_options or () if option not in ids]
+    await db.flush()
 
 
 async def detach_group(db: AsyncSession, group_id: int) -> None:

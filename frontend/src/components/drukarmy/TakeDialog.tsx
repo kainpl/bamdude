@@ -77,11 +77,13 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
   // A folder is named in the farm's language, whoever takes.
   const folderName = [of.code, inLanguage(of.name, preferences.data?.language ?? 'en')].filter(Boolean).join(' ');
 
-  // Somebody may have given a product the code since it was asked last.
   const product = useQuery({
     queryKey: ['drukarmyProduct', of.code],
     queryFn: of.code ? () => api.drukarmyProduct(of.code as string) : skipToken,
-    staleTime: 0,
+    // Somebody may have given a product the code since the last dialog.
+    gcTime: 0,
+    // The take waits for the answer, and is possible without one.
+    retry: false,
   });
   const { hasPermission } = useAuth();
   const variant = variantWords(of.options);
@@ -176,7 +178,7 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
             {/* What was taken stays taken. */}
             {t(request && takeId !== null ? 'common.close' : 'common.cancel')}
           </Button>
-          <Button onClick={act} disabled={send.isPending || (takeId === null && !latest && !quantityReads)}>
+          <Button onClick={act} disabled={send.isPending || product.isLoading || (takeId === null && !latest && !quantityReads)}>
             {send.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {action}
           </Button>

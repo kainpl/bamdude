@@ -5168,6 +5168,7 @@ export default {
       product_joined: 'The Workshop had a product with the SKU {{theirs}} already, so the order is for it.',
       part_new: 'The product had no part for "{{file}}", so BamDude added it. If it is one of the parts that were there, merge the two.',
       part_new_zero: 'The product had no part for "{{file}}". BamDude added it with 0 per unit, so that your variant stays as it was, and this order counts {{theirs}}. If it is one of the parts that were there, merge the two.',
+      part_joined: 'The product had a part named "{{file}}" in its other variants, and now this variant takes it too. If the model is another one, give this variant a part of its own.',
       part_unlisted: 'PrintArmy has no part "{{file}}" in its list: its count in the line is 0.',
       sku_taken: 'The SKU {{theirs}} is taken already, so the product was left without it.',
       materials_differ: 'Not every file may be printed in {{ours}}, so the line has no material.',

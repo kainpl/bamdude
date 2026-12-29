@@ -293,6 +293,7 @@ describe('OrderDrukarmy', () => {
       { code: 'part_new_zero', file: 'a.stl', theirs: 2 },
       'The product had no part for "a.stl". BamDude added it with 0 per unit, so that your variant stays as it was, and this order counts 2. If it is one of the parts that were there, merge the two.',
     ],
+    [{ code: 'part_joined', file: 'a.stl' }, 'The product had a part named "a.stl" in its other variants, and now this variant takes it too. If the model is another one, give this variant a part of its own.'],
     [{ code: 'part_unlisted', file: 'Lid' }, 'PrintArmy has no part "Lid" in its list: its count in the line is 0.'],
     [{ code: 'sku_taken', theirs: 'W1' }, 'The SKU W1 is taken already, so the product was left without it.'],
     [{ code: 'materials_differ', ours: 'PETG' }, 'Not every file may be printed in PETG, so the line has no material.'],

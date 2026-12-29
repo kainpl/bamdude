@@ -597,6 +597,7 @@ async def test_files_made_in_one_second_are_known_by_name(shop):
 
 
 async def test_a_deleted_part_and_a_deleted_product_come_back(shop, db_session):
+    await shop.take(file("корпус.stl", 2), file("ніжка.stl", at=1), variant=BIG)
     first = await shop.take(file("корпус.stl", 2), file("ніжка.stl", at=1), variant=SMALL)
     part = (await shop.parts(first))["корпус.stl"]
     await catalog.detach_part(db_session, part.id)
@@ -621,6 +622,9 @@ async def test_a_deleted_part_and_a_deleted_product_come_back(shop, db_session):
     assert await shop.groups(built) == [("Варіант", ["600, чорний"], "600, чорний")]
     assert await shop.standard(built) == {"корпус.stl": 2, "ніжка.stl": 1}
     assert len(await shop.files()) == 2 and built.notes == []
+    # What DrukArmy said of the deleted one's other variant is no word on this one's.
+    other = await shop.take(file("корпус.stl", 3), file("ніжка.stl", at=1), variant=BIG)
+    assert await shop.standard(other) == {"корпус.stl": 3, "ніжка.stl": 1} and other.notes == []
 
 
 # --- its SKUs --------------------------------------------------------------------------
