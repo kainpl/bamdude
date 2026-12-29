@@ -7,7 +7,10 @@ import pytest
 from backend.app.services import order_fulfilment, order_surplus
 from backend.tests.integration.test_order_deleted_prints import *  # noqa: F401,F403
 from backend.tests.integration.test_order_deleted_prints import Shop, shop  # noqa: F401
-from backend.tests.integration.test_order_left_over_postgres import _together
+from backend.tests.integration.test_order_left_over_postgres import (  # noqa: F401
+    _dates_as_production_sends_them,
+    _together,
+)
 from backend.tests.integration.test_printer_status_batch_postgres import test_engine  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow, pytest.mark.asyncio]

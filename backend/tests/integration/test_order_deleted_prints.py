@@ -317,6 +317,100 @@ async def test_a_removed_line_whose_print_is_now_anothers(shop: Shop):
     assert await shop.shelf() == 0
 
 
+async def test_two_sizes_of_one_product(shop: Shop):
+    """Each has a body of its own, and only a plate of clips in common: what one used is not the other's."""
+    large = await shop.relative()
+    first, second = await shop.line(5), await large.line(5)
+    archive = await shop.printed(5, first)
+    await large.printed(5, second)
+    await shop.fulfil(first, receive=5, issue=5)
+    assert (await shop.leave("editor", archive)).status_code == 409
+    assert await large.can_receive(second) == 5
+    await shop.defective(archive, 2)
+    assert await large.can_receive(second) == 5
+    assert (await shop.cancel_preview())["parts"] == [{"name": "body", "count": 5}]
+    await shop.cancel(prints_to_stock=True)
+    await shop.delete()
+    assert (await shop.shelf(), await large.shelf()) == (0, 5)
+
+
+async def test_a_print_moved_to_a_product_without_its_plate(shop: Shop):
+    """Whoever counts it, it is the same four pieces."""
+    other = await shop.second_product(on_the_plate=False)
+    first, second = await shop.line(4), await other.line(4)
+    archive = await shop.printed(4, first)
+    await shop.fulfil(first, receive=4, issue=4)
+    await shop.refile(archive, second)
+    assert await other.can_receive(second) == 0
+    await shop.delete()
+    assert (await shop.shelf(), await other.shelf()) == (0, 0)
+
+
+@pytest.mark.parametrize("bad", [2, 5])
+async def test_a_defect_that_was_a_mistake_brings_nothing_back(shop: Shop, bad: int):
+    line = await shop.line(5)
+    archive = await shop.printed(5, line)
+    await shop.fulfil(line, receive=5, issue=5)
+    await shop.defective(archive, bad)
+    await shop.remove(line)
+    await shop.defective(archive, 0)
+    assert await shop.can_receive(await shop.line(5)) == 0
+    await shop.delete()
+    assert await shop.shelf() == 0
+    await _is_used_up(shop, archive)
+
+
+async def test_a_defect_that_was_a_mistake_after_all_was_given(shop: Shop):
+    archive = await shop.printed(5, await shop.line(5))
+    await shop.cancel(prints_to_stock=True)
+    await shop.defective(archive, 2)
+    await shop.delete()
+    await shop.defective(archive, 0)
+    assert await shop.shelf() == 5
+    await _is_used_up(shop, archive)
+
+
+async def test_a_hidden_piece_is_looked_for_on_the_lines_own_print(shop: Shop):
+    first, second = await shop.line(5), await shop.line(5)
+    own, other = await shop.printed(5, first), await shop.printed(5, second)
+    await shop.fulfil(first, receive=5, issue=5)
+    await shop.fulfil(second, receive=5, issue=5)
+    await shop.defective(own, 2)
+    await shop.defective(other, 3)
+    await shop.remove(first)
+    rows = await shop.db.execute(
+        select(PrintArchivePart.archive_id, PrintArchivePart.used).order_by(PrintArchivePart.archive_id)
+    )
+    assert rows.all() == [(own, 5), (other, 0)]
+
+
+@pytest.mark.parametrize("door", ["editor", "trash", "remove", "another order"])
+async def test_a_print_called_defective_after_it_was_used_stays(shop: Shop, door: str):
+    """Without it nothing in the order answers for what was received; one the order never needed may go."""
+    line = await shop.line(5)
+    archive = await shop.printed(5, line)
+    await shop.fulfil(line, receive=5, issue=5)
+    await shop.defective(archive, 5)
+    assert (await shop.leave(door, archive)).status_code == 409
+    await shop.defective(archive, 0)
+    never_used = await shop.printed(5, line)
+    await shop.defective(never_used, 5)
+    assert (await shop.leave(door, never_used)).status_code == 200
+
+
+@pytest.mark.parametrize("door", ["editor", "remove", "another order"])
+async def test_a_used_print_stays_with_its_order(shop: Shop, door: str):
+    """Its line is gone, its goods are not: nothing of it is anybody else's, and it could not come back."""
+    line = await shop.line(5)
+    archive = await shop.printed(5, line)
+    await shop.fulfil(line, receive=5)
+    await shop.remove(line)
+    refused = await shop.leave(door, archive)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "print_used")
+    assert (await shop.archive(archive)).project_id == shop.order_id
+    assert (await shop.leave("trash", archive)).status_code == 200
+
+
 async def test_a_removed_line_leaves_the_others_what_they_used(shop: Shop):
     """The first line's rest is taken from the second's print, and not from what the second received."""
     first, second = await shop.line(4), await shop.line(8)

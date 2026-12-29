@@ -1687,17 +1687,18 @@ async def _update_archive_locked(
     if ("project_id" in fields and update_data.project_id != archive.project_id) or (
         "project_line_id" in fields and update_data.project_line_id != archive.project_line_id
     ):
+        from backend.app.services import order_filing
+
         await ensure_may_file_future(creds)
         target_project = update_data.project_id if "project_id" in fields else archive.project_id
+        # Out of its order it could be filed nowhere again, its own order included.
+        if target_project != archive.project_id and await archive_parts.used_up(db, archive.id):
+            raise HTTPException(409, detail=order_filing.PRINT_USED)
         if target_project is not None:
-            from backend.app.services import order_filing
-
             # The batch door's rule (WS-13 E13 V08): a print in the trash is not filed —
             # read under the print's lock, before anything is written.
             if archive.deleted_at is not None:
                 raise HTTPException(409, detail=order_filing.PRINT_IN_TRASH)
-            if target_project != archive.project_id and await archive_parts.used_up(db, archive.id):
-                raise HTTPException(409, detail=order_filing.PRINT_USED)
             await order_filing.resolve_link(db, target_project, None)
 
     # Filed under an order for the first time: whatever this print put on the

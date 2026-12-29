@@ -39,9 +39,9 @@ class Shop:
         return line.id
 
     async def printed(
-        self, quantity: int, line_id: int | None = None, *, status: str = "completed", name: str = "body"
+        self, quantity: int, line_id: int | None = None, *, status: str = "completed", name: str = "body", **beside: int
     ) -> int:
-        """Without a line the print is filed to none: the order deals it out."""
+        """Without a line the print is filed to none: the order deals it out. ``beside`` – what else is on the plate."""
         archive = PrintArchive(
             project_id=self.order_id,
             project_line_id=line_id,
@@ -55,7 +55,8 @@ class Shop:
         )
         self.db.add(archive)
         await self.db.flush()
-        self.db.add(PrintArchivePart(archive_id=archive.id, name=name, name_key=name, quantity=quantity))
+        for key, count in {name: quantity, **beside}.items():
+            self.db.add(PrintArchivePart(archive_id=archive.id, name=key, name_key=key, quantity=count))
         await self.db.commit()
         return archive.id
 
@@ -161,6 +162,22 @@ class Shop:
         await self.db.commit()
         file, order = await self.db.get(LibraryFile, self.file_id), await self.db.get(Project, self.order_id)
         return Shop(self.client, self.db, product, part, file, order)
+
+    async def relative(self) -> Shop:
+        """Another size of the product: a body of its own from a file of its own, under the same name. The two
+        share the plate of a clip neither counts."""
+        other = await self.second_product(on_the_plate=False)
+        large, clips = (
+            LibraryFile(filename=name, file_path=name, file_size=1, file_type="gcode")
+            for name in ("large.gcode.3mf", "clips.gcode.3mf")
+        )
+        self.db.add_all([large, clips])
+        await self.db.flush()
+        for product_id, file in ((other.product_id, large), (other.product_id, clips), (self.product_id, clips)):
+            self.db.add(ProductPlate(product_id=product_id, library_file_id=file.id, plate_index=1))
+        await self.db.commit()
+        other.file_id = large.id
+        return other
 
     async def remove(self, line_id: int) -> None:
         """The line goes, its prints stay with the order."""

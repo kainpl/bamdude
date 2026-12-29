@@ -53,7 +53,7 @@ nothing can name any more.
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import and_, delete, func, select, update
@@ -1488,9 +1488,21 @@ async def _wanted_by_part(db: AsyncSession, archive: PrintArchive) -> tuple[dict
     it resolved through, which the callers lock before deciding.
     """
     rows = await load_rows(db, archive.id)
-    if not rows:
-        return {}, []
+    owners, parts = await _owners(db, archive, [row.name_key for row in rows])
+    wanted: dict[int, int] = defaultdict(int)
+    for row in rows:
+        if row.name_key in owners:
+            wanted[owners[row.name_key].id] += row_quantity(row, archive.status)
+    return dict(wanted), parts
 
+
+async def _owners(
+    db: AsyncSession, archive: PrintArchive, name_keys: Collection[str]
+) -> tuple[dict[str, ProductPart], list[ProductPart]]:
+    """The product part each of the print's objects goes onto the shelf as – one no product counts is
+    left out – and every part of the products its plate belongs to."""
+    if not name_keys:
+        return {}, []
     plates = (
         (await db.execute(select(ProductPlate).where(ProductPlate.library_file_id == archive.library_file_id)))
         .scalars()
@@ -1518,27 +1530,21 @@ async def _wanted_by_part(db: AsyncSession, archive: PrintArchive) -> tuple[dict
     # only exist once.
     indexes = [part_index(by_product.get(product_id, [])) for product_id in product_ids]
 
-    wanted: dict[int, int] = defaultdict(int)
-    for row in rows:
-        owner: ProductPart | None = None
-        for index in indexes:
-            candidate = index.get(row.name_key)
-            if candidate is not None and is_counted(candidate):
-                owner = candidate
-                break
+    owners: dict[str, ProductPart] = {}
+    for name_key in name_keys:
+        owner = next((part for index in indexes if (part := index.get(name_key)) and is_counted(part)), None)
         if owner is None:
-            logger.debug("part_stock: archive %s object %r resolves to no counted part", archive.id, row.name_key)
-            continue
-        wanted[owner.id] += row_quantity(row, archive.status)
-    return dict(wanted), list(parts)
+            logger.debug("part_stock: archive %s object %r resolves to no counted part", archive.id, name_key)
+        else:
+            owners[name_key] = owner
+    return owners, list(parts)
 
 
-async def gives_when_unfiled(db: AsyncSession, archive: PrintArchive) -> bool:
-    """Would this print put anything on the shelf if it belonged to no order?"""
+async def gives_when_unfiled(db: AsyncSession, archive: PrintArchive, name_keys: Collection[str]) -> bool:
+    """Would one of these objects of the print go onto the shelf if the print belonged to no order?"""
     if archive.status != _COMPLETED or archive.library_file_id is None:
         return False
-    wanted, _parts = await _wanted_by_part(db, archive)
-    return any(wanted.values())
+    return bool((await _owners(db, archive, name_keys))[0])
 
 
 async def credit_unfiled_print(

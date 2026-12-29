@@ -19,7 +19,14 @@ from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.schemas.project import CancelPart, StockMovedOut
 from backend.app.services import order_fulfilment, order_journal, part_stock
-from backend.app.services.order_metrics import attribute, left_over, load_order_context, used_of_prints
+from backend.app.services.order_metrics import (
+    PartAttribution,
+    attribute,
+    left_over,
+    load_order_context,
+    row_quantity,
+    used_of_prints,
+)
 
 
 async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = None) -> None:
@@ -40,17 +47,26 @@ async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = Non
 
 async def given_by_a_cancel(db: AsyncSession, project_id: int) -> tuple[list[CancelPart], int]:
     """What :func:`bank` would move right after a cancel, by the part's name over the whole order; and
-    how many prints it would leave behind with good parts in them, for no line counts them.
+    how many prints it would leave behind with good parts that no line counts and a shelf waits for.
     A completed order gives nothing: its goods are out."""
     ctx = await load_order_context(db, project_id)
     if ctx is None or ctx.project.status == "completed":
         return [], 0
-    figures, other = attribute(ctx)
+    awards: list[PartAttribution] = []
+    figures, _other = attribute(ctx, part_attributions=awards)
     names = {(line_id, pf.part_id): pf.name for line_id, line in figures.items() for pf in line.parts}
     counts: Counter[str] = Counter()
     for key, count in left_over(ctx, figures).items():
         counts[names[key]] += count
-    uncounted = sum([await part_stock.gives_when_unfiled(db, archive) for archive in other])
+    counted, gives, uncounted = {award.row_id for award in awards}, {}, 0
+    for archive in ctx.archives:
+        rows = ctx.archive_parts_by_archive.get(archive.id, [])
+        left = frozenset(row.name_key for row in rows if row.id not in counted and row_quantity(row, archive.status))
+        # Prints of one plate share the answer.
+        key = (archive.status, archive.library_file_id, archive.plate_index, left)
+        if left and key not in gives:
+            gives[key] = await part_stock.gives_when_unfiled(db, archive, left)
+        uncounted += gives.get(key, False)
     return [CancelPart(name=name, count=count) for name, count in counts.items()], uncounted
 
 

@@ -2930,6 +2930,9 @@ async def remove_archives_from_project(
     await order_fulfilment.lock_orders(db, [project_id])
     in_order = {archive.id: archive for archive in await lock_prints(db, data.archive_ids, filed_under=project_id)}
     await ensure_may_file(creds, list(in_order.values()))
+    # Out of its order it could be filed nowhere again, its own order included.
+    if any([await archive_parts.used_up(db, archive_id) for archive_id in in_order]):
+        raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     try:
         await order_fulfilment.ensure_prints_can_leave(db, project_id, data.archive_ids)
     except order_fulfilment.FulfilmentError as e:

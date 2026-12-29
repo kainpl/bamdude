@@ -28,7 +28,15 @@ from backend.app.models.stock_write_off import StockWriteOff
 from backend.app.models.user import User
 from backend.app.services import finished_stock, order_journal, part_stock, stock_issues, stock_write_offs
 from backend.app.services.entity_codes import code_for
-from backend.app.services.order_metrics import LineFigures, OrderContext, attribute, load_order_context, order_parts
+from backend.app.services.order_metrics import (
+    LineFigures,
+    OrderContext,
+    PartAttribution,
+    attribute,
+    load_order_context,
+    not_awarded,
+    order_parts,
+)
 from backend.app.services.product_gate import product_gate
 from backend.app.services.stock_issues import Recipient
 
@@ -434,7 +442,8 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     longer cover what its lines received and what it gave to free stock (final review C1;
     spec drukarmy-shipping, §6): those parts are on the shelf already — or with the customer —
     and un-filing would credit them to the free parts shelf a second time. A print beyond
-    that may leave.
+    that may leave. A defect found since takes nothing off this: the pieces it hides are the ones
+    that were received, and would be there again if it turns out a mistake.
 
     Only what the leaving makes WORSE is refused: an order that is short already (a print
     left it before the free stock was asked about) lets an unrelated print go."""
@@ -451,14 +460,20 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 
-def _shortfalls(ctx: OrderContext) -> dict[int, int]:
-    """Per object, how many the order received and gave away beyond what its prints made."""
-    kept, received = order_parts(ctx, attribute(ctx)[0])
-    return {
-        key: received.get(key, 0) - kept.get(key, 0)
-        for key in kept.keys() | received.keys()
-        if received.get(key, 0) > kept.get(key, 0)
-    }
+def _shortfalls(ctx: OrderContext) -> dict[tuple[int, str], int]:
+    """Per object, how many the order received and gave away beyond the good parts its prints made, and
+    beyond all they made."""
+    awards: list[PartAttribution] = []
+    kept, received = order_parts(ctx, attribute(ctx, part_attributions=awards)[0])
+    hidden: dict[int, int] = defaultdict(int)
+    for pieces in not_awarded(ctx, awards):
+        for key in {ctx.object_of(part_id) for part_id in pieces.part_ids}:
+            hidden[key] += pieces.left
+    out = {}
+    for key in kept.keys() | received.keys():
+        out[(key, "good")] = received.get(key, 0) - kept.get(key, 0)
+        out[(key, "made")] = out[(key, "good")] - hidden[key]
+    return {key: short for key, short in out.items() if short > 0}
 
 
 def _check(row: LineState, request: LineRequest) -> None:

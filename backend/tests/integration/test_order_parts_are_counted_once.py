@@ -1,9 +1,10 @@
 """Whatever is done with an order's prints, no part of them is on the books twice, and none is lost.
 
-Two orders of two products that share a plate and its object, random steps through the doors a person
-has – a line is removed and another added too. After each, the free stock,
-the finished goods and what was issued hold no more than the prints made; when both orders are gone,
-they hold exactly that.
+Two orders of two products, random steps through the doors a person has – a line is removed and another
+added, defects are found and turn out a mistake. The two share a plate and its object, or have each a body of
+its own under one name and only a plate of something else in common. After each step the free stock, the
+finished goods and what was issued hold no more than the prints made; when no defect is left, both orders are
+gone and every print is counted into the stock, they hold exactly that.
 
 One step is left out, a rule of its own: a print from the free stock whose parts have been spent may still
 be filed under an order, and the shelf is corrected by hand (``part_stock.reverse_unfiled_print``)."""
@@ -15,6 +16,7 @@ import random
 import pytest
 from sqlalchemy import func, select
 
+from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.project_line import ProjectLine
 from backend.app.services import part_stock
 from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401
@@ -25,15 +27,15 @@ ORDERS = "/api/v1/projects"
 
 
 class Walk:
-    def __init__(self, shop: Shop, seed: int):
+    def __init__(self, shop: Shop, seed: int, relatives: bool):
         self.shop, self.client, self.db, self.pick = shop, shop.client, shop.db, random.Random(seed)
         self.made, self.issued, self.log = 0, 0, []
         self.orders: list[int] = []
         self.prints: list[int] = []
-        self.shops = [shop]
+        self.shops, self.relatives = [shop], relatives
 
     async def begin(self) -> None:
-        self.shops.append(await self.shop.second_product())
+        self.shops.append(await (self.shop.relative() if self.relatives else self.shop.second_product()))
         self.orders = [self.shop.order_id]
         customer = (await self.client.get(f"{ORDERS}/{self.shop.order_id}")).json()["customer_id"]
         answer = await self.client.post(f"{ORDERS}/", json={"name": "Second", "customer_id": customer})
@@ -66,7 +68,7 @@ class Walk:
         line = await self.line(order)
         does = self.pick.choice(
             ["print", "print", "receive", "receive", "bank", "reline", "unfile", "file", "quantity", "stock", "status"]
-            + ["add line", "remove line"]
+            + ["add line", "remove line", "defects"]
         )
         url = f"{ORDERS}/{order}"
         if does == "add line" or line is None:
@@ -74,9 +76,10 @@ class Walk:
         elif does == "remove line":
             await self.do("delete", f"{url}/lines/{line.id}")
         elif does == "print":
-            count, self.shop.order_id = self.pick.randint(1, 5), order
+            maker, count = self.pick.choice(self.shops), self.pick.randint(1, 5)
+            maker.order_id = order
             under = self.pick.choice([None, line.id])
-            self.prints.append(await self.shop.printed(count, under))
+            self.prints.append(await maker.printed(count, under))
             self.log.append((f"print {self.prints[-1]} of {count}", order, under))
             self.made += count
         elif does == "receive":
@@ -102,9 +105,16 @@ class Walk:
             archive = self.pick.choice(self.prints)
             if does == "unfile":
                 await self.do("patch", f"/api/v1/archives/{archive}", {"project_id": None})
+            elif does == "defects":
+                await self.finds(archive, self.pick.choice([0, 1, 2, 5]))
             elif does in ("file", "reline") and not await self.spent(archive):
                 body = {"archive_ids": [archive], "project_line_id": self.pick.choice([None, line.id])}
                 await self.do("post", f"{url}/add-archives", body)
+
+    async def finds(self, archive: int, bad: int) -> None:
+        made = await self.db.scalar(select(PrintArchivePart.quantity).where(PrintArchivePart.archive_id == archive))
+        await self.shop.defective(archive, min(bad, made))
+        self.log.append((f"defects of {archive}", min(bad, made)))
 
     async def set_status(self, url: str) -> None:
         """Reopened, or cancelled: with what is printed, exactly what the preview named goes."""
@@ -158,15 +168,21 @@ class Walk:
         return sum(part_stock.part_held(row) for parts in rows.values() for row in parts.values())
 
 
-@pytest.mark.parametrize("seed", range(12))
-async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int):
-    walk = Walk(shop, seed)
+@pytest.mark.parametrize("relatives", [False, True])
+@pytest.mark.parametrize("seed", range(16))
+async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int, relatives: bool):
+    walk = Walk(shop, seed, relatives)
     await walk.begin()
     for _ in range(30):
         await walk.step()
         walk.db.expire_all()
         assert await walk.on_the_books() <= walk.made, walk.story()
+    for archive in walk.prints:
+        await walk.finds(archive, 0)
     for order in walk.orders:
         await walk.do("delete", f"{ORDERS}/{order}", must=True)
+    for archive in walk.prints:
+        # One that left its order defective in full was never credited: a person counts it in.
+        await shop.count_into_stock(archive)
     walk.db.expire_all()
     assert await walk.on_the_books() == walk.made, walk.story()

@@ -73,14 +73,14 @@ describe('CancelOrderDialog', () => {
   it('says which prints the cancel leaves behind', async () => {
     shows({ uncounted_prints: 2 });
     open();
-    expect(await screen.findByText(/^Prints no line of the order counts: 2\. Their parts stay with it/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Prints with parts no line of the order counts: 2\. These parts stay with the order\./)).toBeInTheDocument();
     expect(await give()).toBeChecked();
   });
 
   it('says it where there is nothing else to give', async () => {
     shows({ parts: [], uncounted_prints: 1 });
     open();
-    expect(await screen.findByText(/^Prints no line of the order counts: 1\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^Prints with parts no line of the order counts: 1\./)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
