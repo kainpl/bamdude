@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, Str
 from sqlalchemy.orm import relationship
 
 from backend.app.core.database import Base
+from backend.app.models.channel_failure import ChannelFailureColumns
 
 
 class NotificationDigestQueue(Base):
@@ -112,7 +113,7 @@ PROVIDER_EVENT_DEFAULTS: dict[str, bool] = {
 }
 
 
-class NotificationProvider(Base):
+class NotificationProvider(ChannelFailureColumns, Base):
     """Model for notification providers (WhatsApp, ntfy, Pushover, etc.)."""
 
     __tablename__ = "notification_providers"
