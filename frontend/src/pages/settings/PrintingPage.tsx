@@ -18,6 +18,7 @@ import { useState, useEffect, useId } from 'react';
 import { PrintOptionsPreferencesPanel } from '../../components/settings/PrintOptionsPreferencesPanel';
 import { ArchivedPrintersPanel } from '../../components/settings/ArchivedPrintersPanel';
 import { StaggerGroupPickers } from '../../components/settings/StaggerGroupPickers';
+import { StaggerHoldWarning } from '../../components/settings/StaggerHoldWarning';
 import { StaggerLoads } from '../../components/settings/StaggerLoads';
 import { loadsUneven, MAX_LOAD } from '../../components/settings/staggerLoadRules';
 import { PrinterLocationsCard } from '../../components/settings/PrinterLocationsCard';
@@ -693,6 +694,8 @@ export function PrintingPage() {
                         <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green"></div>
                       </label>
                     </div>
+
+                    <StaggerHoldWarning settings={localSettings} printers={printers ?? []} />
 
                     {/* Strict mode for direct dispatches — block Print Now if no slot */}
                     <div className="flex items-center justify-between">

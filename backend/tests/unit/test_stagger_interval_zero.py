@@ -33,7 +33,7 @@ def test_the_schema_accepts_zero():
 async def test_the_scheduler_reads_zero_as_zero_not_as_the_default(monkeypatch, stored, expected_seconds):
     scheduler = PrintScheduler()
 
-    async def fake_bool(_db, key):
+    async def fake_bool(_db, key, default=False):
         return key == "stagger_enabled"
 
     async def fake_value(_db, key):

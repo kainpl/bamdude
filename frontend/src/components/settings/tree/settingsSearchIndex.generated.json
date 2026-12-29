@@ -1684,6 +1684,7 @@
     "settings.staggerLoads.title",
     "settings.staggerLoads.uneven",
     "settings.staggerLoads.unreadable",
+    "settings.staggerNothingHolds",
     "settings.staggerSplitByLocation",
     "settings.staggerSplitByLocationDescription",
     "settings.staggerSplitByTags",
