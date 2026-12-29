@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MergeChoice, MergeDifference, MergeOrder, ProductMergePreview } from '../../../api/client';
+import type { MergeChoice, MergeDifference, MergeOrder, MergeTaken, ProductMergePreview } from '../../../api/client';
 import { SectionLink } from '../../workshop/SectionLink';
 import { reasonText } from '../partBinding';
 
@@ -17,18 +17,33 @@ export function MergeChanges({ shown }: { shown: ProductMergePreview }) {
   const move = (before: MergeChoice[], after: MergeChoice[] | null, nothing?: string) => `${said(before, nothing)} → ${said(after ?? [], nothing)}`;
   const pcs = (count: number) => t('products.mergeProduct.pcs', { count });
 
+  const orderLink = (order: { project_id: number; code: string; name: string }) => (
+    <SectionLink to={`/projects/${order.project_id}`} target="_blank" className="text-bambu-green hover:underline">
+      {`${order.code} ${order.name}`}
+    </SectionLink>
+  );
+  const asks = (taken: MergeTaken) => (
+    <Aside>{t(taken.lines > 1 ? 'products.mergeProduct.asksTaken' : 'products.mergeProduct.asksTakenOne', { ...taken })}</Aside>
+  );
   const orderRow = (order: MergeOrder) => (
     <>
-      <SectionLink to={`/projects/${order.project_id}`} target="_blank" className="text-bambu-green hover:underline">
-        {`${order.code} ${order.name}`}
-      </SectionLink>
+      {orderLink(order)}
       {order.mode === 'parts'
         ? ` – ${t('products.mergeProduct.singleParts')}`
         : ` – ${move(order.before, order.after)} · ${pcs(order.quantity)}`}
       {order.plan_review && <Aside>{t('products.mergeProduct.planReview')}</Aside>}
-      {order.asks_taken && <Aside>{t('products.mergeProduct.asksTaken', order.asks_taken)}</Aside>}
+      {order.asks_taken && asks(order.asks_taken)}
     </>
   );
+  const orderRows = [
+    ...(orders ?? []).map(orderRow),
+    ...(shown.takes ?? []).map((order) => (
+      <>
+        {orderLink(order)}
+        {asks(order.asks_taken)}
+      </>
+    )),
+  ];
 
   const stockRows = [
     ...(stock ?? []).map((item) => `${item.code}: ${move(item.before, item.after)} · ${pcs(item.on_hand)}`),
@@ -48,6 +63,7 @@ export function MergeChanges({ shown }: { shown: ProductMergePreview }) {
     card.filled.length > 0 && t('products.mergeProduct.filled', { name: second.name, fields: names(card.filled) }),
     card.notes_added && t('products.mergeProduct.notesAdded'),
     card.attachments > 0 && t('products.mergeProduct.attachments', { count: card.attachments }),
+    card.missing > 0 && t('products.mergeProduct.missing', { count: card.missing }),
     card.dropped.length > 0 && t('products.mergeProduct.dropped', { fields: names(card.dropped) }),
   ].filter((row): row is string => row !== false);
   const pairRows = shown.pairs.flatMap(({ part, filled, dropped }) => [
@@ -78,12 +94,11 @@ export function MergeChanges({ shown }: { shown: ProductMergePreview }) {
         <Changes title={t('products.mergeProduct.about.orders')}>
           {orders === null ? (
             <p>{t(shown.orders_count > 0 ? 'products.mergeProduct.ordersHidden' : 'products.mergeProduct.noOrders', { count: shown.orders_count })}</p>
-          ) : orders.length === 0 ? (
-            <p>{t('products.mergeProduct.noOrders')}</p>
           ) : (
             <>
-              <Rows rows={orders.map(orderRow)} />
-              <p className="mt-1 text-bambu-gray">{t('products.mergeProduct.ordersKeep')}</p>
+              {orders.length === 0 && <p>{t('products.mergeProduct.noOrders')}</p>}
+              <Rows rows={orderRows} />
+              {orders.length > 0 && <p className="mt-1 text-bambu-gray">{t('products.mergeProduct.ordersKeep')}</p>}
             </>
           )}
         </Changes>

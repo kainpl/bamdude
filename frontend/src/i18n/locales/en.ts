@@ -11784,6 +11784,7 @@ export default {
       ordersKeep: 'What these orders are made of and how many they ask for stays as it is.',
       planReview: 'Its plan will ask to look at the plates again.',
       asksTaken: 'PrintArmy has {{taken}}, and the order will ask for {{ordered}}: BamDude will ask you which is right. Prints of both lines will count. To leave {{taken}} there, lower one of the lines.',
+      asksTakenOne: 'PrintArmy has {{taken}}, and the order will ask for {{ordered}}: BamDude will ask you which is right.',
       ordersHidden: 'Orders with it: {{count}}. You may not see them.',
       noOrders: 'No order has it',
       stockHidden: 'Positions of it: {{count}}. You may not see the stock.',
@@ -11807,6 +11808,7 @@ export default {
       pairDropped: '{{part}} – gone for good from “{{name}}”: {{fields}}',
       notesAdded: 'Its notes are added after the others',
       attachments: 'Attachments added: {{count}}',
+      missing: 'Files not found on the disk, so they will not come along: {{count}}',
       field: {
         description: 'description',
         designer: 'designer',

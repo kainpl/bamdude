@@ -88,10 +88,12 @@ class MergeChoiceOut(BaseModel):
 
 
 class MergeTakenOut(BaseModel):
-    """PrintArmy's number of a take, and what its order will ask for once both products are one."""
+    """PrintArmy's number of a take, and what its order will ask for once both products are one, by how many
+    lines."""
 
     taken: int
     ordered: int
+    lines: int
 
 
 class MergeOrderOut(BaseModel):
@@ -108,6 +110,15 @@ class MergeOrderOut(BaseModel):
     #: The order's working plan will ask to look at an entry again.
     plan_review: bool
     asks_taken: MergeTakenOut | None
+
+
+class MergeOrderAskOut(BaseModel):
+    """An order without the second product whose take was made for it."""
+
+    project_id: int
+    code: str
+    name: str
+    asks_taken: MergeTakenOut
 
 
 class MergeStockOut(BaseModel):
@@ -151,6 +162,8 @@ class MergeCardOut(BaseModel):
     dropped: list[str]
     notes_added: bool
     attachments: int
+    #: The second's pictures and documents that are not on the disk: nothing can take them along.
+    missing: int
 
 
 class MergePairOut(BaseModel):
@@ -196,6 +209,7 @@ class MergePreview(BaseModel):
     refusals: list[MergeRefusalOut]
     orders_count: int
     orders: list[MergeOrderOut] | None
+    takes: list[MergeOrderAskOut] | None
     stock_count: int
     stock: list[MergeStockOut] | None
     parts_stock: list[MergePartStockOut] | None

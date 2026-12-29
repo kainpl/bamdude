@@ -55,9 +55,9 @@ async def anything(_right) -> None:
     """A person with every right."""
 
 
-async def merge(db, first: int, second: int, **answers) -> Product:
+async def merge(db, first: int, second: int, seen: str | None = None, **answers) -> Product:
     said = MergeAnswers.model_validate(answers)
-    seen = product_merge.revision(*await product_merge.sides(db, first, second), said)
+    seen = seen or product_merge.revision(*await product_merge.sides(db, first, second), said)
     return await product_merge.merge(db, first, second, said, seen, actor=None, view=WorkshopView(), ask=anything)
 
 
@@ -445,6 +445,30 @@ async def test_only_what_is_there_is_promised(pictured, db_session):
     _, first, second, ids, _ = pictured
     shown = await preview(db_session, first.id, second.id, **answers_of(ids))
     assert len(second.attachments) == 3 and shown.card.attachments == 2
+    assert shown.card.missing == 2  # «b.png» and the photo of the sticker
+    (lid,) = shown.pairs
+    assert "picture" in lid.filled
+
+
+@pytest.mark.parametrize("name", ["їхнє.csv", "a photo"])
+async def test_a_file_that_went_since_is_told_again(pictured, db_session, name):
+    """The disk the second's folder is on may go away between the preview and the press."""
+    _, first, second, ids, _ = pictured
+    first_id, second_id = first.id, second.id
+    seen = await preview(db_session, first_id, second_id, **answers_of(ids))
+    if name == "a photo":
+        path = product_part_images_dir(second.id) / f"{'b' * 32}.png"
+    else:
+        row = next(a for a in second.attachments if a["original_name"] == name)
+        path = product_attachments_dir(second.id) / row["filename"]
+    path.unlink()
+    with pytest.raises(product_merge.MergeRefused) as no:
+        await merge(db_session, first_id, second_id, seen=seen.revision, **answers_of(ids))
+    assert (no.value.status, no.value.code) == (409, "merge_changed")
+    await db_session.rollback()
+    shown = await preview(db_session, first_id, second_id, **answers_of(ids))
+    (lid,) = shown.pairs
+    assert shown.card.missing == 3 and ("picture" in lid.filled) == (name != "a photo")
 
 
 async def test_a_failure_after_the_copy_leaves_both_as_they_were(pictured, db_session, monkeypatch):
@@ -489,12 +513,16 @@ async def test_what_a_pair_takes_and_what_is_lost(db_session):
         "lid.stl": {"print_params": {"walls": 4, "source": 1}},
         "cup.stl": {"image_source": "photo", "image_photo": photo(first.id, "d"), "print_params": {"walls": 4}},
         "same.stl": {"unit_price": 2.0, "print_params": {"walls": 2, "source": 1}},
+        "read.stl": {"print_params": {"walls": None, "source": 1}},  # read, and nothing was found
+        "kept.stl": {"print_params": {"walls": 2}},
     }
     of_second = {
         "Гвинт": {"unit_price": 3.5, "sourcing_url": "https://b.test", "remarks": "М3"},
         "lid.stl": {"image_source": "photo", "image_photo": photo(second.id, "a"), "print_params": {"walls": 6}},
         "cup.stl": {"image_source": "photo", "image_photo": photo(second.id, "b"), "unit_price": 1.0},
         "same.stl": {"unit_price": 2.0, "print_params": {"walls": 2, "source": 7}},
+        "read.stl": {"print_params": {"walls": 6, "source": 7}},
+        "kept.stl": {"print_params": {"walls": None, "source": 7}},
         "own.stl": {"unit_price": 9.0},
     }
     ours = {}
@@ -514,6 +542,7 @@ async def test_what_a_pair_takes_and_what_is_lost(db_session):
         (ours["Гвинт"], "Гвинт", ["remarks"], ["unit_price", "sourcing_url"]),
         (ours["lid.stl"], "lid.stl", ["picture"], ["print_params"]),
         (ours["cup.stl"], "cup.stl", ["unit_price"], ["picture"]),
+        (ours["read.stl"], "read.stl", ["print_params"], []),
     ]
     await merge(db, first_id, second_id)
     await part_images.drain()
@@ -523,21 +552,32 @@ async def test_what_a_pair_takes_and_what_is_lost(db_session):
     assert lid.print_params == {"walls": 4, "source": 1} and lid.image_source == "photo"
     assert cup.unit_price == 1.0 and cup.image_photo == f"{'d' * 32}.png"
     assert now["same.stl"].print_params == {"walls": 2, "source": 1}
+    assert now["read.stl"].print_params == {"walls": 6, "source": 7}
+    assert now["kept.stl"].print_params == {"walls": 2}
 
 
-async def test_a_pinned_picture_goes_with_its_file(db_session):
-    """The second's part shows an object a person picked on a plate; the first's lid had no picture chosen."""
+@pytest.mark.parametrize("ours", [None, 1, 2])
+async def test_a_pinned_picture_goes_with_its_file(db_session, ours):
+    """The second's part shows an object a person picked on a plate; the first's lid had no picture chosen, or
+    the same object, or another one."""
     db = db_session
     first, second = await product(db, "Перший"), await product(db, "Другий")
     lid, theirs = await part(db, first, "lid.stl"), await part(db, second, "lid.stl")
     file = await library_file(db, "a.gcode.3mf", [{"lid.stl": 1}], second.id)
     pin = (file.id, 1, 1)
-    theirs.image_source, (theirs.image_file_id, theirs.image_plate_index, theirs.image_identify_id) = "instance", pin
+    for one, at in ((theirs, 1), (lid, ours)):
+        if at is not None:
+            one.image_source, one.image_file_id, one.image_plate_index, one.image_identify_id = (
+                "instance",
+                file.id,
+                1,
+                at,
+            )
     await db.commit()
     lid_id = lid.id
-    (one,) = (await preview(db, first.id, second.id)).pairs
-    assert (one.filled, one.dropped) == (["picture"], [])
+    said = [(one.filled, one.dropped) for one in (await preview(db, first.id, second.id)).pairs]
+    assert said == {None: [(["picture"], [])], 1: [], 2: [([], ["picture"])]}[ours]
     await merge(db, first.id, second.id)
     lid = await db.get(ProductPart, lid_id, populate_existing=True)
     assert lid.image_source == "instance"
-    assert (lid.image_file_id, lid.image_plate_index, lid.image_identify_id) == pin
+    assert (lid.image_file_id, lid.image_plate_index, lid.image_identify_id) == (*pin[:2], ours or 1)

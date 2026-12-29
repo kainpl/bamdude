@@ -350,7 +350,10 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     if (printed) {
       if (extraNumber !== (base.extra_percent ?? 0)) data.extra_percent = extraNumber;
       if (ignoredNow !== base.ignored) data.ignored = ignoredNow;
-      if (!sameList(tokens, baseAliases)) data.aliases = tokens;
+      if (!sameList(tokens, baseAliases)) {
+        data.aliases = tokens;
+        data.aliases_seen = baseAliases;
+      }
     } else {
       if (unitPrice !== base.unit_price) data.unit_price = unitPrice;
       if ((url.trim() || null) !== base.sourcing_url) data.sourcing_url = url.trim() || null;

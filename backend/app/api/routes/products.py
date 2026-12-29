@@ -1633,6 +1633,16 @@ def _apply_aliases(parts, part: ProductPart, desired: list[str]) -> None:
     _apply_alias_change(lambda: set_aliases(parts, part, desired))
 
 
+def _edited_aliases(part: ProductPart, wanted: list[str], seen: list[str] | None) -> list[str]:
+    """What the part's names become when the list a person edited is no longer the one it has."""
+    if seen is None:
+        return wanted
+    now = part.aliases or []
+    return [name for name in now if name in wanted or name not in seen] + [
+        name for name in wanted if name not in seen and name not in now
+    ]
+
+
 async def _part(db: AsyncSession, product: Product, part_id: int) -> ProductPart:
     part = next((p for p in product.parts if p.id == part_id), None)
     if part is None:
@@ -1703,7 +1713,7 @@ async def update_part(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     product = await _get(db, product_id)
-    if data.model_fields_set & {"name", "extra_percent"}:
+    if data.model_fields_set & {"name", "extra_percent", "aliases"}:
         await product_gate.product_gate(db, [product.id])
         product = await _get(db, product_id, fresh=True)
     if data.model_fields_set & {"variant_option_ids", "variant_option_counts", "qty_per_unit", "ignored"}:
@@ -1779,11 +1789,12 @@ async def update_part(
             or await line_config.part_in_use(db, part.id)
         ):
             raise HTTPException(status_code=409, detail=_CANNOT_IGNORE)
-    for field_name in data.model_fields_set - {"aliases", "variant_option_ids", "variant_option_counts"}:
+    apart = {"aliases", "aliases_seen", "variant_option_ids", "variant_option_counts"}
+    for field_name in data.model_fields_set - apart:
         setattr(part, field_name, getattr(data, field_name))
     if data.aliases is not None:
         # The whole list, through the alias writers — never a bare setattr (A05, R04).
-        _apply_aliases(product.parts, part, data.aliases)
+        _apply_aliases(product.parts, part, _edited_aliases(part, data.aliases, data.aliases_seen))
     if new_key is not None:
         # The procurement rows reference the part ID, so nothing of the order
         # moves with the key — there is no migration here, only a stale value.

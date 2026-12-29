@@ -4239,7 +4239,14 @@ export interface MergeOrder {
   /** The order's plan will ask to look at an entry again. */
   plan_review: boolean;
   /** PrintArmy's number of the take, and what the order will ask for once both are one product. */
-  asks_taken: { taken: number; ordered: number } | null;
+  asks_taken: MergeTaken | null;
+}
+
+export interface MergeTaken {
+  taken: number;
+  ordered: number;
+  /** How many lines of the order ask for that. */
+  lines: number;
 }
 
 /** What a new order gets otherwise than before. */
@@ -4270,6 +4277,8 @@ export interface ProductMergePreview {
   refusals: { code: string; message: string }[];
   orders_count: number;
   orders: MergeOrder[] | null;
+  /** Orders without the second product whose take was made for it. */
+  takes: { project_id: number; code: string; name: string; asks_taken: MergeTaken }[] | null;
   stock_count: number;
   stock: { id: number; code: string; on_hand: number; before: MergeChoice[]; after: MergeChoice[] | null }[] | null;
   parts_stock: { part_id: number; name: string; first: number; second: number }[] | null;
@@ -4282,7 +4291,8 @@ export interface ProductMergePreview {
   }[];
   reads_as: string | null;
   files: { added: number; shared: number; folders: number };
-  card: { filled: string[]; dropped: string[]; notes_added: boolean; attachments: number };
+  /** `missing` – the second's files that are not on the disk. */
+  card: { filled: string[]; dropped: string[]; notes_added: boolean; attachments: number; missing: number };
   /** The parts of both: what one takes of the second's, and what of that one goes for good. */
   pairs: { part_id: number; part: string; filled: string[]; dropped: string[] }[];
   differences: MergeDifference[];
@@ -4390,6 +4400,8 @@ export interface ProductPartUpdate {
   ignored?: boolean;
   /** Absent or `null` — unchanged; a list — the whole list, own key kept (A05). */
   aliases?: string[] | null;
+  /** The list the person edited: what the part got since stays, what it lost since does not come back. */
+  aliases_seen?: string[];
 }
 
 export interface PlateYieldEntry {

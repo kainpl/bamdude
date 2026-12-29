@@ -179,6 +179,23 @@ async def test_a_name_of_a_part(beside, what):
     assert set(aliases) == {"lid.stl", "3388267_lid.stl"} | ({"старий ключ", "новий ключ"} if what == "add" else set())
 
 
+async def test_the_names_of_a_part_in_its_dialog(beside):
+    """The dialog saves the whole list; what the part got since it was opened stays, and what it lost does
+    not come back."""
+    lid = beside.parts["П:lid.stl"]
+    path = f"/api/v1/products/{beside.first}/parts/{lid}"
+    names = {"aliases": ["новий ключ", "зниклий ключ"], "aliases_seen": ["старий ключ", "зниклий ключ"]}
+    answer = await beside.client.patch(path, json=names)
+    assert beside.merged and answer.status_code == 200, answer.text
+    assert answer.json()["aliases"] == ["lid.stl", "3388267_lid.stl", "новий ключ"]
+
+
+async def test_the_names_of_a_part_of_the_one_that_goes(beside):
+    path = f"/api/v1/products/{beside.second}/parts/{beside.parts['Д:3388267_lid.stl']}"
+    answer = await beside.client.patch(path, json={"aliases": ["новий ключ"]})
+    assert beside.merged and answer.status_code == 404, answer.text
+
+
 async def test_the_pictures_of_a_product_drukarmy_has_made(beside, monkeypatch):
     """BamDude loads them behind the take's back; the product may have got another one's since."""
 

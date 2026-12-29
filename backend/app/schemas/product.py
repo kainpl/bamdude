@@ -213,6 +213,9 @@ class ProductPartUpdate(BaseModel):
     #: Absent or ``null`` — the aliases stay; a list — the whole list, own key kept
     #: (WS-13 E10 A05). Written beside the other fields, in the same transaction.
     aliases: list[Annotated[str, Field(max_length=512)]] | None = None
+    #: The list the person edited. With it, a name the part got since stays and one it lost since does
+    #: not come back: a merge of two products (or of two parts) may have come in between.
+    aliases_seen: list[Annotated[str, Field(max_length=512)]] | None = None
     #: The options this part is bound to, across the product's groups — the WHOLE set;
     #: ``[]`` for a part in every configuration (spec product-part-variant-combinations,
     #: rules 4, 16). Absent: unchanged. The route refuses an option of another product.

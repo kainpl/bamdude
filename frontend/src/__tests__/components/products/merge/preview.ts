@@ -53,13 +53,14 @@ export function preview(over: Partial<ProductMergePreview> = {}): ProductMergePr
         plan_review: false, asks_taken: null,
       },
     ],
+    takes: [],
     stock_count: 0,
     stock: [],
     parts_stock: [],
     skus: [],
     reads_as: 'W57872',
     files: { added: 3, shared: 0, folders: 1 },
-    card: { filled: [], dropped: ['description'], notes_added: true, attachments: 0 },
+    card: { filled: [], dropped: ['description'], notes_added: true, attachments: 0, missing: 0 },
     pairs: [{ part_id: 334, part: 'кришка', filled: ['unit_price', 'picture'], dropped: ['remarks'] }],
     differences: [
       {

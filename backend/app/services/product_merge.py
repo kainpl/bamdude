@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -47,6 +47,7 @@ from backend.app.schemas.product_merge import (
     MergeFilesOut,
     MergeGroupOut,
     MergeOptionOut,
+    MergeOrderAskOut,
     MergeOrderOut,
     MergePairOut,
     MergePartOut,
@@ -90,10 +91,10 @@ from backend.app.services.product_composition import (
     sliced_part_ids,
 )
 from backend.app.services.product_files import (
-    attachments_there,
     carry_attachments,
     effective_cover,
     forget_attachments,
+    missing_files,
     next_sort_order,
     sorted_attachments,
 )
@@ -171,6 +172,9 @@ class Reading:
     ledger: frozenset[int]  # its parts that have ever moved in stock
     plates: Sequence[Plate]
     facts: Mapping[str, Any]  # its half of the revision
+    # Of the one that goes, for these cannot go along: names of its files, and parts by their photo.
+    missing: Collection[str] = ()
+    without_photo: Collection[int] = ()
 
     @property
     def orders(self) -> set[int]:
@@ -188,7 +192,7 @@ async def sides(db: AsyncSession, first_id: int, second_id: int) -> tuple[Readin
     first, second = await _read(db, first_id), await _read(db, second_id)
     # A file of either may slice a part of the other: they will be files of one product.
     plates = [plate for plate in (*first.plates, *second.plates) if plate.file is not None]
-    return _with_sliced(first, plates), _with_sliced(second, plates)
+    return _with_sliced(first, plates), await _with_missing(_with_sliced(second, plates))
 
 
 async def _whole(db: AsyncSession, product_id: int) -> Product:
@@ -355,6 +359,13 @@ def _with_sliced(reading: Reading, plates: Iterable[Plate]) -> Reading:
     return replace(reading, side=side, facts={**reading.facts, "sliced": sorted(sliced)})
 
 
+async def _with_missing(reading: Reading) -> Reading:
+    """A disk that went away since the preview is news: what is on it would go with the product, unsaid."""
+    missing = sorted(await missing_files(reading.product))
+    without = sorted(await part_images.without_photo(reading.product.parts))
+    return replace(reading, missing=missing, without_photo=without, facts={**reading.facts, "gone": [missing, without]})
+
+
 def revision(first: Reading, second: Reading, answers: MergeAnswers) -> str:
     """Names what a preview was made of (the module's docstring says what is left out)."""
 
@@ -438,6 +449,7 @@ async def preview(
         for code, sentence in _refusals(first, second, done, view)
     ]
     needs = [right.value for right in second.rights if not await may(right)]
+    orders, takes = await _orders_out(db, first, second, m, told) if view.orders else (None, None)
     return MergePreview(
         first=_product_out(first),
         second=_product_out(second),
@@ -448,7 +460,8 @@ async def preview(
         problems=[MergeProblemOut(code=problem.code, field=problem.field) for problem in done.problems],
         refusals=refusals,
         orders_count=len(second.orders),
-        orders=await _orders_out(db, first, second, m, told) if view.orders else None,
+        orders=orders,
+        takes=takes,
         stock_count=len(second.items),
         stock=[_stock_out(item, *told(second.item_configs[item.id])) for item in second.items] if view.stock else None,
         parts_stock=_parts_stock_out(first, second, m) if view.stock else None,
@@ -465,7 +478,7 @@ async def preview(
         ],
         reads_as=_reads_as(first, second, done),
         files=_files_out(first, second),
-        card=_card_out(first.product, second.product, len(await attachments_there(second.product))),
+        card=_card_out(first.product, second),
         pairs=_pairs_out(first, second, m),
         differences=_differences_out(first, second, done, after),
         needs=needs,
@@ -498,11 +511,15 @@ def _product_out(reading: Reading) -> MergeProductOut:
 
 async def _orders_out(
     db: AsyncSession, first: Reading, second: Reading, m: MergeMap | None, told: Callable
-) -> list[MergeOrderOut]:
-    names = {
-        row.id: row.name
-        for row in await db.execute(select(Project.id, Project.name).where(Project.id.in_(second.orders)))
+) -> tuple[list[MergeOrderOut], list[MergeOrderAskOut]]:
+    """The second's lines; and the orders without one whose take would count the first's."""
+    asks = {
+        one.row.project_id: MergeTakenOut(taken=one.ask.theirs, ordered=one.ours, lines=one.lines)
+        for one in await drukarmy_sync.of_both(db, first.side.id, second.side.id)
+        if one.ask is not None
     }
+    told_of = second.orders | asks.keys()
+    names = dict((await db.execute(select(Project.id, Project.name).where(Project.id.in_(told_of)))).tuples().all())
     changed = _changed_plates(first, second, m) if m is not None else set()
     lines = {line.id for line in second.lines}
     plans = select(OrderWorkingPlan.id, OrderWorkingPlan.entries).where(OrderWorkingPlan.id.in_(second.orders))
@@ -511,12 +528,9 @@ async def _orders_out(
         for order, entries in (await db.execute(plans)).tuples()
         if any(entry["line_id"] in lines and entry["plate_id"] in changed for entry in entries or ())
     }
-    both = await drukarmy_sync.of_both(db, first.side.id, second.side.id)
-    asked = {row.project_id: (row, units) for row, units in both}
     out = []
     for line in second.lines:
         was, will = told(second.line_configs[line.id]) if line.mode == "product" else ([], None if m is None else [])
-        row, units = asked.get(line.project_id, (None, 0))
         out.append(
             MergeOrderOut(
                 project_id=line.project_id,
@@ -528,10 +542,14 @@ async def _orders_out(
                 before=was,
                 after=will,
                 plan_review=line.project_id in review,
-                asks_taken=None if row is None else MergeTakenOut(taken=row.reserved or row.asked, ordered=units),
+                asks_taken=asks.get(line.project_id),
             )
         )
-    return out
+    takes = [
+        MergeOrderAskOut(project_id=order, code=code_for("order", order), name=names[order], asks_taken=asks[order])
+        for order in sorted(asks.keys() - second.orders)
+    ]
+    return out, takes
 
 
 def _stock_out(item: StockItem, was: list[MergeChoiceOut], will: list[MergeChoiceOut] | None) -> MergeStockOut:
@@ -559,23 +577,26 @@ def _files_out(first: Reading, second: Reading) -> MergeFilesOut:
     return MergeFilesOut(added=len(theirs - ours), shared=len(theirs & ours), folders=len(folders[1] - folders[0]))
 
 
-def _card_out(first: Product, second: Product, attachments: int) -> MergeCardOut:
+def _card_out(first: Product, goes: Reading) -> MergeCardOut:
+    second = goes.product
     said = [
         (name, getattr(first, field) or None, getattr(second, field) or None) for name, field in CARD_FIELDS.items()
     ]
-    kept = {entry["filename"] for entry in second.attachments or ()}
+    kept = {entry["filename"] for entry in sorted_attachments(second)}.difference(goes.missing)
     cover = (effective_cover(first), effective_cover(second))
     filled = [name for name, ours, theirs in said if theirs and not ours]
     dropped = [name for name, ours, theirs in said if theirs and ours and theirs != ours]
-    if cover[1] and not cover[0]:
-        filled.append("cover")
-    elif cover[1] and cover[1] not in kept:
-        dropped.append("cover")
+    if cover[1] and cover[1] not in goes.missing:
+        if not cover[0]:
+            filled.append("cover")
+        elif cover[1] not in kept:
+            dropped.append("cover")
     return MergeCardOut(
         filled=filled,
         dropped=dropped,
         notes_added=bool(second.notes),
-        attachments=attachments,
+        attachments=len(kept),
+        missing=len(goes.missing) + len(goes.without_photo),
     )
 
 
@@ -584,7 +605,7 @@ def _pairs_out(first: Reading, second: Reading, m: MergeMap | None) -> list[Merg
         return []
     ours = {part.id: part for part in first.product.parts}
     pairs = [(ours[m.parts[part.id]], part) for part in second.product.parts if m.parts[part.id] != part.id]
-    told = [(part, *_of_the_other(part, theirs)) for part, theirs in pairs]
+    told = [(part, *_of_the_other(part, theirs, second.without_photo)) for part, theirs in pairs]
     return [
         MergePairOut(part_id=part.id, part=part.name, filled=filled, dropped=dropped)
         for part, filled, dropped in told
@@ -592,19 +613,14 @@ def _pairs_out(first: Reading, second: Reading, m: MergeMap | None) -> list[Merg
     ]
 
 
-def _of_the_other(ours: ProductPart, theirs: ProductPart) -> tuple[list[str], list[str]]:
+def _of_the_other(
+    ours: ProductPart, theirs: ProductPart, without_photo: Collection[int]
+) -> tuple[list[str], list[str]]:
     """What the part of both takes of the second's, and what of it goes for good."""
-    filled, dropped = [], []
-    for name in _PART_FIELDS:
-        own, other = getattr(ours, name), getattr(theirs, name)
-        if _is_said(other) and not _is_said(own):
-            filled.append(name)
-        elif _is_said(other) and _said(other) != _said(own):
-            dropped.append(name)
-    if theirs.image_source != "auto" and ours.image_source == "auto":
-        filled.append("picture")
-    elif theirs.image_source == "photo":
-        dropped.append("picture")
+    said = {name: (_said(getattr(ours, name)), _said(getattr(theirs, name))) for name in _PART_FIELDS}
+    said["picture"] = (_picture(ours), None if theirs.id in without_photo else _picture(theirs))
+    filled = [name for name, (own, other) in said.items() if _is_said(other) and not _is_said(own)]
+    dropped = [name for name, (own, other) in said.items() if _is_said(other) and _is_said(own) and other != own]
     return filled, dropped
 
 
@@ -613,8 +629,17 @@ def _is_said(value: Any) -> bool:
 
 
 def _said(value: Any) -> Any:
-    """Print parameters are the same wherever they were read."""
-    return {name: one for name, one in value.items() if name != "source"} if isinstance(value, dict) else value
+    """Print parameters are the same wherever they were read, and a file may have had none."""
+    if not isinstance(value, dict):
+        return value
+    return {name: one for name, one in value.items() if name != "source" and _is_said(one)}
+
+
+def _picture(part: ProductPart) -> tuple | None:
+    """What a person chose for it to show."""
+    if part.image_source == "auto":
+        return None
+    return part.image_photo, part.image_file_id, part.image_plate_index, part.image_identify_id
 
 
 def _differences_out(first: Reading, second: Reading, done: MergePlan, names: _Names) -> list[MergeDifferenceOut]:
@@ -682,7 +707,7 @@ async def merge(
     and that comes before the gate, so they are asked for again behind it."""
 
     async def takes() -> list[int]:
-        return [row.da_id for row, _ in await drukarmy_sync.of_both(db, first_id, second_id)]
+        return [one.row.da_id for one in await drukarmy_sync.of_both(db, first_id, second_id)]
 
     held = await takes()
     await db.commit()  # nobody waits for a transaction that waits for PrintArmy
@@ -749,7 +774,7 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
         await line_config.capture(db, product.id)
     done = done.numbered(await product_variants.absorb(db, done))
     m = done.map
-    pictures = await _merge_parts(db, kept, gone, done)
+    pictures = await _merge_parts(db, kept, second, done)
     await product_skus.absorb(db, m, done.skus)
     twins = await product_sync.absorb(db, m)
     await drukarmy_catalog.absorb(db, m, done.codes)
@@ -790,21 +815,21 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
 
 
 async def _merge_parts(
-    db: AsyncSession, kept: Product, gone: Product, done: MergePlan
+    db: AsyncSession, kept: Product, second: Reading, done: MergePlan
 ) -> list[tuple[ProductPart, ProductPart]]:
     """The parts of both become the first's, with the kits of the plan. Answers the second's parts with those
     that have their pictures now."""
     ours = {part.id: part for part in kept.parts}
     after = max((part.sort_order or 0 for part in kept.parts), default=-1)
     moved, pictures = [], []
-    for part in sorted(gone.parts, key=lambda part: (part.sort_order or 0, part.id)):
+    for part in sorted(second.product.parts, key=lambda part: (part.sort_order or 0, part.id)):
         if (into := done.map.parts[part.id]) == part.id:
             after += 1
             part.product_id, part.sort_order = kept.id, after
             moved.append(part)
             pictures.append((part, part))
             continue
-        filled, _ = _of_the_other(ours[into], part)
+        filled, _ = _of_the_other(ours[into], part, second.without_photo)
         if part.kind == "printed":  # a purchased part has no names of objects
             merge_parts(ours[into], part)
         for name in filled:

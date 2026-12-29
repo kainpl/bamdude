@@ -270,11 +270,26 @@ describe('what will change', () => {
   const [order] = preview().orders!;
 
   it('an order whose take PrintArmy counts by one of them: the number, the prints and the way back', async () => {
-    const dialog = await openOn(preview({ orders: [{ ...order, asks_taken: { taken: 17, ordered: 27 }, plan_review: true }] }));
+    const dialog = await openOn(preview({ orders: [{ ...order, asks_taken: { taken: 17, ordered: 27, lines: 2 }, plan_review: true }] }));
     expect(dialog).toHaveTextContent('PrintArmy has 17, and the order will ask for 27: BamDude will ask you which is right.');
     expect(dialog).toHaveTextContent('Prints of both lines will count.');
     expect(dialog).toHaveTextContent('To leave 17 there, lower one of the lines.');
     expect(dialog).toHaveTextContent('Its plan will ask to look at the plates again.');
+  });
+
+  it('an order that has only the one that stays, and a take of the one that goes', async () => {
+    const take = { project_id: 25, code: 'OR-0025', name: 'Запит 57475', asks_taken: { taken: 17, ordered: 20, lines: 1 } };
+    const dialog = await openOn(preview({ orders: [], orders_count: 0, takes: [take] }));
+    expect(dialog).toHaveTextContent('No order has it');
+    expect(within(dialog).getByRole('link', { name: 'OR-0025 Запит 57475' })).toHaveAttribute('href', '/projects/25');
+    expect(dialog).toHaveTextContent('PrintArmy has 17, and the order will ask for 20: BamDude will ask you which is right.');
+    expect(dialog).not.toHaveTextContent('both lines');
+  });
+
+  it('files that are not on the disk', async () => {
+    const card = { ...preview().card, attachments: 1, missing: 2 };
+    const dialog = await openOn(preview({ card }));
+    expect(dialog).toHaveTextContent('Files not found on the disk, so they will not come along: 2');
   });
 
   it('orders and stock nobody may see are only counted', async () => {

@@ -236,7 +236,13 @@ async def test_the_preview_of_the_owners_case(twins):
     assert (shown["stock_count"], shown["stock"], shown["parts_stock"]) == (0, [], [])
     assert (shown["skus"], shown["reads_as"]) == ([], None)
     assert shown["files"] == {"added": 0, "shared": 0, "folders": 0}
-    assert shown["card"] == {"filled": [], "dropped": ["description"], "notes_added": False, "attachments": 0}
+    assert shown["card"] == {
+        "filled": [],
+        "dropped": ["description"],
+        "notes_added": False,
+        "attachments": 0,
+        "missing": 0,
+    }
     (difference,) = shown["differences"]
     assert (difference["kind"], difference["part_id"], difference["part"]) == ("count", twins.screw, "Гвинт М3")
     assert (difference["was"], difference["will"]) == (0, 4)
@@ -271,7 +277,13 @@ async def test_everything_of_the_second_is_named(twins):
         ("W1-OLD", [], None, "place_taken"),
     ]
     assert shown["files"] == {"added": 1, "shared": 1, "folders": 0}
-    assert shown["card"] == {"filled": ["license"], "dropped": ["designer"], "notes_added": True, "attachments": 0}
+    assert shown["card"] == {
+        "filled": ["license"],
+        "dropped": ["designer"],
+        "notes_added": True,
+        "attachments": 0,
+        "missing": 0,
+    }
     assert shown["can_merge"] is True
 
 
@@ -449,12 +461,19 @@ async def test_an_order_with_both(twins):
     await ordered(db, twins.first, 3, order=twins.order)
     other, _ = await ordered(db, twins.second, 2, name="Без узяття")
     take = DrukArmyTake(
-        da_id=57474, request_id=1021, project_id=twins.order.id, line_id=twins.line.id, asked=17, reserved=17, agreed=17
+        da_id=57474,
+        request_id=1021,
+        project_id=twins.order.id,
+        line_id=twins.line.id,
+        asked=17,
+        reserved=17,
+        agreed=17,
+        da_state="accepted",
     )
     db.add(take)
     await db.commit()
     shown = {one["project_id"]: one for one in (await twins.preview())["orders"]}
-    assert shown[twins.order.id]["asks_taken"] == {"taken": 17, "ordered": 20}
+    assert shown[twins.order.id]["asks_taken"] == {"taken": 17, "ordered": 20, "lines": 2}
     assert shown[other.id]["asks_taken"] is None
 
     # A take of a third product does not count these lines.

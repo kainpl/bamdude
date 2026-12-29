@@ -534,6 +534,13 @@ async def _photos_present(parts: Iterable[ProductPart]) -> dict[int, bool]:
     return await disk(lambda: {pid: path.is_file() for pid, path in wanted.items()})  # one owned hop (D16, D21)
 
 
+async def without_photo(parts: Iterable[ProductPart]) -> set[int]:
+    """The parts whose chosen photo is not on the disk."""
+    chosen = [part for part in parts if part.image_source == "photo"]
+    present = await _photos_present(chosen)
+    return {part.id for part in chosen if not present.get(part.id)}
+
+
 def _effective(part: ProductPart, snap: _Snapshot, present: dict[int, bool]) -> _Effective | None:
     photo = _photo_path(part)
     if photo is not None and present.get(part.id):

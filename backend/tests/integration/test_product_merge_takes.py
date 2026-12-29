@@ -41,6 +41,16 @@ async def beside(db, project: int, product: int, quantity: int) -> int:
     return line.id
 
 
+async def as_parts(db, project: int, two: Two) -> None:
+    """The first in an order as single parts."""
+    (part,) = two.parts.values()
+    line = ProjectLine(project_id=project, product_id=two.first, quantity=1, mode="parts")
+    db.add(line)
+    await db.flush()
+    await line_config.seed_line(db, line, choices=None, counts={part: 3}, unsliced_ok=True)
+    await db.commit()
+
+
 class Two:
     """A take of 17 with its order, and the product it is to go into."""
 
@@ -102,11 +112,50 @@ async def test_a_take_that_could_be_of_either_asks(two):
     await beside(db, kept.project, two.first, 240)
     assert await drukarmy_sync.product_of(db, await kept.row()) is None
     shown = await preview(db, two.first, two.second, parts=two.parts)
-    assert [(o.asks_taken.taken, o.asks_taken.ordered) for o in shown.orders] == [(17, 257)]
+    (order,) = shown.orders
+    assert order.asks_taken.model_dump() == {"taken": 17, "ordered": 257, "lines": 2} and shown.takes == []
     await two.merged()
     assert await two.number() == (None, None, None)
     await kept.passes(2 * ROUND)
     assert kept.there.puts == [] and await kept.asks() == (257, None)
+
+
+@pytest.mark.parametrize("quantity", [20, 17])
+async def test_a_line_a_person_put_in_place_of_the_takes(two, quantity):
+    """The draft's line was deleted and the person's own product ordered instead. The take counts nothing here,
+    for its files are the draft's; after the merge they are the person's, and so is the line."""
+    kept, db = two.kept, two.kept.db  # noqa: F811
+    (line,) = await kept.lines()
+    await beside(db, kept.project, two.first, quantity)
+    gone = await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
+    assert gone.status_code in (200, 204), gone.text
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == []
+    shown = await preview(db, two.first, two.second, parts=two.parts)
+    asked = [{"taken": 17, "ordered": 20, "lines": 1}] if quantity == 20 else []  # one number is no question
+    assert shown.orders == [] and [one.asks_taken.model_dump() for one in shown.takes] == asked
+    assert [one.project_id for one in shown.takes] == [kept.project] * len(asked)
+    await two.merged()
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == []
+    assert await kept.asks() == ((20, 17) if quantity == 20 else None)
+
+
+async def test_a_take_of_either_beside_a_line_of_parts(two):
+    """A take that could be of either again, with the first only as parts: they are no units, but they are why
+    nobody could tell whose the take is."""
+    kept, db = two.kept, two.kept.db  # noqa: F811
+    db.add(DrukArmyProduct(product_id=two.first, code="W9"))
+    await db.execute(update(DrukArmyTake).values(line_id=None, files=None, da_variant_id=None))
+    await as_parts(db, kept.project, two)
+    await kept.sets(25)
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == []
+    (order,) = (await preview(db, two.first, two.second, parts=two.parts)).orders
+    assert order.asks_taken.model_dump() == {"taken": 17, "ordered": 25, "lines": 1}
+    await two.merged()
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == [] and await kept.asks() == (25, 17)
 
 
 @pytest.mark.parametrize("other", ["elsewhere", "as parts"])
@@ -115,12 +164,7 @@ async def test_an_order_with_one_goes_on(two, other):
     if other == "elsewhere":
         await ordered(db, two.first, 240)
     else:  # a line of parts is no unit of the product
-        (part,) = two.parts.values()
-        line = ProjectLine(project_id=kept.project, product_id=two.first, quantity=1, mode="parts")
-        db.add(line)
-        await db.flush()
-        await line_config.seed_line(db, line, choices=None, counts={part: 3}, unsliced_ok=True)
-        await db.commit()
+        await as_parts(db, kept.project, two)
     await two.merged()
     assert (await two.number())[0] == 17
     await kept.passes(3)

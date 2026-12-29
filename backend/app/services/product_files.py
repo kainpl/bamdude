@@ -325,13 +325,13 @@ async def add_attachment(
     return entry
 
 
-async def attachments_there(product: Any) -> list[dict]:
-    """The attachments whose file is on the disk."""
-    directory, listed = product_attachments_dir(product.id), sorted_attachments(product)
+async def missing_files(product: Any) -> set[str]:
+    """The stored names of its attachments and its cover that are not on the disk."""
+    directory = product_attachments_dir(product.id)
+    listed = {*(entry["filename"] for entry in _rows(product)), product.cover_image_filename} - {None, ""}
     if not listed:
-        return []
-    there = await disk(lambda: {path.name for path in directory.iterdir()} if directory.is_dir() else set())
-    return [entry for entry in listed if entry["filename"] in there]
+        return listed
+    return listed - await disk(lambda: {path.name for path in directory.iterdir()} if directory.is_dir() else set())
 
 
 def _copy_attachments(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
