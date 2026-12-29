@@ -1,5 +1,5 @@
-"""Which code may ask for a STEP picture (spec §3, plan A5 negative callsites): the shared upload and the ZIP door
-through ``_queue_step_thumbnail``, and the explicit button. MakerWorld's save, the archive, the printer's files,
+"""Which code may ask for a STEP picture (spec §3, plan A5 negative callsites): the shared upload and a new version
+of a file through ``render_picture``, the ZIP door through ``_queue_step_thumbnail``, and the explicit button. MakerWorld's save, the archive, the printer's files,
 the Virtual Printer, calibration and the scanner never do — a new caller has to be decided, not drift in."""
 
 from __future__ import annotations
@@ -11,8 +11,12 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[2] / "app"
 
 ALLOWED_QUEUE_CALLERS = {
-    ("api/routes/library.py", "store_library_upload"),
+    ("api/routes/library.py", "render_picture"),
     ("api/routes/library.py", "extract_zip_file"),
+}
+ALLOWED_PICTURE_CALLERS = {
+    ("api/routes/library.py", "store_library_upload"),
+    ("services/library_versions.py", "write_version"),
 }
 ALLOWED_ENQUEUE_MODULES = {"api/routes/library.py", "api/routes/library_thumbnail_jobs.py"}
 
@@ -32,7 +36,7 @@ NEGATIVE_DOORS = (
 )
 
 
-_SCANNED_CALLS = frozenset({"_queue_step_thumbnail", "enqueue"})
+_SCANNED_CALLS = frozenset({"_queue_step_thumbnail", "render_picture", "enqueue"})
 
 
 @functools.cache
@@ -63,8 +67,9 @@ def _calls(name: str) -> frozenset[tuple[str, str]]:
     return _callers()[name]
 
 
-def test_only_the_shared_upload_and_the_zip_door_ask_for_a_new_files_picture():
+def test_only_the_shared_upload_a_version_and_the_zip_door_ask_for_a_new_files_picture():
     assert set(_calls("_queue_step_thumbnail")) == ALLOWED_QUEUE_CALLERS
+    assert set(_calls("render_picture")) == ALLOWED_PICTURE_CALLERS
 
 
 def test_only_the_doors_and_the_button_enqueue_a_step_job():
@@ -96,7 +101,7 @@ def test_the_negative_doors_never_name_the_step_jobs():
 
 
 def _asks_for_a_step_picture(text: str) -> bool:
-    return "library_preview_jobs" in text or "_queue_step_thumbnail" in text
+    return any(asks in text for asks in ("library_preview_jobs", "_queue_step_thumbnail", "render_picture("))
 
 
 def test_the_import_core_asking_for_a_step_picture_would_be_caught():
