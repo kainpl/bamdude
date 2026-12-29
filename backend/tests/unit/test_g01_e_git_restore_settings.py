@@ -179,6 +179,8 @@ async def test_all_frozen_destinations_refuse_new_route_and_keep_ordinary_prefer
         "spoolman_url": "http://elsewhere",
         "orcaslicer_api_url": "http://elsewhere:3003",
         "bambu_studio_api_url": "http://elsewhere:3001",
+        "slicer_source_orcaslicer": "installed",
+        "slicer_source_bambu_studio": "installed",
         "external_url": "http://elsewhere",
         "docker_compose_dir": "D:/elsewhere",
         "local_backup_path": "D:/elsewhere",
@@ -192,7 +194,7 @@ async def test_all_frozen_destinations_refuse_new_route_and_keep_ordinary_prefer
     }
     tally = await apply(db_session, values)
     assert tally.restored == 1
-    assert next(n for n in tally.notes if n["code"] == "settingsDestinationSkipped")["params"]["count"] == 11
+    assert next(n for n in tally.notes if n["code"] == "settingsDestinationSkipped")["params"]["count"] == 13
     rows = {
         r.key: r.value for r in (await db_session.execute(select(Settings).where(Settings.key.in_(values)))).scalars()
     }

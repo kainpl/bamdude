@@ -118,6 +118,9 @@ ADMIN_SETTING_FIELDS = frozenset(
         "spoolman_sync_mode",
         "orcaslicer_api_url",
         "bambu_studio_api_url",
+        # Which program BamDude runs, on Windows with the system's rights.
+        "slicer_source_orcaslicer",
+        "slicer_source_bambu_studio",
         "obico_enabled",
         "obico_ml_url",
         "obico_snapshot_base_url",
@@ -339,6 +342,17 @@ async def _apply_mqtt_runtime(db: AsyncSession, *, smart_plug_only: bool = False
             await mqtt_relay.smart_plug_service.configure(mqtt_settings)
         else:
             await mqtt_relay.configure(mqtt_settings)
+
+
+async def _apply_slicer_sources(db: AsyncSession) -> None:
+    """Start and stop the installed slicers' services as the committed settings choose; waits for neither."""
+    from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_routing import installed_slicers
+
+    try:
+        local_slicers.apply(await installed_slicers(db))
+    except Exception:  # the settings are saved; a slice asks for its slicer again
+        logger.exception("The installed slicers' services could not follow the settings")
 
 
 async def _apply_external_url(db: AsyncSession) -> None:
@@ -924,6 +938,9 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
 
         obico_history.set_enabled(bool(update_data["obico_save_detections"]))
 
+    if {"use_slicer_api", "slicer_source_orcaslicer", "slicer_source_bambu_studio"} & update_data.keys():
+        await _apply_slicer_sources(db)
+
     if any(key.startswith("octoeverywhere_") for key in update_data | (actions or {})):
         from backend.app.services.octoeverywhere_detection import octoeverywhere_detection_service
 
@@ -1065,6 +1082,7 @@ async def reset_settings(
     async with spoolman_source_changes.owning(db) as change:
         await change.wait_before_anchor(db, enabled=DEFAULT_SETTINGS.spoolman_enabled)
         await _reset_settings(db, change)
+    await _apply_slicer_sources(db)
     await _apply_mqtt_runtime(db)
     return await get_settings(db=db, _=None)
 

@@ -87,7 +87,7 @@ def start_gcode_is_missing(content: bytes, *, export_3mf: bool) -> bool:
     return _START_GCODE_MARKER not in _as_text(settings["machine_start_gcode"])
 
 
-def missing_start_gcode_message(printer_preset_name: str) -> str:
+def missing_start_gcode_message(printer_preset_name: str, *, installed: bool = False) -> str:
     """The 502 body for a slice that came back without its start G-code.
 
     Names the sidecar because that is where the fix is: BamDude sends the
@@ -99,7 +99,15 @@ def missing_start_gcode_message(printer_preset_name: str) -> str:
     same one the process-settings panel's ``sidecar_outdated`` copy makes. They
     pull a published image; we build ours from the fork's GitHub URL, so
     "update the image" names an action our operator does not have.
+
+    ``installed``: a slicer installed on this computer, whose service is BamDude's own and never out of date.
     """
+    if installed:
+        return (
+            f"The slicer on this computer returned a file with no printer start G-code for '{printer_preset_name}'. "
+            "Printing it would heat the printer and extrude nothing, so it was not saved. Update the slicer, or "
+            "pick another printer preset."
+        )
     return (
         f"The slicer returned a file with no printer start G-code for '{printer_preset_name}'. "
         "Printing it would heat the printer and extrude nothing, so it was not saved. "
@@ -180,6 +188,6 @@ def unresolved_filament_message(slots: list[int], preset_names: list[str]) -> st
         f"The slicer could not resolve the filament preset for {', '.join(parts)}, so those slots "
         "were sliced with its built-in defaults (PLA, 200 C) instead of the preset's own settings. "
         "The file was kept, but check the temperatures before printing. This usually means the "
-        "slicer sidecar's bundled profiles do not contain the preset that was picked - updating "
-        "the sidecar image, or picking a preset from its own bundled list, resolves it."
+        "slicer's bundled profiles do not contain the preset that was picked - updating the slicer "
+        "(its sidecar image), or picking a preset from its own bundled list, resolves it."
     )

@@ -18,7 +18,7 @@ import psutil
 import pytest
 
 from backend.app.services.local_slicer import discovery, generation, orca_presets, runtime
-from backend.app.services.local_slicer.bundle import Bundle
+from backend.app.services.local_slicer.bundle import Bundle, verified_bundle
 from backend.app.services.local_slicer.discovery import Installed, Missing
 from backend.app.services.local_slicer.generation import Generation, StartFailed
 from backend.app.services.local_slicer.runtime import LocalSlicers
@@ -105,7 +105,7 @@ class TestGeneration:
         assert list((tmp_path / "дані ферми" / "run").iterdir()) == []
 
     async def test_another_service_behind_the_port_is_refused(self, make):
-        service = make(bundle=Bundle(make()._bundle.path, 10, "0" * 40))
+        service = make(bundle=Bundle(make().bundle.path, 10, "0" * 40))
         with pytest.raises(StartFailed, match="health check"):
             await service.start()
 
@@ -149,7 +149,7 @@ class StandIn:
     fails = 0
 
     def __init__(self, root, kind, found, **facts):
-        self.kind, self.installed, self.facts = kind, found, facts
+        self.kind, self.installed, self.facts, self.bundle = kind, found, facts, facts["bundle"]
         self.client = generation.LocalClient("token")
         self.base_url, self.alive, self.exit_code, self.tail = None, False, None, "node said why"
         self.stopped = 0
@@ -376,8 +376,11 @@ class TestRuntime:
             "checked_version": runtime.checked_version("orcaslicer"),
             "downloaded_bytes": None,
             "restarts": 0,
+            "sidecar_version": None,
         }
         assert StandIn.made == []  # looking starts nothing
+        await slicers.target("bambu_studio")
+        assert (await slicers.status("bambu_studio"))["sidecar_version"] == verified_bundle().sidecar_version
         there.found = Missing("not_found")
         assert (await slicers.status("orcaslicer"))["state"] == "not_found"
 

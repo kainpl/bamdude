@@ -782,6 +782,14 @@ class AppSettings(BaseModel):
             "Empty string falls back to the BAMBU_STUDIO_API_URL env default."
         ),
     )
+    slicer_source_orcaslicer: Literal["sidecar", "installed"] = Field(
+        default="sidecar",
+        description="Where OrcaSlicer runs: 'sidecar' at its address, or 'installed' on the computer BamDude runs on.",
+    )
+    slicer_source_bambu_studio: Literal["sidecar", "installed"] = Field(
+        default="sidecar",
+        description="Where Bambu Studio runs: 'sidecar' at its address, or 'installed' on the computer BamDude runs on.",
+    )
     # How long to keep waiting on a slice that is not finishing. Measured
     # against the sidecar's progress channel, not total elapsed time — a heavy
     # model can legitimately slice for half an hour, and a wall-clock ceiling
@@ -1240,6 +1248,16 @@ class AppSettingsUpdate(BaseModel):
     use_slicer_api: bool | None = None
     orcaslicer_api_url: str | None = None
     bambu_studio_api_url: str | None = None
+    slicer_source_orcaslicer: Literal["sidecar", "installed"] | None = None
+    slicer_source_bambu_studio: Literal["sidecar", "installed"] | None = None
+
+    @field_validator("slicer_source_orcaslicer", "slicer_source_bambu_studio")
+    @classmethod
+    def slicer_source_not_null(cls, value):
+        if value is None:
+            raise ValueError("Where a slicer runs cannot be null")
+        return value
+
     slicer_stall_timeout_minutes: int | None = Field(default=None, ge=1, le=240)
     prometheus_enabled: bool | None = None
     prometheus_token: str | None = None

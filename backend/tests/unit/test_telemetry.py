@@ -148,3 +148,18 @@ async def test_the_features_report_each_failure_detector_by_its_own_flag(db_sess
 
     assert features["obico"] is (obico == "true")
     assert features["octoeverywhere"] is (octoeverywhere == "true")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("slicing", "source", "said"),
+    [("true", "installed", True), ("true", "sidecar", False), ("false", "installed", False)],
+)
+async def test_the_features_say_whether_an_installed_slicer_is_used(db_session, slicing, source, said):
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "use_slicer_api", slicing)
+    await set_setting(db_session, "slicer_source_orcaslicer", source)
+    features = await telemetry._features(db_session)
+    assert features["slicer_installed"] is said
+    assert features["slicer_api"] is (slicing == "true")

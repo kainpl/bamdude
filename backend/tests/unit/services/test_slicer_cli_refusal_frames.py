@@ -116,13 +116,11 @@ async def test_a_calibrations_coded_refusal_is_our_sentence_alone(monkeypatch, p
     assert translate_sentence(str(error), "uk") == f"{UK[BED]} Слайсер каже: «{WORDS}»"
 
 
-async def test_another_sidecar_failure_keeps_its_frame_in_ukrainian(monkeypatch, printer_factory, db_session):
-    failure = SlicerApiServerError("Slicer sidecar unreachable")
+async def test_another_slicer_failure_keeps_its_frame_in_ukrainian(monkeypatch, printer_factory, db_session):
+    failure = SlicerApiServerError("The slicer does not answer")
     error = await _calibration_refused(monkeypatch, printer_factory, db_session, failure)
-    assert str(error) == "Slicer sidecar failed for calibration slice: Slicer sidecar unreachable"
-    assert (
-        translate_sentence(str(error), "uk") == "Сайдкар слайсера не нарізав калібрування: Сайдкар слайсера недоступний"
-    )
+    assert str(error) == "The slicer failed on the calibration slice: The slicer does not answer"
+    assert translate_sentence(str(error), "uk") == "Слайсер не нарізав калібрування: Слайсер не відповідає"
 
 
 async def test_a_slice_jobs_unexpected_failure_reads_in_the_readers_language(async_client: AsyncClient):
@@ -143,6 +141,6 @@ async def test_a_slice_jobs_unexpected_failure_reads_in_the_readers_language(asy
 def test_the_catalog_scanner_finds_both_frames():
     found = catalog_tool.scan()
     assert "Unexpected error: {}" in found
-    assert "Slicer sidecar failed for calibration slice: {}" in found
+    assert "The slicer failed on the calibration slice: {}" in found
     assert UK["Unexpected error: {}"] == "Непередбачена помилка: {}"
-    assert UK["Slicer sidecar failed for calibration slice: {}"] == "Сайдкар слайсера не нарізав калібрування: {}"
+    assert UK["The slicer failed on the calibration slice: {}"] == "Слайсер не нарізав калібрування: {}"

@@ -4500,7 +4500,10 @@ async def _run_slicer_with_fallback(
             request.printer_preset.id,
             "3mf" if request.export_3mf else "gcode",
         )
-        raise HTTPException(status_code=502, detail=missing_start_gcode_message(request.printer_preset.id))
+        raise HTTPException(
+            status_code=502,
+            detail=missing_start_gcode_message(request.printer_preset.id, installed=target.source == "installed"),
+        )
 
     # A filament preset the sidecar's bundle cannot resolve is not an error
     # there — the CLI inherits nothing and slices with its own defaults, so a

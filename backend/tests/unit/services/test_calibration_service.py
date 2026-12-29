@@ -1978,7 +1978,7 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
         )
 
     conflict = parent({"spec": {"bed_type": "Engineering Plate"}, "bed_type": "Cool Plate", "slicer": None})
-    with pytest.raises(ValueError, match="Slicer sidecar failed"):
+    with pytest.raises(ValueError, match="The slicer failed on the calibration slice"):
         await service._start_flow_rate_stage2(db=db_session, parent=conflict)
     assert seen["builder"] == [(2, "Engineering Plate")]
     assert seen["cli"] == ["Engineering Plate"]

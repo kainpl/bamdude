@@ -126,30 +126,37 @@ class SlicerTarget:
         return (self.source, self.kind, self.version if self.source == "installed" else self.base_url)
 
 
-#: Why an installed slicer cannot slice now, and what to do about it.
-INSTALLED_REFUSALS: dict[SlicerState, str] = {
-    "starting": "the slicer installed on this computer is still starting. Try again in a moment.",
-    "restarting": "the slicer installed on this computer is starting again after a failure. Try again in a minute.",
-    "presets_downloading": "its presets are still being downloaded. Try again in a few minutes.",
+#: Why an installed slicer cannot slice now, and what to do about it. ``{}`` is the slicer's name.
+INSTALLED_REFUSALS = {
+    "starting": "{} on this computer is still starting. Try again in a moment.",
+    "restarting": "{} on this computer is starting again after a failure. Try again in a minute.",
+    "presets_downloading": (
+        "The presets for {} on this computer are still being downloaded. Try again in a few minutes."
+    ),
     "presets_failed": (
-        "its presets could not be downloaded. An administrator can try again in Settings \u2192 Slicing."
+        "The presets for {} on this computer could not be downloaded. "
+        "An administrator can try again in Settings \u2192 Slicing."
     ),
     "not_found": (
-        "it is not installed on the computer BamDude runs on. "
+        "{} is not installed on the computer BamDude runs on. "
         "Install it for all users, or choose the sidecar in Settings \u2192 Slicing."
     ),
     "unsafe_location": (
-        "it is installed where any user of the computer could replace it, so BamDude does not run it. "
+        "{} is installed where any user of the computer could replace it, so BamDude does not run it. "
         "Install it in Program Files."
     ),
-    "too_old": "the installed version is too old for BamDude. Update it.",
-    "runtime_missing": "BamDude's own Node.js is missing. Update or reinstall BamDude.",
-    "failed": "the slicer installed on this computer does not start. BamDude's log says why.",
+    "too_old": "{} on this computer is too old for BamDude. Update it.",
+    "runtime_missing": "{} on this computer cannot run: BamDude's own Node.js is missing. Update or reinstall BamDude.",
+    "failed": "{} on this computer does not start. BamDude's log says why.",
     "unsupported_here": (
-        "BamDude cannot use an installed slicer on this system, only on Windows without Docker. "
+        "{} can be used from the computer itself only when BamDude runs on Windows without Docker. "
         "Choose the sidecar in Settings \u2192 Slicing."
     ),
 }
+
+
+def installed_refusal(kind: SlicerKind, state: str) -> str:
+    return INSTALLED_REFUSALS.get(state, INSTALLED_REFUSALS["failed"]).format(slicer_label(kind))
 
 
 def refuse_unready(target: SlicerTarget) -> None:
@@ -163,12 +170,14 @@ def refuse_unready(target: SlicerTarget) -> None:
         )
     if target.source == "installed":
         if target.base_url is None:
-            message = (
-                f"{slicer_label(target.kind)}: {INSTALLED_REFUSALS.get(target.state, INSTALLED_REFUSALS['failed'])}"
-            )
             raise HTTPException(
                 status_code=503,
-                detail={"error": "slicer_not_ready", "state": target.state, "slicer": target.kind, "message": message},
+                detail={
+                    "error": "slicer_not_ready",
+                    "state": target.state,
+                    "slicer": target.kind,
+                    "message": installed_refusal(target.kind, target.state),
+                },
             )
         return
     if target.base_url is None:
@@ -176,7 +185,7 @@ def refuse_unready(target: SlicerTarget) -> None:
             status_code=400,
             detail=(
                 f"{slicer_label(target.kind)} API URL is empty -- configure it in Settings → "
-                "Profiles → Slicer API, or pick a different slicer in the Slice modal."
+                "Slicing, or pick a different slicer in the Slice dialog."
             ),
         )
 

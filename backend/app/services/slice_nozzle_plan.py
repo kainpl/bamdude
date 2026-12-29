@@ -59,9 +59,7 @@ FLOW_UNKNOWN_REFUSAL = "A nozzle flow named in the request is unknown to the sli
 MAP_LENGTH_REFUSAL = "The filament map needs one entry per filament"
 MAP_PROFILE_REFUSAL = "A filament side can be picked only for a printer profile with two extruders and no nozzle rack"
 SIDECAR_OUTDATED_REFUSAL = "The slicer sidecar is too old for this slice's nozzle plan – rebuild the slicer containers."
-SIDECAR_UNAVAILABLE_REFUSAL = (
-    "The slicer sidecar did not answer its health check, so the nozzle plan could not be sent."
-)
+SIDECAR_UNAVAILABLE_REFUSAL = "The slicer did not answer its health check, so the nozzle plan could not be sent."
 
 
 def flow_name(flow_class: str | None) -> str | None:

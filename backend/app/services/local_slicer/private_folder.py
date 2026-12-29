@@ -3,6 +3,9 @@
 The Windows installer lets every user of the computer change BamDude's data folder, while its service works there with
 the system's rights. A link put in the way would make the service delete or write somewhere else, and a file put there
 would be believed. So the services' folder does not inherit those rights, and one that does is not used.
+
+Only this folder is judged, not the ones above: who can put another data folder in BamDude's place has its database
+and accounts already, and that is the installer's to close.
 """
 
 from __future__ import annotations

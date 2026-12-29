@@ -314,7 +314,7 @@ async def _clone_roots(
             failure = "source preset content unavailable"
         else:
             content = await _resolve_bundled_content(db, base_preset.name) if base_preset else None
-            failure = "slicer sidecar unavailable – created without content"
+            failure = "slicer unavailable – created without content"
         if content is None:
             roots.append(ClonedRoot(pid, printer_name, None, None, failure))
             warnings.append(f"{printer_name}: {failure}")

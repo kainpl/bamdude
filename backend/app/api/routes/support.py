@@ -640,8 +640,16 @@ async def _collect_slicer_api_info() -> dict:
     ``info["settings"]`` (already redacted by the time the integrations
     block runs — ``*_api_url`` matches the ``url`` keyword filter, so
     pinging that value crashes httpx). Upstream Bambuddy #1312 (+ follow-up).
+
+    A slicer chosen from this computer is asked for its state instead of an
+    address; its folder stays out of the bundle.
     """
+    from backend.app.services.local_slicer.bundle import BundleMismatch, verified_bundle
+    from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_routing import SLICER_KINDS, slicer_source
+
     async with async_session() as db:
+        sources = {kind: await slicer_source(db, kind) for kind in SLICER_KINDS}
         keys_we_need = (
             "use_slicer_api",
             "preferred_slicer",
@@ -656,10 +664,10 @@ async def _collect_slicer_api_info() -> dict:
     bs_url = bs_db or (settings.bambu_studio_api_url or "").strip()
     oc_url = oc_db or (settings.slicer_api_url or "").strip()
 
-    bs_health = await _fetch_slicer_health(bs_url)
-    oc_health = await _fetch_slicer_health(oc_url)
+    bs_health = None if sources["bambu_studio"] == "installed" else await _fetch_slicer_health(bs_url)
+    oc_health = None if sources["orcaslicer"] == "installed" else await _fetch_slicer_health(oc_url)
 
-    return {
+    info = {
         "enabled": (raw.get("use_slicer_api", "false") or "false").lower() == "true",
         "preferred": raw.get("preferred_slicer", ""),
         # URL-source accounting helps triage: was the URL set in the DB,
@@ -671,6 +679,19 @@ async def _collect_slicer_api_info() -> dict:
         "bambu_studio_version": bs_health.get("version") if bs_health else None,
         "orcaslicer_version": oc_health.get("version") if oc_health else None,
     }
+    for kind, source in sources.items():
+        info[f"{kind}_source"] = source
+        if source == "installed":
+            status = await local_slicers.status(kind)
+            info[f"{kind}_version"] = status["version"]
+            for fact in ("state", "reason", "checked_version", "restarts"):
+                info[f"{kind}_{fact}"] = status[fact]
+    if "installed" in sources.values():
+        try:
+            info["service_version"] = (await asyncio.to_thread(verified_bundle)).sidecar_version
+        except BundleMismatch as exc:
+            info["service_version"] = str(exc)
+    return info
 
 
 def _get_container_memory_limit() -> int | None:

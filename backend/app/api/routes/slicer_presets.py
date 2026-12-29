@@ -29,7 +29,7 @@ from backend.app.api.routes.orca_cloud import (
     _build_authenticated_service as _build_orca_service,
     _load_credentials as _load_orca_credentials,
 )
-from backend.app.core.auth import require_permission
+from backend.app.core.auth import RequireAdmin, require_permission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.local_preset import LocalPreset
@@ -57,6 +57,7 @@ from backend.app.services.slicer_api import (
     SlicerApiError,
     SlicerApiUnavailableError,
 )
+from backend.app.services.slicer_routing import SlicerKind
 from backend.app.utils import filament_catalog
 from backend.app.utils.printer_models import PRINTER_MODEL_MAP
 from backend.app.utils.slicer_strings import first_slicer_string, slicer_strings
@@ -820,7 +821,7 @@ async def get_slicer_health(
     """Probe a sidecar's ``GET /health`` endpoint and return its status.
 
     Used by the SliceModal radio to dim an unreachable slicer option and
-    by Settings → Profiles → Slicer API to render a green/red indicator
+    by Settings → Slicing to render a green/red indicator
     next to each URL field. ``slicer`` must be ``orcaslicer`` or
     ``bambu_studio``.
 
@@ -837,8 +838,14 @@ async def get_slicer_health(
       is empty, the sidecar is unreachable, or it replied non-2xx. URL
       is included so the modal can show "BambuStudio at <url> unreachable".
 
-    Cached 30 s per ``(slicer, resolved_url)`` to keep the modal-render
-    poll off the wire under fast clicks.
+    ``source`` says which of the two it is. For the slicer installed on this
+    computer (``installed``) the answer has no address; it has the ``state``,
+    the ``version``, the ``checked_version`` this BamDude was checked with, the
+    ``downloaded_bytes`` of presets on their way and the ``restarts`` of its
+    service, which is a sidecar of our own (``sidecar_version``).
+
+    A sidecar's answer is cached 30 s per ``(slicer, resolved_url)`` to keep
+    the modal-render poll off the wire under fast clicks.
     """
     import time
 
@@ -847,12 +854,19 @@ async def get_slicer_health(
     from backend.app.services import slicer_api
     from backend.app.services.slicer_routing import resolve_slicer, slicer_label
 
-    target = await resolve_slicer(db, slicer_override=slicer)
+    target = await resolve_slicer(db, slicer_override=slicer, wait=False)
     chosen, api_url = target.kind, target.base_url
     if chosen is None:
         raise HTTPException(status_code=400, detail=f"Unknown slicer: '{slicer}'.")
+    if target.source == "installed":
+        return await _installed_health(chosen)
     if not api_url:
-        return {"healthy": False, "error": f"{slicer_label(chosen)} API URL is not configured.", "url": None}
+        return {
+            "healthy": False,
+            "source": "sidecar",
+            "error": f"{slicer_label(chosen)} API URL is not configured.",
+            "url": None,
+        }
 
     cache_key = (chosen, api_url)
     now = time.monotonic()
@@ -881,8 +895,61 @@ async def get_slicer_health(
     except httpx.RequestError as exc:
         payload = {"healthy": False, "url": api_url, "error": f"sidecar unreachable: {type(exc).__name__}"}
 
+    payload["source"] = "sidecar"
     _health_cache[cache_key] = (now, payload)
     return payload
+
+
+async def _installed_health(kind: SlicerKind) -> dict:
+    from backend.app.i18n.api_errors import refusal_language, translate_sentence
+    from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_routing import installed_refusal
+
+    status = await local_slicers.status(kind)
+    # Found and chosen, but nothing has asked for it yet: the first slice starts it.
+    state = "starting" if status["state"] == "available" else status["state"]
+    facts = ("reason", "version", "checked_version", "downloaded_bytes", "restarts", "sidecar_version")
+    health = {key: status[key] for key in facts}
+    health |= {"healthy": state == "ready", "source": "installed", "url": None, "state": state}
+    if state != "ready":
+        health["error"] = translate_sentence(installed_refusal(kind, state), refusal_language())
+    return health
+
+
+async def _slicer_sources(db: AsyncSession) -> dict:
+    from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_routing import SLICER_KINDS, slicer_source
+
+    return {
+        kind: {"source": await slicer_source(db, kind), "installed": await local_slicers.status(kind)}
+        for kind in SLICER_KINDS
+    }
+
+
+@router.get("/sources", dependencies=[RequireAdmin()])
+async def get_slicer_sources(
+    db: AsyncSession = Depends(get_db),
+    _: User | None = Depends(require_permission(Permission.SETTINGS_READ)),
+) -> dict:
+    """Where each slicer runs, and the one installed on this computer whether it is chosen or not.
+
+    ``installed.state`` is ``available`` for a slicer that was found and is not chosen, else what its service is
+    doing. The only answer that names the program's folder.
+    """
+    return await _slicer_sources(db)
+
+
+@router.post("/sources/rescan", dependencies=[RequireAdmin()])
+async def rescan_slicer_sources(
+    db: AsyncSession = Depends(get_db),
+    _: User | None = Depends(require_permission(Permission.SETTINGS_UPDATE)),
+) -> dict:
+    """Look for the installed slicers again, and try once more with one that had given up."""
+    from backend.app.services.local_slicer.runtime import local_slicers
+
+    await db.commit()  # it may take seconds: no transaction waits with it
+    await local_slicers.rescan()
+    return await _slicer_sources(db)
 
 
 @router.get("/preview-progress/{request_id}")
@@ -909,14 +976,14 @@ async def get_preview_slice_progress(
 
     target = await resolve_slicer(db)
     if target.base_url is None:
-        raise HTTPException(status_code=503, detail="No slicer sidecar configured")
+        raise HTTPException(status_code=503, detail="No slicer is ready")
     try:
         async with target.service() as service:
             snapshot = await service.progress(request_id)
     except SlicerApiUnavailableError:
         # Sidecar unreachable: surface as 503 instead of 500 so the
         # frontend's poller can keep trying without flagging a hard error.
-        raise HTTPException(status_code=503, detail="Slicer sidecar unreachable") from None
+        raise HTTPException(status_code=503, detail="The slicer does not answer") from None
     if snapshot is None:
         raise HTTPException(status_code=404, detail="Progress unavailable")
     return snapshot

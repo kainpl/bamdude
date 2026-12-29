@@ -348,6 +348,7 @@ class LocalSlicers:
             "checked_version": checked_version(kind),
             "downloaded_bytes": slicer.downloaded if slicer else None,
             "restarts": slicer.restarts if slicer else 0,
+            "sidecar_version": slicer.current.bundle.sidecar_version if slicer and slicer.current else None,
         }
 
     async def shutdown(self) -> None:

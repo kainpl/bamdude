@@ -126,7 +126,7 @@ async def test_an_installed_slicer_that_is_not_ready_is_refused_and_never_replac
     assert (refused.value.detail["state"], refused.value.detail["slicer"]) == ("too_old", "orcaslicer")
     # Inside a slice job the same refusal is its sentence, not a printed dict.
     assert http_exception_to_job_error(refused.value).detail == refused.value.detail["message"]
-    assert refused.value.detail["message"].startswith("OrcaSlicer: ")
+    assert refused.value.detail["message"] == "OrcaSlicer on this computer is too old for BamDude. Update it."
 
 
 def test_every_state_has_its_sentence():

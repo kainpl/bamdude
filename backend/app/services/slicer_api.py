@@ -25,7 +25,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 import httpx
 
@@ -267,7 +267,7 @@ def sidecar_is_outdated(version: int | None) -> bool:
 
 # Fallback for callers with no DB session to read the setting from (and for
 # tests). The user-facing value is ``slicer_stall_timeout_minutes`` under
-# Settings → General → Slicer.
+# Settings → Slicing.
 DEFAULT_SLICE_STALL_TIMEOUT_SECONDS = 15 * 60.0
 
 # How often the progress poller ticks — and therefore the granularity of the
@@ -276,7 +276,7 @@ _PROGRESS_POLL_INTERVAL = 1.0
 
 
 async def get_stall_timeout_seconds(db) -> float:
-    """Read ``slicer_stall_timeout_minutes`` (Settings → General → Slicer).
+    """Read ``slicer_stall_timeout_minutes`` (Settings → Slicing).
 
     Falls back to the default on anything unparseable rather than raising: a
     settings row nobody can explain must not be the reason a print does not
@@ -378,12 +378,12 @@ def _preset_unresolved_payload(response: httpx.Response) -> dict | None:
     return payload
 
 
-def _raise_if_preset_unresolved(response: httpx.Response) -> None:
+def _raise_if_preset_unresolved(response: httpx.Response, *, installed: bool = False) -> None:
     """Refuse the slice in words the operator can act on.
 
     ⚠️ The sidecar's own ``message`` is not forwarded: it is English, written
     for a log, and would reach the Slice dialog untranslated inside "Slicer
-    rejected input (422): …". The two sentences below are catalog entries
+    rejected input (422): …". The sentences below are catalog entries
     (``api_errors_uk.json``), built from the answer's FIELDS — never by
     parsing its text.
     """
@@ -399,14 +399,21 @@ def _raise_if_preset_unresolved(response: httpx.Response) -> None:
         # A "Standard" pick is a stub naming the stock preset twice, so the
         # preset itself is what this slicer does not have.
         raise SlicerPresetUnresolvedError(
-            f"The preset '{parent}' is not among the slicer's profiles, so nothing was sliced. "
+            f"The preset '{parent}' is not among the profiles of the slicer on this computer, so nothing was "
+            "sliced. Pick another preset, or update the slicer if it belongs to a newer version."
+            if installed
+            else f"The preset '{parent}' is not among the slicer's profiles, so nothing was sliced. "
             "Pick another preset, or rebuild the slicer containers if it belongs to a newer slicer version.",
             preset=preset,
             missing_parent=parent,
             category=category,
         )
     raise SlicerPresetUnresolvedError(
-        f"The preset '{preset}' cannot be sliced: its parent preset '{parent}' is not among the slicer's "
+        f"The preset '{preset}' cannot be sliced: its parent preset '{parent}' is not among the profiles of the "
+        "slicer on this computer, so nothing was sliced. Pick another preset, or update the slicer if the parent "
+        "belongs to a newer version."
+        if installed
+        else f"The preset '{preset}' cannot be sliced: its parent preset '{parent}' is not among the slicer's "
         "profiles, so nothing was sliced. Pick another preset, or rebuild the slicer containers if the "
         "parent belongs to a newer slicer version.",
         preset=preset,
@@ -479,7 +486,13 @@ _UPLOAD_TOO_LARGE_MARKERS = (
 _CONFIGURABLE_CAP_MARKERS = ("upload limit", "max_model_upload_mb")
 
 
-def _upload_size_rejection(response: httpx.Response, model_size_bytes: int | None) -> str | None:
+#: The largest model the service of an installed slicer takes: it holds the file in memory (local_slicer/generation).
+INSTALLED_MODEL_LIMIT_MB = 512
+
+
+def _upload_size_rejection(
+    response: httpx.Response, model_size_bytes: int | None, *, installed: bool = False
+) -> str | None:
     """An explanation if the sidecar refused the upload as oversized, else None.
 
     ⚠️ The 500 case is matched STRICTLY — the body has to be *only* multer's
@@ -496,24 +509,28 @@ def _upload_size_rejection(response: httpx.Response, model_size_bytes: int | Non
     elif not any(marker in lowered for marker in _UPLOAD_TOO_LARGE_MARKERS):
         return None
 
-    size = f"{model_size_bytes / (1024 * 1024):.0f} MB " if model_size_bytes else ""
+    size = f" ({model_size_bytes / (1024 * 1024):.0f} MB)" if model_size_bytes else ""
+    if installed:
+        return (
+            f"The model file{size} is too large for the slicer on this computer: "
+            f"BamDude hands it files of up to {INSTALLED_MODEL_LIMIT_MB} MB."
+        )
     # Both variants must rule out the layers people reach for first, because
     # those are the ones that look like they should apply.
-    common = (
-        f"The slicer sidecar refused the {size}model file as too large. The limit lives inside "
-        "the sidecar container, so it is neither a BamDude setting nor a reverse-proxy one – "
-        "raising 'client_max_body_size' or a proxy body limit will not change it."
-    )
-
     if any(marker in lowered for marker in _CONFIGURABLE_CAP_MARKERS):
         return (
-            f"{common} Raise it by setting MAX_MODEL_UPLOAD_MB in slicer-api/.env and rebuilding "
-            f"the service. Sidecar said: {detail}"
+            f"The slicer sidecar refused the model file{size} as too large. The limit lives inside the sidecar "
+            "container, so it is neither a BamDude setting nor a reverse-proxy one – raising "
+            "'client_max_body_size' or a proxy body limit will not change it. Raise it by setting "
+            f"MAX_MODEL_UPLOAD_MB in slicer-api/.env and rebuilding the service. Sidecar said: {detail}"
         )
     return (
-        f"{common} This sidecar image predates the reachable cap – rebuild it with "
-        "'cd slicer-api/ && docker compose --profile all build && docker compose --profile all "
-        f"up -d', which adds MAX_MODEL_UPLOAD_MB for going higher. Sidecar said: {detail}"
+        f"The slicer sidecar refused the model file{size} as too large. The limit lives inside the sidecar "
+        "container, so it is neither a BamDude setting nor a reverse-proxy one – raising "
+        "'client_max_body_size' or a proxy body limit will not change it. This sidecar image predates the "
+        "reachable cap – rebuild it with 'cd slicer-api/ && docker compose --profile all build && docker "
+        "compose --profile all up -d', which adds MAX_MODEL_UPLOAD_MB for going higher. "
+        f"Sidecar said: {detail}"
     )
 
 
@@ -604,6 +621,7 @@ def _handle_slice_response(
     model_size_bytes: int | None = None,
     plate: int | None = None,
     name_plate: bool = False,
+    installed: bool = False,
 ) -> SliceResult:
     """Turn a sidecar ``/slice`` response into a validated ``SliceResult``.
 
@@ -648,10 +666,10 @@ def _handle_slice_response(
     # SlicerInputError rather than SlicerApiServerError is what stops the
     # library route retrying the identical oversized upload with embedded
     # settings — a second slow conversion for a guaranteed same answer.
-    oversized = _upload_size_rejection(response, model_size_bytes)
+    oversized = _upload_size_rejection(response, model_size_bytes, installed=installed)
     if oversized:
         raise SlicerInputError(oversized)
-    _raise_if_preset_unresolved(response)
+    _raise_if_preset_unresolved(response, installed=installed)
     if response.status_code == 413:
         # A 413 almost never comes from the slicer itself — it is a reverse
         # proxy capping the multipart upload (model + profiles). Name the layer
@@ -674,6 +692,11 @@ def _handle_slice_response(
         # Only a small body is worth quoting back; a large non-ZIP blob is
         # noise in a toast and is already in the log above when it was a 4xx.
         detail = _format_sidecar_error(response) if len(content) <= 500 else ""
+        if installed:
+            raise SlicerApiServerError(
+                f"The slicer on this computer returned a file that is not a valid 3MF ({len(content)} bytes). "
+                "Usually it ended without writing its result; slice again."
+            )
         raise SlicerApiServerError(
             f"Slicer sidecar returned HTTP {response.status_code} but the body is not a valid "
             f"3MF ({len(content)} bytes). This usually means a misconfigured sidecar, an "
@@ -732,19 +755,25 @@ class _Liveness:
     def elapsed(self) -> float:
         return time.monotonic() - self.started_at
 
-    def timeout_message(self) -> str:
+    def timeout_message(self, *, installed: bool = False) -> str:
         minutes = self.window_seconds / 60
         if self.progress_supported:
             return (
                 f"The slicer stopped reporting progress for {minutes:.0f} minutes "
                 f"(slicing had been running for {self.elapsed() / 60:.0f} minutes). "
-                "Raise 'Slicer stall timeout' under Settings → General → Slicer if this model "
+                "Raise 'Slicer stall timeout' under Settings → Slicing if this model "
                 "legitimately needs longer between progress updates."
+            )
+        if installed:
+            return (
+                f"Slicing did not finish within {minutes:.0f} minutes. The slicer on this computer does not report "
+                "its progress, so the whole slice is timed. Raise 'Slicer stall timeout' under Settings → Slicing "
+                "if the model needs longer."
             )
         return (
             f"Slicing did not finish within {minutes:.0f} minutes, and this sidecar does not "
             "report progress, so there was no way to tell a slow model from a stalled one. "
-            "Raise 'Slicer stall timeout' under Settings → General → Slicer, or update the "
+            "Raise 'Slicer stall timeout' under Settings → Slicing, or update the "
             "sidecar to a version that reports progress."
         )
 
@@ -804,15 +833,26 @@ class SlicerApiService:
     async def __aexit__(self, *_: object) -> None:
         await self.close()
 
+    def _raise_unreachable(self, exc: httpx.RequestError) -> NoReturn:
+        reason = _transport_error_reason(exc)
+        if self.installed:
+            raise SlicerApiUnavailableError(f"The slicer on this computer does not answer: {reason}") from exc
+        raise SlicerApiUnavailableError(f"Slicer sidecar unreachable: {reason}") from exc
+
+    def _raise_refused(self, path: str, response: httpx.Response) -> NoReturn:
+        if self.installed:
+            raise SlicerApiUnavailableError(f"The slicer on this computer answered {response.status_code} to {path}")
+        raise SlicerApiUnavailableError(f"Slicer sidecar {path} returned {response.status_code}")
+
     async def health(self) -> dict:
         """``GET /health`` — used to surface a clear "sidecar offline" error
         before accepting a slice request from the user."""
         try:
             response = await self._client.get(f"{self.base_url}/health", timeout=10.0)
         except httpx.RequestError as exc:
-            raise SlicerApiUnavailableError(f"Slicer sidecar unreachable: {_transport_error_reason(exc)}") from exc
+            self._raise_unreachable(exc)
         if response.status_code >= 400:
-            raise SlicerApiUnavailableError(f"Slicer sidecar /health returned {response.status_code}")
+            self._raise_refused("/health", response)
         return response.json()
 
     async def health_version(self, timeout: float = 10.0) -> tuple[bool, int | None]:
@@ -844,7 +884,7 @@ class SlicerApiService:
                 return None
             return response.json()
         except (httpx.RequestError, ValueError) as exc:
-            raise SlicerApiUnavailableError(f"Slicer sidecar progress could not be read: {type(exc).__name__}") from exc
+            raise SlicerApiUnavailableError(f"The slicer's progress could not be read: {type(exc).__name__}") from exc
 
     async def list_bundled_profiles(self) -> dict:
         """``GET /profiles/bundled`` — return the slicer's stock profiles by slot.
@@ -863,9 +903,9 @@ class SlicerApiService:
         try:
             response = await self._client.get(f"{self.base_url}/profiles/bundled", timeout=10.0)
         except httpx.RequestError as exc:
-            raise SlicerApiUnavailableError(f"Slicer sidecar unreachable: {_transport_error_reason(exc)}") from exc
+            self._raise_unreachable(exc)
         if response.status_code >= 400:
-            raise SlicerApiUnavailableError(f"Slicer sidecar /profiles/bundled returned {response.status_code}")
+            self._raise_refused("/profiles/bundled", response)
         return response.json()
 
     async def _poll_progress(
@@ -993,7 +1033,7 @@ class SlicerApiService:
                         liveness.silent_for(),
                         "available" if liveness.progress_supported else "unavailable",
                     )
-                    raise SlicerTimeoutError(liveness.timeout_message())
+                    raise SlicerTimeoutError(liveness.timeout_message(installed=self.installed))
                 # Re-check at poll granularity so a progress update landing
                 # mid-wait extends the deadline promptly.
                 done, _pending = await asyncio.wait({post_task}, timeout=min(remaining, self.progress_poll_interval))
@@ -1009,7 +1049,7 @@ class SlicerApiService:
         try:
             return post_task.result()
         except httpx.RequestError as exc:
-            raise SlicerApiUnavailableError(f"Slicer sidecar unreachable: {_transport_error_reason(exc)}") from exc
+            self._raise_unreachable(exc)
 
     async def resolve_profile(self, profile_json: str, category: str) -> "ResolvedProfile":
         """``POST /profiles/resolve`` — flatten a preset's ``inherits:`` chain.
@@ -1042,7 +1082,7 @@ class SlicerApiService:
                 timeout=15.0,
             )
         except httpx.RequestError as exc:
-            raise SlicerApiUnavailableError(f"Slicer sidecar unreachable: {_transport_error_reason(exc)}") from exc
+            self._raise_unreachable(exc)
 
         if response.status_code == 404:
             # ⚠️ Sidecar predates the endpoint. Not an error, and specifically
@@ -1174,6 +1214,7 @@ class SlicerApiService:
         response = await self._post_slice(files=files, data=data, request_id=request_id, on_progress=on_progress)
         return _handle_slice_response(
             response,
+            installed=self.installed,
             export_3mf=export_3mf,
             model_size_bytes=len(model_bytes),
             plate=plate,
@@ -1236,6 +1277,7 @@ class SlicerApiService:
         response = await self._post_slice(files=files, data=data, request_id=request_id, on_progress=on_progress)
         return _handle_slice_response(
             response,
+            installed=self.installed,
             export_3mf=export_3mf,
             model_size_bytes=len(model_bytes),
             plate=plate,
@@ -1276,7 +1318,9 @@ class SlicerApiService:
             ",".join(str(new) for new in remap.old_to_new),
         )
         response = await self._post_slice(files=files, data=data, request_id=None, on_progress=None)
-        return _handle_slice_response(response, export_3mf=True, model_size_bytes=len(model_bytes)).content
+        return _handle_slice_response(
+            response, export_3mf=True, model_size_bytes=len(model_bytes), installed=self.installed
+        ).content
 
 
 def _add_layout_flags(data: dict[str, str], *, arrange: bool, orient: bool) -> None:

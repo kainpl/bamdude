@@ -426,9 +426,8 @@ class CalibrationService:
 
         if not await any_sidecar_online(db):
             raise SlicerSidecarRequiredError(
-                "Manual calibration requires a connected slicer sidecar; enable "
-                "'Server-side slicing' under Settings → General → General and configure "
-                "an OrcaSlicer / Bambu Studio API URL."
+                "Manual calibration needs a slicer that is ready: turn on server-side slicing in "
+                "Settings → Slicing and set up OrcaSlicer or Bambu Studio there."
             )
 
         # Unpack the dispatch args. They are already deserialised Pydantic
@@ -456,14 +455,16 @@ class CalibrationService:
         # The slicer is resolved BEFORE anything is built: the plate is checked
         # against it, and the builder's slicer-specific overrides (PA Tower's
         # brim) read the slicer that will actually slice.
-        from backend.app.services.slicer_routing import refuse_bed_type_for_slicer
+        from backend.app.services.slicer_routing import installed_refusal, refuse_bed_type_for_slicer
 
         effective = effective_bed_type(spec, bed_type)
         target = await resolve_slicer(db, slicer_override=slicer)
         kind = target.kind
         refuse_bed_type_for_slicer(effective, kind)
         if target.base_url is None:
-            raise SlicerSidecarRequiredError("No slicer sidecar configured")
+            if target.source == "installed":
+                raise SlicerSidecarRequiredError(installed_refusal(kind, target.state))
+            raise SlicerSidecarRequiredError("No slicer is ready")
 
         spec_with_bed = dict(spec or {})
         if effective:
@@ -640,7 +641,7 @@ class CalibrationService:
             # nest two levels, and the boundary translates one.
             raise ValueError(str(exc)) from exc
         except (SlicerInputError, SlicerApiUnavailableError, SlicerApiError) as exc:
-            raise ValueError(f"Slicer sidecar failed for calibration slice: {exc}") from exc
+            raise ValueError(f"The slicer failed on the calibration slice: {exc}") from exc
 
         sliced_content = await asyncio.to_thread(
             _finish_calibration_slice,

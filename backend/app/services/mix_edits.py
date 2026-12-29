@@ -423,8 +423,7 @@ def remap_refusal(reason: RemapReason) -> MixRefusal:
         )
     return MixRefusal(
         REMAP_UNAVAILABLE,
-        "The slicer sidecar did not renumber the project's filaments – rebuild the slicer containers, or "
-        "slice without the added filament.",
+        "The slicer did not renumber the project's filaments – update it, or slice without the added filament.",
         reason=reason,
     )
 
