@@ -1,5 +1,5 @@
 """What an order printed and does not need, onto the product's shelf (pass 8, Decision 2;
-spec drukarmy-shipping, §6): the surplus action.
+spec drukarmy-shipping, §6): the surplus action, and a cancel that gives what is printed.
 
 It moves as PARTS, to the free stock of parts, under the reason ``surplus_banked`` and the line
 that gave it – so the next reading knows it is gone. Nothing becomes a finished unit here:
@@ -8,14 +8,30 @@ receiving does that.
 
 from __future__ import annotations
 
+from collections import Counter
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
-from backend.app.schemas.project import StockMovedOut
+from backend.app.schemas.project import CancelPart, StockMovedOut
 from backend.app.services import order_fulfilment, order_journal, part_stock
-from backend.app.services.order_metrics import attribute, load_order_context
+from backend.app.services.order_metrics import attribute, left_over, load_order_context
+
+
+async def given_by_a_cancel(db: AsyncSession, project_id: int) -> list[CancelPart]:
+    """What :func:`bank` would move right after a cancel, by the part's name over the whole order.
+    A completed order gives nothing: its goods are out."""
+    ctx = await load_order_context(db, project_id)
+    if ctx is None or ctx.project.status == "completed":
+        return []
+    figures, _other = attribute(ctx)
+    names = {(line_id, pf.part_id): pf.name for line_id, line in figures.items() for pf in line.parts}
+    counts: Counter[str] = Counter()
+    for key, count in left_over(ctx, figures).items():
+        counts[names[key]] += count
+    return [CancelPart(name=name, count=count) for name, count in counts.items()]
 
 
 async def bank(db: AsyncSession, project_id: int, *, actor: User | None) -> list[StockMovedOut]:

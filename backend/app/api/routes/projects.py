@@ -29,6 +29,7 @@ from backend.app.api.routes._workshop_rights import (
     bind_workshop_credentials,
     ensure,
     ensure_coded,
+    ensure_consequence,
     ensure_may_file,
     workshop_view,
 )
@@ -122,6 +123,7 @@ from backend.app.schemas.project import (
     BatchPartsLineIn,
     BatchProductLineIn,
     BatchStockIn,
+    CancelPreview,
     DispatchProgressOut,
     DroppedPartOut,
     FulfilmentIn,
@@ -1446,8 +1448,11 @@ async def update_project(
     request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.ORDERS_UPDATE),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     project = await _get_project(db, project_id)
+    if data.prints_to_stock:
+        await ensure_consequence(creds, Permission.STOCK_MOVE)
     completing = data.status == "completed" and project.status != "completed"
     gated = {line.product_id for line in project.lines}
     if completing:
@@ -1467,6 +1472,8 @@ async def update_project(
     # Read BEFORE the fields are written: cancelling asks what the order was,
     # not what it is about to become (Ruling 25).
     was_completed = _consumed_its_stock(project.status)
+    if data.prints_to_stock and was_completed:
+        raise HTTPException(status_code=409, detail="A completed order has nothing to give to the stock")
     if data.status is not None and data.status not in PROJECT_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status")
     if data.priority is not None and data.priority not in PROJECT_PRIORITIES:
@@ -1514,7 +1521,7 @@ async def update_project(
     status_before = project.status
     # Every field keys off model_fields_set: an explicit null CLEARS, an absent
     # field leaves the column alone (the tags/due_date/#2536 lesson, applied to all).
-    for field_name in data.model_fields_set - {"auto_eject_skip_acknowledged"}:
+    for field_name in data.model_fields_set - {"auto_eject_skip_acknowledged", "prints_to_stock"}:
         value = getattr(data, field_name)
         if field_name == "auto_eject_settings":
             value = value.model_dump()
@@ -1566,8 +1573,15 @@ async def update_project(
             await finished_stock.lock_lines_with_parts(db, lines)
         except finished_stock.FinishedStockError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
+        actor = await acting_user(request, db, current_user)
         for line in lines:
-            await _release(db, line, part_stock.NOTE_ORDER_CANCELLED, await acting_user(request, db, current_user))
+            await _release(db, line, part_stock.NOTE_ORDER_CANCELLED, actor)
+        if data.prints_to_stock:
+            # The order is cancelled by now, so what it has left of its prints is its surplus.
+            try:
+                await order_surplus.bank(db, project.id, actor=actor)
+            except part_stock.PartStockError as e:
+                raise HTTPException(status_code=409, detail=str(e)) from e
     if project.status != status_before and project.status in ("completed", "cancelled"):
         from backend.app.services.order_plan_submission import fence
 
@@ -1575,6 +1589,19 @@ async def update_project(
         # dialog's close uses the same order; a repeated fence is a no-op.
         await fence(db, project.id)
     return await _response(db, project.id)
+
+
+@router.get("/{project_id}/cancel-preview", response_model=CancelPreview)
+async def preview_cancel(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """What a cancel could give to the free stock now (spec drukarmy-shipping, §6)."""
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    parts = await order_surplus.given_by_a_cancel(db, project_id)
+    return CancelPreview(parts=parts, can_move=(await workshop_view()).ships)
 
 
 @router.put("/{project_id}/stage", response_model=ProjectResponse)

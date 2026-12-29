@@ -358,6 +358,15 @@ class ProjectUpdate(AutoEjectSelection):
     # Null or blank clears it, like ``url`` (the column is nullable).
     external_id: OrderExternalId | None = None
     responsible_id: int | None = None
+    #: Only beside ``status: "cancelled"`` (spec drukarmy-shipping, §6): what the order printed and
+    #: did not receive goes to the free stock with the cancel. A request, never a column.
+    prints_to_stock: bool = False
+
+    @model_validator(mode="after")
+    def _given_by_a_cancel(self):
+        if self.prints_to_stock and self.status != "cancelled":
+            raise ValueError("Only cancelling an order gives what it printed to the stock")
+        return self
 
     @field_validator("name", "status", "priority", "auto_eject_enabled", "auto_eject_settings")
     @classmethod
@@ -373,6 +382,19 @@ class ProjectUpdate(AutoEjectSelection):
     @classmethod
     def _external_id(cls, v: str | None) -> str | None:
         return _blank_is_none(v)
+
+
+class CancelPart(BaseModel):
+    name: str
+    count: int
+
+
+class CancelPreview(BaseModel):
+    """What a cancel of the order could give to the free stock, by the part's name."""
+
+    parts: list[CancelPart]
+    #: The reader has ``stock:move``.
+    can_move: bool
 
 
 class ProjectStageUpdate(BaseModel):

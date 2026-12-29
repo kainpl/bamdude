@@ -14,7 +14,7 @@ from backend.app.models.finished_stock import StockItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.line_config import ProjectLinePartCount
 from backend.app.models.product import Product, ProductPart, ProductPlate
-from backend.app.models.project import Project
+from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.services import archive_defects, line_config, part_stock
 
@@ -88,8 +88,21 @@ class Shop:
         body = {"lines": [{"line_id": line_id, **values}], **note}
         await self._ok(await self.client.post(f"{self.url}/fulfilment", json=body))
 
-    async def cancel(self) -> None:
-        await self._ok(await self.client.patch(self.url, json={"status": "cancelled"}))
+    async def cancel(self, **values) -> None:
+        await self._ok(await self.client.patch(self.url, json={"status": "cancelled", **values}))
+
+    async def cancel_preview(self) -> dict:
+        return await self._ok(await self.client.get(f"{self.url}/cancel-preview"))
+
+    async def journal(self) -> list[str]:
+        """The kinds of the order's events, the newest first."""
+        events = (
+            select(ProjectEvent.kind).where(ProjectEvent.project_id == self.order_id).order_by(ProjectEvent.id.desc())
+        )
+        return list(await self.db.scalars(events))
+
+    async def status(self) -> str:
+        return (await self.page())["status"]
 
     async def complete(self) -> None:
         await self._ok(await self.client.post(f"{self.url}/fulfilment", json={"complete": True}))

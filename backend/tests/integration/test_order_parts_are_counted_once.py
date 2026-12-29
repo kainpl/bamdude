@@ -86,7 +86,7 @@ class Walk:
         elif does == "stock" and line.mode == "product":
             await self.do("patch", f"{url}/lines/{line.id}", {"from_stock_units": self.pick.randint(0, 3)})
         elif does == "status":
-            await self.do("patch", url, {"status": self.pick.choice(["cancelled", "active"])})
+            await self.set_status(url)
         elif self.prints:
             archive = self.pick.choice(self.prints)
             if does == "unfile":
@@ -94,6 +94,23 @@ class Walk:
             elif does in ("file", "reline") and not await self.spent(archive):
                 body = {"archive_ids": [archive], "project_line_id": self.pick.choice([None, line.id])}
                 await self.do("post", f"{url}/add-archives", body)
+
+    async def set_status(self, url: str) -> None:
+        """Reopened, or cancelled: with what is printed, exactly what the preview named goes."""
+        body = self.pick.choice(
+            [{"status": "active"}, {"status": "cancelled"}, {"status": "cancelled", "prints_to_stock": True}]
+        )
+        named = sum(part["count"] for part in (await self.do("get", f"{url}/cancel-preview", must=True))["parts"])
+        before = await self.given()
+        await self.do("patch", url, body)
+        assert await self.given() - before == (named if "prints_to_stock" in body else 0), self.story()
+
+    async def given(self) -> int:
+        """Everything the orders gave to the free stock as their surplus."""
+        moves = part_stock.ProductPartStockMovement
+        return await self.db.scalar(
+            select(func.coalesce(func.sum(moves.delta), 0)).where(moves.reason == "surplus_banked")
+        )
 
     async def spent(self, archive: int) -> bool:
         """What this print gave the free stock is no longer all there."""
