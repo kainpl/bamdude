@@ -334,6 +334,16 @@
     "title_template": "Не додано в чергу: {filename}",
     "body_template": "{virtual_printer} не додав {filename} у чергу: {reason} Файл лишився у Файловому менеджері."
   },
+  "notification_channel_failed": {
+    "name": "Канал сповіщень не працює",
+    "title_template": "Збій каналу сповіщень: {channel}",
+    "body_template": "{what}"
+  },
+  "notification_channel_recovered": {
+    "name": "Канал сповіщень знову працює",
+    "title_template": "Канал сповіщень знову працює: {channel}",
+    "body_template": "{what}"
+  },
   "worker_services_blocked": {
     "name": "Службу воркерів зупинено до перезапуску",
     "title_template": "Служба воркерів потребує перезапуску BamDude",

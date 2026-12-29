@@ -16576,6 +16576,8 @@ export default {
         drukarmy_take: 'Запит ДрукАрмії',
         drukarmy_sync_held: 'Звірку з ДрукАрмією зупинено відновленням',
         vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу',
+        notification_channel_failed: 'Канал сповіщень не працює',
+        notification_channel_recovered: 'Канал сповіщень знову працює',
         worker_services_blocked: 'Службу воркерів зупинено до перезапуску',
         worker_broker_recovery_required: 'Брокер воркерів потребує відновлення',
         equipment_needs_action: 'Обладнання потребує дії'

@@ -80,7 +80,8 @@ class BotStatus:
 
 
 # Notifications go out without a running bot too (the direct HTTP route), so a bot that takes no
-# commands looks healthy from everywhere else: this is what the provider's card reads.
+# commands looks healthy from everywhere else: this is what the provider's card reads, and the minute
+# review of the channels (``channel_failures.review``). Nothing of it goes into the provider's row.
 _statuses: dict[int, BotStatus] = {}  # provider id -> its bot's status
 _unreached: dict[int, str] = {}  # provider id -> the token of a bot nobody has answered for yet
 
@@ -251,34 +252,6 @@ def provider_id_for_bot(bot_id: int) -> int | None:
     return _bot_ids.get(bot_id)
 
 
-async def _record_provider_error(provider_id: int, error: str) -> None:
-    """Write a start failure onto the provider row, where the operator sees it.
-
-    The same two columns ``NotificationService._update_provider_status``
-    writes on a failed delivery. Written from here directly rather than
-    through the service: the service imports this module, so importing it
-    back would close a cycle. Best-effort — a bot that would not start must
-    not also take the start of the others down.
-    """
-    try:
-        from datetime import datetime, timezone
-
-        from sqlalchemy import update
-
-        from backend.app.core.database import async_session
-        from backend.app.models.notification import NotificationProvider
-
-        async with async_session() as db:
-            await db.execute(
-                update(NotificationProvider)
-                .where(NotificationProvider.id == provider_id)
-                .values(last_error=error, last_error_at=datetime.now(timezone.utc))
-            )
-            await db.commit()
-    except Exception:
-        logger.warning("Could not record the start error of provider %s", provider_id, exc_info=True)
-
-
 async def start_telegram_bot() -> None:
     """Start the Telegram bot polling in background."""
     async with _lifecycle_lock:
@@ -387,7 +360,6 @@ async def _start_locked() -> None:
             message = f"This bot token is already polled by Telegram provider {owner}"
             logger.error("Telegram provider %s: %s", provider_id, message)
             _statuses[provider_id] = BotStatus("conflict", message)
-            await _record_provider_error(provider_id, message)
             continue
 
         bot = None
@@ -401,7 +373,7 @@ async def _start_locked() -> None:
             await _register_commands(bot)
             started = True
         except Exception as e:
-            await _note_failed_start(provider_id, token, e)
+            _note_failed_start(provider_id, token, e)
             continue
         finally:
             # Also when a stop cancels us here: the bot is in no registry yet, so nobody else closes it.
@@ -440,7 +412,7 @@ async def _close_session(bot: Bot) -> None:
         logger.warning("Bot session close raised after a failed start", exc_info=True)
 
 
-async def _note_failed_start(provider_id: int, token: str, error: Exception) -> None:
+def _note_failed_start(provider_id: int, token: str, error: Exception) -> None:
     """Remember why a bot does not run, and whether asking again can change it."""
     status = _status_of(error)
     _statuses[provider_id] = status
@@ -454,7 +426,6 @@ async def _note_failed_start(provider_id: int, token: str, error: Exception) -> 
             provider_id,
             status.error,
         )
-    await _record_provider_error(provider_id, status.error)
 
 
 def _session_died() -> bool:
@@ -515,7 +486,7 @@ async def _telegram_answers_for(provider_id: int, token: str) -> bool:
         if _unreached.get(provider_id) == token:  # a provider save may have replaced it meanwhile
             status = _status_of(e)
             if status.state == "refused":
-                await _note_failed_start(provider_id, token, e)
+                _note_failed_start(provider_id, token, e)
             else:
                 _statuses[provider_id] = status
         return False

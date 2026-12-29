@@ -4667,6 +4667,13 @@ class NotificationService:
                 await archive_outcome.remind_due()
             except Exception as e:
                 logger.error("Error in the unchecked-print reminder sweep: %s", e)
+            # So does the look at the channels themselves: which stopped delivering, and which work again.
+            try:
+                from backend.app.services import channel_failures
+
+                await channel_failures.review()
+            except Exception as e:
+                logger.error("Error in the review of the notification channels: %s", e)
 
             # Wait until the next minute
             await asyncio.sleep(60)
