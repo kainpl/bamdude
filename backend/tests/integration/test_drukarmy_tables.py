@@ -353,8 +353,7 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
     """m331 to m336 on a database of the version before them, against ``create_all``: columns, uniqueness,
-    indexes. A take and a copy made before m333 are still there after it, and a product a take made before
-    m334 is BamDude's own."""
+    indexes. What was there before each of them is there after it, and means the same."""
     from sqlalchemy import inspect
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -406,7 +405,8 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         return found
 
     maker = User(username="before")
-    db_session.add(maker)
+    orders = [Project(name=status, status=status) for status in ("active", "completed", "cancelled")]
+    db_session.add_all([maker, *orders])
     await db_session.commit()
     async with test_engine.begin() as conn:
         fresh = await conn.run_sync(shape)
@@ -431,13 +431,27 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         for _ in range(2):
             await m333.upgrade(conn)
             await m334.upgrade(conn)
+        for number, order in enumerate(orders, 21):
+            await conn.exec_driver_sql(
+                "INSERT INTO drukarmy_takes (id, da_id, request_id, project_id, asked, created_at)"
+                f" VALUES ({number}, {number}, 501, {order.id}, 20, '2026-12-28 10:00:00')"
+            )
+        for _ in range(2):
             await m336.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
     for _ in range(2):
         await m333.seed(async_sessionmaker(test_engine, class_=AsyncSession))
+        await m336.seed(async_sessionmaker(test_engine, class_=AsyncSession))
     take, copy = await _row(db_session, DrukArmyTake, 5), await _row(db_session, DrukArmyFileCopy, 6)
     assert (take.da_id, take.reserved, take.agreed, take.reports, take.archived) == (901, 18, 20, None, None)
+    # An order closed before BamDude knew how to: its take is not moved now.
+    assert [(await _row(db_session, DrukArmyTake, number)).closing for number in (5, 21, 22, 23)] == [
+        None,
+        None,
+        "left",
+        "left",
+    ]
     made, variant = await _row(db_session, DrukArmyProduct, 3), await _row(db_session, DrukArmyVariant, 2)
     assert (made.adopted, variant.adopted) == (False, False)
     assert copy.newest_at == copy.da_updated_at == datetime(2026, 12, 2, 10, 0)

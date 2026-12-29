@@ -200,6 +200,9 @@ class DrukArmyTake(Base):
     archived: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     #: The request's own state: only a "confirmed" one takes a fulfilled take back into work.
     request_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Its way into their archive once its order is closed: ``due`` – owed, ``done`` – sent, ``left`` – not
+    #: BamDude's to move. NULL – nothing to close.
+    closing: Mapped[str | None] = mapped_column(String(8), nullable=True)
     #: Its reports as last read: ``{"<number>": [accepted, or null – not rated, digest]}``. NULL – a take
     #: older than this column: what was found defective so far is not guessed.
     reports: Mapped[dict | None] = mapped_column(JSON, nullable=True)

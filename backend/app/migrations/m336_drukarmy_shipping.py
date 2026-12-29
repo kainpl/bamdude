@@ -6,15 +6,22 @@
   looked for before anything is sent again.
 - ``drukarmy_photos`` -- the pictures in ``DATA_DIR/drukarmy-photos``: the order's, and a report's once it
   goes with one.
+- ``drukarmy_takes.closing`` -- a take whose order is closed goes to DrukArmy's archive once. The takes of
+  orders closed before this are ``left`` as their people left them.
 
 No address, phone or signed link is stored. SQLite runs no foreign key action: the doors that delete an
 order, a dispatch note's order or an account clear the links through the tables' writers.
 """
 
-from backend.app.migrations.helpers import json_column_type, table_exists
+from sqlalchemy import Integer, String, column, select, table, update
+
+from backend.app.migrations.helpers import add_column, json_column_type, table_exists
 
 version = 336
 name = "drukarmy_shipping"
+
+_takes = table("drukarmy_takes", column("project_id", Integer), column("closing", String))
+_orders = table("projects", column("id", Integer), column("status", String))
 
 
 def _tables(sqlite: bool) -> dict[str, str]:
@@ -76,13 +83,24 @@ _INDEXES = (
 
 
 async def upgrade(conn):
-    for table, columns in _tables(conn.dialect.name == "sqlite").items():
-        if not await table_exists(conn, table):
-            await conn.exec_driver_sql(f"CREATE TABLE {table} ({columns})")
+    for made, columns in _tables(conn.dialect.name == "sqlite").items():
+        if not await table_exists(conn, made):
+            await conn.exec_driver_sql(f"CREATE TABLE {made} ({columns})")
     for index in _INDEXES:
         await conn.exec_driver_sql(index)
+    await add_column(conn, "drukarmy_takes", "closing VARCHAR(8)")
+
+
+async def seed(session_factory):
+    closed = select(_orders.c.id).where(_orders.c.status.in_(("completed", "cancelled")))
+    async with session_factory() as db:
+        await db.execute(
+            update(_takes).where(_takes.c.closing.is_(None), _takes.c.project_id.in_(closed)).values(closing="left")
+        )
+        await db.commit()
 
 
 async def replay(conn):
-    """Repeat-safe: tables and indexes are made only when missing."""
+    """Repeat-safe: tables, indexes and the column are made only when missing; the takes are not looked at
+    again, for an order closed since is BamDude's to close."""
     await upgrade(conn)
