@@ -109,6 +109,16 @@
       "source": "https://github.com/kimgh06/Web_Three_Slicer, itself a port of OrcaSlicer's libvgcode (https://github.com/SoftFever/OrcaSlicer)"
     },
     {
+      "name": "Slicer service (orca-slicer-api)",
+      "version_from": "slicer_wrapper",
+      "license": "AGPL-3.0 (see LICENSE); the npm packages inside under their own licences, below",
+      "platforms": ["windows", "docker"],
+      "where": {"windows": "app\\backend\\app\\data\\slicer_wrapper\\", "docker": "/app/backend/app/data/slicer_wrapper/"},
+      "source": "https://github.com/kainpl/orca-slicer-api at the commit the version names",
+      "note": "BamDude's fork of the slicer API by AFKFelix, packed into one file: it runs a Bambu Studio or an OrcaSlicer installed on the same computer.",
+      "payload_texts": ["app/backend/app/data/slicer_wrapper/LICENSES.txt"]
+    },
+    {
       "name": "STEP preview component (OCP, Open CASCADE and the libraries they carry)",
       "version": "see its own notices",
       "license": "see its own notices",

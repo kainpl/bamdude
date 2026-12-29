@@ -38,3 +38,7 @@ backend/app/data/step_runtime_notices/** -text
 # a Windows checkout expects CRLF, so after any `npm install` git reports the
 # lock file modified with no change in it. LF in the working copy, as npm writes it.
 **/package-lock.json text eol=lf
+
+# The slicer service for an installed slicer is checked against the sha256 recorded when it was vendored
+# (scripts/vendor_slicer_wrapper.py), and its licence texts stay the bytes the packages ship.
+backend/app/data/slicer_wrapper/** -text

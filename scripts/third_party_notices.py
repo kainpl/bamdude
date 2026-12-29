@@ -153,6 +153,9 @@ def _component_version(component: dict, node_manifest: Path, payload_root: Path)
         if not match:
             raise NoticesError(f"no Node.js version in {url}")
         return match.group(1)
+    if source == "slicer_wrapper":
+        manifest = json.loads((node_manifest.parent / "slicer_wrapper" / "manifest.json").read_text(encoding="utf-8"))
+        return f"{manifest['sidecar_version']} (commit {manifest['commit']})"
     raise NoticesError(f"{component['name']}: unknown version_from {source!r}")
 
 
