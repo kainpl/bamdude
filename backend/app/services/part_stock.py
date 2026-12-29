@@ -1470,8 +1470,14 @@ async def _net_by_part(db: AsyncSession, archive_id: int) -> dict[int, int]:
     return {part_id: int(net or 0) for part_id, net in rows}
 
 
-async def _wanted_by_part(db: AsyncSession, archive: PrintArchive) -> tuple[dict[int, int], list[ProductPart]]:
+async def _wanted_by_part(
+    db: AsyncSession, archive: PrintArchive, used: Mapping[int, int] | None = None
+) -> tuple[dict[int, int], list[ProductPart]]:
     """``product_part_id → printed − defective`` for this archive's rows — what the shelf should hold for it.
+
+    ``used`` — ``part_id → pieces`` of it that an order received or gave away already, less of which
+    is wanted. Under whichever product's part that order counted the object: a file two products
+    share is one object, and its owner here may be the other one's.
 
     The mapping is order attribution's own, borrowed rather than restated:
     :func:`order_metrics.products_for_print` for plate → product,
@@ -1517,6 +1523,7 @@ async def _wanted_by_part(db: AsyncSession, archive: PrintArchive) -> tuple[dict
     # only exist once.
     indexes = [part_index(by_product.get(product_id, [])) for product_id in product_ids]
 
+    left = dict(used or {})
     wanted: dict[int, int] = defaultdict(int)
     for row in rows:
         owner: ProductPart | None = None
@@ -1528,12 +1535,24 @@ async def _wanted_by_part(db: AsyncSession, archive: PrintArchive) -> tuple[dict
         if owner is None:
             logger.debug("part_stock: archive %s object %r resolves to no counted part", archive.id, row.name_key)
             continue
-        wanted[owner.id] += row_quantity(row, archive.status)
+        quantity = row_quantity(row, archive.status)
+        for index in indexes if left else ():
+            part = index.get(row.name_key)
+            taken = min(quantity, left.get(part.id, 0)) if part is not None else 0
+            if taken:
+                left[part.id] -= taken
+                quantity -= taken
+        wanted[owner.id] += quantity
     return dict(wanted), list(parts)
 
 
 async def credit_unfiled_print(
-    db: AsyncSession, archive: PrintArchive, *, created_by: int | None = None, note: str | None = None
+    db: AsyncSession,
+    archive: PrintArchive,
+    *,
+    created_by: int | None = None,
+    note: str | None = None,
+    used: Mapping[int, int] | None = None,
 ) -> list[ProductPartStockMovement]:
     """Put a print that belongs to no order onto the shelf (Decision 3).
 
@@ -1563,8 +1582,12 @@ async def credit_unfiled_print(
 
     Silent (an empty list, not an exception) for a print this does not apply
     to: one filed under an order, one that did not finish, one whose file no
-    product claims. The caller is the completion handler, where a raise would
-    be noise about a print that is simply not stock.
+    product claims, one whose parts a deleted order used. The caller is the
+    completion handler, where a raise would be noise about a print that is
+    simply not stock.
+
+    ``used`` — :func:`settle_deleted_order` alone passes it, while the order's
+    own answer is still known: what it used is left out, the rest is credited.
 
     ``created_by`` is the operator who asked, when one did — the archive page's
     "count this into stock". The completion handler passes nothing: it writes
@@ -1578,8 +1601,10 @@ async def credit_unfiled_print(
     """
     if archive.project_id is not None or archive.status != _COMPLETED or archive.library_file_id is None:
         return []
+    if archive.used_by_deleted_order and used is None:
+        return []
 
-    wanted, parts = await _wanted_by_part(db, archive)
+    wanted, parts = await _wanted_by_part(db, archive, used)
     if not wanted:
         return []
 
@@ -1618,7 +1643,12 @@ async def credit_unfiled_print(
 
 
 async def credit_if_unfiled(
-    db: AsyncSession, archive: PrintArchive, *, created_by: int | None = None, note: str | None = None
+    db: AsyncSession,
+    archive: PrintArchive,
+    *,
+    created_by: int | None = None,
+    note: str | None = None,
+    used: Mapping[int, int] | None = None,
 ) -> list[ProductPartStockMovement]:
     """:func:`credit_unfiled_print` that can never fail its caller.
 
@@ -1646,10 +1676,29 @@ async def credit_if_unfiled(
     """
     try:
         async with db.begin_nested():
-            return await credit_unfiled_print(db, archive, created_by=created_by, note=note)
+            return await credit_unfiled_print(db, archive, created_by=created_by, note=note, used=used)
     except Exception as e:  # noqa: BLE001 — a print must never fail on its own bookkeeping
         logger.warning("part_stock: free-stock credit failed for archive %s: %s", archive.id, e, exc_info=True)
         return []
+
+
+async def settle_deleted_order(
+    db: AsyncSession, archives: Sequence[PrintArchive], used: Mapping[int, Mapping[int, int]], *, gives: bool
+) -> None:
+    """The prints of an order that is being deleted, un-filed already (spec drukarmy-shipping, §6).
+
+    ``used`` — ``archive_id → {part_id: pieces}`` the order received or gave to free stock
+    (:func:`order_metrics.used_of_prints`, read before its lines go). Only the rest is credited —
+    nothing at all when the order ``gives`` nothing, a completed one: its parts shipped. A print
+    something was used of is marked: nothing but this order knew that its parts are counted.
+    Never fails its caller over a credit (:func:`credit_if_unfiled`).
+    """
+    for archive in archives:
+        gone = {part_id: n for part_id, n in used.get(archive.id, {}).items() if n > 0}
+        if gone:
+            archive.used_by_deleted_order = True
+        if gives:
+            await credit_if_unfiled(db, archive, note=NOTE_PROJECT_DELETED, used=gone)
 
 
 async def reverse_unfiled_print(
@@ -1749,7 +1798,9 @@ async def adjust_unfiled_print(
 
     Silent (an empty result) for a print this does not apply to: filed under an
     order (its figures count the defects live), not finished, no library file —
-    the same three conditions the credit checks. A part with nothing standing
+    the same three conditions the credit checks — and for one whose parts a
+    deleted order used: what it holds is only the rest of the print, and nothing
+    says whether the bad piece is among it. A part with nothing standing
     is never touched: it was never credited (a pre-pass-8 print, or one whose
     credit was reversed by filing), and inventing a credit here would be a
     second door onto the shelf.
@@ -1762,6 +1813,8 @@ async def adjust_unfiled_print(
     """
     result = AdjustResult()
     if archive.project_id is not None or archive.status != _COMPLETED or archive.library_file_id is None:
+        return result
+    if archive.used_by_deleted_order:
         return result
     wanted, _parts = await _wanted_by_part(db, archive)
     if not wanted:

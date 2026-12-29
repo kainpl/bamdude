@@ -244,6 +244,7 @@ from backend.app.services.order_metrics import (
     procurement_figures,
     procurement_totals,
     project_figures,
+    used_of_prints,
 )
 from backend.app.services.order_print_options import inherited_options, override_options
 from backend.app.services.order_queue import (
@@ -1913,12 +1914,12 @@ async def _delete_project_in_lanes(
     # The same answer decides the un-filing credit below (Ruling 32), which is
     # why it is one variable and not two reads of the status.
     still_owns_its_stock = early_state["owns"]
-    # An order whose lines received, assembled or issued anything has USED its prints:
-    # the parts are finished units on the shelf or with the customer, so un-filing must
-    # not credit them to the free parts shelf a second time — Ruling 32's reason, reached
-    # without completing (spec workshop-order-issue; final review C1). Read before the
-    # parts lines' counters go with their lines below.
-    prints_are_free = still_owns_its_stock and not await order_fulfilment.moved_line_ids(db, list(project.lines))
+    # What its lines received or gave to free stock is on a shelf or with the customer
+    # already, so un-filing must not credit those parts a second time — Ruling 32's reason,
+    # reached without completing (spec workshop-order-issue, final review C1; spec
+    # drukarmy-shipping, §6). Read before the lines go, and what they gave with them.
+    ctx = await load_order_context(db, project_id)
+    used = used_of_prints(ctx) if ctx is not None else {}
     actor = await acting_user(request, db, current_user)
     if only_if_unsubmitted:
         # The library wizard may discard an unsubmitted draft, not un-file
@@ -1988,8 +1989,7 @@ async def _delete_project_in_lanes(
     for archive in unfiled:
         archive.project_id = None
         archive.project_line_id = None
-        if prints_are_free:
-            await part_stock.credit_if_unfiled(db, archive, note=part_stock.NOTE_PROJECT_DELETED)
+    await part_stock.settle_deleted_order(db, unfiled, used, gives=still_owns_its_stock)
     line_products = {line.product_id for line in project.lines}
     # SQLite does not enforce cascades; receipts belong to this order only.
     from sqlalchemy import delete
@@ -2792,6 +2792,8 @@ async def add_archives_to_project(
     # any print, shelf or journal row moves (WS-13 E13 V08) — never filed, never skipped.
     if any(archive.deleted_at is not None for archive in archives):
         raise HTTPException(status_code=409, detail=order_filing.PRINT_IN_TRASH)
+    if any(archive.used_by_deleted_order for archive in archives):
+        raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     await order_filing.resolve_link(db, project_id, data.project_line_id)
     # A print taken from another order leaves it by that order's rules — the same
     # judge as the two other exits (WS-13 E13 B05), asked of every order a print

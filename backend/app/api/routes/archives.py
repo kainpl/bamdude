@@ -1695,6 +1695,8 @@ async def _update_archive_locked(
             # read under the print's lock, before anything is written.
             if archive.deleted_at is not None:
                 raise HTTPException(409, detail=order_filing.PRINT_IN_TRASH)
+            if archive.used_by_deleted_order:
+                raise HTTPException(409, detail=order_filing.PRINT_USED)
             await order_filing.resolve_link(db, target_project, None)
 
     # Filed under an order for the first time: whatever this print put on the
@@ -1987,8 +1989,9 @@ async def count_archive_into_stock(
     for one of them — the only way a pre-pass-8 print reaches the shelf.
 
     Refused (409) for a print that is filed under an order (its parts are
-    counted there) or one whose parts are already standing on the shelf. That
-    second question is the archive's NET (``part_stock.unfiled_credit_net``) and
+    counted there), one whose parts an order used that is deleted since, or one
+    whose parts are already standing on the shelf. That last
+    question is the archive's NET (``part_stock.unfiled_credit_net``) and
     not "has it ever been credited": a print that was counted, filed under an
     order and later un-filed holds nothing, and counting it again is right.
     Deliberately the same function the writer's own idempotency check reads — a
@@ -2011,7 +2014,7 @@ async def count_archive_into_stock(
         archive = _ensure_archive_visible(await load_active_archive_for_write(db, archive_id), current_user, reads_all)
         if archive.project_id is not None:
             raise HTTPException(409, "This print is filed under an order – its parts are counted there")
-        if await part_stock.unfiled_credit_net(db, archive.id) > 0:
+        if archive.used_by_deleted_order or await part_stock.unfiled_credit_net(db, archive.id) > 0:
             raise HTTPException(409, "This print has already been counted into stock")
 
         try:

@@ -1066,6 +1066,38 @@ def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tup
     return _shared_out(ctx, figures, lambda _pf, has: has)
 
 
+def used_of_prints(ctx: OrderContext) -> dict[int, dict[int, int]]:
+    """``archive_id → {part_id: pieces}``: whose parts the order received or gave to free stock.
+
+    The books name a line and a part, never a print, so this is a reading of them: a line used the
+    parts of its own prints first, the oldest first, and what they do not cover came from the
+    order's other prints. What no print answers for any more is in no answer."""
+    awards: list[PartAttribution] = []
+    figures, _other = attribute(ctx, part_attributions=awards)
+    _kept, gone = _balance_by_line_part(ctx, figures)
+    for key, given in ctx.banked_by_line_part.items():
+        gone[key] += given
+    age = {archive.id: position for position, archive in enumerate(ctx.archives)}
+    awards.sort(key=lambda award: age[award.archive_id])
+    used: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
+    free = [award.quantity for award in awards]
+    of_the_order: dict[int, int] = defaultdict(int)
+
+    def settle(wanted: dict, key_of: Callable[[PartAttribution], object]) -> None:
+        for i, award in enumerate(awards):
+            taken = min(free[i], wanted.get(key_of(award), 0))
+            if taken > 0:
+                free[i] -= taken
+                wanted[key_of(award)] -= taken
+                used[award.archive_id][award.part_id] += taken
+
+    settle(gone, lambda award: (award.line_id, award.part_id))
+    for (_line_id, part_id), rest in gone.items():
+        of_the_order[part_id] += rest
+    settle(of_the_order, lambda award: award.part_id)
+    return {archive_id: dict(parts) for archive_id, parts in used.items()}
+
+
 def _shared_out(
     ctx: OrderContext, figures: Mapping[int, LineFigures], offer: Callable[[PartFigures, int], int]
 ) -> dict[tuple[int, int], int]:

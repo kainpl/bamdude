@@ -222,6 +222,7 @@
   "An option with this name already exists": "Опція з такою назвою вже є",
   "An order has both products and a recount correction in one of them. Reverse the correction first.": "Є замовлення з обома виробами, і в одному з них є коригування перерахунку. Спершу скасуйте це коригування.",
   "An order print is being prepared": "Друк замовлення вже готується",
+  "An order that was deleted has used parts of this print – they are counted already": "Деталі цієї роздруківки вже використало замовлення, яке видалили, – вони вже враховані",
   "Another catalogue item already has these values": "Інша позиція каталогу вже має ці значення",
   "Another product already has this SKU": "Інший виріб уже має цей артикул",
   "API key does not have 'send_notifications' permission": "API-ключ не має дозволу «send_notifications»",
