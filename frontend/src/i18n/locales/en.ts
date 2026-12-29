@@ -11933,6 +11933,8 @@ export default {
         available: 'No combination can be ordered yet',
         unavailable: 'Every combination can be ordered',
       },
+      notesHint:
+        'An option without a part can be ordered. If its part is still to come, tick «{{mark}}» in its group, or add the part now, even without a file.',
       reason: {
         optionWithoutPart: 'no part for «{{option}}» in «{{group}}»',
         nothingChosen: 'nothing chosen in «{{group}}»',

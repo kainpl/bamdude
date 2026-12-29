@@ -134,6 +134,7 @@
 
 - **An emptied search box on the Manyfold tab shows the whole catalogue again** at once, without pressing **Search**.
 - **The denser-layout search of Assemble project fits more copies into the same time.** Filling a plate, it now goes on to the next copy as soon as one more fits, instead of using up every attempt: with quarter turns, a 230 mm plate took 23 L-shaped test brackets in about 40 seconds, where it took 20 before. Not every shape gains – rings stayed at the same count. A failure inside the solver no longer costs the project the layout found so far. The layout library is now platenest 0.4.0. Thanks to @Obramko for the work on the library ([platenest #4](https://github.com/kainpl/platenest/pull/4), [#6](https://github.com/kainpl/platenest/pull/6), [#10](https://github.com/kainpl/platenest/pull/10)).
+- **A product's Combinations table says when an available combination has an option without a part.** In a variant group without **Every value needs its own part**, an option nothing was made for yet was listed as *available* and nothing more, because its kit is just the common parts. A yellow line under it now names the option and its group, and a line under the table says what to do. Orders take such a combination as before.
 
 ### Fixed
 

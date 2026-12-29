@@ -206,10 +206,14 @@ async def table(db: AsyncSession, product: Product, *, page: int, page_size: int
     its reasons — the very reasons the 409 refusal names.
 
     ``state`` keeps only the available or only the unavailable ones; ``total`` then counts
-    the kept ones. ``available_total`` / ``unavailable_total`` count both kinds whatever the
-    filter — the page's two tabs — for a product of at most :data:`MAX_ENUMERATED`
-    combinations; above it they are ``None`` and ``state`` is not applied: the table is
-    then read a page at a time, never whole, and the answer is every combination.
+    the kept ones. An available one also carries its ``notes``: the options no part of its kit
+    names in groups that are NOT marked – nothing closes, but «available» alone hid that
+    nothing was made for the option yet (owner, 2026-12-29).
+
+    ``available_total`` / ``unavailable_total`` count both kinds whatever the filter — the
+    page's two tabs — for a product of at most :data:`MAX_ENUMERATED` combinations; above it
+    they are ``None`` and ``state`` is not applied: the table is then read a page at a time,
+    never whole, and the answer is every combination.
 
     ``product`` as ``line_config.load_products`` loads it. The sliced set is read once,
     and only when there is a combination to judge: the table of a product without groups
@@ -226,8 +230,12 @@ async def table(db: AsyncSession, product: Product, *, page: int, page_size: int
     sliced = await sliced_for(db, product.id)
     strict = strict_groups(product)
     reasons_of = _reasons_of(product)
+    every_group = {group.id for group, _values in axes}
 
     def row(combination: Sequence[ProductVariantOption], unavailable: list[Unavailable]) -> dict:
+        # The rule itself, asked as if every group were marked: an available combination lacks
+        # nothing in the marked ones and no slicing, so what it answers is the unmarked groups'.
+        notes = [] if unavailable else availability(parts, _choices_of(axes, combination), sliced, every_group)
         return {
             "choices": [
                 {"group_id": group.id, "group": group.name, "option_id": option.id, "option": option.name}
@@ -235,6 +243,7 @@ async def table(db: AsyncSession, product: Product, *, page: int, page_size: int
             ],
             "available": not unavailable,
             "reasons": reasons_of(unavailable),
+            "notes": reasons_of(notes),
         }
 
     values = [options for _group, options in axes]

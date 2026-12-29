@@ -4329,6 +4329,9 @@ export interface CombinationRow {
   choices: CombinationChoice[];
   available: boolean;
   reasons: CombinationReason[];
+  /** Of an available one: options nothing is made for, in groups not marked «every value needs its
+   *  own part». They close nothing. */
+  notes?: CombinationReason[];
 }
 
 /** Which combinations the table's page holds. */

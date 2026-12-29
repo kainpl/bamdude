@@ -83,6 +83,28 @@ describe('CombinationsTable', () => {
     expect(state).not.toHaveTextContent('available');
   });
 
+  it('an available row names the option nothing is made for, and the table says what to do about it', async () => {
+    const noted = row([12, 'mesh'], [21, '400'], {
+      notes: [{ code: 'option_without_part', group: 'Kind', option: 'mesh', part: null }],
+    });
+    vi.spyOn(api, 'getProductCombinations').mockResolvedValue(page([row([11, 'solid'], [21, '400']), noted]));
+    render(<CombinationsTable product={product} />);
+    await screen.findAllByTestId('combination-row');
+    expect(rows()[1]).toHaveAttribute('data-available', 'true');
+    const state = within(rows()[1]).getAllByRole('cell')[2];
+    expect(within(state).getByText('available')).toBeInTheDocument();
+    expect(within(state).getByText('no part for «mesh» in «Kind»')).toBeInTheDocument();
+    expect(within(rows()[0]).getAllByRole('cell')[2]).toHaveTextContent(/^available$/);
+    expect(screen.getByTestId('combination-notes-hint')).toHaveTextContent('Every value needs its own part');
+  });
+
+  it('says nothing under a table with no such row, nor for a server that sends no notes', async () => {
+    vi.spyOn(api, 'getProductCombinations').mockResolvedValue(page([row([11, 'solid'], [21, '400']), closed]));
+    render(<CombinationsTable product={product} />);
+    await screen.findAllByTestId('combination-row');
+    expect(screen.queryByTestId('combination-notes-hint')).not.toBeInTheDocument();
+  });
+
   it('a product without groups renders nothing and asks nothing', () => {
     const get = vi.spyOn(api, 'getProductCombinations');
     const { container } = render(<CombinationsTable product={{ id: 7, variant_groups: [] }} />);
