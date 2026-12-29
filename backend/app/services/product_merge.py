@@ -714,12 +714,15 @@ async def merge(
     async with _held(held):
         await product_gate(db, [first_id, second_id])
         _ensure_same(await takes() == held)
+        others = await drukarmy_sync.of_a_third(db, first_id, second_id)
         await lock_product_merge(db, first_id, second_id)
         first, second = await sides(db, first_id, second_id)
         done = plan(first.side, second.side, answers)
         await _ensure_may_begin(db, first, second, done, answers, seen, view, ask)
         kept = await _merge(db, first, second, done, actor)
         await drukarmy_takes.forget_agreed(db, held)
+        for take, product in others.items():
+            await drukarmy_takes.tie(db, take, product)
         await db.commit()
     return kept
 

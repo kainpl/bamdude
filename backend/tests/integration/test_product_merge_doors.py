@@ -190,9 +190,12 @@ async def test_the_names_of_a_part_in_its_dialog(beside):
     assert answer.json()["aliases"] == ["lid.stl", "3388267_lid.stl", "новий ключ"]
 
 
-async def test_the_names_of_a_part_of_the_one_that_goes(beside):
+@pytest.mark.parametrize(
+    "said", [{"aliases": ["новий ключ"]}, {"remarks": "x"}, {"sourcing_url": "https://a.test"}, {"unit_price": 5}]
+)
+async def test_a_part_of_the_one_that_goes_in_its_dialog(beside, said):
     path = f"/api/v1/products/{beside.second}/parts/{beside.parts['Д:3388267_lid.stl']}"
-    answer = await beside.client.patch(path, json={"aliases": ["новий ключ"]})
+    answer = await beside.client.patch(path, json=said)
     assert beside.merged and answer.status_code == 404, answer.text
 
 

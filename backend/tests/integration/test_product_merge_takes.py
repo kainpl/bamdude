@@ -158,6 +158,66 @@ async def test_a_take_of_either_beside_a_line_of_parts(two):
     assert kept.there.puts == [] and await kept.asks() == (25, 17)
 
 
+@pytest.fixture
+async def unshown(two) -> Two:
+    """PrintArmy shows the files of a closed request no more, so the draft is empty; the person ordered their
+    own product and deleted its line. Nothing says whose the take is but the order's products themselves."""
+    kept, db = two.kept, two.kept.db  # noqa: F811
+    (line,) = await kept.lines()
+    await db.execute(update(DrukArmyTake).values(files=None, da_variant_id=None))
+    await beside(db, kept.project, two.first, 20)
+    gone = await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
+    assert gone.status_code in (200, 204), gone.text
+    return two
+
+
+@pytest.mark.parametrize("into", ["the person's", "the draft"])
+async def test_a_take_known_by_nothing(unshown, into):
+    """The person's product is no PrintArmy's until the merge gives it the code."""
+    two, kept, db = unshown, unshown.kept, unshown.kept.db  # noqa: F811
+    if into == "the draft":
+        two = Two(kept, two.second, two.first, {ours: theirs for theirs, ours in two.parts.items()})
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == [] and await kept.asks() is None
+    shown = await preview(db, two.first, two.second, parts=two.parts)
+    asked = [order.asks_taken for order in shown.orders if order.asks_taken] + [o.asks_taken for o in shown.takes]
+    assert [one.model_dump() for one in asked] == [{"taken": 17, "ordered": 20, "lines": 1}]
+    await two.merged()
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == [] and await kept.asks() == (20, 17)
+
+
+async def test_a_number_from_there_into_the_persons_line(unshown):
+    kept, there = unshown.kept, unshown.kept.there
+    await kept.sets(17)
+    there.put(kept.number, reserved=25)
+    await unshown.merged()
+    await kept.passes(2 * ROUND)
+    assert await kept.quantities() == [17] and await kept.asks() == (17, 25)
+
+
+@pytest.mark.parametrize("mode", ["product", "parts"])
+async def test_a_take_of_a_third_product_goes_on(unshown, mode):
+    """The one product of PrintArmy's in the order is the take's. The merge makes another one of them, and
+    what was known stays known."""
+    two, kept, db = unshown, unshown.kept, unshown.kept.db  # noqa: F811
+    third = (await handmade(db, "third.stl", sku="T3")).id
+    db.add(DrukArmyProduct(product_id=third, code="W10"))
+    ours = await beside(db, kept.project, third, 17)
+    if mode == "parts":
+        (line, _) = await kept.lines()
+        await as_parts(db, kept.project, two)
+        await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
+    shown = await preview(db, two.first, two.second, parts=two.parts)
+    assert (shown.orders, shown.takes) == ([], [])
+    await two.merged()
+    assert (await two.number())[0] == 17
+    path = f"/api/v1/projects/{kept.project}/lines/{ours}"
+    assert (await kept.farm.client.patch(path, json={"quantity": 25})).status_code == 200
+    await kept.passes(5)
+    assert kept.there.puts == [{"reserved": 25}] and (await two.number())[0] == 25
+
+
 @pytest.mark.parametrize("other", ["elsewhere", "as parts"])
 async def test_an_order_with_one_goes_on(two, other):
     kept, db = two.kept, two.kept.db  # noqa: F811

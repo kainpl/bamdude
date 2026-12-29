@@ -1713,7 +1713,7 @@ async def update_part(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     product = await _get(db, product_id)
-    if data.model_fields_set & {"name", "extra_percent", "aliases"}:
+    if data.model_fields_set:  # every field: a merge may be taking the part away
         await product_gate.product_gate(db, [product.id])
         product = await _get(db, product_id, fresh=True)
     if data.model_fields_set & {"variant_option_ids", "variant_option_counts", "qty_per_unit", "ignored"}:
@@ -1721,7 +1721,6 @@ async def update_part(
         # with order configuration and stock writers using the existing gate.
         # Rebinding rewrites the configurations of the product's lines and positions:
         # the gate, then that footprint without waiting (WS-13 E1 BL3 / BL5).
-        await product_gate.product_gate(db, [product.id])
         try:
             await product_gate.lock_configurations(db, product.id)
         except product_gate.ProductBusy as e:
