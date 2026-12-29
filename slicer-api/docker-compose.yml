@@ -6,7 +6,8 @@
 # resolver, sentinel-value strip, multi-filament + live-progress patches that
 # are required to slice real OrcaSlicer / BambuStudio GUI exports without
 # segfaulting the CLI). BamDude talks to them via the URLs configured in
-# Settings → Profiles → Slicer API.
+# Settings → Slicing. BamDude on Windows without Docker can slice with the
+# slicer installed on the same computer instead and needs none of this.
 #
 #   bambu-studio-api  → host port 3001 (BambuStudio CLI)
 #   orca-slicer-api   → host port 3003 (OrcaSlicer CLI)
