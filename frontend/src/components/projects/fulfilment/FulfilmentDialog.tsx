@@ -54,6 +54,10 @@ const TD = 'px-3 py-2.5 align-top';
  * its locks); the draft only keeps the form inside them. ⚠️ After a refusal nothing is
  * sent again until a state read AFTER it has answered (R04), and a new state trims the
  * STORED draft — a bound that grows back does not return what it took.
+ *
+ * Every press names the newest documents the window was opened over (spec drukarmy-shipping,
+ * §4). Once the order has a newer one — a press whose answer was lost made it, or somebody
+ * else did — the window says which and sends nothing more.
  */
 export function FulfilmentDialog({
   order,
@@ -175,6 +179,11 @@ function FulfilmentForm({
   }
   const draft = clampDraft(typed, state);
 
+  // What the window was opened over. A reading still on its way then — the page behind had an
+  // older one — is the opening's own, unless a press went out before it came.
+  const [over, setOver] = useState(() => ({ seen: state.seen, until: query.isFetching ? query.dataUpdatedAt : null }));
+  if (over.until !== null && query.dataUpdatedAt !== over.until) setOver({ seen: state.seen, until: null });
+
   const [recipient, setRecipient] = useState<FulfilmentRecipient>(state.recipient);
   const [waybill, setWaybill] = useState('');
   const [note, setNote] = useState('');
@@ -209,6 +218,7 @@ function FulfilmentForm({
   const cancelId = useId();
   const submitId = useId();
   const rereadId = useId();
+  const noteId = useId();
   // The first focus is the first number of the table (the mockup's `openDialog`), else
   // «Cancel» (E16) — after the Modal's own focus of its panel.
   useEffect(() => {
@@ -245,6 +255,7 @@ function FulfilmentForm({
         note: note.trim() || null,
         complete: closing,
         write_off_note: totals.writeOff > 0 ? writeOffNote.trim() : null,
+        seen: { issue_id: over.seen.issue_id, write_off_id: over.seen.write_off_id },
       }),
     onSuccess: (result) => {
       invalidateOrderViews(qc, { orderId: order.id });
@@ -265,18 +276,32 @@ function FulfilmentForm({
   });
 
   const pending = fulfil.isPending;
-  const canSubmit = (lines.length > 0 || closing) && !noteMissing && !pending && reread === 'idle';
-  // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
-  // on «Execute» once the state is read afresh (C08 for this dialog).
+  // While a press is on its way a newer document may be its own.
+  const issuedSince = !pending && state.seen.issue_id > over.seen.issue_id;
+  const writtenOffSince = !pending && state.seen.write_off_id > over.seen.write_off_id;
+  const since = issuedSince || writtenOffSince;
+  // The pages behind learn what the lost answer would have told them.
   useEffect(() => {
-    if (!error) return;
-    if (reread === 'failed') document.getElementById(rereadId)?.focus();
+    if (since) invalidateOrderViews(qc, { orderId: order.id });
+  }, [since, qc, order.id]);
+  const canSubmit = (lines.length > 0 || closing) && !noteMissing && !pending && !since && reread === 'idle';
+  // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
+  // on «Execute» once the state is read afresh (C08 for this dialog) — or, when it can not be
+  // pressed any more, on the note that says why, else on the way out.
+  useEffect(() => {
+    if (since) {
+      const at = document.activeElement;
+      if (!error && at !== null && at !== document.body && at.id !== submitId) return;
+      document.getElementById(issuedSince ? noteId : cancelId)?.focus();
+    } else if (!error) return;
+    else if (reread === 'failed') document.getElementById(rereadId)?.focus();
     else if (reread === 'idle') document.getElementById(submitId)?.focus();
-  }, [error, reread, rereadId, submitId]);
+  }, [error, reread, since, issuedSince, noteId, cancelId, rereadId, submitId]);
   const submit = () => {
     if (!canSubmit || sent.current) return;
     sent.current = true;
     setTrimmed(false);
+    setOver((opened) => ({ ...opened, until: null }));
     fulfil.mutate();
   };
 
@@ -305,7 +330,28 @@ function FulfilmentForm({
   });
 
   const trimmedNote = trimmed ? <p className="text-sm text-bambu-gray">{t('orders.fulfil.trimmed')}</p> : null;
-  const errorNode = error ? (
+  const errorNode = since ? (
+    <div className="space-y-1">
+      {issuedSince && (
+        <p className="flex flex-wrap items-center gap-2">
+          <span>
+            {t('orders.fulfil.issuedSince', { code: state.seen.issue_code, count: state.seen.issue_units ?? 0 })}
+          </span>
+          <Button
+            id={noteId}
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onIssued({ id: state.seen.issue_id, code: state.seen.issue_code ?? '', units: state.seen.issue_units })
+            }
+          >
+            {t('orders.fulfil.showNote')}
+          </Button>
+        </p>
+      )}
+      {writtenOffSince && <p>{t('orders.fulfil.writtenOffSince', { code: state.seen.write_off_code })}</p>}
+    </div>
+  ) : error ? (
     <div className="space-y-1">
       <p>{error}</p>
       {reread === 'reading' && <p className="text-sm text-bambu-gray">{t('orders.fulfil.rereading')}</p>}

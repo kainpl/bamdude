@@ -21,6 +21,7 @@ import { DispatchNotesSection } from '../../components/stock/DispatchNotesSectio
 import { canIssue, canTakeStock, canWriteOff } from '../../utils/workshopRights';
 import { libraryFile, filesPage, pageOf, pipe, pipeDetail, plate } from '../components/projects/add-to-order/fixtures';
 import { makeLine, makeOrder } from '../fixtures/orderDetail';
+import { NOTHING_SEEN } from '../fixtures/fulfilment';
 
 const auth = vi.hoisted(() => ({ granted: new Set<string>() }));
 vi.mock('../../contexts/AuthContext', async (importOriginal) => {
@@ -142,6 +143,7 @@ describe('an order manager – orders:*, products:read, customers:read + create,
       closes_to_stock: false,
       can_complete: false,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     } as FulfilmentState;
     render(<CloseSuggestionBanner order={order} state={state} onFulfil={() => {}} />);
     expect(screen.queryByTestId('close-suggestion-receive')).toBeNull();
@@ -179,6 +181,7 @@ describe('an order manager – orders:*, products:read, customers:read + create,
       closes_to_stock: false,
       can_complete: true,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     });
     vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]);
     const fulfil = vi

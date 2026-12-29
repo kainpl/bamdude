@@ -9901,6 +9901,10 @@ export default {
       rereading: 'Reading the state again…',
       reread: 'Read again',
       trimmed: 'Stock changed – the numbers are limited to the new bounds.',
+      issuedSince:
+        'Dispatch note {{code}} for {{count}} pcs was made after this window was opened. To issue more, open the window again.',
+      writtenOffSince: 'Write-off {{code}} was made after this window was opened. To do more, open the window again.',
+      showNote: 'Show the dispatch note',
       submit: 'Execute',
       submitting: 'Working…',
       done: 'Stock and issue updated',

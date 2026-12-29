@@ -125,6 +125,7 @@ from backend.app.schemas.project import (
     BatchStockIn,
     CancelPreview,
     DispatchProgressOut,
+    DocumentsSeenOut,
     DroppedPartOut,
     FulfilmentIn,
     FulfilmentOut,
@@ -1681,6 +1682,9 @@ async def get_fulfilment(
     shows and the ones ``POST`` checks against (one arithmetic, ``order_fulfilment.state``)
     — and the recipient it starts from."""
     project = await _get_project(db, project_id)
+    # Before the numbers: a document made between the two is newer than what this window names.
+    newest = await order_fulfilment.documents(db, project_id)
+    note = await db.get(StockIssue, newest.issue_id) if newest.issue_id else None
     # WS-13 E6 H04: one context for the numbers AND the captions, read once.
     ctx = await order_fulfilment.load_context(db, project)
     state = await order_fulfilment.state(db, project, ctx=ctx)
@@ -1718,6 +1722,12 @@ async def get_fulfilment(
         can_complete=state.can_complete,
         customer_id=project.customer_id,
         recipient=recipient,
+        seen=DocumentsSeenOut(
+            **asdict(newest),
+            issue_code=code_for("dispatch_note", note.id) if note is not None else None,
+            issue_units=note.units if note is not None else None,
+            write_off_code=code_for("write_off", newest.write_off_id) if newest.write_off_id else None,
+        ),
     )
 
 
@@ -1784,7 +1794,20 @@ async def fulfil_order(
             complete=data.complete,
             actor=await acting_user(request, db, current_user),
             write_off_note=data.write_off_note,
+            seen=order_fulfilment.Documents(**data.seen.model_dump()) if data.seen is not None else None,
         )
+    except order_fulfilment.DocumentSince as e:
+        raise HTTPException(
+            status_code=e.status,
+            detail={
+                "error": "order_document_since",
+                "message": str(e),
+                "issue_id": e.issue.id if e.issue is not None else None,
+                "issue_code": code_for("dispatch_note", e.issue.id) if e.issue is not None else None,
+                "issue_units": e.issue.units if e.issue is not None else None,
+                "write_off_code": code_for("write_off", e.write_off_id) if e.write_off_id is not None else None,
+            },
+        ) from e
     except (order_fulfilment.FulfilmentError, stock_issues.StockIssueError, finished_stock.FinishedStockError) as e:
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:

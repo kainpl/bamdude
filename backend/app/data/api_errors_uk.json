@@ -818,6 +818,7 @@
   "Macro not found": "Макрос не знайдено",
   "Macro requires swap mode enabled on printer": "Для макроса потрібно, щоб на принтері було увімкнено Swap Mode",
   "Macro targets swap profile '{}' but printer is set to '{}'": "Макрос розрахований на Swap Mode-профіль «{}», а на принтері встановлено «{}»",
+  "Made for this order after this window was opened: {}. Open it again to do more.": "Для цього замовлення вже після того, як відкрили це вікно, оформлено: {}. Щоб продовжити, відкрийте його знову.",
   "Maintenance history entry not found": "Запис історії обслуговування не знайдено",
   "Maintenance item not found": "Елемент обслуговування не знайдено",
   "Maintenance type already assigned to this printer": "Тип обслуговування вже призначено цьому принтеру",

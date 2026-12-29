@@ -20,6 +20,7 @@ import { useOrderActions } from '../../../../components/projects/orderActions/us
 import { OrderActionMenu } from '../../../../components/projects/orderActions/OrderActionMenu';
 import { ORDER_ROW_DEFAULTS } from '../../../wireDefaults';
 import { makeFigures, makeOrder } from '../../../fixtures/orderDetail';
+import { NOTHING_SEEN } from '../../../fixtures/fulfilment';
 
 const auth = vi.hoisted(() => ({ granted: null as Set<string> | null }));
 
@@ -316,6 +317,7 @@ describe('the order action host', () => {
       closes_to_stock: false,
       can_complete: false,
       recipient: { name: '', phone: '', delivery_method: '', delivery_details: '' },
+      seen: NOTHING_SEEN,
     } as unknown as FulfilmentState;
     const trigger = () => screen.getByRole('button', { name: 'Order actions OR-0001' });
 

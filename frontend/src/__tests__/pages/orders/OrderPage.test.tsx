@@ -13,6 +13,7 @@ import { api, ApiError } from '../../../api/client';
 import type { Permission } from '../../../api/client';
 import { OrderPage } from '../../../pages/orders/OrderPage';
 import { createAppQueryClient } from '../../../utils/appQueryClient';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 /**
  * What the mocked `useAuth` grants.
@@ -121,6 +122,7 @@ const fulfilmentState = {
   can_receive: 2,
   can_issue: 2,
   recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+  seen: NOTHING_SEEN,
 };
 
 /** «Mark completed» on the banner opens the issue dialog, ticked to close; «Execute» sends it. */

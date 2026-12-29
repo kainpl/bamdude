@@ -1146,6 +1146,19 @@ class FulfilmentLineIn(BaseModel):
     parts: list[FulfilmentPartIn] = Field(default_factory=list, max_length=500)
 
 
+class DocumentsSeen(BaseModel):
+    """The newest dispatch note and write-off act of the order a window saw; 0 for none."""
+
+    issue_id: int = Field(ge=0)
+    write_off_id: int = Field(ge=0)
+
+
+class DocumentsSeenOut(DocumentsSeen):
+    issue_code: str | None = None
+    issue_units: int | None = None
+    write_off_code: str | None = None
+
+
 class FulfilmentIn(BaseModel):
     lines: list[FulfilmentLineIn] = Field(default_factory=list, max_length=500)
     recipient: RecipientIn = Field(default_factory=RecipientIn)
@@ -1156,6 +1169,10 @@ class FulfilmentIn(BaseModel):
     #: The write-off act's reason — one note per act, as the stock page's (spec
     #: workshop-write-offs-and-manual-issue, item 14).
     write_off_note: str | None = Field(default=None, max_length=500)
+    #: What the window saw when it was opened: a newer document refuses the batch (409
+    #: ``order_document_since``), so pressing again after a lost answer issues nothing twice.
+    #: Absent – not asked.
+    seen: DocumentsSeen | None = None
 
 
 class PartStateOut(BaseModel):
@@ -1220,6 +1237,8 @@ class FulfilmentStateOut(BaseModel):
     #: The order's contact person, else the customer's main contact (rule 18).
     # Null for a caller who neither keeps the contacts nor ships the goods (WS-13 E13 O25).
     recipient: RecipientOut | None = None
+    #: The order's newest documents: the window sends them back with its batch.
+    seen: DocumentsSeenOut
 
 
 class FulfilmentOut(BaseModel):

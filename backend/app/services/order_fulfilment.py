@@ -4,7 +4,9 @@
 :func:`state` is what the issue window shows and what :func:`apply` checks against: the same
 arithmetic for the display and for the act. ``apply`` reads it again under the locks, refuses any
 number above it with a sentence (409 — never clamped: an issue is physical units handed over) and
-writes nothing then; otherwise, per line, assemble → receive → write off → issue, one :class:`StockIssue` for
+writes nothing then. A request that names the newest document its window saw is refused when
+there is a newer one (:class:`DocumentSince`): a lost answer pressed again hands nothing over
+twice. Otherwise, per line, assemble → receive → write off → issue, one :class:`StockIssue` for
 the whole request, the journal, and — asked and allowed — the order closed. It writes through the
 ledgers' own writers only (``finished_stock``, ``part_stock``, ``stock_issues``) and never commits.
 """
@@ -15,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
@@ -69,6 +71,31 @@ class FulfilmentError(Exception):
     def __init__(self, detail: str, status: int = 409) -> None:
         super().__init__(detail)
         self.status = status
+
+
+@dataclass(frozen=True, slots=True)
+class Documents:
+    """The newest documents of an order, 0 for none: the numbers are never given out again."""
+
+    issue_id: int
+    write_off_id: int
+
+
+async def documents(db: AsyncSession, project_id: int) -> Documents:
+    newest = [
+        await db.scalar(select(func.max(table.id)).where(table.project_id == project_id))
+        for table in (StockIssue, StockWriteOff)
+    ]
+    return Documents(newest[0] or 0, newest[1] or 0)
+
+
+class DocumentSince(FulfilmentError):
+    """A document was made for the order after the window that sends this was opened."""
+
+    def __init__(self, message: str, issue: StockIssue | None, write_off_id: int | None) -> None:
+        super().__init__(message)
+        self.issue = issue
+        self.write_off_id = write_off_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -611,9 +638,11 @@ async def apply(
     complete: bool,
     actor: User | None,
     write_off_note: str | None = None,
+    seen: Documents | None = None,
 ) -> Fulfilled:
-    """Perform one batch in the caller's transaction; the issue and the act it opened."""
-    if project.status != "active":
+    """Perform one batch in the caller's transaction; the issue and the act it opened. ``seen`` – the
+    newest documents the caller knew of; None asks nothing."""
+    if project.status != "active" and seen is None:
         raise FulfilmentError("Only an active order can be fulfilled")
     # Read, not the relationship: a caller may hold the order without its lines loaded.
     lines = {
@@ -642,6 +671,18 @@ async def apply(
     # under the locks. The row before positions because completing ends in its UPDATE.
     await product_gate(db, {line.product_id for line in lines.values()})
     await lock_order(db, project.id)
+    if seen is not None:
+        # Before the status: the press that also completed the order reads about its note.
+        newest = await documents(db, project.id)
+        issued, written_off = newest.issue_id > seen.issue_id, newest.write_off_id > seen.write_off_id
+        if issued or written_off:
+            codes = [code_for("dispatch_note", newest.issue_id)] if issued else []
+            codes += [code_for("write_off", newest.write_off_id)] if written_off else []
+            raise DocumentSince(
+                f"Made for this order after this window was opened: {', '.join(codes)}. Open it again to do more.",
+                await db.get(StockIssue, newest.issue_id) if issued else None,
+                newest.write_off_id if written_off else None,
+            )
     if set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == project.id))) - {
         line.product_id for line in lines.values()
     }:

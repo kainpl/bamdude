@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '../../utils';
 import { api } from '../../../api/client';
 import { OrderModal } from '../../../components/projects/OrderModal';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 // A full `Order` as the detail page would pass it — `due_date` is a datetime
 // string (backend `ProjectResponse.due_date` is `datetime`), never a bare
@@ -47,6 +48,7 @@ describe('OrderModal', () => {
       can_receive: 0,
       can_issue: 0,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     });
   });
 

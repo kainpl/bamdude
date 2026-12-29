@@ -15,6 +15,7 @@ import { api, ApiError } from '../../../api/client';
 import { CustomerPage } from '../../../pages/customers/CustomerPage';
 import { createAppQueryClient } from '../../../utils/appQueryClient';
 import { ORDER_ROW_DEFAULTS } from '../../wireDefaults';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 const blankContact = {
   role: null,
@@ -480,6 +481,7 @@ describe('CustomerPage', () => {
       can_receive: 0,
       can_issue: 0,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     });
     mountAt();
     expect(await screen.findByRole('heading', { name: 'ACME' })).toBeInTheDocument();

@@ -16,6 +16,8 @@ from backend.app.models.line_config import ProjectLinePartCount
 from backend.app.models.product import Product, ProductPart, ProductPlate
 from backend.app.models.project import Project, ProjectEvent
 from backend.app.models.project_line import ProjectLine
+from backend.app.models.stock_issue import StockIssue
+from backend.app.models.stock_write_off import StockWriteOff
 from backend.app.services import archive_defects, line_config, part_stock
 
 
@@ -87,6 +89,27 @@ class Shop:
         note = {"write_off_note": "dropped"} if "write_off" in values else {}
         body = {"lines": [{"line_id": line_id, **values}], **note}
         await self._ok(await self.client.post(f"{self.url}/fulfilment", json=body))
+
+    async def state(self) -> dict:
+        return await self._ok(await self.client.get(f"{self.url}/fulfilment"))
+
+    async def window(self, line_id: int, **values) -> dict:
+        """What the issue window would send, opened now."""
+        seen = (await self.state())["seen"]
+        ids = {name: seen[name] for name in ("issue_id", "write_off_id")}
+        return {"lines": [{"line_id": line_id, **values}], "seen": ids}
+
+    async def press(self, body: dict):
+        """«Execute»; the answer is the caller's to read."""
+        return await self.client.post(f"{self.url}/fulfilment", json=body)
+
+    async def documents(self) -> tuple[int, int]:
+        """How many dispatch notes and write-off acts the order has."""
+        counts = [
+            await self.db.scalar(select(func.count()).select_from(table).where(table.project_id == self.order_id))
+            for table in (StockIssue, StockWriteOff)
+        ]
+        return counts[0], counts[1]
 
     async def cancel(self, **values) -> None:
         await self._ok(await self.client.patch(self.url, json={"status": "cancelled", **values}))

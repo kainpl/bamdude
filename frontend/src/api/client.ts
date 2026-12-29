@@ -5100,6 +5100,18 @@ export interface FulfilmentState {
   recipient: FulfilmentRecipient;
   /** The order's customer — whose contacts the dialog searches. */
   customer_id?: number | null;
+  /** The order's newest documents, with what the dialog says about them. */
+  seen: FulfilmentDocuments & {
+    issue_code: string | null;
+    issue_units: number | null;
+    write_off_code: string | null;
+  };
+}
+
+/** The newest dispatch note and write-off act of an order; 0 for none. */
+export interface FulfilmentDocuments {
+  issue_id: number;
+  write_off_id: number;
 }
 
 export interface FulfilmentPartBody {
@@ -5127,6 +5139,9 @@ export interface FulfilmentBody {
   complete: boolean;
   /** Why the batch writes something off — required when it does (followups, rule 46). */
   write_off_note: string | null;
+  /** What the dialog was opened over: a newer document refuses the batch (409
+   *  `order_document_since`), so a press whose answer was lost hands nothing over again. */
+  seen: FulfilmentDocuments;
 }
 
 export interface FulfilmentResult {

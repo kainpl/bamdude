@@ -17,6 +17,7 @@ import { FulfilmentDialog } from '../../../components/projects/fulfilment/Fulfil
 import { StockItemPage } from '../../../pages/stock/StockItemPage';
 import { STOCK_ROW_DEFAULTS } from '../../wireDefaults';
 import { pipeDetail } from './stockFixtures';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 const auth = vi.hoisted(() => ({ granted: new Set<string>() }));
 vi.mock('../../../contexts/AuthContext', async (importOriginal) => {
@@ -183,6 +184,7 @@ describe.each(ROLES)('%s', (_who, permissions, adjusts) => {
       closes_to_stock: false,
       can_complete: false,
       recipient: { name: 'Ivan', phone: '+380501112233', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
+      seen: NOTHING_SEEN,
     });
     vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]);
     render(

@@ -3,6 +3,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { render } from '../../utils';
 import type { FulfilmentState, Order } from '../../../api/client';
 import { CloseSuggestionBanner } from '../../../components/projects/CloseSuggestionBanner';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 const order = { id: 1, status: 'active', figures: { all_printed: true } } as unknown as Order;
 const state: FulfilmentState = {
@@ -17,6 +18,7 @@ const state: FulfilmentState = {
   closes_to_stock: false,
   can_complete: false,
   recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+  seen: NOTHING_SEEN,
 };
 
 describe('CloseSuggestionBanner', () => {
