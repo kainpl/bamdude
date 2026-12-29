@@ -352,7 +352,7 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
-    """m331 to m334 on a database of the version before them, against ``create_all``: columns, uniqueness,
+    """m331 to m336 on a database of the version before them, against ``create_all``: columns, uniqueness,
     indexes. A take and a copy made before m333 are still there after it, and a product a take made before
     m334 is BamDude's own."""
     from sqlalchemy import inspect
@@ -363,11 +363,14 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         m332_drukarmy_take_rated as m332,
         m333_drukarmy_progress as m333,
         m334_drukarmy_known_product as m334,
+        m336_drukarmy_shipping as m336,
     )
 
     # The migration helpers ask the configured dialect, as in a running install.
     monkeypatch.setattr(settings, "database_url", test_engine.url.render_as_string(hide_password=False))
     tables = [
+        "drukarmy_photos",
+        "drukarmy_reports",
         "drukarmy_takes",
         "drukarmy_folders",
         "drukarmy_file_copies",
@@ -428,6 +431,7 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         for _ in range(2):
             await m333.upgrade(conn)
             await m334.upgrade(conn)
+            await m336.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
     for _ in range(2):

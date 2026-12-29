@@ -114,6 +114,14 @@
     },
     {
       "site": [
+        "api/routes/drukarmy.py::delete_photo",
+        "backend.app.services.drukarmy_photos.delete",
+        "db"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): DELETE /drukarmy/photos/{id} hands one photo of an order to its writer; not a parent purge"
+    },
+    {
+      "site": [
         "api/routes/external_links.py::delete_external_link",
         "db.delete",
         "link"
@@ -1591,6 +1599,14 @@
         "backend.app.models.drukarmy.DrukArmyFolder"
       ],
       "owner_policy": "DrukArmy orders (m331): services/drukarmy_folders.py::detach_folders drops the place rows of library folders about to go, called by content_delete_rows.folder_rows in the folder delete's own transaction; a place is derived and made anew with the next file"
+    },
+    {
+      "site": [
+        "services/drukarmy_photos.py::_remove",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyPhoto"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): services/drukarmy_photos.py::_remove drops photo rows, their files after the commit: one a person deletes, those of an order that goes and of a report that is over when their order is gone"
     },
     {
       "site": [

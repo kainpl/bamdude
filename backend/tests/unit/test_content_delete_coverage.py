@@ -55,7 +55,7 @@ async def assignment_door(db):
     assert not Printer.__mapper__.relationships["archives"].cascade.delete
 
 
-def test_all_46_user_edges_keep_the_reviewed_literal_policy():
+def test_all_48_user_edges_keep_the_reviewed_literal_policy():
     import_all_models()
     policy = json.loads((APP / "data/content_delete_user_reference_policy.json").read_text(encoding="utf-8"))
     actual = {}
@@ -67,11 +67,12 @@ def test_all_46_user_edges_keep_the_reviewed_literal_policy():
     # N56: library_folders.created_by_id; library_file_versions.created_by_id; stock_write_offs.created_by;
     # m287: downtime_records.opened_by_user_id + handled_by_user_id, downtime_photos.uploaded_by_user_id;
     # m288: spare_part_acts.created_by_user_id; m317: printer_valuations.created_by_user_id (asset_valuations since m318);
-    # m331: drukarmy_takes.user_id, drukarmy_settings.user_id, drukarmy_file_copies.user_id
-    assert len(actual) == 46
+    # m331: drukarmy_takes.user_id, drukarmy_settings.user_id, drukarmy_file_copies.user_id;
+    # m336: drukarmy_reports.created_by_id, drukarmy_photos.uploaded_by_id
+    assert len(actual) == 48
 
 
-def test_all_141_parent_fk_edges_and_secondaries_have_a_literal_disposition():
+def test_all_144_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     import_all_models()
     policy = json.loads((APP / "data/content_delete_fk_reference_policy.json").read_text(encoding="utf-8"))
     parents = {
@@ -101,8 +102,9 @@ def test_all_141_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     # m318: print_wear_rows.archive_id, pending_carrier_prices.printer_id, spare_part_act_lines.value_printer_id;
     # m319: printer_file_records.printer_id;
     # m331: drukarmy_takes.project_id + user_id, drukarmy_settings.user_id + folder_id,
-    # drukarmy_file_copies.user_id + library_file_id, drukarmy_folders.root_folder_id + folder_id
-    assert len(actual) == 141
+    # drukarmy_file_copies.user_id + library_file_id, drukarmy_folders.root_folder_id + folder_id;
+    # m336: drukarmy_reports.created_by_id, drukarmy_photos.project_id + uploaded_by_id
+    assert len(actual) == 144
     assert all(row["policy"] for row in policy.values())
 
 

@@ -295,6 +295,20 @@ class DrukArmyRequestFilters(BaseModel):
     counts: dict[DrukArmySection, int]
 
 
+class DrukArmyPhotoOut(BaseModel):
+    """A photo of what was printed for an order; the picture itself is at ``/drukarmy/photos/{id}``."""
+
+    id: int
+    name: str | None
+    width: int
+    height: int
+    #: The report it goes with; None – no parcel yet.
+    report_id: int | None
+    #: False while DrukArmy does not have that report.
+    removable: bool
+    created_at: datetime
+
+
 class DrukArmyOrderFile(BaseModel):
     """A file one unit is printed from, as it stands in its taker's library."""
 

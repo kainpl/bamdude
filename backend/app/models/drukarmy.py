@@ -7,7 +7,8 @@ DrukArmy is the source; these rows are the links between its things and the Work
   take whose order was deleted here is still taken there;
 - a *product*, its *variants* and *files*, found by DrukArmy's own keys, never by a name a person
   can change here;
-- a person's *copy* of a file in the library, and the *folders* the copies lie in.
+- a person's *copy* of a file in the library, and the *folders* the copies lie in;
+- a parcel's *report* and the *photos* of the batch (spec drukarmy-shipping).
 
 Each table has one writer (``tests/unit/test_drukarmy_tables_have_one_writer.py``), which also
 clears the links when the other side is deleted: SQLite runs no foreign key action and may hand
@@ -25,6 +26,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -32,6 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
 from backend.app.models.finished_stock import utcnow
+from backend.app.models.stock_issue import WAYBILL_MAX
 
 
 class DrukArmySettings(Base):
@@ -225,4 +228,87 @@ class DrukArmyTake(Base):
     #: What the person should know about how the order was made: ``[{"code", …}]``.
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
+class DrukArmyReport(Base):
+    """A parcel sent for a take: BamDude's own dispatch note told to DrukArmy, or one made on its site.
+
+    BamDude's is an intent: the row is written in the note's own transaction, sent afterwards, and a lost
+    answer is looked for before anything is sent again.
+    """
+
+    __tablename__ = "drukarmy_reports"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    take_id: Mapped[int] = mapped_column(
+        ForeignKey("drukarmy_takes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: The dispatch note it tells of; NULL – made on DrukArmy's site, and no note here was found to be it.
+    issue_id: Mapped[int | None] = mapped_column(
+        ForeignKey("stock_issues.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    # --- what is to be said ---
+    #: The note's units of the take's product. It never changes afterwards.
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: ``np`` · ``datn``, or another of theirs in a report made there.
+    method: Mapped[str] = mapped_column(String(32), nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    #: The numbers of the take's reports when this one was written: a new one is not among them.
+    known: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    # --- how it went ---
+    #: ``waiting`` · ``asking`` (a person: is it this one?) · ``refused`` · ``there`` · ``dropped``.
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    #: The last sending and the waybill it went with; written before it goes out.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    sent_waybill: Mapped[str | None] = mapped_column(String(WAYBILL_MAX), nullable=True)
+    try_after: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: Why it does not go: an English sentence of our own.
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: What its person was told of already.
+    told: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # --- the report there, as last read ---
+    da_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True)
+    da_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    da_waybill: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    da_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Where the parcel is, in DrukArmy's words, and what the recipient made of it.
+    parcel: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    quality: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    accepted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # --- one waybill in two places ---
+    #: The last one both sides had; "" – none on either. NULL – never compared.
+    agreed_waybill: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The old number while it is being taken off DrukArmy's list.
+    freeing: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The note's number that went only as a comment: DrukArmy has it in another report.
+    unshared: Mapped[str | None] = mapped_column(String(WAYBILL_MAX), nullable=True)
+
+
+class DrukArmyPhoto(Base):
+    """A photo of what was printed for an order. It is the order's; a report takes the ones it goes with."""
+
+    __tablename__ = "drukarmy_photos"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    #: NULL – the order was deleted while the report still waits for its photos.
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: NULL – no parcel yet.
+    report_id: Mapped[int | None] = mapped_column(
+        ForeignKey("drukarmy_reports.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: The file's name in ``DATA_DIR/drukarmy-photos``; the small copy is named after it.
+    stored_name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    #: As it was on the device it came from. Shown, never used as a path.
+    original_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

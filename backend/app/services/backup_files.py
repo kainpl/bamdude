@@ -64,6 +64,8 @@ def directories(settings) -> dict[str, Path]:
         "overlay_branding": base / "overlay-branding",
         # The downtime journal's photos (services/downtime_photos) -- evidence nothing can rebuild.
         "downtime_photos": base / "downtime-photos",
+        # The photos of a batch (services/drukarmy_photos): an order's history, and what a report still takes along.
+        "drukarmy_photos": base / "drukarmy-photos",
     }
 
 

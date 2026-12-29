@@ -478,5 +478,15 @@
     "table": "product_parts",
     "column": "print_params",
     "policy": "How the part is printed, as its source says: remote facts, never local ids; the row goes with its part."
+  },
+  "drukarmy_reports.known": {
+    "table": "drukarmy_reports",
+    "column": "known",
+    "policy": "DrukArmy's numbers of the reports the take had when the row was written: remote ids, never local ones."
+  },
+  "drukarmy_reports.told": {
+    "table": "drukarmy_reports",
+    "column": "told",
+    "policy": "What its person was told of the parcel: figures and days, never ids."
   }
 }

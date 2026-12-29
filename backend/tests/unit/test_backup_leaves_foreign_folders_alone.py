@@ -29,6 +29,8 @@ OUR_ROOTS = {
     "overlay_branding",
     # The downtime journal's photos (Extended maintenance, 2026-12-09).
     "downtime_photos",
+    # The photos of what was printed for a PrintArmy request (2026-12-29).
+    "drukarmy_photos",
 }
 
 

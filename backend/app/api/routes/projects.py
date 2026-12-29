@@ -181,6 +181,7 @@ from backend.app.services import (
     archive_listing,
     archive_parts,
     combination_gate,
+    drukarmy_photos,
     drukarmy_takes,
     farm_forecast,
     filament_needs,
@@ -1995,6 +1996,8 @@ async def _delete_project_in_lanes(
     await stock_issues.detach_project(db, project_id)
     # Its write-off acts stay as documents with the order's code and name.
     await stock_write_offs.detach_project(db, project_id)
+    # Its photos go with it, but for those a report on its way still takes along.
+    await drukarmy_photos.forget_project(db, project_id)
     # Taken at DrukArmy it still is: the take stays and says the order is gone.
     await drukarmy_takes.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this

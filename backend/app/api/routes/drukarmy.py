@@ -20,18 +20,23 @@
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
     POST /drukarmy/orders/{id}/files  load what is missing of its files
+    GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
+    POST /drukarmy/orders/{id}/photos  add one
+    GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
+    DELETE /drukarmy/photos/{id}      one no report is waiting for
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
-``services/drukarmy_folders``'s and ``services/drukarmy_takes``'s.
+``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s and ``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import GATES
@@ -57,6 +62,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
+    DrukArmyPhotoOut,
     DrukArmyPollResponse,
     DrukArmyRequestDetail,
     DrukArmyRequestFilters,
@@ -72,6 +78,7 @@ from backend.app.services import (
     drukarmy_catalog,
     drukarmy_connection,
     drukarmy_folders,
+    drukarmy_photos,
     drukarmy_requests,
     drukarmy_sync,
     drukarmy_takes,
@@ -386,6 +393,61 @@ async def load_order_files(
     authority = await request_authority(request, actor.user)
     await drukarmy_takes.load_files(db, actor, project_id, authority=authority, newer=newer)
     return await _block(request, db, project_id, actor.user)
+
+
+# --- The photos of the batch --------------------------------------------------------
+
+
+async def _shipper(
+    current_user: User | None = RequirePermission(
+        Permission.ORDERS_READ, Permission.ORDERS_UPDATE, Permission.STOCK_MOVE
+    ),
+) -> User:
+    """Whoever may issue the order's goods, not only who took the request."""
+    return _a_person(current_user)
+
+
+@router.get("/orders/{project_id}/photos", response_model=list[DrukArmyPhotoOut])
+async def list_photos(
+    project_id: Number,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    _a_person(current_user)
+    return await drukarmy_photos.of_order(db, project_id)
+
+
+@router.post("/orders/{project_id}/photos", response_model=DrukArmyPhotoOut, status_code=201)
+async def add_photo(
+    project_id: Number,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_shipper),
+):
+    """Add a photo (PNG, JPEG or WebP); what is kept says nothing of where it was taken."""
+    return await drukarmy_photos.add(db, project_id, file, user)
+
+
+@router.delete("/photos/{photo_id}", status_code=204)
+async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    await drukarmy_photos.delete(db, photo_id)
+
+
+@router.get("/photos/{photo_id}")
+async def get_photo(
+    photo_id: Number,
+    small: bool = False,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_media_permission(Permission.ORDERS_READ)),
+):
+    """A photo by a media token (``<img>``) or the headers. It never changes and its number is not given
+    again, so the browser may keep it."""
+    _a_person(current_user)
+    path = drukarmy_photos.file_of(await drukarmy_photos.shown(db, photo_id), small=small)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found")
+    headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
+    return FileResponse(str(path), media_type="image/jpeg", headers=headers)
 
 
 @router.get("/pictures/{key}")

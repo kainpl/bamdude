@@ -14886,6 +14886,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services import downtime_photos
 
     await downtime_photos.shutdown()  # a downtime record's photo files, the same way
+    from backend.app.services import drukarmy_photos
+
+    await drukarmy_photos.shutdown()  # and the photos of a batch
     from backend.app.services import label_gate
 
     await label_gate.shutdown()  # the label workers: queued draws dropped, a running one ends by itself
@@ -15680,6 +15683,9 @@ PUBLIC_API_PATTERNS: tuple[re.Pattern[str], ...] = (
     # A DrukArmy request's picture, the same way: named by a key an answer gave, never by an
     # address, and authenticated by the route's own media-token gate.
     re.compile(r"^/api/v1/drukarmy/pictures/[0-9a-f]{1,64}$"),
+    # A photo of what was printed for an order: media token + orders:read. The DELETE of the same path rides
+    # in with it and is stopped by its own permissions, as at the covers above.
+    re.compile(r"^/api/v1/drukarmy/photos/\d+$"),
 )
 
 

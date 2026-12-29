@@ -366,5 +366,21 @@
     "target": "users.id",
     "ondelete": "CASCADE",
     "policy": "delete the person's own copy records in the same transaction; the library files follow the account delete's choice"
+  },
+  "drukarmy_reports.created_by_id": {
+    "table": "drukarmy_reports",
+    "column": "created_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_photos.uploaded_by_id": {
+    "table": "drukarmy_photos",
+    "column": "uploaded_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   }
 }
