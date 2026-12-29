@@ -250,18 +250,19 @@ async def test_names_are_stored_in_the_systems_language(db_session):
     assert (built.product.name, (await Shop(db_session).parts(built))["case.stl"].name) == ("Case", "Case")
 
 
-async def test_a_name_a_person_already_used_is_left_to_them(shop, db_session):
+async def test_a_group_a_person_already_has_is_left_to_them(shop, db_session):
     plain = await shop.take(file("корпус.stl"))
     await product_variants.create_group(db_session, plain.product.id, "варіант", ["Так", "Ні"])
     await db_session.commit()
     first = await shop.take(file("корпус.stl"), variant=SMALL)
     assert [name for name, _, _ in await shop.groups(first)] == ["варіант", "Варіант ДрукАрмії"]
 
+    # A variant they added to BamDude's own by its very name is the one that is taken.
     group = next(iter(first.choices))
     await product_variants.add_option(db_session, first.product.id, group, "1200, Чорний")
     await db_session.commit()
     built = await shop.take(file("корпус.stl"), variant=BIG)
-    assert (await shop.groups(built))[1][1] == ["Без варіанта", "600, чорний", "1200, Чорний", "1200, чорний 2"]
+    assert (await shop.groups(built))[1][1] == ["Без варіанта", "600, чорний", "1200, Чорний"]
     assert await shop.kit(built) == {"корпус.stl": 1}
 
 

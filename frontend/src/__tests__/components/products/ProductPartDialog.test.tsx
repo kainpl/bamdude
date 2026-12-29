@@ -509,7 +509,7 @@ describe('ProductPartDialog', () => {
       render(<ProductPartDialog product={product} part={body} onClose={noop} />);
       fireEvent.click(screen.getByRole('button', { name: 'Remove body_v2' }));
       fireEvent.click(save());
-      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { aliases: [] }));
+      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { aliases: [], aliases_seen: ['body_v2'] }));
     });
 
     it('text left in the field becomes a token at «Save part», not lost', async () => {
@@ -517,7 +517,7 @@ describe('ProductPartDialog', () => {
       render(<ProductPartDialog product={product} part={body} onClose={noop} />);
       fireEvent.change(screen.getByLabelText('Also known as'), { target: { value: 'Body_V3' } });
       fireEvent.click(save());
-      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { aliases: ['body_v2', 'body_v3'] }));
+      await waitFor(() => expect(update).toHaveBeenCalledWith(7, 1, { aliases: ['body_v2', 'body_v3'], aliases_seen: ['body_v2'] }));
     });
 
     it('a duplicate left in the field blocks the save with its hint', () => {

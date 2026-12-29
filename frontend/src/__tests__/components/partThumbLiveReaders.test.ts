@@ -33,6 +33,7 @@ const LIVE = [
   'components/stock/StockJournal.tsx',
   'components/stock/StockProductsTable.tsx',
   'components/products/ProductStock.tsx',
+  'components/products/merge/MergeQuestions.tsx',
   'components/projects/LinePartsTable.tsx',
   'components/projects/PartCounts.tsx',
   'components/projects/PlanUnsatisfiable.tsx',

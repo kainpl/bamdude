@@ -16,6 +16,7 @@ raw name), which is what every count here reads first.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -28,6 +29,9 @@ from backend.app.services.part_names import canonicalize, name_key
 from backend.app.utils.printer_models import normalize_model_name
 
 PURCHASED_KEY_PREFIX = "purchased:"
+#: DrukArmy's site puts a number before the name of a file saved from it. A size is shorter.
+_SAVED_AS = re.compile(r"^\d{5,}_")
+_ENDING = re.compile(r"\.(?:stl|stp|step|3mf|obj|ply|amf)$")
 
 
 def purchased_name_key(name: str) -> str:
@@ -128,6 +132,30 @@ def part_index(parts: Iterable[ProductPart]) -> dict[str, ProductPart]:
         for alias in part.aliases or []:
             idx[alias] = part
     return idx
+
+
+def known_by(part: ProductPart) -> set[str]:
+    """Every key a part answers to."""
+    return {part.name_key, *(part.aliases or ())}
+
+
+def part_called(parts: Iterable[ProductPart], names: Iterable[str]) -> ProductPart | None:
+    """The one of ``parts`` known by one of ``names`` (keys, as :func:`~part_names.name_key` makes them):
+    exactly; else without the number DrukArmy's site puts before a saved file, and with the file's ending
+    left out on one side – a slicer may leave it out. Of several that fit none is guessed."""
+    parts, asked = list(parts), set(names) - {""}
+    fit = [part for part in parts if asked & known_by(part)]
+    if not fit:
+        ours = {_SAVED_AS.sub("", name) for name in asked}
+        fit = [part for part in parts if _same_file(ours, {_SAVED_AS.sub("", known) for known in known_by(part)})]
+    return fit[0] if len(fit) == 1 else None
+
+
+def _same_file(some: set[str], others: set[str]) -> bool:
+    def without(names: set[str]) -> set[str]:
+        return {_ENDING.sub("", name) for name in names} - {""}
+
+    return not (some.isdisjoint(others | without(others)) and without(some).isdisjoint(others))
 
 
 @dataclass

@@ -233,6 +233,7 @@ from backend.app.services.order_line_edit import (
     edit_line,
     fit_error as _fit_error,
     get_line as _get_line,
+    get_line_behind,
     get_project as _get_project,
 )
 from backend.app.services.order_metrics import (
@@ -2244,9 +2245,10 @@ async def configure_line(
     # group added meanwhile is then seen, not overwritten. A preview writes nothing and is a
     # reader's — it takes no writer's lock (WS-13 E13 final review).
     if not data.dry_run:
-        await product_gate(db, [line.product_id])
+        gated = [line.product_id]
+        await product_gate(db, gated)
         await order_fulfilment.lock_order(db, project_id)
-        line = await _get_line(db, project_id, line_id, fresh=True)
+        line = await get_line_behind(db, project_id, line_id, gated)
         try:
             await line_config.require_active(db, line)
             line_config.require_revision(line, data.expected_revision)
@@ -2389,10 +2391,10 @@ async def add_line_part(
     actor: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE, Permission.PRODUCTS_READ),
     creds: RequestCredentials = Depends(request_credentials),
 ):
-    line = await _get_line(db, project_id, line_id)
-    await product_gate(db, [line.product_id])
+    gated = [(await _get_line(db, project_id, line_id)).product_id]
+    await product_gate(db, gated)
     await order_fulfilment.lock_order(db, project_id)
-    line = await _get_line(db, project_id, line_id, fresh=True)
+    line = await get_line_behind(db, project_id, line_id, gated)
     try:
         if line_config.accepted_part_command(line, data):
             return await _response(db, project_id)

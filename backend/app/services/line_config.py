@@ -60,9 +60,13 @@ from backend.app.services.line_composition import (
     snapshot_parts,
     standard_per,
     standard_under,
+    stock_composition,
 )
+from backend.app.services.product_merge_plan import MergeMap
 
 MAX_COUNT = 9999
+
+_CHUNK = 500
 
 
 class LineConfigError(ValueError):
@@ -188,18 +192,31 @@ async def _write_rows(
     counts: Mapping[int, int],
 ) -> None:
     """Replace one holder's rows — a line's or a stock position's."""
-    await db.execute(delete(choice_model).where(getattr(choice_model, owner) == owner_id))
-    await db.execute(delete(count_model).where(getattr(count_model, owner) == owner_id))
-    if choices:
-        await db.execute(
-            insert(choice_model),
-            [{owner: owner_id, "group_id": gid, "option_id": oid} for gid, oid in sorted(choices.items())],
-        )
-    if counts:
-        await db.execute(
-            insert(count_model),
-            [{owner: owner_id, "part_id": pid, "qty": qty} for pid, qty in sorted(counts.items())],
-        )
+    await _write_all_rows(db, choice_model, count_model, owner, {owner_id: LineConfig(dict(choices), dict(counts))})
+
+
+async def _write_all_rows(
+    db: AsyncSession, choice_model, count_model, owner: str, configs: Mapping[int, LineConfig]
+) -> None:
+    """The same for many holders."""
+    ids = sorted(configs)
+    for start in range(0, len(ids), _CHUNK):
+        chunk = ids[start : start + _CHUNK]
+        for model in (choice_model, count_model):
+            await db.execute(delete(model).where(getattr(model, owner).in_(chunk)))
+        choices = [
+            {owner: one, "group_id": gid, "option_id": oid}
+            for one in chunk
+            for gid, oid in sorted(configs[one].choices.items())
+        ]
+        counts = [
+            {owner: one, "part_id": pid, "qty": qty}
+            for one in chunk
+            for pid, qty in sorted(configs[one].counts.items())
+        ]
+        for model, rows in ((choice_model, choices), (count_model, counts)):
+            if rows:
+                await db.execute(insert(model), rows)
 
 
 async def _write(db: AsyncSession, line: ProjectLine, choices: Mapping[int, int], counts: Mapping[int, int]) -> None:
@@ -1255,6 +1272,115 @@ async def _repoint_saved(db: AsyncSession, source: ProductPart, target: ProductP
     for item in await db.scalars(select(StockItem).where(StockItem.product_id == target.product_id)):
         if _names(item.composition_parts, source):
             item.composition_parts = _as_target(item.composition_parts, source, target)
+    await db.flush()
+
+
+async def capture(db: AsyncSession, product_id: int) -> None:
+    """A line or a position without a saved kit saves the one it reads now: the product's kits are about to
+    change, and what is ordered or stands on a shelf does not follow them (spec workshop-product-merge)."""
+    lines = list(
+        await db.scalars(
+            select(ProjectLine).where(ProjectLine.product_id == product_id, ProjectLine.composition_revisions.is_(None))
+        )
+    )
+    items = list(
+        await db.scalars(
+            select(StockItem).where(StockItem.product_id == product_id, StockItem.composition_parts.is_(None))
+        )
+    )
+    if not lines and not items:
+        return
+    product = await _product(db, product_id)
+    standard = _defaults(product)
+    configs = await load_line_configs(db, [line.id for line in lines])
+    for line in lines:
+        config = configs[line.id]
+        kit = saved_composition(line, product.parts, config, standard)
+        append_revision(line, product, {**standard, **config.choices}, config.counts, kit)
+    configs = await load_item_configs(db, [item.id for item in items])
+    for item in items:
+        config = configs[item.id]
+        item.composition_parts = snapshot_parts(stock_composition(item, product.parts, config, standard))
+        item.variant_key = config_key("product", config.choices, {})
+    await db.flush()
+
+
+async def absorb(db: AsyncSession, m: MergeMap, source_parts: Sequence[ProductPart]) -> None:
+    """The lines and the positions of a product that goes into another one, in that one's words
+    (spec workshop-product-merge): the option for every group, the parts by their numbers there.
+
+    Every kit is captured by now (:func:`capture`), and it stays what it was: counts and names of parts are the
+    document's, only which part they are of is said again. Not a revision – nobody changed the order. Both
+    products' variants and parts are the first's by now, with their new kits; ``source_parts`` are the second's
+    as they were. The positions stay the second's until ``finished_stock.absorb``; their physical key is their own
+    number, because a shelf is found by its options and its kit, and the first may have one of the same."""
+    product = await _product(db, m.target_id)
+    target = {part.id: part for part in product.parts}
+    was = {part.id: part for part in source_parts}
+    became = {part_identity(was[theirs]): target[ours] for theirs, ours in m.parts.items()}
+
+    def configured(mode: str, config: LineConfig) -> LineConfig:
+        choices = m.choices(config.choices) if mode == "product" else {}
+        counts = {m.parts.get(part_id, part_id): qty for part_id, qty in config.counts.items()}
+        if mode == "product":  # a count the first gives anyway is not a change
+            standard = {p.id: per for p, per in composition(product.parts, mode, set(choices.values()), {})}
+            counts = {part_id: qty for part_id, qty in counts.items() if qty != standard.get(part_id, 0)}
+        return LineConfig(choices, counts)
+
+    def kit(rows: Sequence[dict]) -> list[dict]:
+        return [
+            {**row, "id": now.id, "identity": part_identity(now)}
+            if (now := became.get(row["identity"] or str(row["id"]))) is not None
+            else row
+            for row in rows
+        ]
+
+    def changed(line: ProjectLine, rows: Sequence[dict], parts: Sequence[dict], config: LineConfig) -> list[dict]:
+        described = []
+        for row in rows:
+            identity = changed_part_identity(row, parts)
+            if identity is None and config.counts.get(row["part_id"]) == row["qty"] and row["part_id"] in was:
+                identity = part_identity(was[row["part_id"]])  # written before descriptions named their part
+            now = became.get(identity)
+            described.append(row if now is None else {**row, "part_id": now.id, "identity": part_identity(now)})
+        return described
+
+    lines = list(await db.scalars(select(ProjectLine).where(ProjectLine.product_id == m.source_id)))
+    had = await load_line_configs(db, [line.id for line in lines])
+    has = {line.id: configured(line.mode, had[line.id]) for line in lines}
+    await _write_all_rows(db, ProjectLineChoice, ProjectLinePartCount, "line_id", has)
+    for line in lines:
+        config = has[line.id]
+        line.product_id = m.target_id
+        line.config_key = config_key(line.mode, config.choices, config.counts)
+        line.extra_percentages = {
+            str(m.parts.get(int(part_id), int(part_id))): percent
+            for part_id, percent in (line.extra_percentages or {}).items()
+        }
+        *earlier, latest = line.composition_revisions
+        said = latest["configuration"]
+        choices = configuration_out(product.variant_groups, [], LineConfig(config.choices), {}, line.mode).choices
+        line.composition_revisions = [
+            *earlier,
+            {
+                **latest,
+                "parts": kit(latest["parts"]),
+                "configuration": {
+                    **said,
+                    "choices": [choice.model_dump() for choice in choices],
+                    "changed_parts": changed(line, said["changed_parts"], latest["parts"], had[line.id]),
+                },
+            },
+        ]
+
+    items = list(await db.scalars(select(StockItem).where(StockItem.product_id == m.source_id)))
+    stood = await load_item_configs(db, [item.id for item in items])
+    stands = {item.id: configured("product", stood[item.id]) for item in items}
+    await _write_all_rows(db, StockItemChoice, StockItemPartCount, "item_id", stands)
+    for item in items:
+        item.composition_parts = kit(item.composition_parts)
+        item.variant_key = config_key("product", stands[item.id].choices, {})
+        item.config_key = f"#merged:{item.id}"
     await db.flush()
 
 

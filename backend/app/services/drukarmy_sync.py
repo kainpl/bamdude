@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -159,23 +159,34 @@ async def taker(db: AsyncSession, row: DrukArmyTake) -> User | None:
 
 
 async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
-    """The take's product: its line's, and with the line gone the one its files or its variant stand for."""
+    """The take's product, where it can be told."""
+    found = await _products_of(db, row)
+    return found.pop() if len(found) == 1 else None
+
+
+async def _products_of(db: AsyncSession, row: DrukArmyTake, as_one: Collection[int] = ()) -> set[int]:
+    """The products the take can be of: its line's, and with the line gone the one its files or its variant
+    stand for. ``as_one`` – as if these were one product already, known by the smallest of their numbers."""
+
+    def one(products: Iterable[int | None]) -> set[int]:
+        return {min(as_one) if n in as_one else n for n in products if n is not None}
+
     if row.line_id is not None:
         line = select(ProjectLine.product_id).where(
             ProjectLine.id == row.line_id, ProjectLine.project_id == row.project_id
         )
         if (product_id := await db.scalar(line)) is not None:
-            return product_id
+            return one([product_id])
     if row.files:
         made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
     elif row.da_variant_id is not None:
         made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
-    else:  # its files were not shown: the order's product that came from there, if it is the only one
-        ordered = select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)
-        theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_(ordered)).distinct()
-        found = list(await db.scalars(theirs))
-        return found[0] if len(found) == 1 else None
-    return await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery()))
+    else:  # its files were not shown: any of the order's that came from there
+        ordered = set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)))
+        theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_({*ordered, *as_one}))
+        return one(ordered) & one(await db.scalars(theirs))
+    product = select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery())
+    return one(await db.scalars(product))
 
 
 @dataclass(frozen=True)
@@ -188,29 +199,78 @@ class Standing:
 async def standing(db: AsyncSession, row: DrukArmyTake) -> Standing:
     """Both sides as they are kept here."""
     product_id = await product_of(db, row)
+    return await _stands(db, row, await _counted(db, row, {product_id} - {None}), row.agreed)
+
+
+async def _counted(db: AsyncSession, row: DrukArmyTake, products: Collection[int]) -> dict[int, int]:
+    """The lines of its order a take of these products counts, with their numbers."""
     lines = await db.execute(
         select(ProjectLine.id, ProjectLine.quantity)
         .where(
             ProjectLine.project_id == row.project_id,
-            ProjectLine.product_id == product_id,
+            ProjectLine.product_id.in_(products),
             ProjectLine.mode == "product",
         )
         .order_by(ProjectLine.id)
     )
-    quantities = dict(lines.tuples().all())
+    return dict(lines.tuples().all())
+
+
+async def _stands(db: AsyncSession, row: DrukArmyTake, counted: dict[int, int], agreed: int | None) -> Standing:
     status = await db.scalar(select(Project.status).where(Project.id == row.project_id))
     sides = Sides(
         state=row.da_state or "",
         archived=bool(row.archived),
         reserved=row.reserved or 0,
         shipped=row.shipped or 0,
-        agreed=row.agreed,
+        agreed=agreed,
         correction=row.correction or 0,
-        ours=sum(quantities.values()),
-        lines=len(quantities),
+        ours=sum(counted.values()),
+        lines=len(counted),
         active=status == "active",
     )
-    return Standing(sides, list(quantities), status)
+    return Standing(sides, list(counted), status)
+
+
+@dataclass(frozen=True)
+class OfBoth:
+    """A take that would count other lines of its order if two products became one."""
+
+    row: DrukArmyTake
+    ours: int  # what those lines ask for
+    lines: int
+    ask: DrukArmyAsk | None  # what its person would be asked then
+
+
+async def _now_and_then(db: AsyncSession, both: set[int]) -> list[tuple[DrukArmyTake, set[int], set[int]]]:
+    """The takes of the orders with either product, by their numbers there: what each can be of now, and what
+    once ``both`` are one. The code of either is the one product's then, and a take may be known by it alone."""
+    ordered = select(ProjectLine.project_id).where(ProjectLine.product_id.in_(both))
+    takes = select(DrukArmyTake).where(DrukArmyTake.project_id.in_(ordered), DrukArmyTake.da_id.is_not(None))
+    rows = (await db.scalars(takes.order_by(DrukArmyTake.da_id))).all()
+    return [(row, await _products_of(db, row), await _products_of(db, row, both)) for row in rows]
+
+
+async def of_both(db: AsyncSession, first_id: int, second_id: int) -> list[OfBoth]:
+    """The takes whose number would change by itself if these two products became one. A take counts every
+    line of its product in the order: the lines of the other would be of it too. So would they for one whose
+    own line is gone, for one that could be of either, and for one that nothing in its order is of yet."""
+    both, found = {first_id, second_id}, []
+    for row, now, then in await _now_and_then(db, both):
+        if then != {min(both)}:
+            continue  # of neither, or it still cannot be told
+        counted = await _counted(db, row, both)
+        if counted != await _counted(db, row, now if len(now) == 1 else ()):
+            stand = await _stands(db, row, counted, None)
+            found.append(OfBoth(row, stand.sides.ours, len(counted), await _asked(db, row, stand)))
+    return found
+
+
+async def of_a_third(db: AsyncSession, first_id: int, second_id: int) -> dict[int, int]:
+    """The takes of another product, known only as the one of PrintArmy's in their order: if these two became
+    one, that would be of PrintArmy's too, and nobody could tell any more. Take → its product."""
+    takes = await _now_and_then(db, {first_id, second_id})
+    return {row.da_id: min(now) for row, now, then in takes if len(now) == 1 and len(then) > 1}
 
 
 # --- What the order's page is told ----------------------------------------------------------------

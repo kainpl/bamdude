@@ -20,6 +20,8 @@ ALLOWED: dict[str, str] = {
     "services/product_composition.py": "plate recipes and part merges (authoring)",
     "services/product_card.py": "product export / import",
     "services/order_from_files.py": "builds a product from files (authoring)",
+    "services/product_merge.py": "hands both products' parts to the merge's map and writes its counts (authoring)",
+    "services/product_merge_plan.py": "works out the merged parts' counts; a line keeps its saved kit",
     "services/line_composition.py": "THE reader – composition and standard_per",
     "services/part_stock.py": "is_counted / counted_part_clause / balances – whether a part has a shelf at all",
 }

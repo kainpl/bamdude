@@ -204,6 +204,8 @@ def _remove_paths(paths: list[Path]) -> None:
             if path.is_dir():
                 if path.name == "part-images":
                     shutil.rmtree(path)
+                elif not any(path.iterdir()):  # a merged product's attachments, gone one by one before it
+                    path.rmdir()
             else:
                 path.unlink(missing_ok=True)
         except OSError as exc:
@@ -532,6 +534,13 @@ async def _photos_present(parts: Iterable[ProductPart]) -> dict[int, bool]:
     return await disk(lambda: {pid: path.is_file() for pid, path in wanted.items()})  # one owned hop (D16, D21)
 
 
+async def without_photo(parts: Iterable[ProductPart]) -> set[int]:
+    """The parts whose chosen photo is not on the disk."""
+    chosen = [part for part in parts if part.image_source == "photo"]
+    present = await _photos_present(chosen)
+    return {part.id for part in chosen if not present.get(part.id)}
+
+
 def _effective(part: ProductPart, snap: _Snapshot, present: dict[int, bool]) -> _Effective | None:
     photo = _photo_path(part)
     if photo is not None and present.get(part.id):
@@ -734,10 +743,11 @@ def part_image_shapes() -> dict[type[BaseModel], str]:
     in an order that can close a cycle. The structural guard (tests/unit/test_part_image_shapes.py)
     fails on a new shape that names a part and is neither here nor explained in its allowlist.
     """
-    from backend.app.schemas import finished_stock, listing, product, project
+    from backend.app.schemas import finished_stock, listing, product, product_merge, project
 
     return {
         product.ProductPartResponse: "id",
+        product_merge.MergePartOut: "id",
         product.PlateYieldEntry: "part_id",
         product.StockBalanceOut: "part_id",
         product.StockMovementOut: "part_id",
@@ -1036,7 +1046,7 @@ async def set_photo(db, part_id: int, content: bytes) -> ProductPart:
             ) from refused
         raise HTTPException(status_code=422, detail="The photo must be a PNG, JPEG or WebP picture") from refused
     part = await _locked(db, part_id)
-    if part.product_id != product_id:  # a part never moves; the photo is in this product's folder
+    if part.product_id != product_id:  # its product was merged into another; the photo is in this one's folder
         raise HTTPException(status_code=404, detail="Part not found")
     _drop_photo(db, part)
     _clear_pin(part)
@@ -1075,8 +1085,9 @@ def forget_product(db, product_id: int) -> None:
     mark_changed(db, [product_id])
 
 
-def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
-    """Copy each photo with its small copy (a thread). A pair that fails leaves nothing of itself."""
+def _copy_photos(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
+    """Copy each photo with its small copy (a thread). A pair that fails leaves nothing of itself; ``moving``
+    – and is raised (``OSError``), unless its original is not there at all."""
     copied: set[str] = set()
     for source, target in pairs:
         written = [target, target.with_name(small_photo_name(target.name))]
@@ -1089,6 +1100,8 @@ def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
         except OSError as exc:
             _unlink_all(written)
             logger.warning("Part photo %s was not copied: %s", source.name, type(exc).__name__)
+            if moving and not isinstance(exc, FileNotFoundError):
+                raise
             continue
         except BaseException:
             _unlink_all(written)
@@ -1097,14 +1110,14 @@ def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
     return copied
 
 
-async def _copy_owned(db, pairs: list[tuple[Path, Path]]) -> set[str]:
+async def _copy_owned(db, pairs: list[tuple[Path, Path]], *, moving: bool = False) -> set[str]:
     """``_copy_photos`` for this transaction, owned to its end like ``_store_photo``: the copies
     are the transaction's, and a cancellation or an error removes every destination first."""
     destinations = [p for _source, target in pairs for p in (target, target.with_name(small_photo_name(target.name)))]
     for path in destinations:
         unlink_on_rollback(db, path)
     try:
-        return await disk(_copy_photos, pairs)
+        return await disk(_copy_photos, pairs, moving)
     except BaseException:
         await disk(_unlink_all, destinations)
         raise
@@ -1135,6 +1148,29 @@ async def copy_for_duplicate(db, pairs: list[tuple[ProductPart, ProductPart]], c
         if dst.name in copied:
             copy.image_source, copy.image_photo = "photo", dst.name
     mark_changed(db, [copy_product_id])
+
+
+async def carry_photos(db, parts: Iterable[tuple[ProductPart, ProductPart]], source_id: int, target_id: int) -> None:
+    """The picture choices of a product that becomes another one (spec workshop-product-merge). ``parts`` –
+    each part with the one that has its picture now: itself, when it moved; the other product's, when they
+    are one and that one had chosen none.
+
+    A photo gets a new name; one whose file is gone gives way to the automatic pick, and one that is there
+    and cannot be copied raises its ``OSError``: the old folder goes with the product
+    (:func:`forget_product`). A pin stays: its file moved too."""
+    source, target = product_part_images_dir(source_id), product_part_images_dir(target_id)
+    photos = []
+    for had, has in parts:
+        if had.image_photo and PHOTO_NAME.fullmatch(had.image_photo):
+            photos.append((has, source / had.image_photo, target / f"{uuid4().hex}{Path(had.image_photo).suffix}"))
+        elif had.image_source == "instance":
+            for name in ("image_source", "image_file_id", "image_plate_index", "image_identify_id"):
+                setattr(has, name, getattr(had, name))
+    copied = await _copy_owned(db, [(old, new) for _part, old, new in photos], moving=True) if photos else set()
+    for part, _old, new in photos:
+        has_it = new.name in copied
+        part.image_source, part.image_photo = ("photo", new.name) if has_it else ("auto", None)
+    mark_changed(db, [target_id])
 
 
 def photo_for_export(part: ProductPart) -> tuple[str, Path] | None:

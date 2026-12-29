@@ -1887,11 +1887,14 @@ async def _repoint_line_counters(db: AsyncSession, from_part_id: int, to_part_id
         target = await db.get(ProjectLinePartStock, (row.line_id, to_part_id))
         if target is None:
             # Zeros spelled out: the column defaults apply only at the INSERT (final review I1).
-            target = ProjectLinePartStock(line_id=row.line_id, part_id=to_part_id, received=0, issued=0, returned=0)
+            target = ProjectLinePartStock(
+                line_id=row.line_id, part_id=to_part_id, received=0, issued=0, returned=0, written_off=0
+            )
             db.add(target)
         target.received += row.received
         target.issued += row.issued
         target.returned += row.returned
+        target.written_off += row.written_off
         await db.delete(row)
     await db.flush()
 

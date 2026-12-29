@@ -347,6 +347,24 @@ async def test_deleting_a_product_takes_the_gate_first(db_session):
     assert_gate_first(log)
 
 
+@pytest.mark.asyncio
+async def test_merging_products_takes_both_gates_first(db_session):
+    from backend.app.api.routes import products as product_routes
+    from backend.app.schemas.product_merge import MergeConfirm, MergeRequest
+
+    _order_row, line = await _order(db_session)
+    kept = Product(name="The lamp that stays")
+    db_session.add(kept)
+    await db_session.commit()
+    first, second = kept.id, line.product_id
+    shown = await product_routes.preview_product_merge(first, MergeRequest(source_id=second), db_session, None, ALLOW)
+    assert shown.can_merge
+    data = MergeConfirm(source_id=second, revision=shown.revision)
+    log = await _record(db_session, lambda: product_routes.merge_products(first, data, db_session, None, ALLOW))
+    assert_gate_first(log)
+    assert {"stock_items", "project_lines"} <= set(first_touches(log))
+
+
 # ---------- BL8 (б) — the one-off plate preparation ----------
 
 _PLATE_FILE = {

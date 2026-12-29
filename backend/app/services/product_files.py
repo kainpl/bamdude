@@ -13,6 +13,8 @@ no way to reach the writer without passing one of them.
 """
 
 import asyncio
+import logging
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +23,11 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.app.core.config import settings
+from backend.app.models.product import Product
+from backend.app.services import product_gate
+from backend.app.services.preview_artifacts import disk
+
+logger = logging.getLogger(__name__)
 
 # The upload allowlists live HERE, in the service, and both the project routes
 # and the product routes read them from here. They started out in
@@ -277,16 +284,33 @@ def effective_cover(product: Any) -> str | None:
     return pictures[0]["filename"] if pictures else None
 
 
-async def add_attachment(product: Any, category: str, name: str, content: bytes, source: str) -> dict:
-    """Write a file under the product and list it last in its category. The caller has asked
-    :data:`CATEGORY_EXTENSIONS` and the size, and flushes. ``OSError`` – it could not be written."""
-    directory = product_attachments_dir(product.id)
+async def as_it_is_now(db: Any, product_id: int) -> Product | None:
+    """The product behind its gate, read again; None – it is gone. ``attachments`` and the cover are written
+    whole, so every writer of them asks here first: another upload, or a product that was merged into this
+    one, may have changed them since it was read (spec workshop-product-merge). Files are written before."""
+    await product_gate.product_gate(db, [product_id])
+    return await db.get(Product, product_id, populate_existing=True)
+
+
+async def add_attachment(
+    db: Any, product_id: int, category: str, name: str, content: bytes, source: str
+) -> dict | None:
+    """Write a file under the product and list it last in its category; None – the product is gone. The
+    caller has asked :data:`CATEGORY_EXTENSIONS` and the size, and commits: the file is the transaction's,
+    and goes with one that does not land.
+    ``OSError`` – it could not be written."""
+    from backend.app.services import part_images  # it reads this module's folders
+
+    directory = product_attachments_dir(product_id)
     directory.mkdir(parents=True, exist_ok=True)
     stored = f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
     path = directory / stored  # SEC-PATH-OK: uuid4().hex + an extension the caller found in the category's allowlist
     # Off the loop: an attachment is up to 50 MB and a write to a NAS-backed
     # archive directory blocks for as long as that mount feels like.
+    part_images.unlink_on_rollback(db, path)
     await asyncio.to_thread(path.write_bytes, content)
+    if (product := await as_it_is_now(db, product_id)) is None:
+        return None
     entry = {
         "category": category,
         "filename": stored,
@@ -299,6 +323,88 @@ async def add_attachment(product: Any, category: str, name: str, content: bytes,
     }
     product.attachments = [*(product.attachments or []), entry]
     return entry
+
+
+async def missing_files(product: Any) -> set[str]:
+    """The stored names of its attachments and its cover that are not on the disk."""
+    directory = product_attachments_dir(product.id)
+    listed = {*(entry["filename"] for entry in _rows(product)), product.cover_image_filename} - {None, ""}
+    if not listed:
+        return listed
+    return listed - await disk(lambda: {path.name for path in directory.iterdir()} if directory.is_dir() else set())
+
+
+def _copy_attachments(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
+    """Copy each file (a thread) and name the copies that were made. One that fails leaves nothing of itself;
+    ``moving`` – and is raised (``OSError``), unless its original is not there at all."""
+    made: set[str] = set()
+    for source, target in pairs:
+        if not source.is_file():
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        except OSError as e:
+            target.unlink(missing_ok=True)
+            logger.warning("Product attachment %s could not be copied: %s", source.name, e)
+            if moving and not isinstance(e, FileNotFoundError):
+                raise
+            continue
+        made.add(target.name)
+    return made
+
+
+async def carry_attachments(
+    db: Any, source_id: int, target_id: int, entries: list[dict], cover: str | None, *, moving: bool = False
+) -> tuple[list[dict], str | None]:
+    """Copy one product's attachment files to another and return the new rows and the new cover's name.
+
+    ⚠️ **Fresh stored names, not a directory copy**: two products' galleries never name the same file, which
+    is what would let deleting one take the other's pictures with it. The ``original_name`` stays.
+
+    ⚠️ **The dedicated cover is not a gallery entry**, so it is copied by itself, under its own prefix: the
+    routes know it by that. A cover that IS a gallery picture becomes that picture's new name.
+
+    A file whose bytes are gone is dropped rather than carried as a row that resolves to nothing. The copies
+    are the transaction's: they go again if it does not land.
+
+    ``moving`` – the originals go when it does land, so a file that is there and cannot be copied ends it
+    with its ``OSError``. A duplicate goes on without it: the original stays.
+    """
+    from backend.app.services import part_images  # it reads this module's folders
+
+    source, target = product_attachments_dir(source_id), product_attachments_dir(target_id)
+
+    def fresh(stored: Any, prefix: str = "") -> tuple[Path, Path] | None:
+        try:
+            safe_attachment_name(stored)
+        except (HTTPException, TypeError):  # a hand-edited row; its file is not ours to guess at
+            return None
+        name = f"{prefix}{uuid.uuid4().hex}{Path(stored).suffix.lower()}"
+        return source / stored, target / name  # SEC-PATH-OK: guarded just above; uuid4().hex + the file's extension
+
+    pairs = [(entry, pair) for entry in entries if (pair := fresh(entry.get("filename"))) is not None]
+    own = fresh(cover, "cover_") if cover and cover not in {old.name for _, (old, _) in pairs} else None
+    wanted = [pair for _, pair in pairs] + ([own] if own else [])
+    for _, new in wanted:
+        part_images.unlink_on_rollback(db, new)
+    made = await disk(_copy_attachments, wanted, moving) if wanted else set()
+
+    stamp = datetime.now(UTC).isoformat()
+    rows = [{**entry, "filename": new.name, "uploaded_at": stamp} for entry, (_, new) in pairs if new.name in made]
+    names = {old.name: new.name for old, new in wanted if new.name in made}
+    return rows, names.get(cover) if cover else None
+
+
+async def forget_attachments(db: Any, product_id: int) -> None:
+    """The product's attachments leave the disk once this transaction lands. File by file and by the names
+    there are now: SQLite may give the number to a new product, whose own files are none of these."""
+    from backend.app.services import part_images  # it reads this module's folders
+
+    directory = product_attachments_dir(product_id)
+    for path in await disk(lambda: list(directory.iterdir()) if directory.is_dir() else []):
+        part_images.unlink_after_commit(db, path)
+    part_images.unlink_after_commit(db, directory)
 
 
 def next_sort_order(product: Any, category: str) -> int:

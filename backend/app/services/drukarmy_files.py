@@ -40,7 +40,6 @@ from backend.app.core import database
 from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
-from backend.app.models.product import Product
 from backend.app.models.user import User
 from backend.app.services import drukarmy, drukarmy_folders, product_files
 from backend.app.services.domain_authority import guard
@@ -550,12 +549,11 @@ async def _add_pictures(product_id: int, urls: Sequence[str]) -> None:
             if ending is None:
                 raise drukarmy.DrukArmyError("picture: not an image")
             async with database.async_session() as db:
-                product = await db.get(Product, product_id)
-                if product is None:
-                    return
-                await product_files.add_attachment(
-                    product, "pictures", f"{number}{ending}", data, product_files.SOURCE_IMPORT
+                added = await product_files.add_attachment(
+                    db, product_id, "pictures", f"{number}{ending}", data, product_files.SOURCE_IMPORT
                 )
+                if added is None:
+                    return
                 await db.commit()
         except drukarmy.DrukArmyError as e:
             logger.info("DrukArmy: product %s is without a picture: %s", product_id, e)

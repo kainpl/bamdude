@@ -26,7 +26,6 @@ product, a part, an option or a group clears them here first (``detach_*``).
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -39,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.db_dialect import insert_ignoring_conflicts
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.product import Product, ProductPart, ProductSku, sku_key
-from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, variant_key
+from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, bare_name, variant_key
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services import line_config, part_images, product_skus, product_variants
 from backend.app.services.drukarmy_reading import (
@@ -52,16 +51,15 @@ from backend.app.services.drukarmy_reading import (
 )
 from backend.app.services.line_composition import Composition, composition, default_options, standard_per
 from backend.app.services.part_names import canonicalize, name_key
-from backend.app.services.product_composition import part_index
+from backend.app.services.product_composition import known_by, part_called, part_index
 from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
+from backend.app.services.product_merge_plan import CodeMove, MergeMap
 from backend.app.utils.filename import MAX_FILENAME_BYTES, safe_path_component
 
 _GROUP = {"uk": ("Варіант", "Варіант ДрукАрмії"), "en": ("Variant", "PrintArmy variant")}
 _NO_VARIANT = {"uk": "Без варіанта", "en": "No variant"}
 _OPTION_LENGTH = 128
 _NAME_LENGTH = 255
-#: DrukArmy's site puts a number before the name of a file saved from it. A size is shorter.
-_SAVED_AS = re.compile(r"^\d{5,}_")
 
 
 @dataclass(frozen=True)
@@ -242,11 +240,13 @@ class _Build:
             option = self.group.options[-1]
         else:
             option = next((option for option in self.group.options if option.id == row.option_id), None)
-            if option is None and self.group.id != self.da.group_id:
-                (value,) = self.facts.options
-                name = variant_name([DrukArmyOption(name=DrukArmyText(), value=value.value)], self.lang) or name
-                words = value_words(value)
-                option = next((option for option in self.group.options if variant_key(option.name) in words), None)
+            if option is None:
+                words = {variant_key(name)}
+                if self.group.id != self.da.group_id:
+                    (value,) = self.facts.options
+                    name = variant_name([DrukArmyOption(name=DrukArmyText(), value=value.value)], self.lang) or name
+                    words = value_words(value)
+                option = await self._called(words)
                 if option is not None:
                     here = [other.adopted for other in await self._variants_at(option.id)]
                     # BamDude made it, for another code of the product? Then it is no person's.
@@ -281,25 +281,38 @@ class _Build:
             return sorted(self.chosen)
         return self._ours_in_full() if self.option is not None else []
 
+    async def _called(self, words: set[str]) -> ProductVariantOption | None:
+        """The group's option of that name, unless it is another variant of this very code."""
+        for option in self.group.options:
+            if variant_key(option.name) in words and all(
+                other.da_product_id != self.da.id for other in await self._variants_at(option.id)
+            ):
+                return option
+        return None
+
     async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
         return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
 
     async def _group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The one the variant is in already, the person's own for its trait, BamDude's – the first there is."""
         ours = next((group for group in groups if group.id == self.da.group_id), None)
-        if not self.key or not self.da.adopted:
-            return ours
-        row = await self._variant_row(self.key)
-        there = next((group for group in groups if row.option_id in {option.id for option in group.options}), None)
-        return there or await self._persons_group(groups) or ours
+        linked = await self.db.scalar(
+            select(DrukArmyVariant.option_id).where(
+                DrukArmyVariant.da_product_id == self.da.id, DrukArmyVariant.set_key == self.key
+            )
+        )
+        there = next((group for group in groups if linked in {option.id for option in group.options}), None)
+        if there is not None or not self.key or not self.da.adopted:
+            return there or ours
+        return await self._persons_group(groups) or ours
 
     async def _persons_group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The person's own group for the trait DrukArmy's variant differs by. Of several traits none is
         guessed: DrukArmy lists the files of the whole variant."""
         if len(self.facts.options) != 1:
             return None
-        trait = _trait(self.facts.options[0].name.model_dump())
-        named = [group for group in groups if _bare(group.name) in trait]
+        trait = trait_names(self.facts.options[0].name.model_dump())
+        named = [group for group in groups if bare_name(group.name) in trait]
         if len(named) == 1:
             return named[0]
         # Renamed since? Then the variants that are linked already show it.
@@ -309,7 +322,7 @@ class _Build:
             )
         )
         there = {
-            row.option_id for row in rows if len(row.options or ()) == 1 and _trait(row.options[0]["name"]) & trait
+            row.option_id for row in rows if len(row.options or ()) == 1 and trait_names(row.options[0]["name"]) & trait
         }
         return next((group for group in groups if there & {option.id for option in group.options}), None)
 
@@ -362,7 +375,7 @@ class _Build:
             if file.printable and self.da.adopted and (row is None or row.part_id not in self.parts):
                 part = self._persons_part(file.da_name)
             if row is None:
-                name = self._library_name(file.da_name, taken - (_keys(part) if part else set()))
+                name = self._library_name(file.da_name, taken - (known_by(part) if part else set()))
                 taken.add(_key(name))
                 row = DrukArmyProductFile(da_product_id=self.da.id, da_created_at=file.created_at, library_name=name)
                 self.db.add(row)
@@ -370,7 +383,7 @@ class _Build:
             if part is not None:
                 row.part_id = part.id
                 self.by_name.add(part.id)
-                if (key := _key(row.library_name)) not in _keys(part):
+                if (key := _key(row.library_name)) not in known_by(part):
                     part.aliases = [*(part.aliases or [part.name_key]), key]
             row.da_name, row.printable = file.da_name, file.printable
             if not file.printable:
@@ -415,12 +428,7 @@ class _Build:
         key = _key(_on_disk(*_split(da_name)))
         answered = {row.part_id for row in self.rows}
         free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
-        exact = next((part for part in free if key in _keys(part)), None)
-        if exact is not None:
-            return exact
-        names = {key, key.rpartition(".")[0]} - {""}  # a slicer may leave the ending out
-        fit = [part for part in free if names & {_SAVED_AS.sub("", known) for known in _keys(part)}]
-        return fit[0] if len(fit) == 1 else None
+        return part_called(free, [key])
 
     async def _take_parts(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
         """Every printable file's part, its count and its print parameters."""
@@ -656,17 +664,9 @@ def _key(library_name: str) -> str:
     return name_key(canonicalize(library_name))
 
 
-def _keys(part: ProductPart) -> set[str]:
-    return {part.name_key, *(part.aliases or ())}
-
-
-def _bare(name: str | None) -> str:
-    """A trait's or a group's name without its unit: "Вага (г)" and "Вага, г" are "Вага"."""
-    return variant_key(re.split(r"[(,]", name or "")[0])
-
-
-def _trait(name: dict[str, str | None]) -> set[str]:
-    return {_bare(said) for said in name.values()} - {""}
+def trait_names(name: dict[str, str | None]) -> set[str]:
+    """What a trait of DrukArmy's is called, in every language and without its unit."""
+    return {bare_name(said) for said in name.values()} - {""}
 
 
 def _split(name: str) -> tuple[str, str]:
@@ -710,6 +710,39 @@ def _apart(
 
 def _option_name(name: str, options: Iterable[ProductVariantOption]) -> str:
     return _apart(name, name, _is_free({variant_key(option.name) for option in options}))
+
+
+# --- Two products that become one ------------------------------------------------------
+
+
+async def absorb(db: AsyncSession, m: MergeMap, codes: Sequence[CodeMove]) -> None:
+    """The codes of both products are the first's (spec workshop-product-merge). It holds what a person
+    brought together, so from now on it is a person's (``adopted``) for every one of them.
+
+    A variant goes with its option. One that has become an option of the first is a person's by the rule a take
+    has (``_Build._choose``); one that came with the second is still BamDude's own."""
+    moves = {code.id: code for code in codes}
+    now = {"populate_existing": True}
+    for row in await db.scalars(select(DrukArmyProduct).where(DrukArmyProduct.id.in_(moves)).execution_options(**now)):
+        move = moves[row.id]
+        row.product_id, row.group_id, row.adopted = m.target_id, move.group_id, True
+        row.sku_options = sorted(move.options)
+    became = {theirs: ours for theirs, ours in m.options.items() if theirs != ours}
+    here: dict[int, list[bool]] = defaultdict(list)
+    listed = select(DrukArmyVariant).where(DrukArmyVariant.option_id.in_([*became, *became.values()]))
+    moving = []
+    for variant in await db.scalars(listed.execution_options(**now)):
+        if variant.option_id in became:
+            moving.append(variant)
+        else:
+            here[variant.option_id].append(variant.adopted)
+    for variant in moving:
+        variant.option_id = became[variant.option_id]
+        variant.adopted = all(here[variant.option_id])
+    await db.flush()
+    for theirs, ours in m.parts.items():
+        if theirs != ours:
+            await repoint_part(db, theirs, ours)
 
 
 # --- What is deleted here ------------------------------------------------------------

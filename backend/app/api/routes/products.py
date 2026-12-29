@@ -18,10 +18,9 @@ reconcile once the product itself is going away.
 import asyncio
 import logging
 import os
-import shutil
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +33,7 @@ from starlette.background import BackgroundTask
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from backend.app.api.routes._workshop_rights import (
+    GATES,
     WorkshopView,
     bind_workshop_credentials,
     ensure_consequence,
@@ -137,6 +137,7 @@ from backend.app.schemas.product import (
     VariantOptionUpdate,
     VariantsApplyIn,
 )
+from backend.app.schemas.product_merge import MergeConfirm, MergePreview, MergeRequest
 from backend.app.services import (
     combination_gate,
     drukarmy_catalog,
@@ -150,6 +151,7 @@ from backend.app.services import (
     product_delete,
     product_facets,
     product_gate,
+    product_merge,
     product_skus,
     product_variants,
     stock_views,
@@ -201,6 +203,7 @@ from backend.app.services.product_files import (
     add_attachment,
     attachment_entry,
     attachment_limit,
+    carry_attachments,
     category_entries,
     effective_cover,
     exceeds_attachment_limit,
@@ -239,6 +242,14 @@ async def _get(db: AsyncSession, product_id: int, *, fresh: bool = False) -> Pro
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return product
+
+
+async def _behind_the_gate(db: AsyncSession, product_id: int) -> Product:
+    """For a door that writes a whole list of the product – its attachments, a part's names: as it is now,
+    and nobody else writes it until this one is done. A product that was merged into this one has just put
+    its own there, and is gone."""
+    await product_gate.product_gate(db, [product_id])
+    return await _get(db, product_id, fresh=True)
 
 
 async def _lines_count(db: AsyncSession, product_id: int) -> int:
@@ -1484,73 +1495,6 @@ async def delete_product(
     return {"message": "Product deleted"}
 
 
-def _copy_attachment_files(
-    source_id: int, new_id: int, entries: list[dict], cover: str | None
-) -> tuple[list[dict], str | None]:
-    """Copy one product's attachment files to another and return the new rows.
-
-    ⚠️ **Blocking, and it runs in ONE thread hop.** Copying is the only work
-    here and it is all filesystem; splitting it per file would only multiply the
-    hops. It touches no ORM object — the rows arrive as plain dicts and leave as
-    plain dicts, because a lazy attribute read off the event loop is a
-    ``MissingGreenlet``, not a SELECT.
-
-    ⚠️ **Fresh stored names, not a directory copy.** ``projects`` duplicates by
-    ``copytree`` and keeps the names; here every entry gets a new ``uuid4``, so
-    the two products' galleries can never end up naming the same file — which is
-    what would let deleting one take the other's pictures with it. The
-    ``original_name`` the operator gave is kept exactly as it was.
-
-    ⚠️ **The dedicated cover is not a gallery entry**, so it is copied
-    separately or the copy would carry a column pointing at nothing. A cover
-    that IS a gallery picture is remapped to that picture's new name instead.
-
-    A source file whose bytes are gone is dropped rather than carried as a row
-    that resolves to nothing: an entry the copy cannot show is worse than no
-    entry, and the source still has whatever it still has.
-    """
-    src_dir = product_attachments_dir(source_id)
-    dst_dir = product_attachments_dir(new_id)
-    rows: list[dict] = []
-    stamp = datetime.now(UTC).isoformat()
-    renamed: dict[str, str] = {}
-
-    def carry(stored: str, prefix: str = "") -> str | None:
-        try:
-            safe_attachment_name(stored)
-        except HTTPException:  # a hand-edited row; its file is not ours to guess at
-            return None
-        source_path = src_dir / stored  # SEC-PATH-OK: guarded by safe_attachment_name just above
-        if not source_path.is_file():
-            return None
-        fresh = f"{prefix}{uuid.uuid4().hex}{os.path.splitext(stored)[1].lower()}"
-        try:
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(
-                source_path, dst_dir / fresh
-            )  # SEC-PATH-OK: 'cover_'? + uuid4().hex + the source's own extension
-        except OSError as e:
-            logger.warning("Product %s: attachment %s could not be copied from %s: %s", new_id, stored, source_id, e)
-            return None
-        renamed[stored] = fresh
-        return fresh
-
-    for entry in entries:
-        stored = entry.get("filename")
-        fresh = carry(stored) if isinstance(stored, str) else None
-        if fresh is None:
-            continue
-        rows.append({**entry, "filename": fresh, "uploaded_at": stamp})
-
-    if not cover:
-        return rows, None
-    if cover in renamed:
-        return rows, renamed[cover]
-    # Not in the gallery: a dedicated upload, carried under its own prefix so
-    # `_drop_dedicated_cover` still recognises it on the copy.
-    return rows, carry(cover, prefix="cover_")
-
-
 @router.post("/{product_id}/duplicate", response_model=ProductResponse)
 @part_images.attach
 async def duplicate_product(
@@ -1563,7 +1507,7 @@ async def duplicate_product(
     """Composition, aliases, links, pictures and documents: a copy, never a move.
 
     The attachment FILES are copied too, not just the column — see
-    :func:`_copy_attachment_files`. A copy holding the source's filenames would
+    ``product_files.carry_attachments``. A copy holding the source's filenames would
     look right until somebody deleted the source, and then show a gallery of
     broken tiles.
     """
@@ -1640,14 +1584,8 @@ async def duplicate_product(
     # (spec part-thumbnails §10.3) -- after the links, which is what it checks against.
     await part_images.copy_for_duplicate(db, pairs, copy.id)
 
-    # Read the JSON column into plain dicts HERE, on the loop, before the thread
-    # touches anything: the worker gets data, never an ORM row.
-    copy.attachments, copy.cover_image_filename = await asyncio.to_thread(
-        _copy_attachment_files,
-        source.id,
-        copy.id,
-        sorted_attachments(source),
-        source.cover_image_filename,
+    copy.attachments, copy.cover_image_filename = await carry_attachments(
+        db, source.id, copy.id, sorted_attachments(source), source.cover_image_filename
     )
     await db.flush()
     response = await _response(db, copy, reload_links=True)
@@ -1693,6 +1631,16 @@ def _apply_alias_change(change) -> None:
 
 def _apply_aliases(parts, part: ProductPart, desired: list[str]) -> None:
     _apply_alias_change(lambda: set_aliases(parts, part, desired))
+
+
+def _edited_aliases(part: ProductPart, wanted: list[str], seen: list[str] | None) -> list[str]:
+    """What the part's names become when the list a person edited is no longer the one it has."""
+    if seen is None:
+        return wanted
+    now = part.aliases or []
+    return [name for name in now if name in wanted or name not in seen] + [
+        name for name in wanted if name not in seen and name not in now
+    ]
 
 
 async def _part(db: AsyncSession, product: Product, part_id: int) -> ProductPart:
@@ -1765,7 +1713,7 @@ async def update_part(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     product = await _get(db, product_id)
-    if data.model_fields_set & {"name", "extra_percent"}:
+    if data.model_fields_set:  # every field: a merge may be taking the part away
         await product_gate.product_gate(db, [product.id])
         product = await _get(db, product_id, fresh=True)
     if data.model_fields_set & {"variant_option_ids", "variant_option_counts", "qty_per_unit", "ignored"}:
@@ -1773,7 +1721,6 @@ async def update_part(
         # with order configuration and stock writers using the existing gate.
         # Rebinding rewrites the configurations of the product's lines and positions:
         # the gate, then that footprint without waiting (WS-13 E1 BL3 / BL5).
-        await product_gate.product_gate(db, [product.id])
         try:
             await product_gate.lock_configurations(db, product.id)
         except product_gate.ProductBusy as e:
@@ -1841,11 +1788,12 @@ async def update_part(
             or await line_config.part_in_use(db, part.id)
         ):
             raise HTTPException(status_code=409, detail=_CANNOT_IGNORE)
-    for field_name in data.model_fields_set - {"aliases", "variant_option_ids", "variant_option_counts"}:
+    apart = {"aliases", "aliases_seen", "variant_option_ids", "variant_option_counts"}
+    for field_name in data.model_fields_set - apart:
         setattr(part, field_name, getattr(data, field_name))
     if data.aliases is not None:
         # The whole list, through the alias writers — never a bare setattr (A05, R04).
-        _apply_aliases(product.parts, part, data.aliases)
+        _apply_aliases(product.parts, part, _edited_aliases(part, data.aliases, data.aliases_seen))
     if new_key is not None:
         # The procurement rows reference the part ID, so nothing of the order
         # moves with the key — there is no migration here, only a stale value.
@@ -2047,6 +1995,59 @@ async def merge_part(
     return await _part_out(db, target)
 
 
+@router.post("/{product_id}/merge/preview", response_model=MergePreview)
+@part_images.attach
+async def preview_product_merge(
+    product_id: int,
+    data: MergeRequest,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE, Permission.PRODUCTS_DELETE),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """What becomes of both products if ``source_id`` goes into this one (spec workshop-product-merge).
+    Writes nothing."""
+
+    async def may(right: Permission) -> bool:
+        return await creds.allows(GATES[right])
+
+    try:
+        return await product_merge.preview(db, product_id, data.source_id, data.answers, await workshop_view(), may)
+    except product_merge.MergeRefused as e:
+        raise _merge_refusal(e) from e
+
+
+@router.post("/{product_id}/merge", response_model=ProductResponse)
+@part_images.attach
+async def merge_products(
+    product_id: int,
+    data: MergeConfirm,
+    db: AsyncSession = Depends(get_db),
+    user: User | None = RequirePermission(Permission.PRODUCTS_UPDATE, Permission.PRODUCTS_DELETE),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """``source_id`` goes into this product and is gone; answers this one (spec workshop-product-merge)."""
+    try:
+        kept = await product_merge.merge(
+            db,
+            product_id,
+            data.source_id,
+            data.answers,
+            data.revision,
+            actor=user,
+            view=await workshop_view(),
+            ask=lambda right: ensure_consequence(creds, right),
+        )
+    except product_merge.MergeRefused as e:
+        raise _merge_refusal(e) from e
+    except product_gate.ProductBusy as e:
+        raise _busy(e) from e
+    return await _response(db, kept, reload_links=True)
+
+
+def _merge_refusal(e: product_merge.MergeRefused) -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message})
+
+
 @router.post("/{product_id}/parts/{part_id}/aliases", response_model=ProductPartResponse)
 @part_images.attach(editor=True)
 async def add_part_alias(
@@ -2056,7 +2057,7 @@ async def add_part_alias(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     part = await _part(db, product, part_id)
     if part.kind == "purchased":
         # ``ProductPart.aliases`` is printed-only by the model's contract: an
@@ -2080,7 +2081,7 @@ async def remove_part_alias(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     """Query param dodges URL-encoding traps in part keys (same trick the old parts ledger used)."""
-    part = await _part(db, await _get(db, product_id), part_id)
+    part = await _part(db, await _behind_the_gate(db, product_id), part_id)
     _apply_alias_change(lambda: remove_alias(part, name_key))
     await db.flush()
     await db.refresh(part)
@@ -2897,7 +2898,7 @@ async def upload_attachment(
     """⚠️ ``CATEGORY_EXTENSIONS[category]`` is the only defence against an
     executable landing in the attachments directory (spec §Risks) — the category
     is checked first precisely so the lookup can never fall back to "anything"."""
-    product = await _get(db, product_id)
+    await _get(db, product_id)
     if category not in ATTACHMENT_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Category must be one of {list(ATTACHMENT_CATEGORIES)}")
     original_name = file.filename or "unknown"
@@ -2919,10 +2920,12 @@ async def upload_attachment(
     if exceeds_attachment_limit(len(content)):
         raise HTTPException(status_code=413, detail=f"An attachment may be at most {attachment_limit()} bytes")
     try:
-        entry = await add_attachment(product, category, original_name, content, SOURCE_MANUAL)
+        entry = await add_attachment(db, product_id, category, original_name, content, SOURCE_MANUAL)
     except OSError as e:
         logger.error("Failed to save an attachment of product %s: %s", product_id, e)
         raise HTTPException(status_code=500, detail="Failed to save attachment") from e
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Product not found")
     await db.flush()
     return entry
 
@@ -2940,7 +2943,7 @@ async def reorder_attachments(
     others alone. A filename from another category is a 400 rather than a silent
     no-op: it means the caller and the server disagree about what is where.
     """
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if data.category not in ATTACHMENT_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Category must be one of {list(ATTACHMENT_CATEGORIES)}")
     mine = [a["filename"] for a in category_entries(product, data.category)]
@@ -3043,7 +3046,7 @@ async def delete_attachment(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     safe_attachment_name(filename)
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if attachment_entry(product, filename) is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
@@ -3105,7 +3108,7 @@ async def set_product_cover_image(
     not listed in it. Both write the same column, so the page has one route to
     call whichever the operator chose.
     """
-    product = await _get(db, product_id)
+    await _get(db, product_id)
     directory = product_attachments_dir(product_id)
 
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
@@ -3118,17 +3121,19 @@ async def set_product_cover_image(
         if ext not in COVER_EXTENSIONS:
             raise HTTPException(status_code=400, detail=f"Cover image must be one of {sorted(COVER_EXTENSIONS)}")
         directory.mkdir(parents=True, exist_ok=True)
-        _drop_dedicated_cover(product, directory)
         stored = f"cover_{uuid.uuid4().hex}{ext}"
         path = (
             directory / stored
         )  # SEC-PATH-OK: 'cover_' + uuid4().hex + an extension validated against the cover allowlist just above
         content = await upload.read()
+        part_images.unlink_on_rollback(db, path)
         try:
             await asyncio.to_thread(path.write_bytes, content)
         except OSError as e:
             logger.error("Failed to save product cover image %s: %s", path, e)
             raise HTTPException(status_code=500, detail="Failed to save cover image") from e
+        product = await _behind_the_gate(db, product_id)
+        _drop_dedicated_cover(product, directory)
         product.cover_image_filename = stored
         await db.flush()
         return {"status": "success", "filename": stored, "size": len(content)}
@@ -3138,6 +3143,7 @@ async def set_product_cover_image(
     except Exception as e:
         raise HTTPException(status_code=400, detail="Body must be JSON {filename} or a multipart file") from e
     safe_attachment_name(pick.filename)
+    product = await _behind_the_gate(db, product_id)
     entry = attachment_entry(product, pick.filename)
     if entry is None or entry.get("category") != "pictures":
         raise HTTPException(status_code=400, detail="The cover must be a picture attachment of this product")
@@ -3171,6 +3177,7 @@ async def get_product_cover_image(
         # had exactly that bug and was fixed alongside this one in pass 6 — it
         # now returns its 404 too, so the two routes heal the same way.)
         logger.warning("Cover image file missing for product %s: %s", product_id, path)
+        product = await _behind_the_gate(db, product_id)
         if product.cover_image_filename == name:
             product.cover_image_filename = None
         else:
@@ -3198,7 +3205,7 @@ async def delete_product_cover_image(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     """Clears the explicit choice; the first-picture default resumes."""
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if product.cover_image_filename:
         _drop_dedicated_cover(product, product_attachments_dir(product_id))
         product.cover_image_filename = None

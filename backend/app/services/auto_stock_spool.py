@@ -18,7 +18,13 @@ from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.schemas.auto_stock_spool import AutoStockSpoolPolicy, StockSpoolGroup
 from backend.app.services.ams_slot_presence import spool_present
 from backend.app.services.spool_tag_matcher import is_valid_tag
-from backend.app.utils.tray_ids import external_slot_index, external_tray_id, global_tray_id as stored_global_tray
+from backend.app.utils.tray_ids import (
+    EXTERNAL_AMS_ID,
+    EXTERNAL_DEPUTY_ID,
+    external_slot_index,
+    external_tray_id,
+    global_tray_id as stored_global_tray,
+)
 
 logger = logging.getLogger(__name__)
 NAMESPACE = "auto_stock_spool"
@@ -152,7 +158,7 @@ def _reported_slots(state, layout):
                 ams, slot = int(unit["id"]), int(tray["id"])
             except (KeyError, ValueError, TypeError):
                 continue
-            if 0 <= ams < 254 and layout.accepts_slot(ams, slot):
+            if ams >= 0 and ams not in (EXTERNAL_DEPUTY_ID, EXTERNAL_AMS_ID) and layout.accepts_slot(ams, slot):
                 yield ams, slot, tray
     for tray in raw.get("vt_tray") or []:
         if isinstance(tray, dict) and str(tray.get("id")) in ("254", "255"):

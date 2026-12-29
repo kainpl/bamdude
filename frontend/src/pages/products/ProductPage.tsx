@@ -64,6 +64,10 @@ function ProductView({
       forgetProduct();
       navigate('/products');
     },
+    onMergedAway: (keptId) => {
+      forgetProduct();
+      navigate(`/products/${keptId}`, { replace: true });
+    },
     fallbackFocusRef: heading,
   });
 

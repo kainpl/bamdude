@@ -620,3 +620,41 @@ async def test_a_deleted_product_is_not_the_one(shop, farm, db_session):  # noqa
     assert await shop.standard(built) == {FLASK_600.lower(): 1, LID.lower(): 1, BOTTOM.lower(): 1}
     flags = await db_session.execute(select(DrukArmyProduct.adopted, DrukArmyVariant.adopted))
     assert flags.all() == [(False, False)]
+
+
+# --- a variant that is in the code's own group ------------------------------------------
+
+
+async def test_a_variant_named_by_hand_in_the_codes_own_group_is_taken(shop, db_session):  # noqa: F811
+    first = await shop.take(file(FLASK_1000, at=5), file(LID, at=1), options=weight("1000"))
+    group = next(iter(first.choices))
+    await product_variants.add_option(db_session, first.product.id, group, "600")
+    await db_session.commit()
+    built = await shop.take(file(FLASK_600, at=6), file(LID, at=1), options=weight("600"))
+    assert (await shop.groups(built))[0][1] == ["1000", "600"]
+    assert built.choices == {group: await shop.option(built, "600")}
+    assert built.da_variant.adopted
+    # Its kit is the person's, and the line has PrintArmy's.
+    assert await shop.standard(built) == {}
+    assert await shop.kit(built) == {FLASK_600.lower(): 1, LID.lower(): 1}
+
+
+async def test_an_option_that_is_another_variant_of_the_code_is_not_taken_by_name(shop, db_session):  # noqa: F811
+    first = await shop.take(file(FLASK_600, at=5), options=weight("600"))
+    option = first.product and (await product_variants.groups(db_session, first.product.id))[0].options[0]
+    option.name = "1000"
+    await db_session.commit()
+    built = await shop.take(file(FLASK_1000, at=6), options=weight("1000"))
+    assert (await shop.groups(built))[0][1] == ["1000", "1000 2"]
+    assert built.choices != first.choices and not built.da_variant.adopted
+
+
+async def test_a_request_without_a_variant_goes_where_it_went(shop, farm, db_session):  # noqa: F811
+    """What stood for no variant is an option of a person's group, as after a merge."""
+    await shop.take(*kit_of(FLASK_600))
+    code = await db_session.scalar(select(DrukArmyProduct))
+    db_session.add(DrukArmyVariant(da_product_id=code.id, set_key="", option_id=farm.blast, adopted=True))
+    await db_session.commit()
+    built = await shop.take(*kit_of(FLASK_600))
+    assert built.choices.keys() and set(built.choices.values()) == {farm.blast}
+    assert built.da_variant is None and code.group_id is None

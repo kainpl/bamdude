@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import {
   ORDER_VIEW_KEYS,
   PART_IMAGE_PURE_KEYS,
@@ -31,6 +31,7 @@ import {
   invalidateOrderCandidates,
   invalidateOrderViews,
   invalidateProductFiles,
+  invalidateProductMerge,
   invalidateProductVariants,
   invalidateQueueViews,
   invalidateSpoolViews,
@@ -45,6 +46,36 @@ function seed(qc: QueryClient, keys: unknown[][]) {
 function stale(qc: QueryClient, key: unknown[]) {
   return qc.getQueryState(key)?.isInvalidated === true;
 }
+
+describe('invalidateProductMerge', () => {
+  const views = [
+    ['products', {}], ['project', 5], ['projects', 'nav-badges'], ['drukarmyOrder', 5], ['stock-items', {}], ['stock-catalog'],
+    ['product', 18], ['product-stock', 18], ['product-plates', 18], [PRODUCT_COMBINATIONS_KEY, 18, 0], ['product-kits', 18, 'x'],
+  ];
+
+  it('orders, stock, the catalog and the product that stays are read again', () => {
+    const qc = new QueryClient();
+    seed(qc, [...views, ['printers']]);
+    invalidateProductMerge(qc, 18, 19);
+    for (const key of views) expect(stale(qc, key), key.join()).toBe(true);
+    expect(stale(qc, ['printers'])).toBe(false);
+  });
+
+  it('nothing of the product that is gone is asked for again', () => {
+    const qc = new QueryClient();
+    const gone = [['product', 19], ['product-stock', 19], ['product-plates', 19], ['stock-product', 19]];
+    seed(qc, [...gone, ['project', 19]]);
+    const observer = new QueryObserver(qc, { queryKey: ['product', 19], queryFn: () => 1, staleTime: Infinity });
+    const leave = observer.subscribe(() => {});
+    invalidateProductMerge(qc, 18, 19);
+    // Its page is still there: it lets go of it when it goes (`useForgetOnUnmount`).
+    expect(stale(qc, ['product', 19])).toBe(false);
+    expect(qc.getQueryState(['product', 19])).toBeDefined();
+    for (const key of gone.slice(1)) expect(qc.getQueryState(key), key.join()).toBeUndefined();
+    expect(stale(qc, ['project', 19])).toBe(true);
+    leave();
+  });
+});
 
 describe('invalidateOrderViews', () => {
   it('marks every order view stale, detail keys included', () => {

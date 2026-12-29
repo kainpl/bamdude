@@ -48,6 +48,7 @@ from backend.app.models.customer import Customer
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.project import Project
+from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
@@ -482,6 +483,23 @@ async def note(db: AsyncSession, take_id: int, **values: Any) -> None:
     """Remember something of a take beside its reading: what is about to be sent, what its person was told."""
     await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**values))
     await db.commit()
+
+
+async def forget_agreed(db: AsyncSession, take_ids: Iterable[int]) -> None:
+    """Nobody can say any more where both sides of these takes stood together, so their person is asked. Under
+    each one's :func:`lock`; the caller commits."""
+    values = {"agreed": None, "sent_reserved": None, "sent_at": None}
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id.in_(list(take_ids))).values(**values))
+
+
+async def tie(db: AsyncSession, take_id: int, product_id: int) -> None:
+    """Write down which product of its order a take is of, by a line of it. The caller commits."""
+    line = select(func.min(ProjectLine.id)).where(
+        ProjectLine.project_id == DrukArmyTake.project_id, ProjectLine.product_id == product_id
+    )
+    tied = update(DrukArmyTake).where(DrukArmyTake.da_id == take_id)
+    tied = tied.values(line_id=line.correlate(DrukArmyTake).scalar_subquery())
+    await db.execute(tied.execution_options(synchronize_session=False))
 
 
 def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:

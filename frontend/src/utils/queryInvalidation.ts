@@ -438,6 +438,28 @@ export function invalidateProductVariants(qc: QueryClient, productId: number): v
   qc.invalidateQueries({ queryKey: [PRODUCT_COMBINATIONS_KEY, productId] });
 }
 
+/** Every view a merge of two products moves, by its key's first word. */
+const PRODUCT_MERGE_KEYS: ReadonlySet<unknown> = new Set([
+  ...ORDER_VIEW_KEYS,
+  ...STOCK_KEYS.map(([name]) => name),
+  ...PRODUCT_CATALOG_KEYS.map(([name]) => name),
+  ...PRODUCT_FILE_KEYS,
+  PRODUCT_COMBINATIONS_KEY,
+]);
+
+/**
+ * Two products became one (spec workshop-product-merge): the catalog, the orders, the stock and all of the
+ * product that stays are read again. What is of the product that is gone is dropped, never asked for: nobody
+ * would answer. Its page, while it is still there, keeps what it shows and lets go of it when it goes
+ * (`useForgetOnUnmount`).
+ */
+export function invalidateProductMerge(qc: QueryClient, keptId: number, goneId: number): void {
+  const isGone = ({ queryKey: [name, id] }: Query) => id === goneId && /^(stock-)?product/.test(String(name));
+  qc.removeQueries({ type: 'inactive', predicate: isGone });
+  void qc.invalidateQueries({ predicate: (query) => PRODUCT_MERGE_KEYS.has(query.queryKey[0]) && !isGone(query) });
+  refreshPartImageRefs(qc, [keptId, goneId]);
+}
+
 /**
  * A product's SKUs changed (spec workshop-variant-skus): the product, the catalog, and every
  * order line and stock row that shows a configuration's SKU.

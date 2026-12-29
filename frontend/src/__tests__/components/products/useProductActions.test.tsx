@@ -15,6 +15,7 @@ import {
   invalidateAfterDelete,
   invalidateOrderViews,
   invalidateProductCatalog,
+  invalidateProductMerge,
   refreshPartImageRefs,
 } from '../../../utils/queryInvalidation';
 import { PRODUCT_ROW_DEFAULTS } from '../../wireDefaults';
@@ -35,9 +36,34 @@ vi.mock('../../../utils/queryInvalidation', async (importOriginal) => {
     invalidateAfterDelete: vi.fn(actual.invalidateAfterDelete),
     invalidateOrderViews: vi.fn(actual.invalidateOrderViews),
     invalidateProductCatalog: vi.fn(actual.invalidateProductCatalog),
+    invalidateProductMerge: vi.fn(actual.invalidateProductMerge),
     refreshPartImageRefs: vi.fn(actual.refreshPartImageRefs),
   };
 });
+// The window is tested on its own; here only what the host does once it has merged them.
+vi.mock('../../../components/products/merge/MergeProductDialog', () => ({
+  MergeProductDialog: ({
+    product,
+    onMerged,
+    onClose,
+  }: {
+    product: { id: number; name: string };
+    onMerged: (kept: { id: number }, gone: number) => void;
+    onClose: () => void;
+  }) => {
+    const merged = (kept: number, gone: number) => () => {
+      onMerged({ id: kept }, gone);
+      onClose();
+    };
+    return (
+      <div role="dialog" aria-label={`Merge ${product.name}`}>
+        <button onClick={merged(9, product.id)}>this goes</button>
+        <button onClick={merged(product.id, 9)}>the other goes</button>
+        <button onClick={onClose}>Cancel</button>
+      </div>
+    );
+  },
+}));
 
 const ALL = ['orders:read', 'products:read', 'customers:read', 'stock:read', 'orders:create', 'products:create', 'customers:create', 'orders:update', 'products:update', 'customers:update', 'stock:move', 'stock:adjust', 'orders:delete', 'products:delete', 'customers:delete'];
 
@@ -71,14 +97,16 @@ function Harness({
   context = 'catalog',
   onEdit = () => {},
   onDeleted,
+  onMergedAway,
 }: {
   products: ProductListItem[];
   context?: 'catalog' | 'detail';
   onEdit?: (p: ProductListItem) => void;
   onDeleted?: (p: ProductListItem) => void;
+  onMergedAway?: (keptId: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const actions = useProductActions<ProductListItem>({ context, onEdit, onDeleted, fallbackFocusRef: heading });
+  const actions = useProductActions<ProductListItem>({ context, onEdit, onDeleted, onMergedAway, fallbackFocusRef: heading });
   return (
     <>
       <h1 ref={heading} tabIndex={-1}>
@@ -109,19 +137,19 @@ describe('ProductActionMenu – the items (F02)', () => {
   it('a listed catalog product: the mockup order', () => {
     render(<Harness products={[flask]} />);
     openMenu();
-    expect(items()).toEqual(['Edit', 'To order…', 'Duplicate', 'Export ZIP', 'Hide from catalog', 'Delete']);
+    expect(items()).toEqual(['Edit', 'To order…', 'Duplicate', 'Export ZIP', 'Hide from catalog', 'Merge into another…', 'Delete']);
   });
 
   it('a hidden catalog product returns to the catalog and is not added to orders', () => {
     render(<Harness products={[{ ...flask, is_active: false }]} />);
     openMenu();
-    expect(items()).toEqual(['Edit', 'Duplicate', 'Export ZIP', 'Return to catalog', 'Delete']);
+    expect(items()).toEqual(['Edit', 'Duplicate', 'Export ZIP', 'Return to catalog', 'Merge into another…', 'Delete']);
   });
 
   it('a one-off product is added to the catalog, never hidden or returned', () => {
     render(<Harness products={[{ ...flask, origin: 'adhoc_plate' }]} />);
     openMenu();
-    expect(items()).toEqual(['Edit', 'Duplicate', 'Export ZIP', 'Add to catalog…', 'Delete']);
+    expect(items()).toEqual(['Edit', 'Duplicate', 'Export ZIP', 'Add to catalog…', 'Merge into another…', 'Delete']);
   });
 
   it('an item without its right is not shown', () => {
@@ -129,6 +157,16 @@ describe('ProductActionMenu – the items (F02)', () => {
     render(<Harness products={[flask]} />);
     openMenu();
     expect(items()).toEqual(['Export ZIP']);
+  });
+
+  it('a merge changes one product and deletes the other: both rights are needed', () => {
+    for (const lacking of ['products:update', 'products:delete']) {
+      auth.granted = new Set(ALL.filter((right) => right !== lacking));
+      const { unmount } = render(<Harness products={[flask]} />);
+      openMenu();
+      expect(items()).not.toContain('Merge into another…');
+      unmount();
+    }
   });
 });
 
@@ -313,6 +351,53 @@ describe('useProductActions – delete (F07–F09)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     });
+    await waitFor(() => expect(screen.getByTestId('menu-4')).toHaveFocus());
+  });
+});
+
+describe('useProductActions – merge into another product', () => {
+  const openMerge = async () => {
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Merge into another…' }));
+    return screen.findByRole('dialog', { name: 'Merge Flask' });
+  };
+  const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+
+  it('from the catalog the row goes: everything of both is read again, the focus is on the heading', async () => {
+    const away = vi.fn();
+    render(<Harness products={[flask]} onMergedAway={away} />);
+    await openMerge();
+    await press('this goes');
+    expect(invalidateProductMerge).toHaveBeenCalledExactlyOnceWith(expect.anything(), 9, 4);
+    expect(await screen.findByText('Products merged')).toBeInTheDocument();
+    expect(away).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Products' })).toHaveFocus());
+  });
+
+  it('from its own page: the page goes on to the product that stays', async () => {
+    const away = vi.fn();
+    render(<Harness products={[flask]} context="detail" onMergedAway={away} />);
+    await openMerge();
+    await press('this goes');
+    expect(away).toHaveBeenCalledExactlyOnceWith(9);
+  });
+
+  it('swapped, the page stays where it is, and the focus goes back', async () => {
+    const away = vi.fn();
+    render(<Harness products={[flask]} context="detail" onMergedAway={away} />);
+    await openMerge();
+    await press('the other goes');
+    expect(invalidateProductMerge).toHaveBeenLastCalledWith(expect.anything(), 4, 9);
+    expect(away).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('menu-4')).toHaveFocus());
+  });
+
+  it('closed without a merge, nothing is read again', async () => {
+    vi.mocked(invalidateProductMerge).mockClear();
+    render(<Harness products={[flask]} />);
+    await openMerge();
+    await press('Cancel');
+    expect(invalidateProductMerge).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByTestId('menu-4')).toHaveFocus());
   });
 });

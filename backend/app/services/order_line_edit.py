@@ -6,6 +6,7 @@ is ``None``) changes the quantity and nothing else, and only while the line is w
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -23,6 +24,7 @@ from backend.app.models.user import User
 from backend.app.schemas.project import ProjectLineUpdate
 from backend.app.services import finished_stock, order_journal, part_stock, plate_fit, stock_offers
 from backend.app.services.line_composition import extra_parts_for_line
+from backend.app.services.order_fulfilment import ORDER_CHANGED
 from backend.app.services.order_recount import ensure_attribution_can_change
 from backend.app.services.product_gate import product_gate
 
@@ -57,6 +59,15 @@ async def get_line(db: AsyncSession, project_id: int, line_id: int, *, fresh: bo
     line = await db.get(ProjectLine, line_id, populate_existing=fresh)
     if line is None or line.project_id != project_id:
         raise HTTPException(status_code=404, detail="Order line not found")
+    return line
+
+
+async def get_line_behind(db: AsyncSession, project_id: int, line_id: int, gated: Collection[int]) -> ProjectLine:
+    """The line as it stands behind the gates of these products. A merge of two products gives a line another
+    one: whoever waited for it holds the gate of the product that is gone, and has to begin again."""
+    line = await get_line(db, project_id, line_id, fresh=True)
+    if line.product_id not in gated:
+        raise HTTPException(status_code=409, detail=ORDER_CHANGED)
     return line
 
 
@@ -108,9 +119,11 @@ async def edit_line(
     if creds is None and data.model_fields_set != {"quantity"}:
         raise ValueError(f"only the quantity of a line changes without a person, not {sorted(data.model_fields_set)}")
 
-    async def current(*, fresh: bool = False) -> ProjectLine:
+    async def current(gated: Collection[int] | None = None) -> ProjectLine:
         try:
-            return await get_line(db, project_id, line_id, fresh=fresh)
+            if gated is None:
+                return await get_line(db, project_id, line_id)
+            return await get_line_behind(db, project_id, line_id, gated)
         except HTTPException:
             if expected is None:
                 raise
@@ -127,7 +140,7 @@ async def edit_line(
                 await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == project_id))
             )
         await product_gate(db, product_ids)
-        line = await current(fresh=True)
+        line = await current(product_ids)
         await ensure_attribution_can_change(db, project_id, [line.product_id])
     if data.plate_fit is not None:
         await ensure(creds, Permission.ORDERS_READ)

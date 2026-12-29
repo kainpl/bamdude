@@ -24,6 +24,14 @@ def adjustments(line):
     return {int(pid): int(n) for pid, n in (getattr(line, "part_count_adjustments", None) or {}).items() if n}
 
 
+async def repoint_parts(db, line_ids, parts):
+    """The corrections of these lines name parts that became others (spec workshop-product-merge)."""
+    for line in await db.scalars(select(ProjectLine).where(ProjectLine.id.in_(line_ids))):
+        if values := adjustments(line):
+            line.part_count_adjustments = {str(parts.get(pid, pid)): n for pid, n in values.items()}
+    await db.flush()
+
+
 async def ensure_attribution_can_change(db, project_id, product_ids, *, configuration=False):
     """Do not redistribute pooled raw yield away from an outstanding signed count.
 

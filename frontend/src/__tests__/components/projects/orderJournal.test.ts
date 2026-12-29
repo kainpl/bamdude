@@ -15,6 +15,14 @@ describe('the order journal · where an order came from', () => {
   });
 });
 
+describe('the order journal · a product that went into another one', () => {
+  it('names both, and the number the first is no longer found by', () => {
+    const merged = event('product_merged', { from: 'КАБУМ 1000', from_code: 'P-0019', to: 'Камікадзе' });
+    expect(journalText(merged, t)).toBe('Product КАБУМ 1000 (P-0019) merged into Камікадзе');
+    expect(journalText(merged, i18n.getFixedT('uk'))).toBe('Виріб «КАБУМ 1000» (P-0019) злито з «Камікадзе»');
+  });
+});
+
 describe('the order journal · stock of a line', () => {
   it('says how many ready units and kits a new line took from stock', () => {
     expect(

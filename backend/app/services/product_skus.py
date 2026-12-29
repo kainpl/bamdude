@@ -28,8 +28,9 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import combinations
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +39,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.product import Product, ProductSku, ProductSkuOption, sku_key
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.services.product_gate import product_gate
+
+if TYPE_CHECKING:
+    from backend.app.services.product_merge_plan import MergeMap, SkuMove
 
 SKU_TAKEN = "Another product already has this SKU"
 SET_TAKEN = "This set of options already has a SKU"
@@ -57,6 +61,11 @@ class SkuRow:
     sku: str
     options: frozenset[int]
     groups: Mapping[int, int] = field(default_factory=dict)
+
+    @cached_property
+    def by_group(self) -> dict[int, int]:
+        """Group id → the option the set names of it. Kept: a product's rows are compared pair by pair."""
+        return {group: option for option, group in self.groups.items()}
 
 
 class SkuError(Exception):
@@ -124,27 +133,30 @@ def chosen_in(configuration: Any) -> set[int]:
     return {c.option_id for c in configuration.choices}
 
 
-def _by_group(row: SkuRow) -> dict[int, int]:
-    return {group: option for option, group in row.groups.items()}
-
-
 def _compatible(a: SkuRow, b: SkuRow) -> bool:
-    ga, gb = _by_group(a), _by_group(b)
-    return all(ga[g] == gb[g] for g in ga.keys() & gb.keys())
+    """In every group both name they name the same option: as many options in common as groups."""
+    return len(a.options & b.options) == len(a.by_group.keys() & b.by_group.keys())
 
 
 def conflicts(rows: Sequence[SkuRow]) -> list[tuple[int, int]]:
     """The pairs of rows (ids ascending) that rule 6 calls ambiguous."""
     sets = {r.options for r in rows}
-    found: list[tuple[int, int]] = []
     specific = sorted((r for r in rows if r.options), key=lambda r: r.id)
-    for a, b in combinations(specific, 2):
-        if a.options <= b.options or b.options <= a.options:
-            continue
-        if not _compatible(a, b) or (a.options | b.options) in sets:
-            continue
-        found.append((a.id, b.id))
-    return found
+    return [(a.id, b.id) for a, b in combinations(specific, 2) if _ambiguous(a, b, sets)]
+
+
+def conflicts_with(row: SkuRow, rows: Sequence[SkuRow]) -> bool:
+    """Would ``row`` beside ``rows`` be ambiguous? One row more can be so only with itself: whatever the
+    others could not tell apart before, it does not make worse."""
+    sets = {r.options for r in rows} | {row.options}
+    return bool(row.options) and any(r.options and _ambiguous(r, row, sets) for r in rows)
+
+
+def _ambiguous(a: SkuRow, b: SkuRow, sets: Collection[frozenset[int]]) -> bool:
+    """A combination can match both, neither says more than the other, and no row (``sets``) has both."""
+    if a.options <= b.options or b.options <= a.options:
+        return False
+    return _compatible(a, b) and (a.options | b.options) not in sets
 
 
 def matches(needle: str):
@@ -324,6 +336,31 @@ async def delete(db: AsyncSession, product_id: int, sku_id: int) -> None:
     before = (await load(db, [product_id]))[product_id]
     _refuse_new_conflicts(before, [r for r in before if r.id != row.id], touched=None)
     await db.delete(row)
+    await _flush(db)
+
+
+async def absorb(db: AsyncSession, m: MergeMap, moves: Sequence[SkuMove]) -> None:
+    """The SKUs of a product that becomes another one (spec workshop-product-merge) go where the plan puts
+    them, with their numbers; those it has no place for go first. The gates are the caller's, and the plan
+    has asked the same rules as a save here."""
+    found = select(ProductSku).where(ProductSku.product_id == m.source_id).execution_options(populate_existing=True)
+    rows = {row.id: row for row in await db.scalars(found)}
+    for move in moves:
+        if move.options is None:
+            await db.delete(rows[move.id])
+    await db.flush()
+    named = sorted({option for move in moves for option in move.options or ()})
+    query = select(ProductVariantOption.id, ProductVariantOption.group_id).where(ProductVariantOption.id.in_(named))
+    group_of = dict((await db.execute(query)).all())
+    for move in moves:
+        if move.options is None:
+            continue
+        row = rows[move.id]
+        have = {choice.option_id: choice for choice in row.choices}
+        row.choices = [have.get(option) or ProductSkuOption(option_id=option) for option in sorted(move.options)]
+        for choice in row.choices:
+            choice.group_id = group_of[choice.option_id]
+        row.product_id, row.set_key = m.target_id, set_key(move.options)
     await _flush(db)
 
 
