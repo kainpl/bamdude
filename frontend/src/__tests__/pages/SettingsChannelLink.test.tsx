@@ -85,6 +85,40 @@ describe('the link of a channel', () => {
     await waitFor(() => expect(scrolled).toEqual(['notification-provider-2', 'notification-provider-2']));
   }, 15000);
 
+  it('keeps the card in place while what is above it loads, until the reader moves', async () => {
+    let resized = () => {};
+    let disconnected = 0;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resized = callback; }
+      observe() {}
+      unobserve() {}
+      disconnect() { disconnected += 1; }
+    });
+    let height = 1000;
+    const offsetHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+    try {
+      open('/settings?tab=notifications&provider=2');
+      await waitFor(() => expect(scrolled).toEqual(['notification-provider-2']), { timeout: 5000 });
+
+      resized(); // the first report of an observer: nothing has moved
+      expect(scrolled).toHaveLength(1);
+
+      height = 1400;
+      resized();
+      expect(scrolled).toEqual(['notification-provider-2', 'notification-provider-2']);
+
+      const before = disconnected;
+      window.dispatchEvent(new Event('wheel'));
+      expect(disconnected).toBeGreaterThan(before);
+      height = 1800;
+      resized();
+      expect(scrolled).toHaveLength(2);
+    } finally {
+      offsetHeight.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  }, 15000);
+
   it('opens the list when the channel is gone', async () => {
     open('/settings?tab=notifications&provider=77');
     expect(await screen.findByText('Phone', {}, { timeout: 5000 })).toBeInTheDocument();

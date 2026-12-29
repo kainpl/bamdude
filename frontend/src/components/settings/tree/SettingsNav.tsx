@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, CornerDownRight, Menu, Search, X } from 'lucide-react';
 import {
@@ -11,7 +11,7 @@ import {
   type SettingsTreeNode,
 } from './settingsTree';
 import { displayText, firstHit, indexKeys, queryWords, searchTree, splitByWords, type TreeHit } from './settingsTreeSearch';
-import { findTextElement, flash, flashCard, useDrawnSections, useInPageHighlight, useScrollSpy } from './useSettingsSections';
+import { findTextElement, flash, flashCard, scrollAndHold, useDrawnSections, useInPageHighlight, useScrollSpy } from './useSettingsSections';
 
 export interface SettingsLocation {
   page: SettingsPageId;
@@ -144,10 +144,13 @@ export function SettingsNav({ access, location, onNavigate, contentRef, target, 
   const spied = useScrollSpy(spyAnchors, drawn.version);
 
   // A jump lands once its section (or text) is drawn — cards often wait for data.
+  const endHold = useRef<() => void>(() => {});
+  useEffect(() => () => endHold.current(), []);
   useEffect(() => {
     if (!target) return;
     const root = contentRef.current;
     if (!root) return;
+    endHold.current();
     if (!target.anchor) {
       window.scrollTo({ top: 0 });
       onTargetReached();
@@ -158,7 +161,7 @@ export function SettingsNav({ access, location, onNavigate, contentRef, target, 
     const exact = target.text ? findTextElement(section, target.text) : null;
     if (target.text && !exact && !drawn.ids.has(target.anchor)) return;
     const element = exact ?? section;
-    element.scrollIntoView?.({ block: exact ? 'center' : 'start' });
+    endHold.current = scrollAndHold(root, element, exact ? 'center' : 'start');
     if (exact) flash(exact);
     else if (target.card) flashCard(section);
     onTargetReached();

@@ -142,8 +142,8 @@ class TestOneService:
         monkeypatch.setattr(channel_failures, "current_language", lambda: "uk")
         for exc, reason in (
             (httpx.ReadTimeout(""), "сервіс не відповів вчасно"),
-            (httpx.ConnectTimeout(""), "немає зʼєднання із сервісом"),
-            (httpx.ConnectError("name not resolved"), "немає зʼєднання із сервісом (name not resolved)"),
+            (httpx.ConnectTimeout(""), "немає з'єднання із сервісом"),
+            (httpx.ConnectError("name not resolved"), "немає з'єднання із сервісом (name not resolved)"),
         ):
             await send(service, db_session, ntfy.id, Delivery.from_exception(exc))
             assert (await channel(db_session, ntfy.id))["failure_reason"] == reason

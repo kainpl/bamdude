@@ -13,7 +13,7 @@
   },
   "channel_failure": {
     "reason_timeout": "сервіс не відповів вчасно",
-    "reason_unreachable": "немає зʼєднання із сервісом",
+    "reason_unreachable": "немає з'єднання із сервісом",
     "lost": "Повідомлення не доставлено: {reason}. BamDude не надсилає його повторно.",
     "refused": "Telegram відхилив токен бота. Перевірте токен.",
     "silent": "Telegram не відповідає боту вже понад 5 хвилин. BamDude пробує далі сам.",

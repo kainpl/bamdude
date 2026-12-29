@@ -125,6 +125,37 @@ export function findTextElement(root: HTMLElement, text: string): HTMLElement | 
   return fallback;
 }
 
+const HOLD_MS = 5000;
+const READER_MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/**
+ * Scrolls to an element and keeps it there while the page is still loading: a card above that
+ * fills in late (a bot's chats) would push it out of sight. Ends by itself, or at the reader's
+ * first move. Returns what ends it earlier.
+ */
+export function scrollAndHold(root: HTMLElement, element: HTMLElement, block: ScrollLogicalPosition): () => void {
+  const scroll = () => element.scrollIntoView?.({ block });
+  scroll();
+  if (typeof ResizeObserver === 'undefined') return () => {};
+  let ended = false;
+  let height = root.offsetHeight;
+  const observer = new ResizeObserver(() => {
+    if (ended || !element.isConnected || root.offsetHeight === height) return;
+    height = root.offsetHeight;
+    scroll();
+  });
+  const end = () => {
+    ended = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    READER_MOVES.forEach((name) => window.removeEventListener(name, end, true));
+  };
+  const timer = setTimeout(end, HOLD_MS);
+  READER_MOVES.forEach((name) => window.addEventListener(name, end, { capture: true, passive: true }));
+  observer.observe(root);
+  return end;
+}
+
 /** Briefly marks an element the reader was sent to. */
 export function flash(element: HTMLElement) {
   element.animate?.(
