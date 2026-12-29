@@ -11775,6 +11775,7 @@ export default {
         skus: 'SKUs',
         files: 'Files',
         card: 'Card',
+        pairs: 'Shared parts',
         newOrders: 'New orders',
       },
       noVariants: 'no variants',
@@ -11802,6 +11803,8 @@ export default {
       },
       filled: 'Taken from “{{name}}”: {{fields}}',
       dropped: 'Gone for good: {{fields}}',
+      pairFilled: '{{part}} – taken from “{{name}}”: {{fields}}',
+      pairDropped: '{{part}} – gone for good from “{{name}}”: {{fields}}',
       notesAdded: 'Its notes are added after the others',
       attachments: 'Attachments added: {{count}}',
       field: {
@@ -11813,6 +11816,11 @@ export default {
         version: 'version',
         category: 'category',
         cover: 'cover',
+        print_params: 'print parameters',
+        unit_price: 'price',
+        sourcing_url: 'where to buy',
+        remarks: 'remarks',
+        picture: 'picture',
       },
       differs: {
         added: '{{part}} ×{{will}} is added',

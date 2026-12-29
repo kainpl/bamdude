@@ -38,7 +38,7 @@ from backend.app.models.product_variant import bare_name, variant_key
 from backend.app.schemas.product_merge import MergeAnswers, MergeTo
 from backend.app.services.line_composition import availability, in_kit, standard_per
 from backend.app.services.product_composition import known_by, part_called
-from backend.app.services.product_skus import SkuRow, conflicts, resolve
+from backend.app.services.product_skus import SkuRow, conflicts_with, resolve
 
 #: Kinds of combinations told apart at once. Above it what closes is named part by part, without asking
 #: whether the combination was open before; no product of a farm comes near.
@@ -902,7 +902,7 @@ class _Merged:
             new = SkuRow(row.id, row.sku, options, {option: at[option] for option in options})
             if any(options == other.options for other in placed):
                 reason = "place_taken"
-            elif set(conflicts([*placed, new])) - set(conflicts(placed)):
+            elif conflicts_with(new, placed):
                 reason = "ambiguous"
             elif self._changes_first(new, placed):
                 reason = "changes_first"

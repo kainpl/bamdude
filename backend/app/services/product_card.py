@@ -67,6 +67,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -74,7 +75,7 @@ from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product, ProductPart, ProductPlate, product_files
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, variant_key
 from backend.app.schemas.product import CardNote, PartPrintParams
-from backend.app.services import part_images, product_variants
+from backend.app.services import part_images, product_gate, product_variants
 from backend.app.services.library_folder_access import FolderActor
 from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.library_ingest import external_hash_is_stale, find_reusable_row, read_access
@@ -229,6 +230,11 @@ def _unlink_quietly(target: Path) -> None:
         logger.warning("Failed to delete a replaced card attachment %s: %s", target, e)
 
 
+def _named(rows: Any) -> list[dict]:
+    """The entries of an attachments column that name a file, each a copy."""
+    return [dict(a) for a in (rows or []) if isinstance(a, dict) and a.get("filename")]
+
+
 async def fill_from_file(
     db: AsyncSession,
     product: Any,
@@ -243,11 +249,13 @@ async def fill_from_file(
     needs the title before the product exists) hand the parse in rather than
     opening the ZIP twice.
 
-    ``db`` is used for exactly one thing, and it is the reason it is in the
-    signature: the attachments JSON is FLUSHED before a single replaced file is
-    unlinked. Deleting first and writing after would let a failure in between
-    leave the column naming files that are no longer there — a product page full
-    of broken pictures nothing can repair. This way the worst case is an orphan
+    The file is read first and its attachments are written; only then is the
+    product taken behind its gate, read again and filled.
+
+    The attachments JSON is FLUSHED before a single replaced file is unlinked.
+    Deleting first and writing after would let a failure in between leave the
+    column naming files that are no longer there — a product page full of
+    broken pictures nothing can repair. This way the worst case is an orphan
     file on disk, which ``scripts/prune_orphan_archive_files.py`` reconciles and
     nobody sees. (The residual window is the commit itself, which this layer
     cannot reach — ``get_db`` owns it.)
@@ -264,6 +272,78 @@ async def fill_from_file(
         card = await asyncio.to_thread(parser.parse)
     if card.error:
         return [_note("unreadable", error=card.error)]
+
+    # ---- the file's own attachments: written before anything of the product is held ----
+    # A big 3MF takes its time, and on SQLite the gate below is the database's one write lock.
+    directory = product_attachments_dir(product.id)
+    # Keyed on (category, name), not the name alone: one 3MF legitimately ships
+    # ``guide.png`` in ``Model Pictures/`` AND in ``Assembly Guide/``, and those
+    # are two different files that both belong on the product.
+    already = {
+        (a.get("category"), a.get("original_name"))
+        for a in _named(product.attachments)
+        if a.get("source_file_id") == library_file.id
+        and not (replace_3mf_attachments and a.get("source") == SOURCE_3MF)
+    }
+    skipped: list[CardNote] = []
+    fresh: list[dict] = []
+
+    for category in ATTACHMENT_CATEGORIES:
+        # ⚠️ ``card.auxiliaries[category]`` — the parser's listing of that
+        # ONE folder — is the only source of entries. Never a namelist walk: this
+        # is what keeps the mesh and the sliced G-code out of the product.
+        for entry in card.auxiliaries.get(category, []):
+            if (category, entry.name) in already:
+                continue
+            ext = os.path.splitext(entry.name)[1].lower()
+            if ext not in CATEGORY_EXTENSIONS[category]:
+                skipped.append(_note("skipped_extension", name=entry.name, ext=ext, category=category))
+                continue
+            # The ZIP's declared UNCOMPRESSED size, checked before a byte is
+            # inflated — so this bounds the allocation instead of reporting it.
+            if exceeds_attachment_limit(entry.size):
+                skipped.append(_note("skipped_too_large", name=entry.name, size=entry.size, limit=attachment_limit()))
+                continue
+            payload = await asyncio.to_thread(parser.read, entry.zip_path)
+            if payload is None:
+                skipped.append(_note("skipped_unreadable", name=entry.name))
+                continue
+            data = payload[0]
+            stored = f"{uuid.uuid4().hex}{ext}"
+            target = (
+                directory / stored
+            )  # SEC-PATH-OK: stored = uuid4().hex + an extension validated against this category's allowlist just above
+            part_images.unlink_on_rollback(db, target)
+            try:
+                await asyncio.to_thread(_write_member, target, data)
+            except OSError as e:
+                logger.error("Failed to import a card attachment %s: %s", target, e)
+                skipped.append(_note("skipped_unsaved", name=entry.name))
+                continue
+            fresh.append(
+                {
+                    "category": category,
+                    "filename": stored,
+                    "original_name": entry.name,
+                    "size": len(data),
+                    "source": SOURCE_3MF,
+                    "source_file_id": library_file.id,
+                    # UTC and AWARE, like every other timestamp this codebase
+                    # stores. A naive local stamp is unreadable the moment two
+                    # farms exchange an export, and it is the one field here
+                    # nothing can recompute afterwards.
+                    "uploaded_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+
+    # ---- the product as it is now ----
+    # The column is written whole: an upload, or a product that was merged into this one, may have
+    # changed it since it was read (spec workshop-product-merge).
+    await product_gate.product_gate(db, [product.id])
+    try:
+        await db.refresh(product, ["name", *_CARD_TO_COLUMN.values(), "attachments", "cover_image_filename"])
+    except InvalidRequestError as e:  # it went meanwhile
+        raise HTTPException(status_code=404, detail="Product not found") from e
 
     # ---- fields: blank only, never an overwrite ----
     if _blank(product.name):
@@ -282,8 +362,7 @@ async def fill_from_file(
     # ---- attachments ----
     # ⚠️ ``Product.attachments`` is a plain JSON column: every writer ASSIGNS
     # a new list, because mutating the loaded one in place is invisible to the flush.
-    rows = [dict(a) for a in (product.attachments or []) if isinstance(a, dict) and a.get("filename")]
-    directory = product_attachments_dir(product.id)
+    rows = _named(product.attachments)
     stale: list[Path] = []
     # ⚠️ What this file's previous import left behind, and the reason the write
     # below is CONDITIONAL. ``rows`` is a rebuilt list, so assigning it back
@@ -297,7 +376,9 @@ async def fill_from_file(
         # Keyed on the stored name, which is a uuid and therefore unique — two
         # entries that happen to hold equal dicts must not delete each other.
         mine = {
-            a["filename"]: a for a in rows if a.get("source") == "3mf" and a.get("source_file_id") == library_file.id
+            a["filename"]: a
+            for a in rows
+            if a.get("source") == SOURCE_3MF and a.get("source_file_id") == library_file.id
         }
         rows = [a for a in rows if a["filename"] not in mine]
         for entry in mine.values():
@@ -311,71 +392,14 @@ async def fill_from_file(
             stale.append(directory / stored)  # SEC-PATH-OK: guarded by _safe_stored_name just above
         if mine:
             notes.append(_note("replaced_files", count=len(mine)))
+    notes += skipped
 
-    # Keyed on (category, name), not the name alone: one 3MF legitimately ships
-    # ``guide.png`` in ``Model Pictures/`` AND in ``Assembly Guide/``, and those
-    # are two different files that both belong on the product.
-    already = {(a.get("category"), a.get("original_name")) for a in rows if a.get("source_file_id") == library_file.id}
-    cursor = {
-        category: (
-            max((a.get("sort_order") or 0) for a in rows if a.get("category") == category) + 1
-            if any(a.get("category") == category for a in rows)
-            else 0
-        )
-        for category in ATTACHMENT_CATEGORIES
-    }
     imported: dict[str, int] = {}
-    fresh: list[dict] = []
-
-    for category in ATTACHMENT_CATEGORIES:
-        # ⚠️ ``card.auxiliaries[category]`` — the parser's listing of that
-        # ONE folder — is the only source of entries. Never a namelist walk: this
-        # is what keeps the mesh and the sliced G-code out of the product.
-        for entry in card.auxiliaries.get(category, []):
-            if (category, entry.name) in already:
-                continue
-            ext = os.path.splitext(entry.name)[1].lower()
-            if ext not in CATEGORY_EXTENSIONS[category]:
-                notes.append(_note("skipped_extension", name=entry.name, ext=ext, category=category))
-                continue
-            # The ZIP's declared UNCOMPRESSED size, checked before a byte is
-            # inflated — so this bounds the allocation instead of reporting it.
-            if exceeds_attachment_limit(entry.size):
-                notes.append(_note("skipped_too_large", name=entry.name, size=entry.size, limit=attachment_limit()))
-                continue
-            payload = await asyncio.to_thread(parser.read, entry.zip_path)
-            if payload is None:
-                notes.append(_note("skipped_unreadable", name=entry.name))
-                continue
-            data = payload[0]
-            stored = f"{uuid.uuid4().hex}{ext}"
-            target = (
-                directory / stored
-            )  # SEC-PATH-OK: stored = uuid4().hex + an extension validated against this category's allowlist just above
-            try:
-                await asyncio.to_thread(_write_member, target, data)
-            except OSError as e:
-                logger.error("Failed to import a card attachment %s: %s", target, e)
-                notes.append(_note("skipped_unsaved", name=entry.name))
-                continue
-            fresh.append(
-                {
-                    "category": category,
-                    "filename": stored,
-                    "original_name": entry.name,
-                    "size": len(data),
-                    "sort_order": cursor[category],
-                    "source": SOURCE_3MF,
-                    "source_file_id": library_file.id,
-                    # UTC and AWARE, like every other timestamp this codebase
-                    # stores. A naive local stamp is unreadable the moment two
-                    # farms exchange an export, and it is the one field here
-                    # nothing can recompute afterwards.
-                    "uploaded_at": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-            cursor[category] += 1
-            imported[category] = imported.get(category, 0) + 1
+    for entry in fresh:
+        category = entry["category"]
+        ranks = [a.get("sort_order") or 0 for a in rows if a.get("category") == category]
+        entry["sort_order"] = max(ranks, default=-1) + 1 + imported.get(category, 0)
+        imported[category] = imported.get(category, 0) + 1
 
     # Something arrived, or something of this file's was taken away. Neither
     # means the column is not ours to rewrite — see ``mine`` above.

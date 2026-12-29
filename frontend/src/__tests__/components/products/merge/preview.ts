@@ -60,6 +60,7 @@ export function preview(over: Partial<ProductMergePreview> = {}): ProductMergePr
     reads_as: 'W57872',
     files: { added: 3, shared: 0, folders: 1 },
     card: { filled: [], dropped: ['description'], notes_added: true, attachments: 0 },
+    pairs: [{ part_id: 334, part: 'кришка', filled: ['unit_price', 'picture'], dropped: ['remarks'] }],
     differences: [
       {
         kind: 'count', part_id: 339, part: 'Гвинт М3', group: null, option: null,

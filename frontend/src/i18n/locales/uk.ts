@@ -12086,6 +12086,7 @@ export default {
         skus: 'Артикули',
         files: 'Файли',
         card: 'Картка',
+        pairs: 'Спільні деталі',
         newOrders: 'Нові замовлення',
       },
       noVariants: 'без варіантів',
@@ -12113,6 +12114,8 @@ export default {
       },
       filled: 'З «{{name}}» візьметься: {{fields}}',
       dropped: 'Зникне назавжди: {{fields}}',
+      pairFilled: '{{part}} – з «{{name}}» візьметься: {{fields}}',
+      pairDropped: '{{part}} – з «{{name}}» зникне назавжди: {{fields}}',
       notesAdded: 'Його нотатки допишуться після наявних',
       attachments: 'Вкладень додасться: {{count}}',
       field: {
@@ -12124,6 +12127,11 @@ export default {
         version: 'версія',
         category: 'категорія',
         cover: 'обкладинка',
+        print_params: 'параметри друку',
+        unit_price: 'ціна',
+        sourcing_url: 'де купити',
+        remarks: 'примітки',
+        picture: 'картинка',
       },
       differs: {
         added: 'додасться {{part}} ×{{will}}',

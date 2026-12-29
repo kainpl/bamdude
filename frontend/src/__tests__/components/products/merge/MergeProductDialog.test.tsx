@@ -113,6 +113,8 @@ describe('the owner’s case', () => {
     expect(dialog).toHaveTextContent('Variants without a SKU of their own will read W57872');
     expect(dialog).toHaveTextContent('New: 3 · Folders: 1');
     expect(dialog).toHaveTextContent('Gone for good: description');
+    expect(dialog).toHaveTextContent('кришка – taken from “КАБУМ 1000”: price, picture');
+    expect(dialog).toHaveTextContent('кришка – gone for good from “КАБУМ 1000”: remarks');
     expect(dialog).toHaveTextContent('Вага: 1000 – Гвинт М3 ×4 is added');
   });
 

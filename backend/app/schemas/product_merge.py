@@ -153,6 +153,16 @@ class MergeCardOut(BaseModel):
     attachments: int
 
 
+class MergePairOut(BaseModel):
+    """A part of both: ``filled`` – what it takes of the second's; ``dropped`` – what of that one goes for good.
+    The number and the name are the first's part."""
+
+    part_id: int
+    part: str
+    filled: list[str]
+    dropped: list[str]
+
+
 class MergeWhereOut(BaseModel):
     group: str
     options: list[str]
@@ -194,6 +204,8 @@ class MergePreview(BaseModel):
     reads_as: str | None
     files: MergeFilesOut
     card: MergeCardOut
+    #: The parts of both that take or lose something.
+    pairs: list[MergePairOut]
     differences: list[MergeDifferenceOut]
     #: The rights the reader lacks.
     needs: list[str]

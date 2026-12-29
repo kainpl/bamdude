@@ -159,29 +159,36 @@ async def taker(db: AsyncSession, row: DrukArmyTake) -> User | None:
 
 
 async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
-    """The take's product: its line's, and with the line gone the one its files or its variant stand for."""
+    """The take's product, where it can be told."""
+    found = await _products_of(db, row)
+    return found.pop() if len(found) == 1 else None
+
+
+async def _products_of(db: AsyncSession, row: DrukArmyTake) -> set[int]:
+    """The products the take can be of: its line's, and with the line gone the one its files or its variant
+    stand for."""
     if row.line_id is not None:
         line = select(ProjectLine.product_id).where(
             ProjectLine.id == row.line_id, ProjectLine.project_id == row.project_id
         )
         if (product_id := await db.scalar(line)) is not None:
-            return product_id
+            return {product_id}
     if row.files:
         made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
     elif row.da_variant_id is not None:
         made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
-    else:  # its files were not shown: the order's product that came from there, if it is the only one
+    else:  # its files were not shown: any of the order's that came from there
         ordered = select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)
         theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_(ordered)).distinct()
-        found = list(await db.scalars(theirs))
-        return found[0] if len(found) == 1 else None
-    return await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery()))
+        return set(await db.scalars(theirs))
+    product = select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery())
+    return {one for one in await db.scalars(product) if one is not None}
 
 
 async def of_both(db: AsyncSession, first_id: int, second_id: int) -> list[tuple[DrukArmyTake, int]]:
     """The takes whose number would change by itself if these two products became one, by their numbers there,
     with what it would become: a take counts every line of its product in the order, and those would be the
-    lines of one."""
+    lines of one. A take that could be of either is one too: nothing is sent for it now, and then it would be."""
     both = (first_id, second_id)
     ordered = await db.execute(
         select(ProjectLine.project_id, func.sum(ProjectLine.quantity))
@@ -194,7 +201,7 @@ async def of_both(db: AsyncSession, first_id: int, second_id: int) -> list[tuple
     return [
         (row, units[row.project_id])
         for row in (await db.scalars(taken.order_by(DrukArmyTake.da_id))).all()
-        if await product_of(db, row) in both
+        if (found := await _products_of(db, row)) and found <= set(both)
     ]
 
 

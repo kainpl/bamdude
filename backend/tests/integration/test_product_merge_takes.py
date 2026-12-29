@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from sqlalchemy import update
 
+from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyTake
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.project_line import ProjectLine
-from backend.app.services import drukarmy_takes, line_config, product_merge
+from backend.app.services import drukarmy_sync, drukarmy_takes, line_config, product_merge
 from backend.app.services.product_gate import ProductBusy
 from backend.tests.integration.test_drukarmy_calls import takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
@@ -23,7 +25,7 @@ from backend.tests.integration.test_drukarmy_known_product import handmade
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_sync import ROUND, kept  # noqa: F401
 from backend.tests.integration.test_drukarmy_takes import API, card, farm, file  # noqa: F401
-from backend.tests.integration.test_product_merge import merge
+from backend.tests.integration.test_product_merge import merge, preview
 from backend.tests.integration.test_product_merge_api import ordered
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -88,6 +90,23 @@ async def test_an_order_with_both_asks(two):
     assert answer.status_code == 200, answer.text
     assert kept.there.puts[-1]["reserved"] == 257
     assert (await two.number())[0] == 257
+
+
+async def test_a_take_that_could_be_of_either_asks(two):
+    """PrintArmy did not show its files, the request had no variant and its line was deleted and added again:
+    with two of its products in the order nobody can say which is the take's. After the merge there is one."""
+    kept, db = two.kept, two.kept.db  # noqa: F811
+    db.add(DrukArmyProduct(product_id=two.first, code="W9"))
+    nothing = {"line_id": None, "files": None, "da_variant_id": None}
+    await db.execute(update(DrukArmyTake).values(**nothing))
+    await beside(db, kept.project, two.first, 240)
+    assert await drukarmy_sync.product_of(db, await kept.row()) is None
+    shown = await preview(db, two.first, two.second, parts=two.parts)
+    assert [(o.asks_taken.taken, o.asks_taken.ordered) for o in shown.orders] == [(17, 257)]
+    await two.merged()
+    assert await two.number() == (None, None, None)
+    await kept.passes(2 * ROUND)
+    assert kept.there.puts == [] and await kept.asks() == (257, None)
 
 
 @pytest.mark.parametrize("other", ["elsewhere", "as parts"])

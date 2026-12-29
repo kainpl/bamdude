@@ -7,6 +7,8 @@ tests run on PostgreSQL (``test_product_merge_postgres.py``).
 
 from __future__ import annotations
 
+import errno
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,13 +28,13 @@ from backend.app.models.product import (
     product_folders,
 )
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
-from backend.app.schemas.product_merge import MergeAnswers
+from backend.app.schemas.product_merge import MergeAnswers, MergePreview
 from backend.app.services import part_images, product_facets, product_merge, product_skus, product_variants
 from backend.app.services.product_files import product_attachments_dir, product_part_images_dir
 from backend.app.services.product_merge_plan import Side, plan
 from backend.tests.integration.test_drukarmy_known_product import part
 from backend.tests.integration.test_product_attachments_api import PNG, _media_token
-from backend.tests.integration.test_product_merge_api import library_file
+from backend.tests.integration.test_product_merge_api import everything, library_file
 from backend.tests.unit.test_product_merge_plan import after
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -57,6 +59,14 @@ async def merge(db, first: int, second: int, **answers) -> Product:
     said = MergeAnswers.model_validate(answers)
     seen = product_merge.revision(*await product_merge.sides(db, first, second), said)
     return await product_merge.merge(db, first, second, said, seen, actor=None, view=WorkshopView(), ask=anything)
+
+
+async def preview(db, first: int, second: int, **answers) -> MergePreview:
+    async def may(_right) -> bool:
+        return True
+
+    said = MergeAnswers.model_validate(answers)
+    return await product_merge.preview(db, first, second, said, WorkshopView(), may)
 
 
 async def broken(db) -> list[str]:
@@ -367,11 +377,16 @@ async def test_pictures_follow(pictured, db_session):
     small, _ = await part_images.image_file(db, flask.id, "sm")
     assert small.read_bytes() == PNG + b"smalla"
     assert (sticker.image_source, sticker.image_photo) == ("auto", None)
-    assert (lid.image_source, lid.image_photo) == ("auto", None)
+    # The first's own lid had no picture chosen: the second's photo is its picture now.
+    assert lid.image_source == "photo" and lid.image_photo != f"{'b' * 32}.png"
+    theirs, _ = await part_images.image_file(db, lid.id, "lg")
+    assert theirs.parent == product_part_images_dir(first_id) and theirs.read_bytes() == PNG + b"b"
+    small_lid, _ = await part_images.image_file(db, lid.id, "sm")
     # Nothing of the second is left on the disk, and nothing in the first's folder is nobody's.
     assert files_of(second_id) == set()
     assert not product_attachments_dir(second_id).exists() and not product_part_images_dir(second_id).exists()
-    named = {a["filename"] for a in listed} | {kept.cover_image_filename, path.name, small.name}
+    named = {a["filename"] for a in listed} | {kept.cover_image_filename}
+    named |= {one.name for one in (path, small, theirs, small_lid)}
     assert {path.name for path in files_of(first_id)} == named
 
 
@@ -396,14 +411,46 @@ async def test_a_cover_that_is_a_picture_of_the_gallery_is_the_same_picture(pict
     assert kept.cover_image_filename == shot
 
 
+@pytest.mark.parametrize("what", ["attachment", "cover", "photo"])
+async def test_a_file_that_cannot_be_copied_stops_the_merge(pictured, db_session, monkeypatch, what):
+    """The originals go after the commit, so a copy that was not made would be the end of the file."""
+    _, first, second, ids, _ = pictured
+    db, first_id, second_id = db_session, first.id, second.id
+    content = PNG + {"attachment": "їхнє.csv".encode(), "cover": b"cover", "photo": b"a"}[what]
+    rows, files = await everything(db), files_of(first_id) | files_of(second_id)
+    refused = []
+
+    def full(copy):
+        def copies(source, target, **kwargs):
+            if Path(source).read_bytes() == content:
+                refused.append(source)
+                Path(target).write_bytes(content[:3])  # the part that fitted
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return copy(source, target, **kwargs)
+
+        return copies
+
+    monkeypatch.setattr(shutil, "copy2", full(shutil.copy2))
+    monkeypatch.setattr(shutil, "copyfile", full(shutil.copyfile))
+    with pytest.raises(product_merge.MergeRefused) as no:
+        await merge(db, first_id, second_id, **answers_of(ids))
+    assert refused and (no.value.status, no.value.code) == (500, "merge_files")
+    await db.rollback()
+    await part_images.drain()
+    assert files_of(first_id) | files_of(second_id) == files
+    assert await everything(db) == rows
+
+
+async def test_only_what_is_there_is_promised(pictured, db_session):
+    _, first, second, ids, _ = pictured
+    shown = await preview(db_session, first.id, second.id, **answers_of(ids))
+    assert len(second.attachments) == 3 and shown.card.attachments == 2
+
+
 async def test_a_failure_after_the_copy_leaves_both_as_they_were(pictured, db_session, monkeypatch):
     _, first, second, ids, _ = pictured
     db, first_id, second_id = db_session, first.id, second.id
-
-    async def everything() -> dict[str, list]:
-        return {t.name: sorted(map(repr, (await db.execute(select(t))).all())) for t in Base.metadata.sorted_tables}
-
-    rows, files = await everything(), files_of(first_id) | files_of(second_id)
+    rows, files = await everything(db), files_of(first_id) | files_of(second_id)
 
     async def fails(*_args, **_kwargs):
         assert len(files_of(first_id)) > 1  # the copies are there
@@ -415,7 +462,7 @@ async def test_a_failure_after_the_copy_leaves_both_as_they_were(pictured, db_se
     await db.rollback()
     await part_images.drain()
     assert files_of(first_id) | files_of(second_id) == files
-    assert await everything() == rows
+    assert await everything(db) == rows
 
 
 async def test_a_duplicate_still_copies_its_attachments(pictured):
@@ -430,3 +477,67 @@ async def test_a_duplicate_still_copies_its_attachments(pictured):
     cover = await client.get(f"/api/v1/products/{copy['id']}/cover-image?token={await _media_token()}")
     assert cover.content == PNG + b"cover"
     assert files_of(second.id) == before  # a copy, never a move
+
+
+async def test_what_a_pair_takes_and_what_is_lost(db_session):
+    """An empty field of the first's part is filled and what both said differently goes; the preview names
+    each. A price of 0 is a price, and a picture chosen by nobody is an empty field."""
+    db = db_session
+    first, second = await product(db, "Перший"), await product(db, "Другий")
+    of_first = {
+        "Гвинт": {"unit_price": 0.0, "sourcing_url": "https://a.test", "remarks": ""},
+        "lid.stl": {"print_params": {"walls": 4, "source": 1}},
+        "cup.stl": {"image_source": "photo", "image_photo": photo(first.id, "d"), "print_params": {"walls": 4}},
+        "same.stl": {"unit_price": 2.0, "print_params": {"walls": 2, "source": 1}},
+    }
+    of_second = {
+        "Гвинт": {"unit_price": 3.5, "sourcing_url": "https://b.test", "remarks": "М3"},
+        "lid.stl": {"image_source": "photo", "image_photo": photo(second.id, "a"), "print_params": {"walls": 6}},
+        "cup.stl": {"image_source": "photo", "image_photo": photo(second.id, "b"), "unit_price": 1.0},
+        "same.stl": {"unit_price": 2.0, "print_params": {"walls": 2, "source": 7}},
+        "own.stl": {"unit_price": 9.0},
+    }
+    ours = {}
+    for of, parts in ((first, of_first), (second, of_second)):
+        for name, more in parts.items():
+            kind = {"kind": "purchased", "aliases": None} if name == "Гвинт" else {}
+            made = await part(db, of, name, **kind)
+            for field, value in more.items():
+                setattr(made, field, value)
+            if of is first:
+                ours[name] = made.id
+    await db.commit()
+    first_id, second_id = first.id, second.id
+
+    shown = await preview(db, first_id, second_id)
+    assert [(one.part_id, one.part, one.filled, one.dropped) for one in shown.pairs] == [
+        (ours["Гвинт"], "Гвинт", ["remarks"], ["unit_price", "sourcing_url"]),
+        (ours["lid.stl"], "lid.stl", ["picture"], ["print_params"]),
+        (ours["cup.stl"], "cup.stl", ["unit_price"], ["picture"]),
+    ]
+    await merge(db, first_id, second_id)
+    await part_images.drain()
+    now = {name: await db.get(ProductPart, id, populate_existing=True) for name, id in ours.items()}
+    screw, lid, cup = now["Гвинт"], now["lid.stl"], now["cup.stl"]
+    assert (screw.unit_price, screw.sourcing_url, screw.remarks) == (0.0, "https://a.test", "М3")
+    assert lid.print_params == {"walls": 4, "source": 1} and lid.image_source == "photo"
+    assert cup.unit_price == 1.0 and cup.image_photo == f"{'d' * 32}.png"
+    assert now["same.stl"].print_params == {"walls": 2, "source": 1}
+
+
+async def test_a_pinned_picture_goes_with_its_file(db_session):
+    """The second's part shows an object a person picked on a plate; the first's lid had no picture chosen."""
+    db = db_session
+    first, second = await product(db, "Перший"), await product(db, "Другий")
+    lid, theirs = await part(db, first, "lid.stl"), await part(db, second, "lid.stl")
+    file = await library_file(db, "a.gcode.3mf", [{"lid.stl": 1}], second.id)
+    pin = (file.id, 1, 1)
+    theirs.image_source, (theirs.image_file_id, theirs.image_plate_index, theirs.image_identify_id) = "instance", pin
+    await db.commit()
+    lid_id = lid.id
+    (one,) = (await preview(db, first.id, second.id)).pairs
+    assert (one.filled, one.dropped) == (["picture"], [])
+    await merge(db, first.id, second.id)
+    lid = await db.get(ProductPart, lid_id, populate_existing=True)
+    assert lid.image_source == "instance"
+    assert (lid.image_file_id, lid.image_plate_index, lid.image_identify_id) == pin

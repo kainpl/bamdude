@@ -50,6 +50,10 @@ export function MergeChanges({ shown }: { shown: ProductMergePreview }) {
     card.attachments > 0 && t('products.mergeProduct.attachments', { count: card.attachments }),
     card.dropped.length > 0 && t('products.mergeProduct.dropped', { fields: names(card.dropped) }),
   ].filter((row): row is string => row !== false);
+  const pairRows = shown.pairs.flatMap(({ part, filled, dropped }) => [
+    ...(filled.length > 0 ? [t('products.mergeProduct.pairFilled', { part, name: second.name, fields: names(filled) })] : []),
+    ...(dropped.length > 0 ? [t('products.mergeProduct.pairDropped', { part, name: second.name, fields: names(dropped) })] : []),
+  ]);
   const fileRow = (['added', 'shared', 'folders'] as const)
     .filter((key) => files[key] > 0)
     .map((key) => t(`products.mergeProduct.files.${key}`, { count: files[key] }))
@@ -105,6 +109,11 @@ export function MergeChanges({ shown }: { shown: ProductMergePreview }) {
         {cardRows.length > 0 && (
           <Changes title={t('products.mergeProduct.about.card')}>
             <Rows rows={cardRows} />
+          </Changes>
+        )}
+        {pairRows.length > 0 && (
+          <Changes title={t('products.mergeProduct.about.pairs')}>
+            <Rows rows={pairRows} />
           </Changes>
         )}
         {shown.differences.length > 0 && (

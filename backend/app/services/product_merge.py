@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
@@ -47,6 +48,7 @@ from backend.app.schemas.product_merge import (
     MergeGroupOut,
     MergeOptionOut,
     MergeOrderOut,
+    MergePairOut,
     MergePartOut,
     MergePartStockOut,
     MergePreview,
@@ -88,6 +90,7 @@ from backend.app.services.product_composition import (
     sliced_part_ids,
 )
 from backend.app.services.product_files import (
+    attachments_there,
     carry_attachments,
     effective_cover,
     forget_attachments,
@@ -108,6 +111,8 @@ from backend.app.services.product_merge_plan import (
 
 if TYPE_CHECKING:
     from backend.app.api.routes._workshop_rights import WorkshopView
+
+logger = logging.getLogger(__name__)
 
 #: Why two products cannot become one whatever a person answers (``product_merge_plan.Refusal`` and the
 #: orders' own reason). The preview says them in the reader's language.
@@ -133,6 +138,8 @@ CARD_FIELDS = {
     "category": "category_id",
 }
 _CLOCKS = ("created_at", "updated_at")
+#: What a part of both takes from the second's when its own says nothing. A price of 0 says something.
+_PART_FIELDS = ("print_params", "unit_price", "sourcing_url", "remarks")
 
 
 class MergeRefused(Exception):
@@ -458,7 +465,8 @@ async def preview(
         ],
         reads_as=_reads_as(first, second, done),
         files=_files_out(first, second),
-        card=_card_out(first.product, second.product),
+        card=_card_out(first.product, second.product, len(await attachments_there(second.product))),
+        pairs=_pairs_out(first, second, m),
         differences=_differences_out(first, second, done, after),
         needs=needs,
         can_merge=not (done.problems or refusals or needs),
@@ -551,7 +559,7 @@ def _files_out(first: Reading, second: Reading) -> MergeFilesOut:
     return MergeFilesOut(added=len(theirs - ours), shared=len(theirs & ours), folders=len(folders[1] - folders[0]))
 
 
-def _card_out(first: Product, second: Product) -> MergeCardOut:
+def _card_out(first: Product, second: Product, attachments: int) -> MergeCardOut:
     said = [
         (name, getattr(first, field) or None, getattr(second, field) or None) for name, field in CARD_FIELDS.items()
     ]
@@ -567,8 +575,46 @@ def _card_out(first: Product, second: Product) -> MergeCardOut:
         filled=filled,
         dropped=dropped,
         notes_added=bool(second.notes),
-        attachments=len(second.attachments or ()),
+        attachments=attachments,
     )
+
+
+def _pairs_out(first: Reading, second: Reading, m: MergeMap | None) -> list[MergePairOut]:
+    if m is None:
+        return []
+    ours = {part.id: part for part in first.product.parts}
+    pairs = [(ours[m.parts[part.id]], part) for part in second.product.parts if m.parts[part.id] != part.id]
+    told = [(part, *_of_the_other(part, theirs)) for part, theirs in pairs]
+    return [
+        MergePairOut(part_id=part.id, part=part.name, filled=filled, dropped=dropped)
+        for part, filled, dropped in told
+        if filled or dropped
+    ]
+
+
+def _of_the_other(ours: ProductPart, theirs: ProductPart) -> tuple[list[str], list[str]]:
+    """What the part of both takes of the second's, and what of it goes for good."""
+    filled, dropped = [], []
+    for name in _PART_FIELDS:
+        own, other = getattr(ours, name), getattr(theirs, name)
+        if _is_said(other) and not _is_said(own):
+            filled.append(name)
+        elif _is_said(other) and _said(other) != _said(own):
+            dropped.append(name)
+    if theirs.image_source != "auto" and ours.image_source == "auto":
+        filled.append("picture")
+    elif theirs.image_source == "photo":
+        dropped.append("picture")
+    return filled, dropped
+
+
+def _is_said(value: Any) -> bool:
+    return value not in (None, "", {})
+
+
+def _said(value: Any) -> Any:
+    """Print parameters are the same wherever they were read."""
+    return {name: one for name, one in value.items() if name != "source"} if isinstance(value, dict) else value
 
 
 def _differences_out(first: Reading, second: Reading, done: MergePlan, names: _Names) -> list[MergeDifferenceOut]:
@@ -611,8 +657,6 @@ def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopVi
 
 # --- the merge -------------------------------------------------------------------------------------
 
-#: What a part of both takes from the second's when the first's says nothing.
-_PART_FIELDS = ("print_params", "unit_price", "sourcing_url", "remarks")
 #: Seconds a merge waits for a DrukArmy take that is being read or written to.
 _TAKES_WAIT = 10.0
 
@@ -705,7 +749,7 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
         await line_config.capture(db, product.id)
     done = done.numbered(await product_variants.absorb(db, done))
     m = done.map
-    moved = await _merge_parts(db, kept, gone, done)
+    pictures = await _merge_parts(db, kept, gone, done)
     await product_skus.absorb(db, m, done.skus)
     twins = await product_sync.absorb(db, m)
     await drukarmy_catalog.absorb(db, m, done.codes)
@@ -726,8 +770,14 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
     for order in sorted(second.orders):
         await order_journal.record(db, order, "product_merged", said, actor=actor)
 
-    await part_images.carry_photos(db, moved, gone.id, kept.id)
-    await _merge_card(db, kept, gone, has_cover)
+    try:
+        await part_images.carry_photos(db, pictures, gone.id, kept.id)
+        await _merge_card(db, kept, gone, has_cover)
+    except OSError as e:  # the originals go with the second, so this would be their end
+        logger.error("A file of product %s could not be copied to %s: %s", gone.id, kept.id, e)
+        raise MergeRefused(
+            500, "merge_files", "A picture or a document could not be copied, so nothing was merged. Try again."
+        ) from e
     await db.flush()
 
     left = await _whole(db, gone.id)
@@ -739,27 +789,34 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
     return await _whole(db, kept.id)
 
 
-async def _merge_parts(db: AsyncSession, kept: Product, gone: Product, done: MergePlan) -> list[ProductPart]:
-    """The parts of both become the first's, with the kits of the plan. Answers those that moved."""
+async def _merge_parts(
+    db: AsyncSession, kept: Product, gone: Product, done: MergePlan
+) -> list[tuple[ProductPart, ProductPart]]:
+    """The parts of both become the first's, with the kits of the plan. Answers the second's parts with those
+    that have their pictures now."""
     ours = {part.id: part for part in kept.parts}
     after = max((part.sort_order or 0 for part in kept.parts), default=-1)
-    moved = []
+    moved, pictures = [], []
     for part in sorted(gone.parts, key=lambda part: (part.sort_order or 0, part.id)):
         if (into := done.map.parts[part.id]) == part.id:
             after += 1
             part.product_id, part.sort_order = kept.id, after
             moved.append(part)
+            pictures.append((part, part))
             continue
+        filled, _ = _of_the_other(ours[into], part)
         if part.kind == "printed":  # a purchased part has no names of objects
             merge_parts(ours[into], part)
-        for name in _PART_FIELDS:
-            if not getattr(ours[into], name):
+        for name in filled:
+            if name == "picture":
+                pictures.append((part, ours[into]))
+            else:
                 setattr(ours[into], name, getattr(part, name))
     parts = ours | {part.id: part for part in moved}
     for one in done.parts:
         parts[one.part_id].qty_per_unit = one.qty_per_unit
     await product_variants.write_bindings(db, parts, done.parts)
-    return moved
+    return pictures
 
 
 async def _merge_card(db: AsyncSession, kept: Product, gone: Product, has_cover: bool) -> None:
@@ -772,7 +829,7 @@ async def _merge_card(db: AsyncSession, kept: Product, gone: Product, has_cover:
     entries = sorted_attachments(gone)
     pictures = {entry["filename"] for entry in entries}
     cover = None if has_cover and gone.cover_image_filename not in pictures else gone.cover_image_filename
-    rows, cover = await carry_attachments(db, gone.id, kept.id, entries, cover)
+    rows, cover = await carry_attachments(db, gone.id, kept.id, entries, cover, moving=True)
     for row in rows:
         kept.attachments = [*(kept.attachments or []), {**row, "sort_order": next_sort_order(kept, row["category"])}]
     if not has_cover:

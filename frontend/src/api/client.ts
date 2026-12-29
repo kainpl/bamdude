@@ -4283,6 +4283,8 @@ export interface ProductMergePreview {
   reads_as: string | null;
   files: { added: number; shared: number; folders: number };
   card: { filled: string[]; dropped: string[]; notes_added: boolean; attachments: number };
+  /** The parts of both: what one takes of the second's, and what of that one goes for good. */
+  pairs: { part_id: number; part: string; filled: string[]; dropped: string[] }[];
   differences: MergeDifference[];
   /** The rights the reader lacks. */
   needs: string[];

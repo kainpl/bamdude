@@ -106,6 +106,7 @@
   "A parts line needs at least one part": "Позиція з деталей потребує хоча б однієї деталі",
   "A parts line takes nothing from the shelf": "Позиція з деталей нічого не бере зі складу",
   "A photo may be at most {} bytes": "Фото може мати щонайбільше {} байтів",
+  "A picture or a document could not be copied, so nothing was merged. Try again.": "Не вдалося скопіювати картинку або документ, тому нічого не злито. Спробуйте ще раз.",
   "A plate has more triangles than the slicer allows. Simplify the model.": "На плиті більше трикутників, ніж дозволяє слайсер. Спростіть модель.",
   "A preset named \"{}\" exists already – choose another name.": "Пресет із назвою «{}» уже існує – оберіть іншу назву.",
   "A previous print context is blocking this start. Check print states on the System page.": "Контекст попереднього друку блокує запуск. Перевірте стани друку на сторінці системи.",

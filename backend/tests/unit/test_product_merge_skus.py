@@ -169,3 +169,18 @@ def _random(rng: random.Random, id: int, numbers):
         if len({r.options for r in new}) == len(new) and not product_skus.conflicts(new):
             rows = new
     return side(id, groups, skus=tuple(rows))
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_row_more_is_ambiguous_with_itself_alone(seed):
+    """What ``conflicts_with`` says of one row is what comparing every pair twice would."""
+    rnd = random.Random(seed)
+    groups = {g: range(g * 10, g * 10 + 3) for g in (1, 2, 3)}
+    rows: dict[frozenset[int], SkuRow] = {}
+    for id in range(1, 9):
+        named = {rnd.choice(options): g for g, options in groups.items() if rnd.random() < 0.6}
+        rows.setdefault(frozenset(named), row(id, f"S{id}", named))
+    *placed, new = rows.values()
+    more = set(product_skus.conflicts([*placed, new])) - set(product_skus.conflicts(placed))
+    assert product_skus.conflicts_with(new, placed) is bool(more)
+    assert all(new.id in pair for pair in more)

@@ -1078,8 +1078,9 @@ def forget_product(db, product_id: int) -> None:
     mark_changed(db, [product_id])
 
 
-def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
-    """Copy each photo with its small copy (a thread). A pair that fails leaves nothing of itself."""
+def _copy_photos(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
+    """Copy each photo with its small copy (a thread). A pair that fails leaves nothing of itself; ``moving``
+    – and is raised (``OSError``), unless its original is not there at all."""
     copied: set[str] = set()
     for source, target in pairs:
         written = [target, target.with_name(small_photo_name(target.name))]
@@ -1092,6 +1093,8 @@ def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
         except OSError as exc:
             _unlink_all(written)
             logger.warning("Part photo %s was not copied: %s", source.name, type(exc).__name__)
+            if moving and not isinstance(exc, FileNotFoundError):
+                raise
             continue
         except BaseException:
             _unlink_all(written)
@@ -1100,14 +1103,14 @@ def _copy_photos(pairs: list[tuple[Path, Path]]) -> set[str]:
     return copied
 
 
-async def _copy_owned(db, pairs: list[tuple[Path, Path]]) -> set[str]:
+async def _copy_owned(db, pairs: list[tuple[Path, Path]], *, moving: bool = False) -> set[str]:
     """``_copy_photos`` for this transaction, owned to its end like ``_store_photo``: the copies
     are the transaction's, and a cancellation or an error removes every destination first."""
     destinations = [p for _source, target in pairs for p in (target, target.with_name(small_photo_name(target.name)))]
     for path in destinations:
         unlink_on_rollback(db, path)
     try:
-        return await disk(_copy_photos, pairs)
+        return await disk(_copy_photos, pairs, moving)
     except BaseException:
         await disk(_unlink_all, destinations)
         raise
@@ -1140,22 +1143,26 @@ async def copy_for_duplicate(db, pairs: list[tuple[ProductPart, ProductPart]], c
     mark_changed(db, [copy_product_id])
 
 
-async def carry_photos(db, parts: Iterable[ProductPart], source_id: int, target_id: int) -> None:
-    """Parts that move to another product (spec workshop-product-merge) take their photos along, under new
-    names; a photo whose file is gone gives way to the automatic pick. A pin stays: its file moved too.
-    The old folder goes with the product (:func:`forget_product`)."""
+async def carry_photos(db, parts: Iterable[tuple[ProductPart, ProductPart]], source_id: int, target_id: int) -> None:
+    """The picture choices of a product that becomes another one (spec workshop-product-merge). ``parts`` –
+    each part with the one that has its picture now: itself, when it moved; the other product's, when they
+    are one and that one had chosen none.
+
+    A photo gets a new name; one whose file is gone gives way to the automatic pick, and one that is there
+    and cannot be copied raises its ``OSError``: the old folder goes with the product
+    (:func:`forget_product`). A pin stays: its file moved too."""
     source, target = product_part_images_dir(source_id), product_part_images_dir(target_id)
-    photos = [
-        (part, source / part.image_photo, target / f"{uuid4().hex}{Path(part.image_photo).suffix}")
-        for part in parts
-        if part.image_photo and PHOTO_NAME.fullmatch(part.image_photo)
-    ]
-    copied = await _copy_owned(db, [(old, new) for _part, old, new in photos]) if photos else set()
+    photos = []
+    for had, has in parts:
+        if had.image_photo and PHOTO_NAME.fullmatch(had.image_photo):
+            photos.append((has, source / had.image_photo, target / f"{uuid4().hex}{Path(had.image_photo).suffix}"))
+        elif had.image_source == "instance":
+            for name in ("image_source", "image_file_id", "image_plate_index", "image_identify_id"):
+                setattr(has, name, getattr(had, name))
+    copied = await _copy_owned(db, [(old, new) for _part, old, new in photos], moving=True) if photos else set()
     for part, _old, new in photos:
-        if new.name in copied:
-            part.image_photo = new.name
-        else:
-            part.image_source, part.image_photo = "auto", None
+        has_it = new.name in copied
+        part.image_source, part.image_photo = ("photo", new.name) if has_it else ("auto", None)
     mark_changed(db, [target_id])
 
 

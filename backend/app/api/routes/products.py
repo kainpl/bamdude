@@ -244,6 +244,14 @@ async def _get(db: AsyncSession, product_id: int, *, fresh: bool = False) -> Pro
     return product
 
 
+async def _behind_the_gate(db: AsyncSession, product_id: int) -> Product:
+    """For a door that writes a whole list of the product – its attachments, a part's names: as it is now,
+    and nobody else writes it until this one is done. A product that was merged into this one has just put
+    its own there, and is gone."""
+    await product_gate.product_gate(db, [product_id])
+    return await _get(db, product_id, fresh=True)
+
+
 async def _lines_count(db: AsyncSession, product_id: int) -> int:
     return (
         await db.execute(select(func.count(ProjectLine.id)).where(ProjectLine.product_id == product_id))
@@ -2039,7 +2047,7 @@ async def add_part_alias(
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     part = await _part(db, product, part_id)
     if part.kind == "purchased":
         # ``ProductPart.aliases`` is printed-only by the model's contract: an
@@ -2063,7 +2071,7 @@ async def remove_part_alias(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     """Query param dodges URL-encoding traps in part keys (same trick the old parts ledger used)."""
-    part = await _part(db, await _get(db, product_id), part_id)
+    part = await _part(db, await _behind_the_gate(db, product_id), part_id)
     _apply_alias_change(lambda: remove_alias(part, name_key))
     await db.flush()
     await db.refresh(part)
@@ -2880,7 +2888,7 @@ async def upload_attachment(
     """⚠️ ``CATEGORY_EXTENSIONS[category]`` is the only defence against an
     executable landing in the attachments directory (spec §Risks) — the category
     is checked first precisely so the lookup can never fall back to "anything"."""
-    product = await _get(db, product_id)
+    await _get(db, product_id)
     if category not in ATTACHMENT_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Category must be one of {list(ATTACHMENT_CATEGORIES)}")
     original_name = file.filename or "unknown"
@@ -2902,10 +2910,12 @@ async def upload_attachment(
     if exceeds_attachment_limit(len(content)):
         raise HTTPException(status_code=413, detail=f"An attachment may be at most {attachment_limit()} bytes")
     try:
-        entry = await add_attachment(product, category, original_name, content, SOURCE_MANUAL)
+        entry = await add_attachment(db, product_id, category, original_name, content, SOURCE_MANUAL)
     except OSError as e:
         logger.error("Failed to save an attachment of product %s: %s", product_id, e)
         raise HTTPException(status_code=500, detail="Failed to save attachment") from e
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Product not found")
     await db.flush()
     return entry
 
@@ -2923,7 +2933,7 @@ async def reorder_attachments(
     others alone. A filename from another category is a 400 rather than a silent
     no-op: it means the caller and the server disagree about what is where.
     """
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if data.category not in ATTACHMENT_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Category must be one of {list(ATTACHMENT_CATEGORIES)}")
     mine = [a["filename"] for a in category_entries(product, data.category)]
@@ -3026,7 +3036,7 @@ async def delete_attachment(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     safe_attachment_name(filename)
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if attachment_entry(product, filename) is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
@@ -3088,7 +3098,7 @@ async def set_product_cover_image(
     not listed in it. Both write the same column, so the page has one route to
     call whichever the operator chose.
     """
-    product = await _get(db, product_id)
+    await _get(db, product_id)
     directory = product_attachments_dir(product_id)
 
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
@@ -3101,17 +3111,19 @@ async def set_product_cover_image(
         if ext not in COVER_EXTENSIONS:
             raise HTTPException(status_code=400, detail=f"Cover image must be one of {sorted(COVER_EXTENSIONS)}")
         directory.mkdir(parents=True, exist_ok=True)
-        _drop_dedicated_cover(product, directory)
         stored = f"cover_{uuid.uuid4().hex}{ext}"
         path = (
             directory / stored
         )  # SEC-PATH-OK: 'cover_' + uuid4().hex + an extension validated against the cover allowlist just above
         content = await upload.read()
+        part_images.unlink_on_rollback(db, path)
         try:
             await asyncio.to_thread(path.write_bytes, content)
         except OSError as e:
             logger.error("Failed to save product cover image %s: %s", path, e)
             raise HTTPException(status_code=500, detail="Failed to save cover image") from e
+        product = await _behind_the_gate(db, product_id)
+        _drop_dedicated_cover(product, directory)
         product.cover_image_filename = stored
         await db.flush()
         return {"status": "success", "filename": stored, "size": len(content)}
@@ -3121,6 +3133,7 @@ async def set_product_cover_image(
     except Exception as e:
         raise HTTPException(status_code=400, detail="Body must be JSON {filename} or a multipart file") from e
     safe_attachment_name(pick.filename)
+    product = await _behind_the_gate(db, product_id)
     entry = attachment_entry(product, pick.filename)
     if entry is None or entry.get("category") != "pictures":
         raise HTTPException(status_code=400, detail="The cover must be a picture attachment of this product")
@@ -3154,6 +3167,7 @@ async def get_product_cover_image(
         # had exactly that bug and was fixed alongside this one in pass 6 — it
         # now returns its 404 too, so the two routes heal the same way.)
         logger.warning("Cover image file missing for product %s: %s", product_id, path)
+        product = await _behind_the_gate(db, product_id)
         if product.cover_image_filename == name:
             product.cover_image_filename = None
         else:
@@ -3181,7 +3195,7 @@ async def delete_product_cover_image(
     _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE),
 ):
     """Clears the explicit choice; the first-picture default resumes."""
-    product = await _get(db, product_id)
+    product = await _behind_the_gate(db, product_id)
     if product.cover_image_filename:
         _drop_dedicated_cover(product, product_attachments_dir(product_id))
         product.cover_image_filename = None
