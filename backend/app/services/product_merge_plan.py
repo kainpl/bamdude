@@ -107,6 +107,11 @@ class MergeMap:
     source_standing: Mapping[int, int]  # a group only the first has → the option all of the second is
     target_standing: Mapping[int, int]  # a group that moves → the option all of the first is
 
+    def choices(self, of: Mapping[int, int]) -> dict[int, int]:
+        """What a line or a position of the second has chosen, in the first."""
+        moved = {self.groups.get(group, group): self.options.get(option, option) for group, option in of.items()}
+        return {**moved, **self.source_standing}
+
 
 @dataclass(frozen=True)
 class GroupMove:

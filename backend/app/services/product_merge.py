@@ -1,0 +1,581 @@
+"""Two products become one: reads both, says beforehand what changes, and does it.
+
+Spec workshop-product-merge. *The first* stays, *the second* goes. What becomes of what is worked out by
+``product_merge_plan``, which knows no database; here both products are read for it (:func:`sides`), its
+answer is told in names (:func:`preview`), and a merge is the calls of each table's own writer – this module
+writes no row by itself.
+
+A preview is a promise about what a person saw: its ``revision`` covers the answers and everything of both
+products the plan is made of – with the choices and the saved kits of their lines and positions – and not
+what moves by itself while people work: ordered quantities, balances, reservations, prints.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.app.core.permissions import Permission
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
+from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.finished_stock import StockItem
+from backend.app.models.library import LibraryFile
+from backend.app.models.order_working_plan import OrderWorkingPlan
+from backend.app.models.part_stock import ProductPartStockMovement
+from backend.app.models.product import Product, ProductOrigin, ProductPlate
+from backend.app.models.product_variant import ProductVariantGroup
+from backend.app.models.project import Project
+from backend.app.models.project_line import ProjectLine
+from backend.app.schemas.product_merge import (
+    MergeAnswers,
+    MergeCardOut,
+    MergeChoiceOut,
+    MergeDifferenceOut,
+    MergeFilesOut,
+    MergeGroupOut,
+    MergeOptionOut,
+    MergeOrderOut,
+    MergePartOut,
+    MergePartStockOut,
+    MergePreview,
+    MergeProblemOut,
+    MergeProductOut,
+    MergeRefusalOut,
+    MergeSkuOut,
+    MergeStockOut,
+    MergeTakenOut,
+    MergeWhereOut,
+)
+from backend.app.services import drukarmy_sync, part_stock, product_skus
+from backend.app.services.drukarmy_catalog import trait_names
+from backend.app.services.entity_codes import code_for
+from backend.app.services.line_composition import LineConfig, load_item_configs, load_line_configs
+from backend.app.services.product_composition import part_index, plate_key_counts, recipe_for, sliced_part_ids
+from backend.app.services.product_files import effective_cover
+from backend.app.services.product_merge_plan import (
+    CodeView,
+    GroupView,
+    MergeMap,
+    MergePlan,
+    PartView,
+    Refusal,
+    Side,
+    plan,
+)
+
+if TYPE_CHECKING:
+    from backend.app.api.routes._workshop_rights import WorkshopView
+
+#: Why two products cannot become one whatever a person answers (``product_merge_plan.Refusal`` and the
+#: orders' own reason). The preview says them in the reader's language.
+PRODUCT_MERGE_MESSAGES = {
+    "itself": "A product cannot be merged into itself",
+    "first_not_catalogue": "The product that stays has to be of the catalogue. Swap the two: a product made from a "
+    "file can only be the one that goes.",
+    "not_counted": "These parts are marked as not counted in the product that stays, but in the other one they are "
+    "ordered or in stock: {}. Take the mark off first.",
+    "names_of_two": "These parts share names, so they cannot be told apart: {}. Put their names in order first.",
+    "recounted": "{} has both products and a recount correction in one of them. Reverse the correction first.",
+    "recounted_somewhere": "An order has both products and a recount correction in one of them. Reverse the "
+    "correction first.",
+}
+#: The card's fields the first takes from the second when its own are empty, by the name a person is told.
+CARD_FIELDS = {
+    "description": "description",
+    "designer": "designer",
+    "license": "license",
+    "source_url": "source_url",
+    "design_id": "design_id",
+    "version": "version",
+    "category": "category_id",
+}
+_CLOCKS = ("created_at", "updated_at")
+
+
+class MergeRefused(Exception):
+    """A merge that does not begin; the route answers it as it is."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+@dataclass(frozen=True)
+class Plate:
+    row: ProductPlate
+    file: LibraryFile | None  # None – in the trash
+    keys: Mapping[str, int]  # an object's name → how many there are on it
+
+
+@dataclass(frozen=True)
+class Reading:
+    """A product as it stands: what the plan is made of (``side``) and what is told or moved beside it."""
+
+    side: Side
+    product: Product
+    lines: Sequence[ProjectLine]
+    line_configs: Mapping[int, LineConfig]
+    items: Sequence[StockItem]
+    item_configs: Mapping[int, LineConfig]
+    balances: Mapping[int, int]
+    ledger: bool  # its parts have ever moved in stock
+    plates: Sequence[Plate]
+    facts: Mapping[str, Any]  # its half of the revision
+
+    @property
+    def orders(self) -> set[int]:
+        return {line.project_id for line in self.lines}
+
+    @property
+    def rights(self) -> list[Permission]:
+        """What a merge of it into another product asks beside the products' own rights."""
+        asked = [Permission.ORDERS_UPDATE] if self.lines else []
+        return [*asked, Permission.STOCK_MOVE] if self.items or self.ledger else asked
+
+
+async def sides(db: AsyncSession, first_id: int, second_id: int) -> tuple[Reading, Reading]:
+    """Both products as the database has them now."""
+    first, second = await _read(db, first_id), await _read(db, second_id)
+    # A file of either may slice a part of the other: they will be files of one product.
+    plates = [plate for plate in (*first.plates, *second.plates) if plate.file is not None]
+    return _with_sliced(first, plates), _with_sliced(second, plates)
+
+
+async def _read(db: AsyncSession, product_id: int) -> Reading:
+    product = await db.scalar(
+        select(Product)
+        .options(
+            selectinload(Product.parts),
+            selectinload(Product.plates),
+            selectinload(Product.library_files),
+            selectinload(Product.library_folders),
+            selectinload(Product.variant_groups).selectinload(ProductVariantGroup.options),
+        )
+        .where(Product.id == product_id)
+        .execution_options(populate_existing=True)
+    )
+    if product is None:
+        raise MergeRefused(404, "product_not_found", "Product not found")
+
+    lines = await _rows(db, ProjectLine, ProjectLine.product_id == product_id)
+    items = await _rows(db, StockItem, StockItem.product_id == product_id)
+    codes = await _rows(db, DrukArmyProduct, DrukArmyProduct.product_id == product_id)
+    ours = [code.id for code in codes]
+    variants = await _rows(db, DrukArmyVariant, DrukArmyVariant.da_product_id.in_(ours))
+    code_files = await _rows(db, DrukArmyProductFile, DrukArmyProductFile.da_product_id.in_(ours))
+    skus = (await product_skus.load(db, [product_id]))[product_id]
+    line_configs = await load_line_configs(db, [line.id for line in lines])
+    item_configs = await load_item_configs(db, [item.id for item in items])
+    balances = await part_stock.balances(db, product_id)
+    parts = sorted(product.parts, key=lambda part: (part.sort_order or 0, part.id))
+    moves = select(ProductPartStockMovement.id).where(
+        ProductPartStockMovement.product_part_id.in_([part.id for part in parts])
+    )
+    files = {file.id: file for file in product.library_files if file.deleted_at is None}
+
+    wanted = {
+        part for config in (*line_configs.values(), *item_configs.values()) for part, n in config.counts.items() if n
+    }
+    for kit in (*map(_saved_kit, lines), *(item.composition_parts for item in items)):
+        wanted |= {row["identity"] or row["id"] for row in kit or () if row["qty"] > 0}
+
+    return Reading(
+        side=Side(
+            id=product.id,
+            name=product.name,
+            catalogue=product.origin == ProductOrigin.CATALOG.value,
+            groups=tuple(
+                GroupView(
+                    id=group.id,
+                    name=group.name,
+                    options=tuple((option.id, option.name) for option in group.options),
+                    default=group.default_option_id,
+                    strict=bool(group.requires_part),
+                    theirs=_traits(group.id, codes, variants),
+                )
+                for group in product.variant_groups
+            ),
+            parts=tuple(
+                PartView(
+                    id=part.id,
+                    name=part.name,
+                    name_key=part.name_key,
+                    kind=part.kind,
+                    qty_per_unit=part.qty_per_unit,
+                    bound=part.bound,
+                    own_counts=part.own_counts,
+                    aliases=tuple(part.aliases or ()),
+                    sort_order=part.sort_order or 0,
+                    ignored=bool(part.ignored),
+                    extra_percent=part.extra_percent or 0,
+                    in_use=not wanted.isdisjoint({part.id, part.composition_identity}) or bool(balances.get(part.id)),
+                )
+                for part in parts
+            ),
+            skus=tuple(skus),
+            codes=tuple(CodeView(c.id, c.code, c.group_id, frozenset(c.sku_options or ())) for c in codes),
+        ),
+        product=product,
+        lines=lines,
+        line_configs=line_configs,
+        items=items,
+        item_configs=item_configs,
+        balances=balances,
+        ledger=await db.scalar(moves.limit(1)) is not None,
+        plates=[
+            Plate(plate, files.get(plate.library_file_id), _keys(files.get(plate.library_file_id), plate))
+            for plate in sorted(product.plates, key=lambda plate: plate.id)
+        ],
+        facts={
+            "product": _columns(product),
+            "groups": [[_columns(group), list(map(_columns, group.options))] for group in product.variant_groups],
+            "parts": [
+                [_columns(part), sorted((link.option_id, link.qty or 0) for link in part.option_links)]
+                for part in parts
+            ],
+            "skus": sorted((sku.id, sku.sku, sorted(sku.options)) for sku in skus),
+            "files": [
+                (file.id, file.file_hash, file.file_size, file.deleted_at is None)
+                for file in sorted(product.library_files, key=lambda file: file.id)
+            ],
+            "folders": sorted(folder.id for folder in product.library_folders),
+            "plates": sorted((plate.id, plate.library_file_id, plate.plate_index) for plate in product.plates),
+            "codes": [
+                *map(_columns, codes),
+                *map(_columns, variants),
+                [(file.id, file.part_id) for file in code_files],
+            ],
+            "lines": [
+                (line.id, line.project_id, line.mode, _chosen(line_configs[line.id]), line.extra_percentages)
+                + (_saved_kit(line), line.composition_revisions and line.composition_revisions[-1]["configuration"])
+                for line in lines
+            ],
+            "items": [
+                (item.id, item.variant_key, _chosen(item_configs[item.id]), item.composition_parts) for item in items
+            ],
+        },
+    )
+
+
+async def _rows(db: AsyncSession, model: Any, which: Any) -> list[Any]:
+    found = select(model).where(which).order_by(model.id).execution_options(populate_existing=True)
+    return list(await db.scalars(found))
+
+
+def _saved_kit(line: ProjectLine) -> list[dict] | None:
+    return line.composition_revisions[-1]["parts"] if line.composition_revisions else None
+
+
+def _columns(row: Any) -> dict[str, Any]:
+    """A row as it stands in the database, without its clocks."""
+    return {column.key: getattr(row, column.key) for column in row.__table__.columns if column.key not in _CLOCKS}
+
+
+def _chosen(config: LineConfig) -> list[list[tuple[int, int]]]:
+    return [sorted(config.choices.items()), sorted(config.counts.items())]
+
+
+def _traits(group: int, codes: Iterable[DrukArmyProduct], variants: Iterable[DrukArmyVariant]) -> tuple[str, ...]:
+    """What DrukArmy calls a group that stands for the variants of a code of its own."""
+    own = {code.id for code in codes if code.group_id == group}
+    named = [
+        variant.options for variant in variants if variant.da_product_id in own and len(variant.options or ()) == 1
+    ]
+    return tuple(sorted(set().union(*(trait_names(options[0]["name"]) for options in named))))
+
+
+def _keys(file: LibraryFile | None, plate: ProductPlate) -> Mapping[str, int]:
+    return plate_key_counts(file.file_metadata, plate.plate_index)[0] if file is not None else {}
+
+
+def _with_sliced(reading: Reading, plates: Iterable[Plate]) -> Reading:
+    parts = reading.product.parts
+    sliced = sliced_part_ids(
+        (plate.row, plate.file, recipe_for(plate.row, plate.file.file_metadata, plate.file.file_type, parts))
+        for plate in plates
+    )
+    side = replace(reading.side, parts=tuple(replace(part, sliced=part.id in sliced) for part in reading.side.parts))
+    return replace(reading, side=side, facts={**reading.facts, "sliced": sorted(sliced)})
+
+
+def revision(first: Reading, second: Reading, answers: MergeAnswers) -> str:
+    """Names what a preview was made of (the module's docstring says what is left out)."""
+
+    def plain(value: Any) -> str:
+        return value.isoformat() if isinstance(value, datetime) else str(value)
+
+    said = [answers.model_dump(mode="json"), first.facts, second.facts]
+    return hashlib.sha256(json.dumps(said, sort_keys=True, default=plain).encode()).hexdigest()
+
+
+# --- what an order and a plan of it are asked -----------------------------------------------------
+
+
+async def takes_of_both(db: AsyncSession, first: Reading, second: Reading) -> list[tuple[DrukArmyTake, int]]:
+    """The takes whose number the merge itself would change, with what it would become: a take counts every
+    line of its product in the order, and now they are the lines of one."""
+    if not (both := first.orders & second.orders):
+        return []
+
+    def units(reading: Reading, order: int) -> int:
+        return sum(line.quantity for line in reading.lines if (line.project_id, line.mode) == (order, "product"))
+
+    found = []
+    taken = DrukArmyTake.project_id.in_(both), DrukArmyTake.da_id.is_not(None)
+    for row in await db.scalars(select(DrukArmyTake).where(*taken).order_by(DrukArmyTake.id)):
+        product, order = await drukarmy_sync.product_of(db, row), row.project_id
+        other = {first.side.id: second, second.side.id: first}.get(product)
+        if other is not None and units(other, order):
+            found.append((row, units(first, order) + units(second, order)))
+    return found
+
+
+def _changed_plates(first: Reading, second: Reading, m: MergeMap) -> set[int]:
+    """The second's plates a working plan asks to look at again: the first has the same one, or an object on
+    it is now another part."""
+    there = {(plate.row.library_file_id, plate.row.plate_index) for plate in first.plates}
+    ours, theirs = part_index(first.product.parts), part_index(second.product.parts)
+
+    def same(key: str) -> bool:
+        part = theirs.get(key)
+        return m.parts.get(part.id, part.id) == part.id if part is not None else key not in ours
+
+    return {
+        plate.row.id
+        for plate in second.plates
+        if (plate.row.library_file_id, plate.row.plate_index) in there or not all(map(same, plate.keys))
+    }
+
+
+def _recounted(first: Reading, second: Reading) -> list[int]:
+    """Orders with both products and a recount correction of one: their lines would share the prints anew."""
+    corrected = {
+        line.project_id for line in (*first.lines, *second.lines) if any((line.part_count_adjustments or {}).values())
+    }
+    return sorted(first.orders & second.orders & corrected) if first is not second else []
+
+
+# --- the preview ----------------------------------------------------------------------------------
+
+
+class _Names:
+    """What groups and options are called: of one product, or – with the plan – of the first after it."""
+
+    def __init__(self, groups: Iterable[GroupView], done: MergePlan | None = None) -> None:
+        self.groups = {group.id: group.name for group in groups}
+        self.options = {option: (group.id, name) for group in groups for option, name in group.options}
+        if done is not None:
+            self.groups |= {group.id: group.name for group in done.groups}
+            self.options |= {option.id: (option.group_id, option.name) for option in done.options}
+        self.order = {group: at for at, group in enumerate(self.groups)}
+
+    def of(self, options: Iterable[int]) -> list[MergeChoiceOut]:
+        known = [self.options[option] for option in options if option in self.options]
+        known.sort(key=lambda one: self.order[one[0]])
+        return [MergeChoiceOut(group=self.groups[group], option=name) for group, name in known]
+
+
+async def preview(
+    db: AsyncSession,
+    first_id: int,
+    second_id: int,
+    answers: MergeAnswers,
+    view: WorkshopView,
+    may: Callable[[Permission], Awaitable[bool]],
+) -> MergePreview:
+    """``may`` – whether the reader has a right."""
+    first, second = await sides(db, first_id, second_id)
+    done = plan(first.side, second.side, answers)
+    before, after = _Names(second.side.groups), _Names(first.side.groups, done)
+    m = done.map
+    standard = {group.id: group.default for group in second.side.groups if group.default is not None}
+
+    def told(config: LineConfig) -> tuple[list[MergeChoiceOut], list[MergeChoiceOut] | None]:
+        chosen = {**standard, **config.choices}
+        return before.of(chosen.values()), None if m is None else after.of(m.choices(chosen).values())
+
+    refusals = _refusals(first, second, done, view)
+    needs = [right.value for right in second.rights if not await may(right)]
+    return MergePreview(
+        first=_product_out(first),
+        second=_product_out(second),
+        answers=done.answers,
+        because=done.because,
+        asked=done.asked,
+        forced=done.forced,
+        problems=[MergeProblemOut(code=problem.code, field=problem.field) for problem in done.problems],
+        refusals=refusals,
+        orders_count=len(second.orders),
+        orders=await _orders_out(db, first, second, m, told) if view.orders else None,
+        stock_count=len(second.items),
+        stock=[_stock_out(item, *told(second.item_configs[item.id])) for item in second.items] if view.stock else None,
+        parts_stock=_parts_stock_out(first, second, m) if view.stock else None,
+        skus=[
+            MergeSkuOut(
+                sku=move.sku,
+                before=before.of(sku.options),
+                after=None if move.options is None else after.of(move.options),
+                reason=move.reason,
+            )
+            for move in done.skus
+            for sku in second.side.skus
+            if sku.id == move.id
+        ],
+        reads_as=_reads_as(first, second, done),
+        files=_files_out(first, second),
+        card=_card_out(first.product, second.product),
+        differences=_differences_out(first, second, done, after),
+        needs=needs,
+        can_merge=not (done.problems or refusals or needs),
+        revision=revision(first, second, answers),
+    )
+
+
+def _product_out(reading: Reading) -> MergeProductOut:
+    side = reading.side
+    return MergeProductOut(
+        id=side.id,
+        code=code_for("product", side.id),
+        name=side.name,
+        status=reading.product.status,
+        catalogue=side.catalogue,
+        groups=[
+            MergeGroupOut(
+                id=group.id, name=group.name, options=[MergeOptionOut(id=o, name=name) for o, name in group.options]
+            )
+            for group in side.groups
+            if group.options
+        ],
+        parts=[
+            MergePartOut(id=p.id, name=p.name, kind=p.kind, qty_per_unit=p.qty_per_unit, ignored=p.ignored)
+            for p in side.parts
+        ],
+    )
+
+
+async def _orders_out(
+    db: AsyncSession, first: Reading, second: Reading, m: MergeMap | None, told: Callable
+) -> list[MergeOrderOut]:
+    names = {
+        row.id: row.name
+        for row in await db.execute(select(Project.id, Project.name).where(Project.id.in_(second.orders)))
+    }
+    changed = _changed_plates(first, second, m) if m is not None else set()
+    lines = {line.id for line in second.lines}
+    plans = select(OrderWorkingPlan.id, OrderWorkingPlan.entries).where(OrderWorkingPlan.id.in_(second.orders))
+    review = {
+        order
+        for order, entries in (await db.execute(plans)).tuples()
+        if any(entry["line_id"] in lines and entry["plate_id"] in changed for entry in entries or ())
+    }
+    asked = {row.project_id: (row, units) for row, units in await takes_of_both(db, first, second)}
+    out = []
+    for line in second.lines:
+        was, will = told(second.line_configs[line.id]) if line.mode == "product" else ([], None if m is None else [])
+        row, units = asked.get(line.project_id, (None, 0))
+        out.append(
+            MergeOrderOut(
+                project_id=line.project_id,
+                code=code_for("order", line.project_id),
+                name=names[line.project_id],
+                line_id=line.id,
+                mode=line.mode,
+                quantity=line.quantity,
+                before=was,
+                after=will,
+                plan_review=line.project_id in review,
+                asks_taken=None if row is None else MergeTakenOut(taken=row.reserved or row.asked, ordered=units),
+            )
+        )
+    return out
+
+
+def _stock_out(item: StockItem, was: list[MergeChoiceOut], will: list[MergeChoiceOut] | None) -> MergeStockOut:
+    return MergeStockOut(id=item.id, code=code_for("stock_item", item.id), on_hand=item.on_hand, before=was, after=will)
+
+
+def _parts_stock_out(first: Reading, second: Reading, m: MergeMap | None) -> list[MergePartStockOut]:
+    names = {part.id: part.name for part in first.side.parts}
+    return [
+        MergePartStockOut(part_id=ours, name=names[ours], first=first.balances.get(ours, 0), second=balance)
+        for theirs, ours in (m.parts.items() if m is not None else ())
+        if ours in names and (balance := second.balances.get(theirs, 0))
+    ]
+
+
+def _reads_as(first: Reading, second: Reading, done: MergePlan) -> str | None:
+    own = product_skus.base(first.side.skus)
+    loses = product_skus.base(second.side.skus) is None or any(move.options is None for move in done.skus)
+    return own if done.map is not None and loses else None
+
+
+def _files_out(first: Reading, second: Reading) -> MergeFilesOut:
+    ours, theirs = ({file.id for file in one.product.library_files} for one in (first, second))
+    folders = [{folder.id for folder in one.product.library_folders} for one in (first, second)]
+    return MergeFilesOut(added=len(theirs - ours), shared=len(theirs & ours), folders=len(folders[1] - folders[0]))
+
+
+def _card_out(first: Product, second: Product) -> MergeCardOut:
+    said = [
+        (name, getattr(first, field) or None, getattr(second, field) or None) for name, field in CARD_FIELDS.items()
+    ]
+    kept = {entry["filename"] for entry in second.attachments or ()}
+    cover = (effective_cover(first), effective_cover(second))
+    filled = [name for name, ours, theirs in said if theirs and not ours]
+    dropped = [name for name, ours, theirs in said if theirs and ours and theirs != ours]
+    if cover[1] and not cover[0]:
+        filled.append("cover")
+    elif cover[1] and cover[1] not in kept:
+        dropped.append("cover")
+    return MergeCardOut(
+        filled=filled,
+        dropped=dropped,
+        notes_added=bool(second.notes),
+        attachments=len(second.attachments or ()),
+    )
+
+
+def _differences_out(first: Reading, second: Reading, done: MergePlan, names: _Names) -> list[MergeDifferenceOut]:
+    parts = {part.id: part.name for part in (*first.side.parts, *second.side.parts)}
+    return [
+        MergeDifferenceOut(
+            kind=one.kind,
+            part_id=one.part_id,
+            part=parts.get(one.part_id),
+            group=names.groups.get(one.group_id),
+            option=names.options[one.option_id][1] if one.option_id is not None else None,
+            where=[
+                MergeWhereOut(group=names.groups[group], options=[names.options[option][1] for option in options])
+                for group, options in one.where
+            ],
+            was=one.was,
+            will=one.will,
+            reason=one.reason,
+        )
+        for one in done.differences
+    ]
+
+
+def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopView) -> list[MergeRefusalOut]:
+    parts = {part.id: part.name for part in (*first.side.parts, *second.side.parts)}
+
+    def said(refusal: Refusal) -> str:
+        about = refusal.first if refusal.code == "not_counted" else (*refusal.first, *refusal.second)
+        return PRODUCT_MERGE_MESSAGES[refusal.code].format(", ".join(f"“{parts[part]}”" for part in about))
+
+    found = [(refusal.code, said(refusal)) for refusal in done.refusals]
+    recounted = _recounted(first, second)
+    if view.orders:
+        found += [("recounted", PRODUCT_MERGE_MESSAGES["recounted"].format(code_for("order", o))) for o in recounted]
+    elif recounted:
+        found.append(("recounted", PRODUCT_MERGE_MESSAGES["recounted_somewhere"]))
+    lang = refusal_language()
+    return [MergeRefusalOut(code=code, message=translate_sentence(sentence, lang)) for code, sentence in found]

@@ -310,7 +310,7 @@ class _Build:
         guessed: DrukArmy lists the files of the whole variant."""
         if len(self.facts.options) != 1:
             return None
-        trait = _trait(self.facts.options[0].name.model_dump())
+        trait = trait_names(self.facts.options[0].name.model_dump())
         named = [group for group in groups if bare_name(group.name) in trait]
         if len(named) == 1:
             return named[0]
@@ -321,7 +321,7 @@ class _Build:
             )
         )
         there = {
-            row.option_id for row in rows if len(row.options or ()) == 1 and _trait(row.options[0]["name"]) & trait
+            row.option_id for row in rows if len(row.options or ()) == 1 and trait_names(row.options[0]["name"]) & trait
         }
         return next((group for group in groups if there & {option.id for option in group.options}), None)
 
@@ -663,7 +663,8 @@ def _key(library_name: str) -> str:
     return name_key(canonicalize(library_name))
 
 
-def _trait(name: dict[str, str | None]) -> set[str]:
+def trait_names(name: dict[str, str | None]) -> set[str]:
+    """What a trait of DrukArmy's is called, in every language and without its unit."""
     return {bare_name(said) for said in name.values()} - {""}
 
 

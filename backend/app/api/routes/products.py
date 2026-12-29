@@ -34,6 +34,7 @@ from starlette.background import BackgroundTask
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from backend.app.api.routes._workshop_rights import (
+    GATES,
     WorkshopView,
     bind_workshop_credentials,
     ensure_consequence,
@@ -137,6 +138,7 @@ from backend.app.schemas.product import (
     VariantOptionUpdate,
     VariantsApplyIn,
 )
+from backend.app.schemas.product_merge import MergePreview, MergeRequest
 from backend.app.services import (
     combination_gate,
     drukarmy_catalog,
@@ -150,6 +152,7 @@ from backend.app.services import (
     product_delete,
     product_facets,
     product_gate,
+    product_merge,
     product_skus,
     product_variants,
     stock_views,
@@ -2045,6 +2048,27 @@ async def merge_part(
     await db.flush()
     await db.refresh(target)
     return await _part_out(db, target)
+
+
+@router.post("/{product_id}/merge/preview", response_model=MergePreview)
+@part_images.attach
+async def preview_product_merge(
+    product_id: int,
+    data: MergeRequest,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.PRODUCTS_UPDATE, Permission.PRODUCTS_DELETE),
+    creds: RequestCredentials = Depends(request_credentials),
+):
+    """What becomes of both products if ``source_id`` goes into this one (spec workshop-product-merge).
+    Writes nothing."""
+
+    async def may(right: Permission) -> bool:
+        return await creds.allows(GATES[right])
+
+    try:
+        return await product_merge.preview(db, product_id, data.source_id, data.answers, await workshop_view(), may)
+    except product_merge.MergeRefused as e:
+        raise HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message}) from e
 
 
 @router.post("/{product_id}/parts/{part_id}/aliases", response_model=ProductPartResponse)

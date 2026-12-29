@@ -30,6 +30,8 @@ NOT_A_SURFACE = {
     "project.LineSavedPartOut": "saved rows for the configuration editor, including archived parts",
     "project.ReleasedPartReservation": "part name and quantity in the reservation warning",
     "project.LineChangedPartOut": "a configuration caption; the variant chips stay as they are (spec §12.2)",
+    "product_merge.MergePartStockOut": "balances of a part the same answer shows with its picture (MergePartOut)",
+    "product_merge.MergeDifferenceOut": "a sentence about a part the same answer shows with its picture (MergePartOut)",
     "project.StockMovedOut": "the answer to «bank surplus», told as a toast (spec §12.2: toasts unchanged)",
 }
 #: The picture's own vocabulary names plate objects by identify_id -- it is not a surface.

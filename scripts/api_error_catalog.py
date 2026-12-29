@@ -95,6 +95,8 @@ FORWARDED_ARG_INDEX = {
     "NativeDownloadFailure": 1,
     # ``ValuationRefusal(status, code, message)`` (services/asset_valuations), answered the same way.
     "ValuationRefusal": 2,
+    # ``MergeRefused(status, code, message)`` (services/product_merge), answered the same way.
+    "MergeRefused": 2,
     # ``DispatchNotStarted(code, message)`` (services/background_dispatch), shown in the dispatch window.
     "DispatchNotStarted": 1,
 }
@@ -206,6 +208,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "VERSION_MESSAGES",
         # Moving a file's waiting work to a new version (api/routes/version_migration.refusal).
         "VERSION_MIGRATION_MESSAGES",
+        # Why two products cannot become one (services/product_merge), said in the preview and by the merge.
+        "PRODUCT_MERGE_MESSAGES",
         # A restore refused while the virtual printers drain (services/virtual_printer/lifecycle.VPDrainRefused).
         "VP_DRAIN_MESSAGES",
         # A slicer CLI refusal: our sentence per constant name and the forms that put the
