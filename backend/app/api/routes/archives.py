@@ -4898,14 +4898,14 @@ async def _archive_slice_source(
 ) -> _ArchiveSliceSource:
     """The archive slice door's checks and its source, for the slice and for its plan's
     preview alike: the body, an archive the caller may reprint, its source file and bytes."""
-    from backend.app.api.routes.library import refuse_unsliceable_bed_type
+    from backend.app.api.routes.library import refuse_unsliceable_request
     from backend.app.schemas.slicer import SliceRequest
 
     try:
         request = SliceRequest.model_validate(request_body)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await refuse_unsliceable_bed_type(db, request)
+    await refuse_unsliceable_request(db, request)
 
     ingest_authority = await creds.capture()
     archive = await db.get(PrintArchive, archive_id)

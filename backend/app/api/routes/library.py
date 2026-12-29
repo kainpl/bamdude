@@ -3331,18 +3331,20 @@ def _slicer_rejection_message(error_text: str) -> str | None:
     return reason
 
 
-async def refuse_unsliceable_bed_type(db: AsyncSession, request) -> None:
-    """Answer a slice request whose bed plate its slicer lacks with a 422.
+async def refuse_unsliceable_request(db: AsyncSession, request) -> None:
+    """Refuse a slice that cannot run: a bed plate its slicer lacks (422), an installed slicer that is not there (503).
 
     Asked at the request, before the job is queued: the same refusal inside
-    the job would reach the user as a failed slice minutes later.
+    the job would reach the user as a failed slice minutes later. A slicer
+    that is only starting passes: the job waits for it.
     """
-    from backend.app.services.slicer_routing import refuse_bed_type_for_slicer, resolve_slicer
+    from backend.app.services.local_slicer.runtime import PASSING
+    from backend.app.services.slicer_routing import refuse_bed_type_for_slicer, refuse_unready, resolve_slicer
 
-    if not request.bed_type:
-        return
-    target = await resolve_slicer(db, slicer_override=request.slicer)
+    target = await resolve_slicer(db, slicer_override=request.slicer, wait=False)
     refuse_bed_type_for_slicer(request.bed_type, target.kind)
+    if target.source == "installed" and target.state not in PASSING:
+        refuse_unready(target)
 
 
 def _request_for_slots(request, keep: int):
@@ -5309,7 +5311,7 @@ async def _library_slice_source(
         request = SliceRequest.model_validate(request_body)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await refuse_unsliceable_bed_type(db, request)
+    await refuse_unsliceable_request(db, request)
 
     src_result = await db.execute(LibraryFile.active().where(LibraryFile.id == file_id))
     lib_file = src_result.scalar_one_or_none()

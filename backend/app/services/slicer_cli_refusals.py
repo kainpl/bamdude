@@ -225,6 +225,12 @@ def _mirror() -> dict:
     return json.loads(_MIRROR.read_text(encoding="utf-8"))
 
 
+def mirrored_tag(slicer: str) -> str | None:
+    """The release of ``slicer`` ("bambu" or "orca") this BamDude was checked with, as a version: ``2.5.4``."""
+    table = _mirror().get(slicer)
+    return table["tag"].removeprefix("v") if table else None
+
+
 def _entry(slicer: str, code: int) -> dict | None:
     table = _mirror().get(slicer)
     return table["errors"].get(str(code)) if table else None

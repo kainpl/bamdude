@@ -758,6 +758,7 @@ class SlicerApiService:
         *,
         client: httpx.AsyncClient | None = None,
         timeout_seconds: float = DEFAULT_SLICE_STALL_TIMEOUT_SECONDS,
+        installed: bool = False,
     ) -> None:
         """``timeout_seconds`` bounds *silence*, not total slicing time (#2730).
 
@@ -772,6 +773,8 @@ class SlicerApiService:
         configurable and no longer five minutes flat.
         """
         self.base_url = base_url.rstrip("/")
+        #: A slicer installed on this computer, not a sidecar: there are no containers to rebuild.
+        self.installed = installed
         self.timeout_seconds = timeout_seconds
         # Instance-level so a test can compress the timing; production always
         # uses the module default.
@@ -920,7 +923,23 @@ class SlicerApiService:
             except asyncio.CancelledError:
                 return
 
-    async def _post_slice(
+    async def _post_slice(self, *, request_id: str | None, **sent) -> httpx.Response:
+        """``POST /slice``. On a slicer installed here its start and end are in our log: the service's own is not kept."""
+        if not self.installed:
+            return await self._supervised_slice(request_id=request_id, **sent)
+        name, began, outcome = request_id or "without an id", time.monotonic(), "cancelled"
+        logger.info("Slice %s: started on the slicer installed on this computer", name)
+        try:
+            response = await self._supervised_slice(request_id=request_id, **sent)
+            outcome = f"answered {response.status_code}"
+            return response
+        except SlicerApiError as exc:
+            outcome = type(exc).__name__
+            raise
+        finally:
+            logger.info("Slice %s: %s after %.1f s", name, outcome, time.monotonic() - began)
+
+    async def _supervised_slice(
         self,
         *,
         files: dict,

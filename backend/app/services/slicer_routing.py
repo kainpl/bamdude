@@ -16,7 +16,11 @@ Routing rule:
    ``bambu_studio_api_url``) wins over the env default
    (``SLICER_API_URL`` / ``BAMBU_STUDIO_API_URL``). Empty setting falls
    through to env.
-4. A target without a ``base_url`` is nothing to talk to. Callers decide
+4. ``slicer_source_<kind>`` = ``installed`` means the slicer installed on
+   this computer (``services/local_slicer``) in place of the address of 3.
+   Never the other one silently: it may be another version with other
+   presets.
+5. A target without a ``base_url`` is nothing to talk to. Callers decide
    whether to refuse (``refuse_unready``) or to fall back to a heuristic.
 """
 
@@ -24,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 import httpx
@@ -39,7 +43,26 @@ logger = logging.getLogger(__name__)
 
 SlicerKind = Literal["orcaslicer", "bambu_studio"]
 SlicerSource = Literal["sidecar", "installed"]
-_VALID_SLICERS: tuple[SlicerKind, ...] = ("orcaslicer", "bambu_studio")
+SLICER_KINDS: tuple[SlicerKind, ...] = ("orcaslicer", "bambu_studio")
+#: The settings key that chooses where each slicer runs.
+SOURCE_SETTING: dict[SlicerKind, str] = {
+    "orcaslicer": "slicer_source_orcaslicer",
+    "bambu_studio": "slicer_source_bambu_studio",
+}
+#: What an installed slicer can be; a sidecar is always "ready" here and says the rest by its answers.
+SlicerState = Literal[
+    "ready",
+    "starting",
+    "restarting",
+    "presets_downloading",
+    "presets_failed",
+    "not_found",
+    "unsafe_location",
+    "too_old",
+    "runtime_missing",
+    "failed",
+    "unsupported_here",
+]
 
 # Module-level "is any sidecar online?" cache. 30s TTL is enough to dampen
 # capability fetches during a wizard open without making stale-state lag
@@ -77,12 +100,16 @@ class SlicerTarget:
     """The slicer a request is for.
 
     ``kind`` is ``None`` when the preference setting is malformed; ``base_url`` is ``None`` when there is nothing
-    to talk to.
+    to talk to. ``state``, ``version`` and ``client`` are an installed slicer's: its client alone carries the token
+    its service asks for.
     """
 
     kind: SlicerKind | None
     source: SlicerSource = "sidecar"
     base_url: str | None = None
+    state: SlicerState = "ready"
+    version: str | None = None
+    client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
 
     def service(self, **options) -> SlicerApiService:
         """A client of this slicer; close it (or use ``async with``) when done."""
@@ -90,11 +117,39 @@ class SlicerTarget:
 
         if self.base_url is None:
             raise RuntimeError("this slicer has no address: ask base_url first")
+        if self.source == "installed":
+            options |= {"client": self.client, "installed": True}
         return slicer_api.SlicerApiService(base_url=self.base_url, **options)
 
     def cache_key(self) -> tuple:
         """What an answer of this slicer is remembered under."""
-        return (self.source, self.kind, self.base_url)
+        return (self.source, self.kind, self.version if self.source == "installed" else self.base_url)
+
+
+#: Why an installed slicer cannot slice now, and what to do about it.
+INSTALLED_REFUSALS: dict[SlicerState, str] = {
+    "starting": "the slicer installed on this computer is still starting. Try again in a moment.",
+    "restarting": "the slicer installed on this computer is starting again after a failure. Try again in a minute.",
+    "presets_downloading": "its presets are still being downloaded. Try again in a few minutes.",
+    "presets_failed": (
+        "its presets could not be downloaded. An administrator can try again in Settings \u2192 Slicing."
+    ),
+    "not_found": (
+        "it is not installed on the computer BamDude runs on. "
+        "Install it for all users, or choose the sidecar in Settings \u2192 Slicing."
+    ),
+    "unsafe_location": (
+        "it is installed where any user of the computer could replace it, so BamDude does not run it. "
+        "Install it in Program Files."
+    ),
+    "too_old": "the installed version is too old for BamDude. Update it.",
+    "runtime_missing": "BamDude's own Node.js is missing. Update or reinstall BamDude.",
+    "failed": "the slicer installed on this computer does not start. BamDude's log says why.",
+    "unsupported_here": (
+        "BamDude cannot use an installed slicer on this system, only on Windows without Docker. "
+        "Choose the sidecar in Settings \u2192 Slicing."
+    ),
+}
 
 
 def refuse_unready(target: SlicerTarget) -> None:
@@ -106,6 +161,16 @@ def refuse_unready(target: SlicerTarget) -> None:
             status_code=400,
             detail="Unknown preferred_slicer setting. Expected 'orcaslicer' or 'bambu_studio'.",
         )
+    if target.source == "installed":
+        if target.base_url is None:
+            message = (
+                f"{slicer_label(target.kind)}: {INSTALLED_REFUSALS.get(target.state, INSTALLED_REFUSALS['failed'])}"
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "slicer_not_ready", "state": target.state, "slicer": target.kind, "message": message},
+            )
+        return
     if target.base_url is None:
         raise HTTPException(
             status_code=400,
@@ -116,19 +181,42 @@ def refuse_unready(target: SlicerTarget) -> None:
         )
 
 
-async def resolve_slicer(db: AsyncSession, *, slicer_override: str | None = None) -> SlicerTarget:
-    """The slicer this request is for: the caller's pick, else the preferred one."""
+async def slicer_source(db: AsyncSession, kind: SlicerKind) -> SlicerSource:
+    from backend.app.api.routes.settings import get_setting
+
+    return "installed" if await get_setting(db, SOURCE_SETTING[kind]) == "installed" else "sidecar"
+
+
+async def installed_slicers(db: AsyncSession) -> set[SlicerKind]:
+    """The slicers whose service must be running: slicing on the server is on, and the installed one is chosen."""
+    from backend.app.api.routes.settings import get_setting
+
+    if str(await get_setting(db, "use_slicer_api") or "").lower() not in ("true", "1", "yes"):
+        return set()
+    return {kind for kind in SLICER_KINDS if await slicer_source(db, kind) == "installed"}
+
+
+async def resolve_slicer(db: AsyncSession, *, slicer_override: str | None = None, wait: bool = True) -> SlicerTarget:
+    """The slicer this request is for: the caller's pick, else the preferred one.
+
+    ``wait``: an installed slicer that is starting gets a few seconds; off for whoever only asks how it is.
+    """
     from backend.app.api.routes.settings import get_setting
 
     chosen: SlicerKind | None
-    if slicer_override in _VALID_SLICERS:
+    if slicer_override in SLICER_KINDS:
         chosen = slicer_override  # type: ignore[assignment]
     else:
         preferred = (await get_setting(db, "preferred_slicer")) or "bambu_studio"
-        if preferred not in _VALID_SLICERS:
+        if preferred not in SLICER_KINDS:
             logger.warning("Unknown preferred_slicer setting: %r", preferred)
             return SlicerTarget(None)
         chosen = preferred  # type: ignore[assignment]
+
+    if await slicer_source(db, chosen) == "installed":
+        from backend.app.services.local_slicer.runtime import local_slicers
+
+        return await local_slicers.target(chosen, wait=wait)
 
     if chosen == "orcaslicer":
         configured = await get_setting(db, "orcaslicer_api_url")
@@ -146,7 +234,7 @@ def slicer_label(kind: SlicerKind) -> str:
 
 
 async def any_sidecar_online(db: AsyncSession) -> bool:
-    """Probe both slicer sidecars and return True if at least one ``/health`` is 2xx.
+    """True if an installed slicer is ready or at least one sidecar's ``/health`` is 2xx.
 
     Used by the calibration capabilities endpoint to gate STL-based modes
     (PA Line / PA Tower / Temp / VolSpeed / VFA / Retraction) — those need
@@ -171,16 +259,17 @@ async def any_sidecar_online(db: AsyncSession) -> bool:
     if str(use_api or "").lower() not in ("true", "1", "yes"):
         return False
 
+    targets = [await resolve_slicer(db, slicer_override=kind, wait=False) for kind in SLICER_KINDS]
+    # Asked before the cache: a slicer that has just become ready is known at once.
+    if any(target.source == "installed" and target.base_url for target in targets):
+        return True
+
     global _any_sidecar_cache
     now = time.monotonic()
     if _any_sidecar_cache and (now - _any_sidecar_cache[0]) < _ANY_SIDECAR_TTL_SECONDS:
         return _any_sidecar_cache[1]
 
-    urls: list[str] = []
-    for kind in _VALID_SLICERS:
-        target = await resolve_slicer(db, slicer_override=kind)
-        if target.base_url:
-            urls.append(target.base_url)
+    urls = [target.base_url for target in targets if target.source == "sidecar" and target.base_url]
 
     online = False
     if urls:

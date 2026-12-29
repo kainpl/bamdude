@@ -520,7 +520,7 @@ var require_has_flag = __commonJS({
 var require_supports_color = __commonJS({
   "node_modules/supports-color/index.js"(exports2, module2) {
     "use strict";
-    var os3 = __require("os");
+    var os4 = __require("os");
     var tty = __require("tty");
     var hasFlag = require_has_flag();
     var { env: env2 } = process;
@@ -568,7 +568,7 @@ var require_supports_color = __commonJS({
         return min;
       }
       if (process.platform === "win32") {
-        const osRelease = os3.release().split(".");
+        const osRelease = os4.release().split(".");
         if (Number(osRelease[0]) >= 10 && Number(osRelease[2]) >= 10586) {
           return Number(osRelease[2]) >= 14931 ? 3 : 2;
         }
@@ -38149,7 +38149,7 @@ var require_make_middleware = __commonJS({
 var require_disk = __commonJS({
   "node_modules/multer/storage/disk.js"(exports2, module2) {
     var fs11 = __require("fs");
-    var os3 = __require("os");
+    var os4 = __require("os");
     var path10 = __require("path");
     var crypto = __require("crypto");
     var pipeline = __require("stream").pipeline;
@@ -38168,7 +38168,7 @@ var require_disk = __commonJS({
       });
     }
     function getDestination(req, file, cb) {
-      cb(null, os3.tmpdir());
+      cb(null, os4.tmpdir());
     }
     function DiskStorage(opts) {
       opts = opts || {};
@@ -40972,7 +40972,7 @@ var require_universalify = __commonJS({
 // node_modules/graceful-fs/polyfills.js
 var require_polyfills = __commonJS({
   "node_modules/graceful-fs/polyfills.js"(exports2, module2) {
-    var constants = __require("constants");
+    var constants2 = __require("constants");
     var origCwd = process.cwd;
     var cwd = null;
     var platform = process.env.GRACEFUL_FS_PLATFORM || process.platform;
@@ -40996,7 +40996,7 @@ var require_polyfills = __commonJS({
     var chdir;
     module2.exports = patch;
     function patch(fs11) {
-      if (constants.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
+      if (constants2.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
         patchLchmod(fs11);
       }
       if (!fs11.lutimes) {
@@ -41098,7 +41098,7 @@ var require_polyfills = __commonJS({
         fs12.lchmod = function(path10, mode, callback) {
           fs12.open(
             path10,
-            constants.O_WRONLY | constants.O_SYMLINK,
+            constants2.O_WRONLY | constants2.O_SYMLINK,
             mode,
             function(err, fd) {
               if (err) {
@@ -41114,7 +41114,7 @@ var require_polyfills = __commonJS({
           );
         };
         fs12.lchmodSync = function(path10, mode) {
-          var fd = fs12.openSync(path10, constants.O_WRONLY | constants.O_SYMLINK, mode);
+          var fd = fs12.openSync(path10, constants2.O_WRONLY | constants2.O_SYMLINK, mode);
           var threw = true;
           var ret2;
           try {
@@ -41134,9 +41134,9 @@ var require_polyfills = __commonJS({
         };
       }
       function patchLutimes(fs12) {
-        if (constants.hasOwnProperty("O_SYMLINK") && fs12.futimes) {
+        if (constants2.hasOwnProperty("O_SYMLINK") && fs12.futimes) {
           fs12.lutimes = function(path10, at2, mt, cb) {
-            fs12.open(path10, constants.O_SYMLINK, function(er2, fd) {
+            fs12.open(path10, constants2.O_SYMLINK, function(er2, fd) {
               if (er2) {
                 if (cb) cb(er2);
                 return;
@@ -41149,7 +41149,7 @@ var require_polyfills = __commonJS({
             });
           };
           fs12.lutimesSync = function(path10, at2, mt) {
-            var fd = fs12.openSync(path10, constants.O_SYMLINK);
+            var fd = fs12.openSync(path10, constants2.O_SYMLINK);
             var ret2;
             var threw = true;
             try {
@@ -61570,7 +61570,7 @@ var require_extract2 = __commonJS({
 // node_modules/tar-stream/constants.js
 var require_constants = __commonJS({
   "node_modules/tar-stream/constants.js"(exports2, module2) {
-    var constants = {
+    var constants2 = {
       // just for envs without fs
       S_IFMT: 61440,
       S_IFDIR: 16384,
@@ -61580,9 +61580,9 @@ var require_constants = __commonJS({
       S_IFLNK: 40960
     };
     try {
-      module2.exports = __require("fs").constants || constants;
+      module2.exports = __require("fs").constants || constants2;
     } catch {
-      module2.exports = constants;
+      module2.exports = constants2;
     }
   }
 });
@@ -61592,7 +61592,7 @@ var require_pack = __commonJS({
   "node_modules/tar-stream/pack.js"(exports2, module2) {
     var { Readable: Readable2, Writable, getStreamError } = require_streamx();
     var b4a = require_b4a();
-    var constants = require_constants();
+    var constants2 = require_constants();
     var headers = require_headers();
     var DMODE = 493;
     var FMODE = 420;
@@ -61795,16 +61795,16 @@ var require_pack = __commonJS({
       return new Pack(opts);
     };
     function modeToType(mode) {
-      switch (mode & constants.S_IFMT) {
-        case constants.S_IFBLK:
+      switch (mode & constants2.S_IFMT) {
+        case constants2.S_IFBLK:
           return "block-device";
-        case constants.S_IFCHR:
+        case constants2.S_IFCHR:
           return "character-device";
-        case constants.S_IFDIR:
+        case constants2.S_IFDIR:
           return "directory";
-        case constants.S_IFIFO:
+        case constants2.S_IFIFO:
           return "fifo";
-        case constants.S_IFLNK:
+        case constants2.S_IFLNK:
           return "symlink";
       }
       return "file";
@@ -61832,8 +61832,13 @@ var require_tar_stream = __commonJS({
 // src/routes/slicing/slicer-process.ts
 import { spawn } from "child_process";
 import { promises as fs } from "fs";
+import * as os from "os";
 var OUTPUT_LIMIT = 16 * 1024 * 1024;
 var running = /* @__PURE__ */ new Map();
+var belowNormal = false;
+function slicersGiveWay(yes = true) {
+  belowNormal = yes;
+}
 var SlicerEnded = class extends Error {
   constructor() {
     super("The slicer was ended: nobody waits for this slice any more");
@@ -61865,6 +61870,12 @@ async function runSlicer(binary, args, opts) {
       env: { ...process.env, TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir },
       windowsHide: true
     });
+    if (belowNormal && child.pid !== void 0) {
+      try {
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+      }
+    }
     const stdout = collector(child.stdout);
     const stderr = collector(child.stderr);
     let ended = false;
@@ -62130,7 +62141,7 @@ import path5 from "node:path";
 var import_multer2 = __toESM(require_multer(), 1);
 import fs3 from "fs";
 import { promises as fsp } from "fs";
-import os from "os";
+import os2 from "os";
 import path2 from "path";
 import { randomUUID } from "crypto";
 var storage = import_multer2.default.memoryStorage();
@@ -62165,7 +62176,7 @@ var modelStorage = {
       });
       return;
     }
-    const tmpPath = path2.join(os.tmpdir(), `upload-${randomUUID()}`);
+    const tmpPath = path2.join(os2.tmpdir(), `upload-${randomUUID()}`);
     const out = fs3.createWriteStream(tmpPath);
     let settled = false;
     const finish = (err, info) => {
@@ -63441,7 +63452,7 @@ import { promises as fs8, openSync, closeSync, readSync, constants as fsConstant
 import { Socket } from "net";
 import { StringDecoder } from "string_decoder";
 import * as path8 from "path";
-import * as os2 from "os";
+import * as os3 from "os";
 import { execFile as execFile2 } from "child_process";
 var import_unzipper3 = __toESM(require_unzip2(), 1);
 
@@ -63694,7 +63705,7 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
   let inputDir;
   let outputDir;
   try {
-    workdir = await fs8.mkdtemp(path8.join(os2.tmpdir(), "slice-"));
+    workdir = await fs8.mkdtemp(path8.join(os3.tmpdir(), "slice-"));
     inputDir = path8.join(workdir, "input");
     outputDir = path8.join(workdir, "output");
     await fs8.mkdir(inputDir, { recursive: true });
@@ -68475,6 +68486,7 @@ function startNative(env2 = process.env) {
   if (!token || !readyFile) throw new Error("SIDECAR_TOKEN and READY_FILE are required");
   delete env2.SIDECAR_TOKEN;
   delete env2.READY_FILE;
+  slicersGiveWay();
   const server = configureNativeApp(token).listen(0, "127.0.0.1", (error) => {
     if (error) throw error;
     writeReadyFile(readyFile, server.address().port);

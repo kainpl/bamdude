@@ -1,13 +1,24 @@
 """``slicer_routing.resolve_slicer``: which slicer, and how it is reached."""
 
+from types import SimpleNamespace
+from typing import get_args
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from backend.app.api.routes import slicer_presets
+from backend.app.api.routes.library import refuse_unsliceable_request
 from backend.app.services import slicer_routing
-from backend.app.services.slicer_routing import SlicerTarget, refuse_unready, resolve_slicer
+from backend.app.services.slice_dispatch import http_exception_to_job_error
+from backend.app.services.slicer_routing import (
+    INSTALLED_REFUSALS,
+    SlicerTarget,
+    any_sidecar_online,
+    installed_slicers,
+    refuse_unready,
+    resolve_slicer,
+)
 
 
 @pytest.mark.asyncio
@@ -57,3 +68,97 @@ async def test_two_slicers_have_two_lists_of_presets():
     assert names == ["bambu_studio printer", "orcaslicer printer", "bambu_studio printer"]
     assert asked.list_bundled_profiles.await_count == 1
     slicer_presets._bundled_cache.clear()
+
+
+@pytest.fixture
+def installed(monkeypatch):
+    """The slicers installed on this computer: ``installed.state`` is what they answer."""
+    from backend.app.services.local_slicer import runtime
+
+    answer = SimpleNamespace(state="ready", asked=[])
+
+    async def target(kind, *, wait=True):
+        answer.asked.append((kind, wait))
+        ready = answer.state == "ready"
+        return SlicerTarget(
+            kind,
+            "installed",
+            "http://127.0.0.1:5000" if ready else None,
+            state=answer.state,
+            version="2.5.4" if ready else None,
+            client=MagicMock() if ready else None,
+        )
+
+    monkeypatch.setattr(runtime.local_slicers, "target", target)
+    return answer
+
+
+@pytest.mark.asyncio
+async def test_each_slicer_has_a_source_of_its_own(db_session, installed):
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "slicer_source_orcaslicer", "installed")
+    orca = await resolve_slicer(db_session, slicer_override="orcaslicer")
+    assert (orca.source, orca.base_url) == ("installed", "http://127.0.0.1:5000")
+    assert orca.service().installed
+    assert (await resolve_slicer(db_session, slicer_override="bambu_studio")).source == "sidecar"
+    assert installed.asked == [("orcaslicer", True)]
+
+    # Its service runs only while slicing on the server is on.
+    assert await installed_slicers(db_session) == set()
+    await set_setting(db_session, "use_slicer_api", "true")
+    assert await installed_slicers(db_session) == {"orcaslicer"}
+
+
+@pytest.mark.asyncio
+async def test_an_installed_slicer_that_is_not_ready_is_refused_and_never_replaced(db_session, installed):
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "slicer_source_orcaslicer", "installed")
+    await set_setting(db_session, "orcaslicer_api_url", "http://orca:3003")
+    installed.state = "too_old"
+    target = await resolve_slicer(db_session, slicer_override="orcaslicer")
+    assert target.base_url is None
+    with pytest.raises(HTTPException) as refused:
+        refuse_unready(target)
+    assert refused.value.status_code == 503
+    assert refused.value.detail["error"] == "slicer_not_ready"
+    assert (refused.value.detail["state"], refused.value.detail["slicer"]) == ("too_old", "orcaslicer")
+    # Inside a slice job the same refusal is its sentence, not a printed dict.
+    assert http_exception_to_job_error(refused.value).detail == refused.value.detail["message"]
+    assert refused.value.detail["message"].startswith("OrcaSlicer: ")
+
+
+def test_every_state_has_its_sentence():
+    assert set(INSTALLED_REFUSALS) == set(get_args(slicer_routing.SlicerState)) - {"ready"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "passes"), [("ready", True), ("starting", True), ("restarting", True), ("failed", False)]
+)
+async def test_a_slice_request_is_refused_at_once_unless_the_slicer_is_starting(db_session, installed, state, passes):
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "slicer_source_orcaslicer", "installed")
+    installed.state = state
+    request = SimpleNamespace(slicer="orcaslicer", bed_type=None)
+    if passes:
+        await refuse_unsliceable_request(db_session, request)
+    else:
+        with pytest.raises(HTTPException) as refused:
+            await refuse_unsliceable_request(db_session, request)
+        assert refused.value.status_code == 503
+    assert installed.asked == [("orcaslicer", False)]
+
+
+@pytest.mark.asyncio
+async def test_calibration_counts_an_installed_slicer_that_is_ready(db_session, installed, monkeypatch):
+    from backend.app.api.routes.settings import set_setting
+
+    monkeypatch.setattr(slicer_routing, "_any_sidecar_cache", (float("inf"), False))
+    await set_setting(db_session, "use_slicer_api", "true")
+    await set_setting(db_session, "slicer_source_orcaslicer", "installed")
+    assert await any_sidecar_online(db_session) is True
+    installed.state = "starting"
+    assert await any_sidecar_online(db_session) is False
