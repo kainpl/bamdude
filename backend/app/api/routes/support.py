@@ -628,7 +628,7 @@ async def _collect_slicer_api_info() -> dict:
     """Reachability + CLI version for configured slicer-API sidecars.
 
     Mirrors the URL-resolution precedence used by the real slicer routes
-    (``slicer_routing.resolve_sidecar_url``) — DB setting first, falling
+    (``slicer_routing.resolve_slicer``) — DB setting first, falling
     back to ``settings.bambu_studio_api_url`` / ``settings.slicer_api_url``
     which themselves respect the ``BAMBU_STUDIO_API_URL`` / ``SLICER_API_URL``
     env vars and default to ``http://localhost:3001`` / ``:3003``. A

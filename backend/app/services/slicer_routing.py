@@ -1,10 +1,8 @@
-"""Shared helpers for picking which slicer-API sidecar to talk to.
+"""Which slicer a request is for, and how it is reached: the one reader (``resolve_slicer``).
 
-The same routing decision -- "OrcaSlicer or BambuStudio sidecar?" -- shows up
-in four places (the slice routes in ``library.py`` and ``archives.py``, the
-preview-slice helpers, and the unified preset listing). This module owns
-the rule so a future change (e.g. adding a third slicer family, or making
-the preferred-slicer fallback per-user) lands in one file.
+Everything that slices or asks a slicer something takes a ``SlicerTarget`` from here and talks to it through
+``target.service()``. Nobody else builds a ``SlicerApiService`` or reads a slicer's address
+(``test_slicer_address_has_one_reader.py``).
 
 Routing rule:
 
@@ -18,25 +16,29 @@ Routing rule:
    ``bambu_studio_api_url``) wins over the env default
    (``SLICER_API_URL`` / ``BAMBU_STUDIO_API_URL``). Empty setting falls
    through to env.
-4. Returns ``None`` when the chosen URL is empty in both setting and env.
-   Callers decide whether to surface that as a 400/503 or fall back to a
-   heuristic.
+4. A target without a ``base_url`` is nothing to talk to. Callers decide
+   whether to refuse (``refuse_unready``) or to fall back to a heuristic.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings as app_settings
 
+if TYPE_CHECKING:
+    from backend.app.services.slicer_api import SlicerApiService
+
 logger = logging.getLogger(__name__)
 
 SlicerKind = Literal["orcaslicer", "bambu_studio"]
+SlicerSource = Literal["sidecar", "installed"]
 _VALID_SLICERS: tuple[SlicerKind, ...] = ("orcaslicer", "bambu_studio")
 
 # Module-level "is any sidecar online?" cache. 30s TTL is enough to dampen
@@ -70,21 +72,52 @@ def refuse_bed_type_for_slicer(bed_type: str | None, slicer: str | None) -> None
         )
 
 
-async def resolve_sidecar_url(
-    db: AsyncSession,
-    *,
-    slicer_override: str | None = None,
-) -> tuple[SlicerKind | None, str | None]:
-    """Resolve which slicer the request should target and where its sidecar lives.
+@dataclass(frozen=True)
+class SlicerTarget:
+    """The slicer a request is for.
 
-    Returns ``(chosen_slicer, api_url)``:
-
-    - ``chosen_slicer`` is the canonical kind name that was selected
-      (``"orcaslicer"`` or ``"bambu_studio"``), or ``None`` when the
-      preference setting is malformed.
-    - ``api_url`` is the resolved sidecar URL (per-slicer setting wins
-      over env default), or ``None`` when both are empty.
+    ``kind`` is ``None`` when the preference setting is malformed; ``base_url`` is ``None`` when there is nothing
+    to talk to.
     """
+
+    kind: SlicerKind | None
+    source: SlicerSource = "sidecar"
+    base_url: str | None = None
+
+    def service(self, **options) -> SlicerApiService:
+        """A client of this slicer; close it (or use ``async with``) when done."""
+        from backend.app.services import slicer_api
+
+        if self.base_url is None:
+            raise RuntimeError("this slicer has no address: ask base_url first")
+        return slicer_api.SlicerApiService(base_url=self.base_url, **options)
+
+    def cache_key(self) -> tuple:
+        """What an answer of this slicer is remembered under."""
+        return (self.source, self.kind, self.base_url)
+
+
+def refuse_unready(target: SlicerTarget) -> None:
+    """Refuse a slice that has no slicer to run on, saying what to do about it."""
+    from fastapi import HTTPException
+
+    if target.kind is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Unknown preferred_slicer setting. Expected 'orcaslicer' or 'bambu_studio'.",
+        )
+    if target.base_url is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{slicer_label(target.kind)} API URL is empty -- configure it in Settings → "
+                "Profiles → Slicer API, or pick a different slicer in the Slice modal."
+            ),
+        )
+
+
+async def resolve_slicer(db: AsyncSession, *, slicer_override: str | None = None) -> SlicerTarget:
+    """The slicer this request is for: the caller's pick, else the preferred one."""
     from backend.app.api.routes.settings import get_setting
 
     chosen: SlicerKind | None
@@ -94,7 +127,7 @@ async def resolve_sidecar_url(
         preferred = (await get_setting(db, "preferred_slicer")) or "bambu_studio"
         if preferred not in _VALID_SLICERS:
             logger.warning("Unknown preferred_slicer setting: %r", preferred)
-            return None, None
+            return SlicerTarget(None)
         chosen = preferred  # type: ignore[assignment]
 
     if chosen == "orcaslicer":
@@ -104,7 +137,7 @@ async def resolve_sidecar_url(
         configured = await get_setting(db, "bambu_studio_api_url")
         url = (configured or app_settings.bambu_studio_api_url).strip()
 
-    return chosen, (url or None)
+    return SlicerTarget(chosen, base_url=url or None)
 
 
 def slicer_label(kind: SlicerKind) -> str:
@@ -145,9 +178,9 @@ async def any_sidecar_online(db: AsyncSession) -> bool:
 
     urls: list[str] = []
     for kind in _VALID_SLICERS:
-        _, url = await resolve_sidecar_url(db, slicer_override=kind)
-        if url:
-            urls.append(url)
+        target = await resolve_slicer(db, slicer_override=kind)
+        if target.base_url:
+            urls.append(target.base_url)
 
     online = False
     if urls:

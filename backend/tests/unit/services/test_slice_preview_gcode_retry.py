@@ -27,6 +27,7 @@ from io import BytesIO
 
 import pytest
 
+from backend.app.services import slicer_api
 from backend.app.services.slice_preview import (
     _blank_custom_gcode,
     _gcode_retry_text,
@@ -34,6 +35,7 @@ from backend.app.services.slice_preview import (
     _unparsable_gcode_option,
 )
 from backend.app.services.slicer_api import SlicerApiServerError, SlicerCliRefusal
+from backend.app.services.slicer_routing import SlicerTarget
 
 PARSE_ERROR = (
     "Slicing failed\ntimelapse_gcode Parsing error at line 13: Not a variable name\n    {if timelapse_inline_photo}\n"
@@ -209,9 +211,14 @@ async def _attempts(first: Exception) -> int:
 
     source = _threemf({"time_lapse_gcode": "{if timelapse_inline_photo}\nM400"})
     slice_preview._preview_cache.clear()
-    with patch.object(slice_preview, "SlicerApiService", _Service):
+    with patch.object(slicer_api, "SlicerApiService", _Service):
         answer = await slice_preview.get_preview_filaments(
-            kind="library", source_id=id(first), plate_id=1, file_bytes=source, file_name="m.3mf", api_url="http://s"
+            kind="library",
+            source_id=id(first),
+            plate_id=1,
+            file_bytes=source,
+            file_name="m.3mf",
+            target=SlicerTarget("bambu_studio", base_url="http://s"),
         )
     assert answer is None
     return len(calls)

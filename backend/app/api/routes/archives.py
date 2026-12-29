@@ -3994,10 +3994,10 @@ async def _try_preview_slice_filaments(
     real slice routes, not by the modal's filament-discovery preview.
     """
     from backend.app.services.slice_preview import get_preview_filaments
-    from backend.app.services.slicer_routing import resolve_sidecar_url
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    _, api_url = await resolve_sidecar_url(db)
-    if not api_url:
+    target = await resolve_slicer(db)
+    if target.base_url is None:
         return None
 
     try:
@@ -4012,7 +4012,7 @@ async def _try_preview_slice_filaments(
         plate_id=plate_id,
         file_bytes=file_bytes,
         file_name=file_path.name,
-        api_url=api_url,
+        target=target,
         request_id=request_id,
         timeout_seconds=await get_stall_timeout_seconds(db),
     )

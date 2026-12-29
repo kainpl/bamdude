@@ -42,7 +42,7 @@ async def _calibration_refused(monkeypatch, printer_factory, db_session, failure
         return True
 
     async def resolve(_db, *, slicer_override=None):
-        return (slicer_override or "bambu_studio", "http://sidecar.invalid")
+        return slicer_routing.SlicerTarget(slicer_override or "bambu_studio", base_url="http://sidecar.invalid")
 
     async def preset(_db, _user, _ref, _slot):
         return "{}"
@@ -64,7 +64,7 @@ async def _calibration_refused(monkeypatch, printer_factory, db_session, failure
             raise failure
 
     monkeypatch.setattr(slicer_routing, "any_sidecar_online", online)
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
     monkeypatch.setattr(calib_3mf_builder, "build_calibration_3mf", lambda **_kw: b"not-a-zip")
     monkeypatch.setattr(preset_resolver, "resolve_preset_ref", preset)
     monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)

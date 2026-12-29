@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import AsyncClient
 
+from backend.app.services import slicer_api
+
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 URLS = {"bambu_studio": "http://bambu-sidecar:3001", "orcaslicer": "http://orca-sidecar:3003"}
@@ -35,8 +37,8 @@ async def _values(
 
     asked: list[str] = []
 
-    def service(api_url, *_args, **_kwargs):
-        asked.append(api_url)
+    def service(*, base_url, **_kwargs):
+        asked.append(base_url)
         svc = MagicMock()
 
         async def resolve(_profile, category):
@@ -55,7 +57,7 @@ async def _values(
 
     with (
         patch.object(slicer_presets, "resolve_preset_ref", new=AsyncMock(side_effect=preset)),
-        patch.object(slicer_presets, "SlicerApiService", side_effect=service),
+        patch.object(slicer_api, "SlicerApiService", side_effect=service),
     ):
         r = await async_client.get(
             "/api/v1/slicer/preset-values", params={"source": "standard", "id": "0.20mm Standard @BBL X1C", **params}
@@ -78,7 +80,7 @@ async def test_without_a_slicer_the_preferred_one_answers(async_client: AsyncCli
 
 
 async def test_an_unknown_slicer_is_the_preferred_one(async_client: AsyncClient, db_session):
-    """As every other door that takes a slicer reads it (``resolve_sidecar_url``)."""
+    """As every other door that takes a slicer reads it (``resolve_slicer``)."""
     _, asked = await _values(async_client, db_session, slicer="cura")
 
     assert asked == [URLS["bambu_studio"]]

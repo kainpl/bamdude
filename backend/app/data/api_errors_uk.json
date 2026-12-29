@@ -1332,6 +1332,7 @@
   "Slicer sidecar /health returned {}": "Сайдкар слайсера: /health повернув {}",
   "Slicer sidecar /profiles/bundled returned {}": "Сайдкар слайсера: /profiles/bundled повернув {}",
   "Slicer sidecar failed for calibration slice: {}": "Сайдкар слайсера не нарізав калібрування: {}",
+  "Slicer sidecar progress could not be read: {}": "",
   "Slicer sidecar unreachable": "Сайдкар слайсера недоступний",
   "Slicer sidecar unreachable: {}": "Сайдкар слайсера недоступний: {}",
   "Slicing a plate took longer than the slicer allows. Simplify the model or use a larger layer height.": "Нарізка плити тривала довше, ніж дозволяє слайсер. Спростіть модель або візьміть більшу висоту шару.",

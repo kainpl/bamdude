@@ -592,7 +592,7 @@ def calib_slice(monkeypatch):
         return True
 
     async def resolve(db, *, slicer_override=None):
-        return (slicer_override or seen["preferred"], "http://sidecar.invalid")
+        return slicer_routing.SlicerTarget(slicer_override or seen["preferred"], base_url="http://sidecar.invalid")
 
     def build(*, cali_mode, spec, extruder_count, pass_n):
         seen["builder"].append(spec.get("bed_type"))
@@ -619,7 +619,7 @@ def calib_slice(monkeypatch):
             raise slicer_api.SlicerApiError("stopped by the test")
 
     monkeypatch.setattr(slicer_routing, "any_sidecar_online", online)
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
     monkeypatch.setattr(calib_3mf_builder, "build_calibration_3mf", build)
     monkeypatch.setattr(preset_resolver, "resolve_preset_ref", preset)
     monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)

@@ -185,15 +185,15 @@ def _base_for_printer(filament_type: str, model: str | None, nozzle: str):
 async def _resolve_bundled_content(db: AsyncSession, base_name: str) -> dict | None:
     """Full content of a bundled preset via the sidecar's resolver
     (spec §2 'from type'). None = sidecar missing/old/failed."""
-    from backend.app.api.routes.slicer_presets import _resolve_slicer_api_url
-    from backend.app.services.slicer_api import SlicerApiService, SlicerApiUnavailableError
+    from backend.app.services.slicer_api import SlicerApiUnavailableError
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    api_url = await _resolve_slicer_api_url(db)
-    if not api_url:
+    target = await resolve_slicer(db)
+    if target.base_url is None:
         return None
     stub = json.dumps({"name": base_name, "inherits": base_name, "from": "system", "type": "filament"})
     try:
-        async with SlicerApiService(base_url=api_url) as svc:
+        async with target.service() as svc:
             resolved = await svc.resolve_profile(stub, "filament")
     except SlicerApiUnavailableError:
         return None

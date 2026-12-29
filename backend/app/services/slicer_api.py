@@ -833,6 +833,16 @@ class SlicerApiService:
             return False, None
         return True, sidecar_version_of(body)
 
+    async def progress(self, request_id: str) -> dict | None:
+        """The slicer's latest words about a running slice, or None when there are none."""
+        try:
+            response = await self._client.get(f"{self.base_url}/slice/progress/{request_id}", timeout=5.0)
+            if response.status_code == 404:
+                return None
+            return response.json()
+        except (httpx.RequestError, ValueError) as exc:
+            raise SlicerApiUnavailableError(f"Slicer sidecar progress could not be read: {type(exc).__name__}") from exc
+
     async def list_bundled_profiles(self) -> dict:
         """``GET /profiles/bundled`` — return the slicer's stock profiles by slot.
 

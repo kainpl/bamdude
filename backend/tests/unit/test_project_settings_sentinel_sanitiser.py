@@ -34,6 +34,8 @@ import zipfile
 
 import pytest
 
+from backend.app.services import slicer_api
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.utils.threemf_tools import (
     PROJECT_SETTINGS_SENTINELS,
     sanitize_project_settings_sentinels as _sanitize_project_settings_sentinels,
@@ -255,12 +257,17 @@ async def test_the_preview_slice_is_sanitised_too(monkeypatch):
             sent.append(model_bytes)
             raise slice_preview.SlicerApiError("stop here")
 
-    monkeypatch.setattr(slice_preview, "SlicerApiService", _Service)
+    monkeypatch.setattr(slicer_api, "SlicerApiService", _Service)
     slice_preview._preview_cache.clear()
     source = _make_3mf(settings={"wall_filament": "0", "layer_height": "0.2"})
 
     result = await slice_preview.get_preview_filaments(
-        kind="library", source_id=1, plate_id=1, file_bytes=source, file_name="m.3mf", api_url="http://sidecar"
+        kind="library",
+        source_id=1,
+        plate_id=1,
+        file_bytes=source,
+        file_name="m.3mf",
+        target=SlicerTarget("bambu_studio", base_url="http://sidecar"),
     )
 
     assert result is None

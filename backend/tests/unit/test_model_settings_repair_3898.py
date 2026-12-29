@@ -14,7 +14,9 @@ import zipfile
 import defusedxml.ElementTree as ET
 import pytest
 
+from backend.app.services import slicer_api
 from backend.app.services.slicer_3mf_convert import plate_used_slots
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.services.threemf_parser_core import parse_plates_from_3mf
 from backend.app.utils.threemf_tools import (
     extract_plate_extruder_set_from_3mf,
@@ -165,7 +167,7 @@ async def test_the_preview_slice_is_handed_repaired_model_settings(monkeypatch):
             sent.append(model_bytes)
             raise slice_preview.SlicerApiError("stop here")
 
-    monkeypatch.setattr(slice_preview, "SlicerApiService", _Service)
+    monkeypatch.setattr(slicer_api, "SlicerApiService", _Service)
     slice_preview._preview_cache.clear()
     # Sanitising and the repair rewrite the whole zip: they run off the event loop's thread.
     loop_thread, repair_threads, sanitize_threads = threading.get_ident(), [], []
@@ -184,7 +186,12 @@ async def test_the_preview_slice_is_handed_repaired_model_settings(monkeypatch):
     monkeypatch.setattr(slice_preview, "sanitize_project_settings_sentinels", sanitize)
 
     await slice_preview.get_preview_filaments(
-        kind="library", source_id=1, plate_id=1, file_bytes=_3mf(BROKEN), file_name="m.3mf", api_url="http://sidecar"
+        kind="library",
+        source_id=1,
+        plate_id=1,
+        file_bytes=_3mf(BROKEN),
+        file_name="m.3mf",
+        target=SlicerTarget("bambu_studio", base_url="http://sidecar"),
     )
 
     assert sent, "the preview slice ran"

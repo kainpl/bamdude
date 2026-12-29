@@ -270,7 +270,11 @@ def _patched(sidecar, *, printer=P3C_PRINTER, manager=None, slicer="bambu_studio
 
     with (
         patch.object(preset_resolver, "resolve_preset_ref", new=AsyncMock(side_effect=resolve)),
-        patch.object(slicer_routing, "resolve_sidecar_url", new=AsyncMock(return_value=(slicer, "http://x"))),
+        patch.object(
+            slicer_routing,
+            "resolve_slicer",
+            new=AsyncMock(return_value=slicer_routing.SlicerTarget(slicer, base_url="http://x")),
+        ),
         patch.object(slicer_api, "SlicerApiService", return_value=sidecar),
         patch.object(slicer_api, "get_stall_timeout_seconds", new=AsyncMock(return_value=60.0)),
         patch.object(printer_manager, "printer_manager", manager or Manager()),

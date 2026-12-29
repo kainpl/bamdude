@@ -422,7 +422,7 @@ class CalibrationService:
         the filament preset's stored value.
         """
         from backend.app.services import background_dispatch  # late import to dodge cycle
-        from backend.app.services.slicer_routing import any_sidecar_online, resolve_sidecar_url
+        from backend.app.services.slicer_routing import any_sidecar_online, resolve_slicer
 
         if not await any_sidecar_online(db):
             raise SlicerSidecarRequiredError(
@@ -459,9 +459,10 @@ class CalibrationService:
         from backend.app.services.slicer_routing import refuse_bed_type_for_slicer
 
         effective = effective_bed_type(spec, bed_type)
-        kind, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
+        target = await resolve_slicer(db, slicer_override=slicer)
+        kind = target.kind
         refuse_bed_type_for_slicer(effective, kind)
-        if not api_url:
+        if target.base_url is None:
             raise SlicerSidecarRequiredError("No slicer sidecar configured")
 
         spec_with_bed = dict(spec or {})
@@ -539,7 +540,6 @@ class CalibrationService:
 
         from backend.app.services.slicer_api import (
             SlicerApiError,
-            SlicerApiService,
             SlicerApiUnavailableError,
             SlicerCliRefusal,
             SlicerInputError,
@@ -548,7 +548,7 @@ class CalibrationService:
 
         model_filename = f"calibration_{cali_mode.value}.3mf"
         try:
-            async with SlicerApiService(base_url=api_url, timeout_seconds=await get_stall_timeout_seconds(db)) as svc:
+            async with target.service(timeout_seconds=await get_stall_timeout_seconds(db)) as svc:
                 printer_json = pre_resolved_printer_json or await resolve_preset_ref(
                     db, user, printer_preset, "printer"
                 )

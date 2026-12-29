@@ -59,7 +59,11 @@ async def test_a_calibration_file_is_built_and_rewritten_off_the_event_loop(db_s
             )
 
     monkeypatch.setattr(slicer_routing, "any_sidecar_online", AsyncMock(return_value=True))
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", AsyncMock(return_value=("bambu_studio", "http://x")))
+    monkeypatch.setattr(
+        slicer_routing,
+        "resolve_slicer",
+        AsyncMock(return_value=slicer_routing.SlicerTarget("bambu_studio", base_url="http://x")),
+    )
     monkeypatch.setattr(preset_resolver, "resolve_preset_ref", AsyncMock(return_value="{}"))
     monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)
     monkeypatch.setattr(slicer_api, "get_stall_timeout_seconds", AsyncMock(return_value=60))

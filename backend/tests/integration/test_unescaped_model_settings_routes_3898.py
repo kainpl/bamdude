@@ -153,7 +153,11 @@ async def test_the_slice_hands_the_cli_a_repaired_file_and_stores_one():
     )
     with (
         patch.object(preset_resolver, "resolve_preset_ref", new=AsyncMock(side_effect=resolve)),
-        patch.object(slicer_routing, "resolve_sidecar_url", new=AsyncMock(return_value=("bambu_studio", "http://x"))),
+        patch.object(
+            slicer_routing,
+            "resolve_slicer",
+            new=AsyncMock(return_value=slicer_routing.SlicerTarget("bambu_studio", base_url="http://x")),
+        ),
         patch.object(slicer_api, "SlicerApiService", return_value=service),
         patch.object(slicer_api, "get_stall_timeout_seconds", new=AsyncMock(return_value=60.0)),
         patch.object(library_routes, "repair_3mf_model_settings", side_effect=repair),

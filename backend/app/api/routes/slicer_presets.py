@@ -55,7 +55,6 @@ from backend.app.services.orca_cloud import (
 from backend.app.services.preset_resolver import resolve_preset_ref
 from backend.app.services.slicer_api import (
     SlicerApiError,
-    SlicerApiService,
     SlicerApiUnavailableError,
 )
 from backend.app.utils import filament_catalog
@@ -67,13 +66,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/slicer", tags=["Slicer Presets"])
 
 
-# In-process cache for the bundled-profile list. The slicer sidecar walks a
+# In-process cache for the bundled-profile list, per slicer (``SlicerTarget.
+# cache_key``): each slicer ships its own profiles. The slicer sidecar walks a
 # read-only filesystem inside its own container, so the list only changes
 # across sidecar rebuilds — a long TTL is safe and avoids a sidecar round-trip
 # on every modal open. Per-user cache is unnecessary because bundled profiles
 # are global.
 _BUNDLED_TTL_S = 3600.0
-_bundled_cache: tuple[float, dict[str, list[UnifiedPreset]]] | None = None
+_bundled_cache: dict[tuple, tuple[float, dict[str, list[UnifiedPreset]]]] = {}
 
 # Per-user cache for the cloud preset list. Cache key is (user_id, token_hash):
 # keying on the token hash means a logout/login or token-change automatically
@@ -563,22 +563,27 @@ async def _fetch_bundled_presets(db: AsyncSession, *, refresh: bool = False) -> 
     ``refresh=True`` skips the in-process cache; see ``_fetch_cloud_presets``
     for the rationale (#1581).
     """
-    global _bundled_cache
-    now = time.monotonic()
-    if not refresh and _bundled_cache and now - _bundled_cache[0] < _BUNDLED_TTL_S:
-        return _bundled_cache[1]
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    api_url = await _resolve_slicer_api_url(db)
-    if not api_url:
+    # The listing has no per-request pick to read: the preferred slicer's.
+    target = await resolve_slicer(db)
+    now = time.monotonic()
+    for key in [key for key, (stored, _) in _bundled_cache.items() if now - stored >= _BUNDLED_TTL_S]:
+        del _bundled_cache[key]
+    cached = _bundled_cache.get(target.cache_key())
+    if not refresh and cached is not None:
+        return cached[1]
+
+    if target.base_url is None:
         # No sidecar configured at all — return empty rather than caching, so
         # users who configure one mid-session see results on next open.
         return _empty_slots()
 
     try:
-        async with SlicerApiService(base_url=api_url) as svc:
+        async with target.service() as svc:
             raw = await svc.list_bundled_profiles()
     except SlicerApiError as e:
-        logger.info("Bundled preset fetch from sidecar at %s failed: %s", api_url, e)
+        logger.info("Bundled preset fetch from sidecar at %s failed: %s", target.base_url, e)
         return _empty_slots()
     except Exception as e:  # noqa: BLE001 — never break the modal on sidecar issues
         logger.warning("Bundled preset fetch unexpected error: %s", e)
@@ -611,23 +616,8 @@ async def _fetch_bundled_presets(db: AsyncSession, *, refresh: bool = False) -> 
                 preset.compatible_printers = _content_compatible_printers(entry)
             slots[slot].append(preset)
 
-    _bundled_cache = (now, slots)
+    _bundled_cache[target.cache_key()] = (now, slots)
     return slots
-
-
-async def _resolve_slicer_api_url(db: AsyncSession) -> str | None:
-    """Pick the sidecar URL the bundled-listing fetch should hit.
-
-    Thin wrapper over :func:`backend.app.services.slicer_routing.resolve_sidecar_url`
-    -- the bundled-tier listing always uses the global preferred slicer
-    (it has no per-request context to read a slicer override from).
-    Returns ``None`` (empty bundled tier) on misconfiguration rather than
-    raising, since the modal's preset listing is informational.
-    """
-    from backend.app.services.slicer_routing import resolve_sidecar_url
-
-    _, url = await resolve_sidecar_url(db)
-    return url
 
 
 def _enrich_cloud_metadata(
@@ -855,9 +845,10 @@ async def get_slicer_health(
     import httpx
 
     from backend.app.services import slicer_api
-    from backend.app.services.slicer_routing import resolve_sidecar_url, slicer_label
+    from backend.app.services.slicer_routing import resolve_slicer, slicer_label
 
-    chosen, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
+    target = await resolve_slicer(db, slicer_override=slicer)
+    chosen, api_url = target.kind, target.base_url
     if chosen is None:
         raise HTTPException(status_code=400, detail=f"Unknown slicer: '{slicer}'.")
     if not api_url:
@@ -914,22 +905,21 @@ async def get_preview_slice_progress(
     Returns the sidecar's snapshot verbatim, or 404 when the request_id
     is unknown / completed and grace-window-expired.
     """
-    import httpx
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    api_url = await _resolve_slicer_api_url(db)
-    if not api_url:
+    target = await resolve_slicer(db)
+    if target.base_url is None:
         raise HTTPException(status_code=503, detail="No slicer sidecar configured")
-    url = f"{api_url}/slice/progress/{request_id}"
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(url)
-    except httpx.RequestError:
+        async with target.service() as service:
+            snapshot = await service.progress(request_id)
+    except SlicerApiUnavailableError:
         # Sidecar unreachable: surface as 503 instead of 500 so the
         # frontend's poller can keep trying without flagging a hard error.
         raise HTTPException(status_code=503, detail="Slicer sidecar unreachable") from None
-    if response.status_code == 404:
+    if snapshot is None:
         raise HTTPException(status_code=404, detail="Progress unavailable")
-    return response.json()
+    return snapshot
 
 
 @router.get("/preset-values")
@@ -994,13 +984,13 @@ async def get_preset_values(
         logger.info("Could not resolve %s preset %s for value lookup", slot, id)
         return unresolved("preset_unresolved")
 
-    from backend.app.services.slicer_routing import resolve_sidecar_url
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    _, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
-    if not api_url:
+    target = await resolve_slicer(db, slicer_override=slicer)
+    if target.base_url is None:
         return unresolved("not_configured")
 
-    service = SlicerApiService(api_url)
+    service = target.service()
     try:
         resolved = await service.resolve_profile(profile_json, category)
     except SlicerApiUnavailableError:
