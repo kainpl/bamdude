@@ -21,6 +21,7 @@ from backend.app.schemas.order_draft import DraftEntry
 from backend.app.schemas.order_working_plan import WorkingEntry
 from backend.app.services import order_draft as draft, order_plan_access as access_policy
 from backend.app.services.plan_engine import LinePlan, PlanRow, plan_totals
+from backend.app.services.product_gate import ProductBusy
 
 # A proposal is a reviewed payload, not a promise to recompute a new fleet split.
 # A process restart invalidates proposals safely; the editor must review again.
@@ -46,6 +47,30 @@ async def lock(db, project_id, *, create=False):
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+
+
+async def ensure_idle(db, project_ids):
+    """No plan of these orders is on its way to the queue: what it counts is about to change its product."""
+    active = OrderWorkingPlan.id.in_(project_ids), OrderWorkingPlan.active_operation.is_not(None)
+    if await db.scalar(select(OrderWorkingPlan.id).where(*active).limit(1)) is not None:
+        raise ProductBusy(OrderWorkingPlan.__tablename__)
+
+
+async def repoint_plates(db, project_ids, plates):
+    """Plates that went with their product into plates of another one (spec workshop-product-merge). A changed
+    plan has a new revision: a page that is open does not write the plate that is gone. The entry's source is
+    another one now, so the plan asks to look at it, as after a new version of the file."""
+
+    def moved(entries):
+        return [{**entry, "plate_id": plates.get(entry["plate_id"], entry["plate_id"])} for entry in entries]
+
+    for row in await db.scalars(select(OrderWorkingPlan).where(OrderWorkingPlan.id.in_(project_ids))):
+        if (entries := moved(row.entries)) != row.entries:
+            row.entries = entries
+            row.revision += 1
+        if row.saved_entries is not None and (saved := moved(row.saved_entries)) != row.saved_entries:
+            row.saved_entries = saved
+    await db.flush()
 
 
 def check(row, revision, *, frozen=True):

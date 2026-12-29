@@ -58,12 +58,20 @@ from backend.app.schemas.product_merge import (
 )
 from backend.app.services import (
     drukarmy_sync,
+    finished_stock,
+    line_config,
+    order_journal,
+    order_procurement,
+    order_recount,
+    order_working_plan,
     part_images,
     part_stock,
     product_delete,
     product_skus,
     product_sync,
     product_variants,
+    stock_issues,
+    stock_write_offs,
 )
 from backend.app.services.drukarmy_catalog import trait_names
 from backend.app.services.entity_codes import code_for
@@ -149,7 +157,7 @@ class Reading:
     items: Sequence[StockItem]
     item_configs: Mapping[int, LineConfig]
     balances: Mapping[int, int]
-    ledger: bool  # its parts have ever moved in stock
+    ledger: frozenset[int]  # its parts that have ever moved in stock
     plates: Sequence[Plate]
     facts: Mapping[str, Any]  # its half of the revision
 
@@ -205,9 +213,10 @@ async def _read(db: AsyncSession, product_id: int) -> Reading:
     item_configs = await load_item_configs(db, [item.id for item in items])
     balances = await part_stock.balances(db, product_id)
     parts = sorted(product.parts, key=lambda part: (part.sort_order or 0, part.id))
-    moves = select(ProductPartStockMovement.id).where(
+    moves = select(ProductPartStockMovement.product_part_id).where(
         ProductPartStockMovement.product_part_id.in_([part.id for part in parts])
     )
+    ledger = frozenset(await db.scalars(moves.distinct()))
     files = {file.id: file for file in product.library_files if file.deleted_at is None}
 
     wanted = {
@@ -245,7 +254,7 @@ async def _read(db: AsyncSession, product_id: int) -> Reading:
                     sort_order=part.sort_order or 0,
                     ignored=bool(part.ignored),
                     extra_percent=part.extra_percent or 0,
-                    in_use=not wanted.isdisjoint({part.id, part.composition_identity}) or bool(balances.get(part.id)),
+                    in_use=part.id in ledger or not wanted.isdisjoint({part.id, part.composition_identity}),
                 )
                 for part in parts
             ),
@@ -258,7 +267,7 @@ async def _read(db: AsyncSession, product_id: int) -> Reading:
         items=items,
         item_configs=item_configs,
         balances=balances,
-        ledger=await db.scalar(moves.limit(1)) is not None,
+        ledger=ledger,
         plates=[
             Plate(plate, files.get(plate.library_file_id), _keys(files.get(plate.library_file_id), plate))
             for plate in sorted(product.plates, key=lambda plate: plate.id)
@@ -428,8 +437,8 @@ async def preview(
     standard = {group.id: group.default for group in second.side.groups if group.default is not None}
 
     def told(config: LineConfig) -> tuple[list[MergeChoiceOut], list[MergeChoiceOut] | None]:
-        chosen = {**standard, **config.choices}
-        return before.of(chosen.values()), None if m is None else after.of(m.choices(chosen).values())
+        was = before.of({**standard, **config.choices}.values())
+        return was, None if m is None else after.of(m.choices(config.choices).values())
 
     refusals = _refusals(first, second, done, view)
     needs = [right.value for right in second.rights if not await may(right)]
@@ -627,14 +636,33 @@ async def merge(
     await product_gate(db, [first_id, second_id])
     first, second = await sides(db, first_id, second_id)
     done = plan(first.side, second.side, answers)
-    kept, gone = first.product, second.product
+    kept, gone, parts = first.product, second.product, list(second.product.parts)
     has_cover = effective_cover(kept) is not None
+    await order_working_plan.ensure_idle(db, second.orders)
 
+    for product in (kept, gone):
+        await line_config.capture(db, product.id)
     done = done.numbered(await product_variants.absorb(db, done))
     m = done.map
     moved = await _merge_parts(db, kept, gone, done)
     await product_skus.absorb(db, m, done.skus)
     twins = await product_sync.absorb(db, m)
+
+    # Orders and stock. The first's lines take their option of a new group before the second's come.
+    for group in done.groups:
+        await line_config.add_group_to_lines(db, await db.get(ProductVariantGroup, group.id))
+    await line_config.absorb(db, m, parts)
+    await finished_stock.absorb(db, gone.id, kept.id)
+    for theirs, ours in m.parts.items():
+        await part_stock.repoint(db, from_part_id=theirs, to_part_id=ours)
+    await order_recount.repoint_parts(db, [line.id for line in second.lines], m.parts)
+    await order_procurement.repoint(db, m.parts)
+    await order_working_plan.repoint_plates(db, second.orders, twins)
+    await stock_issues.move_product(db, gone.id, kept.id)
+    await stock_write_offs.move_product(db, gone.id, kept.id)
+    said = {"from": gone.name, "from_code": code_for("product", gone.id), "to": kept.name}
+    for order in sorted(second.orders):
+        await order_journal.record(db, order, "product_merged", said, actor=actor)
 
     await part_images.carry_photos(db, moved, gone.id, kept.id)
     await _merge_card(db, kept, gone, has_cover)

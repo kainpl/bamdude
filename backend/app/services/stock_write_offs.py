@@ -159,6 +159,14 @@ async def seal(db: AsyncSession, act: StockWriteOff, *, actor: User | None) -> l
     return lines
 
 
+async def move_product(db: AsyncSession, source_id: int, target_id: int) -> None:
+    """A product went into another one: the act lines link to that one, their text stays
+    (spec workshop-product-merge)."""
+    await db.execute(
+        sa_update(StockWriteOffLine).where(StockWriteOffLine.product_id == source_id).values(product_id=target_id)
+    )
+
+
 async def detach_product(db: AsyncSession, product_id: int) -> None:
     """A deleted product leaves its act lines with their text (SQLite runs no FK actions)."""
     await db.execute(

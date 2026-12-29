@@ -285,6 +285,14 @@ async def detach_user(db: AsyncSession, user_id: int) -> None:
     await db.execute(sa_update(StockIssue).where(StockIssue.created_by == user_id).values(created_by=None))
 
 
+async def move_product(db: AsyncSession, source_id: int, target_id: int) -> None:
+    """A product went into another one: the notes' lines link to that one, their text stays
+    (spec workshop-product-merge)."""
+    await db.execute(
+        sa_update(StockIssueLine).where(StockIssueLine.product_id == source_id).values(product_id=target_id)
+    )
+
+
 async def detach_product(db: AsyncSession, product_id: int) -> None:
     """A deleted product leaves the notes' lines with their text (SQLite runs no FK actions, ids repeat)."""
     await db.execute(sa_update(StockIssueLine).where(StockIssueLine.product_id == product_id).values(product_id=None))

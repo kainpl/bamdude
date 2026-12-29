@@ -71,7 +71,7 @@ class PartView:
     ignored: bool = False
     extra_percent: float = 0
     sliced: bool = False
-    in_use: bool = False  # ordered, or it has a balance
+    in_use: bool = False  # ordered, or it has moved in stock
 
 
 @dataclass(frozen=True)
@@ -104,12 +104,15 @@ class MergeMap:
     groups: Mapping[int, int]
     options: Mapping[int, int]
     parts: Mapping[int, int]
+    source_standard: Mapping[int, int]  # a group of the second → the option it reads where none is chosen
     source_standing: Mapping[int, int]  # a group only the first has → the option all of the second is
     target_standing: Mapping[int, int]  # a group that moves → the option all of the first is
 
     def choices(self, of: Mapping[int, int]) -> dict[int, int]:
-        """What a line or a position of the second has chosen, in the first."""
-        moved = {self.groups.get(group, group): self.options.get(option, option) for group, option in of.items()}
+        """What a line or a position of the second has chosen, in the first. Every group is named: where it
+        only read the second's standard, the first's is another one."""
+        chosen = {**self.source_standard, **of}
+        moved = {self.groups.get(group, group): self.options.get(option, option) for group, option in chosen.items()}
         return {**moved, **self.source_standing}
 
 
@@ -706,6 +709,7 @@ class _Merged:
             groups=groups,
             options=options,
             parts={part: part if to is None else to for part, to in self.answers.parts.items()},
+            source_standard={group.id: group.default for group in second.groups if group.default is not None},
             source_standing=source_standing,
             target_standing=target_standing,
         )

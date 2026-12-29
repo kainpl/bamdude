@@ -10,6 +10,7 @@ import {
   ListMinus,
   ListPlus,
   ListTodo,
+  Merge,
   PackageCheck,
   PackageOpen,
   PackagePlus,
@@ -70,4 +71,5 @@ export const JOURNAL_ICONS: Record<(typeof ORDER_JOURNAL_KINDS)[number], LucideI
   attachment_removed: Paperclip,
   cover_changed: Image,
   version_migrated: History,
+  product_merged: Merge,
 };

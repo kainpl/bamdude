@@ -954,6 +954,15 @@ async def delete_for_product(db: AsyncSession, product_id: int) -> None:
     await db.execute(delete(StockItem).where(StockItem.id.in_(ids)))
 
 
+async def absorb(db: AsyncSession, source_id: int, target_id: int) -> None:
+    """The positions of a product that goes into another one, with their codes, places, units and history
+    (spec workshop-product-merge). Two of one kit stay two: they are two shelves with two labels. After
+    ``line_config.absorb``, which gave each a physical key of its own."""
+    for item in await db.scalars(select(StockItem).where(StockItem.product_id == source_id)):
+        item.product_id = target_id
+    await db.flush()
+
+
 async def detach_customer(db: AsyncSession, customer_id: int) -> None:
     """A deleted customer leaves the issues, not a dangling id — SQLite runs no FK
     actions, and ``customers`` reuses ids, so the next customer would inherit them."""

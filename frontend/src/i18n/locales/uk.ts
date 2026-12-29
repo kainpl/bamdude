@@ -11044,6 +11044,7 @@ export default {
         attachment_removed: 'Видалено вкладення: {{filename}}',
         cover_changed: 'Змінено обкладинку',
         version_migrated: 'Завдання черги перенесено на нову версію файлу: перенесено {{moved}}, додано {{added}}, прибрано {{removed}}',
+        product_merged: 'Виріб «{{from}}» ({{from_code}}) злито з «{{to}}»',
         // spec workshop-order-issue, rule 24.
         kits_assembled: '{{product}}: зібрано комплектів під замовлення – {{units}}',
         goods_received: '{{product}}: оприбутковано на склад – {{units}}',

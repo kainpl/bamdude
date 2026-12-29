@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from backend.app.core.database import Base
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyTake
@@ -401,10 +401,19 @@ async def test_a_one_off_can_only_be_the_one_that_goes(twins):
     assert [one["code"] for one in (await twins.preview())["refusals"]] == ["first_not_catalogue"]
 
 
-async def test_a_part_that_is_not_counted(twins):
-    lid = await twins.db.get(ProductPart, twins.farm.parts["lid"])
+@pytest.mark.parametrize("why", ["ordered", "in stock", "was in stock"])
+async def test_a_part_that_is_not_counted(twins, why):
+    db = twins.db
+    lid = await db.get(ProductPart, twins.farm.parts["lid"])
     lid.qty_per_unit, lid.ignored = 0, True
-    await twins.db.commit()
+    if why != "ordered":
+        await db.execute(delete(ProjectLine).where(ProjectLine.id == twins.line.id))
+        await db.commit()
+        assert (await twins.preview())["refusals"] == []
+        await part_stock.move(db, part_id=twins.theirs["lid"], delta=2, reason="manual")
+        if why == "was in stock":  # its history has nowhere to go either
+            await part_stock.move(db, part_id=twins.theirs["lid"], delta=-2, reason="manual")
+    await db.commit()
     (refusal,) = (await twins.preview())["refusals"]
     assert refusal["code"] == "not_counted" and lid.name in refusal["message"]
 
