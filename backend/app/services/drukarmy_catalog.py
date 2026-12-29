@@ -52,7 +52,7 @@ from backend.app.services.drukarmy_reading import (
 )
 from backend.app.services.line_composition import Composition, composition, default_options, standard_per
 from backend.app.services.part_names import canonicalize, name_key
-from backend.app.services.product_composition import part_index
+from backend.app.services.product_composition import known_by, part_called, part_index
 from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
 from backend.app.utils.filename import MAX_FILENAME_BYTES, safe_path_component
 
@@ -60,8 +60,6 @@ _GROUP = {"uk": ("Варіант", "Варіант ДрукАрмії"), "en": (
 _NO_VARIANT = {"uk": "Без варіанта", "en": "No variant"}
 _OPTION_LENGTH = 128
 _NAME_LENGTH = 255
-#: DrukArmy's site puts a number before the name of a file saved from it. A size is shorter.
-_SAVED_AS = re.compile(r"^\d{5,}_")
 
 
 @dataclass(frozen=True)
@@ -242,11 +240,13 @@ class _Build:
             option = self.group.options[-1]
         else:
             option = next((option for option in self.group.options if option.id == row.option_id), None)
-            if option is None and self.group.id != self.da.group_id:
-                (value,) = self.facts.options
-                name = variant_name([DrukArmyOption(name=DrukArmyText(), value=value.value)], self.lang) or name
-                words = value_words(value)
-                option = next((option for option in self.group.options if variant_key(option.name) in words), None)
+            if option is None:
+                words = {variant_key(name)}
+                if self.group.id != self.da.group_id:
+                    (value,) = self.facts.options
+                    name = variant_name([DrukArmyOption(name=DrukArmyText(), value=value.value)], self.lang) or name
+                    words = value_words(value)
+                option = await self._called(words)
                 if option is not None:
                     here = [other.adopted for other in await self._variants_at(option.id)]
                     # BamDude made it, for another code of the product? Then it is no person's.
@@ -281,17 +281,30 @@ class _Build:
             return sorted(self.chosen)
         return self._ours_in_full() if self.option is not None else []
 
+    async def _called(self, words: set[str]) -> ProductVariantOption | None:
+        """The group's option of that name, unless it is another variant of this very code."""
+        for option in self.group.options:
+            if variant_key(option.name) in words and all(
+                other.da_product_id != self.da.id for other in await self._variants_at(option.id)
+            ):
+                return option
+        return None
+
     async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
         return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
 
     async def _group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The one the variant is in already, the person's own for its trait, BamDude's – the first there is."""
         ours = next((group for group in groups if group.id == self.da.group_id), None)
-        if not self.key or not self.da.adopted:
-            return ours
-        row = await self._variant_row(self.key)
-        there = next((group for group in groups if row.option_id in {option.id for option in group.options}), None)
-        return there or await self._persons_group(groups) or ours
+        linked = await self.db.scalar(
+            select(DrukArmyVariant.option_id).where(
+                DrukArmyVariant.da_product_id == self.da.id, DrukArmyVariant.set_key == self.key
+            )
+        )
+        there = next((group for group in groups if linked in {option.id for option in group.options}), None)
+        if there is not None or not self.key or not self.da.adopted:
+            return there or ours
+        return await self._persons_group(groups) or ours
 
     async def _persons_group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The person's own group for the trait DrukArmy's variant differs by. Of several traits none is
@@ -362,7 +375,7 @@ class _Build:
             if file.printable and self.da.adopted and (row is None or row.part_id not in self.parts):
                 part = self._persons_part(file.da_name)
             if row is None:
-                name = self._library_name(file.da_name, taken - (_keys(part) if part else set()))
+                name = self._library_name(file.da_name, taken - (known_by(part) if part else set()))
                 taken.add(_key(name))
                 row = DrukArmyProductFile(da_product_id=self.da.id, da_created_at=file.created_at, library_name=name)
                 self.db.add(row)
@@ -370,7 +383,7 @@ class _Build:
             if part is not None:
                 row.part_id = part.id
                 self.by_name.add(part.id)
-                if (key := _key(row.library_name)) not in _keys(part):
+                if (key := _key(row.library_name)) not in known_by(part):
                     part.aliases = [*(part.aliases or [part.name_key]), key]
             row.da_name, row.printable = file.da_name, file.printable
             if not file.printable:
@@ -415,12 +428,7 @@ class _Build:
         key = _key(_on_disk(*_split(da_name)))
         answered = {row.part_id for row in self.rows}
         free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
-        exact = next((part for part in free if key in _keys(part)), None)
-        if exact is not None:
-            return exact
-        names = {key, key.rpartition(".")[0]} - {""}  # a slicer may leave the ending out
-        fit = [part for part in free if names & {_SAVED_AS.sub("", known) for known in _keys(part)}]
-        return fit[0] if len(fit) == 1 else None
+        return part_called(free, [key])
 
     async def _take_parts(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
         """Every printable file's part, its count and its print parameters."""
@@ -654,10 +662,6 @@ async def _parts(db: AsyncSession, product_id: int) -> Iterable[ProductPart]:
 def _key(library_name: str) -> str:
     """What a print of the file is recognised by on a plate."""
     return name_key(canonicalize(library_name))
-
-
-def _keys(part: ProductPart) -> set[str]:
-    return {part.name_key, *(part.aliases or ())}
 
 
 def _bare(name: str | None) -> str:
