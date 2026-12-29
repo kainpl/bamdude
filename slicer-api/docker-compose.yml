@@ -74,8 +74,8 @@ services:
       context: https://github.com/kainpl/orca-slicer-api.git#bamdude/profile-resolver
       dockerfile: Dockerfile
       args:
-        ORCA_VERSION: "${ORCA_VERSION:-2.5.4}"
-    image: bamdude-orca-slicer-api:orca${ORCA_VERSION:-2.5.4}
+        ORCA_VERSION: "${ORCA_VERSION:-2.5.5}"
+    image: bamdude-orca-slicer-api:orca${ORCA_VERSION:-2.5.5}
     container_name: orca-slicer-api
     restart: unless-stopped
     ports:

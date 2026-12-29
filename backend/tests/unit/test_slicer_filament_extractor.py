@@ -24,7 +24,7 @@ DATA = ROOT / "frontend" / "src" / "data" / "slicer"
 SLICERS = {
     # data folder: (checkout under references/, release tag the sidecar runs)
     "bambu_studio": ("BambuStudio", "v02.09.02.65"),
-    "orcaslicer": ("OrcaSlicer", "v2.5.4"),
+    "orcaslicer": ("OrcaSlicer", "v2.5.5"),
 }
 SOURCES = ("src/libslic3r", "src/slic3r/GUI/Tab.cpp")
 

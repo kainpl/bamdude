@@ -52,10 +52,10 @@ CATALOGS = {
     "orcaslicer": Catalog(
         name="OrcaSlicer",
         repo="OrcaSlicer/OrcaSlicer",
-        tag="v2.5.4",
-        commit="74449c731fb5ebcbb13dd950aa2016feef83a76c",
+        tag="v2.5.5",
+        commit="3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a",
         path="localization/i18n/uk/OrcaSlicer_uk.po",
-        sha256="9b36e4d700fc0bc8559b3653a9373c0e028038b1a46c50dab0ceaf4b49116468",
+        sha256="77a0bcb3245d6295728d928902d2cee32b89cf743cd6f557bcccdbd50f100ada",
     ),
     "bambu_studio": Catalog(
         name="Bambu Studio",

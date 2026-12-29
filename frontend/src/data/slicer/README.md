@@ -8,7 +8,7 @@ slicer: the two name, bound, group and translate their options differently.
 | Folder | Slicer | Release (tag, commit) |
 |---|---|---|
 | `bambu_studio/` | Bambu Studio | `v02.09.02.65`, `7aff212e8ab491fb29065973e65de5e5fe0918b8` |
-| `orcaslicer/` | OrcaSlicer | `v2.5.4`, `74449c731fb5ebcbb13dd950aa2016feef83a76c` |
+| `orcaslicer/` | OrcaSlicer | `v2.5.5`, `3c88cf761ea11187b6b7fb48b2e0dd85ddf8a49a` |
 
 Each holds:
 
@@ -213,7 +213,7 @@ python scripts/sync_slicer_translations.py --slicer bambu_studio --catalog <dir>
 again from a `references/BambuStudio` or `references/OrcaSlicer` checkout beside
 the repository, when there is one, and compares it with the committed files.
 
-OrcaSlicer is the same with tag `v2.5.4`, `localization/i18n/uk` in the archive,
+OrcaSlicer is the same with tag `v2.5.5`, `localization/i18n/uk` in the archive,
 `--out frontend/src/data/slicer/orcaslicer` and `--slicer orcaslicer --catalog
 <dir>/localization/i18n/uk/OrcaSlicer_uk.po`. Without `--catalog` the sync script
 downloads the pinned catalogue and checks its SHA-256.
@@ -235,7 +235,7 @@ AGPL-3.0 licence, the licence of BamDude:
 | Slicer | Catalogue | SHA-256 |
 |---|---|---|
 | Bambu Studio | `bbl/i18n/uk/BambuStudio_uk.po` | `867ba09d0df5148b134067e5146e7a032dbc0bb5551f514df2df825578a5949b` |
-| OrcaSlicer | `localization/i18n/uk/OrcaSlicer_uk.po` | `9b36e4d700fc0bc8559b3653a9373c0e028038b1a46c50dab0ceaf4b49116468` |
+| OrcaSlicer | `localization/i18n/uk/OrcaSlicer_uk.po` | `77a0bcb3245d6295728d928902d2cee32b89cf743cd6f557bcccdbd50f100ada` |
 
 Neither slicer borrows the other's catalogue: their words differ (Bambu Studio's
 sparse infill is «Розріджене», OrcaSlicer's «Часткове»; Bambu Studio's prime

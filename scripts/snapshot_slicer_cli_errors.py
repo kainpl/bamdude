@@ -8,7 +8,7 @@ constant name (``services/slicer_cli_refusals``), so it keeps both, per slicer,
 at the tags the sidecar builds (``slicer-api/.env.example``):
 
     {"bambu": {"tag": "v02.09.02.65", "errors": {"-1": {"name": "CLI_ENVIRONMENT_ERROR", "text": "…"}}},
-     "orca": {"tag": "v2.5.4", "errors": {…}}}
+     "orca": {"tag": "v2.5.5", "errors": {…}}}
 
 Read from the reference checkouts with ``git show <tag>:<path>``, never their
 working trees. Only numbers the table names are kept: a ``#define`` the table

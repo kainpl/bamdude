@@ -209,7 +209,7 @@
     }
   },
   "orca": {
-    "tag": "v2.5.4",
+    "tag": "v2.5.5",
     "errors": {
       "0": {
         "name": "CLI_SUCCESS",
