@@ -19,8 +19,10 @@ from backend.app.services.local_slicer.windows_acl import replaceable_by
 from backend.app.services.slicer_routing import SlicerKind
 
 EXECUTABLE: dict[SlicerKind, str] = {"bambu_studio": "bambu-studio.exe", "orcaslicer": "orca-slicer.exe"}
-#: The oldest release the slicing service's end-to-end tests pass with.
-MIN_VERSION: dict[SlicerKind, tuple[int, ...]] = {"bambu_studio": (2, 0), "orcaslicer": (2, 3)}
+#: Older ones are not offered. OrcaSlicer: the slicing service's end-to-end tests pass with 2.4.0 and fail with 2.3.2.
+#: Bambu Studio: 2.9.1 passes and is the oldest build for Windows its publisher still gives out; 1.x is left out
+#: because its command line has no nozzle options (``filament_map``, ``nozzle_volume_type``).
+MIN_VERSION: dict[SlicerKind, tuple[int, ...]] = {"bambu_studio": (2, 0), "orcaslicer": (2, 4)}
 
 _UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
 # The version goes into a folder's name and a download's address.
