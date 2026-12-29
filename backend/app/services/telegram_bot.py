@@ -680,6 +680,8 @@ async def stop_telegram_bot_bounded(timeout: float = 15.0) -> None:
 async def restart_telegram_bot() -> None:
     """Restart the Telegram bot (stop if running, then start with fresh config)."""
     logger.info("Restarting Telegram bot...")
+    # Before the wait for the lock: a refusal of the old token must not be read as the new one's.
+    _statuses.clear()
     # One acquisition across both halves. Released in between, the module
     # briefly holds no bot at all — and a start let in there builds one that
     # this restart's own start then duplicates.

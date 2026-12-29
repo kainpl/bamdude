@@ -64,6 +64,19 @@ class Failure:
         return {f"failure_{field.name}": getattr(self, field.name) for field in fields(self)}
 
 
+def shown(row: Any) -> dict[str, Any]:
+    """What the API tells of the failure of a channel or a chat: nothing once it is over."""
+    failure = Failure.of(row)
+    if not failure.open:
+        failure = Failure()
+    return {
+        "failing_since": failure.since,
+        "failure_last_at": failure.last_at,
+        "failure_kind": failure.kind,
+        "failure_reason": failure.reason,
+    }
+
+
 def step(
     failure: Failure, *, now: datetime, enabled: bool = True, bot: BotFact | None = None
 ) -> tuple[Failure, Tell | None]:
@@ -230,6 +243,76 @@ async def _record_chats(db: AsyncSession, provider_id: int, delivery: Delivery, 
         if was is not None:
             state = _delivered(was, now) if chat.ok else _lost(was, _reason(chat.reason, chat.cause), now)
             await _write(db, TelegramChat, chat.row_id, was, state)
+
+
+# ── What a person's own doors change ──────────────────────────────────────────
+#
+# Nobody is told of these: the person is at the page. None of them commits.
+
+
+async def _clear(db: AsyncSession, owner: Owner, *conditions: ColumnElement[bool], keep_notice: bool = False) -> None:
+    cleared = Failure().columns()
+    if keep_notice:
+        del cleared["failure_notified_at"]
+    await db.execute(
+        update(owner)
+        .where(*conditions)
+        .values(**cleared, updated_at=owner.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def tested(db: AsyncSession, provider_id: int, delivery: Delivery, *, sent_config: str) -> None:
+    """A test message of a saved channel that came through ends what it proves over; one that did not says nothing."""
+    if delivery.outcome != "delivered":
+        return
+    if not await hold(db, provider_id, NotificationProvider.config == sent_config):
+        return
+    await _messages_get_through(db, provider_id)
+    for chat in sorted(delivery.chats, key=lambda chat: chat.row_id):
+        if chat.ok:
+            await _chat_is_reached(db, chat.row_id, chat.chat_id)
+
+
+async def chat_tested(db: AsyncSession, provider_id: int, row_id: int, chat_id: int) -> None:
+    """A test message of one chat came through: Telegram took it with the channel's token."""
+    if await hold(db, provider_id):
+        row = await db.execute(
+            select(*_state_columns(NotificationProvider)).where(NotificationProvider.id == provider_id)
+        )
+        was = Failure.of(row.mappings().one())
+        if was.open and was.kind == "delivery":
+            # The card has no newer success to hide the old error behind.
+            await _forget_old_error(db, provider_id, was)
+        await _messages_get_through(db, provider_id)
+        await _chat_is_reached(db, row_id, chat_id)
+
+
+async def _messages_get_through(db: AsyncSession, provider_id: int) -> None:
+    # The bot's own failure is ended by the bot alone.
+    model = NotificationProvider
+    await _clear(db, model, model.id == provider_id, model.failure_kind == "delivery", keep_notice=True)
+
+
+async def _chat_is_reached(db: AsyncSession, row_id: int, chat_id: int) -> None:
+    await _clear(db, TelegramChat, TelegramChat.id == row_id, TelegramChat.chat_id == chat_id, keep_notice=True)
+
+
+async def reset_channel(db: AsyncSession, provider_id: int) -> None:
+    """Other settings, another type, switched off or on: what was known, and the six hours, were about the old ones."""
+    await _clear(db, NotificationProvider, NotificationProvider.id == provider_id)
+    await _clear(db, TelegramChat, TelegramChat.provider_id == provider_id)
+    _silent_looks.pop(provider_id, None)
+
+
+async def reset_channels_of_type(db: AsyncSession, provider_type: str) -> None:
+    """The service all channels of one type share was moved. For a type whose channels have no chats."""
+    await _clear(db, NotificationProvider, NotificationProvider.provider_type == provider_type)
+
+
+async def reset_chat(db: AsyncSession, row_id: int) -> None:
+    """A chat was switched off or on."""
+    await _clear(db, TelegramChat, TelegramChat.id == row_id)
 
 
 # ── The review ────────────────────────────────────────────────────────────────

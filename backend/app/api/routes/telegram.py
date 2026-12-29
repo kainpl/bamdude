@@ -23,6 +23,7 @@ from backend.app.schemas.telegram import (
     TelegramChatResponse,
     TelegramChatUpdate,
 )
+from backend.app.services import channel_failures
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ def _to_response(chat: TelegramChat) -> TelegramChatResponse:
         quiet_hours_end=chat.quiet_hours_end,
         progress_min_duration_minutes=chat.progress_min_duration_minutes,
         printer_ids=chat.printer_ids,
+        **channel_failures.shown(chat),
         created_at=chat.created_at,
         updated_at=chat.updated_at,
     )
@@ -334,8 +336,11 @@ async def update_chat(
         if invalid:
             raise HTTPException(400, f"Invalid event types: {', '.join(invalid)}")
 
+    was_active = chat.is_active
     for key, value in update_data.items():
         setattr(chat, key, value)
+    if chat.is_active != was_active:
+        await channel_failures.reset_chat(db, chat_db_id)
 
     await db.commit()
     await db.refresh(chat)
@@ -371,10 +376,15 @@ async def test_chat(
     from backend.app.services.telegram_bot import send_message
 
     text = escape_md("Test message from BamDude. If you see this, the chat is connected!")
+    provider_id, chat_id = chat.provider_id, chat.chat_id
+    # No transaction over the network: what is written below starts one of its own.
+    await db.commit()
     # As the chat's own bot: no other bot can reach it (m180).
-    ok = await send_message(chat.provider_id, chat.chat_id, f"\u2705 {text}")
+    ok = await send_message(provider_id, chat_id, f"\u2705 {text}")
     if not ok:
         raise HTTPException(500, "Failed to send message. Is the bot running?")
+    await channel_failures.chat_tested(db, provider_id, chat_db_id, chat_id)
+    await db.commit()
 
     return {"status": "sent"}
 

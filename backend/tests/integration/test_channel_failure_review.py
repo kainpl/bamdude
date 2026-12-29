@@ -193,6 +193,17 @@ class TestOneChannel:
         assert await farm.told() == []
         assert (await farm.state(phone))["failure_since"] is None
 
+    async def test_a_wrong_address_corrected_to_another_wrong_one_is_told_at_once(self, farm, async_client):
+        phone = await farm.channel()
+        await farm.sent(phone, OFFLINE, 0)
+        await farm.look(1)
+        other = {"config": {"server": "https://ntfy.sh", "topic": "other"}}
+        assert (await async_client.patch(f"/api/v1/notifications/{phone}", json=other)).status_code == 200
+        await farm.look(2)
+        await farm.sent(phone, SERVER_ERROR, 5)
+        await farm.look(6)
+        assert [kind for kind, *_ in await farm.told()] == [FAILED, FAILED]
+
     async def test_settings_saved_during_the_look_leave_it_to_the_next_one(self, farm, monkeypatch):
         bot = await farm.bot()
         farm.bots[bot] = BotStatus("refused", "Unauthorized")

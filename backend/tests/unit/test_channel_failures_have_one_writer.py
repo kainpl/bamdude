@@ -14,13 +14,8 @@ from backend.app.models.telegram_chat import TelegramChat
 
 APP = Path(__file__).resolve().parents[2] / "app"
 WRITER = APP / "services" / "channel_failures.py"
-# What the API shows of the state under the columns' own names: read there, never written.
-SHOWN = {
-    APP / "api" / "routes" / "notifications.py",
-    APP / "api" / "routes" / "telegram.py",
-    APP / "schemas" / "notification.py",
-    APP / "schemas" / "telegram_chat.py",
-}
+# Three of the names are the API's too: its schema declares them.
+SCHEMA = APP / "schemas" / "notification.py"
 STATE = {name for name in vars(ChannelFailureColumns) if name.startswith("failure_")}
 COLUMNS = STATE - {"failure_reason"}
 
@@ -33,13 +28,11 @@ def _targets(node: ast.AST) -> list[ast.expr]:
     return []
 
 
-def _writes(source: str, *, shown: bool = False) -> list[int]:
+def _writes(source: str) -> list[int]:
     hits = []
     for node in ast.walk(ast.parse(source)):
         if any(isinstance(target, ast.Attribute) and target.attr in COLUMNS for target in _targets(node)):
             hits.append(node.lineno)
-        if shown:
-            continue
         if isinstance(node, ast.Call) and any(keyword.arg in COLUMNS for keyword in node.keywords):
             hits.append(node.lineno)
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and any(c in node.value for c in COLUMNS):
@@ -56,9 +49,9 @@ def test_the_state_is_six_columns_of_both_rows():
 def test_nobody_else_writes_the_failure_state():
     found = {}
     for path in APP.rglob("*.py"):
-        if path == WRITER or path.name in ("channel_failure.py", "m337_notification_channel_failures.py"):
+        if path in (WRITER, SCHEMA) or path.name in ("channel_failure.py", "m337_notification_channel_failures.py"):
             continue
-        if hits := _writes(path.read_text(encoding="utf-8"), shown=path in SHOWN):
+        if hits := _writes(path.read_text(encoding="utf-8")):
             found[path.relative_to(APP).as_posix()] = hits
     assert not found, f"write the failure state through services/channel_failures.py: {found}"
 

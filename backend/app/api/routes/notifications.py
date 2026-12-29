@@ -29,12 +29,14 @@ from backend.app.schemas.notification import (
     NotificationTestResponse,
     ProviderEventInfo,
 )
+from backend.app.services import channel_failures
 from backend.app.services.notification_credentials import (
     config_dict,
     provider_projection,
     resolve_provider_config,
     safe_provider_message,
 )
+from backend.app.services.notification_delivery import Delivery
 from backend.app.services.notification_events import EVENT_CATALOG, catalog_rows, events_of_flag
 from backend.app.services.notification_service import notification_service
 from backend.app.services.notify_client import NotifyError, notify_credentials
@@ -150,6 +152,7 @@ def _provider_to_dict(provider: NotificationProvider) -> dict:
         "last_error_at": provider.last_error_at,
         "bot_state": bot.state if bot else None,
         "bot_error": safe_provider_message(bot.error, provider.provider_type, config) if bot and bot.error else None,
+        **channel_failures.shown(provider),
         # Timestamps
         "created_at": provider.created_at,
         "updated_at": provider.updated_at,
@@ -347,7 +350,7 @@ async def test_all_notification_providers(
         .execution_options(populate_existing=True)
     )
     providers = result.scalars().all()
-    frozen = [(p.id, p.name, p.provider_type, config_dict(p.config)) for p in providers]
+    frozen = [(p.id, p.name, p.provider_type, p.config) for p in providers]
     await db.commit()
 
     if not providers:
@@ -357,11 +360,15 @@ async def test_all_notification_providers(
     success_count = 0
     failed_count = 0
 
-    for provider_id, provider_name, provider_type, config in frozen:
-        success, message = await notification_service.send_test_notification(
-            provider_type, config, db, provider_id=provider_id
+    for provider_id, provider_name, provider_type, stored in frozen:
+        config = config_dict(stored)
+        delivery = Delivery.of(
+            await notification_service.send_test_notification(provider_type, config, db, provider_id=provider_id)
         )
+        success, message = delivery
         message = safe_provider_message(message, provider_type, config)
+        await db.commit()  # what the message was built from was read before the network
+        await channel_failures.tested(db, provider_id, delivery, sent_config=stored)
         provider = await db.get(NotificationProvider, provider_id)
 
         # Update provider status
@@ -760,6 +767,13 @@ async def update_notification_provider(
     if not collision_was_already_present:
         await _refuse_a_second_row_behind_one_token(db, provider)
 
+    if (provider.provider_type, config_dict(provider.config), bool(provider.enabled)) != (
+        old_provider_type,
+        old_config,
+        old_enabled,
+    ):
+        await channel_failures.reset_channel(db, provider_id)
+
     if old_provider_type == "notify":
         effective_config = config_dict(provider.config)
         remove_widgets = (
@@ -838,6 +852,8 @@ async def delete_notification_provider(
     if provider.provider_type == "telegram":
         from backend.app.models.telegram_chat import TelegramChat
 
+        # The channel's row before its chats, as the minute review takes them.
+        await channel_failures.hold(db, provider.id)
         removed_chats = (
             await db.execute(delete(TelegramChat).where(TelegramChat.provider_id == provider.id))
         ).rowcount or 0
@@ -925,10 +941,13 @@ async def test_notification_provider(
         raise HTTPException(status_code=404, detail="Notification provider not found")
 
     config = config_dict(provider.config)
-    kind = provider.provider_type
+    kind, stored = provider.provider_type, provider.config
     await db.commit()
-    success, message = await notification_service.send_test_notification(kind, config, db, provider_id=provider_id)
+    delivery = Delivery.of(await notification_service.send_test_notification(kind, config, db, provider_id=provider_id))
+    success, message = delivery
     message = safe_provider_message(message, kind, config)
+    await db.commit()  # what the message was built from was read before the network
+    await channel_failures.tested(db, provider_id, delivery, sent_config=stored)
 
     # Update provider status
     if success:
