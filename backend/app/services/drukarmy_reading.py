@@ -43,6 +43,20 @@ type Report = tuple[int | None, str]
 
 
 @dataclass(frozen=True)
+class Parcel:
+    """A report of a take, as the take's list has it. What people wrote about it is not read."""
+
+    number: int
+    code: str | None
+    waybill: str | None
+    method: str
+    quantity: int  # what was accepted of it, once it is rated
+    quality: str | None  # None – not rated yet
+    status: str | None  # where the parcel is, in DrukArmy's words
+    created_at: datetime | None
+
+
+@dataclass(frozen=True)
 class TakeFacts:
     take_id: int
     state: str
@@ -68,6 +82,7 @@ class TakeFacts:
     verdict: DrukArmyText  # why the curator refused them, without markup
     request_state: str | None
     reports: Mapping[int, Report]
+    parcels: tuple[Parcel, ...] | None  # None – these are the stored numbers, and nothing is said of its reports
 
 
 @dataclass(frozen=True)
@@ -133,6 +148,28 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
             for entry in map(_dict, _list(raw.get("fulfillment_reports")))
             if (number := _int(entry.get("id"))) is not None
         },
+        parcels=tuple(
+            _parcel(number, entry)
+            for entry in map(_dict, _list(raw.get("fulfillment_reports")))
+            if (number := _int(entry.get("id"))) is not None
+        ),
+    )
+
+
+def _parcel(number: int, raw: dict[str, Any]) -> Parcel:
+    def said(name: str, limit: int) -> str | None:
+        return (_str(raw.get(name)) or "")[:limit] or None
+
+    quality = said("quality", 32)
+    return Parcel(
+        number=number,
+        code=said("code", 64),
+        waybill=said("ttn", 255),
+        method=said("shipping_method", 32) or "np",
+        quantity=_int(raw.get("quantity_sent")) or 0,
+        quality=quality if quality != "unknown" else None,
+        status=said("ttn_status", 255),
+        created_at=_second(raw.get("created_at")),
     )
 
 

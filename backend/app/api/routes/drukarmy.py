@@ -20,6 +20,11 @@
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
     POST /drukarmy/orders/{id}/files  load what is missing of its files
+    POST /drukarmy/orders/{id}/reports  report a dispatch note of it that has no report
+    POST /drukarmy/reports/{id}/retry   send a report that did not go once more
+    POST /drukarmy/reports/{id}/change  send it with what is said now
+    POST /drukarmy/reports/{id}/drop    leave its dispatch note without a report
+    POST /drukarmy/reports/{id}/answer  is the report made on the site this one
     GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
     POST /drukarmy/orders/{id}/photos  add one
     GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
@@ -28,7 +33,8 @@
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
-``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s and ``services/drukarmy_photos``'s.
+``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_reports``'s and
+``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
@@ -74,11 +80,18 @@ from backend.app.schemas.drukarmy import (
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
 )
+from backend.app.schemas.drukarmy_report import (
+    DrukArmyNoteReport,
+    DrukArmyReportAnswer,
+    DrukArmyReportChange,
+    DrukArmyReportRef,
+)
 from backend.app.services import (
     drukarmy_catalog,
     drukarmy_connection,
     drukarmy_folders,
     drukarmy_photos,
+    drukarmy_reports,
     drukarmy_requests,
     drukarmy_sync,
     drukarmy_takes,
@@ -337,7 +350,12 @@ async def read_order(
     if await drukarmy_sync.held(db):  # whose account it is may be a question to DrukArmy as well
         await drukarmy_takes.taken_by(db, user.id, project_id)
     else:
-        await drukarmy_sync.settle(db, await drukarmy_takes.own_take(db, user, project_id))
+        take_id = await drukarmy_takes.own_take(db, user, project_id)
+        try:
+            await drukarmy_sync.settle(db, take_id, by_person=True)
+        except HTTPException as e:
+            if drukarmy_connection.code_of(e) != "drukarmy_busy":  # its photos are going there now
+                raise
     return await _block(request, db, project_id, user)
 
 
@@ -395,7 +413,7 @@ async def load_order_files(
     return await _block(request, db, project_id, actor.user)
 
 
-# --- The photos of the batch --------------------------------------------------------
+# --- Its parcels ----------------------------------------------------------------------
 
 
 async def _shipper(
@@ -405,6 +423,51 @@ async def _shipper(
 ) -> User:
     """Whoever may issue the order's goods, not only who took the request."""
     return _a_person(current_user)
+
+
+@router.post("/orders/{project_id}/reports", response_model=DrukArmyReportRef)
+async def report_note(
+    project_id: Number, wanted: DrukArmyNoteReport, db: AsyncSession = Depends(get_db), user: User = Depends(_shipper)
+):
+    """Report a dispatch note that has no report, or one that was not to have it."""
+    report_id = await drukarmy_sync.report_note(db, project_id, wanted.issue_id, wanted, actor=user)
+    await drukarmy_sync.hurry(db, report_id)
+    return DrukArmyReportRef(report_id=report_id)
+
+
+@router.post("/reports/{report_id}/retry", status_code=204)
+async def retry_report(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Send a report that did not go once more, as it is."""
+    await drukarmy_reports.retry(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/change", status_code=204)
+async def change_report(
+    report_id: Number, wanted: DrukArmyReportChange, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """Send it with what is said now; ``waybill`` corrects the dispatch note as well."""
+    await drukarmy_reports.change(db, report_id, wanted)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/drop", status_code=204)
+async def drop_report(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Leave its dispatch note without a report; the ones after it go on."""
+    await drukarmy_reports.drop(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/answer", status_code=204)
+async def answer_report(
+    report_id: Number, said: DrukArmyReportAnswer, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """Whether the report made on PrintArmy's site is this one: if not, this one is sent."""
+    await drukarmy_reports.answer(db, report_id, said)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+# --- The photos of the batch --------------------------------------------------------
 
 
 @router.get("/orders/{project_id}/photos", response_model=list[DrukArmyPhotoOut])

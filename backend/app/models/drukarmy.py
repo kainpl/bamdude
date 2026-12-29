@@ -234,6 +234,10 @@ class DrukArmyTake(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
+#: A report in one of these goes nowhere any more: DrukArmy has it, or its person gave it up.
+FINISHED_REPORTS = ("there", "dropped")
+
+
 class DrukArmyReport(Base):
     """A parcel sent for a take: BamDude's own dispatch note told to DrukArmy, or one made on its site.
 
@@ -265,12 +269,15 @@ class DrukArmyReport(Base):
     # --- how it went ---
     #: ``waiting`` · ``asking`` (a person: is it this one?) · ``refused`` · ``there`` · ``dropped``.
     state: Mapped[str] = mapped_column(String(8), nullable=False)
-    #: The last sending and the waybill it went with; written before it goes out.
+    #: The last sending whose outcome is not known and the waybill it went with: written before it goes out,
+    #: and put back when nothing got there.
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     sent_waybill: Mapped[str | None] = mapped_column(String(WAYBILL_MAX), nullable=True)
     try_after: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     #: Why it does not go: an English sentence of our own.
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: While ``asking``: the number of the report there that may be this one.
+    asks: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     #: What its person was told of already.
     told: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # --- the report there, as last read ---
@@ -282,7 +289,6 @@ class DrukArmyReport(Base):
     parcel: Mapped[str | None] = mapped_column(String(255), nullable=True)
     quality: Mapped[str | None] = mapped_column(String(32), nullable=True)
     accepted: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # --- one waybill in two places ---
     #: The last one both sides had; "" – none on either. NULL – never compared.
     agreed_waybill: Mapped[str | None] = mapped_column(String(255), nullable=True)

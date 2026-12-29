@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_
 
 from backend.app.models.stock_issue import WAYBILL_MAX
 from backend.app.schemas.archive import ArchivePartDefective, ArchivePartRow
+from backend.app.schemas.drukarmy_report import DrukArmyReportIn
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.plate_fit import PlateFitConfirmation
@@ -1173,6 +1174,8 @@ class FulfilmentIn(BaseModel):
     #: ``order_document_since``), so pressing again after a lost answer issues nothing twice.
     #: Absent – not asked.
     seen: DocumentsSeen | None = None
+    #: The order was made of a PrintArmy request: tell it of this dispatch note. Persons only.
+    report: DrukArmyReportIn | None = None
 
 
 class PartStateOut(BaseModel):
@@ -1249,6 +1252,8 @@ class FulfilmentOut(BaseModel):
     issue_code: str | None = None
     #: WS-13 E6 H03: the units the sealed note carries (``issue.units``); None without an issue.
     issue_units: int | None = None
+    #: The note's report to PrintArmy, on its way now; None – it is not told of this note.
+    report_id: int | None = None
     #: The write-off act this batch opened, «WO-0007»; None when it wrote nothing off.
     write_off_id: int | None = None
     write_off_code: str | None = None

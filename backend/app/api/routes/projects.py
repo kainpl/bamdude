@@ -182,6 +182,7 @@ from backend.app.services import (
     archive_parts,
     combination_gate,
     drukarmy_photos,
+    drukarmy_sync,
     drukarmy_takes,
     farm_forecast,
     filament_needs,
@@ -1762,6 +1763,8 @@ async def fulfil_order(
     if data.recipient.save_as_contact:
         # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
         await ensure(creds, Permission.CUSTOMERS_UPDATE)
+    if data.report is not None and current_user is None:
+        raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
     requests = []
     for line in data.lines:
@@ -1814,14 +1817,21 @@ async def fulfil_order(
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     issue, act = done.issue, done.write_off
-    return FulfilmentOut(
-        order=await _response(db, project.id),
+    report = None
+    if data.report is not None:  # written with the note, or neither
+        report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)
+    out = FulfilmentOut(
+        order=await _response(db, project_id),
         write_off_id=act.id if act is not None else None,
         write_off_code=code_for("write_off", act.id) if act is not None else None,
         issue_id=issue.id if issue is not None else None,
         issue_code=code_for("dispatch_note", issue.id) if issue is not None else None,
         issue_units=issue.units if issue is not None else None,
+        report_id=report.id if report is not None else None,
     )
+    if report is not None:
+        await drukarmy_sync.hurry(db, report.id)
+    return out
 
 
 @router.get("/{project_id}/stock-offers", response_model=list[StockOfferOut])

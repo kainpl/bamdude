@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
 from backend.app.core.database import take_write_lock
-from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyReport
+from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyPhoto, DrukArmyReport
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import DrukArmyPhotoOut
@@ -55,9 +55,6 @@ MAX_PHOTO_PIXELS = 40_000_000
 MAX_WAITING = 30
 SIDE, SMALL_SIDE = 2000, 480
 DECODES_AT_ONCE = 2
-
-#: A report in one of these needs its photos no more.
-FINISHED = ("there", "dropped")
 
 _DECODERS = ("PNG", "JPEG", "WEBP")
 _STORED_NAME = re.compile(r"[0-9a-f]{32}\.jpg\Z")
@@ -302,7 +299,7 @@ def _out(photo: DrukArmyPhoto, state: str | None) -> DrukArmyPhotoOut:
         width=photo.width,
         height=photo.height,
         report_id=photo.report_id,
-        removable=state is None or state in FINISHED,
+        removable=state is None or state in FINISHED_REPORTS,
         created_at=photo.created_at,
     )
 
@@ -417,6 +414,14 @@ async def _locked(db: AsyncSession, *where) -> list[DrukArmyPhoto]:
     )
 
 
+async def pictures(db: AsyncSession, report_id: int) -> list[Path]:
+    """What goes to DrukArmy with a report, in the order it was added."""
+    rows = await db.scalars(
+        select(DrukArmyPhoto.stored_name).where(DrukArmyPhoto.report_id == report_id).order_by(DrukArmyPhoto.id)
+    )
+    return [_paths(name)[0] for name in rows]
+
+
 async def bind(db: AsyncSession, report_id: int, photo_ids: Sequence[int], project_id: int | None) -> None:
     """Make these, and only these, the photos of a report. Its own and the order's free ones may be chosen.
     The caller commits; it holds the report's row or has just made it."""
@@ -469,7 +474,7 @@ async def delete(db: AsyncSession, photo_id: int) -> None:
         if not found:
             raise HTTPException(404, "Photo not found")
         state = await db.scalar(select(DrukArmyReport.state).where(DrukArmyReport.id == found[0].report_id))
-        if state is not None and state not in FINISHED:
+        if state is not None and state not in FINISHED_REPORTS:
             raise HTTPException(409, "PrintArmy does not have the report of this photo yet")
         await _remove(db, found)
         await db.commit()
@@ -487,7 +492,7 @@ async def forget_project(db: AsyncSession, project_id: int) -> None:
         .order_by(DrukArmyReport.id)
         .with_for_update()
     )
-    on_their_way = {report_id for report_id, state in reports if state not in FINISHED}
+    on_their_way = {report_id for report_id, state in reports if state not in FINISHED_REPORTS}
     photos = await _locked(db, DrukArmyPhoto.project_id == project_id)
     kept = [photo.id for photo in photos if photo.report_id in on_their_way]
     await db.execute(update(DrukArmyPhoto).where(DrukArmyPhoto.id.in_(kept)).values(project_id=None))

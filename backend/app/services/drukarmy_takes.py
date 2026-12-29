@@ -33,7 +33,8 @@ import asyncio
 import logging
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, NoReturn
@@ -45,7 +46,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.i18n import current_language
 from backend.app.models.customer import Customer
-from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.drukarmy import (
+    FINISHED_REPORTS,
+    DrukArmyProduct,
+    DrukArmyProductFile,
+    DrukArmyReport,
+    DrukArmyTake,
+    DrukArmyVariant,
+)
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
@@ -103,6 +111,8 @@ _PRIORITIES = {"low": "low", "high": "high", "urgent": "urgent"}  # their medium
 OVER = ("cancelled", "fulfilled")
 # A write whose answer was lost may still be carried out for so long.
 _LANDS_WITHIN = timedelta(hours=1)
+# The photos of a parcel go for minutes; whoever presses something meanwhile waits so many seconds.
+_PATIENCE = 20.0
 
 # Who is taking what right now, in this process: (person, request).
 _RUNNING: set[tuple[int, int]] = set()
@@ -126,6 +136,22 @@ def lock(take_id: int) -> asyncio.Lock:
     return _LOCKS.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary()).setdefault(
         take_id, asyncio.Lock()
     )
+
+
+@asynccontextmanager
+async def lock_soon(take_id: int) -> AsyncIterator[None]:
+    """The same for a person, who is told when it takes long. With no transaction open."""
+    mine = lock(take_id)
+    try:
+        await asyncio.wait_for(mine.acquire(), _PATIENCE)
+    except TimeoutError:
+        raise _refusal(
+            409, "drukarmy_busy", "BamDude is sending PrintArmy a parcel of this take. Try again in a minute."
+        ) from None
+    try:
+        yield
+    finally:
+        mine.release()
 
 
 # --- Taking ------------------------------------------------------------------------------
@@ -360,7 +386,8 @@ async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, 
 async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
     itself tells what became of it."""
-    async with lock(take_id):
+    await db.commit()
+    async with lock_soon(take_id):
         await _same_account(db, user, await of_take(db, take_id))
         facts = await _refuse(db, user, take_id)
     if facts.state == "fulfilled":
@@ -470,6 +497,7 @@ async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datet
             shipped=row.shipped,
             request_state=row.request_state,
             reports=_known_reports(row) or {},
+            parcels=None,
         )
         await db.commit()
         return Reading(before, newer)
@@ -619,7 +647,8 @@ async def order(
 ) -> int:
     """Make the order of a take, whole or not at all; its number. A take that has a live order is
     answered by that one. Its files come after it, with ``authority`` – the person's."""
-    async with lock(take_id):
+    await db.commit()
+    async with lock_soon(take_id):
         return await _order(db, actor, take_id, wish, authority, from_stock)
 
 
@@ -635,9 +664,21 @@ async def _order(
             .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
             .where(DrukArmyTake.da_id == take_id, Project.status != "cancelled")
         )
+        on_its_way = await db.scalar(
+            select(DrukArmyReport.id)
+            .join(DrukArmyTake, DrukArmyTake.id == DrukArmyReport.take_id)
+            .where(DrukArmyTake.da_id == take_id, DrukArmyReport.state.not_in(FINISHED_REPORTS))
+            .limit(1)
+        )
         await db.commit()
         if made is not None:
             return made
+        if on_its_way is not None:  # what is left to print would be counted without that parcel
+            raise _refusal(
+                409,
+                "drukarmy_report_waits",
+                "A parcel of this take is still on its way to PrintArmy. Make the order once its report is there.",
+            )
         if not _is_left(facts):
             _refuse_nothing_left()
         try:
