@@ -1958,7 +1958,9 @@ class PrintScheduler:
             return False, 0, 0, False
         concurrent = int((await self._get_setting_value(db, "stagger_concurrent")) or "2")
         interval_min = int((await self._get_setting_value(db, "stagger_interval_minutes")) or "5")
-        wait_for_bed = await self._get_bool_setting(db, "stagger_wait_for_bed")
+        # On until somebody switches it off, as Settings shows it: read as off, a place ended with the
+        # start of its print, and the limit held nobody back (2026-12-29).
+        wait_for_bed = await self._get_bool_setting(db, "stagger_wait_for_bed", default=True)
         return True, max(concurrent, 1), interval_min * 60, wait_for_bed
 
     async def _refresh_stagger_slots(self, wait_for_bed: bool) -> bool:
