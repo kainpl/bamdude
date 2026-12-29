@@ -11,6 +11,12 @@ import { adoptUntouchedServerChanges } from '../../utils/settingsReconcile';
 import { dropUntouchedLoads } from '../../components/settings/staggerLoadRules';
 import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInvalidation';
 
+/** What decides which slicer slices, where it runs and which presets it gives. */
+const SLICER_KEYS = [
+  'preferred_slicer', 'use_slicer_api', 'slicer_source_orcaslicer', 'slicer_source_bambu_studio',
+  'orcaslicer_api_url', 'bambu_studio_api_url',
+] as const;
+
 export function useSettingsDraftController() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
@@ -104,6 +110,11 @@ export function useSettingsDraftController() {
       // (or refused) under the other value is stale.
       if (previous && previous.extended_maintenance_enabled !== data.extended_maintenance_enabled) {
         queryClient.invalidateQueries({ queryKey: ['downtime'] });
+      }
+      // What was read of the slicers, and the presets they gave, is of the ones before.
+      if (previous && SLICER_KEYS.some((key) => previous[key] !== data[key])) {
+        queryClient.invalidateQueries({ queryKey: ['slicerHealth'] });
+        queryClient.invalidateQueries({ queryKey: ['slicerPresets'] });
       }
       // #2716: the row we just saved becomes the snapshot to diff against. The
       // setQueryData below would normally let the reconcile effect do this, but

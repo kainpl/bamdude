@@ -3,6 +3,9 @@
 import logging
 import os
 import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -38,6 +41,24 @@ def test_a_new_one_is_private_and_is_taken_again(data):
     (folder / "mine").write_text("kept")
     assert private_folder(folder) == folder
     assert (folder / "mine").read_text() == "kept"
+
+
+def test_two_slicers_that_start_together_share_it(data, monkeypatch):
+    """The second one found the folder just made by the first and gave its slicer up: "Does not start"."""
+    together, make = threading.Barrier(2), os.mkdir
+
+    def slowly(path, *mode, **more):
+        time.sleep(0.2)
+        make(path, *mode, **more)
+
+    monkeypatch.setattr(module.os, "mkdir", slowly)
+
+    def start(_):
+        together.wait(5)
+        return private_folder(data / "slicer-local")
+
+    with ThreadPoolExecutor(2) as both:
+        assert set(both.map(start, range(2))) == {data / "slicer-local"}
 
 
 def test_one_that_others_may_change_is_set_aside(data, caplog):

@@ -136,7 +136,7 @@
 
 ### Fixed
 
-- **The standard presets follow the preferred slicer at once.** After it was changed, the Slice dialog could offer the other slicer's standard presets for up to an hour.
+- **The standard presets follow a change of the preferred slicer.** After it was changed, the Slice dialog could offer the other slicer's standard presets for up to an hour.
 - **Merging two parts of a product keeps the orders that need them.** An order made before the merge went on waiting for the part that was gone, so what was printed for it counted as surplus and the order never came out complete. The order's line, and finished goods on the shelf, now count the part the two were merged into, in the same number.
 - **A part given to free stock no longer counts for the order that printed it.** With 20 ordered, 25 printed and the 5 over given to free stock, a line raised to 25 said it was covered and offered all 25 to receive, while 5 of them lay in free stock for anybody. The order now shows that 5 are missing: take them back from stock or print them. The same goes for a defect or a write-off found later – the pieces given away no longer hide it.
 - **A large 3MF no longer runs the server out of memory (#165).** With **Quick Vibration Check** off or **Inject G-code snippets** on, BamDude held the G-code of every plate in memory several times over, and on a small server the job ended with a MemoryError. The file is now repacked a little at a time: an 85 MB 3MF takes 7 MB of memory.

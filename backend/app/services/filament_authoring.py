@@ -182,6 +182,17 @@ def _base_for_printer(filament_type: str, model: str | None, nozzle: str):
     return preset, printer_name
 
 
+async def _no_slicer(db: AsyncSession, otherwise: str) -> str:
+    """Why a preset's content did not come: an installed slicer that is not ready says so itself."""
+    from backend.app.i18n.api_errors import refusal_language, translate_sentence
+    from backend.app.services.slicer_routing import installed_refusal, resolve_slicer
+
+    target = await resolve_slicer(db, wait=False)
+    if target.source != "installed" or target.base_url is not None:
+        return otherwise
+    return translate_sentence(installed_refusal(target.kind, target.state), refusal_language())
+
+
 async def _resolve_bundled_content(db: AsyncSession, base_name: str) -> dict | None:
     """Full content of a bundled preset via the sidecar's resolver
     (spec §2 'from type'). None = sidecar missing/old/failed."""
@@ -316,6 +327,8 @@ async def _clone_roots(
             content = await _resolve_bundled_content(db, base_preset.name) if base_preset else None
             failure = "slicer unavailable – created without content"
         if content is None:
+            if source_mode != "preset" or source == "standard":
+                failure = await _no_slicer(db, failure)
             roots.append(ClonedRoot(pid, printer_name, None, None, failure))
             warnings.append(f"{printer_name}: {failure}")
             continue

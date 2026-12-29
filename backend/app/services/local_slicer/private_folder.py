@@ -14,9 +14,13 @@ import logging
 import os
 import secrets
 import stat
+import threading
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+#: Both slicers start at once, each in its thread, and share the folder.
+_one_at_a_time = threading.Lock()
 
 
 def changeable_by(folder: Path) -> str | None:
@@ -38,6 +42,11 @@ def changeable_by(folder: Path) -> str | None:
 
 def private_folder(path: Path) -> Path:
     """Make ``path``, or take it when it is private already; anything else in its place is moved aside, never opened."""
+    with _one_at_a_time:
+        return _private(path)
+
+
+def _private(path: Path) -> Path:
     if os.path.lexists(path):
         who = changeable_by(path)
         if who is None:

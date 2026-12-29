@@ -469,6 +469,44 @@ describe('SettingsPage', () => {
       await screen.findByText('Date Format');
     });
 
+    it('has the slicers and their presets asked again once a change of theirs is saved', async () => {
+      const saved: Record<string, unknown>[] = [];
+      server.use(
+        http.put('/api/v1/settings/', async ({ request }) => {
+          saved.push((await request.json()) as Record<string, unknown>);
+          return HttpResponse.json(Object.assign({}, mockSettings, ...saved));
+        }),
+      );
+      let cache: QueryClient | undefined;
+      function CacheProbe() {
+        const queryClient = useQueryClient();
+        useEffect(() => { cache = queryClient; }, [queryClient]);
+        return null;
+      }
+      const user = userEvent.setup();
+      render(<><SettingsPage /><CacheProbe /></>);
+      await user.click(await screen.findByRole('button', { name: 'Slicing' }));
+      const kept = [['slicerHealth', 'somebody'], ['slicerPresets', 'somebody']];
+      const stale = () => kept.map((key) => cache!.getQueryState(key)?.isInvalidated);
+      kept.forEach((key) => {
+        cache!.setQueryDefaults(key, { gcTime: Infinity });
+        cache!.setQueryData(key, {});
+      });
+      // The page holds back auto-save briefly after the settings load.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+
+      await user.selectOptions(screen.getAllByRole('combobox').find((box) => within(box).queryByText('Same as API slicer'))!, 'orcaslicer');
+      await waitFor(() => expect(saved).toHaveLength(1), { timeout: 5000 });
+      expect(stale()).toEqual([false, false]);
+
+      await user.selectOptions(screen.getByDisplayValue('Bambu Studio'), 'orcaslicer');
+      await waitFor(() => expect(saved).toHaveLength(2), { timeout: 5000 });
+      expect(saved[1]).toMatchObject({ preferred_slicer: 'orcaslicer' });
+      await waitFor(() => expect(stale()).toEqual([true, true]));
+      await user.click(screen.getByRole('button', { name: 'General' }));
+      await screen.findByText('Date Format');
+    }, 15_000);
+
     it('the details for documents live on General, not Printing (WS-13 E12 J07)', async () => {
       const user = userEvent.setup();
       render(<SettingsPage />);
