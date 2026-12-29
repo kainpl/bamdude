@@ -359,6 +359,10 @@ class NotificationProviderResponse(NotificationProviderBase):
     last_success: datetime | None = None
     last_error: str | None = None
     last_error_at: datetime | None = None
+    # Whether an enabled telegram provider's bot takes commands: notifications go out without it too,
+    # so ``last_success`` says nothing about it. None for every other provider.
+    bot_state: Literal["running", "connecting", "refused", "conflict"] | None = None
+    bot_error: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -978,6 +978,41 @@ class TestTelegramProviderRestarts:
         return await notification_provider_factory(**kwargs)
 
     # ------------------------------------------------------------------
+    # What the card reads: does the bot take commands
+    # ------------------------------------------------------------------
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_a_telegram_provider_says_whether_its_bot_takes_commands(
+        self, async_client: AsyncClient, notification_provider_factory, monkeypatch
+    ):
+        from backend.app.services import telegram_bot as tb
+
+        up = await self._telegram(notification_provider_factory, name="Up")
+        out = await self._telegram(notification_provider_factory, name="Out", config={"bot_token": "222:AAsecret"})
+        off = await self._telegram(notification_provider_factory, name="Off", enabled=False)
+        other = await notification_provider_factory(name="Other")
+        monkeypatch.setattr(
+            tb,
+            "_statuses",
+            {
+                up.id: tb.BotStatus("running"),
+                out.id: tb.BotStatus("connecting", "Cannot connect to https://api.telegram.org/bot222:AAsecret/getMe"),
+                off.id: tb.BotStatus("connecting", "a leftover"),
+                other.id: tb.BotStatus("connecting", "not a bot at all"),
+            },
+        )
+
+        rows = {row["name"]: row for row in (await async_client.get("/api/v1/notifications/")).json()}
+
+        assert (rows["Up"]["bot_state"], rows["Up"]["bot_error"]) == ("running", None)
+        assert rows["Out"]["bot_state"] == "connecting"
+        assert "Cannot connect" in rows["Out"]["bot_error"]
+        assert "AAsecret" not in rows["Out"]["bot_error"]
+        for name in ("Off", "Other"):
+            assert (rows[name]["bot_state"], rows[name]["bot_error"]) == (None, None)
+
+    # ------------------------------------------------------------------
     # Update: only the token and the enabled flag matter
     # ------------------------------------------------------------------
 

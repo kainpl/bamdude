@@ -113,8 +113,11 @@ async def _restart_bot_if_the_session_moved(providers_before: list[tuple[int, st
 
 def _provider_to_dict(provider: NotificationProvider) -> dict:
     """Convert a NotificationProvider model to a response dictionary."""
+    from backend.app.services.telegram_bot import bot_status
+
     config = config_dict(provider.config)
     safe, configured, display = provider_projection(provider.provider_type, config)
+    bot = bot_status(provider.id) if provider.provider_type == "telegram" and provider.enabled else None
     return {
         "id": provider.id,
         "name": provider.name,
@@ -145,6 +148,8 @@ def _provider_to_dict(provider: NotificationProvider) -> dict:
         if provider.last_error
         else None,
         "last_error_at": provider.last_error_at,
+        "bot_state": bot.state if bot else None,
+        "bot_error": safe_provider_message(bot.error, provider.provider_type, config) if bot and bot.error else None,
         # Timestamps
         "created_at": provider.created_at,
         "updated_at": provider.updated_at,

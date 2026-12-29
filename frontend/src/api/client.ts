@@ -10057,6 +10057,9 @@ export interface NotificationProvider {
   last_success: string | null;
   last_error: string | null;
   last_error_at: string | null;
+  /** Whether an enabled telegram provider's bot takes commands; null for every other provider. */
+  bot_state?: 'running' | 'connecting' | 'refused' | 'conflict' | null;
+  bot_error?: string | null;
   // Timestamps
   created_at: string;
   updated_at: string;

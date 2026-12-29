@@ -32,6 +32,9 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
   const { data: notificationProviders, isLoading: providersLoading } = useQuery({
     queryKey: ['notification-providers'],
     queryFn: api.getNotificationProviders,
+    // A bot out of reach is tried again by the server: show when it is back.
+    refetchInterval: (query) =>
+      query.state.data?.some((p) => p.bot_state === 'connecting' || p.bot_state === 'conflict') ? 10_000 : false,
   });
 
   const { data: notificationTemplates, isLoading: templatesLoading } = useQuery({

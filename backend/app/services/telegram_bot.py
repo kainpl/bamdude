@@ -8,10 +8,15 @@ one polling session holding a bot for EVERY enabled provider — see
 
 import asyncio
 import logging
+from dataclasses import dataclass
+from typing import Literal
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramConflictError, TelegramNotFound, TelegramUnauthorizedError
+from aiogram.methods import GetUpdates
+from aiogram.utils.token import TokenValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +64,68 @@ _polling_task: asyncio.Task | None = None
 # functions are thin wrappers; ``_start_locked`` / ``_stop_locked`` below do
 # the work and assume the lock is held.
 _lifecycle_lock = asyncio.Lock()
+
+
+@dataclass(frozen=True)
+class BotStatus:
+    """Whether a provider's bot takes commands, and what stands in its way.
+
+    ``connecting`` — nobody answers for Telegram; it is asked again until somebody does.
+    ``refused`` — Telegram answered and does not take the token; only a person can change that.
+    ``conflict`` — the token is polled elsewhere, and that poller gets the commands.
+    """
+
+    state: Literal["running", "connecting", "refused", "conflict"]
+    error: str | None = None
+
+
+# Notifications go out without a running bot too (the direct HTTP route), so a bot that takes no
+# commands looks healthy from everywhere else: this is what the provider's card reads.
+_statuses: dict[int, BotStatus] = {}  # provider id -> its bot's status
+_unreached: dict[int, str] = {}  # provider id -> the token of a bot nobody has answered for yet
+
+# The one task that tries again: a bot nobody answered for at start (a server up before its router),
+# and a session that ended by itself. It exists only while there is something to try. A bot that RUNS
+# and loses the network needs none of this: aiogram asks ``getUpdates`` on until it is answered.
+_retry_task: asyncio.Task | None = None
+_RETRY_DELAYS = (5, 10, 20, 40, 60)  # seconds; the last one repeats
+_GET_ME_TIMEOUT = 15  # seconds; a start waits for this, and a missed answer is asked for again
+
+
+def _status_of(error: Exception) -> BotStatus:
+    """What an answer of Telegram, or the lack of one, says about the bot."""
+    # The first line: an answer that is no JSON (a proxy's page) is quoted whole below it.
+    text = (str(error).strip().splitlines() or [type(error).__name__])[0][:300]
+    # 404 is how Telegram answers a token of the wrong shape.
+    if isinstance(error, (TelegramUnauthorizedError, TelegramNotFound, TokenValidationError)):
+        return BotStatus("refused", text)
+    if isinstance(error, TelegramConflictError):
+        return BotStatus("conflict", text)
+    return BotStatus("connecting", text)
+
+
+def _observe_updates(provider_id: int):
+    """A request middleware: the long poll's own outcome is the running bot's status."""
+
+    async def observe(make_request, bot, method):
+        if not isinstance(method, GetUpdates):
+            return await make_request(bot, method)
+        try:
+            response = await make_request(bot, method)
+        except Exception as e:
+            if _bots.get(provider_id) is bot:
+                _statuses[provider_id] = _status_of(e)
+            raise
+        if _bots.get(provider_id) is bot:
+            _statuses[provider_id] = BotStatus("running")
+        return response
+
+    return observe
+
+
+def bot_status(provider_id: int) -> BotStatus | None:
+    """The status of a telegram provider's bot; ``None`` when no bot is meant to run for it."""
+    return _statuses.get(provider_id)
 
 
 def _detach_sub_routers(dispatcher: Dispatcher) -> None:
@@ -239,6 +306,9 @@ async def _start_locked() -> None:
         logger.debug("Clearing a dead Telegram bot before starting a new one")
         await _discard_bot_locked(_dispatcher, dict(_bots))
 
+    _statuses.clear()
+    _unreached.clear()
+
     providers = await current_bot_providers()
     if not providers:
         print("[TG-BOT] No Telegram bot token configured - bot not started")
@@ -316,27 +386,36 @@ async def _start_locked() -> None:
             # restore: the older row polls, the younger says why it does not.
             message = f"This bot token is already polled by Telegram provider {owner}"
             logger.error("Telegram provider %s: %s", provider_id, message)
+            _statuses[provider_id] = BotStatus("conflict", message)
             await _record_provider_error(provider_id, message)
             continue
 
-        bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN_V2))
+        bot = None
+        started = False
         try:
-            me = await bot.get_me()
+            # The constructor is inside: it refuses a malformed token by raising.
+            bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN_V2))
+            me = await bot.get_me(request_timeout=_GET_ME_TIMEOUT)
             print(f"[TG-BOT] Started: @{me.username} ({me.full_name})")
             logger.info("Telegram bot started: @%s (%s) for provider %s", me.username, me.full_name, provider_id)
             await _register_commands(bot)
+            started = True
         except Exception as e:
-            logger.error("Failed to start the Telegram bot of provider %s: %s", provider_id, e)
-            await _record_provider_error(provider_id, str(e))
-            try:
-                await bot.session.close()
-            except Exception:
-                logger.warning("Bot session close raised after a failed start", exc_info=True)
+            await _note_failed_start(provider_id, token, e)
             continue
+        finally:
+            # Also when a stop cancels us here: the bot is in no registry yet, so nobody else closes it.
+            if bot is not None and not started:
+                await _close_session(bot)
 
         claimed_by[token] = provider_id
         _bots[provider_id] = bot
         _bot_ids[me.id] = provider_id
+        _statuses[provider_id] = BotStatus("running")
+        bot.session.middleware(_observe_updates(provider_id))
+
+    if _unreached:
+        _ensure_retry()
 
     if not _bots:
         # Not one bot answered. Throw the half-built session away, routers
@@ -351,6 +430,108 @@ async def _start_locked() -> None:
     # it and hands each update's handler the bot it arrived on.
     print(f"[TG-BOT] Starting polling for {len(_bots)} bot(s)...")
     _polling_task = asyncio.create_task(_run_polling(_dispatcher, list(_bots.values())))
+
+
+async def _close_session(bot: Bot) -> None:
+    """Close the HTTP session of a bot that did not come to run; never raises for it."""
+    try:
+        await bot.session.close()
+    except Exception:
+        logger.warning("Bot session close raised after a failed start", exc_info=True)
+
+
+async def _note_failed_start(provider_id: int, token: str, error: Exception) -> None:
+    """Remember why a bot does not run, and whether asking again can change it."""
+    status = _status_of(error)
+    _statuses[provider_id] = status
+    if status.state == "refused":
+        _unreached.pop(provider_id, None)
+        logger.error("Failed to start the Telegram bot of provider %s: %s", provider_id, status.error)
+    else:
+        _unreached[provider_id] = token
+        logger.error(
+            "Failed to start the Telegram bot of provider %s: %s - trying again until Telegram answers",
+            provider_id,
+            status.error,
+        )
+    await _record_provider_error(provider_id, status.error)
+
+
+def _session_died() -> bool:
+    return _polling_task is not None and _polling_task.done()
+
+
+def _ensure_retry() -> None:
+    """Start the task that tries again, unless it is already at it."""
+    global _retry_task
+
+    if _retry_task is None or _retry_task.done():
+        _retry_task = asyncio.create_task(_retry_until_all_run())
+
+
+async def _retry_until_all_run() -> None:
+    """Try again until every bot Telegram may still answer for runs in a live session."""
+    attempt = 0
+    # A rebuild that failed on our side (the database, say) has already let go of the old session
+    # and of what was to be tried, so the registry alone would say there is nothing left to do.
+    half_done = False
+    while half_done or _unreached or _session_died():
+        await asyncio.sleep(_RETRY_DELAYS[min(attempt, len(_RETRY_DELAYS) - 1)])
+        attempt += 1
+        try:
+            await _retry_once(half_done)
+            half_done = False
+        except Exception:
+            half_done = True
+            logger.warning("Trying the Telegram bot again failed", exc_info=True)
+
+
+async def _retry_once(half_done: bool) -> None:
+    """Rebuild the session when that can bring a bot in; leave it alone otherwise.
+
+    A bot nobody answered for is asked about OUTSIDE the lock and with a bot of
+    its own: the session is shared, and a try that rebuilt it each time would
+    interrupt every bot that runs for one that still cannot.
+    """
+    if not half_done and not _session_died():
+        answers = [await _telegram_answers_for(pid, token) for pid, token in list(_unreached.items())]
+        if not any(answers):
+            return
+    async with _lifecycle_lock:
+        if not _unreached and not _session_died() and (_polling_task is not None or not half_done):
+            return  # a provider save rebuilt the session while we were asking
+        logger.info("Starting the Telegram bot session again")
+        await _stop_locked()
+        await _start_locked()
+
+
+async def _telegram_answers_for(provider_id: int, token: str) -> bool:
+    """Whether Telegram now knows this bot. A refusal ends the tries for it."""
+    bot = Bot(token=token)
+    try:
+        await bot.get_me(request_timeout=_GET_ME_TIMEOUT)
+        return True
+    except Exception as e:
+        if _unreached.get(provider_id) == token:  # a provider save may have replaced it meanwhile
+            status = _status_of(e)
+            if status.state == "refused":
+                await _note_failed_start(provider_id, token, e)
+            else:
+                _statuses[provider_id] = status
+        return False
+    finally:
+        await _close_session(bot)
+
+
+async def _cancel_retry() -> None:
+    """End the task that tries again and wait until it is gone."""
+    global _retry_task
+
+    task, _retry_task = _retry_task, None
+    if task is not None and not task.done():
+        task.cancel()
+        # ``gather`` hands back the task's own cancellation and lets one of ours through.
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def _register_commands(bot: Bot) -> None:
@@ -392,20 +573,37 @@ async def _run_polling(dispatcher: Dispatcher, bots: list[Bot]) -> None:
     once. ``_stop_locked`` does both — the cancel first, which is why the
     ``stop_polling()`` after it usually reports "Polling is not started", and
     why that answer is tolerated there.
+
+    A lost network does not end it: aiogram repeats ``getUpdates`` until it is
+    answered. What does is the ``getMe`` it opens a session with — it is not
+    repeated, and one bot's failure there ends the session for all of them.
+    Nothing but us starts it again then, see ``_retry_until_all_run``.
     """
+    error = "The polling session ended"
     try:
         print("[TG-BOT] Polling started")
         await dispatcher.start_polling(*bots, handle_signals=False)
     except asyncio.CancelledError:
         print("[TG-BOT] Polling cancelled")
+        return
     except Exception as e:
         print(f"[TG-BOT] Polling error: {e}")
         logger.error("Telegram bot polling error: %s", e)
+        error = str(e) or type(e).__name__
+    # A stop lets go of the task before it ends it, so this is a session nobody asked to end.
+    if _polling_task is asyncio.current_task():
+        for provider_id in _bots:
+            _statuses[provider_id] = BotStatus("connecting", error)
+        _ensure_retry()
 
 
 async def stop_telegram_bot() -> None:
-    """Stop the Telegram bot."""
+    """Stop the Telegram bot, and the tries to start one."""
+    # Before the lock: a try may hold it while it waits on Telegram.
+    await _cancel_retry()
     async with _lifecycle_lock:
+        # And behind it: a start that was under way may have left a new one.
+        await _cancel_retry()
         await _stop_locked()
 
 
@@ -425,6 +623,8 @@ async def _stop_locked() -> None:
     _dispatcher = None
     _bots.clear()
     _bot_ids.clear()
+    _statuses.clear()
+    _unreached.clear()
 
     # Completion drafts are bound to a provider+chat+operator. A stopped bot
     # cannot safely resume its ForceReply prompts after a restart, so remove

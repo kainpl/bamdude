@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {useMutation, useQueryClient, useQuery} from '@tanstack/react-query';
 import {useTranslation} from 'react-i18next';
 import {
+    AlertTriangle,
     Bell,
     Trash2,
     Settings2,
@@ -78,6 +79,13 @@ const SEVERITY_CHIP: Record<string, string> = {
     warning: 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300',
     info: 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400',
 };
+
+/** Why the Telegram bot takes no commands. Notifications go out without it, so nothing else on the card tells. */
+const BOT_TROUBLE = {
+    connecting: 'notifications.telegram.botConnecting',
+    refused: 'notifications.telegram.botRefused',
+    conflict: 'notifications.telegram.botConflict',
+} as const;
 
 export function NotificationProviderCard({provider, onEdit}: NotificationProviderCardProps) {
     const {t} = useTranslation();
@@ -220,6 +228,19 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                             </button>
                         </div>
                     </div>
+
+                    {isTelegram && provider.enabled && provider.bot_state && provider.bot_state !== 'running' && (
+                        <div role="status" className="mb-3 px-2 py-1.5 bg-bambu-dark rounded-lg flex items-start gap-2">
+                            <AlertTriangle
+                                className={`w-4 h-4 mt-0.5 shrink-0 ${provider.bot_state === 'refused' ? 'text-status-error' : 'text-status-warning'}`}/>
+                            <div className="min-w-0">
+                                <p className="text-sm text-white">{t(BOT_TROUBLE[provider.bot_state])}</p>
+                                {provider.bot_error && (
+                                    <p className="text-xs text-bambu-gray break-words">{provider.bot_error}</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {/* Printer scope — all / one / several (m157 3b) */}
                     {provider.printer_ids != null ? (

@@ -317,7 +317,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 ### Notifications and Telegram · [full text](docs/development/invariants/notifications.md)
 
 - **Telegram dispatch authority is the chat.** Never reintroduce a provider-level event toggle for telegram.
-- **A telegram provider IS a bot, and one polling session holds them all.** Never a second `Dispatcher`; a chat is the pair `(provider_id, chat_id)`. Vault: `inv-telegram-chat-belongs-to-its-bot`, `inv-one-telegram-poller-per-process`.
+- **A telegram provider IS a bot, and one polling session holds them all.** Never a second `Dispatcher`; a chat is the pair `(provider_id, chat_id)`. A bot nobody answered for, and a session that ended by itself, are tried again by one task (`_retry_until_all_run`) until they run; a refused token is not. `bot_status` is what the card shows: a delivered notification proves no running bot. Guard: `test_telegram_bot_reconnect.py`. Vault: `inv-telegram-chat-belongs-to-its-bot`, `inv-one-telegram-poller-per-process`.
 - **The in-app inbox is a channel, not a provider row.** Provider forms render toggles from `GET /notifications/events`, never a local list. Vault: `inv-inbox-is-a-channel-not-a-provider`.
 - **A bug reporter's contact and support pack never reach the public issue.** Contacts and the pack go only to the relay (`contacts`, private `BUG_PACK_DIR`, admin download); the farm keeps neither and never sends `reporter_email`. Guard: `test_payload_carries_contacts_never_reporter_email`, relay `issue body never contains a contact`. Vault: `inv-bug-report-contact-never-public`.
 
