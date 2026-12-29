@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from backend.app.core.credential_config import canonical_url, merge_secret_fields, secret_presence
 from backend.app.core.logging_filters import redact_log_credentials
 from backend.app.services.log_reader import redact_known_values
+from backend.app.services.notification_delivery import Delivery
 
 SECRET_FIELDS = {
     "callmebot": {"apikey"},
@@ -325,12 +326,12 @@ def credential_safe_sender(kind: str):
 
     def decorate(function):
         @wraps(function)
-        async def wrapped(self, config, *args, **kwargs):
+        async def wrapped(self, config, *args, **kwargs) -> Delivery:
             try:
-                success, message = await function(self, config, *args, **kwargs)
+                answer = Delivery.of(await function(self, config, *args, **kwargs))
             except Exception as exc:
-                success, message = False, str(exc)
-            return success, safe_provider_message(message, kind, config)
+                answer = Delivery.from_exception(exc)
+            return answer.redacted(lambda text: safe_provider_message(text, kind, config))
 
         return wrapped
 

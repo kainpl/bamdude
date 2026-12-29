@@ -542,16 +542,13 @@ class TestNotificationProviderTypes:
             "webhook_url": "http://test.local/webhook",
         }
 
-        with patch("httpx.AsyncClient") as mock_client_class:
-            mock_instance = AsyncMock()
-            mock_instance.post.side_effect = Exception("Connection failed")
-            mock_client_class.return_value.__aenter__ = AsyncMock(return_value=mock_instance)
-            mock_client_class.return_value.__aexit__ = AsyncMock()
-
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = Exception("Connection failed")
+        with patch.object(service, "_get_client", AsyncMock(return_value=mock_client)):
             success, message = await service._send_webhook(config, "Test", "Test")
 
-            assert success is False
-            assert "Connection failed" in message or "error" in message.lower()
+        assert success is False
+        assert message == "Connection failed"
 
     @pytest.mark.asyncio
     async def test_webhook_slack_format_sends_text_only(self, service):

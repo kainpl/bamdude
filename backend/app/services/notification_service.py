@@ -32,6 +32,7 @@ from backend.app.services.notification_credentials import (
     ntfy_server,
     safe_provider_message,
 )
+from backend.app.services.notification_delivery import Delivery
 from backend.app.services.notification_events import SENSOR_ALERT_FIELDS
 from backend.app.services.notify_client import NotifyClient, NotifyError, notify_credentials, notify_supports_photos
 from backend.app.utils import tray_ids
@@ -1334,7 +1335,7 @@ class NotificationService:
         except smtplib.SMTPException as e:
             return False, f"SMTP error: {str(e)}"
         except Exception as e:
-            return False, f"Email error: {str(e)}"
+            return Delivery.from_exception(e)
 
     @credential_safe_sender("discord")
     async def _send_discord(
@@ -1470,7 +1471,7 @@ class NotificationService:
                     f"HTTP {response.status_code}: {safe_provider_message(response.text, 'webhook', config)[:200]}",
                 )
         except Exception as e:
-            return False, f"Webhook error: {str(e)}"
+            return Delivery.from_exception(e)
 
     @credential_safe_sender("signal")
     async def _send_signal(
@@ -1551,7 +1552,7 @@ class NotificationService:
                     f"HTTP {response.status_code}: {safe_provider_message(response.text, 'signal', config)[:200]}",
                 )
         except Exception as e:
-            return False, f"Signal error: {str(e)}"
+            return Delivery.from_exception(e)
 
     @credential_safe_sender("homeassistant")
     async def _send_homeassistant(
@@ -1677,7 +1678,9 @@ class NotificationService:
         try:
             response = await client.post(url, json=payload, headers=headers)
         except Exception as exc:
-            return False, safe_provider_message(str(exc), "homeassistant", config, extra_secrets=(ha_url, ha_token))
+            return Delivery.from_exception(exc).redacted(
+                lambda text: safe_provider_message(text, "homeassistant", config, extra_secrets=(ha_url, ha_token))
+            )
 
         if response.status_code in (200, 201):
             return True, "Action sent to Home Assistant" if action_mode else "Notification sent via Home Assistant"
@@ -1701,7 +1704,7 @@ class NotificationService:
         chat_filter: Callable[[Any], bool] | None = None,
         bypass_quiet_hours: bool = False,
     ) -> tuple[bool, str]:
-        """Send notification to a specific provider.
+        """Send notification to a specific provider; the answer is a ``Delivery``.
 
         ``bypass_quiet_hours`` is the daily digest's: it is sent at the hour the
         operator chose for it, and a "skipped" answer here reads as a delivery.
@@ -1709,7 +1712,7 @@ class NotificationService:
         # Check quiet hours (skip for Telegram - handled per-chat)
         if not bypass_quiet_hours and provider.provider_type != "telegram" and self._is_in_quiet_hours(provider):
             logger.info("Skipping notification to %s - quiet hours active", provider.name)
-            return True, "Skipped - quiet hours"
+            return Delivery.skipped("Skipped - quiet hours")
 
         config = json.loads(provider.config) if isinstance(provider.config, str) else provider.config
 
@@ -1798,8 +1801,10 @@ class NotificationService:
             else:
                 return False, f"Unknown provider type: {provider.provider_type}"
         except Exception as e:
+            # A sender answers for its service and never raises (``credential_safe_sender``), so this is
+            # BamDude's own trouble on the way to it, and says nothing of the channel.
             logger.warning("Error sending notification via %s (%s)", provider.provider_type, type(e).__name__)
-            return False, safe_provider_message(str(e), provider.provider_type, config)
+            return Delivery.own(safe_provider_message(str(e), provider.provider_type, config))
 
     async def photo_link(
         self,
