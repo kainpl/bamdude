@@ -8757,6 +8757,7 @@ export default {
     restarts: 'Restarts',
     description: 'BamDude slices with the program installed on its own computer. It is chosen in Settings → Slicing.',
     states: {
+      off: 'Off',
       starting: 'Starting…',
       restarting: 'Starting again…',
       presets_downloading: 'Downloading presets…',
@@ -8769,6 +8770,7 @@ export default {
       unsupported_here: 'Not available here',
     },
     why: {
+      off: 'Server-side slicing is turned off in Settings → Slicing.',
       restarting: 'Its service stopped, and BamDude is starting it again. The reason is in BamDude\'s log.',
       presets_downloading: 'BamDude downloads the presets of this version from GitHub, about 130 MB, once for each version of {{slicer}}.',
       presets_failed_offline: 'GitHub did not answer. Check that this computer is connected to the internet.',

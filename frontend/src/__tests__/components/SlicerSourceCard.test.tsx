@@ -170,7 +170,7 @@ describe('SlicerSourceCard', () => {
   });
 
   it('has every state and reason in both languages', () => {
-    const states = ['starting', 'restarting', 'presets_downloading', 'presets_failed', 'not_found', 'unsafe_location', 'too_old', 'runtime_missing', 'failed', 'unsupported_here'];
+    const states = ['off', 'starting', 'restarting', 'presets_downloading', 'presets_failed', 'not_found', 'unsafe_location', 'too_old', 'runtime_missing', 'failed', 'unsupported_here'];
     const silent = ['starting', 'presets_failed'];
     for (const lng of ['en', 'uk']) {
       for (const state of states) {

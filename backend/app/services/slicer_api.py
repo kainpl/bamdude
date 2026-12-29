@@ -486,7 +486,7 @@ _UPLOAD_TOO_LARGE_MARKERS = (
 _CONFIGURABLE_CAP_MARKERS = ("upload limit", "max_model_upload_mb")
 
 
-#: The largest model the service of an installed slicer takes: it holds the file in memory (local_slicer/generation).
+#: The largest model the service of an installed slicer takes, as a sidecar's own default (local_slicer/generation).
 INSTALLED_MODEL_LIMIT_MB = 512
 
 
@@ -1026,7 +1026,6 @@ class SlicerApiService:
             while True:
                 remaining = liveness.deadline - time.monotonic()
                 if remaining <= 0:
-                    post_task.cancel()
                     logger.warning(
                         "Slice abandoned after %.0fs (silent for %.0fs, progress channel %s)",
                         liveness.elapsed(),
@@ -1042,6 +1041,9 @@ class SlicerApiService:
         finally:
             if progress_task is not None:
                 progress_task.cancel()
+            # Our own caller was cancelled: the closed connection is what tells the
+            # slicer's service that nobody waits. A no-op once it has answered.
+            post_task.cancel()
             # Await both so neither is left pending — a cancelled POST still
             # needs its connection released back to the pool.
             await asyncio.gather(post_task, progress_task or asyncio.sleep(0), return_exceptions=True)

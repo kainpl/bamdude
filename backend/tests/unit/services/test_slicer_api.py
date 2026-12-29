@@ -454,6 +454,34 @@ class TestSliceWithoutProfilesEmbeddedSettings:
             await service.slice_without_profiles(model_bytes=b"PK\x03\x04", model_filename="model.3mf")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_id", [None, "rid"])
+async def test_a_cancelled_slice_lets_go_of_the_slicer_at_once(request_id):
+    """The connection is what the slicer's service knows its caller by. BamDude's stop waited for every slice to end."""
+    started, let_go = asyncio.Event(), asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/slice"):
+            return httpx.Response(404)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            let_go.set()
+
+    service = SlicerApiService("http://sidecar:3000", client=_mock_client(handler))
+    slicing = asyncio.create_task(
+        service.slice_without_profiles(
+            model_bytes=b"PK\x03\x04", model_filename="model.3mf", request_id=request_id, on_progress=lambda _: None
+        )
+    )
+    await asyncio.wait_for(started.wait(), 5)
+    slicing.cancel()
+    await asyncio.wait({slicing}, timeout=5)
+    assert let_go.is_set()
+    assert slicing.cancelled()
+
+
 class TestProgressPollerLoop:
     """Direct unit test for ``_poll_progress`` cancellation semantics —
     without the surrounding slice POST that normally drives it."""

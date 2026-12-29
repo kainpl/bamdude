@@ -97,23 +97,37 @@ def installed(monkeypatch):
 async def test_each_slicer_has_a_source_of_its_own(db_session, installed):
     from backend.app.api.routes.settings import set_setting
 
+    await set_setting(db_session, "use_slicer_api", "true")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     orca = await resolve_slicer(db_session, slicer_override="orcaslicer")
     assert (orca.source, orca.base_url) == ("installed", "http://127.0.0.1:5000")
     assert orca.service().installed
     assert (await resolve_slicer(db_session, slicer_override="bambu_studio")).source == "sidecar"
     assert installed.asked == [("orcaslicer", True)]
-
-    # Its service runs only while slicing on the server is on.
-    assert await installed_slicers(db_session) == set()
-    await set_setting(db_session, "use_slicer_api", "true")
     assert await installed_slicers(db_session) == {"orcaslicer"}
+
+
+@pytest.mark.asyncio
+async def test_with_slicing_on_the_server_off_nothing_starts_the_installed_slicer(db_session, installed):
+    """The preset lists are read whatever that switch says: they started its service, and OrcaSlicer's download."""
+    from backend.app.api.routes.settings import set_setting
+
+    await set_setting(db_session, "slicer_source_orcaslicer", "installed")
+    assert await installed_slicers(db_session) == set()
+    target = await resolve_slicer(db_session, slicer_override="orcaslicer")
+    assert (target.source, target.state, target.base_url) == ("installed", "off", None)
+    assert installed.asked == []
+    with pytest.raises(HTTPException) as refused:
+        refuse_unready(target)
+    assert refused.value.detail["state"] == "off"
+    assert (await slicer_presets.get_slicer_health(slicer="orcaslicer", db=db_session))["state"] == "off"
 
 
 @pytest.mark.asyncio
 async def test_an_installed_slicer_that_is_not_ready_is_refused_and_never_replaced(db_session, installed):
     from backend.app.api.routes.settings import set_setting
 
+    await set_setting(db_session, "use_slicer_api", "true")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     await set_setting(db_session, "orcaslicer_api_url", "http://orca:3003")
     installed.state = "too_old"
@@ -140,6 +154,7 @@ def test_every_state_has_its_sentence():
 async def test_a_slice_request_is_refused_at_once_unless_the_slicer_is_starting(db_session, installed, state, passes):
     from backend.app.api.routes.settings import set_setting
 
+    await set_setting(db_session, "use_slicer_api", "true")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     installed.state = state
     request = SimpleNamespace(slicer="orcaslicer", bed_type=None)
@@ -156,9 +171,32 @@ async def test_a_slice_request_is_refused_at_once_unless_the_slicer_is_starting(
 async def test_calibration_counts_an_installed_slicer_that_is_ready(db_session, installed, monkeypatch):
     from backend.app.api.routes.settings import set_setting
 
-    monkeypatch.setattr(slicer_routing, "_any_sidecar_cache", (float("inf"), False))
+    monkeypatch.setattr(slicer_routing, "_any_sidecar_cache", (float("inf"), ["http://bambu:3001"], False))
     await set_setting(db_session, "use_slicer_api", "true")
+    await set_setting(db_session, "bambu_studio_api_url", "http://bambu:3001")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     assert await any_sidecar_online(db_session) is True
     installed.state = "starting"
     assert await any_sidecar_online(db_session) is False
+
+
+@pytest.mark.asyncio
+async def test_the_answer_of_one_address_is_not_given_for_another(db_session, monkeypatch):
+    from backend.app.api.routes.settings import set_setting
+
+    asked = []
+
+    async def get(_self, url, **_):
+        asked.append(url)
+        return SimpleNamespace(status_code=200 if "alive" in url else 503)
+
+    monkeypatch.setattr(slicer_routing, "_any_sidecar_cache", None)
+    monkeypatch.setattr("httpx.AsyncClient.get", get)
+    await set_setting(db_session, "use_slicer_api", "true")
+    await set_setting(db_session, "orcaslicer_api_url", "http://dead:1")
+    await set_setting(db_session, "bambu_studio_api_url", "http://dead:2")
+    assert await any_sidecar_online(db_session) is False
+    assert await any_sidecar_online(db_session) is False
+    assert len(asked) == 2
+    await set_setting(db_session, "bambu_studio_api_url", "http://alive:2")
+    assert await any_sidecar_online(db_session) is True

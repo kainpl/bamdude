@@ -7611,9 +7611,10 @@ export interface SliceMixPreview {
 
 export type SlicerSource = 'sidecar' | 'installed';
 
-/** What the slicer installed on BamDude's computer is doing; `available` – found, and not chosen. */
+/** What the slicer installed on BamDude's computer is doing; `available` – found, and not chosen; `off` – slicing on the server is. */
 export type InstalledSlicerState =
   | 'available'
+  | 'off'
   | 'ready'
   | 'starting'
   | 'restarting'

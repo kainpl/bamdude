@@ -18,9 +18,11 @@ from sqlalchemy import select
 from backend.app.api.routes import library as library_routes
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
+from backend.app.services import slicer_routing
 from backend.app.services.slice_dispatch import slice_dispatch
-from backend.app.services.slice_per_plate import split_by_plate
+from backend.app.services.slice_per_plate import slice_each_plate, split_by_plate
 from backend.app.services.slicer_api import SlicerApiService
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.utils.filename import MAX_FILENAME_BYTES
 from backend.tests.integration.test_slice_api import (  # noqa: F401
     _install_mock_sidecar,
@@ -353,3 +355,76 @@ async def test_the_nozzle_preview_plans_each_plate_on_its_own(db_session):
     assert together.refusal is None and apart.refusal is None
     assert together.all_plates_note is True
     assert apart.all_plates_note is False
+
+
+@pytest.fixture
+def places(monkeypatch):
+    """Where each new asking for the slicer leads: another place every time, as after a switch in Settings."""
+    asked = []
+
+    async def resolve(_db, *, slicer_override=None, wait=True):
+        asked.append(slicer_override)
+        return SlicerTarget("orcaslicer", base_url=f"http://place-{len(asked)}:3000")
+
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
+    return asked
+
+
+@pytest.mark.parametrize("door", ["library", "archive"])
+async def test_every_plate_is_cut_where_the_first_one_was(
+    async_client, presets, places, library_source, archive_source, monkeypatch, door
+):
+    """A switch, or an update of the installed slicer, during the job left its other plates to another slicer."""
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/slice"):
+            return httpx.Response(404)
+        hosts.append(request.url.host)
+        return httpx.Response(200, content=sliced(_plate_of(request)))
+
+    _install_mock_sidecar(handler)
+    make = library_source if door == "library" else archive_source
+    source_id = await make({1: True, 2: True, 3: True})
+    url = f"/api/v1/library/files/{source_id}/slice" if door == "library" else f"/api/v1/archives/{source_id}/slice"
+
+    asked_by_the_door = None
+
+    async def first(*args, **kwargs):
+        nonlocal asked_by_the_door
+        asked_by_the_door = len(places)
+        return await each(*args, **kwargs)
+
+    from backend.app.services import slice_per_plate
+
+    each = slice_per_plate.slice_each_plate
+    monkeypatch.setattr(slice_per_plate, "slice_each_plate", first)
+    monkeypatch.setattr(library_routes, "slice_each_plate", first)
+
+    final = await run(async_client, url, {**presets, **ALL})
+
+    assert final["status"] == "completed", final
+    assert hosts == [f"place-{asked_by_the_door + 1}"] * 3
+
+
+async def test_a_plate_whose_service_is_gone_asks_again(places, monkeypatch):
+    """A crash of the installed slicer's service takes one plate's place with it, not the rest of the job's."""
+    clients = [httpx.AsyncClient() for _ in range(2)]
+
+    async def resolve(_db, *, slicer_override=None, wait=True):
+        places.append(slicer_override)
+        return SlicerTarget("orcaslicer", "installed", "http://127.0.0.1:1", client=clients[len(places) - 1])
+
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
+    used = []
+
+    async def slice_one(part):
+        used.append(part.target.client)
+        if len(used) == 2:
+            await part.target.client.aclose()
+
+    request = slice_request(**ALL, slicer="orcaslicer")
+    await slice_each_plate(slice_one, project({1: True, 2: True, 3: True}), "Multi.3mf", request, None)
+    assert used == [clients[0], clients[0], clients[1]]
+    assert places == ["orcaslicer", "orcaslicer"]
+    await clients[1].aclose()

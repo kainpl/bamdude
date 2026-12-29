@@ -87,7 +87,7 @@ function catalogueOffenders(): string[] {
 describe('interface text', () => {
   it('uses the en dash, never the em dash', () => {
     expect(offenders()).toEqual([]);
-  });
+  }, 60_000); // it parses every source file
 
   it("uses the en dash in the slicer panel's Ukrainian catalogues", () => {
     // scripts/sync_slicer_translations.py writes a catalogue's em dash as an en dash.

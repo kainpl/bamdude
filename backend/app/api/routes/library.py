@@ -223,6 +223,7 @@ from backend.app.services.slicer_3mf_pad import (
     project_filament_count,
     slot_count_for_slice,
 )
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
 from backend.app.services.threemf_capabilities import (
     PRINTED_3MF_WITHOUT_MODEL_DETAIL,
@@ -3644,6 +3645,7 @@ async def _run_slicer_with_fallback(
     target_printer_id: int | None = None,
     stop: Literal["plan", "mixes"] | None = None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3662,6 +3664,9 @@ async def _run_slicer_with_fallback(
 
     ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
     plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
+
+    ``target``: the slicer the job has already found for all its plates; without it the
+    request's own is found here.
 
     ``stop``: instead of slicing, ``"plan"`` returns the nozzle plan once it is made (None
     for the slice as designed) – the Slice dialog's plan preview asks the same plan, after the
@@ -3780,7 +3785,8 @@ async def _run_slicer_with_fallback(
     # the global preferred_slicer setting; per-install URL setting wins
     # over the SLICER_API_URL / BAMBU_STUDIO_API_URL env defaults from
     # core/config.py.
-    target = await resolve_slicer(db, slicer_override=request.slicer)
+    if target is None:
+        target = await resolve_slicer(db, slicer_override=request.slicer)
     chosen = target.kind
     refuse_bed_type_for_slicer(request.bed_type, chosen)
     if slot_map is not None and chosen != "bambu_studio":
@@ -4570,6 +4576,7 @@ async def slice_and_persist(
     source_proof=None,
     folder_actor: FolderActor | None = None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Slice a model and save the result as a new ``LibraryFile`` in
     ``folder_id`` (same folder as the source by convention).
@@ -4597,6 +4604,7 @@ async def slice_and_persist(
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
         plate_of=plate_of,
+        target=target,
     )
 
     # The sidecar CLI doesn't render preview thumbnails when fed a bare
@@ -4814,6 +4822,7 @@ async def slice_and_persist_as_archive(
     ingest_authority=None,
     source_proof=None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Slice a model and save the result as a new ``PrintArchive`` row,
     inheriting printer / makerworld metadata from the source archive —
@@ -4860,6 +4869,7 @@ async def slice_and_persist_as_archive(
         credential_snapshots=credential_snapshots,
         target_printer_id=source_archive.printer_id,
         plate_of=plate_of,
+        target=target,
     )
 
     await db.commit()
@@ -5453,10 +5463,12 @@ async def slice_library_file(
                         source_proof=source_proof,
                         folder_actor=folder_actor,
                         plate_of=part.plate_of,
+                        target=part.target,
                     ),
                     model_bytes,
                     model_filename,
                     request,
+                    task_db,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc

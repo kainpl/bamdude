@@ -1318,6 +1318,7 @@
   "Send exactly one of work_on, mode or target_temp": "Надішліть рівно одне з полів: work_on, mode або target_temp",
   "Sensor binding does not belong to this location and category": "Прив'язка датчика не належить цьому місцю й категорії",
   "Sensor not found": "Датчик не знайдено",
+  "Server-side slicing is off, so {} on this computer does not run. An administrator can turn it on in Settings → Slicing.": "Серверне нарізання вимкнено, тож {} на цьому комп'ютері не працює. Увімкнути його може адміністратор у «Налаштування → Слайсинг».",
   "Session not found": "Сесію не знайдено",
   "Settings changed while the electricity price was being read. Try again.": "Поки зчитувалася ціна електроенергії, налаштування змінилися. Спробуйте ще раз.",
   "Setup failed": "Не вдалося виконати початкове налаштування",

@@ -57,7 +57,7 @@ from backend.app.services.slicer_api import (
     SlicerApiError,
     SlicerApiUnavailableError,
 )
-from backend.app.services.slicer_routing import SlicerKind
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.utils import filament_catalog
 from backend.app.utils.printer_models import PRINTER_MODEL_MAP
 from backend.app.utils.slicer_strings import first_slicer_string, slicer_strings
@@ -859,7 +859,7 @@ async def get_slicer_health(
     if chosen is None:
         raise HTTPException(status_code=400, detail=f"Unknown slicer: '{slicer}'.")
     if target.source == "installed":
-        return await _installed_health(chosen)
+        return await _installed_health(target)
     if not api_url:
         return {
             "healthy": False,
@@ -900,14 +900,18 @@ async def get_slicer_health(
     return payload
 
 
-async def _installed_health(kind: SlicerKind) -> dict:
+async def _installed_health(target: SlicerTarget) -> dict:
     from backend.app.i18n.api_errors import refusal_language, translate_sentence
     from backend.app.services.local_slicer.runtime import local_slicers
     from backend.app.services.slicer_routing import installed_refusal
 
+    kind = target.kind
     status = await local_slicers.status(kind)
-    # Found and chosen, but nothing has asked for it yet: the first slice starts it.
-    state = "starting" if status["state"] == "available" else status["state"]
+    if target.state == "off":
+        state = "off"
+    else:
+        # Found and chosen, but nothing has asked for it yet: the first slice starts it.
+        state = "starting" if status["state"] == "available" else status["state"]
     facts = ("reason", "version", "checked_version", "downloaded_bytes", "restarts", "sidecar_version")
     health = {key: status[key] for key in facts}
     health |= {"healthy": state == "ready", "source": "installed", "url": None, "state": state}

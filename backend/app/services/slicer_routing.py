@@ -19,7 +19,8 @@ Routing rule:
 4. ``slicer_source_<kind>`` = ``installed`` means the slicer installed on
    this computer (``services/local_slicer``) in place of the address of 3.
    Never the other one silently: it may be another version with other
-   presets.
+   presets. Its service runs only while slicing on the server is on
+   (``use_slicer_api``), whoever asks.
 5. A target without a ``base_url`` is nothing to talk to. Callers decide
    whether to refuse (``refuse_unready``) or to fall back to a heuristic.
 """
@@ -52,6 +53,7 @@ SOURCE_SETTING: dict[SlicerKind, str] = {
 #: What an installed slicer can be; a sidecar is always "ready" here and says the rest by its answers.
 SlicerState = Literal[
     "ready",
+    "off",
     "starting",
     "restarting",
     "presets_downloading",
@@ -69,7 +71,7 @@ SlicerState = Literal[
 # feel obvious. Separate from slicer_presets.py::_health_cache (which keys
 # on resolved URL) because we only care about the OR-of-both answer here.
 _ANY_SIDECAR_TTL_SECONDS = 30.0
-_any_sidecar_cache: tuple[float, bool] | None = None
+_any_sidecar_cache: tuple[float, list[str], bool] | None = None
 
 
 def refuse_bed_type_for_slicer(bed_type: str | None, slicer: str | None) -> None:
@@ -111,6 +113,11 @@ class SlicerTarget:
     version: str | None = None
     client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
 
+    @property
+    def gone(self) -> bool:
+        """The installed slicer's service this target was taken for has ended."""
+        return self.client is not None and self.client.is_closed
+
     def service(self, **options) -> SlicerApiService:
         """A client of this slicer; close it (or use ``async with``) when done."""
         from backend.app.services import slicer_api
@@ -128,6 +135,10 @@ class SlicerTarget:
 
 #: Why an installed slicer cannot slice now, and what to do about it. ``{}`` is the slicer's name.
 INSTALLED_REFUSALS = {
+    "off": (
+        "Server-side slicing is off, so {} on this computer does not run. "
+        "An administrator can turn it on in Settings \u2192 Slicing."
+    ),
     "starting": "{} on this computer is still starting. Try again in a moment.",
     "restarting": "{} on this computer is starting again after a failure. Try again in a minute.",
     "presets_downloading": (
@@ -196,11 +207,16 @@ async def slicer_source(db: AsyncSession, kind: SlicerKind) -> SlicerSource:
     return "installed" if await get_setting(db, SOURCE_SETTING[kind]) == "installed" else "sidecar"
 
 
-async def installed_slicers(db: AsyncSession) -> set[SlicerKind]:
-    """The slicers whose service must be running: slicing on the server is on, and the installed one is chosen."""
+async def server_side_slicing(db: AsyncSession) -> bool:
+    """The master toggle. Settings are stored as strings; unset is off."""
     from backend.app.api.routes.settings import get_setting
 
-    if str(await get_setting(db, "use_slicer_api") or "").lower() not in ("true", "1", "yes"):
+    return str(await get_setting(db, "use_slicer_api") or "").lower() in ("true", "1", "yes")
+
+
+async def installed_slicers(db: AsyncSession) -> set[SlicerKind]:
+    """The slicers whose service must be running: slicing on the server is on, and the installed one is chosen."""
+    if not await server_side_slicing(db):
         return set()
     return {kind for kind in SLICER_KINDS if await slicer_source(db, kind) == "installed"}
 
@@ -225,6 +241,8 @@ async def resolve_slicer(db: AsyncSession, *, slicer_override: str | None = None
     if await slicer_source(db, chosen) == "installed":
         from backend.app.services.local_slicer.runtime import local_slicers
 
+        if not await server_side_slicing(db):
+            return SlicerTarget(chosen, "installed", state="off")
         return await local_slicers.target(chosen, wait=wait)
 
     if chosen == "orcaslicer":
@@ -261,11 +279,7 @@ async def any_sidecar_online(db: AsyncSession) -> bool:
     unconfigured URL) — "available" must be unambiguously true, never
     best-guess.
     """
-    from backend.app.api.routes.settings import get_setting
-
-    use_api = await get_setting(db, "use_slicer_api")
-    # SettingsService stores bools as JSON strings; treat unset / falsy as off.
-    if str(use_api or "").lower() not in ("true", "1", "yes"):
+    if not await server_side_slicing(db):
         return False
 
     targets = [await resolve_slicer(db, slicer_override=kind, wait=False) for kind in SLICER_KINDS]
@@ -275,10 +289,11 @@ async def any_sidecar_online(db: AsyncSession) -> bool:
 
     global _any_sidecar_cache
     now = time.monotonic()
-    if _any_sidecar_cache and (now - _any_sidecar_cache[0]) < _ANY_SIDECAR_TTL_SECONDS:
-        return _any_sidecar_cache[1]
-
     urls = [target.base_url for target in targets if target.source == "sidecar" and target.base_url]
+    if _any_sidecar_cache:
+        asked, of, answer = _any_sidecar_cache
+        if of == urls and now - asked < _ANY_SIDECAR_TTL_SECONDS:
+            return answer
 
     online = False
     if urls:
@@ -292,5 +307,5 @@ async def any_sidecar_online(db: AsyncSession) -> bool:
                 except httpx.RequestError:
                     continue
 
-    _any_sidecar_cache = (now, online)
+    _any_sidecar_cache = (now, urls, online)
     return online

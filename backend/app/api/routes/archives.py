@@ -5016,10 +5016,12 @@ async def slice_archive(
                         source_proof=source_proof,
                         job_id=job_id,
                         plate_of=part.plate_of,
+                        target=part.target,
                     ),
                     model_bytes,
                     src_filename,
                     request,
+                    task_db,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc

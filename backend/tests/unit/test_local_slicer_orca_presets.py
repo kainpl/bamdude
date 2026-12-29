@@ -1,5 +1,6 @@
 """OrcaSlicer's presets come from its own release's archive, whole or not at all."""
 
+import http.client
 import http.server
 import io
 import tarfile
@@ -132,6 +133,14 @@ def test_every_limit_holds(github, tmp_path, monkeypatch, limit):
 def test_no_connection_and_a_full_disk(github, tmp_path, monkeypatch):
     with pytest.raises(PresetsFailed) as failed:
         download(tmp_path, "2.5.4", lambda _: None, threading.Event(), source="http://127.0.0.1:1/{version}")
+    assert failed.value.reason == "offline"
+
+    def nonsense(*_, **__):
+        raise http.client.BadStatusLine("not a web server")
+
+    with monkeypatch.context() as patched, pytest.raises(PresetsFailed) as failed:
+        patched.setattr(orca_presets.urllib.request, "urlopen", nonsense)
+        fetch(github, tmp_path)
     assert failed.value.reason == "offline"
 
     def full(self, _content):

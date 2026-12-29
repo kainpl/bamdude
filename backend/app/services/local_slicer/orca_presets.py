@@ -8,6 +8,7 @@ where the sidecar's image takes them from too. Another version's presets are nev
 from __future__ import annotations
 
 import contextlib
+import http.client
 import logging
 import os
 import secrets
@@ -156,7 +157,7 @@ def download(
             exc.close()
             reason: Reason = "no_release" if exc.code == 404 else "offline"
             raise PresetsFailed(reason, f"GitHub answered {exc.code}") from exc
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise PresetsFailed("offline", f"GitHub did not answer: {type(exc).__name__}") from exc
         with response:
             _unpack(_Download(response, progress, cancelled), staging)
