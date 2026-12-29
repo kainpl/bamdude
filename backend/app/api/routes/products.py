@@ -1991,7 +1991,7 @@ async def merge_part(
     product = await _get(db, product_id)
     await product_gate.product_gate(db, [product.id])
     try:
-        await product_gate.lock_part_edit(db, product.id, [part_id, data.source_part_id])
+        await product_gate.lock_part_edit(db, product.id, [part_id, data.source_part_id], merging=True)
     except product_gate.ProductBusy as e:
         raise _busy(e) from e
     # Both parts as they stand behind the gate: aliases or a «not counted» mark another
@@ -2003,7 +2003,11 @@ async def merge_part(
     # The orders' acquisitions of the source are dropped, not carried (WS-13 E13 O24).
     if await db.scalar(select(exists().where(ProjectProcurement.product_part_id == source.id))):
         await ensure_consequence(creds, Permission.ORDERS_UPDATE)
-    if target.ignored and not source.ignored and await line_config.part_in_use(db, source.id):
+    if (
+        target.ignored
+        and not source.ignored
+        and (await line_config.part_in_use(db, source.id) or await line_config.part_saved(db, source))
+    ):
         # A line would come to want a part marked «не рахувати» (final review M6).
         raise HTTPException(
             status_code=409, detail="A part that is ordered cannot be merged into one marked as not counted"

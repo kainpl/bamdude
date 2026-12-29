@@ -129,10 +129,12 @@ async def lock_configurations(db: AsyncSession, product_id: int) -> None:
     )
 
 
-async def lock_part_edit(db: AsyncSession, product_id: int, part_ids: Iterable[int]) -> None:
+async def lock_part_edit(db: AsyncSession, product_id: int, part_ids: Iterable[int], *, merging: bool = False) -> None:
     """Deleting or merging parts: the positions and lines — of BOTH modes — that count
     these parts, every part of the product, the parts' procurement rows, their ledger
-    movements (deleted or repointed) and their parts-line counters."""
+    movements (deleted or repointed) and their parts-line counters. ``merging`` – every
+    position and line of the product: any may have captured the part with its kit, and a
+    merge says there which part it is now."""
     from backend.app.models.finished_stock import StockItem, StockItemPartCount
     from backend.app.models.line_config import ProjectLinePartCount
     from backend.app.models.part_stock import ProductPartStockMovement
@@ -142,13 +144,14 @@ async def lock_part_edit(db: AsyncSession, product_id: int, part_ids: Iterable[i
     ids = sorted({int(i) for i in part_ids})
     if not ids:
         return
-    await lock_nowait(
-        db,
-        StockItem.__table__,
-        await db.scalars(select(StockItemPartCount.item_id).where(StockItemPartCount.part_id.in_(ids))),
-    )
+    item_ids = set(await db.scalars(select(StockItemPartCount.item_id).where(StockItemPartCount.part_id.in_(ids))))
+    if merging:
+        item_ids |= set(await db.scalars(select(StockItem.id).where(StockItem.product_id == product_id)))
+    await lock_nowait(db, StockItem.__table__, item_ids)
     line_ids = set(await db.scalars(select(ProjectLinePartCount.line_id).where(ProjectLinePartCount.part_id.in_(ids))))
     line_ids |= set(await db.scalars(select(ProjectLinePartStock.line_id).where(ProjectLinePartStock.part_id.in_(ids))))
+    if merging:
+        line_ids |= set(await db.scalars(select(ProjectLine.id).where(ProjectLine.product_id == product_id)))
     await lock_nowait(db, ProjectLine.__table__, line_ids)
     await lock_nowait(
         db, ProductPart.__table__, await db.scalars(select(ProductPart.id).where(ProductPart.product_id == product_id))

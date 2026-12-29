@@ -262,6 +262,71 @@ async def test_a_merge_does_not_let_an_exclusion_of_the_source_drop_the_target(c
     assert {p["name"]: p["qty_per_unit"] for p in line["parts"]} == {"flask": 1, "straight": 1}
 
 
+async def _merge(client, pipe, source: str, target: str):
+    parts = pipe["parts"]
+    return await client.post(
+        f"/api/v1/products/{pipe['product'].id}/parts/{parts[target].id}/merge",
+        json={"source_part_id": parts[source].id},
+    )
+
+
+async def _line(client, order_id: int) -> dict:
+    return (await client.get(f"/api/v1/projects/{order_id}")).json()["lines"][0]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_order_is_printed_from_the_part_its_own_was_merged_into(committing_client, db_session, pipe):
+    """A line keeps the kit it was made with. The merged part is the target now, so prints of either
+    file cover the line; the document keeps its own word for the part, and gets no revision of it."""
+    angled = pipe["parts"]["angled"]
+    body = await _order(
+        committing_client,
+        [{"product_id": pipe["product"].id, "quantity": 10, "part_counts": {str(pipe["parts"]["clip"].id): 1}}],
+    )
+    assert (await _merge(committing_client, pipe, "clip", "angled")).status_code == 200
+    line = await _line(committing_client, body["id"])
+    assert [(p["part_id"], p["name"], p["qty_per_unit"]) for p in line["parts"] if p["name"] == "clip"] == [
+        (angled.id, "clip", 1)
+    ]
+    assert line["configuration"]["revision"] == 1
+    assert all(row["in_catalog"] for row in line["configuration"]["saved_parts"])
+    changed = [(row["part_id"], row["qty"], row["standard_qty"]) for row in line["configuration"]["changed_parts"]]
+    assert changed == [(angled.id, 1, 0)]
+    await _file(db_session, body["id"], line["id"], flask=10, straight=10, clip=4, angled=6)
+    assert (await _line(committing_client, body["id"]))["covered_units"] == 10
+
+
+@pytest.mark.asyncio
+async def test_a_saved_order_that_had_both_parts_wants_both_counts_of_the_target(committing_client, db_session, pipe):
+    body = await _order(committing_client, [{"product_id": pipe["product"].id, "quantity": 2}])
+    assert (await _merge(committing_client, pipe, "straight", "flask")).status_code == 200
+    line = await _line(committing_client, body["id"])
+    assert [(p["part_id"], p["name"], p["qty_per_unit"]) for p in line["parts"]] == [
+        (pipe["parts"]["flask"].id, "flask", 2)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_part_swapped_for_its_twin_is_no_change_after_the_merge(committing_client, db_session, pipe):
+    """The order left the product's part out and took a twin of it; merged, that is the product's own kit."""
+    flask, clip = pipe["parts"]["flask"], pipe["parts"]["clip"]
+    counts = {str(flask.id): 0, str(clip.id): 1}
+    body = await _order(committing_client, [{"product_id": pipe["product"].id, "quantity": 1, "part_counts": counts}])
+    assert (await _merge(committing_client, pipe, "clip", "flask")).status_code == 200
+    line = await _line(committing_client, body["id"])
+    assert {p["part_id"]: p["qty_per_unit"] for p in line["parts"]} == {flask.id: 1, pipe["parts"]["straight"].id: 1}
+    assert line["configuration"]["changed_parts"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_part_an_order_saved_is_not_merged_into_one_that_is_not_counted(committing_client, db_session, pipe):
+    await _order(committing_client, [{"product_id": pipe["product"].id, "quantity": 1}])
+    pipe["parts"]["clip"].ignored = True
+    await db_session.commit()
+    assert (await _merge(committing_client, pipe, "flask", "clip")).status_code == 409
+    assert (await _merge(committing_client, pipe, "angled", "clip")).status_code == 200  # in no order's kit
+
+
 # ---- the dry run reports what actually becomes surplus ----
 
 

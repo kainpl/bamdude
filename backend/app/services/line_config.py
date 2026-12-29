@@ -1114,7 +1114,9 @@ async def repoint_part(db: AsyncSession, source_id: int, target_id: int) -> None
     wants, of the merged part, what it wanted of both — each read as the line
     had it (its row, else its standard under its choices) — stored only where
     that differs from the target's standard; a line that changed neither
-    follows the product (the target's own count). Call before the source goes."""
+    follows the product (the target's own count). A kit that was captured names
+    its parts itself, and there the target stands for the source. Call before the
+    source goes."""
     parts = {
         p.id: p
         for p in (await db.execute(select(ProductPart).where(ProductPart.id.in_([source_id, target_id])))).scalars()
@@ -1139,6 +1141,7 @@ async def repoint_part(db: AsyncSession, source_id: int, target_id: int) -> None
             counts[target_id] = merged
         merged_items[item_id] = LineConfig(dict(cfg.choices), counts)
     await _apply_item_configs(db, target.product_id, merged_items)
+    await _repoint_saved(db, source, target)
     line_ids = sorted(
         set(
             (
@@ -1176,6 +1179,89 @@ async def repoint_part(db: AsyncSession, source_id: int, target_id: int) -> None
     if rows:
         await db.execute(insert(ProjectLinePartCount), rows)
     await _rekey(db, line_ids)
+
+
+def _names(rows: Iterable[dict] | None, *parts: ProductPart) -> bool:
+    return any(row["identity"] in {part_identity(part) for part in parts} for row in rows or ())
+
+
+def _as_target(rows: Sequence[dict], source: ProductPart, target: ProductPart) -> list[dict]:
+    """A captured kit after the merge: one row of the target with both counts, under the document's own word."""
+    if not _names(rows, source):
+        return list(rows)
+    pair = {part_identity(source), part_identity(target)}
+    mine = [row for row in rows if row["identity"] in pair]
+    head = next((row for row in mine if row["identity"] == part_identity(target)), mine[0])
+    merged = {
+        **head,
+        "id": target.id,
+        "identity": part_identity(target),
+        "kind": target.kind,
+        "qty": min(MAX_COUNT, sum(row["qty"] for row in mine)),
+        **({"manual": True} if any(row.get("manual") for row in mine) else {}),
+    }
+    return [merged if row is head else row for row in rows if row is head or row["identity"] not in pair]
+
+
+async def _repoint_saved(db: AsyncSession, source: ProductPart, target: ProductPart) -> None:
+    """The kits captured with order lines and stock positions (spec order-line-composition-snapshot): the
+    counts and names stay the document's, only which part they are of is said again. Else a line would wait
+    for a part nothing is printed as. Not a revision: nobody changed the order."""
+    lines = [
+        line
+        for line in await db.scalars(select(ProjectLine).where(ProjectLine.product_id == target.product_id))
+        if line.composition_revisions
+        and (
+            _names(line.composition_revisions[-1]["parts"], source)
+            or any(
+                row["part_id"] == source.id for row in line.composition_revisions[-1]["configuration"]["changed_parts"]
+            )
+        )
+    ]
+    configs = await load_line_configs(db, [line.id for line in lines]) if lines else {}
+    defaults = (await default_options(db, [target.product_id])).get(target.product_id, {})
+    for line in lines:
+        *earlier, latest = line.composition_revisions
+        parts = _as_target(latest["parts"], source, target)
+        described, pair = [], {part_identity(source), part_identity(target)}
+        for row in latest["configuration"]["changed_parts"]:
+            identity = changed_part_identity(row, latest["parts"])
+            if identity is None and row["part_id"] == source.id:
+                identity = part_identity(source)
+            if identity not in pair:
+                described.append(row)
+            elif not any(other.get("identity") == part_identity(target) for other in described):
+                chosen = set({**defaults, **configs[line.id].choices}.values())
+                standard = (
+                    standard_per(target)
+                    if line.mode == "parts"
+                    else _per_under(target, target.bound, chosen, target.own_counts)
+                )
+                qty = next((part["qty"] for part in parts if part["identity"] == part_identity(target)), 0)
+                if line.mode == "parts" or qty != standard:
+                    described.append(
+                        {
+                            **row,
+                            "part_id": target.id,
+                            "identity": part_identity(target),
+                            "qty": qty,
+                            "standard_qty": standard,
+                        }
+                    )
+        line.composition_revisions = [
+            *earlier,
+            {**latest, "parts": parts, "configuration": {**latest["configuration"], "changed_parts": described}},
+        ]
+    for item in await db.scalars(select(StockItem).where(StockItem.product_id == target.product_id)):
+        if _names(item.composition_parts, source):
+            item.composition_parts = _as_target(item.composition_parts, source, target)
+    await db.flush()
+
+
+async def part_saved(db: AsyncSession, part: ProductPart) -> bool:
+    """Is this part in the kit an order line was made with?"""
+    saved = await db.scalars(select(ProjectLine.composition_revisions).where(ProjectLine.product_id == part.product_id))
+    return any(_names(revisions[-1]["parts"], part) for revisions in saved if revisions)
 
 
 async def part_in_use(db: AsyncSession, part_id: int) -> bool:

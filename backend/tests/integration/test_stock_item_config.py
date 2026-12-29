@@ -7,7 +7,7 @@ from sqlalchemy import select
 from backend.app.models.finished_stock import StockItem, StockItemChoice, StockItemPartCount
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
-from backend.app.services import line_config
+from backend.app.services import finished_stock, line_config
 from backend.app.services.line_composition import compositions_for_items, load_item_configs
 from backend.tests.fixtures.part_bindings import bind
 
@@ -145,6 +145,26 @@ async def test_forgetting_positions_removes_their_configuration(db_session, pipe
     await db_session.commit()
     assert (await db_session.execute(select(StockItemChoice))).scalars().all() == []
     assert (await db_session.execute(select(StockItemPartCount))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_units_on_the_shelf_follow_a_merge_of_their_parts(committing_client, db_session, pipe):
+    """Units received before the merge are of the kit an order made before it wants, and of the kit the
+    catalog gives now."""
+    product, flask, angled = pipe["product"].id, pipe["parts"]["flask"], pipe["parts"]["angled"]
+    choices = {pipe["group"].id: pipe["angled"].id}
+    item = await finished_stock.item_for(db_session, product, choices, {flask.id: 0}, create=True)
+    await db_session.commit()
+    pipe["parts"]["straight"].qty_per_unit = 0
+    await db_session.commit()
+    r = await committing_client.post(
+        f"/api/v1/products/{product}/parts/{flask.id}/merge", json={"source_part_id": angled.id}
+    )
+    assert r.status_code == 200, r.text
+    await db_session.refresh(item)
+    assert [(row["id"], row["name"], row["qty"]) for row in item.composition_parts] == [(flask.id, "angled", 1)]
+    found = await finished_stock.item_for(db_session, product, choices, {}, create=False)
+    assert found is not None and found.id == item.id
 
 
 @pytest.mark.asyncio
