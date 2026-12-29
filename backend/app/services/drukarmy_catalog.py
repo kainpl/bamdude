@@ -26,7 +26,6 @@ product, a part, an option or a group clears them here first (``detach_*``).
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -39,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.db_dialect import insert_ignoring_conflicts
 from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.product import Product, ProductPart, ProductSku, sku_key
-from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, variant_key
+from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, bare_name, variant_key
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services import line_config, part_images, product_skus, product_variants
 from backend.app.services.drukarmy_reading import (
@@ -312,7 +311,7 @@ class _Build:
         if len(self.facts.options) != 1:
             return None
         trait = _trait(self.facts.options[0].name.model_dump())
-        named = [group for group in groups if _bare(group.name) in trait]
+        named = [group for group in groups if bare_name(group.name) in trait]
         if len(named) == 1:
             return named[0]
         # Renamed since? Then the variants that are linked already show it.
@@ -664,13 +663,8 @@ def _key(library_name: str) -> str:
     return name_key(canonicalize(library_name))
 
 
-def _bare(name: str | None) -> str:
-    """A trait's or a group's name without its unit: "Вага (г)" and "Вага, г" are "Вага"."""
-    return variant_key(re.split(r"[(,]", name or "")[0])
-
-
 def _trait(name: dict[str, str | None]) -> set[str]:
-    return {_bare(said) for said in name.values()} - {""}
+    return {bare_name(said) for said in name.values()} - {""}
 
 
 def _split(name: str) -> tuple[str, str]:

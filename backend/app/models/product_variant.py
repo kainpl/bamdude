@@ -8,6 +8,8 @@ in it. What a line chose is ``line_config.ProjectLineChoice``, written by
 ``services/line_config.py`` alone.
 """
 
+import re
+
 from sqlalchemy import Boolean, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -17,6 +19,11 @@ from backend.app.core.database import Base
 def variant_key(name: str) -> str:
     """A group's or option's uniqueness key — Python's Unicode-aware fold."""
     return name.strip().casefold()
+
+
+def bare_name(name: str | None) -> str:
+    """A trait's or a group's name without its unit: "Вага (г)" and "Вага, г" are "вага"."""
+    return variant_key(re.split(r"[(,]", name or "")[0])
 
 
 class ProductVariantGroup(Base):
