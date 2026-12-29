@@ -168,6 +168,32 @@ async def test_units_on_the_shelf_follow_a_merge_of_their_parts(committing_clien
 
 
 @pytest.mark.asyncio
+async def test_of_positions_a_merge_made_alike_the_shelf_is_the_one_with_units(committing_client, db_session, pipe):
+    """An order was made with a twin of the part and issued: its empty position came first."""
+    product, flask, angled = pipe["product"].id, pipe["parts"]["flask"], pipe["parts"]["angled"]
+    choices = {pipe["group"].id: pipe["angled"].id}
+    pipe["parts"]["straight"].qty_per_unit = 0
+    await db_session.commit()
+    empty = await finished_stock.item_for(db_session, product, choices, {flask.id: 0}, create=True)
+    full = await finished_stock.item_for(db_session, product, choices, {angled.id: 0}, create=True)
+    await db_session.commit()
+    assert empty.id < full.id
+    moves, options = "/api/v1/stock/moves", {"product_id": product, "options": [pipe["angled"].id]}
+    r = await committing_client.post(moves, json={"kind": "receipt", "item_id": full.id, "qty": 3})
+    assert r.status_code == 200, r.text
+    r = await committing_client.post(
+        f"/api/v1/products/{product}/parts/{flask.id}/merge", json={"source_part_id": angled.id}
+    )
+    assert r.status_code == 200, r.text
+    r = await committing_client.get(
+        "/api/v1/stock/items/lookup", params={"product_id": product, "options": str(pipe["angled"].id)}
+    )
+    assert (r.json()["item"]["id"], r.json()["item"]["on_hand"]) == (full.id, 3)
+    r = await committing_client.post(moves, json={"kind": "reserve", **options, "qty": 1})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
 async def test_a_part_merge_that_would_merge_two_positions_is_refused(committing_client, db_session, pipe):
     """Merging «straight» into «flask»: a position that asked for two straight tails wants
     1 + 2 = 3 flasks, and so does the one that asked for three flasks and no tail — the same

@@ -270,10 +270,16 @@ class _Build:
         return row
 
     def _ours_in_full(self) -> list[int]:
-        """What the line takes, with the options its SKU stands on: other combinations of the product are not it."""
-        if self.group is None:
-            return list(self.base.values())
+        """The variant with the options its SKU stands on: other combinations of the product are not it."""
         return [*(option for group, option in self.base.items() if group != self.group.id), self.option]
+
+    def _bound_to(self) -> list[int]:
+        """What a part of this list is written for. An option BamDude has added is in no kit but the code's
+        own. Where another code has it too, or the list is of a person's options alone, their other
+        combinations have kits already, so the part is for the very one the line takes."""
+        if self.shared or (self.option is None and self.da.adopted):
+            return sorted(self.chosen)
+        return self._ours_in_full() if self.option is not None else []
 
     async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
         return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
@@ -451,7 +457,7 @@ class _Build:
             self.wanted[part_id] = total
             if part_id in made:
                 continue
-            if self.theirs:
+            if self.theirs or (self.da.adopted and not self.key):
                 self._compare(part, total, rows[0])
             elif self.key:
                 said = [
@@ -483,7 +489,7 @@ class _Build:
             option_links=[],
             print_params=file.params,
         )
-        if qty and (options := self._ours_in_full()):
+        if qty and (options := self._bound_to()):
             await product_variants.set_part_options(self.db, part, options)
         self.db.add(part)
         await self.db.flush()
@@ -496,7 +502,7 @@ class _Build:
         bound = part.bound.get(self.group.id, frozenset())  # none – a person put it in every variant
         joins = last is None and bound and self.option not in bound
         if _is_our_zero(part):
-            await self._write(part, {*_options(part), *self._ours_in_full()}, {}, general=total)
+            await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
         elif (
             standard_per(part)
             and (joins or (self.option in bound and self._stands(part) == last))

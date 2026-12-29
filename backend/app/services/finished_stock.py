@@ -131,10 +131,6 @@ async def compatible_items(db: AsyncSession, product_id: int, key: str, snapshot
     return matching_items(items.get(product_id, ()), key, snapshot)
 
 
-async def compatible_item(db: AsyncSession, product_id: int, key: str, snapshot: list[dict] | None) -> StockItem | None:
-    return next(iter(await compatible_items(db, product_id, key, snapshot)), None)
-
-
 def line_snapshot(line: ProjectLine) -> list[dict] | None:
     return line.composition_revisions[-1]["parts"] if line.composition_revisions else None
 
@@ -171,7 +167,8 @@ async def item_for(
         if captured is not None
         else snapshot_parts(composition(product.parts, "product", set(new_choices.values()), new_counts))
     )
-    item = await compatible_item(db, product_id, key, snapshot)
+    # Several may hold one kit since their parts were merged: the one with units is the shelf.
+    item = preferred_item(await compatible_items(db, product_id, key, snapshot), {})
     if item is not None or not create:
         return item
     physical_key = key

@@ -441,6 +441,61 @@ async def test_a_card_with_two_codes_gets_two_kits(shop, db_session):  # noqa: F
     assert (await shop.take(file("а.stl", 2))).notes == []
 
 
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_kit_is_written_for_the_combination_taken_alone(shop, db_session, named):  # noqa: F811
+    """Nothing printed stands under the standard options, and the person's other ones have parts."""
+    product = await handmade(db_session, sku=None if named else "W1")
+    kind = await product_variants.create_group(db_session, product.id, "Тип", ["А", "Б"])
+    size = await product_variants.create_group(db_session, product.id, "Вага", ["600", "800"])
+    (a, b), (small, large) = ([option.id for option in group.options] for group in (kind, size))
+    if named:
+        await product_skus.create(db_session, product.id, "W1", [a])
+    for name, options in (("мій.stl", [b]), ("твій.stl", [a, large])):
+        await part(db_session, product, name, options)
+    await db_session.commit()
+    built = await shop.take(file("а.stl", 2), file("гвинт.stl", 4, at=1))
+    parts = list((await shop.parts(built)).values())
+
+    def kit(*options):
+        return {made.name_key: per for made, per in line_composition.composition(parts, "product", set(options), {})}
+
+    assert built.part_counts == {} and kit(a, small) == {"а.stl": 2, "гвинт.stl": 4}
+    assert (kit(a, large), kit(b, small), kit(b, large)) == ({"твій.stl": 1}, {"мій.stl": 1}, {"мій.stl": 1})
+
+
+@pytest.mark.parametrize("variant", [None, "1000"])
+@pytest.mark.parametrize("plain_first", [False, True])
+async def test_a_code_of_the_whole_product_and_one_of_a_combination(shop, db_session, plain_first, variant):  # noqa: F811
+    product = await handmade(db_session)
+    kind = await product_variants.create_group(db_session, product.id, "Тип", ["А", "Б"])
+    await product_variants.create_group(db_session, product.id, "Вага", ["600"])
+    await product_skus.create(db_session, product.id, "W2", [kind.options[1].id])
+    await db_session.commit()
+    codes_of = {"W1": file("а.stl", 2), "W2": file("б.stl", 3)}
+    for code in sorted(codes_of, reverse=not plain_first):
+        await shop.take(codes_of[code], options=variant and weight(variant), code=code)
+    built = await shop.take(codes_of["W1"], options=variant and weight(variant))
+    assert built.part_counts == {} and await shop.standard(built) == {"а.stl": 2}
+    # Taken first, the code of the whole product has its parts of a new weight in every type.
+    other = await shop.take(codes_of["W2"], options=variant and weight(variant), code="W2")
+    assert await shop.kit(other) == {"б.stl": 3}
+    if not (plain_first and variant):
+        assert other.part_counts == {}
+
+
+async def test_a_part_of_another_combination_is_named_and_counted_in_the_line(shop, db_session):  # noqa: F811
+    product = await handmade(db_session, sku=None)
+    kind = await product_variants.create_group(db_session, product.id, "Тип", ["А", "Б"])
+    for sku, option in zip(("W1", "W2"), kind.options, strict=True):
+        await product_skus.create(db_session, product.id, sku, [option.id])
+    await db_session.commit()
+    await shop.take(file("кришка.stl"))
+    built = await shop.take(file("кришка.stl"), file("б.stl", 3, at=1), code="W2")
+    assert await shop.kit(built) == {"кришка.stl": 1, "б.stl": 3}
+    assert await shop.standard(built) == {"б.stl": 3}
+    assert {"code": "count_kept", "file": "кришка.stl", "ours": 0, "theirs": 1} in built.notes
+
+
 async def test_a_variants_sku_stands_on_the_whole_combination(shop, farm, db_session):  # noqa: F811
     built = await shop.take(*kit_of(FLASK_1000), options=weight("1000"), sku="W1-1000")
     rows = (await product_skus.load(db_session, [farm.product.id]))[farm.product.id]
