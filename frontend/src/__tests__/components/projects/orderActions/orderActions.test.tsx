@@ -158,10 +158,17 @@ function Page({ initial, onDeleted }: { initial: OrderListItem[]; onDeleted?: (i
 
 const openMenu = (code = 'OR-0001') => fireEvent.click(screen.getByRole('button', { name: `Order actions ${code}` }));
 const pick = (label: string) => fireEvent.click(screen.getByRole('menuitem', { name: label }));
+/** «Cancel order» once the dialog knows what is printed. */
+const cancelButton = async () => {
+  const button = await screen.findByRole('button', { name: 'Cancel order' });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+};
 
 describe('the order action host', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], can_move: true });
     auth.granted = null;
     harness.setRows = null;
   });
@@ -185,10 +192,10 @@ describe('the order action host', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Cancel order?' });
     expect(dialog).toHaveTextContent('OR-0001 · Ten flasks');
     expect(dialog).toHaveTextContent('The history stays.');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
+    fireEvent.click(await cancelButton());
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(update).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledWith(1, { status: 'cancelled' });
+    expect(update).toHaveBeenCalledWith(1, { status: 'cancelled', prints_to_stock: false });
   });
 
   it('says of an order made of a PrintArmy request that the request is given back apart', async () => {
@@ -210,7 +217,7 @@ describe('the order action host', () => {
     render(<Page initial={[row()]} />);
     openMenu();
     pick('Cancel');
-    const yes = await screen.findByRole('button', { name: 'Cancel order' });
+    const yes = await cancelButton();
     fireEvent.click(yes);
     fireEvent.click(yes);
     await waitFor(() => expect(yes).toBeDisabled());
@@ -244,7 +251,7 @@ describe('the order action host', () => {
     // A refetch drops the row — the trigger the dialog was opened from is gone.
     act(() => harness.setRows?.([]));
     expect(screen.getByRole('dialog', { name: 'Cancel order?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel order' }));
+    fireEvent.click(await cancelButton());
     await act(async () => resolve(makeOrder({ id: 1, status: 'cancelled' })));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Orders' })));

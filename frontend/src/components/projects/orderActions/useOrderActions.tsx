@@ -15,6 +15,7 @@ import { OrderPrinterResourcesDialog } from '../OrderPrinterResourcesDialog';
 import type { OrderResourceDoor } from '../OrderPrinterResources';
 import { OrderPartRecountDialog, type RecountDoor } from '../OrderPartRecountDialog';
 import { OrderLabelDialog } from '../OrderLabelDialog';
+import { CancelOrderDialog } from './CancelOrderDialog';
 
 /** What a door can add to an action: the full source it has, the issue dialog's start. */
 export interface RunExtra {
@@ -43,6 +44,7 @@ type Active =
   | { kind: 'edit'; ref: OrderRef; order: Order | OrderListItem | undefined }
   | { kind: 'duplicate'; ref: OrderRef }
   | { kind: 'fulfil'; ref: OrderRef; mode: FulfilmentMode; complete: boolean }
+  | { kind: 'cancel'; ref: OrderRef }
   | { kind: 'confirm'; which: OrderConfirmKind; ref: OrderRef; onDeleted?: () => void }
   | { kind: 'bank'; ref: OrderRef; order: Order | undefined }
   | { kind: 'cover'; order: Order }
@@ -137,6 +139,8 @@ export function useOrderActions({
         open({ kind: 'bank', ref, order: isDetail(extra.order) ? extra.order : undefined });
         return;
       case 'cancel':
+        open({ kind: 'cancel', ref });
+        return;
       case 'reopen':
         open({ kind: 'confirm', which: action, ref });
         return;
@@ -186,6 +190,8 @@ export function useOrderActions({
     dialogs = <DuplicateOrderModal order={active.ref} onClose={close} />;
   } else if (active?.kind === 'fulfil') {
     dialogs = <FulfilmentDialog order={active.ref} mode={active.mode} complete={active.complete} onClose={close} />;
+  } else if (active?.kind === 'cancel') {
+    dialogs = <CancelOrderDialog order={active.ref} onClose={close} />;
   } else if (active?.kind === 'confirm') {
     dialogs = (
       <OrderStatusConfirm

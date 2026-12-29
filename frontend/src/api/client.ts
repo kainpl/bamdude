@@ -3372,6 +3372,16 @@ export interface OrderUpdate {
   priority?: ProjectPriority;
   price?: number | null;
   responsible_id?: number | null;
+  /** Only beside `status: 'cancelled'`: what the order printed and did not receive goes to the
+   *  free stock with the cancel. Needs `stock:move`. */
+  prints_to_stock?: boolean;
+}
+
+/** What a cancel could give to the free stock (`GET /projects/{id}/cancel-preview`). */
+export interface CancelPreview {
+  parts: { name: string; count: number }[];
+  /** The reader has `stock:move`. */
+  can_move: boolean;
 }
 
 /** The filters compose server-side; `product_id` selects orders that have a
@@ -17896,6 +17906,7 @@ export const api = {
     request<Order>('/projects/', { method: 'POST', body: JSON.stringify(data) }),
   updateOrder: (id: number, data: OrderUpdate) =>
     request<Order>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getOrderCancelPreview: (id: number) => request<CancelPreview>(`/projects/${id}/cancel-preview`),
   deleteOrder: (id: number, options?: { onlyIfUnsubmitted: boolean }) =>
     request<{ message: string }>(`/projects/${id}${options?.onlyIfUnsubmitted ? '?only_if_unsubmitted=true' : ''}`, { method: 'DELETE' }),
   duplicateOrder: (id: number, name?: string) =>

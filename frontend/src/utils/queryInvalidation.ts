@@ -57,6 +57,7 @@ export const ORDER_VIEW_KEYS = [
   // spec workshop-order-stage: every order mutation writes the order journal,
   // so the activity feed is an order view like the rest.
   'project-timeline',
+  'order-cancel-preview', // what a cancel could give to the stock moves with every print of the order
   // spec workshop-order-queue: the order's queue section — a plan enqueue, a
   // line change or a status change moves what the order has waiting.
   'project-queue',
