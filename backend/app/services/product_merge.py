@@ -12,9 +12,11 @@ what moves by itself while people work: ordered quantities, balances, reservatio
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from html import escape
@@ -57,7 +59,9 @@ from backend.app.schemas.product_merge import (
     MergeWhereOut,
 )
 from backend.app.services import (
+    drukarmy_catalog,
     drukarmy_sync,
+    drukarmy_takes,
     finished_stock,
     line_config,
     order_journal,
@@ -90,7 +94,7 @@ from backend.app.services.product_files import (
     next_sort_order,
     sorted_attachments,
 )
-from backend.app.services.product_gate import product_gate
+from backend.app.services.product_gate import ProductBusy, product_gate
 from backend.app.services.product_merge_plan import (
     CodeView,
     GroupView,
@@ -357,25 +361,6 @@ def revision(first: Reading, second: Reading, answers: MergeAnswers) -> str:
 # --- what an order and a plan of it are asked -----------------------------------------------------
 
 
-async def takes_of_both(db: AsyncSession, first: Reading, second: Reading) -> list[tuple[DrukArmyTake, int]]:
-    """The takes whose number the merge itself would change, with what it would become: a take counts every
-    line of its product in the order, and now they are the lines of one."""
-    if not (both := first.orders & second.orders):
-        return []
-
-    def units(reading: Reading, order: int) -> int:
-        return sum(line.quantity for line in reading.lines if (line.project_id, line.mode) == (order, "product"))
-
-    found = []
-    taken = DrukArmyTake.project_id.in_(both), DrukArmyTake.da_id.is_not(None)
-    for row in await db.scalars(select(DrukArmyTake).where(*taken).order_by(DrukArmyTake.id)):
-        product, order = await drukarmy_sync.product_of(db, row), row.project_id
-        other = {first.side.id: second, second.side.id: first}.get(product)
-        if other is not None and units(other, order):
-            found.append((row, units(first, order) + units(second, order)))
-    return found
-
-
 def _changed_plates(first: Reading, second: Reading, m: MergeMap) -> set[int]:
     """The second's plates a working plan asks to look at again: the first has the same one, or an object on
     it is now another part."""
@@ -514,7 +499,8 @@ async def _orders_out(
         for order, entries in (await db.execute(plans)).tuples()
         if any(entry["line_id"] in lines and entry["plate_id"] in changed for entry in entries or ())
     }
-    asked = {row.project_id: (row, units) for row, units in await takes_of_both(db, first, second)}
+    both = await drukarmy_sync.of_both(db, first.side.id, second.side.id)
+    asked = {row.project_id: (row, units) for row, units in both}
     out = []
     for line in second.lines:
         was, will = told(second.line_configs[line.id]) if line.mode == "product" else ([], None if m is None else [])
@@ -623,17 +609,56 @@ def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopVi
 
 #: What a part of both takes from the second's when the first's says nothing.
 _PART_FIELDS = ("print_params", "unit_price", "sourcing_url", "remarks")
+#: Seconds a merge waits for a DrukArmy take that is being read or written to.
+_TAKES_WAIT = 10.0
 
 
 async def merge(
     db: AsyncSession, first_id: int, second_id: int, answers: MergeAnswers, seen: str, *, actor: User | None
 ) -> Product:
-    """The second product becomes the first. One transaction, the caller's; nothing is committed here.
+    """The second product becomes the first: one transaction, committed here.
 
-    Each table is written by its own writer, in the order their references need: the variants and the parts,
-    what stands on them, and the second product last, read again so that nothing which moved goes with it.
-    """
-    await product_gate(db, [first_id, second_id])
+    The takes whose number the merge changes are held until it is in the database: a number the sync has
+    decided to send by the lines as they were would be the agreed one after it. They are known only by reading,
+    and that comes before the gate, so they are asked for again behind it."""
+
+    async def takes() -> list[int]:
+        return [row.da_id for row, _ in await drukarmy_sync.of_both(db, first_id, second_id)]
+
+    held = await takes()
+    await db.commit()  # nobody waits for a transaction that waits for PrintArmy
+    async with _held(held):
+        await product_gate(db, [first_id, second_id])
+        if await takes() != held:
+            raise changed()
+        kept = await _merge(db, first_id, second_id, answers, seen, actor)
+        await drukarmy_takes.forget_agreed(db, held)
+        await db.commit()
+    return kept
+
+
+def changed() -> MergeRefused:
+    return MergeRefused(409, "merge_changed", "The products have changed since. Look at the merge again.")
+
+
+@asynccontextmanager
+async def _held(takes: Sequence[int]) -> AsyncIterator[None]:
+    """Nobody reads or writes these takes at DrukArmy meanwhile. Ascending, as two merges would meet."""
+    async with AsyncExitStack() as held:
+        try:
+            async with asyncio.timeout(_TAKES_WAIT):
+                for take in takes:
+                    await held.enter_async_context(drukarmy_takes.lock(take))
+        except TimeoutError as e:
+            raise ProductBusy(DrukArmyTake.__tablename__) from e
+        yield
+
+
+async def _merge(
+    db: AsyncSession, first_id: int, second_id: int, answers: MergeAnswers, seen: str, actor: User | None
+) -> Product:
+    """Each table is written by its own writer, in the order their references need: the variants and the parts,
+    what stands on them, and the second product last, read again so that nothing which moved goes with it."""
     first, second = await sides(db, first_id, second_id)
     done = plan(first.side, second.side, answers)
     kept, gone, parts = first.product, second.product, list(second.product.parts)
@@ -647,6 +672,7 @@ async def merge(
     moved = await _merge_parts(db, kept, gone, done)
     await product_skus.absorb(db, m, done.skus)
     twins = await product_sync.absorb(db, m)
+    await drukarmy_catalog.absorb(db, m, done.codes)
 
     # Orders and stock. The first's lines take their option of a new group before the second's come.
     for group in done.groups:

@@ -484,6 +484,13 @@ async def note(db: AsyncSession, take_id: int, **values: Any) -> None:
     await db.commit()
 
 
+async def forget_agreed(db: AsyncSession, take_ids: Iterable[int]) -> None:
+    """Nobody can say any more where both sides of these takes stood together, so their person is asked. Under
+    each one's :func:`lock`; the caller commits."""
+    values = {"agreed": None, "sent_reserved": None, "sent_at": None}
+    await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id.in_(list(take_ids))).values(**values))
+
+
 def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:
     """What a take's row keeps of the last reading, and when that reading was asked for."""
     return {

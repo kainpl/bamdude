@@ -53,6 +53,7 @@ from backend.app.services.line_composition import Composition, composition, defa
 from backend.app.services.part_names import canonicalize, name_key
 from backend.app.services.product_composition import known_by, part_called, part_index
 from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
+from backend.app.services.product_merge_plan import CodeMove, MergeMap
 from backend.app.utils.filename import MAX_FILENAME_BYTES, safe_path_component
 
 _GROUP = {"uk": ("Варіант", "Варіант ДрукАрмії"), "en": ("Variant", "PrintArmy variant")}
@@ -709,6 +710,39 @@ def _apart(
 
 def _option_name(name: str, options: Iterable[ProductVariantOption]) -> str:
     return _apart(name, name, _is_free({variant_key(option.name) for option in options}))
+
+
+# --- Two products that become one ------------------------------------------------------
+
+
+async def absorb(db: AsyncSession, m: MergeMap, codes: Sequence[CodeMove]) -> None:
+    """The codes of both products are the first's (spec workshop-product-merge). It holds what a person
+    brought together, so from now on it is a person's (``adopted``) for every one of them.
+
+    A variant goes with its option. One that has become an option of the first is a person's by the rule a take
+    has (``_Build._choose``); one that came with the second is still BamDude's own."""
+    moves = {code.id: code for code in codes}
+    now = {"populate_existing": True}
+    for row in await db.scalars(select(DrukArmyProduct).where(DrukArmyProduct.id.in_(moves)).execution_options(**now)):
+        move = moves[row.id]
+        row.product_id, row.group_id, row.adopted = m.target_id, move.group_id, True
+        row.sku_options = sorted(move.options)
+    became = {theirs: ours for theirs, ours in m.options.items() if theirs != ours}
+    here: dict[int, list[bool]] = defaultdict(list)
+    listed = select(DrukArmyVariant).where(DrukArmyVariant.option_id.in_([*became, *became.values()]))
+    moving = []
+    for variant in await db.scalars(listed.execution_options(**now)):
+        if variant.option_id in became:
+            moving.append(variant)
+        else:
+            here[variant.option_id].append(variant.adopted)
+    for variant in moving:
+        variant.option_id = became[variant.option_id]
+        variant.adopted = all(here[variant.option_id])
+    await db.flush()
+    for theirs, ours in m.parts.items():
+        if theirs != ours:
+            await repoint_part(db, theirs, ours)
 
 
 # --- What is deleted here ------------------------------------------------------------

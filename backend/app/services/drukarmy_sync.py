@@ -178,6 +178,26 @@ async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
     return await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery()))
 
 
+async def of_both(db: AsyncSession, first_id: int, second_id: int) -> list[tuple[DrukArmyTake, int]]:
+    """The takes whose number would change by itself if these two products became one, by their numbers there,
+    with what it would become: a take counts every line of its product in the order, and those would be the
+    lines of one."""
+    both = (first_id, second_id)
+    ordered = await db.execute(
+        select(ProjectLine.project_id, func.sum(ProjectLine.quantity))
+        .where(ProjectLine.product_id.in_(both), ProjectLine.mode == "product")
+        .group_by(ProjectLine.project_id)
+        .having(func.count(ProjectLine.product_id.distinct()) == 2)
+    )
+    units = {order: int(quantity) for order, quantity in ordered}
+    taken = select(DrukArmyTake).where(DrukArmyTake.project_id.in_(units), DrukArmyTake.da_id.is_not(None))
+    return [
+        (row, units[row.project_id])
+        for row in (await db.scalars(taken.order_by(DrukArmyTake.da_id))).all()
+        if await product_of(db, row) in both
+    ]
+
+
 @dataclass(frozen=True)
 class Standing:
     sides: Sides
