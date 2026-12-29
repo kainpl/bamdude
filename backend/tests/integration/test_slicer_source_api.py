@@ -90,6 +90,7 @@ async def test_only_an_administrator_chooses_and_sees_the_folder(async_client, d
     assert (await async_client.post("/api/v1/slicer/sources/rescan", headers=mine)).status_code == 403
     assert (slicers.wanted, slicers.rescans) == ([], 0)
 
+    await set_setting(db_session, "use_slicer_api", "true")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     await db_session.commit()
     health = await async_client.get("/api/v1/slicer/health/orcaslicer", headers=mine)
@@ -106,6 +107,7 @@ async def test_only_an_administrator_chooses_and_sees_the_folder(async_client, d
 
 
 async def test_health_of_an_installed_slicer(async_client, db_session, slicers):
+    await set_setting(db_session, "use_slicer_api", "true")
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
     await db_session.commit()
     health = (await async_client.get("/api/v1/slicer/health/orcaslicer")).json()
