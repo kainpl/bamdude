@@ -136,6 +136,18 @@ export function flash(element: HTMLElement) {
   );
 }
 
+/** The same for a whole card: a ring, for its own background would hide the other one. */
+export function flashCard(element: HTMLElement) {
+  element.animate?.(
+    [
+      { boxShadow: '0 0 0 3px rgb(0 174 66 / 0.9)', borderRadius: '12px' },
+      { boxShadow: '0 0 0 3px rgb(0 174 66 / 0.9)', borderRadius: '12px', offset: 0.6 },
+      { boxShadow: '0 0 0 3px rgb(0 174 66 / 0)', borderRadius: '12px' },
+    ],
+    { duration: 2200, easing: 'ease-out' },
+  );
+}
+
 const HIGHLIGHT = 'settings-search';
 
 /**

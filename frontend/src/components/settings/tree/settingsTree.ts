@@ -565,6 +565,9 @@ export function nodeByAnchor(anchor: string): SettingsTreeNode | undefined {
   return found;
 }
 
+/** The DOM id of one channel's card on the Notifications page. */
+export const providerCardAnchor = (id: number) => `notification-provider-${id}`;
+
 /** The DOM id of the page (or sub-page) a location shows. */
 export function locationAnchor({ page, sub }: { page: SettingsPageId; sub?: SettingsSubPage }): string {
   return sub && sub !== DEFAULT_SUB_PAGE[page] ? `page-${page}-${sub}` : `page-${page}`;

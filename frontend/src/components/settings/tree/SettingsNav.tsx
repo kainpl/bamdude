@@ -11,7 +11,7 @@ import {
   type SettingsTreeNode,
 } from './settingsTree';
 import { displayText, firstHit, indexKeys, queryWords, searchTree, splitByWords, type TreeHit } from './settingsTreeSearch';
-import { findTextElement, flash, useDrawnSections, useInPageHighlight, useScrollSpy } from './useSettingsSections';
+import { findTextElement, flash, flashCard, useDrawnSections, useInPageHighlight, useScrollSpy } from './useSettingsSections';
 
 export interface SettingsLocation {
   page: SettingsPageId;
@@ -22,6 +22,8 @@ export interface SettingsLocation {
 export interface SettingsTarget {
   anchor?: string;
   text?: string;
+  /** The anchor is one card of a list: ring it, for its neighbours look the same. */
+  card?: boolean;
   nonce: number;
 }
 
@@ -158,6 +160,7 @@ export function SettingsNav({ access, location, onNavigate, contentRef, target, 
     const element = exact ?? section;
     element.scrollIntoView?.({ block: exact ? 'center' : 'start' });
     if (exact) flash(exact);
+    else if (target.card) flashCard(section);
     onTargetReached();
   }, [target, drawn.version, drawn.ids, contentRef, onTargetReached]);
 

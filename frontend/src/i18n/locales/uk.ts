@@ -16201,6 +16201,7 @@ export default {
     eventsLoadFailed: 'Не вдалося завантажити перелік подій, тож підписки зараз не відредагувати.',
     // NotificationProviderCard
     lastSuccess: 'Останнє: {{date}}',
+    lastNotDelivered: 'Останнє повідомлення не доставлено: {{date}}',
     error: 'Помилка',
     printer: 'Принтер:',
     allPrinters: 'Усі принтери',
@@ -16451,6 +16452,7 @@ export default {
     logTitle: 'Заголовок',
     logMessage: 'Повідомлення',
     logError: 'Помилка',
+    logNotReached: 'Не дійшло',
     logProvider: 'Провайдер: {{type}}',
     logTime: 'Час: {{time}}',
     refresh: 'Оновити',

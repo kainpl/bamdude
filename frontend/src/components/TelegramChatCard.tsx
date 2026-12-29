@@ -8,6 +8,7 @@ import { Card, CardContent } from './Card';
 import { Button } from './Button';
 import { ConfirmModal } from './ConfirmModal';
 import { Toggle } from './Toggle';
+import { ChannelFailureLine } from './ChannelFailureLine';
 
 interface TelegramChatCardProps {
   chat: TelegramChat;
@@ -37,6 +38,9 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
   const testMutation = useMutation({
     mutationFn: () => api.testTelegramChat(chat.id),
     onSuccess: () => {
+      // It got through: the chat's failure, and the bot's, are over.
+      queryClient.invalidateQueries({ queryKey: ['telegram-chats'] });
+      queryClient.invalidateQueries({ queryKey: ['notification-providers'] });
       setTestResult({ success: true, message: t('telegram.testSuccess') });
       setTimeout(() => setTestResult(null), 3000);
     },
@@ -99,6 +103,8 @@ export function TelegramChatCard({ chat, onEdit }: TelegramChatCardProps) {
               </button>
             </div>
           </div>
+
+          <ChannelFailureLine row={chat} className="mb-2" />
 
           <div className="space-y-1 text-xs text-bambu-gray">
             <div>{t('telegram.chatIdLabel')}: <span className="text-white font-mono">{chat.chat_id}</span></div>

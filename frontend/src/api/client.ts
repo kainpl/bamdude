@@ -10063,6 +10063,12 @@ export interface NotificationProvider {
   /** Whether an enabled telegram provider's bot takes commands; null for every other provider. */
   bot_state?: 'running' | 'connecting' | 'refused' | 'conflict' | null;
   bot_error?: string | null;
+  /** A failure that is going on (`services/channel_failures.py`); all four are null when nothing is failing. */
+  failing_since?: string | null;
+  /** The last message that did not get through; null while only the bot itself fails. */
+  failure_last_at?: string | null;
+  failure_kind?: 'delivery' | 'bot_refused' | 'bot_silent' | null;
+  failure_reason?: string | null;
   // Timestamps
   created_at: string;
   updated_at: string;
@@ -19551,6 +19557,12 @@ export interface TelegramChat {
   quiet_hours_end: string | null;
   progress_min_duration_minutes: number | null;
   printer_ids: number[] | null;
+  /** A failure that is going on (`services/channel_failures.py`); all four are null when nothing is failing. */
+  failing_since?: string | null;
+  /** The last message that did not get through; null while only the bot itself fails. */
+  failure_last_at?: string | null;
+  failure_kind?: 'delivery' | 'bot_refused' | 'bot_silent' | null;
+  failure_reason?: string | null;
   created_at: string;
   updated_at: string;
 }

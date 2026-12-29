@@ -1424,6 +1424,7 @@
     "notifications.eventsLoadFailed",
     "notifications.haActionNoDigest",
     "notifications.haActionNoPhoto",
+    "notifications.lastNotDelivered",
     "notifications.lastSuccess",
     "notifications.noNotificationsDuring",
     "notifications.notifyLiveActivities",

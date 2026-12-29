@@ -15850,6 +15850,7 @@ export default {
     eventsLoadFailed: 'The list of events could not be loaded, so subscriptions cannot be edited right now.',
     // NotificationProviderCard
     lastSuccess: 'Last: {{date}}',
+    lastNotDelivered: 'The last message was not delivered: {{date}}',
     error: 'Error',
     printer: 'Printer:',
     allPrinters: 'All printers',
@@ -16100,6 +16101,7 @@ export default {
     logTitle: 'Title',
     logMessage: 'Message',
     logError: 'Error',
+    logNotReached: 'Did not reach',
     logProvider: 'Provider: {{type}}',
     logTime: 'Time: {{time}}',
     refresh: 'Refresh',
