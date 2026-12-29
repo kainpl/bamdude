@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._url_safety import assert_safe_lan_service_url
@@ -45,6 +45,19 @@ _internal_templates_ready = False
 # many messages) or the token. 404 is how Telegram answers a token of the wrong shape. Anything else is Telegram's
 # own trouble.
 _TELEGRAM_ANSWER_ABOUT = {400: "chat", 403: "chat", 429: "chat", 401: "token", 404: "token"}
+
+
+def _journal_error(delivery: Delivery) -> str | None:
+    """What the notification log says went wrong; for a message some chats got, which of them did not."""
+    if not delivery.success:
+        return delivery.detail
+    return delivery.reason if any(not chat.ok for chat in delivery.chats) else None
+
+
+async def _reload_if_expired(db: AsyncSession, provider: NotificationProvider) -> None:
+    """Read a channel again after a rollback: that expires every row of the session, and touching one needs I/O."""
+    if isinstance(provider, NotificationProvider) and inspect(provider).expired:
+        await db.refresh(provider)
 
 
 def _unscoped_chat(chat: Any) -> bool:
@@ -2113,18 +2126,28 @@ class NotificationService:
         return {**extra_data, "archive_identity": identity} if identity else extra_data
 
     async def _update_provider_status(
-        self, db: AsyncSession, provider_id: int, success: bool, error: str | None = None
-    ):
-        """Update provider status after sending notification."""
-        result = await db.execute(select(NotificationProvider).where(NotificationProvider.id == provider_id))
-        provider = result.scalar_one_or_none()
-        if provider:
-            if success:
-                provider.last_success = datetime.now(timezone.utc)
-            else:
-                provider.last_error = error
-                provider.last_error_at = datetime.now(timezone.utc)
-            await db.commit()
+        self, db: AsyncSession, provider_id: int, delivery: Delivery, sent_config: str
+    ) -> None:
+        """What became of one message, on the channel's row: its last success or error, and its failure state.
+
+        A message that was not to be sent (quiet hours, nobody subscribed) says nothing of the channel, and one
+        that Telegram's chats refused says nothing of the bot (``channel_failures.record`` keeps it on the chats).
+        """
+        from backend.app.services import channel_failures
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if delivery.outcome == "delivered":
+            values = {"last_success": now}
+        elif delivery.outcome in ("failed", "token_refused", "own"):
+            values = {"last_error": delivery.detail, "last_error_at": now}
+        else:
+            values = {}
+        if values:
+            await db.execute(
+                update(NotificationProvider).where(NotificationProvider.id == provider_id).values(**values)
+            )
+        await channel_failures.record(db, provider_id, delivery, sent_config=sent_config, now=now)
+        await db.commit()
 
     async def _get_providers_for_event(
         self,
@@ -2218,6 +2241,7 @@ class NotificationService:
         except Exception as e:
             logger.warning("Failed to log notification: %s", e)
             # Don't fail the notification just because logging failed
+            await db.rollback()
 
     async def _send_to_providers(
         self,
@@ -2277,24 +2301,41 @@ class NotificationService:
             except Exception:
                 logger.exception("Inbox delivery failed for %s", event_type)
 
-        for provider in providers:
-            if provider.provider_type == "inbox":
-                continue  # already delivered, above the loop
+        # The inbox is already delivered, above. Picked before the loop: a rollback in it expires the rows.
+        for provider in [channel for channel in providers if channel.provider_type != "inbox"]:
+            try:
+                await _reload_if_expired(db, provider)
+            except Exception as e:  # deleted meanwhile, or the database does not answer
+                logger.warning(
+                    "Notification of %s not sent: its channel could not be read (%s)", event_type, type(e).__name__
+                )
+                continue
+            name, sent_config = provider.name, provider.config
             try:
                 # Always send notification immediately
-                success, error = await self._send_to_provider(
-                    provider,
-                    title,
-                    message,
-                    db,
-                    image_data=image_data,
-                    event_type=event_type,
-                    printer_id=printer_id,
-                    extra_data=extra_data,
-                    variables=variables,
-                    chat_filter=chat_filter,
+                delivery = Delivery.of(
+                    await self._send_to_provider(
+                        provider,
+                        title,
+                        message,
+                        db,
+                        image_data=image_data,
+                        event_type=event_type,
+                        printer_id=printer_id,
+                        extra_data=extra_data,
+                        variables=variables,
+                        chat_filter=chat_filter,
+                    )
                 )
+            except Exception as e:
+                delivery = Delivery.own(safe_provider_message(str(e), provider.provider_type, config_dict(sent_config)))
+            if delivery.success:
+                logger.info("Sent notification via %s", name)
+            else:
+                logger.warning("Failed to send notification via %s: %s", name, delivery.detail)
 
+            # The answer is known; what follows is BamDude's own bookkeeping, and its trouble is not the channel's.
+            try:
                 # Also queue for digest if enabled (digest is a summary, not a queue).
                 # For telegram, skip the queue write when no active chat opted into
                 # daily_digest — otherwise notification_digest_queue accumulates
@@ -2314,37 +2355,22 @@ class NotificationService:
                             printer_id=printer_id,
                             printer_name=printer_name,
                         )
-                await self._update_provider_status(db, provider.id, success, error if not success else None)
+                await _reload_if_expired(db, provider)
+                await self._update_provider_status(db, provider.id, delivery, sent_config)
                 await self._log_notification(
                     db=db,
                     provider_id=provider.id,
                     event_type=event_type,
                     title=title,
                     message=message,
-                    success=success,
-                    error_message=error if not success else None,
+                    success=delivery.success,
+                    error_message=_journal_error(delivery),
                     printer_id=printer_id,
                     printer_name=printer_name,
                 )
-                if success:
-                    logger.info("Sent notification via %s", provider.name)
-                else:
-                    logger.warning("Failed to send notification via %s: %s", provider.name, error)
             except Exception as e:
-                error = safe_provider_message(str(e), provider.provider_type, config_dict(provider.config))
-                logger.warning("Error sending notification via %s (%s)", provider.name, type(e).__name__)
-                await self._update_provider_status(db, provider.id, False, error)
-                await self._log_notification(
-                    db=db,
-                    provider_id=provider.id,
-                    event_type=event_type,
-                    title=title,
-                    message=message,
-                    success=False,
-                    error_message=error,
-                    printer_id=printer_id,
-                    printer_name=printer_name,
-                )
+                logger.warning("Notification via %s not written down (%s)", name, type(e).__name__)
+                await db.rollback()
 
     async def _run_is_silent(self, db: AsyncSession, printer_id: int, archive_data: dict | None = None) -> bool:
         """A print event of a calibration print's run reaches nobody (``archive_listing.run_talks``)."""
@@ -4487,6 +4513,7 @@ class NotificationService:
             logger.info("Queued notification for digest: %s for provider %s", event_type, provider.name)
         except Exception as e:
             logger.warning("Failed to queue notification for digest: %s", e)
+            await db.rollback()
 
     async def send_digest(self, provider_id: int):
         """Send all queued notifications as a single digest for a provider."""
@@ -4538,6 +4565,7 @@ class NotificationService:
                 return
 
             title, body = self._digest_message(queue_entries, now)
+            provider_name, sent_config = provider.name, provider.config
 
             # Send the digest. Telegram has its own dedicated path that fans
             # out only to chats with daily_digest=True (see method docstring
@@ -4546,34 +4574,42 @@ class NotificationService:
             # printers it reaches (N62 acceptance A04).
             if provider.provider_type == "telegram":
                 config = json.loads(provider.config) if isinstance(provider.config, str) else provider.config
-                success, error = await self._send_telegram_digest_to_chats(
-                    config, title, body, provider_id=provider.id, entries=queue_entries, now=now
+                delivery = Delivery.of(
+                    await self._send_telegram_digest_to_chats(
+                        config, title, body, provider_id=provider.id, entries=queue_entries, now=now
+                    )
                 )
             else:
-                success, error = await self._send_to_provider(provider, title, body, db, bypass_quiet_hours=True)
+                delivery = Delivery.of(await self._send_to_provider(provider, title, body, db, bypass_quiet_hours=True))
+            if delivery.success:
+                logger.info("Sent daily digest with %s events to %s", len(queue_entries), provider_name)
+            else:
+                logger.warning("Failed to send daily digest to %s: %s", provider_name, delivery.detail)
+
+            # The queue goes only with a delivered digest: a failed one keeps its
+            # events for the next attempt (dropped after DIGEST_RETRY_HOURS). Before
+            # the rest, which must not bring a delivered digest back tomorrow.
+            if delivery.success:
+                for entry in queue_entries:
+                    await db.delete(entry)
+                await db.commit()
+
+            try:
+                await self._update_provider_status(db, provider_id, delivery, sent_config)
+            except Exception as e:
+                logger.warning("Digest of %s not written on its channel (%s)", provider_name, type(e).__name__)
+                await db.rollback()
 
             # Log the digest
             await self._log_notification(
                 db=db,
-                provider_id=provider.id,
+                provider_id=provider_id,
                 event_type="daily_digest",
                 title=title,
                 message=body,
-                success=success,
-                error_message=error if not success else None,
+                success=delivery.success,
+                error_message=_journal_error(delivery),
             )
-
-            # The queue goes only with a delivered digest: a failed one keeps its
-            # events for the next attempt (dropped after DIGEST_RETRY_HOURS).
-            if success:
-                for entry in queue_entries:
-                    await db.delete(entry)
-            await db.commit()
-
-            if success:
-                logger.info("Sent daily digest with %s events to %s", len(queue_entries), provider.name)
-            else:
-                logger.warning("Failed to send daily digest to %s: %s", provider.name, error)
 
     async def check_and_send_digests(self):
         """Check all providers and send digests if it's their scheduled time."""

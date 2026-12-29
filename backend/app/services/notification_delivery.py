@@ -20,8 +20,14 @@ Cause = Literal["timeout", "unreachable"]
 About = Literal["service", "token", "chat"]
 
 # ``smtplib`` raises the socket's own errors.
+_UNREACHABLE = "No connection to the service"
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, ConnectionError, socket.gaierror)
 _TIMEOUTS = (httpx.TimeoutException, TimeoutError)
+
+
+def connection_error(reason: str) -> str:
+    """What the library said of a connection it did not get, out of an ``unreachable`` reason; may be empty."""
+    return reason.removeprefix(_UNREACHABLE).removeprefix(": ")
 
 
 @dataclass(frozen=True)
@@ -102,7 +108,7 @@ class Delivery(tuple):
         """What an exception says. Never without a text: a connection that timed out has none of its own."""
         text = str(exc).strip()
         if isinstance(exc, _CONNECT_ERRORS):
-            return cls(False, f"No connection to the service{f': {text}' if text else ''}", cause="unreachable")
+            return cls(False, f"{_UNREACHABLE}: {text}" if text else _UNREACHABLE, cause="unreachable")
         if isinstance(exc, _TIMEOUTS):
             return cls(False, "The service did not answer in time", cause="timeout")
         return cls(False, text or type(exc).__name__)

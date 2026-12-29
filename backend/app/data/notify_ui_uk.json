@@ -11,6 +11,10 @@
     "filament_runout": "Закінчився філамент",
     "printer_error": "Помилка принтера"
   },
+  "channel_failure": {
+    "reason_timeout": "сервіс не відповів вчасно",
+    "reason_unreachable": "немає зʼєднання із сервісом"
+  },
   "print_in_progress": "Іде друк",
   "plate_changer_count_unknown": "{printer}: не вдалося зберегти лічильник пластин. Перевірте змінювач пластин і скиньте лічильник на картці принтера. Доти черга не дає цьому принтеру роботи.",
   "print_default": "Друк",

@@ -11,6 +11,10 @@
     "filament_runout": "Filament runout",
     "printer_error": "Printer error"
   },
+  "channel_failure": {
+    "reason_timeout": "the service did not answer in time",
+    "reason_unreachable": "no connection to the service"
+  },
   "print_in_progress": "Print in progress",
   "print_default": "Print",
   "plate_changer_count_unknown": "{printer}: the plate count could not be saved. Check the plate changer and reset the count on the printer card. The queue sends this printer nothing until then.",
