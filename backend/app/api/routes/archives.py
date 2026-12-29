@@ -3994,10 +3994,10 @@ async def _try_preview_slice_filaments(
     real slice routes, not by the modal's filament-discovery preview.
     """
     from backend.app.services.slice_preview import get_preview_filaments
-    from backend.app.services.slicer_routing import resolve_sidecar_url
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    _, api_url = await resolve_sidecar_url(db)
-    if not api_url:
+    target = await resolve_slicer(db)
+    if target.base_url is None:
         return None
 
     try:
@@ -4012,7 +4012,7 @@ async def _try_preview_slice_filaments(
         plate_id=plate_id,
         file_bytes=file_bytes,
         file_name=file_path.name,
-        api_url=api_url,
+        target=target,
         request_id=request_id,
         timeout_seconds=await get_stall_timeout_seconds(db),
     )
@@ -4898,14 +4898,14 @@ async def _archive_slice_source(
 ) -> _ArchiveSliceSource:
     """The archive slice door's checks and its source, for the slice and for its plan's
     preview alike: the body, an archive the caller may reprint, its source file and bytes."""
-    from backend.app.api.routes.library import refuse_unsliceable_bed_type
+    from backend.app.api.routes.library import refuse_unsliceable_request
     from backend.app.schemas.slicer import SliceRequest
 
     try:
         request = SliceRequest.model_validate(request_body)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await refuse_unsliceable_bed_type(db, request)
+    await refuse_unsliceable_request(db, request)
 
     ingest_authority = await creds.capture()
     archive = await db.get(PrintArchive, archive_id)
@@ -5016,10 +5016,12 @@ async def slice_archive(
                         source_proof=source_proof,
                         job_id=job_id,
                         plate_of=part.plate_of,
+                        target=part.target,
                     ),
                     model_bytes,
                     src_filename,
                     request,
+                    task_db,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc

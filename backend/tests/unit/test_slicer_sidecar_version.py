@@ -89,10 +89,10 @@ def sidecar(monkeypatch):
     """Point the health route at a hand-built sidecar answer."""
     slicer_presets._health_cache.clear()
 
-    async def resolve(db, *, slicer_override=None):
-        return "orcaslicer", "http://sidecar:3003"
+    async def resolve(db, *, slicer_override=None, wait=True):
+        return slicer_routing.SlicerTarget("orcaslicer", base_url="http://sidecar:3003")
 
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
     answer: dict = {"status": 200, "json": {}}
 
     def handler(request: httpx.Request) -> httpx.Response:

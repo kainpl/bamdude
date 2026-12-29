@@ -16,7 +16,9 @@ from io import BytesIO
 from typing import Any, NamedTuple
 
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.services import slicer_routing
 from backend.app.services.slicer_3mf_convert import count_plates_in_3mf
 from backend.app.utils.filename import MAX_FILENAME_BYTES
 from backend.app.utils.threemf_tools import ZIP_READ_ERRORS, empty_plates
@@ -28,11 +30,15 @@ _NAME_RESERVE = 24
 
 
 class SlicePart(NamedTuple):
-    """One slice of the request; ``plate_of``: plate N of the project's M, ``None`` for a request left whole."""
+    """One slice of the request; ``plate_of``: plate N of the project's M, ``None`` for a request left whole.
+
+    ``target``: the slicer all plates of the job are cut by; a request left whole finds its own.
+    """
 
     name: str
     request: Any  # SliceRequest
     plate_of: tuple[int, int] | None
+    target: slicer_routing.SlicerTarget | None = None
 
 
 def printed_plates(source: bytes) -> tuple[list[int], int]:
@@ -77,15 +83,23 @@ def split_by_plate(source: bytes, name: str, request) -> list[SlicePart]:
 
 
 async def slice_each_plate(
-    slice_one: Callable[[SlicePart], Awaitable[Any]], source: bytes, name: str, request
+    slice_one: Callable[[SlicePart], Awaitable[Any]], source: bytes, name: str, request, db: AsyncSession
 ) -> list[Any]:
     """Run ``slice_one`` for every slice the request stands for, one after another.
+
+    The slicer is found once for all plates: a switch in Settings, or an update of the installed one, during
+    the job must not cut the rest of it by another version. It is asked for anew only when its service ended.
 
     The files made before a plate that fails are complete slices and stay; the refusal names the plate and
     how many they are.
     """
     done: list[Any] = []
+    target: slicer_routing.SlicerTarget | None = None
     for part in await asyncio.to_thread(split_by_plate, source, name, request):
+        if part.plate_of is not None:
+            if target is None or target.gone:
+                target = await slicer_routing.resolve_slicer(db, slicer_override=request.slicer)
+            part = part._replace(target=target)
         try:
             done.append(await slice_one(part))
         except Exception as exc:

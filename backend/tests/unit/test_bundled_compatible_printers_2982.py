@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from backend.app.api.routes import slicer_presets as sp
+from backend.app.services import slicer_api, slicer_routing
 
 
 def _sidecar(payload: dict) -> MagicMock:
@@ -30,11 +31,15 @@ def _sidecar(payload: dict) -> MagicMock:
 
 
 async def _fetch(payload: dict) -> dict:
-    sp._bundled_cache = None
+    sp._bundled_cache.clear()
     svc = _sidecar(payload)
     with (
-        patch.object(sp, "_resolve_slicer_api_url", AsyncMock(return_value="http://ok")),
-        patch.object(sp, "SlicerApiService", return_value=svc),
+        patch.object(
+            slicer_routing,
+            "resolve_slicer",
+            AsyncMock(return_value=slicer_routing.SlicerTarget("bambu_studio", base_url="http://ok")),
+        ),
+        patch.object(slicer_api, "SlicerApiService", return_value=svc),
     ):
         return await sp._fetch_bundled_presets(MagicMock())
 

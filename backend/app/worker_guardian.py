@@ -25,6 +25,7 @@ _PREVIEW_MODULES = {
     "backend.app.part_render",
     "backend.app.assembly_service",
     "backend.app.assembly_child",
+    "backend.app.local_slicer_host",
 }
 _CAMERA_MODULE = "backend.app.camera_worker"
 # the workers whose guardian records them before their bootstrap, and under what name

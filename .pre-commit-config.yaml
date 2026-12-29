@@ -25,11 +25,12 @@ repos:
       # reasoning as the calib_assets exclusion below. The STEP-preview
       # fixtures are byte-exact test inputs whose sha256 sits in their
       # expected.json, and the truncated ones end mid-record on purpose. The
-      # CAD component's licence texts are vendored like OFL.txt.
+      # CAD component's licence texts are vendored like OFL.txt, and the slicer
+      # service's file is checked by its sha256.
       - id: trailing-whitespace
-        exclude: ^(static/|backend/app/data/fonts/OFL\.txt$|backend/tests/fixtures/step/|backend/app/data/step_runtime_notices/|backend/app/data/step_probe/)
+        exclude: ^(static/|backend/app/data/fonts/OFL\.txt$|backend/tests/fixtures/step/|backend/app/data/step_runtime_notices/|backend/app/data/step_probe/|backend/app/data/slicer_wrapper/)
       - id: end-of-file-fixer
-        exclude: ^(static/|backend/app/data/fonts/OFL\.txt$|backend/tests/fixtures/step/|backend/app/data/step_runtime_notices/|backend/app/data/step_probe/)
+        exclude: ^(static/|backend/app/data/fonts/OFL\.txt$|backend/tests/fixtures/step/|backend/app/data/step_runtime_notices/|backend/app/data/step_probe/|backend/app/data/slicer_wrapper/)
       - id: check-yaml
         # ``--unsafe`` allows custom YAML tags through. Kept on so any
         # future YAML using non-standard tags doesn't fail this hook.
@@ -40,8 +41,9 @@ repos:
         args: ['--maxkb=1000']
         # static/assets — vite bundle; calib_assets — BS-mirrored 3MF/STL/STEP
         # geometry for the Filament Calibration wizard (AGPL-3.0, see
-        # backend/app/data/calib_assets/LICENSE.md).
-        exclude: ^(static/assets/|backend/app/data/calib_assets/)
+        # backend/app/data/calib_assets/LICENSE.md). slicer_wrapper — the
+        # slicer service in one file (scripts/vendor_slicer_wrapper.py).
+        exclude: ^(static/assets/|backend/app/data/calib_assets/|backend/app/data/slicer_wrapper/)
       - id: check-merge-conflict
       - id: debug-statements
       - id: detect-private-key

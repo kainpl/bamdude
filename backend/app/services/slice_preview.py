@@ -36,10 +36,10 @@ import defusedxml.ElementTree as ET
 
 from backend.app.services.slicer_api import (
     SlicerApiError,
-    SlicerApiService,
     SlicerCliRefusal,
 )
 from backend.app.services.slicer_cli_refusals import constant_name
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.utils.threemf_tools import repair_3mf_model_settings, sanitize_project_settings_sentinels
 
 logger = logging.getLogger(__name__)
@@ -205,7 +205,7 @@ async def get_preview_filaments(
     plate_id: int,
     file_bytes: bytes,
     file_name: str,
-    api_url: str,
+    target: SlicerTarget,
     request_id: str | None = None,
     timeout_seconds: float | None = None,
 ) -> list[dict] | None:
@@ -247,7 +247,7 @@ async def get_preview_filaments(
             svc_kwargs = {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
 
             async def _slice(model_bytes: bytes):
-                async with SlicerApiService(base_url=api_url, **svc_kwargs) as svc:
+                async with target.service(**svc_kwargs) as svc:
                     return await svc.slice_without_profiles(
                         model_bytes=model_bytes,
                         model_filename=file_name,

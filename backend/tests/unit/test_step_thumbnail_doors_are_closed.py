@@ -1,6 +1,7 @@
 """Which code may ask for a STEP picture (spec §3, plan A5 negative callsites): the shared upload and a new version
-of a file through ``render_picture``, the ZIP door through ``_queue_step_thumbnail``, and the explicit button. MakerWorld's save, the archive, the printer's files,
-the Virtual Printer, calibration and the scanner never do — a new caller has to be decided, not drift in."""
+of a file through ``render_picture``, the ZIP door through ``_queue_step_thumbnail``, and the explicit button.
+MakerWorld's save, the archive, the printer's files, the Virtual Printer, calibration and the scanner never do
+— a new caller has to be decided, not drift in."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ ALLOWED_QUEUE_CALLERS = {
     ("api/routes/library.py", "render_picture"),
     ("api/routes/library.py", "extract_zip_file"),
 }
+# A stored file's picture: the shared upload, and a file's new version (a STEP one is a DrukArmy file's only).
 ALLOWED_PICTURE_CALLERS = {
     ("api/routes/library.py", "store_library_upload"),
     ("services/library_versions.py", "write_version"),

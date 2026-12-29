@@ -296,3 +296,19 @@ def test_catalog_lists_bs_printer_profile_names():
     assert "Bambu Lab P1S 0.4 nozzle" in names
     assert "Bambu Lab X1 Carbon 0.4 nozzle" in names
     assert names == sorted(set(names))
+
+
+@pytest.mark.asyncio
+async def test_a_family_without_its_preset_says_why_the_installed_slicer_gave_none(db_session):
+    """With server-side slicing off it said only that the slicer is unavailable."""
+    from backend.app.api.routes.settings import set_setting
+
+    printer = _add_printer(db_session)
+    await set_setting(db_session, "slicer_source_bambu_studio", "installed")
+    await db_session.commit()
+    result = await create_family(
+        db_session, vendor="Poly", filament_type="PETG", serial="Off", printer_ids=[printer.id], source_mode="type"
+    )
+    (root,) = result.roots
+    assert root.local_preset_id is None
+    assert root.error.startswith("Server-side slicing is off, so BambuStudio on this computer does not run.")

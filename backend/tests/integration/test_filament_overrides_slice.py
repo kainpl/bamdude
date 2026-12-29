@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.app.schemas.slicer import PresetRef
+from backend.app.services import slicer_api
 from backend.app.services.slicer_api import ResolvedProfile, SliceResult
 from backend.tests.integration.test_slice_mix_preview import base_dir, library_file  # noqa: F401
 from backend.tests.integration.test_slice_nozzle_plan_route import RIGHT_SPOOL, Sidecar, run, slice_request
@@ -156,8 +157,12 @@ async def test_preset_values_filament_slot(async_client):
     service.resolve_profile = AsyncMock(return_value=ResolvedProfile(H2D_PLA, "ok"))
     with (
         patch.object(slicer_presets, "resolve_preset_ref", new=AsyncMock(return_value='{"inherits": "x"}')) as ref,
-        patch.object(slicer_routing, "resolve_sidecar_url", new=AsyncMock(return_value=("bambu_studio", "http://x"))),
-        patch.object(slicer_presets, "SlicerApiService", return_value=service),
+        patch.object(
+            slicer_routing,
+            "resolve_slicer",
+            new=AsyncMock(return_value=slicer_routing.SlicerTarget("bambu_studio", base_url="http://x")),
+        ),
+        patch.object(slicer_api, "SlicerApiService", return_value=service),
     ):
         response = await async_client.get(
             "/api/v1/slicer/preset-values", params={"source": "standard", "id": "x", "slot": "filament"}

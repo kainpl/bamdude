@@ -32,7 +32,8 @@ WORDS_LIMIT = 500
 # no refusal). Never starting with "Plate " – the plate form would read it wrong.
 SLICER_CLI_REFUSAL_MESSAGES = {
     "CLI_ENVIRONMENT_ERROR": (
-        "The slicer could not set up its working environment. Restart the slicer containers and slice again."
+        "The slicer could not set up its working environment. "
+        "Restart BamDude or, for a sidecar, its container, and slice again."
     ),
     "CLI_INVALID_PARAMS": (
         "The slicer refused the parameters of this slice, such as a plate the file does not have. "
@@ -52,7 +53,7 @@ SLICER_CLI_REFUSAL_MESSAGES = {
     "CLI_INVALID_PRINTER_TECH": "The selected printer profile is not for an FDM printer. Pick an FDM printer profile.",
     "CLI_UNSUPPORTED_OPERATION": (
         "The slicer does not support an instruction of this slice. "
-        "Check that the slicer containers run the version BamDude expects."
+        "Check that the slicer is of the version BamDude expects."
     ),
     "CLI_COPY_OBJECTS_ERROR": (
         "The slicer could not copy the objects of the project. Check the project, or slice fewer copies."
@@ -62,19 +63,18 @@ SLICER_CLI_REFUSAL_MESSAGES = {
     ),
     "CLI_EXPORT_STL_ERROR": (
         "The slicer could not write the STL file. "
-        "Slice again; if it repeats, check the free disk space of the slicer containers."
+        "Slice again; if it repeats, check the free disk space where the slicer runs."
     ),
     "CLI_EXPORT_OBJ_ERROR": (
         "The slicer could not write the OBJ file. "
-        "Slice again; if it repeats, check the free disk space of the slicer containers."
+        "Slice again; if it repeats, check the free disk space where the slicer runs."
     ),
     "CLI_EXPORT_3MF_ERROR": (
         "The slicer could not write the sliced 3MF file. "
-        "Slice again; if it repeats, check the free disk space of the slicer containers."
+        "Slice again; if it repeats, check the free disk space where the slicer runs."
     ),
     "CLI_OUT_OF_MEMORY": (
-        "The slicer ran out of memory. Simplify the model, slice one plate at a time, "
-        "or give the slicer containers more memory."
+        "The slicer ran out of memory. Simplify the model, slice one plate at a time, or give the slicer more memory."
     ),
     "CLI_3MF_NOT_SUPPORT_MACHINE_CHANGE": (
         "The slicer cannot move this project to the selected printer. "
@@ -133,10 +133,10 @@ SLICER_CLI_REFUSAL_MESSAGES = {
     ),
     "CLI_EXPORT_CACHE_DIRECTORY_CREATE_FAILED": (
         "The slicer could not create a folder for its cache. "
-        "Check the free disk space of the slicer containers and slice again."
+        "Check the free disk space where the slicer runs and slice again."
     ),
     "CLI_EXPORT_CACHE_WRITE_FAILED": (
-        "The slicer could not write its cache. Check the free disk space of the slicer containers and slice again."
+        "The slicer could not write its cache. Check the free disk space where the slicer runs and slice again."
     ),
     "CLI_IMPORT_CACHE_NOT_FOUND": "The slicer could not find its cache. Slice again.",
     "CLI_IMPORT_CACHE_DATA_CAN_NOT_USE": "The slicer could not read its cache. Slice again.",
@@ -223,6 +223,12 @@ SLICER_CLI_REFUSAL_FORMS = {
 @lru_cache(maxsize=1)
 def _mirror() -> dict:
     return json.loads(_MIRROR.read_text(encoding="utf-8"))
+
+
+def mirrored_tag(slicer: str) -> str | None:
+    """The release of ``slicer`` ("bambu" or "orca") this BamDude was checked with, as a version: ``2.5.4``."""
+    table = _mirror().get(slicer)
+    return table["tag"].removeprefix("v") if table else None
 
 
 def _entry(slicer: str, code: int) -> dict | None:

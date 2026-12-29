@@ -72,6 +72,17 @@ describe('SlicerOutdatedNote', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('names the version BamDude was checked with for an installed slicer of another one', async () => {
+    const installed: SlicerHealth = { healthy: true, source: 'installed', url: null, version: '2.5.5', checked_version: '2.5.4' };
+    health({ orcaslicer: installed, bambu_studio: { ...installed, version: '2.9.2.65', checked_version: '02.09.02.65' } });
+    const { unmount } = render(<SlicerOutdatedNote kind="orcaslicer" />);
+    expect((await screen.findByRole('status')).textContent).toContain('checked with 2.5.4');
+    unmount();
+    render(<SlicerOutdatedNote kind="bambu_studio" />);
+    await waitFor(() => expect(api.getSlicerHealth).toHaveBeenCalledWith('bambu_studio'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('says nothing while no slicer is picked', () => {
     health({ orcaslicer: older });
     render(<SlicerOutdatedNote kind={null} />);

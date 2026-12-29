@@ -25,6 +25,7 @@ from backend.app.services.calibration_service import (
     resolve_asset,
     sync_printer_kprofiles_to_cache,
 )
+from backend.app.services.slicer_routing import SlicerTarget
 
 
 @pytest.fixture
@@ -376,8 +377,8 @@ async def test_start_calibration_manual_enqueues_print(
             new=AsyncMock(return_value=True),
         ),
         patch(
-            "backend.app.services.slicer_routing.resolve_sidecar_url",
-            new=AsyncMock(return_value=("orcaslicer", "http://localhost:3001")),
+            "backend.app.services.slicer_routing.resolve_slicer",
+            new=AsyncMock(return_value=SlicerTarget("orcaslicer", base_url="http://localhost:3001")),
         ),
         patch(
             "backend.app.services.preset_resolver.resolve_preset_ref",
@@ -1916,7 +1917,7 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
         return True
 
     async def resolve(db, *, slicer_override=None):
-        return (slicer_override or "bambu_studio", "http://sidecar.invalid")
+        return slicer_routing.SlicerTarget(slicer_override or "bambu_studio", base_url="http://sidecar.invalid")
 
     def build(*, cali_mode, spec, extruder_count, pass_n):
         seen["builder"].append((pass_n, spec.get("bed_type")))
@@ -1943,7 +1944,7 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
             raise slicer_api.SlicerApiError("stopped by the test")
 
     monkeypatch.setattr(slicer_routing, "any_sidecar_online", online)
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
     monkeypatch.setattr(calib_3mf_builder, "build_calibration_3mf", build)
     monkeypatch.setattr(preset_resolver, "resolve_preset_ref", preset)
     monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)
@@ -1977,7 +1978,7 @@ async def test_flow_pass_reslice_uses_the_effective_plate(service, db_session, p
         )
 
     conflict = parent({"spec": {"bed_type": "Engineering Plate"}, "bed_type": "Cool Plate", "slicer": None})
-    with pytest.raises(ValueError, match="Slicer sidecar failed"):
+    with pytest.raises(ValueError, match="The slicer failed on the calibration slice"):
         await service._start_flow_rate_stage2(db=db_session, parent=conflict)
     assert seen["builder"] == [(2, "Engineering Plate")]
     assert seen["cli"] == ["Engineering Plate"]

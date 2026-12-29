@@ -422,13 +422,12 @@ class CalibrationService:
         the filament preset's stored value.
         """
         from backend.app.services import background_dispatch  # late import to dodge cycle
-        from backend.app.services.slicer_routing import any_sidecar_online, resolve_sidecar_url
+        from backend.app.services.slicer_routing import any_sidecar_online, resolve_slicer
 
         if not await any_sidecar_online(db):
             raise SlicerSidecarRequiredError(
-                "Manual calibration requires a connected slicer sidecar; enable "
-                "'Server-side slicing' under Settings → General → General and configure "
-                "an OrcaSlicer / Bambu Studio API URL."
+                "Manual calibration needs a slicer that is ready: turn on server-side slicing in "
+                "Settings → Slicing and set up OrcaSlicer or Bambu Studio there."
             )
 
         # Unpack the dispatch args. They are already deserialised Pydantic
@@ -456,13 +455,16 @@ class CalibrationService:
         # The slicer is resolved BEFORE anything is built: the plate is checked
         # against it, and the builder's slicer-specific overrides (PA Tower's
         # brim) read the slicer that will actually slice.
-        from backend.app.services.slicer_routing import refuse_bed_type_for_slicer
+        from backend.app.services.slicer_routing import installed_refusal, refuse_bed_type_for_slicer
 
         effective = effective_bed_type(spec, bed_type)
-        kind, api_url = await resolve_sidecar_url(db, slicer_override=slicer)
+        target = await resolve_slicer(db, slicer_override=slicer)
+        kind = target.kind
         refuse_bed_type_for_slicer(effective, kind)
-        if not api_url:
-            raise SlicerSidecarRequiredError("No slicer sidecar configured")
+        if target.base_url is None:
+            if target.source == "installed":
+                raise SlicerSidecarRequiredError(installed_refusal(kind, target.state))
+            raise SlicerSidecarRequiredError("No slicer is ready")
 
         spec_with_bed = dict(spec or {})
         if effective:
@@ -539,7 +541,6 @@ class CalibrationService:
 
         from backend.app.services.slicer_api import (
             SlicerApiError,
-            SlicerApiService,
             SlicerApiUnavailableError,
             SlicerCliRefusal,
             SlicerInputError,
@@ -548,7 +549,7 @@ class CalibrationService:
 
         model_filename = f"calibration_{cali_mode.value}.3mf"
         try:
-            async with SlicerApiService(base_url=api_url, timeout_seconds=await get_stall_timeout_seconds(db)) as svc:
+            async with target.service(timeout_seconds=await get_stall_timeout_seconds(db)) as svc:
                 printer_json = pre_resolved_printer_json or await resolve_preset_ref(
                     db, user, printer_preset, "printer"
                 )
@@ -640,7 +641,7 @@ class CalibrationService:
             # nest two levels, and the boundary translates one.
             raise ValueError(str(exc)) from exc
         except (SlicerInputError, SlicerApiUnavailableError, SlicerApiError) as exc:
-            raise ValueError(f"Slicer sidecar failed for calibration slice: {exc}") from exc
+            raise ValueError(f"The slicer failed on the calibration slice: {exc}") from exc
 
         sliced_content = await asyncio.to_thread(
             _finish_calibration_slice,

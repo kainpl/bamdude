@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from backend.app.services import slicer_api
 from backend.tests.integration.test_slice_nozzle_plan_route import source_3mf
 from backend.tests.unit.services.test_slice_nozzle_plan_flow import (
     H2C_VALUES,
@@ -48,7 +49,7 @@ async def _values(async_client, db_session, values: dict, *, slot="printer") -> 
 
     with (
         patch.object(slicer_presets, "resolve_preset_ref", new=AsyncMock(side_effect=preset)),
-        patch.object(slicer_presets, "SlicerApiService", side_effect=service),
+        patch.object(slicer_api, "SlicerApiService", side_effect=service),
     ):
         r = await async_client.get(
             "/api/v1/slicer/preset-values", params={"source": "standard", "id": "Bambu Lab H2D 0.4", "slot": slot}

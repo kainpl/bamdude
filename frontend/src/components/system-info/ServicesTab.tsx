@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { SlicerHealth, SystemInfo, ZigbeeDevice, ZigbeeStatus } from '../../api/client';
+import { isPassing } from '../../utils/installedSlicer';
 import { StepPreviewComponentRow } from '../StepPreviewComponentRow';
 import { serviceStates, type ServiceId } from './attention';
 import { Code, InfoCard, ServiceRow, type Tone } from './parts';
@@ -35,18 +36,28 @@ function SlicerRow({ name, query, other }: { name: string; query: UseQueryResult
   const { data, isError } = query;
   // The query itself failing (no answer from BamDude) is not the slicer's state.
   const error = data?.error ?? (isError ? 'request_failed' : null);
+  const installed = data?.source === 'installed';
   const [tone, state]: [Tone, string] = !data && !isError
     ? ['idle', t('slicerHealth.statusChecking')]
     : data?.healthy
       ? ['ok', t('slicerHealth.cardReady', { version: data.version ?? '?' })]
-      : ['bad', t('slicerHealth.cardOffline')];
+      : installed
+        ? [isPassing(data.state) ? 'idle' : 'bad', t(`slicerSource.states.${data.state}`)]
+        : ['bad', t('slicerHealth.cardOffline')];
   // One that answers is enough (`attention`): the other may never have been installed.
   const alone = other.isError || other.data?.healthy === false;
   return (
-    <ServiceRow name={name} summary={data?.url ?? undefined} tone={tone} state={state} problem={tone === 'bad' && alone}>
+    <ServiceRow
+      name={name}
+      summary={installed ? t('slicerSource.installed') : (data?.url ?? undefined)}
+      tone={tone}
+      state={state}
+      problem={tone === 'bad' && alone}
+    >
       {data?.url && <p>{t('slicerHealth.address')}: <Code>{data.url}</Code></p>}
       {!data?.healthy && error && <p className="text-red-700 dark:text-red-400 [overflow-wrap:anywhere]">{error}</p>}
-      <p className="text-xs">{t('slicerHealth.sectionDescription')}</p>
+      {installed && !!data.restarts && <p>{t('slicerSource.restarts')}: {data.restarts}</p>}
+      <p className="text-xs">{t(installed ? 'slicerSource.description' : 'slicerHealth.sectionDescription')}</p>
     </ServiceRow>
   );
 }

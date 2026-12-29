@@ -250,7 +250,10 @@ def http_exception_to_job_error(exc) -> _SliceJobError:
     type. Handles the common case where slice helpers raise FastAPI's
     ``HTTPException`` for validation / sidecar failures.
     """
-    return _SliceJobError(exc.status_code, str(exc.detail))
+    detail = exc.detail
+    if isinstance(detail, dict) and isinstance(detail.get("message"), str):
+        detail = detail["message"]  # a refusal with a code: the job shows its sentence
+    return _SliceJobError(exc.status_code, str(detail))
 
 
 # Module-level singleton, started/stopped by main.py's lifespan.

@@ -223,6 +223,7 @@ from backend.app.services.slicer_3mf_pad import (
     project_filament_count,
     slot_count_for_slice,
 )
+from backend.app.services.slicer_routing import SlicerTarget
 from backend.app.services.stl_thumbnail import MIN_USABLE_STL_BYTES
 from backend.app.services.threemf_capabilities import (
     PRINTED_3MF_WITHOUT_MODEL_DETAIL,
@@ -3331,18 +3332,20 @@ def _slicer_rejection_message(error_text: str) -> str | None:
     return reason
 
 
-async def refuse_unsliceable_bed_type(db: AsyncSession, request) -> None:
-    """Answer a slice request whose bed plate its slicer lacks with a 422.
+async def refuse_unsliceable_request(db: AsyncSession, request) -> None:
+    """Refuse a slice that cannot run: a bed plate its slicer lacks (422), an installed slicer that is not there (503).
 
     Asked at the request, before the job is queued: the same refusal inside
-    the job would reach the user as a failed slice minutes later.
+    the job would reach the user as a failed slice minutes later. A slicer
+    that is only starting passes: the job waits for it.
     """
-    from backend.app.services.slicer_routing import refuse_bed_type_for_slicer, resolve_sidecar_url
+    from backend.app.services.local_slicer.runtime import PASSING
+    from backend.app.services.slicer_routing import refuse_bed_type_for_slicer, refuse_unready, resolve_slicer
 
-    if not request.bed_type:
-        return
-    chosen, _url = await resolve_sidecar_url(db, slicer_override=request.slicer)
-    refuse_bed_type_for_slicer(request.bed_type, chosen)
+    target = await resolve_slicer(db, slicer_override=request.slicer, wait=False)
+    refuse_bed_type_for_slicer(request.bed_type, target.kind)
+    if target.source == "installed" and target.state not in PASSING:
+        refuse_unready(target)
 
 
 def _request_for_slots(request, keep: int):
@@ -3642,6 +3645,7 @@ async def _run_slicer_with_fallback(
     target_printer_id: int | None = None,
     stop: Literal["plan", "mixes"] | None = None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Validate presets, dispatch to the right sidecar, run the slicer with
     the auto-fallback for 3MF inputs whose ``--load-settings`` path crashes
@@ -3661,6 +3665,9 @@ async def _run_slicer_with_fallback(
     ``target_printer_id``: the printer the slice is for (an archive's own); the nozzle
     plan reads it first when it is one the plan may read (``services/slice_nozzle_plan``).
 
+    ``target``: the slicer the job has already found for all its plates; without it the
+    request's own is found here.
+
     ``stop``: instead of slicing, ``"plan"`` returns the nozzle plan once it is made (None
     for the slice as designed) – the Slice dialog's plan preview asks the same plan, after the
     same preparation, as the slice it previews; ``"mixes"`` returns the file's
@@ -3672,7 +3679,6 @@ async def _run_slicer_with_fallback(
     from backend.app.services.preset_resolver import resolve_preset_ref
     from backend.app.services.slicer_api import (
         SlicerApiServerError,
-        SlicerApiService,
         SlicerApiUnavailableError,
         SlicerCliRefusal,
         SlicerInputError,
@@ -3681,8 +3687,8 @@ async def _run_slicer_with_fallback(
     )
     from backend.app.services.slicer_routing import (
         refuse_bed_type_for_slicer,
-        resolve_sidecar_url,
-        slicer_label,
+        refuse_unready,
+        resolve_slicer,
     )
 
     is_3mf = model_filename.lower().endswith(".3mf")
@@ -3779,24 +3785,14 @@ async def _run_slicer_with_fallback(
     # the global preferred_slicer setting; per-install URL setting wins
     # over the SLICER_API_URL / BAMBU_STUDIO_API_URL env defaults from
     # core/config.py.
-    chosen, api_url = await resolve_sidecar_url(db, slicer_override=request.slicer)
+    if target is None:
+        target = await resolve_slicer(db, slicer_override=request.slicer)
+    chosen = target.kind
     refuse_bed_type_for_slicer(request.bed_type, chosen)
     if slot_map is not None and chosen != "bambu_studio":
         # OrcaSlicer's CLI has no renumbering (§13): a slot added there would take a mix's number.
         raise remap_refusal("orca")
-    if chosen is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Unknown preferred_slicer setting. Expected 'orcaslicer' or 'bambu_studio'.",
-        )
-    if not api_url:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{slicer_label(chosen)} API URL is empty -- configure it in Settings → "
-                "Profiles → Slicer API, or pick a different slicer in the Slice modal."
-            ),
-        )
+    refuse_unready(target)
 
     # Forward original 3MF bytes — stripping Metadata/project_settings.config
     # / model_settings.config / slice_info.config / cut_information.xml looks
@@ -3900,7 +3896,7 @@ async def _run_slicer_with_fallback(
     used_embedded_settings = False
     # Bounds silence rather than total slicing time (#2730), so a heavy model
     # that keeps reporting progress runs to completion however long it takes.
-    service = SlicerApiService(api_url, timeout_seconds=await get_stall_timeout_seconds(db))
+    service = target.service(timeout_seconds=await get_stall_timeout_seconds(db))
     if slot_map is not None:
         # A sidecar that says it is older than the renumbering would slice instead of renumbering; one
         # that does not answer is checked by what its renumbering gives back.
@@ -4510,7 +4506,10 @@ async def _run_slicer_with_fallback(
             request.printer_preset.id,
             "3mf" if request.export_3mf else "gcode",
         )
-        raise HTTPException(status_code=502, detail=missing_start_gcode_message(request.printer_preset.id))
+        raise HTTPException(
+            status_code=502,
+            detail=missing_start_gcode_message(request.printer_preset.id, installed=target.source == "installed"),
+        )
 
     # A filament preset the sidecar's bundle cannot resolve is not an error
     # there — the CLI inherits nothing and slices with its own defaults, so a
@@ -4577,6 +4576,7 @@ async def slice_and_persist(
     source_proof=None,
     folder_actor: FolderActor | None = None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Slice a model and save the result as a new ``LibraryFile`` in
     ``folder_id`` (same folder as the source by convention).
@@ -4604,6 +4604,7 @@ async def slice_and_persist(
         ingest_authority=ingest_authority,
         credential_snapshots=credential_snapshots,
         plate_of=plate_of,
+        target=target,
     )
 
     # The sidecar CLI doesn't render preview thumbnails when fed a bare
@@ -4821,6 +4822,7 @@ async def slice_and_persist_as_archive(
     ingest_authority=None,
     source_proof=None,
     plate_of: tuple[int, int] | None = None,
+    target: SlicerTarget | None = None,
 ):
     """Slice a model and save the result as a new ``PrintArchive`` row,
     inheriting printer / makerworld metadata from the source archive —
@@ -4867,6 +4869,7 @@ async def slice_and_persist_as_archive(
         credential_snapshots=credential_snapshots,
         target_printer_id=source_archive.printer_id,
         plate_of=plate_of,
+        target=target,
     )
 
     await db.commit()
@@ -5321,7 +5324,7 @@ async def _library_slice_source(
         request = SliceRequest.model_validate(request_body)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await refuse_unsliceable_bed_type(db, request)
+    await refuse_unsliceable_request(db, request)
 
     src_result = await db.execute(LibraryFile.active().where(LibraryFile.id == file_id))
     lib_file = src_result.scalar_one_or_none()
@@ -5460,10 +5463,12 @@ async def slice_library_file(
                         source_proof=source_proof,
                         folder_actor=folder_actor,
                         plate_of=part.plate_of,
+                        target=part.target,
                     ),
                     model_bytes,
                     model_filename,
                     request,
+                    task_db,
                 )
             except HTTPException as exc:
                 raise http_exception_to_job_error(exc) from exc
@@ -7028,10 +7033,10 @@ async def _try_preview_slice_filaments(
     if the user switches the radio.
     """
     from backend.app.services.slice_preview import get_preview_filaments
-    from backend.app.services.slicer_routing import resolve_sidecar_url
+    from backend.app.services.slicer_routing import resolve_slicer
 
-    _, api_url = await resolve_sidecar_url(db)
-    if not api_url:
+    target = await resolve_slicer(db)
+    if target.base_url is None:
         return None
 
     try:
@@ -7046,7 +7051,7 @@ async def _try_preview_slice_filaments(
         plate_id=plate_id,
         file_bytes=file_bytes,
         file_name=file_path.name,
-        api_url=api_url,
+        target=target,
         request_id=request_id,
         timeout_seconds=await get_stall_timeout_seconds(db),
     )

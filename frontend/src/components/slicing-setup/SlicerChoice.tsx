@@ -6,6 +6,7 @@ import { Check, Cog, Loader2, XCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useSlicerHealth, type SlicerKind } from '../../hooks/useSlicerHealth';
+import { isPassing } from '../../utils/installedSlicer';
 import { SlicerOutdatedNote } from '../SlicerOutdatedNote';
 
 interface SlicerChoiceProps {
@@ -71,21 +72,26 @@ function SlicerCard({ kind, label, selected, outerDisabled, onSelect }: SlicerCa
   const healthy = data?.healthy === true;
   const version = data?.version ?? null;
   const error = data?.error ?? null;
-  // An offline sidecar cannot be picked: clicking it could not lead to a slice.
+  // The slicer installed on BamDude's computer: what it is doing, instead of a bare "Offline".
+  const state = data?.source === 'installed' ? data.state : undefined;
+  const passing = isLoading || isPassing(state);
+  // One that is not ready cannot be picked: clicking it could not lead to a slice.
   const isDisabled = outerDisabled || isLoading || !healthy;
 
   const statusLabel = isLoading
     ? t('slicerHealth.statusChecking', 'checking…')
     : healthy
       ? t('slicerHealth.cardReady', { version: version ?? '?', defaultValue: 'Ready · v{{version}}' })
-      : t('slicerHealth.cardOffline', 'Offline');
+      : state
+        ? t(`slicerSource.states.${state}`)
+        : t('slicerHealth.cardOffline', 'Offline');
 
   const baseClass = selected
     ? 'border-bambu-green bg-bambu-green/10'
     : isDisabled
       ? 'border-bambu-dark-tertiary bg-bambu-dark/50 opacity-60 cursor-not-allowed'
       : 'border-bambu-dark-tertiary bg-bambu-dark hover:border-bambu-gray/50';
-  const iconClass = selected ? 'text-bambu-green' : healthy ? 'text-bambu-gray' : 'text-red-700 dark:text-red-400';
+  const iconClass = selected ? 'text-bambu-green' : healthy || passing ? 'text-bambu-gray' : 'text-red-700 dark:text-red-400';
   const titleClass = selected ? 'text-white' : 'text-bambu-gray';
   const descClass = selected ? 'text-bambu-gray' : 'text-bambu-gray/60';
 
@@ -100,7 +106,7 @@ function SlicerCard({ kind, label, selected, outerDisabled, onSelect }: SlicerCa
       className={`p-3 rounded-lg border-2 text-left transition-colors ${baseClass}`}
     >
       <div className="flex items-center gap-2 mb-1.5">
-        {isLoading ? (
+        {passing ? (
           <Loader2 className={`w-4 h-4 animate-spin ${iconClass}`} />
         ) : healthy ? (
           <Cog className={`w-4 h-4 ${iconClass}`} />
@@ -110,7 +116,9 @@ function SlicerCard({ kind, label, selected, outerDisabled, onSelect }: SlicerCa
         <span className={`text-sm font-medium ${titleClass}`}>{label}</span>
       </div>
       <p className={`text-xs ${descClass}`}>{statusLabel}</p>
-      {!isLoading && !healthy && error && <p className="text-xs text-red-400/80 mt-1 break-words">{error}</p>}
+      {!isLoading && !healthy && error && (
+        <p className={`text-xs mt-1 break-words ${passing ? 'text-bambu-gray' : 'text-red-400/80'}`}>{error}</p>
+      )}
       {selected && healthy && (
         <div className="flex items-center gap-1 mt-2">
           <Check className="w-3 h-3 text-bambu-green" />

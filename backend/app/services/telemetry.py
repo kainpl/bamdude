@@ -84,6 +84,7 @@ async def _features(db) -> dict[str, bool]:
     from backend.app.models.git_backup import GitBackupConfig
     from backend.app.models.notification import NotificationProvider
     from backend.app.models.oidc_provider import OIDCProvider
+    from backend.app.services.slicer_routing import installed_slicers
 
     feats: dict[str, bool] = {}
 
@@ -97,6 +98,7 @@ async def _features(db) -> dict[str, bool]:
     await safe("obico", _setting_true(db, get_setting, "obico_enabled"))
     await safe("octoeverywhere", _setting_true(db, get_setting, "octoeverywhere_enabled"))
     await safe("slicer_api", _setting_true(db, get_setting, "use_slicer_api"))
+    await safe("slicer_installed", installed_slicers(db))
     await safe(
         "telegram",
         _gt0(

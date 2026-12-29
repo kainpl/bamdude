@@ -14069,6 +14069,17 @@ async def _application_lifespan(app: FastAPI):
     _shared_slicer_http_client = _httpx.AsyncClient(timeout=300.0)
     _set_shared_slicer_http_client(_shared_slicer_http_client)
 
+    # The slicers installed on this computer, when the settings choose them: started in the background.
+    from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_routing import installed_slicers
+
+    try:
+        async with async_session() as db:
+            wanted_slicers = await installed_slicers(db)
+        await local_slicers.startup(wanted_slicers)
+    except Exception:
+        logging.getLogger(__name__).exception("The slicers installed on this computer could not be started")
+
     # MakerWorld API client pool (Phase 5 of 0.5.x cycle). 30 s budget
     # matches MakerWorld's actual API SLA; the 3MF download streams via a
     # dedicated 60 s read timeout inside ``download_3mf`` so a slow signed
@@ -15127,6 +15138,8 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.geometry_preview import geometry_preview_cache
 
     await geometry_preview_cache.quiesce_for_restore(5)
+    # After everything that slices on them; what still runs ends with its service.
+    await local_slicers.shutdown()
     _set_shared_slicer_http_client_off(None)
     await _shared_slicer_http_client.aclose()
 

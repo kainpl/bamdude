@@ -42,7 +42,7 @@ async def _calibration_refused(monkeypatch, printer_factory, db_session, failure
         return True
 
     async def resolve(_db, *, slicer_override=None):
-        return (slicer_override or "bambu_studio", "http://sidecar.invalid")
+        return slicer_routing.SlicerTarget(slicer_override or "bambu_studio", base_url="http://sidecar.invalid")
 
     async def preset(_db, _user, _ref, _slot):
         return "{}"
@@ -64,7 +64,7 @@ async def _calibration_refused(monkeypatch, printer_factory, db_session, failure
             raise failure
 
     monkeypatch.setattr(slicer_routing, "any_sidecar_online", online)
-    monkeypatch.setattr(slicer_routing, "resolve_sidecar_url", resolve)
+    monkeypatch.setattr(slicer_routing, "resolve_slicer", resolve)
     monkeypatch.setattr(calib_3mf_builder, "build_calibration_3mf", lambda **_kw: b"not-a-zip")
     monkeypatch.setattr(preset_resolver, "resolve_preset_ref", preset)
     monkeypatch.setattr(slicer_api, "SlicerApiService", Svc)
@@ -116,13 +116,11 @@ async def test_a_calibrations_coded_refusal_is_our_sentence_alone(monkeypatch, p
     assert translate_sentence(str(error), "uk") == f"{UK[BED]} Слайсер каже: «{WORDS}»"
 
 
-async def test_another_sidecar_failure_keeps_its_frame_in_ukrainian(monkeypatch, printer_factory, db_session):
-    failure = SlicerApiServerError("Slicer sidecar unreachable")
+async def test_another_slicer_failure_keeps_its_frame_in_ukrainian(monkeypatch, printer_factory, db_session):
+    failure = SlicerApiServerError("The slicer does not answer")
     error = await _calibration_refused(monkeypatch, printer_factory, db_session, failure)
-    assert str(error) == "Slicer sidecar failed for calibration slice: Slicer sidecar unreachable"
-    assert (
-        translate_sentence(str(error), "uk") == "Сайдкар слайсера не нарізав калібрування: Сайдкар слайсера недоступний"
-    )
+    assert str(error) == "The slicer failed on the calibration slice: The slicer does not answer"
+    assert translate_sentence(str(error), "uk") == "Слайсер не нарізав калібрування: Слайсер не відповідає"
 
 
 async def test_a_slice_jobs_unexpected_failure_reads_in_the_readers_language(async_client: AsyncClient):
@@ -143,6 +141,6 @@ async def test_a_slice_jobs_unexpected_failure_reads_in_the_readers_language(asy
 def test_the_catalog_scanner_finds_both_frames():
     found = catalog_tool.scan()
     assert "Unexpected error: {}" in found
-    assert "Slicer sidecar failed for calibration slice: {}" in found
+    assert "The slicer failed on the calibration slice: {}" in found
     assert UK["Unexpected error: {}"] == "Непередбачена помилка: {}"
-    assert UK["Slicer sidecar failed for calibration slice: {}"] == "Сайдкар слайсера не нарізав калібрування: {}"
+    assert UK["The slicer failed on the calibration slice: {}"] == "Слайсер не нарізав калібрування: {}"

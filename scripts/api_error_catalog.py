@@ -108,6 +108,10 @@ FORWARDED_RETURNS = frozenset(
         "_dispatch_refusal_message",
         "_start_failure_message",
         "_upload_failure_message",
+        # What a slice says when the slicer took too long, refused the file's size or left out the start G-code.
+        "_upload_size_rejection",
+        "missing_start_gcode_message",
+        "timeout_message",
         "describe_upload_failure",
         "execute_macro_and_wait",
         "send_macro_and_await_ack",
@@ -218,6 +222,8 @@ FORWARDED_MESSAGE_MAPS = frozenset(
         "SLICER_CLI_REFUSAL_FORMS",
         # A slice job's unexpected failure, framed (services/slice_dispatch).
         "SLICE_JOB_MESSAGES",
+        # Why the slicer installed on this computer cannot slice now (services/slicer_routing).
+        "INSTALLED_REFUSALS",
         # A dispatch refused for the printer's storage (services/background_dispatch).
         "_REFUSAL_MESSAGES",
     }
