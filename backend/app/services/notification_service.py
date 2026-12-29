@@ -32,7 +32,7 @@ from backend.app.services.notification_credentials import (
     ntfy_server,
     safe_provider_message,
 )
-from backend.app.services.notification_delivery import Delivery
+from backend.app.services.notification_delivery import ChatDelivery, Delivery
 from backend.app.services.notification_events import SENSOR_ALERT_FIELDS
 from backend.app.services.notify_client import NotifyClient, NotifyError, notify_credentials, notify_supports_photos
 from backend.app.utils import tray_ids
@@ -40,6 +40,11 @@ from backend.app.utils import tray_ids
 logger = logging.getLogger(__name__)
 
 _internal_templates_ready = False
+
+# Whom a refusal of Telegram is about: the chat (the bot is blocked there, the chat is gone or moved, it gets too
+# many messages) or the token. 404 is how Telegram answers a token of the wrong shape. Anything else is Telegram's
+# own trouble.
+_TELEGRAM_ANSWER_ABOUT = {400: "chat", 403: "chat", 429: "chat", 401: "token", 404: "token"}
 
 
 def _unscoped_chat(chat: Any) -> bool:
@@ -876,10 +881,10 @@ class NotificationService:
                     for chat in chats:
                         await load_chat_scope(session, chat)
         except Exception as e:
-            return False, f"Failed to query Telegram chats: {e}"
+            return Delivery.own(f"Failed to query Telegram chats: {e}")
 
         if not chats:
-            return False, "No active Telegram chats configured"
+            return Delivery.own("No active Telegram chats configured")
 
         # A test checks delivery to every active chat of this bot; it is not a
         # production event and must not depend on the chat's subscriptions,
@@ -900,32 +905,72 @@ class NotificationService:
                 and (chat_filter is None or chat_filter(c))
             ]
         if not target_chats:
-            return True, f"No chats subscribed to {event_type}"
+            return Delivery.skipped(f"No chats subscribed to {event_type}")
 
-        sent = 0
-        errors = []
-        for chat in target_chats:
-            ok, err = await self._send_telegram(
-                config,
-                message,
-                chat_id=str(chat.chat_id),
-                image_data=image_data,
-                event_type=event_type,
-                printer_id=printer_id,
-                extra_data=extra_data,
-                provider_id=provider_id,
+        return await self._fan_out_to_chats(
+            config,
+            [(chat, message) for chat in target_chats],
+            noun="message",
+            provider_id=provider_id,
+            image_data=image_data,
+            event_type=event_type,
+            printer_id=printer_id,
+            extra_data=extra_data,
+        )
+
+    async def _fan_out_to_chats(
+        self, config: dict, targets: list[tuple[Any, str]], *, noun: str, provider_id: int, **send
+    ) -> Delivery:
+        """Send each chat its text and say what became of it, chat by chat.
+
+        Every chat is tried on its own: a group Telegram slows down, or one answer that came too late,
+        must not cost the others their message. Only two answers make the rest pointless - no connection
+        at all and a refused token - and the chats not tried then did not get the message either.
+
+        What it comes to is the channel's trouble or the chats', never both: once a chat got the message,
+        or Telegram answered about one of them, the bot itself works.
+        """
+        answers: list[ChatDelivery] = []
+        abouts: set[str] = set()
+        stopped: Delivery | None = None
+        for chat, text in targets:
+            answer = stopped
+            if answer is None:
+                answer = Delivery.of(
+                    await self._send_telegram(config, text, chat_id=str(chat.chat_id), provider_id=provider_id, **send)
+                )
+                if not answer.success:
+                    abouts.add(answer.about)
+                    if answer.cause == "unreachable" or answer.about == "token":
+                        stopped = answer
+            answers.append(
+                ChatDelivery(
+                    row_id=chat.id,
+                    chat_id=chat.chat_id,
+                    label=chat.label or str(chat.chat_id),
+                    ok=answer.success,
+                    reason="" if answer.success else answer.reason,
+                    cause=None if answer.success else answer.cause,
+                )
             )
-            if ok:
-                sent += 1
-            else:
-                errors.append(f"Chat {chat.chat_id}: {err}")
 
-        if sent == len(target_chats):
-            return True, f"Sent to {sent} chat(s)"
-        elif sent > 0:
-            return True, f"Sent to {sent}/{len(target_chats)} chats. Errors: {'; '.join(errors)}"
-        else:
-            return False, f"Failed to send to all chats: {'; '.join(errors)}"
+        missed = [chat for chat in answers if not chat.ok]
+        errors = "; ".join(f"{chat.label}: {chat.reason}" for chat in missed)
+        sent = len(answers) - len(missed)
+        if not missed:
+            return Delivery(True, f"Sent {noun} to {sent} chat(s)", chats=tuple(answers))
+        if sent:
+            detail = f"Sent {noun} to {sent}/{len(answers)} chats. Errors: {errors}"
+            return Delivery(True, detail, reason=errors, chats=tuple(answers))
+        outcome = "chats_refused" if "chat" in abouts else "token_refused" if "token" in abouts else "failed"
+        return Delivery(
+            False,
+            f"Failed to send {noun} to all chats: {errors}",
+            outcome=outcome,
+            cause=missed[0].cause,
+            reason=missed[0].reason,
+            chats=tuple(answers),
+        )
 
     @staticmethod
     def _digest_message(entries: list, now: datetime) -> tuple[str, str]:
@@ -1001,10 +1046,10 @@ class NotificationService:
                     for chat in chats:
                         await load_chat_scope(session, chat)
         except Exception as e:
-            return False, f"Failed to query Telegram chats: {e}"
+            return Delivery.own(f"Failed to query Telegram chats: {e}")
 
         if not chats:
-            return True, "No chats opted into daily digest"
+            return Delivery.skipped("No chats opted into daily digest")
 
         messages: dict[int, str] = {}
         for chat in chats:
@@ -1019,24 +1064,11 @@ class NotificationService:
                 messages[chat.id] = f"*{chat_title}*\n{chat_body}"
         chats = [chat for chat in chats if chat.id in messages]
         if not chats:
-            return True, "No digest events for the chats' printers"
+            return Delivery.skipped("No digest events for the chats' printers")
 
-        sent = 0
-        errors: list[str] = []
-        for chat in chats:
-            full = messages[chat.id]
-            ok, err = await self._send_telegram(config, full, chat_id=str(chat.chat_id), provider_id=provider_id)
-            if ok:
-                sent += 1
-            else:
-                errors.append(f"Chat {chat.chat_id}: {err}")
-
-        if sent == len(chats):
-            return True, f"Sent digest to {sent} chat(s)"
-        elif sent > 0:
-            return True, f"Sent digest to {sent}/{len(chats)} chats. Errors: {'; '.join(errors)}"
-        else:
-            return False, f"Failed to send digest to all chats: {'; '.join(errors)}"
+        return await self._fan_out_to_chats(
+            config, [(chat, messages[chat.id]) for chat in chats], noun="digest", provider_id=provider_id
+        )
 
     @staticmethod
     async def _has_telegram_digest_subscribers(provider_id: int) -> bool:
@@ -1201,9 +1233,10 @@ class NotificationService:
             else:
                 return False, f"Telegram error: {result.get('description', 'Unknown error')}"
         else:
-            return (
+            return Delivery(
                 False,
                 f"HTTP {response.status_code}: {safe_provider_message(response.text, 'telegram', config)[:200]}",
+                about=_TELEGRAM_ANSWER_ABOUT.get(response.status_code, "service"),
             )
 
     @credential_safe_sender("email")

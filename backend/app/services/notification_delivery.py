@@ -51,6 +51,7 @@ class Delivery(tuple):
     outcome: Outcome
     cause: Cause | None
     about: About
+    reason: str  # why it did not arrive, without a sentence around it
     chats: tuple[ChatDelivery, ...]
 
     def __new__(
@@ -61,12 +62,14 @@ class Delivery(tuple):
         outcome: Outcome | None = None,
         cause: Cause | None = None,
         about: About = "service",
+        reason: str | None = None,
         chats: tuple[ChatDelivery, ...] = (),
     ) -> Delivery:
         self = super().__new__(cls, (success, detail))
         self.outcome = outcome or ("delivered" if success else "failed")
         self.cause = cause
         self.about = about
+        self.reason = detail if reason is None else reason
         self.chats = tuple(chats)
         return self
 
@@ -112,5 +115,6 @@ class Delivery(tuple):
             outcome=self.outcome,
             cause=self.cause,
             about=self.about,
+            reason=clean(self.reason),
             chats=tuple(replace(chat, reason=clean(chat.reason)) if chat.reason else chat for chat in self.chats),
         )
