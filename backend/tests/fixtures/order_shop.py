@@ -1,0 +1,213 @@
+"""An order of one product of one part, and whatever a person does with it through the API.
+
+Import ``shop`` (and ``Shop`` for its type) in the test file that asks for it."""
+
+from __future__ import annotations
+
+import pytest_asyncio
+from sqlalchemy import delete, func, select, update
+
+from backend.app.models.archive import PrintArchive
+from backend.app.models.archive_part import PrintArchivePart
+from backend.app.models.customer import Customer
+from backend.app.models.finished_stock import StockItem
+from backend.app.models.library import LibraryFile
+from backend.app.models.line_config import ProjectLinePartCount
+from backend.app.models.product import Product, ProductPart, ProductPlate
+from backend.app.models.project import Project
+from backend.app.models.project_line import ProjectLine
+from backend.app.services import archive_defects, line_config, part_stock
+
+
+class Shop:
+    """The order, its product, its part, its file – and the doors."""
+
+    def __init__(self, client, db, product: Product, part: ProductPart, file: LibraryFile, order: Project):
+        self.client, self.db, self.part, self.part_id = client, db, part, part.id
+        self.product_id, self.file_id, self.order_id = product.id, file.id, order.id
+
+    async def line(self, quantity: int, *, mode: str = "product") -> int:
+        line = ProjectLine(project_id=self.order_id, product_id=self.product_id, quantity=quantity, mode=mode)
+        if mode == "parts":
+            line.quantity = 1
+        self.db.add(line)
+        await self.db.flush()
+        await line_config.seed_line(
+            self.db, line, choices=None, counts={self.part.id: quantity} if mode == "parts" else None
+        )
+        await self.db.commit()
+        return line.id
+
+    async def printed(
+        self, quantity: int, line_id: int | None = None, *, status: str = "completed", name: str = "body"
+    ) -> int:
+        """Without a line the print is filed to none: the order deals it out."""
+        archive = PrintArchive(
+            project_id=self.order_id,
+            project_line_id=line_id,
+            library_file_id=self.file_id,
+            plate_index=1,
+            filename="body",
+            file_path="",
+            file_size=0,
+            status=status,
+            quantity=1,
+        )
+        self.db.add(archive)
+        await self.db.flush()
+        self.db.add(PrintArchivePart(archive_id=archive.id, name=name, name_key=name, quantity=quantity))
+        await self.db.commit()
+        return archive.id
+
+    async def _ok(self, answer):
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    @property
+    def url(self) -> str:
+        return f"/api/v1/projects/{self.order_id}"
+
+    async def banked(self, quantity: int) -> None:
+        answer = await self._ok(await self.client.post(f"{self.url}/bank-surplus"))
+        assert sum(row["delta"] for row in answer["moved"]) == quantity
+        assert answer["nothing_to_bank"] is (quantity == 0)
+
+    async def set(self, line_id: int, **values) -> None:
+        await self._ok(await self.client.patch(f"{self.url}/lines/{line_id}", json=values))
+
+    async def defective(self, print_id: int, quantity: int) -> None:
+        archive = await self.db.get(PrintArchive, print_id)
+        row_id = await self.db.scalar(select(PrintArchivePart.id).where(PrintArchivePart.archive_id == print_id))
+        await archive_defects.record_defects(
+            self.db, archive, archive_defects.DefectsWrite(parts=((row_id, quantity),))
+        )
+        await self.db.commit()
+
+    async def fulfil(self, line_id: int, **values) -> None:
+        note = {"write_off_note": "dropped"} if "write_off" in values else {}
+        body = {"lines": [{"line_id": line_id, **values}], **note}
+        await self._ok(await self.client.post(f"{self.url}/fulfilment", json=body))
+
+    async def cancel(self) -> None:
+        await self._ok(await self.client.patch(self.url, json={"status": "cancelled"}))
+
+    async def complete(self) -> None:
+        await self._ok(await self.client.post(f"{self.url}/fulfilment", json={"complete": True}))
+
+    async def refile(self, print_id: int, line_id: int) -> None:
+        """The print goes to another line of the same order."""
+        await self._ok(await self.client.patch(f"/api/v1/archives/{print_id}", json={"project_line_id": line_id}))
+
+    async def leave(self, door: str, print_id: int):
+        """The print leaves the order by one of the four doors; the answer is the caller's to read."""
+        if door == "editor":
+            return await self.client.patch(f"/api/v1/archives/{print_id}", json={"project_id": None})
+        if door == "trash":
+            return await self.client.delete(f"/api/v1/archives/{print_id}")
+        order, action = self.url, "remove-archives"
+        if door == "another order":
+            order, action = f"/api/v1/projects/{await self.another_order()}", "add-archives"
+        return await self.client.post(f"{order}/{action}", json={"archive_ids": [print_id]})
+
+    async def delete(self) -> None:
+        await self._ok(await self.client.delete(self.url))
+
+    async def file_under(self, order_id: int, *print_ids: int):
+        """The bulk filing door; the answer is the caller's to read."""
+        url = f"/api/v1/projects/{order_id}/add-archives"
+        return await self.client.post(url, json={"archive_ids": list(print_ids)})
+
+    async def count_into_stock(self, print_id: int):
+        return await self.client.post(f"/api/v1/archives/{print_id}/count-into-stock")
+
+    async def edit(self, print_id: int, **values):
+        return await self.client.patch(f"/api/v1/archives/{print_id}", json=values)
+
+    async def another_order(self) -> int:
+        """A new order of the same product."""
+        body = {"name": "Next", "lines": [{"product_id": self.product_id, "quantity": 5}]}
+        return (await self._ok(await self.client.post("/api/v1/projects/", json=body)))["id"]
+
+    async def torn_out(self, print_id: int) -> None:
+        """Out of the order past every door, as a copy from before the rule may hold it."""
+        await self.db.execute(
+            update(PrintArchive).where(PrintArchive.id == print_id).values(project_id=None, project_line_id=None)
+        )
+        await self.db.commit()
+
+    async def second_part(self) -> None:
+        """The product counts a lid too, one to a body."""
+        part = ProductPart(product_id=self.product_id, kind="printed", name="lid", name_key="lid", qty_per_unit=1)
+        self.db.add(part)
+        await self.db.commit()
+
+    async def ended(self, print_id: int) -> None:
+        """The printer finished what it was printing."""
+        await self.db.execute(update(PrintArchive).where(PrintArchive.id == print_id).values(status="completed"))
+        await self.db.commit()
+
+    async def shelf(self) -> int:
+        """The free stock of the part."""
+        return (await part_stock.balances(self.db, self.product_id))[self.part_id]
+
+    async def shelf_of(self, product_id: int) -> int:
+        """The free stock of a product of one part."""
+        [count] = (await part_stock.balances(self.db, product_id)).values()
+        return count
+
+    async def archive(self, print_id: int) -> PrintArchive:
+        return await self.db.get(PrintArchive, print_id, populate_existing=True)
+
+    async def finished(self) -> int:
+        """Units of the product on the finished goods shelf, held or free."""
+        total = select(func.coalesce(func.sum(StockItem.on_hand), 0)).where(StockItem.product_id == self.product_id)
+        return int(await self.db.scalar(total))
+
+    async def bankable(self) -> int:
+        return sum(row["bankable"] for row in (await self.read()).values())
+
+    async def drop_count(self, line_id: int) -> None:
+        """The parts line does not ask for the part any more."""
+        await self.db.execute(delete(ProjectLinePartCount).where(ProjectLinePartCount.line_id == line_id))
+        await self.db.commit()
+
+    async def page(self) -> dict:
+        return await self._ok(await self.client.get(self.url))
+
+    async def row(self) -> dict:
+        """The order as the list shows it."""
+        [row] = [
+            row for row in await self._ok(await self.client.get("/api/v1/projects/")) if row["id"] == self.order_id
+        ]
+        return row
+
+    async def read(self) -> dict[int, dict]:
+        """Every line that has the part: its covered units and the part's figures."""
+        found = {}
+        for line in (await self.page())["lines"]:
+            for part in line["parts"]:
+                if part["part_id"] == self.part_id:
+                    keys = ("usable", "remaining", "surplus", "bankable")
+                    found[line["id"]] = {"covered": line["covered_units"], **{key: part[key] for key in keys}}
+        return found
+
+    async def can_receive(self, line_id: int) -> int:
+        lines = (await self._ok(await self.client.get(f"{self.url}/fulfilment")))["lines"]
+        [line] = [row for row in lines if row["line_id"] == line_id]
+        return line["parts"][0]["can_receive"] if line["mode"] == "parts" else line["can_receive"]
+
+
+@pytest_asyncio.fixture
+async def shop(committing_client, db_session) -> Shop:
+    product = Product(name="Pipe")
+    file = LibraryFile(filename="body.gcode.3mf", file_path="body.gcode.3mf", file_size=1, file_type="gcode")
+    customer = Customer(name="C")
+    db_session.add(customer)
+    await db_session.flush()
+    order = Project(name="O", customer_id=customer.id)
+    db_session.add_all([product, file, order])
+    await db_session.flush()
+    part = ProductPart(product_id=product.id, kind="printed", name="body", name_key="body", qty_per_unit=1)
+    db_session.add_all([part, ProductPlate(product_id=product.id, library_file_id=file.id, plate_index=1)])
+    await db_session.commit()
+    return Shop(committing_client, db_session, product, part, file, order)

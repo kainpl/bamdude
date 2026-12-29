@@ -167,7 +167,6 @@ from backend.app.schemas.project import (
     ProjectUpdate,
     RebalanceOut,
     RecipientOut,
-    StockMovedOut,
     StockOfferOut,
     StockPositionRefOut,
     StockTakenOut,
@@ -191,6 +190,7 @@ from backend.app.services import (
     order_fulfilment,
     order_journal,
     order_part_removal,
+    order_surplus,
     part_images,
     part_stock,
     plate_fit,
@@ -2517,83 +2517,21 @@ async def bank_surplus(
     Never automatic, and that is the whole point of the button: a surplus is
     sometimes shipped with the order and sometimes scrapped, and only the
     operator knows which. Pressing it a second time moves only what has
-    appeared since — ``surplus`` as ``order_metrics`` computes it (``usable −
-    qty_per_unit × quantity`` per counted part, defective already excluded by
-    ``row_quantity``, and measured against the FULL quantity rather than the
-    reservation-reduced need — Ruling 24) minus what this line has already
-    banked. So the ledger holds the line's surplus once however many times the
-    button is pressed, and a later print that grows it is still bankable.
+    appeared since, so a later print that grows it is still bankable.
 
-    A CANCELLED order banks too: the parts came off a bed regardless of what
-    happened to the order afterwards, and they are exactly the ones most worth
-    keeping.
-
-    ⚠️ **What moves is ``PartFigures.bankable``** — the surplus this line has
-    not banked yet, computed in ``order_metrics`` off the same grouped ledger
-    read the order page renders from (Ruling 30). This route used to run its own
-    ``SELECT`` for the "already banked" half, which was a second answer to the
-    question the BUTTON is enabled on; the button read ``surplus``, which
-    banking never lowers, and so stayed lit over an order with nothing left.
+    A CANCELLED order banks everything it printed and did not receive: the parts
+    came off a bed regardless of what happened to the order afterwards, and they
+    are exactly the ones most worth keeping.
     """
-    # ⚠️ Lock before the figures are LOADED, not after (finding M5): the
-    # "already banked" half is read inside ``load_order_context``, so a lock
-    # taken afterwards would leave the read-decide-write of two operators
-    # pressing the button at once free to interleave. The order's products are
-    # therefore resolved first, in one cheap statement, and every counted part
-    # of them is locked in id order.
-    product_ids = (
-        (await db.execute(select(ProjectLine.product_id).where(ProjectLine.project_id == project_id).distinct()))
-        .scalars()
-        .all()
-    )
-    await part_stock.lock_parts(db, await part_stock.counted_parts_of(db, list(product_ids)))
-
-    ctx = await load_order_context(db, project_id)
-    if ctx is None:
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    figures, _other = attribute(ctx)
-
-    # Per part, not per line: two lines of the same product feed one shelf, and
-    # the toast says what landed on it.
-    moved: dict[int, StockMovedOut] = {}
-    for line in ctx.lines:
-        for pf in figures[line.id].parts:
-            if pf.bankable <= 0:
-                continue
-            try:
-                movement = await part_stock.move(
-                    db,
-                    part_id=pf.part_id,
-                    delta=pf.bankable,
-                    reason="surplus_banked",
-                    project_line_id=line.id,
-                    created_by=current_user.id if current_user else None,
-                )
-            except part_stock.PartStockError as e:
-                raise HTTPException(status_code=409, detail=str(e)) from e
-            if movement is None:
-                continue
-            # ``movement.delta``, not the ``delta`` asked for: the operator is
-            # told what the LEDGER wrote. The two agree for a surplus today,
-            # and the day they stop agreeing (a clamp, a rule added to ``move``)
-            # the toast must follow the shelf, not the request.
-            entry = moved.get(pf.part_id)
-            if entry is None:
-                moved[pf.part_id] = StockMovedOut(part_id=pf.part_id, name=pf.name, delta=movement.delta)
-            else:
-                entry.delta += movement.delta
-    if moved:
-        await order_journal.record(
-            db,
-            project_id,
-            "surplus_banked",
-            {"parts": sum(entry.delta for entry in moved.values())},
-            actor=current_user,
-        )
+    try:
+        moved = await order_surplus.bank(db, project_id, actor=current_user)
+    except part_stock.PartStockError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     # No commit here: ``get_db`` closes the transaction once, after the response
-    # is built (finding M6). The response is built from the movement rows above,
-    # before any commit could expire them.
-    return BankSurplusResponse(moved=list(moved.values()), nothing_to_bank=not moved)
+    # is built (finding M6).
+    return BankSurplusResponse(moved=moved, nothing_to_bank=not moved)
 
 
 @router.get("/{project_id}/lines/{line_id}/recount")

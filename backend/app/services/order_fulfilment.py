@@ -28,7 +28,7 @@ from backend.app.models.stock_write_off import StockWriteOff
 from backend.app.models.user import User
 from backend.app.services import finished_stock, order_journal, part_stock, stock_issues, stock_write_offs
 from backend.app.services.entity_codes import code_for
-from backend.app.services.order_metrics import LineFigures, OrderContext, attribute, load_order_context
+from backend.app.services.order_metrics import LineFigures, OrderContext, attribute, load_order_context, order_parts
 from backend.app.services.product_gate import product_gate
 from backend.app.services.stock_issues import Recipient
 
@@ -189,35 +189,6 @@ class LineRequest:
             *(n for pair in self.parts.values() for n in pair),
             *self.parts_write_off.values(),
         ]
-
-
-def _order_parts(
-    ctx: OrderContext, figures: dict[int, LineFigures], counters: dict[int, dict[int, ProjectLinePartStock]]
-) -> tuple[dict[int, int], dict[int, int]]:
-    """``(kept, received)`` per part over the WHOLE order: the good parts its prints made
-    and did not give to free stock, and the parts its lines already received (a product
-    line — ``received × per``).
-
-    Receiving is capped by the order's prints, not by a line's share of them (final
-    review C2): ``attribute`` hands prints out by each line's remaining need, and that
-    share moves when a quantity, a take or a deletion changes the needs — a line's own
-    ``received`` stays where it was, so a per-line bound alone received one print twice."""
-    kept: dict[int, int] = defaultdict(int)
-    received: dict[int, int] = defaultdict(int)
-    for line in ctx.lines:
-        figs = figures[line.id]
-        for pf in figs.parts:
-            # Not ``pf.kept``: a line short of what it gave away owes it to the order.
-            kept[pf.part_id] += pf.usable - pf.already_banked
-        if line.mode == "parts":
-            for part_id, row in counters.get(line.id, {}).items():
-                received[part_id] += row.received
-        else:
-            for pf in figs.parts:
-                if pf.per > 0:
-                    received[pf.part_id] += max(0, (line.received or 0) * pf.per - pf.stock_used_qty)
-                    received[pf.part_id] += ctx.made_by_line_part.get((line.id, pf.part_id), 0)
-    return kept, received
 
 
 def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: dict[int, int], counters) -> LineState:
@@ -425,7 +396,7 @@ def state_from_context(
     to_stock: bool,
 ) -> OrderState:
     """Use the same snapshot for the order summary and the issue dialog."""
-    kept, received = _order_parts(ctx, figures, counters)
+    kept, received = order_parts(ctx, figures)
     # What the order's prints hold beyond what its lines received — shared out in line order.
     room: dict[int, int] = defaultdict(int, {pid: kept[pid] - received[pid] for pid in set(kept) | set(received)})
     lines = []
@@ -460,26 +431,34 @@ def state_from_context(
 
 async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids: Sequence[int]) -> None:
     """Refuse taking prints out of an order when the order's remaining prints would no
-    longer cover what its lines received (final review C1): those parts are on the shelf
-    as finished goods — or with the customer — and un-filing would credit them to the
-    free parts shelf a second time. A print beyond what was received may leave."""
+    longer cover what its lines received and what it gave to free stock (final review C1;
+    spec drukarmy-shipping, §6): those parts are on the shelf already — or with the customer —
+    and un-filing would credit them to the free parts shelf a second time. A print beyond
+    that may leave.
+
+    Only what the leaving makes WORSE is refused: an order that is short already (a print
+    left it before the free stock was asked about) lets an unrelated print go."""
     ctx = await load_order_context(db, project_id)
     if ctx is None or not archive_ids:
         return
     from backend.app.services.order_recount import ensure_history_can_change
 
     await ensure_history_can_change(db, project_id, [a for a in ctx.archives if a.id in set(archive_ids)])
-    counters = await part_stock.line_part_stock(
-        db, [line.id for line in ctx.lines if line.mode == "parts" or line.extra_percentages]
-    )
-    _kept, received = _order_parts(ctx, attribute(ctx)[0], counters)
-    if not any(received.values()):
-        return
+    short = _shortfalls(ctx)
     leaving = set(archive_ids)
     ctx.archives = [archive for archive in ctx.archives if archive.id not in leaving]
-    kept_after, _received = _order_parts(ctx, attribute(ctx)[0], counters)
-    if any(kept_after.get(part_id, 0) < n for part_id, n in received.items() if n > 0):
+    if any(n > short.get(part_id, 0) for part_id, n in _shortfalls(ctx).items()):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
+
+
+def _shortfalls(ctx: OrderContext) -> dict[int, int]:
+    """Per part, how many the order received and gave away beyond what its prints made."""
+    kept, received = order_parts(ctx, attribute(ctx)[0])
+    return {
+        part_id: received.get(part_id, 0) - kept.get(part_id, 0)
+        for part_id in kept.keys() | received.keys()
+        if received.get(part_id, 0) > kept.get(part_id, 0)
+    }
 
 
 def _check(row: LineState, request: LineRequest) -> None:

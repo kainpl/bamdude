@@ -127,7 +127,8 @@ class PartFigures:
 
     ``already_banked`` is Σ ``surplus_banked`` for this (line, part) and
     ``bankable`` the part of the surplus still to move — one computation, read
-    by the button's gate and by the button itself (Ruling 30).
+    by the button's gate and by the button itself (Ruling 30). A cancelled order
+    wants nothing, so its surplus is everything it has left (:func:`left_over`).
 
     ``usable`` is what the prints made; ``kept`` is what of it the order still
     holds. What went to free stock lies on a shelf for whoever comes first, so it
@@ -314,6 +315,9 @@ class OrderContext:
     # ``(line_id, part_id) → parts written off`` of the parts lines (spec
     # workshop-order-issue-followups, rule 47) — made again. Empty for a hand-built context.
     written_off_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
+    # ``(line_id, part_id) → parts received`` of the parts lines — each line's own
+    # counter, off the same read as the write-offs (:func:`order_parts`).
+    received_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     # ``line_id → pending queue rows on that line`` and the rows under the order
     # with no line, both tiers summed (an auto row already handed to a printer
     # item is counted through that item — ``queued_yield_by_line``'s rule).
@@ -382,19 +386,32 @@ async def _load_reserved(
     return await line_ledger_reads(db, line_ids, per_by_line_part)
 
 
-async def _load_written_off_parts(db: AsyncSession, line_ids: Sequence[int]) -> dict[tuple[int, int], int]:
-    """``(line_id, part_id) → written_off`` of the parts lines among ``line_ids`` — one read
-    (spec workshop-order-issue-followups, rule 47). A reader: only ``part_stock`` writes it."""
-    out: dict[tuple[int, int], int] = {}
-    ids = sorted(set(line_ids))
+async def _load_part_counters(
+    db: AsyncSession, lines: Sequence[ProjectLine]
+) -> tuple[dict[tuple[int, int], int], dict[tuple[int, int], int]]:
+    """``(written off, received)`` by ``(line_id, part_id)`` — one read. The write-offs are of the
+    parts lines and of the lines with extras (spec workshop-order-issue-followups, rule 47), the
+    receipts of the parts lines only: a product line's are its units, and its extras' come from
+    :func:`_load_extra_receipts`. A reader: only ``part_stock`` writes them."""
+    written_off: dict[tuple[int, int], int] = {}
+    received: dict[tuple[int, int], int] = {}
+    parts_lines = {line.id for line in lines if line.mode == "parts"}
+    ids = sorted(parts_lines | {line.id for line in lines if line.extra_percentages})
     for start in range(0, len(ids), IN_CHUNK):
         rows = await db.execute(
-            select(ProjectLinePartStock.line_id, ProjectLinePartStock.part_id, ProjectLinePartStock.written_off).where(
-                ProjectLinePartStock.line_id.in_(ids[start : start + IN_CHUNK]), ProjectLinePartStock.written_off > 0
-            )
+            select(
+                ProjectLinePartStock.line_id,
+                ProjectLinePartStock.part_id,
+                ProjectLinePartStock.written_off,
+                ProjectLinePartStock.received,
+            ).where(ProjectLinePartStock.line_id.in_(ids[start : start + IN_CHUNK]))
         )
-        out.update({(line_id, part_id): n for line_id, part_id, n in rows.all()})
-    return out
+        for line_id, part_id, off, got in rows.all():
+            if off:
+                written_off[(line_id, part_id)] = off
+            if got and line_id in parts_lines:
+                received[(line_id, part_id)] = got
+    return written_off, received
 
 
 async def _load_extra_receipts(db: AsyncSession, lines: Sequence[ProjectLine]) -> dict[tuple[int, int], int]:
@@ -502,9 +519,7 @@ async def load_order_context(db: AsyncSession, project_id: int) -> OrderContext 
     }
     configs, defaults, compositions = await _load_configs(db, lines, products)
     reads = await _load_reserved(db, [line.id for line in lines], per_by_line(compositions))
-    written_off = await _load_written_off_parts(
-        db, [line.id for line in lines if line.mode == "parts" or line.extra_percentages]
-    )
+    written_off, received = await _load_part_counters(db, lines)
     extra_received = await _load_extra_receipts(db, lines)
     queued = (await _load_queued(db, [project_id])).get(project_id, {})
     return OrderContext(
@@ -524,6 +539,7 @@ async def load_order_context(db: AsyncSession, project_id: int) -> OrderContext 
         extra_received_by_line_part=extra_received,
         banked_by_line_part=reads.banked_by_part,
         written_off_by_line_part=written_off,
+        received_by_line_part=received,
         queued_by_line={lid: n for lid, n in queued.items() if lid is not None},
         queued_unfiled=queued.get(None, 0),
         config_by_line=configs,
@@ -995,7 +1011,95 @@ def attribute(
     apply_figures(ctx, figures)
     for figs in figures.values():
         _finish(figs)
+    _settle_bankable(ctx, figures)
     return figures, other
+
+
+def _balance_by_line_part(
+    ctx: OrderContext, figures: Mapping[int, LineFigures]
+) -> tuple[dict[tuple[int, int], int], dict[tuple[int, int], int]]:
+    """``(kept, received)`` by ``(line_id, part_id)``: the good parts the line's prints made less
+    what it gave to free stock – below zero for a line whose prints were moved away since – and
+    what it received of its own prints (a product line – ``received × per`` and its extras; a
+    parts line – its counter).
+
+    Read off the context, not off the figures alone: a line gave away or received a part its
+    configuration does not name any more all the same."""
+    kept: dict[tuple[int, int], int] = defaultdict(int)
+    received: dict[tuple[int, int], int] = defaultdict(int, ctx.received_by_line_part)
+    parts_lines = {line.id for line in ctx.lines if line.mode == "parts"}
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            kept[(line.id, pf.part_id)] += pf.usable
+            if line.mode != "parts" and pf.per > 0:
+                received[(line.id, pf.part_id)] += max(0, (line.received or 0) * pf.per - pf.stock_used_qty)
+    for key, given in ctx.banked_by_line_part.items():
+        kept[key] -= given
+    for key, made in ctx.made_by_line_part.items():
+        if key[0] not in parts_lines:
+            received[key] += made
+    return kept, received
+
+
+def order_parts(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> tuple[dict[int, int], dict[int, int]]:
+    """``(kept, received)`` per part over the WHOLE order: the good parts its prints made
+    and did not give to free stock, and the parts its lines already received.
+
+    Receiving is capped by the order's prints, not by a line's share of them (final
+    review C2): ``attribute`` hands prints out by each line's remaining need, and that
+    share moves when a quantity, a take or a deletion changes the needs — a line's own
+    ``received`` stays where it was, so a per-line bound alone received one print twice."""
+    kept: dict[int, int] = defaultdict(int)
+    received: dict[int, int] = defaultdict(int)
+    by_line_kept, by_line_received = _balance_by_line_part(ctx, figures)
+    for (_line_id, part_id), n in by_line_kept.items():
+        kept[part_id] += n
+    for (_line_id, part_id), n in by_line_received.items():
+        received[part_id] += n
+    return kept, received
+
+
+def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tuple[int, int], int]:
+    """``(line_id, part_id) → pieces`` the order still has of its prints: good, not given to free
+    stock, not received (spec drukarmy-shipping, §6). Over a part's lines they add up to
+    ``max(0, kept − received)`` of :func:`order_parts`; only parts with a shelf, only what there is."""
+    return _shared_out(ctx, figures, lambda _pf, has: has)
+
+
+def _shared_out(
+    ctx: OrderContext, figures: Mapping[int, LineFigures], offer: Callable[[PartFigures, int], int]
+) -> dict[tuple[int, int], int]:
+    """What each line offers of what it has, less what other lines of the order owe.
+
+    A line owes when it received or gave away more than the prints it now has: they were filed to
+    another line since, and that line offers parts that are gone. ``offer`` is asked with the
+    line's figures and with what it has left."""
+    kept, received = _balance_by_line_part(ctx, figures)
+    owed: dict[int, int] = defaultdict(int)
+    for key in kept.keys() | received.keys():
+        owed[key[1]] += max(0, received.get(key, 0) - kept.get(key, 0))
+    out: dict[tuple[int, int], int] = {}
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            key = (line.id, pf.part_id)
+            offered = offer(pf, max(0, kept.get(key, 0) - received.get(key, 0))) if pf.shelf else 0
+            settled = min(offered, owed[pf.part_id])
+            owed[pf.part_id] -= settled
+            if offered > settled:
+                out[key] = offered - settled
+    return out
+
+
+def _settle_bankable(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> None:
+    """What the surplus action may move. An order that is on keeps what its lines ordered; a
+    cancelled one wants nothing, so everything it has left is its surplus."""
+    cancelled = ctx.project.status == "cancelled"
+    going = left_over(ctx, figures) if cancelled else _shared_out(ctx, figures, lambda pf, has: min(pf.bankable, has))
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            pf.bankable = going.get((line.id, pf.part_id), 0)
+            if cancelled:
+                pf.surplus = pf.already_banked + pf.bankable
 
 
 def procurement_figures(ctx: OrderContext) -> list[ProcurementFigures]:
@@ -1319,9 +1423,7 @@ async def batch_contexts(db: AsyncSession, project_ids: Sequence[int]) -> list[O
     configs, defaults, compositions = await _load_configs(db, all_lines, products)
     reads = await _load_reserved(db, [line.id for line in all_lines], per_by_line(compositions))
     reserved = reads.reserved_units
-    written_off_all = await _load_written_off_parts(
-        db, [line.id for line in all_lines if line.mode == "parts" or line.extra_percentages]
-    )
+    written_off_all, received_all = await _load_part_counters(db, all_lines)
     extra_received_all = await _load_extra_receipts(db, all_lines)
     # Same helper the per-order loader uses, so a list row and the page it opens
     # cannot disagree about what is waiting in either queue tier.
@@ -1359,6 +1461,7 @@ async def batch_contexts(db: AsyncSession, project_ids: Sequence[int]) -> list[O
                 extra_received_by_line_part={key: net for key, net in extra_received_all.items() if key[0] in line_ids},
                 banked_by_line_part={key: net for key, net in reads.banked_by_part.items() if key[0] in line_ids},
                 written_off_by_line_part={key: n for key, n in written_off_all.items() if key[0] in line_ids},
+                received_by_line_part={key: n for key, n in received_all.items() if key[0] in line_ids},
                 queued_by_line={lid: n for lid, n in queued.items() if lid is not None},
                 queued_unfiled=queued.get(None, 0),
                 config_by_line={line.id: configs[line.id] for line in lines},
