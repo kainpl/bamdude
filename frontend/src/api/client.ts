@@ -3380,6 +3380,8 @@ export interface OrderUpdate {
 /** What a cancel could give to the free stock (`GET /projects/{id}/cancel-preview`). */
 export interface CancelPreview {
   parts: { name: string; count: number }[];
+  /** Prints no line counts: their good parts stay with the order until the print is taken out of it. */
+  uncounted_prints: number;
   /** The reader has `stock:move`. */
   can_move: boolean;
 }

@@ -229,10 +229,6 @@ class PrintArchive(Base):
     # How far a print that stopped got, in percent, from its end (m295, ``printed_weight``): a 3MF
     # that lands after the end weighs the print by it. NULL = not stopped, or unknown.
     stopped_progress: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # An order that is gone received parts of this print or gave them to free stock (m335): it is
-    # neither filed under another order nor counted into stock again. Written only by
-    # ``part_stock.settle_deleted_order``.
-    used_by_deleted_order: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     # The preheat stage's max wait ran out before its targets and the print went anyway (m311, upstream
     # #3839): JSON -- kind "max_wait", waited_seconds, bed / bed_target, chamber / chamber_target.
     # Written once, by the dispatch that ran the stage; NULL otherwise.

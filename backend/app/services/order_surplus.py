@@ -10,28 +10,48 @@ from __future__ import annotations
 
 from collections import Counter
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.models.archive import PrintArchive
+from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.schemas.project import CancelPart, StockMovedOut
 from backend.app.services import order_fulfilment, order_journal, part_stock
-from backend.app.services.order_metrics import attribute, left_over, load_order_context
+from backend.app.services.order_metrics import attribute, left_over, load_order_context, used_of_prints
 
 
-async def given_by_a_cancel(db: AsyncSession, project_id: int) -> list[CancelPart]:
-    """What :func:`bank` would move right after a cancel, by the part's name over the whole order.
+async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = None) -> None:
+    """Before an order, or one line of it, is deleted: what it received of its prints or gave to free
+    stock is written on them. The books know it by the line, and go with it – the prints would look
+    like ones nobody has counted. The caller holds the order's row and commits.
+
+    The prints are held before they are read: a 3MF that lands meanwhile makes their rows anew.
+    Whoever holds one of them waits for nothing of ours – it is in an order whose row we hold."""
+    prints = select(PrintArchive.id).where(PrintArchive.project_id == project_id).order_by(PrintArchive.id)
+    await db.execute(prints.with_for_update())
+    ctx = await load_order_context(db, project_id)
+    for row_id, pieces in (used_of_prints(ctx, line_id) if ctx is not None else {}).items():
+        await db.execute(
+            update(PrintArchivePart).where(PrintArchivePart.id == row_id).values(used=PrintArchivePart.used + pieces)
+        )
+
+
+async def given_by_a_cancel(db: AsyncSession, project_id: int) -> tuple[list[CancelPart], int]:
+    """What :func:`bank` would move right after a cancel, by the part's name over the whole order; and
+    how many prints it would leave behind with good parts in them, for no line counts them.
     A completed order gives nothing: its goods are out."""
     ctx = await load_order_context(db, project_id)
     if ctx is None or ctx.project.status == "completed":
-        return []
-    figures, _other = attribute(ctx)
+        return [], 0
+    figures, other = attribute(ctx)
     names = {(line_id, pf.part_id): pf.name for line_id, line in figures.items() for pf in line.parts}
     counts: Counter[str] = Counter()
     for key, count in left_over(ctx, figures).items():
         counts[names[key]] += count
-    return [CancelPart(name=name, count=count) for name, count in counts.items()]
+    uncounted = sum([await part_stock.gives_when_unfiled(db, archive) for archive in other])
+    return [CancelPart(name=name, count=count) for name, count in counts.items()], uncounted
 
 
 async def bank(db: AsyncSession, project_id: int, *, actor: User | None) -> list[StockMovedOut]:

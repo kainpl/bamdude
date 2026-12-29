@@ -1,6 +1,7 @@
 """Whatever is done with an order's prints, no part of them is on the books twice, and none is lost.
 
-Two orders of one product, random steps through the doors a person has. After each, the free stock,
+Two orders of two products that share a plate and its object, random steps through the doors a person
+has – a line is removed and another added too. After each, the free stock,
 the finished goods and what was issued hold no more than the prints made; when both orders are gone,
 they hold exactly that.
 
@@ -29,18 +30,23 @@ class Walk:
         self.made, self.issued, self.log = 0, 0, []
         self.orders: list[int] = []
         self.prints: list[int] = []
+        self.shops = [shop]
 
     async def begin(self) -> None:
+        self.shops.append(await self.shop.second_product())
         self.orders = [self.shop.order_id]
         customer = (await self.client.get(f"{ORDERS}/{self.shop.order_id}")).json()["customer_id"]
         answer = await self.client.post(f"{ORDERS}/", json={"name": "Second", "customer_id": customer})
         self.orders.append(answer.json()["id"])
         for order in self.orders:
             for mode in self.pick.sample(["product", "product", "parts"], 2):
-                quantity = self.pick.randint(2, 6)
-                body = {"product_id": self.shop.product_id, "mode": mode}
-                body |= {"part_counts": {self.shop.part_id: quantity}} if mode == "parts" else {"quantity": quantity}
-                await self.do("post", f"{ORDERS}/{order}/lines", body, must=True)
+                await self.add_line(order, mode)
+
+    async def add_line(self, order: int, mode: str) -> None:
+        shop, quantity = self.pick.choice(self.shops), self.pick.randint(2, 6)
+        body = {"product_id": shop.product_id, "mode": mode}
+        body |= {"part_counts": {shop.part_id: quantity}} if mode == "parts" else {"quantity": quantity}
+        await self.do("post", f"{ORDERS}/{order}/lines", body)
 
     async def do(self, method: str, url: str, body: dict | None = None, *, must: bool = False):
         """One request: done or refused, never a failure."""
@@ -60,9 +66,14 @@ class Walk:
         line = await self.line(order)
         does = self.pick.choice(
             ["print", "print", "receive", "receive", "bank", "reline", "unfile", "file", "quantity", "stock", "status"]
+            + ["add line", "remove line"]
         )
         url = f"{ORDERS}/{order}"
-        if does == "print":
+        if does == "add line" or line is None:
+            await self.add_line(order, self.pick.choice(["product", "parts"]))
+        elif does == "remove line":
+            await self.do("delete", f"{url}/lines/{line.id}")
+        elif does == "print":
             count, self.shop.order_id = self.pick.randint(1, 5), order
             under = self.pick.choice([None, line.id])
             self.prints.append(await self.shop.printed(count, under))
@@ -73,7 +84,7 @@ class Walk:
             numbers = {"receive": take, "issue": give}
             row = {"line_id": line.id}
             row |= (
-                {"parts": [{"part_id": self.shop.part_id, **numbers}]}
+                {"parts": [{"part_id": self.part_of(line), **numbers}]}
                 if line.mode == "parts"
                 else {**numbers, "assemble": self.pick.choice([0, 0, 1])}
             )
@@ -105,6 +116,12 @@ class Walk:
         await self.do("patch", url, body)
         assert await self.given() - before == (named if "prints_to_stock" in body else 0), self.story()
 
+    def part_of(self, line: ProjectLine) -> int:
+        return next(shop.part_id for shop in self.shops if shop.product_id == line.product_id)
+
+    async def free(self) -> int:
+        return sum([await shop.shelf() for shop in self.shops])
+
     async def given(self) -> int:
         """Everything the orders gave to the free stock as their surplus."""
         moves = part_stock.ProductPartStockMovement
@@ -114,7 +131,9 @@ class Walk:
 
     async def spent(self, archive: int) -> bool:
         """What this print gave the free stock is no longer all there."""
-        free = (await part_stock.balances(self.db, self.shop.product_id))[self.shop.part_id]
+        moves = part_stock.ProductPartStockMovement
+        parts = set(await self.db.scalars(select(moves.product_part_id).where(moves.archive_id == archive)))
+        free = sum([await shop.shelf() for shop in self.shops if shop.part_id in parts])
         return await part_stock.unfiled_credit_net(self.db, archive) > free
 
     def story(self) -> str:
@@ -122,14 +141,14 @@ class Walk:
         return "\n".join(["", *(repr(entry) for entry in self.log)])
 
     async def on_the_books(self) -> int:
-        free = (await part_stock.balances(self.db, self.shop.product_id))[self.shop.part_id]
         reserved = part_stock.ProductPartStockMovement
         lent = await self.db.scalar(
             select(func.coalesce(func.sum(-reserved.delta), 0)).where(
                 reserved.reason.in_(("reserved_for_order", "reserved_parts_for_order", "reservation_released"))
             )
         )
-        return free + int(lent) + await self.shop.finished() + self.issued + await self.held_parts()
+        finished = sum([await shop.finished() for shop in self.shops])
+        return await self.free() + int(lent) + finished + self.issued + await self.held_parts()
 
     async def held_parts(self) -> int:
         """Received for a parts line and still on the shelf for it."""

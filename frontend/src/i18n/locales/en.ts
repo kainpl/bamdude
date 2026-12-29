@@ -10322,6 +10322,7 @@ export default {
       cancelGive: 'Give what is printed to the stock',
       cancelGiveMore: 'and {{more}} more',
       cancelGiveNoRight: 'You may not move stock: what is printed stays with the order.',
+      cancelUncounted: 'Prints no line of the order counts: {{count}}. Their parts stay with it; take these prints out of the order, and the parts go to the free stock.',
       cancelGiveFailed: 'Could not read what is printed. The order can be cancelled all the same: what is printed stays with it and can be given to the stock later.',
       cancelYes: 'Cancel order',
       cancelNo: 'Keep the order',

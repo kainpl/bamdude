@@ -11,7 +11,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 def _body(count: int) -> dict:
-    return {"parts": [{"name": "body", "count": count}] if count else [], "can_move": True}
+    parts = [{"name": "body", "count": count}] if count else []
+    return {"parts": parts, "uncounted_prints": 0, "can_move": True}
 
 
 async def test_cancelling_gives_what_is_printed(shop: Shop):
@@ -170,3 +171,30 @@ async def test_the_answer_shows_the_order_as_it_is_now(shop: Shop):
 
 async def test_there_is_no_order(shop: Shop):
     assert (await shop.client.get("/api/v1/projects/999999/cancel-preview")).status_code == 404
+
+
+async def test_the_preview_counts_the_prints_no_line_counts(shop: Shop):
+    """Their parts are not given; out of the order, they are."""
+    line = await shop.line(5)
+    await shop.printed(3, line)
+    left = [await shop.printed(4), await shop.printed(2)]
+    await shop.printed(2, status="failed")
+    assert (await shop.cancel_preview())["uncounted_prints"] == 0
+    other = await shop.second_product(on_the_plate=False)
+    await other.line(5)
+    await shop.remove(line)
+    preview = await shop.cancel_preview()
+    assert (preview["parts"], preview["uncounted_prints"]) == ([], 3)
+    await shop.cancel(prints_to_stock=True)
+    assert await shop.shelf() == 0
+    assert (await shop.leave("editor", left[0])).status_code == 200
+    assert (await shop.shelf(), (await shop.cancel_preview())["uncounted_prints"]) == (4, 2)
+
+
+async def test_a_print_that_would_give_nothing_is_not_counted(shop: Shop):
+    """All of it is used, or its plate belongs to no product."""
+    line = await shop.line(3)
+    await shop.printed(3, line)
+    await shop.fulfil(line, receive=3)
+    await shop.remove(line)
+    assert (await shop.cancel_preview())["uncounted_prints"] == 0

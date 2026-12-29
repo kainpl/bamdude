@@ -222,7 +222,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
             *(
                 (
                     min(
-                        max(0, room[pf.part_id]),
+                        max(0, room[ctx.object_of(pf.part_id)]),
                         max(
                             0,
                             pf.kept
@@ -237,7 +237,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
             ),
         )
         for pf in kit:
-            room[pf.part_id] -= max(0, can_receive * pf.per - partial[pf.part_id])
+            room[ctx.object_of(pf.part_id)] -= max(0, can_receive * pf.per - partial[pf.part_id])
     else:
         # Nothing to print (a kit of bought parts): its units are received as they come
         # (final review M4) — otherwise such an order could never be issued and closed.
@@ -265,10 +265,11 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
             - max(0, can_receive * pf.per - partial[pf.part_id]),
         )
         extra_can_receive = min(
-            max(0, pf.extra_qty + extra_written_off - extra_received), min(max(0, room[pf.part_id]), eligible) + stock
+            max(0, pf.extra_qty + extra_written_off - extra_received),
+            min(max(0, room[ctx.object_of(pf.part_id)]), eligible) + stock,
         )
         from_stock = min(extra_can_receive, stock)
-        room[pf.part_id] -= extra_can_receive - from_stock
+        room[ctx.object_of(pf.part_id)] -= extra_can_receive - from_stock
         extras.append(
             PartState(
                 part_id=pf.part_id,
@@ -298,9 +299,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
     )
 
 
-def _parts_line(
-    line, figs: LineFigures, name: str, counters: dict[int, ProjectLinePartStock], room: dict[int, int]
-) -> LineState:
+def _parts_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: dict[int, int], counters) -> LineState:
     parts = []
     # The parts with a shelf — the ones the parts ledger can hold for the order.
     for pf in figs.parts:
@@ -310,8 +309,9 @@ def _parts_line(
         received = row.received if row is not None else 0
         written_off = row.written_off if row is not None else 0
         # A written-off part is to be made again (followups, rule 47).
-        can_receive = min(max(0, min(pf.per + written_off, pf.kept) - received), max(0, room[pf.part_id]))
-        room[pf.part_id] -= can_receive
+        shared = ctx.object_of(pf.part_id)
+        can_receive = min(max(0, min(pf.per + written_off, pf.kept) - received), max(0, room[shared]))
+        room[shared] -= can_receive
         parts.append(
             PartState(
                 part_id=pf.part_id,
@@ -398,13 +398,13 @@ def state_from_context(
     """Use the same snapshot for the order summary and the issue dialog."""
     kept, received = order_parts(ctx, figures)
     # What the order's prints hold beyond what its lines received — shared out in line order.
-    room: dict[int, int] = defaultdict(int, {pid: kept[pid] - received[pid] for pid in set(kept) | set(received)})
+    room: dict[int, int] = defaultdict(int, {key: kept[key] - received[key] for key in set(kept) | set(received)})
     lines = []
     for line in ctx.lines:
         product = ctx.products_by_id.get(line.product_id)
         name = product.name if product is not None else ""
         if line.mode == "parts":
-            lines.append(_parts_line(line, figures[line.id], name, counters.get(line.id, {}), room))
+            lines.append(_parts_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
         else:
             lines.append(_product_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
     closes = to_stock
@@ -447,17 +447,17 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     short = _shortfalls(ctx)
     leaving = set(archive_ids)
     ctx.archives = [archive for archive in ctx.archives if archive.id not in leaving]
-    if any(n > short.get(part_id, 0) for part_id, n in _shortfalls(ctx).items()):
+    if any(n > short.get(key, 0) for key, n in _shortfalls(ctx).items()):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 
 def _shortfalls(ctx: OrderContext) -> dict[int, int]:
-    """Per part, how many the order received and gave away beyond what its prints made."""
+    """Per object, how many the order received and gave away beyond what its prints made."""
     kept, received = order_parts(ctx, attribute(ctx)[0])
     return {
-        part_id: received.get(part_id, 0) - kept.get(part_id, 0)
-        for part_id in kept.keys() | received.keys()
-        if received.get(part_id, 0) > kept.get(part_id, 0)
+        key: received.get(key, 0) - kept.get(key, 0)
+        for key in kept.keys() | received.keys()
+        if received.get(key, 0) > kept.get(key, 0)
     }
 
 
@@ -642,10 +642,12 @@ async def apply(
     # under the locks. The row before positions because completing ends in its UPDATE.
     await product_gate(db, {line.product_id for line in lines.values()})
     await lock_order(db, project.id)
-    if set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == project.id))) - {
-        line.product_id for line in lines.values()
-    }:
-        # A line of another product joined the order after the read above (BL2).
+    behind = await db.execute(
+        select(ProjectLine.id, ProjectLine.product_id).where(ProjectLine.project_id == project.id)
+    )
+    products = dict(behind.tuples().all())
+    if lines.keys() - products.keys() or set(products.values()) - {line.product_id for line in lines.values()}:
+        # A line left the order after the read above, or one of another product joined it (BL2).
         raise FulfilmentError(ORDER_CHANGED, 409)
     await finished_stock.lock_lines_with_parts(db, lines.values())
     # The order as it stands behind its lock (BL2, implementation review V03): the status —

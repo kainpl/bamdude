@@ -393,6 +393,8 @@ class CancelPreview(BaseModel):
     """What a cancel of the order could give to the free stock, by the part's name."""
 
     parts: list[CancelPart]
+    #: Prints no line counts: their good parts stay with the order until the print is taken out of it.
+    uncounted_prints: int
     #: The reader has ``stock:move``.
     can_move: bool
 

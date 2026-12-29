@@ -24,3 +24,7 @@ class PrintArchivePart(Base):
     identify_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     defective: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Pieces an order, or a line of it, received or gave to free stock before it was deleted (m335):
+    # they are counted elsewhere, and this print hands them to nobody again. Written only by
+    # ``order_surplus.keep_used`` and carried over by ``archive_parts.seed_archive_parts``.
+    used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

@@ -45,6 +45,12 @@ async def load_rows(db: AsyncSession, archive_id: int) -> list[PrintArchivePart]
     )
 
 
+async def used_up(db: AsyncSession, archive_id: int) -> bool:
+    """Is every good piece of this print used by an order, or a line, that is gone?"""
+    rows = await load_rows(db, archive_id)
+    return any(row.used for row in rows) and all(row.quantity <= row.defective + row.used for row in rows)
+
+
 async def seed_archive_parts(
     db: AsyncSession,
     archive: PrintArchive,
@@ -56,8 +62,8 @@ async def seed_archive_parts(
 
     Replace, not merge — the plate may have changed (plate-corrected
     re-download). ``defective`` carries over by ``name_key`` for parts still
-    present, capped at the new quantity; the flat ``defective_count`` is
-    never lowered here.
+    present, capped at the new quantity, and so does ``used``, whole; the
+    flat ``defective_count`` is never lowered here.
 
     ``data`` may be raw bytes or a ``Path`` to the 3MF on disk. Passing a
     ``Path`` lets the ``.read_bytes()`` happen inside this function's own
@@ -89,6 +95,7 @@ async def seed_archive_parts(
             .all()
         )
         old_defective = {r.name_key: r.defective for r in old_rows}
+        old_used = {r.name_key: r.used for r in old_rows}
         for row in old_rows:
             await db.delete(row)
 
@@ -100,6 +107,7 @@ async def seed_archive_parts(
                 identify_ids=part.identify_ids,
                 quantity=part.quantity,
                 defective=min(old_defective.get(part.name_key, 0), part.quantity),
+                used=old_used.get(part.name_key, 0),
             )
             for part in tally_objects(objects)
         ]

@@ -74,6 +74,7 @@ from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRef
 from backend.app.services import (
     archive_listing,
     archive_outcome,
+    archive_parts,
     archive_total_cost,
     meter_watch,
     part_stock,
@@ -1695,7 +1696,7 @@ async def _update_archive_locked(
             # read under the print's lock, before anything is written.
             if archive.deleted_at is not None:
                 raise HTTPException(409, detail=order_filing.PRINT_IN_TRASH)
-            if archive.used_by_deleted_order:
+            if target_project != archive.project_id and await archive_parts.used_up(db, archive.id):
                 raise HTTPException(409, detail=order_filing.PRINT_USED)
             await order_filing.resolve_link(db, target_project, None)
 
@@ -2007,6 +2008,7 @@ async def count_archive_into_stock(
         raise HTTPException(404, "Archive not found")
     # The archive held before the parts (G03 B, A29): the request's transaction ends, then its write scope and row;
     # the visibility and both 409 conditions are read under that lock.
+    from backend.app.services import order_filing
     from backend.app.services.archive_write_scope import archive_write_scope, load_active_archive_for_write
 
     await db.commit()
@@ -2014,7 +2016,9 @@ async def count_archive_into_stock(
         archive = _ensure_archive_visible(await load_active_archive_for_write(db, archive_id), current_user, reads_all)
         if archive.project_id is not None:
             raise HTTPException(409, "This print is filed under an order – its parts are counted there")
-        if archive.used_by_deleted_order or await part_stock.unfiled_credit_net(db, archive.id) > 0:
+        if await archive_parts.used_up(db, archive.id):
+            raise HTTPException(409, order_filing.PRINT_USED["message"])
+        if await part_stock.unfiled_credit_net(db, archive.id) > 0:
             raise HTTPException(409, "This print has already been counted into stock")
 
         try:

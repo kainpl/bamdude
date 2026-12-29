@@ -1,23 +1,25 @@
-"""A deleted order gives free stock only what it did not use of its prints, and a print whose parts it
-used is neither counted nor filed again."""
+"""What an order used of its prints stays used when the order, or a line of it, is gone: only the rest is
+counted into stock or by another order, and a print with nothing left is taken nowhere."""
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from backend.app.models.archive import PrintArchive
-from backend.app.models.product import Product, ProductPart, ProductPlate
+from backend.app.models.archive_part import PrintArchivePart
+from backend.app.models.product import ProductPlate
 from backend.app.models.project import Project
+from backend.app.services import archive_parts
 from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 USED = {
     "error": "print_used",
-    "message": "An order that was deleted has used parts of this print – they are counted already",
+    "message": "Every part of this print is counted already: an order, or a line of it, that is gone now "
+    "received them or gave them to free stock",
 }
-COUNTED = "This print has already been counted into stock"
 
 
 async def _is_used_up(shop: Shop, archive: int) -> None:
@@ -29,15 +31,18 @@ async def _is_used_up(shop: Shop, archive: int) -> None:
         await shop.count_into_stock(archive),
     ]
     assert [answer.status_code for answer in answers] == [409, 409, 409]
-    assert [answer.json()["detail"] for answer in answers] == [USED, USED, COUNTED]
+    assert [answer.json()["detail"] for answer in answers] == [USED, USED, USED["message"]]
     assert await shop.shelf() == before
 
 
-async def _is_ordinary(shop: Shop, archive: int, holds: int) -> None:
-    """The next order takes the print, and its parts back off the shelf."""
+async def _gives_the_next_order(shop: Shop, archive: int, holds: int) -> None:
+    """The next order takes the print, and what stands of it off the shelf – and has exactly that."""
     before = await shop.shelf()
-    assert (await shop.file_under(await shop.another_order(), archive)).status_code == 200
+    order = await shop.another_order()
+    assert (await shop.file_under(order, archive)).status_code == 200
     assert await shop.shelf() == before - holds
+    shop.order_id = order
+    assert [row["usable"] for row in (await shop.read()).values()] == [holds]
 
 
 async def test_the_rest_of_a_deleted_order(shop: Shop):
@@ -46,7 +51,7 @@ async def test_the_rest_of_a_deleted_order(shop: Shop):
     await shop.fulfil(line, receive=2)
     await shop.delete()
     assert (await shop.shelf(), await shop.finished()) == (6, 2)
-    await _is_used_up(shop, archive)
+    await _gives_the_next_order(shop, archive, 6)
 
 
 async def test_what_was_given_is_not_given_again(shop: Shop):
@@ -65,7 +70,7 @@ async def test_a_parts_line(shop: Shop):
     await shop.fulfil(line, parts=[{"part_id": shop.part_id, "receive": 6, "issue": 4}])
     await shop.delete()
     assert await shop.shelf() == 6, "two held and four never received"
-    await _is_used_up(shop, archive)
+    await _gives_the_next_order(shop, archive, 4)
 
 
 async def test_prints_that_kept_all_they_made_stay_ordinary(shop: Shop):
@@ -75,7 +80,7 @@ async def test_prints_that_kept_all_they_made_stay_ordinary(shop: Shop):
     await shop.delete()
     assert await shop.shelf() == 5
     await _is_used_up(shop, older)
-    await _is_ordinary(shop, newer, 5)
+    await _gives_the_next_order(shop, newer, 5)
 
 
 async def test_a_line_uses_its_own_prints_first(shop: Shop):
@@ -85,7 +90,7 @@ async def test_a_line_uses_its_own_prints_first(shop: Shop):
     await shop.delete()
     assert await shop.shelf() == 5
     await _is_used_up(shop, own)
-    await _is_ordinary(shop, other, 5)
+    await _gives_the_next_order(shop, other, 5)
 
 
 async def test_what_one_line_used_of_a_print_that_is_now_anothers(shop: Shop):
@@ -104,17 +109,29 @@ async def test_nothing_used_is_as_before(shop: Shop):
     await shop.printed(8, line, status="failed")
     await shop.delete()
     assert await shop.shelf() == 8
-    await _is_ordinary(shop, archive, 8)
+    await _gives_the_next_order(shop, archive, 8)
 
 
 async def test_a_completed_order_gives_nothing(shop: Shop):
+    line = await shop.line(5)
+    archive = await shop.printed(5, line)
+    await shop.fulfil(line, receive=5, issue=5)
+    await shop.complete()
+    await shop.delete()
+    assert await shop.shelf() == 0
+    await _is_used_up(shop, archive)
+
+
+async def test_the_surplus_of_a_completed_order(shop: Shop):
+    """It went out with the goods, or it lies somewhere: only a person can say."""
     line = await shop.line(5)
     archive = await shop.printed(8, line)
     await shop.fulfil(line, receive=5, issue=5)
     await shop.complete()
     await shop.delete()
     assert await shop.shelf() == 0
-    await _is_used_up(shop, archive)
+    assert (await shop.count_into_stock(archive)).status_code == 200
+    assert await shop.shelf() == 3
 
 
 async def test_an_order_closed_before_receipts_were_counted_gives_nothing(shop: Shop):
@@ -132,11 +149,13 @@ async def test_defects_recorded_later(shop: Shop):
     await shop.fulfil(line, receive=2)
     await shop.delete()
     await shop.defective(archive, 1)
-    assert await shop.shelf() == 6
+    assert await shop.shelf() == 5
+    await shop.defective(archive, 8)
+    assert await shop.shelf() == 0
 
 
 async def test_a_used_print_that_was_no_success_after_all(shop: Shop):
-    """Only what stands under its own name goes back, and it is not credited again."""
+    """Only what stands under its own name goes, and comes back."""
     line = await shop.line(20)
     archive = await shop.printed(8, line)
     await shop.fulfil(line, receive=2)
@@ -144,7 +163,20 @@ async def test_a_used_print_that_was_no_success_after_all(shop: Shop):
     assert (await shop.edit(archive, status="failed")).status_code == 200
     assert await shop.shelf() == 0
     assert (await shop.edit(archive, status="completed")).status_code == 200
-    assert await shop.shelf() == 0
+    assert await shop.shelf() == 6
+
+
+async def test_the_file_read_again(shop: Shop):
+    """The rows are made anew, and what was used stays used."""
+    line = await shop.line(20)
+    archive = await shop.printed(8, line)
+    await shop.fulfil(line, receive=2)
+    await shop.delete()
+    objects = dict.fromkeys(range(8), "body")
+    await archive_parts.seed_archive_parts(shop.db, await shop.archive(archive), printable_objects=objects)
+    await shop.db.commit()
+    rows = await shop.db.execute(select(PrintArchivePart.quantity, PrintArchivePart.used))
+    assert rows.all() == [(8, 2)]
 
 
 async def test_a_batch_with_a_used_print_files_nothing(shop: Shop):
@@ -159,22 +191,48 @@ async def test_a_batch_with_a_used_print_files_nothing(shop: Shop):
 
 async def test_an_object_two_products_count(shop: Shop):
     """The credit goes to the product that was first, though the order was for the other."""
-    other = Product(name="Other")
-    shop.db.add(other)
-    await shop.db.flush()
-    part = ProductPart(product_id=other.id, kind="printed", name="body", name_key="body", qty_per_unit=1)
-    shop.db.add_all([part, ProductPlate(product_id=other.id, library_file_id=shop.file_id, plate_index=1)])
-    await shop.db.flush()
-    first, shop.product_id = shop.product_id, other.id
-    shop.part, shop.part_id = part, part.id
-    await shop.db.commit()
-    line = await shop.line(20)
+    other = await shop.second_product()
+    line = await other.line(20)
     archive = await shop.printed(8, line)
-    await shop.fulfil(line, receive=2)
+    await other.fulfil(line, receive=2)
     await shop.delete()
-    assert await shop.shelf() == 0
-    assert await shop.shelf_of(first) == 6
-    await _is_used_up(shop, archive)
+    assert (await shop.shelf(), await other.shelf(), await other.finished()) == (6, 0, 2)
+    await _gives_the_next_order(shop, archive, 6)
+
+
+async def test_a_print_filed_under_another_products_line(shop: Shop):
+    """The line of a product that does not have the plate counts the object all the same."""
+    other = await shop.second_product(on_the_plate=False)
+    line = await other.line(20)
+    archive = await shop.printed(8, line)
+    await other.fulfil(line, receive=5, issue=5)
+    await shop.delete()
+    assert (await shop.shelf(), await other.shelf()) == (3, 0)
+    await _gives_the_next_order(shop, archive, 3)
+
+
+async def test_a_plate_that_became_another_products(shop: Shop):
+    other = await shop.second_product(on_the_plate=False)
+    line = await shop.line(20)
+    await shop.printed(8, line)
+    await shop.cancel(prints_to_stock=True)
+    await shop.db.execute(update(ProductPlate).values(product_id=other.product_id))
+    await shop.db.commit()
+    await shop.delete()
+    assert (await shop.shelf(), await other.shelf()) == (8, 0)
+
+
+async def test_a_print_moved_to_the_line_of_another_product(shop: Shop):
+    """Both count the object: what the first line used is not the second's to give."""
+    other = await shop.second_product()
+    first, second = await shop.line(4), await other.line(4)
+    archive = await shop.printed(4, first)
+    await shop.fulfil(first, receive=4, issue=4)
+    await shop.refile(archive, second)
+    assert await other.can_receive(second) == 0
+    await shop.cancel(prints_to_stock=True)
+    await shop.delete()
+    assert (await shop.shelf(), await other.shelf()) == (0, 0)
 
 
 async def test_a_print_whose_file_no_product_claims(shop: Shop):
@@ -186,7 +244,7 @@ async def test_a_print_whose_file_no_product_claims(shop: Shop):
     await shop.fulfil(line, receive=5)
     await shop.delete()
     assert await shop.shelf() == 5
-    await _is_ordinary(shop, known, 5)
+    await _gives_the_next_order(shop, known, 5)
     assert (await shop.file_under(await shop.another_order(), unknown)).status_code == 409
 
 
@@ -195,7 +253,79 @@ async def test_a_line_that_was_removed_first(shop: Shop):
     first, second = await shop.line(5), await shop.line(5)
     archive = await shop.printed(9, second)
     await shop.fulfil(second, receive=5)
-    await shop._ok(await shop.client.delete(f"{shop.url}/lines/{first}"))
+    await shop.remove(first)
     await shop.delete()
     assert await shop.shelf() == 4
+    await _gives_the_next_order(shop, archive, 4)
+
+
+async def test_a_removed_line_that_gave_everything(shop: Shop):
+    line = await shop.line(20)
+    archive = await shop.printed(8, line)
+    await shop.cancel(prints_to_stock=True)
+    await shop.remove(line)
+    assert await shop.shelf() == 8
+    again = await shop.line(20)
+    assert (await shop.read())[again]["usable"] == 0
+    await shop.banked(0)
+    await shop.delete()
+    assert await shop.shelf() == 8
     await _is_used_up(shop, archive)
+
+
+async def test_a_print_leaves_the_order_after_its_line(shop: Shop):
+    line = await shop.line(20)
+    archive = await shop.printed(8, line)
+    await shop.fulfil(line, receive=5)
+    await shop.remove(line)
+    assert (await shop.leave("editor", archive)).status_code == 200
+    assert (await shop.shelf(), await shop.finished()) == (3, 5)
+
+
+@pytest.mark.parametrize("mode", ["product", "parts"])
+async def test_a_removed_line_and_a_new_one(shop: Shop, mode: str):
+    """The new line has what the first one left."""
+    line = await shop.line(8, mode=mode)
+    await shop.printed(8, line)
+    takes = {"receive": 5, "issue": 5}
+    await shop.fulfil(line, **({"parts": [{"part_id": shop.part_id, **takes}]} if mode == "parts" else takes))
+    await shop.remove(line)
+    again = await shop.line(8)
+    assert await shop.can_receive(again) == 3
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (3, 0)
+
+
+async def test_a_removed_line_used_its_own_prints_first(shop: Shop):
+    first, second = await shop.line(5), await shop.line(5)
+    await shop.printed(5, first)
+    await shop.printed(5, second)
+    await shop.fulfil(second, receive=5)
+    await shop.remove(second)
+    assert (await shop.read())[first]["usable"] == 5
+    assert await shop.can_receive(first) == 5
+
+
+async def test_a_removed_line_whose_print_is_now_anothers(shop: Shop):
+    first, second = await shop.line(4), await shop.line(4)
+    archive = await shop.printed(4, first)
+    await shop.fulfil(first, receive=4, issue=4)
+    await shop.refile(archive, second)
+    await shop.remove(first)
+    assert await shop.can_receive(second) == 0
+    await shop.delete()
+    assert await shop.shelf() == 0
+
+
+async def test_a_removed_line_leaves_the_others_what_they_used(shop: Shop):
+    """The first line's rest is taken from the second's print, and not from what the second received."""
+    first, second = await shop.line(4), await shop.line(8)
+    archive = await shop.printed(4, first)
+    await shop.fulfil(first, receive=4, issue=4)
+    await shop.printed(8, second)
+    await shop.fulfil(second, receive=6, issue=6)
+    await shop.defective(archive, 4)
+    await shop.remove(first)
+    assert await shop.can_receive(second) == 0
+    await shop.delete()
+    assert await shop.shelf() == 0

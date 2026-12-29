@@ -168,7 +168,7 @@ const cancelButton = async () => {
 describe('the order action host', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], can_move: true });
+    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], uncounted_prints: 0, can_move: true });
     auth.granted = null;
     harness.setRows = null;
   });
