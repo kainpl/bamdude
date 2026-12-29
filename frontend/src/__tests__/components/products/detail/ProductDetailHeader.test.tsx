@@ -103,6 +103,7 @@ describe('ProductDetailHeader', () => {
       'Export ZIP',
       'Re-read the card from a file…',
       'Hide from catalog',
+      'Merge into another…',
       'Delete',
     ]);
   });

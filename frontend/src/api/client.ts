@@ -4180,6 +4180,117 @@ export interface CombinationReason {
   part: string | null;
 }
 
+/** What something of a product becomes in the other one: one it has, or a new one called `name`. */
+export interface MergeTo {
+  to: number | null;
+  name?: string | null;
+}
+
+/** The answers about a merge, by number; *the second* is the product that goes. */
+export interface MergeAnswers {
+  /** The second's group → a group of the first. */
+  groups: Record<number, MergeTo>;
+  /** The second's option → an option of that group. */
+  options: Record<number, MergeTo>;
+  /** A group only the first has → which of its options all of the second is. */
+  standing: Record<number, MergeTo>;
+  /** A group of the second that becomes new → which option all of the first is. */
+  first_as: Record<number, MergeTo>;
+  /** The second's part → the first's; null – a new one. */
+  parts: Record<number, number | null>;
+  /** A part only the first has → does it enter the new options. */
+  first_only: Record<number, boolean>;
+}
+
+export interface MergePart {
+  id: number;
+  name: string;
+  kind: ProductPartKind;
+  qty_per_unit: number;
+  ignored: boolean;
+  image: PartImageRef | null;
+}
+
+export interface MergeProduct {
+  id: number;
+  code: string;
+  name: string;
+  status: string;
+  catalogue: boolean;
+  groups: { id: number; name: string; options: { id: number; name: string }[] }[];
+  parts: MergePart[];
+}
+
+export interface MergeChoice {
+  group: string;
+  option: string;
+}
+
+/** A line of the second product; `after` is null until everything is answered. */
+export interface MergeOrder {
+  project_id: number;
+  code: string;
+  name: string;
+  line_id: number;
+  mode: LineMode;
+  quantity: number;
+  before: MergeChoice[];
+  after: MergeChoice[] | null;
+  /** The order's plan will ask to look at an entry again. */
+  plan_review: boolean;
+  /** PrintArmy's number of the take, and what the order will ask for once both are one product. */
+  asks_taken: { taken: number; ordered: number } | null;
+}
+
+/** What a new order gets otherwise than before. */
+export interface MergeDifference {
+  kind: 'count' | 'enters_first' | 'extra' | 'closed' | 'unmarked';
+  part_id: number | null;
+  part: string | null;
+  group: string | null;
+  option: string | null;
+  where: { group: string; options: string[] }[];
+  was: number | null;
+  will: number | null;
+  reason: CombinationReason['code'] | null;
+}
+
+/** What a merge will do. Orders and stock are null for who may not see them, with how many there are. */
+export interface ProductMergePreview {
+  first: MergeProduct;
+  second: MergeProduct;
+  /** Every question with its answer – the person's, else BamDude's; an unanswered one is absent. */
+  answers: MergeAnswers;
+  /** Why BamDude suggests its own, by the question: `option:23`. */
+  because: Record<string, string>;
+  asked: Record<keyof MergeAnswers, number[]>;
+  /** The second's part → the first's it cannot be told apart from. */
+  forced: Record<number, number>;
+  problems: { code: 'unanswered' | 'name_empty' | 'name_taken' | 'two_into_one'; field: string }[];
+  refusals: { code: string; message: string }[];
+  orders_count: number;
+  orders: MergeOrder[] | null;
+  stock_count: number;
+  stock: { id: number; code: string; on_hand: number; before: MergeChoice[]; after: MergeChoice[] | null }[] | null;
+  parts_stock: { part_id: number; name: string; first: number; second: number }[] | null;
+  /** `after` empty – the first's own SKU, null – the SKU goes. */
+  skus: {
+    sku: string;
+    before: MergeChoice[];
+    after: MergeChoice[] | null;
+    reason: 'place_taken' | 'changes_first' | 'ambiguous' | null;
+  }[];
+  reads_as: string | null;
+  files: { added: number; shared: number; folders: number };
+  card: { filled: string[]; dropped: string[]; notes_added: boolean; attachments: number };
+  differences: MergeDifference[];
+  /** The rights the reader lacks. */
+  needs: string[];
+  can_merge: boolean;
+  /** Names what was shown; the merge is refused when it is another by then. */
+  revision: string;
+}
+
 /** One group's value in a combination. */
 export interface CombinationChoice {
   group_id: number;
@@ -18160,6 +18271,15 @@ export const api = {
     request<Product>(`/products/${productId}/skus/${skuId}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteProductSku: (productId: number, skuId: number) =>
     request<Product>(`/products/${productId}/skus/${skuId}`, { method: 'DELETE' }),
+  /** What becomes of both products if `sourceId` goes into the other; writes nothing. */
+  previewProductMerge: (productId: number, sourceId: number, answers: Partial<MergeAnswers>) =>
+    request<ProductMergePreview>(`/products/${productId}/merge/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ source_id: sourceId, answers }),
+    }),
+  /** `answers` and `revision` are of the preview the person has seen. Answers the product that stays. */
+  mergeProducts: (productId: number, data: { source_id: number; answers: Partial<MergeAnswers>; revision: string }) =>
+    request<Product>(`/products/${productId}/merge`, { method: 'POST', body: JSON.stringify(data) }),
   mergeProductPart: (productId: number, targetPartId: number, sourcePartId: number) =>
     request<ProductPart>(`/products/${productId}/parts/${targetPartId}/merge`, {
       method: 'POST',

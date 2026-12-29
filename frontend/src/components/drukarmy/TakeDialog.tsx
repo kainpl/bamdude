@@ -10,6 +10,7 @@ import { invalidateOrderViews, invalidateProductCatalog, invalidateProductFiles 
 import { formatWeight } from '../../utils/weight';
 import { Button } from '../Button';
 import { Select } from '../Select';
+import { SectionLink } from '../workshop/SectionLink';
 import { WorkshopDialog } from '../workshop/WorkshopDialog';
 import { WorkshopField, WorkshopFormGrid } from '../workshop/WorkshopFormGrid';
 import { byFarmStock, useFarmFilament } from './farmFilament';
@@ -85,7 +86,6 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
     // The take waits for the answer, and is possible without one.
     retry: false,
   });
-  const { hasPermission } = useAuth();
   const variant = variantWords(of.options);
   const [isSeparate, setIsSeparate] = useState(false);
   const mayBeSeparate = !!product.data && !product.data.linked;
@@ -256,12 +256,10 @@ export function TakeDialog({ of, onClose }: { of: DrukArmyRequest | DrukArmyUnor
             {!mayBeSeparate ? t('drukarmyTake.product.linked', { name: product.data.name })
               : variant ? t('drukarmyTake.product.joinsWithVariant', { variant })
               : t('drukarmyTake.product.joins')}{' '}
-            {hasPermission('products:read') && (
-              // Beside BamDude: what is typed here stays.
-              <Link to={`/products/${product.data.id}`} target="_blank" className="whitespace-nowrap text-bambu-green hover:underline">
-                {t('drukarmyTake.product.open')}
-              </Link>
-            )}
+            {/* Beside BamDude: what is typed here stays. */}
+            <SectionLink action to={`/products/${product.data.id}`} target="_blank" className="whitespace-nowrap text-bambu-green hover:underline">
+              {t('drukarmyTake.product.open')}
+            </SectionLink>
           </p>
           {mayBeSeparate && (
             <label className="flex items-center gap-2 text-white">

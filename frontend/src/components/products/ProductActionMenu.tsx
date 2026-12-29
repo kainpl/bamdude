@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { BookPlus, ClipboardPlus, Copy, Download, Eye, EyeOff, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { BookPlus, ClipboardPlus, Copy, Download, Eye, EyeOff, Merge, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CardActionMenu, CardActionMenuItem } from '../CardActionMenu';
 import type { ProductAction, ProductActionsHost, ProductRef } from './productActions/useProductActions';
@@ -12,6 +12,7 @@ const ICON: Record<ProductAction, ReactNode> = {
   hide: <EyeOff className="w-4 h-4" />,
   show: <Eye className="w-4 h-4" />,
   promote: <BookPlus className="w-4 h-4" />,
+  merge: <Merge className="w-4 h-4" />,
   delete: <Trash2 className="w-4 h-4" />,
 };
 
@@ -19,7 +20,7 @@ const ICON: Record<ProductAction, ReactNode> = {
 const REQUESTS: ReadonlySet<ProductAction> = new Set(['duplicate', 'export', 'hide', 'show']);
 
 /** The product page's own «Re-read…» goes before these (the mockup's order, WS-13 E9 B02). */
-const AFTER_REREAD: ReadonlySet<ProductAction> = new Set(['hide', 'show', 'promote', 'delete']);
+const AFTER_REREAD: ReadonlySet<ProductAction> = new Set(['hide', 'show', 'promote', 'merge', 'delete']);
 
 /**
  * The one menu of a catalog product (WS-13 E8 F02) — the card and the table row both
@@ -52,7 +53,7 @@ export function ProductActionMenu<P extends ProductRef>({
   };
 
   const offered = actions.available(product).filter((action) => !exclude.includes(action));
-  // One ordered list: «Re-read…» before the first of hide / show / promote / delete — or
+  // One ordered list: «Re-read…» before the first of hide / show / promote / merge / delete — or
   // last, when none of them is offered.
   const items: (ProductAction | 'reread')[] = [...offered];
   if (reread) {
@@ -61,9 +62,9 @@ export function ProductActionMenu<P extends ProductRef>({
   }
 
   return (
-    // The page's menu carries «Re-read the card from a file…», longer than the catalog's 180 px:
-    // a fixed width clipped it and squeezed its icon away (WS-13 E9 runner, 1440).
-    <CardActionMenu label={t('common.actions')} testId={testId} width={reread ? 'max-content' : undefined}>
+    // «Re-read the card from a file…» and «Merge into another…» are longer than the usual 180 px:
+    // a fixed width clipped them and squeezed the icon away (WS-13 E9 runner, 1440).
+    <CardActionMenu label={t('common.actions')} testId={testId} width={reread || offered.includes('merge') ? 'max-content' : undefined}>
       {(close) => (
         <>
           {items.map((action) =>

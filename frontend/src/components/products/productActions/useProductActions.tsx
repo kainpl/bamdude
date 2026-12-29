@@ -9,10 +9,12 @@ import {
   invalidateAfterDelete,
   invalidateOrderViews,
   invalidateProductCatalog,
+  invalidateProductMerge,
   refreshPartImageRefs,
 } from '../../../utils/queryInvalidation';
 import { useFocusWhenRowLeaves } from '../../../hooks/useFocusWhenRowLeaves';
 import { AddToOrderDialog } from '../../projects/add-to-order/AddToOrderDialog';
+import { MergeProductDialog } from '../merge/MergeProductDialog';
 import { copyName } from './copyName';
 import { ProductConfirm, type ProductConfirmKind } from './ProductConfirm';
 import type { ProductAction, ProductRef } from './productRef';
@@ -30,7 +32,7 @@ export interface ProductActionsHost<P extends ProductRef = ProductRef> {
   host: ReactNode;
 }
 
-type Active<P> = { kind: 'confirm'; which: ProductConfirmKind; ref: P } | { kind: 'toOrder'; ref: P };
+type Active<P> = { kind: 'confirm'; which: ProductConfirmKind; ref: P } | { kind: 'toOrder' | 'merge'; ref: P };
 
 /**
  * The ONE host of a product's actions (WS-13 E8 F01, after E6-B01): the catalog's menu
@@ -41,7 +43,8 @@ type Active<P> = { kind: 'confirm'; which: ProductConfirmKind; ref: P } | { kind
  * delete → by `context` — from the catalog the lists AND the deleted product's own entry
  * (nobody observes it); from the detail the lists only, and the page finishes the job
  * (`onDeleted`: forget its entry on unmount and leave), so the deleted id is never read
- * again.
+ * again; merge → everything of both products but what is the gone one's own, and its page goes
+ * on to the product that stayed (`onMergedAway`).
  *
  * ⚠️ **It outlives its doors (F08).** A confirmation holds a snapshot of the product it
  * was opened for; a re-read that drops the row changes nothing about the open dialog.
@@ -55,12 +58,15 @@ export function useProductActions<P extends ProductRef>({
   context,
   onEdit,
   onDeleted,
+  onMergedAway,
   fallbackFocusRef,
 }: {
   context: 'catalog' | 'detail';
   onEdit: (p: P) => void;
   /** `detail` only: forget the product's entry on unmount and go to the catalog. */
   onDeleted?: (p: P) => void;
+  /** `detail` only: this product went into another one – forget its entry on unmount and go there. */
+  onMergedAway?: (keptId: number) => void;
   fallbackFocusRef: RefObject<HTMLElement | null>;
 }): ProductActionsHost<P> {
   const { t } = useTranslation();
@@ -139,6 +145,7 @@ export function useProductActions<P extends ProductRef>({
     if (hasPermission('products:read')) out.push('export');
     if (update && catalog) out.push(p.is_active ? 'hide' : 'show');
     if (update && !catalog) out.push('promote');
+    if (update && hasPermission('products:delete')) out.push('merge');
     if (hasPermission('products:delete')) out.push('delete');
     return out;
   };
@@ -149,7 +156,8 @@ export function useProductActions<P extends ProductRef>({
         onEdit(p);
         return;
       case 'toOrder':
-        open({ kind: 'toOrder', ref: p });
+      case 'merge':
+        open({ kind: action, ref: p });
         return;
       case 'promote':
       case 'delete':
@@ -221,6 +229,14 @@ export function useProductActions<P extends ProductRef>({
     showToast(t('products.toast.deleted'));
   };
 
+  const merged = (p: P) => (kept: { id: number }, goneId: number) => {
+    invalidateProductMerge(queryClient, kept.id, goneId);
+    showToast(t('products.mergeProduct.merged'));
+    if (goneId !== p.id) return; // swapped: this one stayed
+    toHeading.current = true;
+    if (context === 'detail') onMergedAway?.(kept.id);
+  };
+
   const close = () => setActive(null);
   let host: ReactNode = null;
   if (active?.kind === 'confirm') {
@@ -233,6 +249,8 @@ export function useProductActions<P extends ProductRef>({
         onClose={close}
       />
     );
+  } else if (active?.kind === 'merge') {
+    host = <MergeProductDialog key={active.ref.id} product={active.ref} onMerged={merged(active.ref)} onClose={close} />;
   } else if (active?.kind === 'toOrder') {
     // The row or the page already knows the product's groups: the dialog asks its combination
     // at once instead of waiting for a catalog page to list it (review M-h).

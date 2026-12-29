@@ -20,12 +20,14 @@ interface ProductPickerProps {
   /** `stock` — the stock catalog (WS-13 E13 STK-10): what a stock dialog picks from, readable with
    *  the stock's read alone; nothing is created from it. */
   source?: 'catalog' | 'stock';
+  /** A product that is not offered: the one the choice is made for. */
+  without?: number;
 }
 
 /** Searchable list over the product catalog, with an inline "create product
  *  from this name" affordance when nothing matches (used for adding an order
  *  line or linking a file to a not-yet-catalogued product). */
-export function ProductPicker({ value, onChange, disabled, allowCreate, inputId, source = 'catalog' }: ProductPickerProps) {
+export function ProductPicker({ value, onChange, disabled, allowCreate, inputId, source = 'catalog', without }: ProductPickerProps) {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -49,7 +51,7 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
   // it off the live `value` instead made the offer blink out the moment the
   // catalog query came back with the product retired.
   const keepOffered = useBoundIds(value);
-  const bound = selectableProducts(products, keepOffered);
+  const bound = selectableProducts(products, keepOffered).filter((p) => p.id !== without);
   const query = filter.trim().toLowerCase();
   // The picker's own flat list, already loaded — matched by name or by its PR code.
   const filtered = query
