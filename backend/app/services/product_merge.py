@@ -17,6 +17,7 @@ import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from html import escape
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -30,10 +31,11 @@ from backend.app.models.finished_stock import StockItem
 from backend.app.models.library import LibraryFile
 from backend.app.models.order_working_plan import OrderWorkingPlan
 from backend.app.models.part_stock import ProductPartStockMovement
-from backend.app.models.product import Product, ProductOrigin, ProductPlate
+from backend.app.models.product import Product, ProductOrigin, ProductPart, ProductPlate
 from backend.app.models.product_variant import ProductVariantGroup
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
+from backend.app.models.user import User
 from backend.app.schemas.product_merge import (
     MergeAnswers,
     MergeCardOut,
@@ -54,12 +56,33 @@ from backend.app.schemas.product_merge import (
     MergeTakenOut,
     MergeWhereOut,
 )
-from backend.app.services import drukarmy_sync, part_stock, product_skus
+from backend.app.services import (
+    drukarmy_sync,
+    part_images,
+    part_stock,
+    product_delete,
+    product_skus,
+    product_sync,
+    product_variants,
+)
 from backend.app.services.drukarmy_catalog import trait_names
 from backend.app.services.entity_codes import code_for
 from backend.app.services.line_composition import LineConfig, load_item_configs, load_line_configs
-from backend.app.services.product_composition import part_index, plate_key_counts, recipe_for, sliced_part_ids
-from backend.app.services.product_files import effective_cover
+from backend.app.services.product_composition import (
+    merge_parts,
+    part_index,
+    plate_key_counts,
+    recipe_for,
+    sliced_part_ids,
+)
+from backend.app.services.product_files import (
+    carry_attachments,
+    effective_cover,
+    forget_attachments,
+    next_sort_order,
+    sorted_attachments,
+)
+from backend.app.services.product_gate import product_gate
 from backend.app.services.product_merge_plan import (
     CodeView,
     GroupView,
@@ -149,7 +172,8 @@ async def sides(db: AsyncSession, first_id: int, second_id: int) -> tuple[Readin
     return _with_sliced(first, plates), _with_sliced(second, plates)
 
 
-async def _read(db: AsyncSession, product_id: int) -> Reading:
+async def _whole(db: AsyncSession, product_id: int) -> Product:
+    """The product with everything that is its own, as the database has it now."""
     product = await db.scalar(
         select(Product)
         .options(
@@ -158,13 +182,18 @@ async def _read(db: AsyncSession, product_id: int) -> Reading:
             selectinload(Product.library_files),
             selectinload(Product.library_folders),
             selectinload(Product.variant_groups).selectinload(ProductVariantGroup.options),
+            selectinload(Product.skus),
         )
         .where(Product.id == product_id)
         .execution_options(populate_existing=True)
     )
     if product is None:
         raise MergeRefused(404, "product_not_found", "Product not found")
+    return product
 
+
+async def _read(db: AsyncSession, product_id: int) -> Reading:
+    product = await _whole(db, product_id)
     lines = await _rows(db, ProjectLine, ProjectLine.product_id == product_id)
     items = await _rows(db, StockItem, StockItem.product_id == product_id)
     codes = await _rows(db, DrukArmyProduct, DrukArmyProduct.product_id == product_id)
@@ -579,3 +608,82 @@ def _refusals(first: Reading, second: Reading, done: MergePlan, view: WorkshopVi
         found.append(("recounted", PRODUCT_MERGE_MESSAGES["recounted_somewhere"]))
     lang = refusal_language()
     return [MergeRefusalOut(code=code, message=translate_sentence(sentence, lang)) for code, sentence in found]
+
+
+# --- the merge -------------------------------------------------------------------------------------
+
+#: What a part of both takes from the second's when the first's says nothing.
+_PART_FIELDS = ("print_params", "unit_price", "sourcing_url", "remarks")
+
+
+async def merge(
+    db: AsyncSession, first_id: int, second_id: int, answers: MergeAnswers, seen: str, *, actor: User | None
+) -> Product:
+    """The second product becomes the first. One transaction, the caller's; nothing is committed here.
+
+    Each table is written by its own writer, in the order their references need: the variants and the parts,
+    what stands on them, and the second product last, read again so that nothing which moved goes with it.
+    """
+    await product_gate(db, [first_id, second_id])
+    first, second = await sides(db, first_id, second_id)
+    done = plan(first.side, second.side, answers)
+    kept, gone = first.product, second.product
+    has_cover = effective_cover(kept) is not None
+
+    done = done.numbered(await product_variants.absorb(db, done))
+    m = done.map
+    moved = await _merge_parts(db, kept, gone, done)
+    await product_skus.absorb(db, m, done.skus)
+    twins = await product_sync.absorb(db, m)
+
+    await part_images.carry_photos(db, moved, gone.id, kept.id)
+    await _merge_card(db, kept, gone, has_cover)
+    await db.flush()
+
+    left = await _whole(db, gone.id)
+    pairs = {theirs for theirs, ours in m.parts.items() if theirs != ours}
+    if {part.id for part in left.parts} != pairs or {plate.id for plate in left.plates} != set(twins):
+        raise RuntimeError(f"product {gone.id} still has what should have moved to {kept.id}")
+    await forget_attachments(db, left.id)
+    await product_delete.delete_product(db, left)
+    return await _whole(db, kept.id)
+
+
+async def _merge_parts(db: AsyncSession, kept: Product, gone: Product, done: MergePlan) -> list[ProductPart]:
+    """The parts of both become the first's, with the kits of the plan. Answers those that moved."""
+    ours = {part.id: part for part in kept.parts}
+    after = max((part.sort_order or 0 for part in kept.parts), default=-1)
+    moved = []
+    for part in sorted(gone.parts, key=lambda part: (part.sort_order or 0, part.id)):
+        if (into := done.map.parts[part.id]) == part.id:
+            after += 1
+            part.product_id, part.sort_order = kept.id, after
+            moved.append(part)
+            continue
+        if part.kind == "printed":  # a purchased part has no names of objects
+            merge_parts(ours[into], part)
+        for name in _PART_FIELDS:
+            if not getattr(ours[into], name):
+                setattr(ours[into], name, getattr(part, name))
+    parts = ours | {part.id: part for part in moved}
+    for one in done.parts:
+        parts[one.part_id].qty_per_unit = one.qty_per_unit
+    await product_variants.write_bindings(db, parts, done.parts)
+    return moved
+
+
+async def _merge_card(db: AsyncSession, kept: Product, gone: Product, has_cover: bool) -> None:
+    for field in (*CARD_FIELDS.values(), "version_notice"):
+        if not getattr(kept, field):
+            setattr(kept, field, getattr(gone, field) or getattr(kept, field))
+    if gone.notes:
+        kept.notes = f"{kept.notes or ''}<p><strong>{escape(gone.name)}</strong></p>{gone.notes}"
+    # A cover the first will not show is not copied; a picture of the gallery is, with the gallery.
+    entries = sorted_attachments(gone)
+    pictures = {entry["filename"] for entry in entries}
+    cover = None if has_cover and gone.cover_image_filename not in pictures else gone.cover_image_filename
+    rows, cover = await carry_attachments(db, gone.id, kept.id, entries, cover)
+    for row in rows:
+        kept.attachments = [*(kept.attachments or []), {**row, "sort_order": next_sort_order(kept, row["category"])}]
+    if not has_cover:
+        kept.cover_image_filename = cover

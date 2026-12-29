@@ -29,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +38,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.product import Product, ProductSku, ProductSkuOption, sku_key
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.services.product_gate import product_gate
+
+if TYPE_CHECKING:
+    from backend.app.services.product_merge_plan import MergeMap, SkuMove
 
 SKU_TAKEN = "Another product already has this SKU"
 SET_TAKEN = "This set of options already has a SKU"
@@ -324,6 +327,31 @@ async def delete(db: AsyncSession, product_id: int, sku_id: int) -> None:
     before = (await load(db, [product_id]))[product_id]
     _refuse_new_conflicts(before, [r for r in before if r.id != row.id], touched=None)
     await db.delete(row)
+    await _flush(db)
+
+
+async def absorb(db: AsyncSession, m: MergeMap, moves: Sequence[SkuMove]) -> None:
+    """The SKUs of a product that becomes another one (spec workshop-product-merge) go where the plan puts
+    them, with their numbers; those it has no place for go first. The gates are the caller's, and the plan
+    has asked the same rules as a save here."""
+    found = select(ProductSku).where(ProductSku.product_id == m.source_id).execution_options(populate_existing=True)
+    rows = {row.id: row for row in await db.scalars(found)}
+    for move in moves:
+        if move.options is None:
+            await db.delete(rows[move.id])
+    await db.flush()
+    named = sorted({option for move in moves for option in move.options or ()})
+    query = select(ProductVariantOption.id, ProductVariantOption.group_id).where(ProductVariantOption.id.in_(named))
+    group_of = dict((await db.execute(query)).all())
+    for move in moves:
+        if move.options is None:
+            continue
+        row = rows[move.id]
+        have = {choice.option_id: choice for choice in row.choices}
+        row.choices = [have.get(option) or ProductSkuOption(option_id=option) for option in sorted(move.options)]
+        for choice in row.choices:
+            choice.group_id = group_of[choice.option_id]
+        row.product_id, row.set_key = m.target_id, set_key(move.options)
     await _flush(db)
 
 

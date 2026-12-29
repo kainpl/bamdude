@@ -70,7 +70,7 @@ class ProductPartOption(Base):
     """One option a part is bound to (spec product-part-variant-combinations, m225).
 
     ``group_id`` is the option's own group, stored so the kit rule needs no join —
-    an option never changes group. ``ProductPart.bound`` is the shape the kit rule
+    an option changes its group only in a merge of two products, which writes both. ``ProductPart.bound`` is the shape the kit rule
     reads. SQLite runs no FK actions: deleting a part, option, group or product
     removes these rows in code.
     """

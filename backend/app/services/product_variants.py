@@ -8,13 +8,14 @@ A deleted option or group takes every SKU naming it (spec workshop-variant-skus,
 Only this module writes ``product_variant_groups`` / ``product_variant_options``
 (``tests/unit/test_product_variants_have_one_writer.py``): the six variant routes,
 the atomic ``PUT /products/{id}/variants`` (``apply``), a product copy
-(``copy_groups``) and the ZIP import (``create_group`` with ``record_lines=False``).
+(``copy_groups``), a merge of two products (``absorb``) and the ZIP import
+(``create_group`` with ``record_lines=False``).
 
 It is also the one writer of ``product_part_options`` — which options a part is bound
 to, across groups, and its own count beside one (spec product-part-variant-combinations, rule 3;
 ``tests/unit/test_part_options_have_one_writer.py``): a part's own door
-(``set_part_options`` — create, edit, the ZIP import) and a product copy
-(``copy_part_options``). A part's deletion takes its rows through the ORM cascade.
+(``set_part_options`` — create, edit, the ZIP import), a product copy
+(``copy_part_options``) and a merge (``write_bindings``). A part's deletion takes its rows through the ORM cascade.
 
 Every write takes the product gate first (``product_gate``, spec BL1 / BL2) and
 reads the groups fresh behind it; an edit that rewrites line and position
@@ -30,9 +31,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, inspect as sqla_inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +50,9 @@ from backend.app.models.product_variant import (
 )
 from backend.app.services import line_config, product_skus
 from backend.app.services.product_gate import PRODUCT_BUSY, ProductBusy, lock_configurations, product_gate
+
+if TYPE_CHECKING:
+    from backend.app.services.product_merge_plan import MergePlan, PartAfter
 
 GROUP_TAKEN = "A group with this name already exists"
 OPTION_TAKEN = "An option with this name already exists"
@@ -384,6 +388,54 @@ async def copy_groups(db: AsyncSession, source_id: int, target_id: int) -> tuple
         new_group.default_option_id = option_map.get(group.default_option_id) if group.default_option_id else None
     await db.flush()
     return option_map, group_map
+
+
+# ---------- a merge of two products (spec workshop-product-merge) ----------
+
+
+async def absorb(db: AsyncSession, done: MergePlan) -> dict[int, int]:
+    """The second product's new groups and options come into the first with their own numbers, after what is
+    there; the options nobody had yet are made. Answers the plan's number of each → its own.
+
+    Both gates are the caller's. No line, position, SKU or binding is touched: each has its own writer."""
+    there = {group.id: group for group in await groups(db, done.map.target_id)}
+    last = max((group.position for group in there.values()), default=-1)
+    for at, move in enumerate(done.groups, last + 1):
+        group = await db.get(ProductVariantGroup, move.id)
+        group.product_id, group.name, group.position = done.map.target_id, move.name, at
+    after = {group.id: max((option.position for option in group.options), default=-1) for group in there.values()}
+    made: dict[int, int] = {}
+    for move in done.options:
+        after[move.group_id] = at = after.get(move.group_id, -1) + 1
+        if move.id > 0:
+            option = await db.get(ProductVariantOption, move.id)
+            option.group_id, option.name, option.position = move.group_id, move.name, at
+            continue
+        option = ProductVariantOption(group_id=move.group_id, name=move.name, position=at)
+        db.add(option)
+        await db.flush()
+        made[move.id] = option.id
+    for move in done.groups:
+        group = await db.get(ProductVariantGroup, move.id)
+        group.default_option_id = made.get(move.default, move.default)
+    for group_id in done.unmarked:
+        (await db.get(ProductVariantGroup, group_id)).requires_part = False
+    await db.flush()
+    return made
+
+
+async def write_bindings(db: AsyncSession, parts: Mapping[int, ProductPart], after: Iterable[PartAfter]) -> None:
+    """The bindings and own counts of a merge's plan. Nothing freezes here: every line and position has its
+    kit saved before (``line_config.capture``)."""
+    for one in after:
+        part = parts[one.part_id]
+        wanted = {option: group for group, options in one.bound.items() for option in options}
+        kept = [link for link in part.option_links if link.option_id in wanted]
+        have = {link.option_id for link in kept}
+        part.option_links = kept + [ProductPartOption(option_id=o) for o in sorted(wanted.keys() - have)]
+        for link in part.option_links:
+            link.group_id, link.qty = wanted[link.option_id], one.own_counts.get(link.option_id)
+    await db.flush()
 
 
 # ---------- the atomic draft (spec VR4–VR8) ----------

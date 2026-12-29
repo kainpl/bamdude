@@ -204,6 +204,8 @@ def _remove_paths(paths: list[Path]) -> None:
             if path.is_dir():
                 if path.name == "part-images":
                     shutil.rmtree(path)
+                elif not any(path.iterdir()):  # a merged product's attachments, gone one by one before it
+                    path.rmdir()
             else:
                 path.unlink(missing_ok=True)
         except OSError as exc:
@@ -1037,7 +1039,7 @@ async def set_photo(db, part_id: int, content: bytes) -> ProductPart:
             ) from refused
         raise HTTPException(status_code=422, detail="The photo must be a PNG, JPEG or WebP picture") from refused
     part = await _locked(db, part_id)
-    if part.product_id != product_id:  # a part never moves; the photo is in this product's folder
+    if part.product_id != product_id:  # its product was merged into another; the photo is in this one's folder
         raise HTTPException(status_code=404, detail="Part not found")
     _drop_photo(db, part)
     _clear_pin(part)
@@ -1136,6 +1138,25 @@ async def copy_for_duplicate(db, pairs: list[tuple[ProductPart, ProductPart]], c
         if dst.name in copied:
             copy.image_source, copy.image_photo = "photo", dst.name
     mark_changed(db, [copy_product_id])
+
+
+async def carry_photos(db, parts: Iterable[ProductPart], source_id: int, target_id: int) -> None:
+    """Parts that move to another product (spec workshop-product-merge) take their photos along, under new
+    names; a photo whose file is gone gives way to the automatic pick. A pin stays: its file moved too.
+    The old folder goes with the product (:func:`forget_product`)."""
+    source, target = product_part_images_dir(source_id), product_part_images_dir(target_id)
+    photos = [
+        (part, source / part.image_photo, target / f"{uuid4().hex}{Path(part.image_photo).suffix}")
+        for part in parts
+        if part.image_photo and PHOTO_NAME.fullmatch(part.image_photo)
+    ]
+    copied = await _copy_owned(db, [(old, new) for _part, old, new in photos]) if photos else set()
+    for part, _old, new in photos:
+        if new.name in copied:
+            part.image_photo = new.name
+        else:
+            part.image_source, part.image_photo = "auto", None
+    mark_changed(db, [target_id])
 
 
 def photo_for_export(part: ProductPart) -> tuple[str, Path] | None:

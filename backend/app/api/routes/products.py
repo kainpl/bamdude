@@ -18,10 +18,9 @@ reconcile once the product itself is going away.
 import asyncio
 import logging
 import os
-import shutil
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -204,6 +203,7 @@ from backend.app.services.product_files import (
     add_attachment,
     attachment_entry,
     attachment_limit,
+    carry_attachments,
     category_entries,
     effective_cover,
     exceeds_attachment_limit,
@@ -1487,73 +1487,6 @@ async def delete_product(
     return {"message": "Product deleted"}
 
 
-def _copy_attachment_files(
-    source_id: int, new_id: int, entries: list[dict], cover: str | None
-) -> tuple[list[dict], str | None]:
-    """Copy one product's attachment files to another and return the new rows.
-
-    ⚠️ **Blocking, and it runs in ONE thread hop.** Copying is the only work
-    here and it is all filesystem; splitting it per file would only multiply the
-    hops. It touches no ORM object — the rows arrive as plain dicts and leave as
-    plain dicts, because a lazy attribute read off the event loop is a
-    ``MissingGreenlet``, not a SELECT.
-
-    ⚠️ **Fresh stored names, not a directory copy.** ``projects`` duplicates by
-    ``copytree`` and keeps the names; here every entry gets a new ``uuid4``, so
-    the two products' galleries can never end up naming the same file — which is
-    what would let deleting one take the other's pictures with it. The
-    ``original_name`` the operator gave is kept exactly as it was.
-
-    ⚠️ **The dedicated cover is not a gallery entry**, so it is copied
-    separately or the copy would carry a column pointing at nothing. A cover
-    that IS a gallery picture is remapped to that picture's new name instead.
-
-    A source file whose bytes are gone is dropped rather than carried as a row
-    that resolves to nothing: an entry the copy cannot show is worse than no
-    entry, and the source still has whatever it still has.
-    """
-    src_dir = product_attachments_dir(source_id)
-    dst_dir = product_attachments_dir(new_id)
-    rows: list[dict] = []
-    stamp = datetime.now(UTC).isoformat()
-    renamed: dict[str, str] = {}
-
-    def carry(stored: str, prefix: str = "") -> str | None:
-        try:
-            safe_attachment_name(stored)
-        except HTTPException:  # a hand-edited row; its file is not ours to guess at
-            return None
-        source_path = src_dir / stored  # SEC-PATH-OK: guarded by safe_attachment_name just above
-        if not source_path.is_file():
-            return None
-        fresh = f"{prefix}{uuid.uuid4().hex}{os.path.splitext(stored)[1].lower()}"
-        try:
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(
-                source_path, dst_dir / fresh
-            )  # SEC-PATH-OK: 'cover_'? + uuid4().hex + the source's own extension
-        except OSError as e:
-            logger.warning("Product %s: attachment %s could not be copied from %s: %s", new_id, stored, source_id, e)
-            return None
-        renamed[stored] = fresh
-        return fresh
-
-    for entry in entries:
-        stored = entry.get("filename")
-        fresh = carry(stored) if isinstance(stored, str) else None
-        if fresh is None:
-            continue
-        rows.append({**entry, "filename": fresh, "uploaded_at": stamp})
-
-    if not cover:
-        return rows, None
-    if cover in renamed:
-        return rows, renamed[cover]
-    # Not in the gallery: a dedicated upload, carried under its own prefix so
-    # `_drop_dedicated_cover` still recognises it on the copy.
-    return rows, carry(cover, prefix="cover_")
-
-
 @router.post("/{product_id}/duplicate", response_model=ProductResponse)
 @part_images.attach
 async def duplicate_product(
@@ -1566,7 +1499,7 @@ async def duplicate_product(
     """Composition, aliases, links, pictures and documents: a copy, never a move.
 
     The attachment FILES are copied too, not just the column — see
-    :func:`_copy_attachment_files`. A copy holding the source's filenames would
+    ``product_files.carry_attachments``. A copy holding the source's filenames would
     look right until somebody deleted the source, and then show a gallery of
     broken tiles.
     """
@@ -1643,14 +1576,8 @@ async def duplicate_product(
     # (spec part-thumbnails §10.3) -- after the links, which is what it checks against.
     await part_images.copy_for_duplicate(db, pairs, copy.id)
 
-    # Read the JSON column into plain dicts HERE, on the loop, before the thread
-    # touches anything: the worker gets data, never an ORM row.
-    copy.attachments, copy.cover_image_filename = await asyncio.to_thread(
-        _copy_attachment_files,
-        source.id,
-        copy.id,
-        sorted_attachments(source),
-        source.cover_image_filename,
+    copy.attachments, copy.cover_image_filename = await carry_attachments(
+        db, source.id, copy.id, sorted_attachments(source), source.cover_image_filename
     )
     await db.flush()
     response = await _response(db, copy, reload_links=True)

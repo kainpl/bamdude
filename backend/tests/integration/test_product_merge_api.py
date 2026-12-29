@@ -61,8 +61,8 @@ async def ordered(db, product_id: int, quantity: int, choices=None, *, name="З�
     return order, line
 
 
-async def library_file(db, name: str, plates: Sequence[dict[str, int]], *products: int) -> LibraryFile:
-    """A sliced file of the products: each plate is ``{object's name: how many}``."""
+async def library_file(db, name: str, plates: Sequence[dict[str, int]], *products: int, **meta) -> LibraryFile:
+    """A sliced file of the products: each plate is ``{object's name: how many}``; ``meta`` – more of the file's."""
     listed = []
     for at, objects in enumerate(plates, 1):
         names = [key for key, count in objects.items() for _ in range(count)]
@@ -79,7 +79,7 @@ async def library_file(db, name: str, plates: Sequence[dict[str, int]], *product
         file_size=1,
         file_type="gcode",
         file_hash=f"hash-of-{name}",
-        file_metadata={"plates": listed},
+        file_metadata={"plates": listed, **meta},
     )
     db.add(made)
     await db.flush()

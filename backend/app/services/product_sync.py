@@ -41,6 +41,7 @@ already written — ``product_files`` is a composite primary key, so that is an
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, insert, inspect as sqla_inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +51,9 @@ from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product, ProductOrigin, ProductPart, ProductPlate, product_files, product_folders
 from backend.app.services import part_images, part_renders, product_facets
 from backend.app.services.product_composition import part_index, plate_key_counts
+
+if TYPE_CHECKING:
+    from backend.app.services.product_merge_plan import MergeMap
 
 
 def is_plan_eligible(file_type: str | None) -> bool:
@@ -358,8 +362,40 @@ async def resync_file_products(db: AsyncSession, library_file_id: int) -> None:
         await sync_product_for_file(db, library_file_id=library_file_id, product_ids=sorted(ids))
 
 
+async def absorb(db: AsyncSession, m: MergeMap) -> dict[int, int]:
+    """The files, folders and plates of a product that becomes another one (spec workshop-product-merge).
+
+    A plate keeps its number. Where both have the file the first's plate is the one that stays; the answer
+    says which: ``the second's plate → the first's``. ⚠️ No part is made of what lies on the plates – every
+    other link path here does that – because the parts of both are already what a person said. What has no
+    place in the first stays the second's and goes with it."""
+    for table, column in ((product_files, "library_file_id"), (product_folders, "library_folder_id")):
+        there = table.alias()
+        has = select(there.c[column]).where(there.c.product_id == m.target_id)
+        await db.execute(
+            update(table)
+            .where(table.c.product_id == m.source_id, table.c[column].not_in(has))
+            .values(product_id=m.target_id)
+        )
+    both = select(ProductPlate).where(ProductPlate.product_id.in_([m.source_id, m.target_id]))
+    plates = list(await db.scalars(both.execution_options(populate_existing=True)))
+    kept = {(p.library_file_id, p.plate_index): p.id for p in plates if p.product_id == m.target_id}
+    twins: dict[int, int] = {}
+    for plate in plates:
+        if plate.product_id == m.target_id:
+            continue
+        if (twin := kept.get((plate.library_file_id, plate.plate_index))) is not None:
+            twins[plate.id] = twin
+        else:
+            plate.product_id = m.target_id
+    await db.flush()
+    await product_facets.refresh(db, [m.target_id])
+    return twins
+
+
 __all__ = [
     "Product",
+    "absorb",
     "apply_folder_products",
     "inherit_folder_products",
     "is_plan_eligible",
