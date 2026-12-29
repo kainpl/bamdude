@@ -189,8 +189,12 @@ async def test_of_positions_a_merge_made_alike_the_shelf_is_the_one_with_units(c
         "/api/v1/stock/items/lookup", params={"product_id": product, "options": str(pipe["angled"].id)}
     )
     assert (r.json()["item"]["id"], r.json()["item"]["on_hand"]) == (full.id, 3)
-    r = await committing_client.post(moves, json={"kind": "reserve", **options, "qty": 1})
+    r = await committing_client.post(moves, json={"kind": "reserve", **options, "qty": 3})
     assert r.status_code == 200, r.text
+    # All of it promised, it is the shelf still: what comes in goes there, not into the empty one.
+    r = await committing_client.post(moves, json={"kind": "receipt", **options, "qty": 2})
+    assert r.status_code == 200, r.text
+    assert (r.json()["id"], r.json()["on_hand"], r.json()["reserved"]) == (full.id, 5, 3)
 
 
 @pytest.mark.asyncio

@@ -410,12 +410,9 @@ async def held_by_item(db: AsyncSession, line_id: int) -> dict[int, int]:
 
 
 def preferred_item(items: list[StockItem], held: Mapping[int, int]) -> StockItem | None:
-    if not items:
-        return None
-    return next(
-        (item for item in items if held.get(item.id)),
-        next((item for item in items if item.on_hand > item.reserved), items[0]),
-    )
+    """Of positions with one kit: the one that holds for the line, then one with free units, then one
+    with any (all of them promised, it is the shelf still), then the first."""
+    return max(items, key=lambda i: (bool(held.get(i.id)), i.on_hand > i.reserved, i.on_hand > 0), default=None)
 
 
 async def lock_line(db: AsyncSession, line: ProjectLine, *, also_keys: Iterable[str] = ()) -> None:
