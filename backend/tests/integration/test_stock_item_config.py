@@ -197,6 +197,15 @@ async def test_of_positions_a_merge_made_alike_the_shelf_is_the_one_with_units(c
     assert (r.json()["id"], r.json()["on_hand"], r.json()["reserved"]) == (full.id, 5, 3)
 
 
+def test_a_line_that_holds_on_two_shelves_is_shown_the_one_its_goods_are_taken_from():
+    """An issue empties the positions a line holds in by their numbers, free units or none."""
+    promised, free = StockItem(id=1, on_hand=2, reserved=2), StockItem(id=2, on_hand=5, reserved=2)
+    assert finished_stock.preferred_item([promised, free], {1: 2, 2: 2}) is promised
+    assert finished_stock.preferred_item([promised, free], {2: 2}) is free
+    assert finished_stock.preferred_item([promised, free], {}) is free
+    assert finished_stock.preferred_item([], {}) is None
+
+
 @pytest.mark.asyncio
 async def test_a_part_merge_that_would_merge_two_positions_is_refused(committing_client, db_session, pipe):
     """Merging «straight» into «flask»: a position that asked for two straight tails wants
