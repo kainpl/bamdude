@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import secrets
 import shutil
 import ssl
@@ -19,6 +20,7 @@ import httpx
 
 from backend.app.services.local_slicer.bundle import Bundle
 from backend.app.services.local_slicer.discovery import Installed
+from backend.app.services.local_slicer.private_folder import private_folder
 from backend.app.services.preview_process import PreviewProcess
 from backend.app.services.slicer_routing import SlicerKind
 
@@ -59,8 +61,10 @@ class LocalClient(httpx.AsyncClient):
 
 def clear_leftovers(root: Path) -> None:
     """Remove the folders of services that ended with an earlier BamDude: models being sliced lay in them."""
+    if not os.path.lexists(root):
+        return
     with contextlib.suppress(OSError):
-        for entry in (root / "run").iterdir():
+        for entry in (private_folder(root) / "run").iterdir():
             shutil.rmtree(entry, ignore_errors=True)
 
 

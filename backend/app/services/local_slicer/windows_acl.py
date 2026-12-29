@@ -143,6 +143,31 @@ def _grants(path: Path) -> tuple[str, list[tuple[str, int]]]:
         kernel32.LocalFree(descriptor)
 
 
+def _trusted() -> set[str]:
+    return {_SYSTEM, _ADMINISTRATORS, _TRUSTED_INSTALLER, own_sid()}
+
+
+def _stranger(path: Path, asked: int, trusted: set[str]) -> str | None:
+    """Who else owns this one file or folder or has one of the ``asked`` rights over it; raises OSError."""
+    if os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return f"{path} is a link"
+    owner, granted = _grants(path)
+    if owner not in trusted:
+        return owner
+    for sid, rights in granted:
+        if rights & asked and sid not in trusted and sid not in _OWNER_PLACEHOLDERS:
+            return sid
+    return None
+
+
+def changeable_by(folder: Path) -> str | None:
+    """Who else could change what is in ``folder`` or the folder itself: a SID or a reason, None when nobody."""
+    try:
+        return _stranger(folder, _CHANGE, _trusted())
+    except OSError as exc:
+        return str(exc) or type(exc).__name__
+
+
 def replaceable_by(program: Path) -> str | None:
     """Who else could change ``program``, a library beside it, its folder or a folder above.
 
@@ -151,21 +176,15 @@ def replaceable_by(program: Path) -> str | None:
     if os.name != "nt":
         raise RuntimeError("access lists are read on Windows only")
     try:
-        trusted = {_SYSTEM, _ADMINISTRATORS, _TRUSTED_INSTALLER, own_sid()}
+        trusted = _trusted()
         beside = [Path(entry.path) for entry in os.scandir(program.parent) if entry.name.lower().endswith(".dll")]
         files = {program, *beside}
         for path in (program, *beside, *program.parents):
-            if os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                return f"{path} is a link"
-            owner, granted = _grants(path)
-            if owner not in trusted:
-                return owner
             asked = _CHANGE if path in files or path == program.parent else _REPLACE_BELOW
             if path == path.parent:
                 asked &= ~_DELETE  # a drive itself cannot be deleted
-            for sid, rights in granted:
-                if rights & asked and sid not in trusted and sid not in _OWNER_PLACEHOLDERS:
-                    return sid
+            if who := _stranger(path, asked, trusted):
+                return who
     except OSError as exc:
         return str(exc) or type(exc).__name__
     return None

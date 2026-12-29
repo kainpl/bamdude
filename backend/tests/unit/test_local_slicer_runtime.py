@@ -196,7 +196,7 @@ class TestRuntime:
 
     @pytest.fixture
     async def slicers(self, there, tmp_path):
-        made = LocalSlicers(tmp_path)
+        made = LocalSlicers(tmp_path / "slicer-local")
         yield made
         await made.shutdown()
 
@@ -217,9 +217,35 @@ class TestRuntime:
         assert (await slicers.target("orcaslicer")).base_url == target.base_url
         assert len(StandIn.made) == 1
 
-    async def test_who_only_asks_does_not_wait(self, slicers):
+    async def test_who_only_asks_does_not_wait_and_starts_nothing(self, slicers, there):
         target = await slicers.target("orcaslicer", wait=False)
         assert (target.state, target.base_url) == ("starting", None)
+        await asyncio.sleep(0.05)
+        assert StandIn.made == []
+        slicers.apply({"orcaslicer"})
+        target = await slicers.target("orcaslicer", wait=False)
+        assert (target.state, target.base_url) == ("starting", None)
+        await self.until(lambda: slicers._slicers["orcaslicer"].state == "ready")
+        there.found = Missing("too_old")
+        assert (await slicers.target("bambu_studio", wait=False)).state == "too_old"
+
+    async def test_switching_off_and_on_at_once(self, slicers):
+        await slicers.target("orcaslicer")
+        slicers.apply(set())
+        slicers.apply({"orcaslicer"})
+        target = await slicers.target("orcaslicer")
+        assert target.base_url == "http://127.0.0.1:2"
+        await self.until(lambda: StandIn.made[0].stopped)
+        assert (await slicers.target("orcaslicer")).base_url == target.base_url
+
+    async def test_a_folder_nobody_can_close_stops_it(self, slicers, monkeypatch):
+        def refuse(path):
+            raise OSError("everyone may write there")
+
+        monkeypatch.setattr(runtime, "private_folder", refuse)
+        assert (await slicers.target("orcaslicer")).state == "failed"
+        assert (await slicers.status("orcaslicer"))["reason"] == "folder"
+        assert StandIn.made == []
 
     @pytest.mark.parametrize("state", ["not_found", "unsafe_location", "too_old", "unsupported_here"])
     async def test_a_slicer_that_is_not_there_is_seen_once_it_is(self, slicers, there, state):
@@ -246,7 +272,7 @@ class TestRuntime:
         await slicers.target("orcaslicer")
         service = StandIn.made[0]
         service.client.active = 1
-        await slicers.apply(set())  # the person chose the sidecar
+        slicers.apply(set())  # the person chose the sidecar
         await asyncio.sleep(0.15)
         assert service.alive
         service.client.active = 0
@@ -278,7 +304,7 @@ class TestRuntime:
     async def test_looking_again_does_not_disturb_a_ready_one(self, slicers):
         await slicers.target("orcaslicer")
         await slicers.rescan()
-        await slicers.apply({"orcaslicer"})
+        slicers.apply({"orcaslicer"})
         await asyncio.sleep(0.1)
         assert (await slicers.target("orcaslicer")).state == "ready"
         assert len(StandIn.made) == 1
@@ -320,7 +346,8 @@ class TestRuntime:
         monkeypatch.setattr(orca_presets, "installed_presets", lambda root, version: None)
         monkeypatch.setattr(orca_presets, "download", download)
         await slicers.target("orcaslicer")
-        await slicers.apply(set())
+        slicers.apply(set())
+        await self.until(lambda: ended)
         assert ended == [True]
 
     async def test_bambu_studio_needs_no_download(self, slicers, monkeypatch):

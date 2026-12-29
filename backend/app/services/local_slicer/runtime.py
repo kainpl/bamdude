@@ -20,6 +20,7 @@ from backend.app.services.local_slicer import discovery, generation, orca_preset
 from backend.app.services.local_slicer.bundle import BundleMismatch, verified_bundle
 from backend.app.services.local_slicer.discovery import Installed, Missing
 from backend.app.services.local_slicer.generation import Generation, StartFailed
+from backend.app.services.local_slicer.private_folder import private_folder
 from backend.app.services.slicer_routing import SLICER_KINDS, SlicerKind, SlicerState, SlicerTarget, slicer_label
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 #: States that pass by themselves within seconds: worth waiting for.
 PASSING: frozenset[SlicerState] = frozenset({"starting", "restarting"})
 WAIT_SECONDS = 15.0
+RESCAN_SECONDS = 5.0
 #: The program is looked at again before a slice, at most this often.
 LOOK_SECONDS = 5.0
 RESTART_DELAYS = (1.0, 5.0, 30.0, 60.0)
@@ -48,12 +50,8 @@ class _Slicer:
         self._root = root
         self._leaving = leaving
         self.current: Generation | None = None
-        self._task: asyncio.Task | None = None
         self._asked = asyncio.Event()
         self._moved = asyncio.Event()
-        self._forget()
-
-    def _forget(self) -> None:
         self.state: SlicerState = "starting"
         self.found: Installed | Missing | None = None
         self.reason: str | None = None
@@ -61,18 +59,9 @@ class _Slicer:
         self.restarts = 0
         self._crashes: deque[float] = deque()
         self._looked = float("-inf")
+        self._task = asyncio.create_task(self._run(), name=f"local-slicer-{kind}")
 
     # -- asked from outside
-
-    @property
-    def running(self) -> bool:
-        return self._task is not None and not self._task.done()
-
-    def start(self) -> None:
-        if not self.running:
-            self._forget()
-            self._asked.clear()
-            self._task = asyncio.create_task(self._run(), name=f"local-slicer-{self.kind}")
 
     def again(self) -> None:
         """Look for the program, or try once more, now: the person asked."""
@@ -81,12 +70,11 @@ class _Slicer:
             self._to("starting")
         self._asked.set()
 
-    async def stop(self) -> None:
-        task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+    def stop(self) -> asyncio.Task:
+        """Give this slicer up now; the task answered ends once a start or a download it was in has let go."""
+        self._task.cancel()
         self._retire()
+        return self._task
 
     async def look(self) -> None:
         """Notice that the program was updated, installed or removed since."""
@@ -157,6 +145,13 @@ class _Slicer:
                 "%s on this computer: %s%s", self.name, found.state, f" ({found.detail})" if found.detail else ""
             )
             self._to(found.state)
+            await self._wait_asked()
+            return None
+        try:
+            await asyncio.to_thread(private_folder, self._root)
+        except OSError as exc:
+            logger.error("%s on this computer: its working folder cannot be used: %s", self.name, exc)
+            self._to("failed", "folder")
             await self._wait_asked()
             return None
         try:
@@ -271,6 +266,7 @@ class LocalSlicers:
     def __init__(self, root: Path | None = None) -> None:
         self._given_root = root
         self._leaving: dict[Generation, asyncio.Task] = {}
+        self._ending: set[asyncio.Task] = set()
         self._slicers: dict[SlicerKind, _Slicer] = {}
         self._closed = False
 
@@ -280,40 +276,50 @@ class LocalSlicers:
 
         return self._given_root or settings.data_dir / "slicer-local"
 
-    def _slicer(self, kind: SlicerKind) -> _Slicer:
+    def _run(self, kind: SlicerKind) -> _Slicer:
         if kind not in self._slicers:
             self._slicers[kind] = _Slicer(kind, self._root, self._leaving)
         return self._slicers[kind]
 
+    def _stop(self, kind: SlicerKind) -> None:
+        slicer = self._slicers.pop(kind, None)
+        if slicer is not None:
+            ending = slicer.stop()
+            self._ending.add(ending)
+            ending.add_done_callback(self._ending.discard)
+
     async def startup(self, wanted: Collection[SlicerKind]) -> None:
         self._closed = False
         await asyncio.to_thread(generation.clear_leftovers, self._root)
-        await self.apply(wanted)
+        self.apply(wanted)
 
-    async def apply(self, wanted: Collection[SlicerKind]) -> None:
-        """Run the slicing service of these slicers and of no other; one that had given up tries again."""
+    def apply(self, wanted: Collection[SlicerKind]) -> None:
+        """Run the slicing service of these slicers and of no other."""
         for kind in SLICER_KINDS:
-            slicer = self._slicers.get(kind)
             if kind not in wanted:
-                if slicer is not None:
-                    await slicer.stop()
-            elif slicer is None or not slicer.running:
-                if not self._closed:
-                    self._slicer(kind).start()
-            elif slicer.state not in ("ready", *PASSING, "presets_downloading"):
-                slicer.again()
+                self._stop(kind)
+            elif not self._closed:
+                self._run(kind)
 
     async def rescan(self) -> None:
-        for slicer in self._slicers.values():
-            if slicer.running and slicer.state != "presets_downloading":
-                slicer.again()
+        """Look for the chosen slicers again and try once more with one that had given up."""
+        slicers = [slicer for slicer in self._slicers.values() if slicer.state != "presets_downloading"]
+        for slicer in slicers:
+            slicer.again()
+        for slicer in slicers:
+            await slicer.settled(RESCAN_SECONDS)
 
     async def target(self, kind: SlicerKind, *, wait: bool = True) -> SlicerTarget:
-        """This slicer for one request. ``wait``: give a starting one a few seconds instead of answering so."""
-        slicer = self._slicer(kind)
+        """This slicer for one request, started if it does not run yet, a starting one given a few seconds.
+
+        Without ``wait`` for whoever only asks how it is: nothing is started for that.
+        """
         if self._closed:
             return SlicerTarget(kind, "installed", state="failed")
-        slicer.start()
+        if not wait and kind not in self._slicers:
+            found = await asyncio.to_thread(discovery.find, kind)
+            return SlicerTarget(kind, "installed", state=found.state if isinstance(found, Missing) else "starting")
+        slicer = self._run(kind)
         await slicer.look()
         if wait:
             await slicer.settled(WAIT_SECONDS)
@@ -328,8 +334,7 @@ class LocalSlicers:
     async def status(self, kind: SlicerKind) -> dict:
         """What the settings page shows about this slicer, chosen or not. The path is for administrators."""
         slicer = self._slicers.get(kind)
-        running = slicer is not None and slicer.running
-        if running:
+        if slicer is not None:
             await slicer.look()
             found, state = slicer.found, slicer.state
         else:
@@ -337,19 +342,20 @@ class LocalSlicers:
             state = found.state if isinstance(found, Missing) else "available"
         return {
             "state": state,
-            "reason": slicer.reason if running else None,
+            "reason": slicer.reason if slicer else None,
             "version": found.version if found else None,
             "path": str(found.path.parent) if found and found.path else None,
             "checked_version": checked_version(kind),
-            "downloaded_bytes": slicer.downloaded if running else None,
-            "restarts": slicer.restarts if running else 0,
+            "downloaded_bytes": slicer.downloaded if slicer else None,
+            "restarts": slicer.restarts if slicer else 0,
         }
 
     async def shutdown(self) -> None:
         """End every service, running slices included: BamDude stops."""
         self._closed = True
-        for slicer in self._slicers.values():
-            await slicer.stop()
+        for kind in SLICER_KINDS:
+            self._stop(kind)
+        await asyncio.gather(*self._ending, return_exceptions=True)
         leaving = dict(self._leaving)
         for task in leaving.values():
             task.cancel()
