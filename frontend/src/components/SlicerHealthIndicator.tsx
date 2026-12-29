@@ -91,11 +91,8 @@ export function SlicerHealthIndicator(props: SlicerHealthIndicatorProps) {
         {isLoading
           ? t('slicerHealth.statusChecking', 'checking…')
           : healthy
-            ? t('slicerHealth.statusReady', {
-                version: version ?? '?',
-                defaultValue: 'ready · v{{version}}',
-              })
-            : t('slicerHealth.statusOffline', 'offline')}
+            ? t('slicerHealth.cardReady', { version: version ?? '?' })
+            : t('slicerHealth.cardOffline')}
       </span>
     </span>
   );

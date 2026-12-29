@@ -287,6 +287,8 @@ export function useSettingsDraftController() {
       (baseline.use_slicer_api ?? false) !== (localSettings.use_slicer_api ?? false) ||
       (baseline.orcaslicer_api_url ?? '') !== (localSettings.orcaslicer_api_url ?? '') ||
       (baseline.bambu_studio_api_url ?? '') !== (localSettings.bambu_studio_api_url ?? '') ||
+      (baseline.slicer_source_orcaslicer ?? 'sidecar') !== (localSettings.slicer_source_orcaslicer ?? 'sidecar') ||
+      (baseline.slicer_source_bambu_studio ?? 'sidecar') !== (localSettings.slicer_source_bambu_studio ?? 'sidecar') ||
       (baseline.slicer_stall_timeout_minutes ?? 15) !== (localSettings.slicer_stall_timeout_minutes ?? 15) ||
       (baseline.session_max_hours ?? 720) !== (localSettings.session_max_hours ?? 720) ||
       (baseline.user_notifications_enabled ?? true) !== (localSettings.user_notifications_enabled ?? true) ||
@@ -428,6 +430,8 @@ export function useSettingsDraftController() {
         use_slicer_api: localSettings.use_slicer_api,
         orcaslicer_api_url: localSettings.orcaslicer_api_url,
         bambu_studio_api_url: localSettings.bambu_studio_api_url,
+        slicer_source_orcaslicer: localSettings.slicer_source_orcaslicer,
+        slicer_source_bambu_studio: localSettings.slicer_source_bambu_studio,
         slicer_stall_timeout_minutes: localSettings.slicer_stall_timeout_minutes,
         session_max_hours: localSettings.session_max_hours,
         user_notifications_enabled: localSettings.user_notifications_enabled,

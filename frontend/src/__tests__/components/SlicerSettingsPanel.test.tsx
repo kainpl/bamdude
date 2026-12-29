@@ -536,7 +536,7 @@ describe('SlicerSettingsPanel – the picked preset\'s values', () => {
 
   it('distinguishes a sidecar that is missing from one that is merely old', async () => {
     await renderPanel({}, { presetValuesResolved: false, presetValuesReason: 'not_configured' });
-    await waitFor(() => expect(screen.getByText(/no slicer sidecar is configured/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/the slicer is not ready/)).toBeInTheDocument());
     expect(screen.queryByText(/Update the sidecar image/)).not.toBeInTheDocument();
   });
 

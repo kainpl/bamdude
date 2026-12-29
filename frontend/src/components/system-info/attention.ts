@@ -1,4 +1,5 @@
-import type { StepPreviewState, SystemHealthResult, SystemInfo, ZigbeeStatus } from '../../api/client';
+import type { SlicerHealth, StepPreviewState, SystemHealthResult, SystemInfo, ZigbeeStatus } from '../../api/client';
+import { isPassing } from '../../utils/installedSlicer';
 import type { InfoSection } from './sections';
 
 /**
@@ -13,7 +14,7 @@ export interface AttentionInput {
   health: Read<SystemHealthResult>;
   zigbee: Read<ZigbeeStatus>;
   settings: Read<{ use_slicer_api?: boolean }>;
-  slicers: Read<{ healthy: boolean }>[] | null;
+  slicers: Read<Pick<SlicerHealth, 'healthy' | 'state'>>[] | null;
   database: Read<unknown>;
   printers: Read<unknown>;
   library: Read<unknown>;
@@ -173,7 +174,7 @@ export function attention(input: AttentionInput): Attention {
       const reads = input.slicers.filter((read) => read !== null);
       // One that answers is enough: slicing works, and many farms never installed the other.
       if (!reads.some((read) => !read.failed && read.data?.healthy)) {
-        if (reads.some((read) => !read.failed && read.data === undefined)) pending = true;
+        if (reads.some((read) => !read.failed && (!read.data || isPassing(read.data.state)))) pending = true;
         else if (reads.some((read) => read.failed)) unchecked.push('slicers');
         else items.push({ id: 'slicers', tab: 'services', count: 1 });
       }

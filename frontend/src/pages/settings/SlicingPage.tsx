@@ -2,16 +2,14 @@ import { NumberInput } from '../../components/NumberInput';
 import { ScanEye } from 'lucide-react';
 import { availableEngines, hasEngineChoice, resolveEngine, type SliceEngineId } from '../../lib/sliceEngines';
 import { useTranslation } from 'react-i18next';
-import { useAuth } from '../../contexts/AuthContext';
 import { Card, CardContent, CardHeader } from '../../components/Card';
 import { Select } from '../../components/Select';
 import { SlicerPipelinesPanel } from '../../components/SlicerPipelinesPanel';
-import { SlicerHealthIndicator } from '../../components/SlicerHealthIndicator';
+import { SlicerSourceCard } from '../../components/SlicerSourceCard';
 import { useSettingsDraft } from './settingsDraftContext';
 
 export function SlicingPage() {
   const { t } = useTranslation();
-  const { isAdmin, hasPermission } = useAuth();
   const { localSettings, updateSetting } = useSettingsDraft();
   return (
     <div id="page-slicing" className="space-y-4">
@@ -112,8 +110,8 @@ export function SlicingPage() {
                 </p>
               </div>
 
-              {/* Server-side slicing sidecar. The per-engine URL fields override
-                  env defaults; both must be reachable from BamDude. */}
+              {/* Server-side slicing: each slicer is the one installed on this
+                  computer or a sidecar, whose address overrides the env default. */}
               <div className="border-t border-bambu-dark-tertiary/40 pt-4 space-y-4">
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
@@ -127,63 +125,17 @@ export function SlicingPage() {
                       {t('settings.useSlicerApi', 'Enable server-side slicing')}
                     </span>
                     <span className="block text-xs text-bambu-gray mt-0.5">
-                      {t(
-                        'settings.useSlicerApiDescription',
-                        'Surface the Slice action on STL/3MF/STEP files. Requires a running OrcaSlicer or BambuStudio HTTP sidecar.',
-                      )}
+                      {t('settings.useSlicerApiDescription')}
                     </span>
                   </span>
                 </label>
                 {(localSettings.use_slicer_api ?? false) && (
                   <>
                     <p className="text-xs text-bambu-gray/80 italic">
-                      {t(
-                        'settings.bothSlicersHint',
-                        'When both URLs are set and reachable, the Slice modal lets you pick which slicer to use per file.',
-                      )}
+                      {t('settings.bothSlicersHint')}
                     </p>
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-sm text-bambu-gray">
-                          {t('settings.orcaslicerApiUrl', 'OrcaSlicer API URL')}
-                        </label>
-                        <SlicerHealthIndicator slicer="orcaslicer" variant="inline" />
-                      </div>
-                      <input disabled={!isAdmin || !hasPermission('settings:update')}
-                        type="text"
-                        value={localSettings.orcaslicer_api_url ?? ''}
-                        onChange={(e) => updateSetting('orcaslicer_api_url', e.target.value)}
-                        placeholder="http://localhost:3003"
-                        className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
-                      />
-                      <p className="text-xs text-bambu-gray mt-1">
-                        {t(
-                          'settings.orcaslicerApiUrlDescription',
-                          'Empty falls back to the SLICER_API_URL env default.',
-                        )}
-                      </p>
-                    </div>
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-sm text-bambu-gray">
-                          {t('settings.bambuStudioApiUrl', 'BambuStudio API URL')}
-                        </label>
-                        <SlicerHealthIndicator slicer="bambu_studio" variant="inline" />
-                      </div>
-                      <input disabled={!isAdmin || !hasPermission('settings:update')}
-                        type="text"
-                        value={localSettings.bambu_studio_api_url ?? ''}
-                        onChange={(e) => updateSetting('bambu_studio_api_url', e.target.value)}
-                        placeholder="http://localhost:3001"
-                        className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
-                      />
-                      <p className="text-xs text-bambu-gray mt-1">
-                        {t(
-                          'settings.bambuStudioApiUrlDescription',
-                          'Empty falls back to the BAMBU_STUDIO_API_URL env default.',
-                        )}
-                      </p>
-                    </div>
+                    <SlicerSourceCard kind="bambu_studio" />
+                    <SlicerSourceCard kind="orcaslicer" />
                     <div>
                       <label className="block text-sm text-bambu-gray mb-1">
                         {t('settings.slicerStallTimeout', 'Slicer stall timeout (minutes)')}
@@ -196,10 +148,7 @@ export function SlicingPage() {
                         className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
                       />
                       <p className="text-xs text-bambu-gray mt-1">
-                        {t(
-                          'settings.slicerStallTimeoutDescription',
-                          'How long to keep waiting with no progress from the sidecar. This is not a limit on how long a model may take – a heavy model that keeps reporting runs to completion. On a sidecar that does not report progress it applies to total slicing time instead.',
-                        )}
+                        {t('settings.slicerStallTimeoutDescription')}
                       </p>
                     </div>
                   </>

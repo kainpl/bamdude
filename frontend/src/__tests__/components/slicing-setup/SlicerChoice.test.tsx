@@ -54,4 +54,20 @@ describe('SlicerChoice', () => {
     await user.tab();
     expect(screen.getByRole('button', { name: /BambuStudio/ })).toHaveFocus();
   });
+
+  it('says what the slicer installed on BamDude\'s computer is doing', async () => {
+    vi.spyOn(api, 'getSlicerHealth').mockImplementation(async (kind) => (kind === 'orcaslicer'
+      ? { healthy: false, source: 'installed', url: null, state: 'presets_downloading', error: 'Still being downloaded.' }
+      : { healthy: false, source: 'installed', url: null, state: 'too_old', error: 'Update it.' }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SlicerChoice value={null} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Downloading presets…')).toBeInTheDocument();
+    expect(screen.getByText('Still being downloaded.')).toBeInTheDocument();
+    expect(screen.getByText('Version too old')).toBeInTheDocument();
+    expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /OrcaSlicer/ })).toBeDisabled();
+  });
 });

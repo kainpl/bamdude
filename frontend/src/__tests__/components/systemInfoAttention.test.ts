@@ -176,6 +176,10 @@ describe('attention', () => {
     it('none that answers is a problem', () => {
       expect(ids(slicers(read({ healthy: false }), read({ healthy: false })))).toEqual(['slicers']);
     });
+    it('one that is starting is not a problem yet', () => {
+      const starting: Read<{ healthy: boolean; state?: 'starting' }> = read({ healthy: false, state: 'starting' });
+      expect(slicers(starting, read({ healthy: false }))).toMatchObject({ items: [], pending: true });
+    });
     it('is silent while slicing on the server is off', () => {
       expect(ids(attention(input({ settings: read({ use_slicer_api: false }), slicers: [read({ healthy: false }), read({ healthy: false })] })))).toEqual([]);
     });

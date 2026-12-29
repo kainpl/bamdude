@@ -6096,6 +6096,9 @@ export interface AppSettings {
   // back to env defaults configured on the server.
   orcaslicer_api_url?: string;
   bambu_studio_api_url?: string;
+  // The sidecar at the address above, or the program installed on BamDude's own computer.
+  slicer_source_orcaslicer?: SlicerSource;
+  slicer_source_bambu_studio?: SlicerSource;
   // Minutes of SILENCE from the sidecar's progress channel before a slice is
   // abandoned — not a cap on how long a model may take. On a sidecar too old
   // to report progress it falls back to bounding total elapsed time.
@@ -7606,10 +7609,47 @@ export interface SliceMixPreview {
   refusal_facts?: Record<string, unknown>;
 }
 
-export interface SlicerHealth {
+export type SlicerSource = 'sidecar' | 'installed';
+
+/** What the slicer installed on BamDude's computer is doing; `available` – found, and not chosen. */
+export type InstalledSlicerState =
+  | 'available'
+  | 'ready'
+  | 'starting'
+  | 'restarting'
+  | 'presets_downloading'
+  | 'presets_failed'
+  | 'not_found'
+  | 'unsafe_location'
+  | 'too_old'
+  | 'runtime_missing'
+  | 'failed'
+  | 'unsupported_here';
+
+export interface InstalledSlicer {
+  state: InstalledSlicerState;
+  /** Why the state is what it is, as a code. */
+  reason: string | null;
+  version: string | null;
+  /** The version this BamDude was checked with. */
+  checked_version: string | null;
+  downloaded_bytes: number | null;
+  restarts: number;
+  /** Its service is a sidecar of our own; null while it does not run. */
+  sidecar_version: number | null;
+  /** The program's folder. Administrators only. */
+  path?: string | null;
+}
+
+/** Where each slicer runs, and the one installed on this computer whether it is chosen or not. */
+export type SlicerSources = Record<'orcaslicer' | 'bambu_studio', { source: SlicerSource; installed: InstalledSlicer }>;
+
+/** An installed slicer's answer has no address; it has the fields of `InstalledSlicer` instead. */
+export interface SlicerHealth extends Partial<Omit<InstalledSlicer, 'version' | 'path'>> {
   healthy: boolean;
+  source?: SlicerSource;
   url: string | null;
-  version?: string;
+  version?: string | null;
   error?: string;
   // The sidecar's own code version (not the slicer's `version`), the one this
   // backend needs, and whether the running sidecar is older. Sent for a
@@ -19198,12 +19238,14 @@ export const api = {
       return null;
     }
   },
-  // Reachability probe for a single sidecar — used by the SliceModal to
+  // Reachability probe for a single slicer — used by the SliceModal to
   // disable a radio option when the picked slicer is offline. The backend
-  // caches results for 30 s per (kind, url) so render-time polls don't hit
+  // caches a sidecar's results for 30 s per (kind, url) so render-time polls don't hit
   // the wire on every dropdown open.
   getSlicerHealth: (slicer: 'orcaslicer' | 'bambu_studio') =>
     request<SlicerHealth>(`/slicer/health/${slicer}`),
+  getSlicerSources: () => request<SlicerSources>('/slicer/sources'),
+  rescanSlicerSources: () => request<SlicerSources>('/slicer/sources/rescan', { method: 'POST' }),
 
   // ── Slicer Pipelines (#1425) ────────────────────────────────────────────
   listSlicerPipelines: () =>

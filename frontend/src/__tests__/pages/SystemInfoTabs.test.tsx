@@ -278,6 +278,19 @@ describe('slicers', () => {
     expect(row('OrcaSlicer')).toHaveAttribute('aria-expanded', 'true');
     expect(row('Bambu Studio')).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('tells the slicer installed on this computer from a sidecar', async () => {
+    vi.mocked(api.getUiPreferences).mockResolvedValue({ use_slicer_api: true } as never);
+    vi.mocked(api.getSlicerHealth).mockImplementation(async (slicer) => (slicer === 'orcaslicer'
+      ? { healthy: true, source: 'installed', url: null, state: 'ready', version: '2.5.4', restarts: 2 }
+      : { healthy: false, source: 'installed', url: null, state: 'too_old', error: 'Update it.', restarts: 0 }) as never);
+    show('/system?tab=services');
+    expect(await screen.findByText('Version too old')).toBeInTheDocument();
+    expect(screen.getAllByText('Installed on this computer').length).toBeGreaterThan(0);
+    fireEvent.click(row('OrcaSlicer')!);
+    expect(screen.getByText('Restarts: 2')).toBeInTheDocument();
+    expect(screen.queryByText(/^Address/)).not.toBeInTheDocument();
+  });
 });
 
 describe('printers', () => {

@@ -50,6 +50,8 @@ export const ADMIN_SETTING_FIELDS = new Set<string>([
   'prometheus_enabled',
   'prometheus_token',
   'session_max_hours',
+  'slicer_source_bambu_studio',
+  'slicer_source_orcaslicer',
   'spoolman_enabled',
   'spoolman_sync_mode',
   'spoolman_url',
