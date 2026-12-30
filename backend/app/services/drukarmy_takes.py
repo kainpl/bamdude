@@ -376,7 +376,7 @@ async def _as_kept(db: AsyncSession, row: DrukArmyTake) -> DrukArmyUnorderedTake
     made = await db.execute(
         select(DrukArmyProduct.code, Product.name)
         .outerjoin(Product, Product.id == DrukArmyProduct.product_id)
-        .where(DrukArmyProduct.id == product_there(row))
+        .where(DrukArmyProduct.id == row.da_product_id)
     )
     code, name = made.tuples().first() or ("", None)
     variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
@@ -398,18 +398,6 @@ async def _as_kept(db: AsyncSession, row: DrukArmyTake) -> DrukArmyUnorderedTake
 
 def _options_of(variant: DrukArmyVariant | None) -> list[DrukArmyOption]:
     return [DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()]
-
-
-def product_there(row: DrukArmyTake):
-    """Which of DrukArmy's products (its row here) a take is of, by its files or its variant, as a part of a query;
-    None – neither was shown."""
-    if row.files:
-        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
-    elif row.da_variant_id is not None:
-        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
-    else:
-        return None
-    return made.scalar_subquery()
 
 
 def _is_left(facts: TakeFacts) -> bool:
@@ -796,7 +784,7 @@ async def _make(
         await drukarmy_files.compare(db, actor.user.id, built.files)
         job = await drukarmy_files.plan(db, actor, authority, built.files, folders, built.da_variant)
     if built.created:
-        job = replace(job, product_id=built.product.id, pictures=pictures)
+        job = replace(job, da_product_id=built.da_product.id, pictures=pictures)
     if material and shared_material(files or (), wish.material_name or material) is None:
         notes = [*notes, {"code": "materials_differ", "ours": wish.material_name or material}]
         material = None
@@ -843,6 +831,7 @@ async def _make(
     for name, value in {**_ANEW, **_standing(facts, asked_at)}.items():
         setattr(row, name, value)
     row.agreed, row.correction, row.counted = facts.reserved, -facts.shipped, sorted(facts.reports)
+    row.da_product_id = built.da_product.id
     row.da_variant_id = built.da_variant.id if built.da_variant else None
     row.notes = notes
     if files is not None:

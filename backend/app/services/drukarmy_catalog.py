@@ -627,7 +627,8 @@ async def _with_sku(db: AsyncSession, code: str) -> int | None:
 async def _claim(db: AsyncSession, code: str, separate_product: bool) -> tuple[DrukArmyProduct, int | None]:
     """The code's row, made if need be, for this transaction alone: two people taking one product meet
     here. With it the number of the product it goes into, if there is one. That product's gate comes first,
-    as it does for whoever deletes the product or moves its SKU."""
+    as it does for whoever deletes the product or moves its SKU; one that turns out to be another by then is
+    ``ProductBusy``, for its gate would come after the row."""
     await db.execute(insert_ignoring_conflicts(db, DrukArmyProduct.__table__, [{"code": code}], ["code"]))
     product_id = await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.code == code))
     if product_id is None and not separate_product:
@@ -644,9 +645,7 @@ async def _claim(db: AsyncSession, code: str, separate_product: bool) -> tuple[D
     if now is None and not separate_product:
         now = await _with_sku(db, code)
     if now is not None and now != product_id:
-        if product_id is not None:  # gates go ascending: another product now is another transaction
-            raise ProductBusy("products")
-        await product_gate(db, [now])
+        raise ProductBusy("products")
     return row, now
 
 

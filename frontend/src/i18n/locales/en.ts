@@ -5191,11 +5191,13 @@ export default {
       other: 'A number does not close this take, and only {{name}} can give it back.',
     },
     sending: 'Sending to PrintArmy: {{quantity}}',
+    sendsLater: 'Not sent yet: {{quantity}} goes to PrintArmy as soon as it answers.',
     ends: 'PrintArmy cancels the take on {{date}} or the day after if nothing changes.',
     prolong: 'Keep it',
     held: 'The PrintArmy sync is paused after a restore, so the numbers may be old. It is resumed in Settings.',
     unconnected: {
       mine: 'BamDude no longer follows this take: connect PrintArmy again in Settings.',
+      noRight: 'BamDude no longer follows this take: you may not use PrintArmy here any more. An administrator can give the right back.',
       other: 'BamDude no longer follows this take: {{name}} has no working PrintArmy connection.',
       nobody: 'BamDude no longer follows this take: whoever took it is gone.',
     },

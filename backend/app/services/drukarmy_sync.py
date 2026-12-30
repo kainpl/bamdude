@@ -135,6 +135,16 @@ def _seen(take_id: int, ours: int) -> _Seen:
     return seen
 
 
+#: The takes DrukArmy did not answer about when it was asked last. Nothing is kept of that: after a start the
+#: first pass tells.
+_NO_ANSWER: set[int] = set()
+
+
+def _not_answered(take_id: int, error: HTTPException) -> None:
+    if code_of(error) == "drukarmy_unreachable":
+        _NO_ANSWER.add(take_id)
+
+
 # --- After a restore -----------------------------------------------------------------------------
 
 
@@ -219,8 +229,8 @@ async def product_of(db: AsyncSession, row: DrukArmyTake) -> int | None:
 
 
 async def _products_of(db: AsyncSession, row: DrukArmyTake, as_one: Collection[int] = ()) -> set[int]:
-    """The products the take can be of: its line's, and with the line gone the one its files or its variant
-    stand for. ``as_one`` – as if these were one product already, known by the smallest of their numbers."""
+    """The products the take can be of: its line's, and with the line gone the one its order was made of.
+    ``as_one`` – as if these were one product already, known by the smallest of their numbers."""
 
     def one(products: Iterable[int | None]) -> set[int]:
         return {min(as_one) if n in as_one else n for n in products if n is not None}
@@ -231,12 +241,11 @@ async def _products_of(db: AsyncSession, row: DrukArmyTake, as_one: Collection[i
         )
         if (product_id := await db.scalar(line)) is not None:
             return one([product_id])
-    made = drukarmy_takes.product_there(row)
-    if made is None:  # its files were not shown: any of the order's that came from there
+    if row.da_product_id is None:  # older than m339, which could not tell: any of the order's that came from there
         ordered = set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)))
         theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_({*ordered, *as_one}))
         return one(ordered) & one(await db.scalars(theirs))
-    return one(await db.scalars(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made)))
+    return one(await db.scalars(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == row.da_product_id)))
 
 
 @dataclass(frozen=True)
@@ -357,6 +366,7 @@ async def _shown(db: AsyncSession, row: DrukArmyTake, reader: User, *, paused: b
         correction=row.correction or 0,
         ask=await _asked(db, row, stand),
         sending=decision.there if goes else None,
+        no_answer=row.da_id in _NO_ANSWER,
         trouble=translate_sentence(row.trouble, refusal_language()) if row.trouble else None,
         cancels_on=date.fromisoformat(cancels_on) if cancels_on else None,
         connected=connected,
@@ -583,6 +593,7 @@ async def settle(
                 except HTTPException as e:
                     await _read_failed(db, take_id, e)
                     raise
+                _NO_ANSWER.discard(take_id)
                 fresh, facts, may_send = facts is None or bool(parcels), None, left > 0
                 news += _became(reading)
                 if only is None and row.project_id is not None:
@@ -597,6 +608,9 @@ async def settle(
                 if by_itself and await _close(db, user, take_id, reading.facts, may_send=may_send, fresh=fresh):
                     continue
                 return
+    except HTTPException as e:
+        _not_answered(take_id, e)
+        raise
     finally:
         for what, said in news:
             await drukarmy_news.tell(take_id, what, **said)
@@ -858,6 +872,7 @@ async def _apply(user: User, row: DrukArmyTake, line_id: int, ours: int, quantit
 async def _read_failed(db: AsyncSession, take_id: int, error: HTTPException) -> None:
     """Keep the words of a refusal its person can do something about, and let its reports wait."""
     await db.rollback()
+    _not_answered(take_id, error)
     if code_of(error) not in (*_PASSING, *UNCONNECTED):
         await drukarmy_takes.note(db, take_id, trouble=words_of(error))
     await drukarmy_reports.not_read(db, take_id, error)
@@ -957,7 +972,9 @@ class SyncRuntime:
             stands = [(row, await standing(db, row)) for row in await followed(db)]
             ship = await drukarmy_reports.due(db)
             people = {row.user_id for row in await awaited(db)}
-        for take_id in _SEEN.keys() - {row.da_id for row, _ in stands}:
+        ours = {row.da_id for row, _ in stands}
+        _NO_ANSWER.intersection_update(ours)
+        for take_id in _SEEN.keys() - ours:
             del _SEEN[take_id]
         silent: set[int | None] = set()  # whose DrukArmy did not answer: their other parcels wait a minute more
         for row, stand in stands:

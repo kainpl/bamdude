@@ -41,7 +41,7 @@ from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: 
 from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, file
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_numbers import Taken, one_clock  # noqa: F401
-from backend.tests.integration.test_drukarmy_takes import API, card, farm, refused, ukrainian  # noqa: F401
+from backend.tests.integration.test_drukarmy_takes import API, REQUEST, card, farm, refused, ukrainian  # noqa: F401
 from backend.tests.integration.test_library_folder_ownership import _make_user
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -313,8 +313,8 @@ async def test_a_line_made_anew_is_the_takes_too(kept, known):
     """The first one is gone; the product is known by what the take was made of, or, when PrintArmy
     showed no files and the product has no variants, by being the order's only one from there."""
     await kept.of()
-    if known == "by nothing":
-        await kept.db.execute(update(DrukArmyTake).values(files=[], da_variant_id=None))
+    if known == "by nothing":  # a take older than m339, which could not tell either
+        await kept.db.execute(update(DrukArmyTake).values(da_product_id=None))
         await kept.db.commit()
     (line,) = await kept.lines()
     await kept.adds(25)
@@ -325,7 +325,7 @@ async def test_a_line_made_anew_is_the_takes_too(kept, known):
 
 
 async def test_of_two_products_from_there_neither_is_the_takes(kept):
-    """Nothing says what the take was made of, and its line is gone: no guess."""
+    """Nothing says what the take was made of (it is older than m339), and its line is gone: no guess."""
     await kept.of()
     first, project = kept.number, kept.project
     kept.farm.shows(card(8, code="W3"), file("інший.stl"))
@@ -337,11 +337,40 @@ async def test_of_two_products_from_there_neither_is_the_takes(kept):
         kept.db.add(row)
         await kept.db.flush()
         await line_config.seed_line(kept.db, row, unsliced_ok=True, choices=None, counts=None)
-    await kept.db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == first).values(files=[]))
+    await kept.db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == first).values(da_product_id=None))
     await kept.db.commit()
     await kept.farm.client.delete(f"/api/v1/projects/{project}/lines/{line.id}")
     await kept.passes(ROUND)
     assert kept.there.puts == []
+
+
+async def test_a_take_keeps_to_its_own_product_without_its_line(kept):
+    """PrintArmy showed no files and the product has no variants. The take's line is deleted while the order holds
+    another product from there: that one's number is not the take's, and a line of its own made anew is."""
+    kept.there.answers[f"/api/requests/{REQUEST}/print_specs"] = kept.there.error(404, "not_found")
+    await kept.of()
+    first, project = kept.number, kept.project
+    assert not (await kept.row()).files
+    kept.farm.shows(card(8, code="W3"), file("інший.stl"))
+    await kept.farm.order(kept.farm.taken_there(1, request=8, state="accepted"))
+    ours, other = [row.product_id for row in await kept.farm.all(DrukArmyProduct)]
+    (line,) = await kept.farm.all(ProjectLine, ProjectLine.project_id == project)
+
+    async def adds(product_id: int, quantity: int) -> None:
+        row = ProjectLine(project_id=project, product_id=product_id, quantity=quantity)
+        kept.db.add(row)
+        await kept.db.flush()
+        await line_config.seed_line(kept.db, row, unsliced_ok=True, choices=None, counts=None)
+        await kept.db.commit()
+
+    await adds(other, 25)
+    gone = await kept.farm.client.delete(f"/api/v1/projects/{project}/lines/{line.id}")
+    assert gone.status_code == 200, gone.text
+    await kept.passes(2 * ROUND)
+    assert (kept.there.puts, await kept.asks()) == ([], None)
+    await adds(ours, 30)
+    await kept.passes(2)
+    assert kept.there.puts == [{"reserved": 30}] and kept.there.one(first)["reserved"] == 30
 
 
 # --- their number changed -------------------------------------------------------------------------
@@ -1348,6 +1377,22 @@ async def test_a_line_that_could_not_be_sent_is_tried_after_five_minutes(kept):
     assert kept.there.puts == []
     await kept.passes(1)
     assert kept.there.puts == [{"reserved": 25}]
+
+
+async def test_a_number_that_waits_for_an_answer(kept):
+    """The page does not say «sending» for hours while PrintArmy is down."""
+    await kept.of()
+    await kept.passes(5)
+    assert (await kept.shown())["no_answer"] is False
+    await kept.sets(25)
+    with pytest.MonkeyPatch.context() as down:
+        down.setattr(kept.there, "fulfillment", lambda request: httpx.Response(502))
+        await kept.passes(2)
+        take = await kept.shown()
+        assert (take["sending"], take["no_answer"], take["trouble"]) == (25, True, None)
+    await kept.passes(5)
+    take = await kept.shown()
+    assert (take["sending"], take["no_answer"], kept.there.puts) == (None, False, [{"reserved": 25}])
 
 
 async def test_one_take_that_fails_does_not_hold_the_others(kept):

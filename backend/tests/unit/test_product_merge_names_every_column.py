@@ -130,6 +130,7 @@ NOT_OURS = {
     "drukarmy_files.da_product_id": "a code's row, which stays",
     "drukarmy_variants.da_product_id": "a code's row, which stays",
     "drukarmy_folders.da_product_id": "a code's row, which stays",
+    "drukarmy_takes.da_product_id": "a code's row, which stays",
     "drukarmy_files.counts": _THEIRS,
     "drukarmy_files.params": _THEIRS,
     "drukarmy_variants.options": _THEIRS,

@@ -103,11 +103,11 @@ async def test_an_order_with_both_asks(two):
 
 
 async def test_a_take_that_could_be_of_either_asks(two):
-    """PrintArmy did not show its files, the request had no variant and its line was deleted and added again:
-    with two of its products in the order nobody can say which is the take's. After the merge there is one."""
+    """A take older than m339 whose product nothing says, and its line was deleted and added again: with two of
+    PrintArmy's products in the order nobody can say which is the take's. After the merge there is one."""
     kept, db = two.kept, two.kept.db  # noqa: F811
     db.add(DrukArmyProduct(product_id=two.first, code="W9"))
-    nothing = {"line_id": None, "files": None, "da_variant_id": None}
+    nothing = {"line_id": None, "da_product_id": None}
     await db.execute(update(DrukArmyTake).values(**nothing))
     await beside(db, kept.project, two.first, 240)
     assert await drukarmy_sync.product_of(db, await kept.row()) is None
@@ -146,7 +146,7 @@ async def test_a_take_of_either_beside_a_line_of_parts(two):
     nobody could tell whose the take is."""
     kept, db = two.kept, two.kept.db  # noqa: F811
     db.add(DrukArmyProduct(product_id=two.first, code="W9"))
-    await db.execute(update(DrukArmyTake).values(line_id=None, files=None, da_variant_id=None))
+    await db.execute(update(DrukArmyTake).values(line_id=None, da_product_id=None))
     await as_parts(db, kept.project, two)
     await kept.sets(25)
     await kept.passes(2 * ROUND)
@@ -160,11 +160,11 @@ async def test_a_take_of_either_beside_a_line_of_parts(two):
 
 @pytest.fixture
 async def unshown(two) -> Two:
-    """PrintArmy shows the files of a closed request no more, so the draft is empty; the person ordered their
-    own product and deleted its line. Nothing says whose the take is but the order's products themselves."""
+    """A take older than m339, of whose product nothing was kept; the person ordered their own and deleted its
+    line. Nothing says whose the take is but the order's products themselves."""
     kept, db = two.kept, two.kept.db  # noqa: F811
     (line,) = await kept.lines()
-    await db.execute(update(DrukArmyTake).values(files=None, da_variant_id=None))
+    await db.execute(update(DrukArmyTake).values(da_product_id=None))
     await beside(db, kept.project, two.first, 20)
     gone = await kept.farm.client.delete(f"/api/v1/projects/{kept.project}/lines/{line.id}")
     assert gone.status_code in (200, 204), gone.text

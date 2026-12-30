@@ -25,9 +25,14 @@ import type { SiteParcel } from './useShipReport';
 
 /** Our own server is asked, and only while files, our number or a report are on their way. */
 const POLL_MS = 3000;
+/** DrukArmy does not answer: BamDude itself asks it again in some minutes. */
+const NO_ANSWER_POLL_MS = 30_000;
 const onTheWay = ({ state, updating }: DrukArmyOrderFile) => updating || state === 'waiting' || state === 'loading';
-const moves = ({ take, files, shipments, sync_held }: DrukArmyOrder) =>
-  take.sending !== null || files.some(onTheWay) || (!sync_held && shipments.some(goesNow));
+const pollEvery = ({ take, files, shipments, sync_held }: DrukArmyOrder) => {
+  if (files.some(onTheWay) || (!sync_held && shipments.some(goesNow))) return POLL_MS;
+  if (take.sending === null) return false;
+  return take.no_answer ? NO_ANSWER_POLL_MS : POLL_MS;
+};
 
 /** The parameters DrukArmy changed and the product did not: "Walls: 3 → 4; Infill: 15 → 20". */
 function useChangeWords() {
@@ -80,7 +85,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const { data, error, isFetching, refetch } = useQuery({
     ...orderBlockQuery(orderId),
     staleTime: 0,
-    refetchInterval: ({ state: { data: kept } }) => (kept && moves(kept) ? POLL_MS : false),
+    refetchInterval: ({ state: { data: kept } }) => (kept ? pollEvery(kept) : false),
   });
   const status = useQuery({ queryKey: ['drukarmyStatus'], queryFn: api.drukarmyStatus, enabled: !!data && hasPermission('drukarmy:auth') });
   const preferences = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });

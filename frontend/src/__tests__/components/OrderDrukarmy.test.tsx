@@ -497,6 +497,14 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(read).toBe(0);
   });
 
+  it('does not send to Settings who has no right to PrintArmy any more', async () => {
+    auth.granted.delete('drukarmy:auth');
+    serve(stands({ connected: false }));
+    show();
+    expect(await screen.findByText('BamDude no longer follows this take: you may not use PrintArmy here any more. An administrator can give the right back.')).toBeInTheDocument();
+    expect(await block()).not.toHaveTextContent('Settings');
+  });
+
   it.each<[string, Partial<Order>, Partial<DrukArmyOrder['take']>]>([
     ['the order is completed', { status: 'completed' }, {}],
     ['the take is over', {}, { state: 'cancelled', can_refuse: false }],
@@ -529,6 +537,20 @@ describe('OrderDrukarmy: how the take stands', () => {
     expect(await block()).not.toHaveTextContent('Sending');
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(asked).toBe(3);
+  });
+
+  it('says that our number waits when PrintArmy does not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    auth.granted.delete('drukarmy:auth');
+    serve(stands({ ours: 25, sending: 25, no_answer: true }), stands({ ours: 25, reserved: 25 }));
+    show();
+    expect(await screen.findByText('Not sent yet: 25 goes to PrintArmy as soon as it answers.')).toBeInTheDocument();
+    expect(await block()).not.toHaveTextContent('Sending');
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(asked).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(await block()).toHaveTextContent('25 taken');
+    expect(await block()).not.toHaveTextContent('Not sent yet');
   });
 
   it('says why PrintArmy did not take our number', async () => {

@@ -38,7 +38,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.core import database
 from backend.app.core.permissions import Permission
-from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProductFile, DrukArmyVariant
+from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.user import User
 from backend.app.services import drukarmy, drukarmy_folders, product_files
@@ -87,8 +87,8 @@ class Job:
     files: tuple[Wanted, ...] = ()
     #: Copy → the folder it goes to; also for a copy an earlier order is waiting for.
     folders: Mapping[int, int] = field(default_factory=dict)
-    #: A product just made, and its pictures.
-    product_id: int | None = None
+    #: The code of a product just made (``drukarmy_products.id``), and its pictures.
+    da_product_id: int | None = None
     pictures: tuple[str, ...] = field(default=(), repr=False)
 
 
@@ -411,8 +411,8 @@ class FileRuntime:
                 logger.exception("DrukArmy: how file copy %s ended was not written", wanted.copy_id)
             finally:
                 self._folders.pop(wanted.copy_id, None)
-        if self.admitting and job.product_id is not None:
-            await _add_pictures(job.product_id, job.pictures)
+        if self.admitting and job.da_product_id is not None:
+            await _add_pictures(job.da_product_id, job.pictures)
 
     async def _bring(self, job: Job, wanted: Wanted) -> None:
         fresh = wanted.replaces is None  # a new version changes nothing of the copy before it is written
@@ -564,7 +564,7 @@ def _log_unexpected(what: str, error: Exception) -> None:
     logger.error("DrukArmy: %s: %s\n%s", what, type(error).__name__, where)
 
 
-async def _add_pictures(product_id: int, urls: Sequence[str]) -> None:
+async def _add_pictures(da_product_id: int, urls: Sequence[str]) -> None:
     """The pictures of a product just made. One that does not come is not asked for again."""
     for number, url in enumerate(urls, 1):
         try:
@@ -572,14 +572,24 @@ async def _add_pictures(product_id: int, urls: Sequence[str]) -> None:
             ending = _PICTURE_ENDINGS.get(image_type(data[:12]) or "")
             if ending is None:
                 raise drukarmy.DrukArmyError("picture: not an image")
-            async with database.async_session() as db:
-                added = await product_files.add_attachment(
-                    db, product_id, "pictures", f"{number}{ending}", data, product_files.SOURCE_IMPORT
-                )
-                if added is None:
-                    return
-                await db.commit()
+            if not await _add_picture(da_product_id, f"{number}{ending}", data):
+                return
         except drukarmy.DrukArmyError as e:
-            logger.info("DrukArmy: product %s is without a picture: %s", product_id, e)
+            logger.info("DrukArmy: the product of code %s is without a picture: %s", da_product_id, e)
         except Exception as e:
-            _log_unexpected(f"product {product_id} is without a picture", e)
+            _log_unexpected(f"the product of code {da_product_id} is without a picture", e)
+
+
+async def _add_picture(da_product_id: int, name: str, data: bytes) -> bool:
+    """Into the product the code belongs to now: a merge may have made it a part of another one since it was
+    made, or do so between the question and the gate – hence the second try. False – it is deleted."""
+    for _ in range(2):
+        async with database.async_session() as db:
+            product_id = await db.scalar(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == da_product_id))
+            await db.commit()
+            if product_id is None:
+                return False
+            if await product_files.add_attachment(db, product_id, "pictures", name, data, product_files.SOURCE_IMPORT):
+                await db.commit()
+                return True
+    return False

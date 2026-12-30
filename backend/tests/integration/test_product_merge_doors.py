@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from backend.app.api.routes import products as route
+from backend.app.models.drukarmy import DrukArmyProduct
 from backend.app.models.product import Product, ProductPart, product_files
 from backend.app.services import drukarmy, drukarmy_files, part_images, product_gate
 from backend.tests.integration.test_library_card_api import PNG_A, make_card_file
@@ -199,24 +200,35 @@ async def test_a_part_of_the_one_that_goes_in_its_dialog(beside, said):
     assert beside.merged and answer.status_code == 404, answer.text
 
 
-async def test_the_pictures_of_a_product_drukarmy_has_made(beside, monkeypatch):
-    """BamDude loads them behind the take's back; the product may have got another one's since."""
+@pytest.mark.parametrize("made", ["first", "second"])
+async def test_the_pictures_of_a_product_drukarmy_has_made(beside, monkeypatch, made):
+    """BamDude loads them behind the take's back. The product may have got another one's since, or have become
+    a part of it: the pictures go where the product is."""
 
     async def picture(_url):
         return PNG
 
     monkeypatch.setattr(drukarmy, "download_picture", picture)
-    await drukarmy_files._add_pictures(beside.first, ["https://pictures.test/1", "https://pictures.test/2"])
+    code = DrukArmyProduct(id=901, code="W9", product_id=getattr(beside, made))
+    beside.db.add(code)
+    await beside.db.commit()
+    await beside.confirms()
+    await drukarmy_files._add_pictures(code.id, ["https://pictures.test/1", "https://pictures.test/2"])
     assert beside.merged
     assert await beside.names("pictures") == ["a.png", "1.png", "2.png"]
     await beside.nothing_is_lost()
 
 
-async def test_the_pictures_of_a_product_that_went(beside, monkeypatch):
-    async def picture(_url):
+async def test_the_pictures_of_a_product_that_is_deleted(beside, monkeypatch):
+    asked = []
+
+    async def picture(url):
+        asked.append(url)
         return PNG
 
     monkeypatch.setattr(drukarmy, "download_picture", picture)
-    await drukarmy_files._add_pictures(beside.second, ["https://pictures.test/1"])
-    assert beside.merged
-    await beside.nothing_is_lost()
+    code = DrukArmyProduct(id=901, code="W9", product_id=None)
+    beside.db.add(code)
+    await beside.db.commit()
+    await drukarmy_files._add_pictures(code.id, ["https://pictures.test/1", "https://pictures.test/2"])
+    assert not beside.merged and asked == ["https://pictures.test/1"]

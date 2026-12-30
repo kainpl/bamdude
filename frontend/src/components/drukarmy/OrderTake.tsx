@@ -121,15 +121,15 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
       {!take.connected && (ask || (active && take.state !== 'cancelled')) && (
         <p className={warning}>
           {block.mine
-            ? t('drukarmyOrder.unconnected.mine')
+            ? t(hasPermission('drukarmy:auth') ? 'drukarmyOrder.unconnected.mine' : 'drukarmyOrder.unconnected.noRight')
             : block.taken_by ? t('drukarmyOrder.unconnected.other', { name: block.taken_by }) : t('drukarmyOrder.unconnected.nobody')}
         </p>
       )}
       {take.trouble && take.trouble !== live.error?.message && <p className={warning}>{take.trouble}</p>}
       {take.sending !== null && (
         <p role="status" className="flex items-center gap-2 text-bambu-gray">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          {t('drukarmyOrder.sending', { quantity: take.sending })}
+          {!take.no_answer && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          {t(take.no_answer ? 'drukarmyOrder.sendsLater' : 'drukarmyOrder.sending', { quantity: take.sending })}
         </p>
       )}
       {ask && !live.isLoading && (

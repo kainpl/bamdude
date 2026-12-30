@@ -226,6 +226,11 @@ class DrukArmyTake(Base):
     trouble: Mapped[str | None] = mapped_column(String(500), nullable=True)
     #: When its files were last compared with DrukArmy's.
     files_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: What its order was made of (m339): the take stays of that product with its line gone. NULL – no order was
+    #: made yet, or it is older and nothing could tell.
+    da_product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("drukarmy_products.id", ondelete="SET NULL"), nullable=True
+    )
     da_variant_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_variants.id", ondelete="SET NULL"), nullable=True
     )

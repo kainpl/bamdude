@@ -202,7 +202,7 @@ async def _shipping(
 
 
 async def _their_code(db: AsyncSession, row: DrukArmyTake, product_id: int | None) -> str | None:
-    made = drukarmy_takes.product_there(row)
+    made = row.da_product_id
     which = DrukArmyProduct.id == made if made is not None else DrukArmyProduct.product_id == product_id
     codes = list(await db.scalars(select(DrukArmyProduct.code).where(which)))
     return codes[0] if len(codes) == 1 else None

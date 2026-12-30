@@ -25,6 +25,7 @@ from backend.app.services import (
     product_skus,
     product_variants,
 )
+from backend.app.services.product_gate import ProductBusy
 from backend.tests.integration.test_drukarmy_catalog import Shop, codes, file, shop  # noqa: F401
 from backend.tests.unit.test_drukarmy_reading import raw_option
 
@@ -647,6 +648,23 @@ async def test_an_option_that_is_another_variant_of_the_code_is_not_taken_by_nam
     built = await shop.take(file(FLASK_1000, at=6), options=weight("1000"))
     assert (await shop.groups(built))[0][1] == ["1000", "1000 2"]
     assert built.choices != first.choices and not built.da_variant.adopted
+
+
+async def test_a_sku_written_down_meanwhile_is_another_try(shop, farm, monkeypatch):  # noqa: F811
+    """The product got the code between the two questions. Its gate would come after the code's row, and whoever
+    merges or deletes it takes the two the other way about: on PostgreSQL each would wait for the other."""
+    found, asked = catalog._with_sku, []
+
+    async def later(db, code):
+        asked.append(code)
+        return None if len(asked) == 1 else await found(db, code)
+
+    monkeypatch.setattr(catalog, "_with_sku", later)
+    with pytest.raises(ProductBusy):
+        await shop.take(*kit_of(FLASK_600))
+    await shop.db.rollback()
+    built = await shop.take(*kit_of(FLASK_600))
+    assert built.product.id == farm.product.id
 
 
 async def test_a_request_without_a_variant_goes_where_it_went(shop, farm, db_session):  # noqa: F811

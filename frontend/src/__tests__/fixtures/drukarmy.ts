@@ -87,6 +87,7 @@ export const ORDER: DrukArmyOrder = {
     correction: 0,
     ask: null,
     sending: null,
+    no_answer: false,
     trouble: null,
     cancels_on: null,
     connected: true,

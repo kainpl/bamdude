@@ -7071,6 +7071,8 @@ export interface DrukArmyOrderTake {
   ask: DrukArmyAsk | null;
   /** The number on its way to DrukArmy. */
   sending: number | null;
+  /** DrukArmy did not answer when it was asked last; BamDude asks again by itself. */
+  no_answer: boolean;
   /** Why a side did not take the other's number. */
   trouble: string | null;
   /** The day after which DrukArmy cancels a take nobody seems to work on. */

@@ -482,6 +482,8 @@ class DrukArmyOrderTake(BaseModel):
     ask: DrukArmyAsk | None
     #: The number on its way to DrukArmy, its own.
     sending: int | None
+    #: DrukArmy did not answer when it was asked last. BamDude asks again by itself.
+    no_answer: bool = False
     #: Why a side did not take the other's number.
     trouble: str | None
     #: The day after which DrukArmy cancels a take nobody seems to work on.
