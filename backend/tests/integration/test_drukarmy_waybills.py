@@ -25,7 +25,8 @@ from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F4
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_reports import Ships, ships  # noqa: F401
 from backend.tests.integration.test_drukarmy_sync import ROUND
-from backend.tests.integration.test_drukarmy_takes import farm, ukrainian  # noqa: F401
+from backend.tests.integration.test_drukarmy_takes import API, farm, ukrainian  # noqa: F401
+from backend.tests.integration.test_library_folder_ownership import _make_user
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -127,6 +128,39 @@ async def test_other_way_gets_the_code(ships):
     await ships.goes(4, method="datn")
     code = ships.there.reports()[0]["code"]
     assert (await noted(ships), there(ships)) == ([code], [(code, [code])])
+
+
+async def test_a_number_takes_the_place_of_the_code(ships):
+    """Its waybill was in another report, so it went without, and then the right one is written here."""
+    ships.there.ship(ships.number, 1, ttn=A, method="datn")
+    await ships.goes(8, waybill=A, method="datn")
+    await ships.done("without-waybill")
+    code = ships.there.reports()[1]["code"]
+    await ships.passes(ROUND)
+    assert (await noted(ships), there(ships)[1]) == ([A], (code, [code]))
+    with ships.offline():
+        await writes(ships, B)
+        page = ships.farm.said(await ships.farm.client.get(f"{API}/orders/{ships.project}"))
+        (shown,) = [found for found in page["shipments"] if found["issue_id"] == ships.issue]
+        assert shown["waybill_there"] is None  # it is on its way there
+    await ships.passes(ROUND)
+    assert (await noted(ships), there(ships)[1]) == ([B], (B, [B]))
+
+
+async def test_a_number_added_where_the_code_could_not_be_written(ships):
+    """Whoever took the take may not change dispatch notes; a colleague adds the number."""
+    with ships.offline():
+        await ships.goes(8, method="datn")
+    headers, _ = await _make_user(ships.farm.client, username="keeper", permissions=["stock:read", "stock:move"])
+    ships.user.role = "user"
+    ships.user.groups = [Group(name="Makers", permissions=["orders:read", "orders:update", "drukarmy:auth"])]
+    await ships.db.commit()
+    await ships.passes(ROUND)
+    code = ships.there.reports()[0]["code"]
+    assert (await noted(ships), there(ships)) == ([None], [(code, [code])])
+    await writes(ships, B, headers=headers)
+    await ships.passes(ROUND)
+    assert (await noted(ships), there(ships)) == ([B], [(B, [B])])
 
 
 # --- both did ---------------------------------------------------------------------------------------

@@ -115,6 +115,18 @@ describe('UntakenOrders', () => {
         'Do not report',
       ]);
       fireEvent.click(within(strip).getByRole('button', { name: 'Give the request back' }));
+      // It does not go by itself, so PrintArmy may never hear of it.
+      const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
+      expect(dialog).toHaveTextContent('15 not shipped yet go back');
+      expect(dialog).not.toHaveTextContent('still on its way');
+    });
+
+    it('counts what will be shipped all the same when the take is given back', async () => {
+      const goes = { ...REFUSED, state: 'waiting', reason: 'PrintArmy did not answer.' };
+      const asks = { ...REFUSED, report_id: 7, quantity: 5, state: 'asking', reason: null };
+      serve([{ ...waits, shipments: [goes, asks] }]);
+      render(<UntakenOrders connection="a" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Give the request back' }));
       const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
       expect(dialog).toHaveTextContent('11 not shipped yet go back');
       expect(dialog).toHaveTextContent('A report of 4 pcs is still on its way');

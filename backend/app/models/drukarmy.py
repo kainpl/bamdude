@@ -263,7 +263,7 @@ class DrukArmyReport(Base):
     method: Mapped[str] = mapped_column(String(32), nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    #: The numbers of the take's reports when this one was written: a new one is not among them.
+    #: The numbers of reports there that a person said are not this one. NULL – made there, without a note here.
     known: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     # --- how it went ---

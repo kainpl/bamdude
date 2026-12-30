@@ -23,7 +23,8 @@ export function useShipReport({ orderId, asked, state, draft, there }: {
   draft: Draft;
   there?: SiteParcel;
 }) {
-  const query = useQuery({ ...orderBlockQuery(orderId), enabled: asked });
+  // A photo taken with a phone a moment ago goes with the batch.
+  const query = useQuery({ ...orderBlockQuery(orderId), staleTime: 0, enabled: asked });
   const block = (asked && query.data) || null;
   const shipping = block?.shipping ?? null;
   const units = state.lines

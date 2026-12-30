@@ -638,16 +638,14 @@ async def report(
 
 
 async def report_note(db: AsyncSession, project_id: int, issue_id: int, data: DrukArmyReportIn, *, actor: User) -> int:
-    """The same for a note that is there already and has no report, whatever became of its order since. One made
-    on the site meanwhile may be it."""
+    """The same for a note that is there already and has no report, whatever became of its order since."""
     take_id = (await drukarmy_takes.made_of(db, project_id)).da_id
     await db.commit()
     async with drukarmy_takes.lock_soon(take_id):
         await lock_order(db, project_id)
         issue = await _note_of(db, project_id, issue_id)
         take = await drukarmy_takes.made_of(db, project_id)
-        may_be, product_id = await drukarmy_reports.made_there(db, take), await product_of(db, take)
-        made = (await drukarmy_reports.intend(db, take, issue, product_id, data, actor=actor, may_be=may_be)).id
+        made = (await drukarmy_reports.intend(db, take, issue, await product_of(db, take), data, actor=actor)).id
         await db.commit()
     return made
 

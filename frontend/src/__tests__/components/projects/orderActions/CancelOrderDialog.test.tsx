@@ -291,6 +291,13 @@ describe('CancelOrderDialog', () => {
       );
     });
 
+    it.each(['refused', 'asking'] as const)('counts no parcel that is %s: it does not go by itself', async (state) => {
+      shows();
+      reads(stands({}, { shipments: [{ ...SHIPMENT, state, quantity: 4 }] }));
+      start();
+      expect(await box()).toHaveAccessibleDescription('15 not shipped yet go back to the request, and the take goes to the archive there.');
+    });
+
     it.each<[string, Partial<DrukArmyOrder['take']>, Partial<DrukArmyOrder>, string | null, string]>([
       ['of a colleague', { can_refuse: false }, { mine: false }, null, 'Only ira can give it back: they took it.'],
       ['of somebody who is gone', { can_refuse: false }, { mine: false, taken_by: null }, null, 'Whoever took it is gone from BamDude, so it can only be given back on the PrintArmy site.'],

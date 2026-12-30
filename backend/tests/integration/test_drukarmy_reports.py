@@ -20,6 +20,7 @@ from backend.app.models.api_key import APIKey
 from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyReport
 from backend.app.models.group import Group
 from backend.app.models.product import ProductPart
+from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
 from backend.app.models.stock_issue import StockIssue
@@ -435,11 +436,27 @@ async def test_the_same_waybill_there_is_ours(ships):
     assert (ships.sent(), row.state, row.da_id) == ([], "there", report)
 
 
-async def test_known_before_is_never_ours(ships):
-    ships.there.ship(ships.number, 4)
-    await ships.passes(5)
+async def test_one_known_before_is_asked_about_too(ships):
+    """Its person may have reported on the site first and issued the goods here afterwards."""
+    report = ships.there.ship(ships.number, 4)
+    await ships.passes(ROUND + 1)
+    assert await ships.states() == ["there"]
     await ships.goes(4)
+    row = await ships.report_row()
+    assert (ships.sent(), row.state, row.asks) == ([], "asking", report)
+    await ships.done("answer", site_report=report, same=False)
     assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there", "there"])
+
+
+async def test_one_older_than_the_order_is_not_asked_about(ships):
+    """It is counted in the order's quantity, and no note of the order can be it."""
+    ships.there.ship(ships.number, 4)
+    ships.there.clock.forward(60)
+    made = ships.there.clock.now.replace(tzinfo=None)
+    await ships.db.execute(update(Project).where(Project.id == ships.project).values(created_at=made))
+    await ships.db.commit()
+    await ships.goes(4)
+    assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there"])
 
 
 async def asked(ships) -> int:
@@ -565,6 +582,12 @@ async def test_a_refused_one_asks_nothing(ships):
     await ships.passes(ROUND)
     row = await ships.report_row()
     assert (row.state, row.asks, row.reason is None) == ("refused", None, False)
+    # The one on the site is seen meanwhile, and is asked about when the refused one is to go again.
+    (report,) = [found["id"] for found in ships.there.reports() if found["quantity_sent"] == 8]
+    assert report in [found.da_id for found in await ships.rows()]
+    await ships.done("without-waybill")
+    row = await ships.report_row()
+    assert (row.state, row.asks, len(ships.sent())) == ("asking", report, 1)
 
 
 async def test_their_own_words_are_kept_for_the_person(ships, caplog):

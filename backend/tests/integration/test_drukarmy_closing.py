@@ -447,15 +447,45 @@ async def test_corrected_on_the_site(ships):
     assert (bound.quantity, bound.da_quantity) == (6, 7)  # the note's, and theirs beside it
 
 
+async def reports_note(ships, note: int) -> None:
+    """«Send a report…» on a dispatch note that has none."""
+    how = {"method": "np", "photos": await ships.photos()}
+    resp = await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", {"issue_id": note, **how})
+    ships.report = ships.farm.said(resp)["report_id"]
+    await ships.runs()
+
+
+@pytest.mark.parametrize("seen", ["beside a refused one", "by a door that refused", "after it was left"])
+async def test_the_one_a_later_report_would_double_without_a_row(ships, seen):
+    """BamDude has read of the site's report, and keeps no row of it."""
+    note = (await ships.issues(8, report=False))["issue_id"]
+    if seen == "beside a refused one":
+        ships.there.ship(ships.number, 4, ttn=A)
+        await ships.goes(8, waybill=A)
+        assert (await ships.report_row()).state == "refused"
+        report = ships.there.ship(ships.number, 8)
+        await ships.passes(ROUND + 1)
+    else:
+        await ships.becomes("completed")
+        await ships.passes(2)
+        report = ships.there.ship(ships.number, 8)
+        if seen == "by a door that refused":
+            refused(await closes(ships), 409, "drukarmy_numbers_changed")
+        else:
+            await drukarmy_takes.note(ships.db, ships.number, closing="left", reports={str(report): [8, ""]})
+            await ships.db.commit()
+    sent = len(ships.sent())
+    await reports_note(ships, note)
+    row = await ships.report_row()
+    assert (len(ships.sent()), row.state, row.asks) == (sent, "asking", report)
+
+
 @pytest.mark.parametrize("same", [True, False])
 async def test_the_one_a_later_report_would_double(ships, same):
     """The note was there first, then the report on the site, and only then somebody reports the note."""
     await ships.issues(8, report=False)
     note, row = ships.issue, await made_there(ships, waybill="")
-    how = {"method": "np", "photos": await ships.photos()}
-    resp = await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", {"issue_id": note, **how})
-    ships.report = ships.farm.said(resp)["report_id"]
-    await ships.runs()
+    await reports_note(ships, note)
     assert (await ships.report_row()).state == "asking"
     await ships.done("answer", site_report=ships.there.reports()[0]["id"], same=same)
     rows = {found.id: found.issue_id for found in await ships.rows()}

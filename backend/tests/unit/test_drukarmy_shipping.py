@@ -57,8 +57,8 @@ def test_is_it_the_one_we_sent(mine, there, answer):
     assert whose(mine, there) == answer
 
 
-def pair(ours, theirs, agreed, *, method="np", freeing=None, unshared=None):
-    return waybill(ours, theirs, agreed, method=method, freeing=freeing, unshared=unshared)
+def pair(ours, theirs, agreed, *, method="np", code=None, freeing=None, unshared=None):
+    return waybill(ours, theirs, agreed, method=method, code=code, freeing=freeing, unshared=unshared)
 
 
 @pytest.mark.parametrize(
@@ -92,6 +92,16 @@ def test_where_a_waybill_goes(ours, theirs, agreed, move):
 def test_another_way_gets_its_code():
     assert pair(None, "DA7F", "", method="datn") == "write"
     assert pair("20 4500", "204500", "20 4500", method="datn") == "write"
+
+
+@pytest.mark.parametrize("agreed", ["", None])
+def test_a_number_takes_the_place_of_their_code(agreed):
+    """PrintArmy puts its code where a parcel has no waybill, so nobody wrote anything there."""
+    how = {"method": "datn", "code": "da7f"}
+    assert pair("2", "DA7F", agreed, **how) == "send"
+    assert pair(None, "DA7F", agreed, **how) == "write"
+    assert pair("2", "DA7F", agreed, unshared="2", **how) == "nothing"
+    assert pair("2", "3", agreed, **how) == "differs"
 
 
 @pytest.mark.parametrize("theirs", [None, "1"])

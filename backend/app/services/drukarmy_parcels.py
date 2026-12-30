@@ -136,7 +136,8 @@ def _other_waybill(report: DrukArmyReport, issue: StockIssue | None) -> str | No
     if not key(theirs, report.method) or key(theirs, report.method) == key(ours, report.method):
         return None
     if issue is not None and report.state == "there":
-        how = {"method": report.method, "freeing": report.freeing, "unshared": report.unshared}
+        how = {"method": report.method, "code": report.da_code}
+        how |= {"freeing": report.freeing, "unshared": report.unshared}
         if waybill(ours, theirs, report.agreed_waybill, **how) == "send":
             return None
     return theirs

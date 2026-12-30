@@ -2,8 +2,8 @@
 
 - ``drukarmy_reports`` -- one row per dispatch note told to DrukArmy and per report made on its site. It is
   the take's, not the order's: what was sent is still sent when the order goes, and a report may still wait
-  then. ``known`` holds the numbers the take's reports had when the row was written, so a lost answer can be
-  looked for before anything is sent again.
+  then. ``known`` holds the numbers of reports there that a person said are not this one; a report made on
+  the site has none.
 - ``drukarmy_photos`` -- the pictures in ``DATA_DIR/drukarmy-photos``: the order's, and a report's once it
   goes with one.
 - ``drukarmy_takes.closing`` -- a take whose order is closed goes to DrukArmy's archive once. The takes of

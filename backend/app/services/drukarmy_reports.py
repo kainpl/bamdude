@@ -8,8 +8,9 @@ it goes or not, and the report goes whatever became of the order or of the take 
 * **Nothing is sent before it is looked for.** ``sent_at`` is written before a sending and taken back only when
   it is known that nothing got there. While it is set, the report may be there: the take is read, and what is
   sent again is sent no sooner than :data:`PAUSE` after it, for an upload may still be going on.
-* **Whose a report there is, is decided by ``drukarmy_shipping.whose``.** What the numbers cannot tell, a person
-  is asked, and the others do not wait for the answer.
+* **Whose a report there is, is decided by ``drukarmy_shipping.whose``.** Every one made since the order was and
+  bound to no note is compared, whenever BamDude learned of it: its person may have reported on the site first.
+  What the numbers cannot tell, a person is asked, and the others do not wait for the answer.
 * **One after another, the oldest first.** One that waits holds the later ones: two parcels alike could not be
   told apart otherwise. One that is refused or asked about holds nobody.
 * **What DrukArmy refused for good is not repeated**; everything else is tried again by itself.
@@ -183,11 +184,9 @@ async def intend(
     data: DrukArmyReportIn,
     *,
     actor: User,
-    may_be: Collection[int] = (),
 ) -> DrukArmyReport:
     """Write down that a dispatch note is to be told to DrukArmy: so many units of the take's product as it has.
-    In the caller's transaction, the order's row held. A note has one report, and one given up may go after all.
-    ``may_be`` – reports there that may be this one: a note older than they are had none so far."""
+    In the caller's transaction, the order's row held. A note has one report, and one given up may go after all."""
     if take.da_state in ("application", "rejected"):
         raise _refusal(409, "drukarmy_not_accepted", "PrintArmy has not accepted the test print of this take yet.")
     units = await _units(db, issue.id, product_id) if issue is not None and product_id is not None else 0
@@ -204,7 +203,7 @@ async def intend(
         .execution_options(populate_existing=True)
     )
     if row is None:
-        row = DrukArmyReport(take_id=take.id, issue_id=issue.id, quantity=units, known=_known(take, may_be))
+        row = DrukArmyReport(take_id=take.id, issue_id=issue.id, quantity=units, known=[])
         db.add(row)
     elif row.state != "dropped":
         raise _changed()
@@ -216,11 +215,6 @@ async def intend(
     return row
 
 
-def _known(take: DrukArmyTake, may_be: Collection[int]) -> list[int]:
-    """The numbers its reports had when it was last read: none of them is of a note made now."""
-    return sorted({int(number) for number in take.reports or {}} - set(may_be))
-
-
 # --- Made on the site --------------------------------------------------------------------------------
 
 
@@ -229,9 +223,15 @@ def of_the_site(row: DrukArmyReport) -> bool:
     return row.known is None
 
 
-async def made_there(db: AsyncSession, take: DrukArmyTake) -> set[int]:
-    """The numbers of the take's reports without a note."""
-    return {row.da_id for row in await db.scalars(_of(take.da_id)) if of_the_site(row)}
+async def _ordered_at(db: AsyncSession, take_id: int) -> datetime | None:
+    """When the order of a take (its number there) was made. None – it has none."""
+    order = select(Project.created_at).join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
+    return await db.scalar(order.where(DrukArmyTake.da_id == take_id))
+
+
+def _older(parcel: Parcel, since: datetime | None) -> bool:
+    """Reported before the order was made: it is counted in the order's quantity, and no note here is of it."""
+    return None not in (since, parcel.created_at) and parcel.created_at < since
 
 
 async def bind(
@@ -271,21 +271,21 @@ async def bind(
     return row
 
 
-async def _keep_made_there(db: AsyncSession, user: User, take_id: int, parcels: Mapping[int, Parcel]) -> None:
+async def _keep_made_there(
+    db: AsyncSession, user: User, take_id: int, parcels: Mapping[int, Parcel], since: datetime | None
+) -> None:
     """The reports made on the site since the order was: it is not finished without a note of each. One that may
-    be of a note here is asked about first; what is older is counted in the order's quantity."""
-    order = select(Project.created_at).join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
-    since = await db.scalar(order.where(DrukArmyTake.da_id == take_id))
+    be of a note here is asked about first; a refused note asks nothing, so it hides none."""
     rows = await of_take(db, take_id)
-    going = [row for row in rows if row.state not in FINISHED_REPORTS]
-    notes = await _waybills(db, going)
+    asking = [row for row in rows if row.state not in (*FINISHED_REPORTS, "refused")]
+    notes = await _waybills(db, asking)
     await db.commit()
     numbers = {row.da_id for row in rows}
     for parcel in parcels.values():
-        if parcel.number in numbers or None in (since, parcel.created_at) or parcel.created_at < since:
+        if parcel.number in numbers or None in (since, parcel.created_at) or _older(parcel, since):
             continue
         theirs = await _as_sent(db, user, parcel)
-        if any(whose(_mine(row, _goes_with(row, notes)), theirs) != "other" for row in going):
+        if any(whose(_mine(row, _goes_with(row, notes)), theirs) != "other" for row in asking):
             continue
         take = select(DrukArmyTake.id).where(DrukArmyTake.da_id == take_id).scalar_subquery()
         made = {"take_id": take, "state": "there", "da_id": parcel.number, "created_at": parcel.created_at}
@@ -365,14 +365,15 @@ async def advance(
         rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
     going = [row for row in rows if row.state not in FINISHED_REPORTS]
-    notes = await _waybills(db, going)
+    notes, since = await _waybills(db, going), await _ordered_at(db, facts.take_id)
     await db.commit()
     if going:
         bound = {row.da_id for row in rows if not of_the_site(row)}
-        there = await _theirs(db, user, [parcel for number, parcel in parcels.items() if number not in bound], going)
+        free = [parcel for number, parcel in parcels.items() if number not in bound and not _older(parcel, since)]
+        there = await _theirs(db, user, free, going)
         for row in going:
             there = await _recognise(db, row, _goes_with(row, notes), there, parcels)
-    await _keep_made_there(db, user, facts.take_id, parcels)
+    await _keep_made_there(db, user, facts.take_id, parcels, since)
     now = drukarmy_takes._now()
     for row in going:
         if row.state != "waiting" or only not in (None, row.id):
@@ -429,7 +430,7 @@ async def _theirs(
     db: AsyncSession, user: User, parcels: Collection[Parcel], going: Sequence[DrukArmyReport]
 ) -> list[There]:
     """The reports there that no note here has, each with how many were sent: a rating has changed the number
-    in the take's list. One known to every report that waits is nobody's, and is not asked for."""
+    in the take's list. One that was said to be none of them is not asked for."""
     found = []
     for parcel in parcels:
         if not all(parcel.number in (row.known or ()) for row in going):
@@ -500,9 +501,8 @@ async def waybills(db: AsyncSession, user: User, facts: TakeFacts, *, may_send: 
     told: list[_Told] = []
     for row in rows:
         parcel, ours = parcels[row.da_id], notes.get(row.issue_id)
-        what = waybill(
-            ours, parcel.waybill, row.agreed_waybill, method=parcel.method, freeing=row.freeing, unshared=row.unshared
-        )
+        how = {"method": parcel.method, "code": parcel.code, "freeing": row.freeing, "unshared": row.unshared}
+        what = waybill(ours, parcel.waybill, row.agreed_waybill, **how)
         if what == "send" or (what == "remember" and row.freeing is not None):
             told.append(_Told(row, parcel, ours))
         elif what == "write":

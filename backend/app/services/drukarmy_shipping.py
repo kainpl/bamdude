@@ -26,7 +26,7 @@ class Sent:
     quantity: int
     #: The one it went with; before the first sending the note's own.
     waybill: str | None
-    #: The numbers that are not it: there before the note was made, or a person said so.
+    #: The numbers that are not it: a person said so.
     known: Collection[int]
     #: NULL – never sent.
     sent_at: datetime | None
@@ -68,11 +68,18 @@ def whose(mine: Sent, there: There) -> Literal["mine", "ask", "other"]:
 
 
 def waybill(
-    ours: str | None, theirs: str | None, agreed: str | None, *, method: str, freeing: str | None, unshared: str | None
+    ours: str | None,
+    theirs: str | None,
+    agreed: str | None,
+    *,
+    method: str,
+    code: str | None,
+    freeing: str | None,
+    unshared: str | None,
 ) -> Literal["nothing", "remember", "send", "write", "differs"]:
     """What the waybill of a note and of its report ask for. ``agreed`` – the last one both had, None – never
-    compared; ``freeing`` – the one BamDude is taking off there; ``unshared`` – the note's that stays here
-    until somebody changes it."""
+    compared; ``code`` – the report's own, which DrukArmy puts where there is no waybill; ``freeing`` – the one
+    BamDude is taking off there; ``unshared`` – the note's that stays here until somebody changes it."""
     here, there = key(ours, method), key(theirs, method)
     known = None if agreed is None else key(agreed, method)
     if here == there:
@@ -80,6 +87,8 @@ def waybill(
     if unshared is not None and here == key(unshared, method):
         return "nothing"
     if freeing is not None and there in ("", key(freeing, method)):
+        known = there
+    if here and not known and there == key(code, method):  # nobody wrote it there
         known = there
     if known is None:
         known = there if not there else here if not here else None

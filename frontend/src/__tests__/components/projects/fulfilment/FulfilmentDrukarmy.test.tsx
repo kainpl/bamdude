@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { api, ApiError, type DrukArmyOrder, type DrukArmyRecipient, type DrukArmyShipping } from '../../../../api/client';
@@ -277,6 +277,23 @@ describe('the photos of the batch', () => {
     fireEvent.click(execute());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1].report.photos).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it("are those there are now, not the ones the order's page has read", async () => {
+    // Taken with a phone since. In the app what was read stands for a minute.
+    function Page() {
+      const client = useQueryClient();
+      const [opened, setOpened] = useState(false);
+      const press = () => {
+        client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: 60_000, gcTime: 60_000 } });
+        client.setQueryData(['drukarmyOrder', REF.id], block({ photos: [photo(1)] }));
+        setOpened(true);
+      };
+      return opened ? <FulfilmentDialog order={REF} onClose={() => {}} /> : <button onClick={press}>open</button>;
+    }
+    render(<Page />);
+    fireEvent.click(screen.getByRole('button', { name: 'open' }));
+    expect(await screen.findByRole('checkbox', { name: 'batch 2.jpg' })).toBeChecked();
   });
 
   it('are uploaded one by one and ticked; one that failed is named and can be sent again', async () => {
