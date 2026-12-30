@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Settings } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, virtualPrinterApi } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import type { GitBackupStatus, CloudAuthStatus } from '../api/client';
@@ -12,7 +12,7 @@ import { GitBackupSettings } from '../components/GitBackupSettings';
 import { FailureDetectionSettings } from '../components/FailureDetectionSettings';
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { SettingsNav, type SettingsLocation, type SettingsTarget } from '../components/settings/tree/SettingsNav';
-import { DEFAULT_SUB_PAGE, isSettingsPage, isSubPageOf, nodeByAnchor, SETTINGS_TREE, type FilamentSubPage, type NotificationsSubPage, type SettingsAccess, type SettingsTreeNode, type UsersSubPage } from '../components/settings/tree/settingsTree';
+import { DEFAULT_SUB_PAGE, isSettingsPage, isSubPageOf, nodeByAnchor, providerCardAnchor, SETTINGS_TREE, type FilamentSubPage, type NotificationsSubPage, type SettingsAccess, type SettingsTreeNode, type UsersSubPage } from '../components/settings/tree/settingsTree';
 import { GeneralPage } from './settings/GeneralPage';
 import { SlicingPage } from './settings/SlicingPage';
 import { PrintingPage } from './settings/PrintingPage';
@@ -28,34 +28,44 @@ import { UsersPage } from './settings/UsersPage';
 import { useSettingsDraftController } from './settings/useSettingsDraftController';
 import { SettingsDraftContext } from './settings/settingsDraftContext';
 
+/**
+ * The place an address names. It holds a page of the tree (the old tab) and,
+ * on the pages that have them, a sub-page: `?tab=<page>&sub=<sub>`, with
+ * `#<section id>` for a section, or `&provider=<id>` for the card of one
+ * notification channel — so a link opens the same place.
+ * Legacy: `?tab=email` is the Email sub-page of Authentication; an address
+ * whose hash names a section opens that section's page, whatever tab it says
+ * (the camera cards used to live under Printing and API Keys).
+ */
+function placeOf(address: { search: string; hash: string }): { location: SettingsLocation; target: Omit<SettingsTarget, 'nonce'> | null } {
+  const params = new URLSearchParams(address.search);
+  const tab = params.get('tab');
+  const sub = params.get('sub');
+  if (tab === 'email') return { location: { page: 'users', sub: 'email' }, target: null };
+  const node = nodeByAnchor(address.hash.slice(1));
+  if (node) {
+    return { location: { page: node.page, sub: node.sub }, target: node.kind === 'section' ? { anchor: node.anchor } : null };
+  }
+  if (!isSettingsPage(tab)) return { location: { page: 'general' }, target: null };
+  const location: SettingsLocation = { page: tab, sub: isSubPageOf(tab, sub) ? sub : undefined };
+  const provider = Number(params.get('provider'));
+  const onChannels = tab === 'notifications' && (location.sub ?? DEFAULT_SUB_PAGE[tab]) === DEFAULT_SUB_PAGE[tab];
+  return { location, target: onChannels && provider > 0 ? { anchor: providerCardAnchor(provider), card: true } : null };
+}
+
 export function SettingsPage() {
   const navigate = useNavigate();
+  const address = useLocation();
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
   const { authEnabled, isAdmin, hasPermission, loading: authLoading } = useAuth();
   // WLED (N02, upstream #3124): a printers:update tab.
   const canManageWled = !authLoading && hasPermission('printers:update');
 
-  // Where the reader is: a page of the tree (the old tab) and, on the pages
-  // that have them, a sub-page. The address holds it — `?tab=<page>&sub=<sub>`,
-  // and `#<section id>` for a section — so a link opens the same place.
-  // Legacy: `?tab=email` is the Email sub-page of Authentication; an address
-  // whose hash names a section opens that section's page, whatever tab it says
-  // (the camera cards used to live under Printing and API Keys).
-  const tabParam = searchParams.get('tab');
-  const subParam = searchParams.get('sub');
-  const hashNode = nodeByAnchor(window.location.hash.slice(1));
-  const initialLocation: SettingsLocation = tabParam === 'email'
-    ? { page: 'users', sub: 'email' }
-    : hashNode
-      ? { page: hashNode.page, sub: hashNode.sub }
-      : isSettingsPage(tabParam)
-        ? { page: tabParam, sub: isSubPageOf(tabParam, subParam) ? subParam : undefined }
-        : { page: 'general' };
-  const [location, setLocation] = useState<SettingsLocation>(initialLocation);
-  const [target, setTarget] = useState<SettingsTarget | null>(
-    hashNode?.kind === 'section' ? { anchor: hashNode.anchor, nonce: 0 } : null,
-  );
+  // Where the reader is; the address says it (see placeOf).
+  const [opened] = useState(() => placeOf(address));
+  const [location, setLocation] = useState<SettingsLocation>(opened.location);
+  const [target, setTarget] = useState<SettingsTarget | null>(opened.target && { ...opened.target, nonce: 0 });
   const clearTarget = useCallback(() => setTarget(null), []);
   const activeTab = location.page;
   const usersSubTab: UsersSubPage = activeTab === 'users' && location.sub ? location.sub as UsersSubPage : 'users';
@@ -63,7 +73,24 @@ export function SettingsPage() {
   const notifSubTab: NotificationsSubPage = activeTab === 'notifications' && location.sub ? location.sub as NotificationsSubPage : 'providers';
   // N62: ``?tab=users&sub=printer-access&printer=<id>`` — a printer card's "Who has access" opens here.
   const accessPrinterParam = Number(searchParams.get('printer'));
-  const accessPrinterId = subParam === 'printer-access' && accessPrinterParam > 0 ? accessPrinterParam : null;
+  const accessPrinterId = searchParams.get('sub') === 'printer-access' && accessPrinterParam > 0 ? accessPrinterParam : null;
+
+  // A link followed while Settings is open (a notice from the bell, Back) moves the page to it. The page's own
+  // navigation has moved already and only writes the address down.
+  const seenAddress = useRef(address.key);
+  const ownAddress = useRef<string | null>(null);
+  useEffect(() => {
+    if (address.key === seenAddress.current) return;
+    seenAddress.current = address.key;
+    const own = ownAddress.current === address.search + address.hash;
+    ownAddress.current = null;
+    if (own) return;
+    const place = placeOf(address);
+    setLocation(place.location);
+    if (place.target || place.location.page !== location.page || place.location.sub !== location.sub) {
+      setTarget((previous) => ({ ...place.target, nonce: (previous?.nonce ?? 0) + 1 }));
+    }
+  }, [address, location]);
 
   /** Opens a place in the tree: its page, then its section or one of its texts. */
   const openSettings = (next: SettingsLocation, anchor?: string, text?: string) => {
@@ -76,8 +103,11 @@ export function SettingsPage() {
     if (sub) params.set('sub', sub);
     else params.delete('sub');
     if (sub !== 'printer-access') params.delete('printer');
-    const search = params.toString();
-    navigate({ search: search ? `?${search}` : '', hash: anchor && anchor.startsWith('card-') ? anchor : '' }, { replace: true });
+    params.delete('provider');
+    const search = params.toString() && `?${params}`;
+    const hash = anchor?.startsWith('card-') ? `#${anchor}` : '';
+    ownAddress.current = search + hash;
+    navigate({ search, hash }, { replace: true });
   };
   const openNode = (node: SettingsTreeNode, text?: string) =>
     openSettings({ page: node.page, sub: node.sub }, node.kind === 'section' ? node.anchor : undefined, text);

@@ -254,7 +254,7 @@ export function InboxTab() {
                         className="w-2 h-2 rounded-full bg-bambu-green flex-shrink-0"
                       />
                     )}
-                    <span className={`truncate ${unread ? 'text-white font-medium' : 'text-bambu-gray-light'}`}>{item.title}</span>
+                    <span className={`${expandedId === item.id ? 'min-w-0 break-words' : 'truncate'} ${unread ? 'text-white font-medium' : 'text-bambu-gray-light'}`}>{item.title}</span>
                   </span>
                   <span className={`block text-sm text-bambu-gray whitespace-pre-line ${expandedId === item.id ? '' : 'line-clamp-2'}`}>
                     {item.message}

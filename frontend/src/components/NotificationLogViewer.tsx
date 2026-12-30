@@ -266,10 +266,13 @@ function LogEntry({
             <p className="text-xs text-bambu-gray mb-1">{t('notifications.logMessage')}</p>
             <p className="text-sm text-white whitespace-pre-wrap">{log.message}</p>
           </div>
-          {!log.success && log.error_message && (
+          {log.error_message && (
             <div>
-              <p className="text-xs text-red-700 dark:text-red-400 mb-1">{t('notifications.logError')}</p>
-              <p className="text-sm text-red-700 dark:text-red-300">{log.error_message}</p>
+              {/* A message some of the chats got is a success, and says who did not. */}
+              <p className="text-xs text-red-700 dark:text-red-400 mb-1">
+                {t(log.success ? 'notifications.logNotReached' : 'notifications.logError')}
+              </p>
+              <p className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">{log.error_message}</p>
             </div>
           )}
           <div className="flex gap-4 text-xs text-bambu-gray pt-1">

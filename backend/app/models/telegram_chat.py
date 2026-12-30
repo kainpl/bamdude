@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
 from backend.app.core.database import Base
+from backend.app.models._channel_failure import ChannelFailureColumns
 
 # Default notification events for new chats (when notify_events is NULL)
 DEFAULT_NOTIFY_EVENTS = [
@@ -114,7 +115,7 @@ ALL_NOTIFY_EVENTS = [
 _UNLOADED = object()
 
 
-class TelegramChat(Base):
+class TelegramChat(ChannelFailureColumns, Base):
     """Telegram chat authorized to use the bot.
 
     Each chat has a group (role) that defines its permissions.

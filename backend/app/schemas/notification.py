@@ -350,7 +350,17 @@ class NotificationProviderUpdate(IgnoresNullForRequiredColumns):
     printer_ids: list[int] | None = None
 
 
-class NotificationProviderResponse(NotificationProviderBase):
+class ChannelFailureFields(BaseModel):
+    """A failure that is going on, of a channel or of a Telegram chat; every field is null when nothing is failing."""
+
+    failing_since: datetime | None = None
+    # The last message that did not get through; null while only the bot itself fails.
+    failure_last_at: datetime | None = None
+    failure_kind: Literal["delivery", "bot_refused", "bot_silent"] | None = None
+    failure_reason: str | None = None
+
+
+class NotificationProviderResponse(ChannelFailureFields, NotificationProviderBase):
     """Schema for notification provider API responses."""
 
     id: int

@@ -16201,6 +16201,7 @@ export default {
     eventsLoadFailed: 'Не вдалося завантажити перелік подій, тож підписки зараз не відредагувати.',
     // NotificationProviderCard
     lastSuccess: 'Останнє: {{date}}',
+    lastNotDelivered: 'Останнє повідомлення не доставлено: {{date}}',
     error: 'Помилка',
     printer: 'Принтер:',
     allPrinters: 'Усі принтери',
@@ -16451,6 +16452,7 @@ export default {
     logTitle: 'Заголовок',
     logMessage: 'Повідомлення',
     logError: 'Помилка',
+    logNotReached: 'Не дійшло',
     logProvider: 'Провайдер: {{type}}',
     logTime: 'Час: {{time}}',
     refresh: 'Оновити',
@@ -16576,6 +16578,8 @@ export default {
         drukarmy_take: 'Запит ДрукАрмії',
         drukarmy_sync_held: 'Звірку з ДрукАрмією зупинено відновленням',
         vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу',
+        notification_channel_failed: 'Канал сповіщень не працює',
+        notification_channel_recovered: 'Канал сповіщень знову працює',
         worker_services_blocked: 'Службу воркерів зупинено до перезапуску',
         worker_broker_recovery_required: 'Брокер воркерів потребує відновлення',
         equipment_needs_action: 'Обладнання потребує дії'
