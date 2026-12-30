@@ -547,6 +547,9 @@ class SliceResponse(BaseModel):
     # Every file the slice made, in plate order, when it made one per plate
     # (``one_file_per_plate``); the fields above are the first one's.
     library_file_ids: list[int] | None = None
+    # A project assembled here is in products, and the same slice was somebody else's file already: theirs
+    # stays as it was, outside them (of several plates – any of them).
+    not_joined: bool = False
 
 
 class SliceArchiveResponse(BaseModel):

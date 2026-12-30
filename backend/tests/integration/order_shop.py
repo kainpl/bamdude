@@ -137,8 +137,8 @@ class Shop:
         await self.db.commit()
         return file
 
-    async def person(self, name: str) -> User:
-        user = User(username=name, email=f"{name}@example.com", password_hash="x", role="user", is_active=True)
+    async def person(self, name: str, role: str = "user") -> User:
+        user = User(username=name, email=f"{name}@example.com", password_hash="x", role=role, is_active=True)
         self.db.add(user)
         await self.db.flush()
         return user

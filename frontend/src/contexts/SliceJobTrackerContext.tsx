@@ -305,24 +305,18 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
               durationMs: COMPLETED_TOAST_MS,
             }
           : undefined;
-        if (fallback) {
-          showToast(
-            t('slice.externalFallbackToast', {
-              name: prettifyFilename(job.sourceName),
-              reason: fallback,
-            }),
-            'warning',
-            options,
-          );
-        } else {
-          showToast(
-            files > 1
-              ? t('slice.completedFilesToast', { name: prettifyFilename(job.sourceName), count: files })
-              : t('slice.completedToast', 'Sliced {{name}}', { name: prettifyFilename(job.sourceName) }),
-            'success',
-            options,
-          );
-        }
+        const name = prettifyFilename(job.sourceName);
+        const said = fallback
+          ? t('slice.externalFallbackToast', { name, reason: fallback })
+          : files > 1
+            ? t('slice.completedFilesToast', { name, count: files })
+            : t('slice.completedToast', 'Sliced {{name}}', { name });
+        const notJoined = result != null && 'not_joined' in result && result.not_joined === true;
+        showToast(
+          notJoined ? `${said.replace(/\.$/, '')}. ${t('slice.notJoinedToast')}` : said,
+          fallback || notJoined ? 'warning' : 'success',
+          options,
+        );
       } else if (state.status === 'failed') {
         // A failed slice surfaces as an acknowledge-only modal, not a toast:
         // the slicer's reason (e.g. "objects over the bed boundary") is

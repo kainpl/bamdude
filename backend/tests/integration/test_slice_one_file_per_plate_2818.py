@@ -54,12 +54,13 @@ def project(objects: dict[int, bool]) -> bytes:
 
 
 def sliced(plate: int) -> bytes:
+    """The same bytes every time: ``ZipInfo`` takes no time of the clock."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("3D/3dmodel.model", "<model/>")
-        zf.writestr(f"Metadata/plate_{plate}.gcode", f"; plate {plate}\nG0\n")
+        zf.writestr(zipfile.ZipInfo("3D/3dmodel.model"), "<model/>")
+        zf.writestr(zipfile.ZipInfo(f"Metadata/plate_{plate}.gcode"), f"; plate {plate}\nG0\n")
         zf.writestr(
-            "Metadata/slice_info.config",
+            zipfile.ZipInfo("Metadata/slice_info.config"),
             f'<config><plate><metadata key="index" value="{plate}"/><metadata key="prediction" value="600"/>'
             f'<metadata key="weight" value="5"/><filament id="1" type="PLA" color="#FF0000" used_g="5" used_m="1.6"/>'
             "</plate></config>",
@@ -428,3 +429,35 @@ async def test_a_plate_whose_service_is_gone_asks_again(places, monkeypatch):
     assert used == [clients[0], clients[0], clients[1]]
     assert places == ["orcaslicer", "orcaslicer"]
     await clients[1].aclose()
+
+
+async def test_every_plate_of_an_assembled_project_joins_its_product(
+    async_client, db_session, presets, sidecar, library_source
+):
+    """And the one that was somebody else's file already is said, though the first plate's was not."""
+    from backend.app.models.product import Product, product_files
+    from backend.app.models.user import User
+
+    product, colleague = Product(name="Рукоятка"), User(username="colleague", password_hash="x", role="user")
+    db_session.add_all([product, colleague])
+    await db_session.flush()
+    file_id = await library_source({1: True, 2: True}, file_metadata={"assembled": True})
+    await db_session.execute(product_files.insert().values(product_id=product.id, library_file_id=file_id))
+    await db_session.commit()
+
+    async def slice_it() -> tuple[bool, list[int], list[set[int]]]:
+        final = await run(async_client, f"/api/v1/library/files/{file_id}/slice", {**presets, **ALL})
+        ids = final["result"]["library_file_ids"]
+        rows = await db_session.execute(select(product_files).where(product_files.c.library_file_id.in_(ids)))
+        links = [(row.library_file_id, row.product_id) for row in rows]
+        return final["result"]["not_joined"], ids, [{p for f, p in links if f == made} for made in ids]
+
+    said, ids, links = await slice_it()
+    assert said is False and links == [{product.id}, {product.id}]
+
+    await db_session.execute(product_files.delete().where(product_files.c.library_file_id.in_(ids)))
+    second = await db_session.get(LibraryFile, ids[1], populate_existing=True)
+    second.created_by_id = colleague.id
+    await db_session.commit()
+    said, again, links = await slice_it()
+    assert again == ids and said is True and links == [{product.id}, set()]

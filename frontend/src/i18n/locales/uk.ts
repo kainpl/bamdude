@@ -8949,6 +8949,8 @@ export default {
     completedFilesToast_many: 'Нарізано {{name}}: {{count}} файлів',
     completedFilesToast_other: 'Нарізано {{name}}: {{count}} файлу',
     addToQueue: 'Додати до черги',
+    // Стоїть після одного з речень поруч.
+    notJoinedToast: 'Така сама нарізка вже була чужим файлом, тому до виробу її не додано.',
     externalFallbackToast: 'Нарізано {{name}}, але записати в зовнішню теку не вдалося ({{reason}}) – збережено в бібліотеку.',
     failedToast: 'Нарізання {{name}} не вдалося: {{detail}}',
     failed: 'Помилка нарізання',

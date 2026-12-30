@@ -8053,6 +8053,8 @@ export interface SliceResponse {
   external_write_fallback?: string | null;
   /** Every file the slice made, in plate order, when it made one per plate; the fields above are the first one's. */
   library_file_ids?: number[] | null;
+  /** The same slice was somebody else's file already: it stays outside the products its project is in. */
+  not_joined?: boolean;
 }
 
 export interface SliceArchiveResponse {

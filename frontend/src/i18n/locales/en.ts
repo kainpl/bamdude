@@ -8815,6 +8815,8 @@ export default {
     completedFilesToast_one: 'Sliced {{name}} into {{count}} file',
     completedFilesToast_other: 'Sliced {{name}} into {{count}} files',
     addToQueue: 'Add to queue',
+    // Follows one of the sentences around it.
+    notJoinedToast: 'The same slice was already another person’s file, so it was not added to the product.',
     externalFallbackToast: 'Sliced {{name}}, but it could not be written to the external folder ({{reason}}) – saved to the library instead.',
     failedToast: 'Slicing {{name}} failed: {{detail}}',
     failed: 'Slice failed',

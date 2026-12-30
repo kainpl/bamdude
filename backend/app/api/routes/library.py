@@ -203,11 +203,14 @@ from backend.app.services.plate_copies import PlateCopiesError, repeat_plate
 from backend.app.services.plate_summaries import cached_plates, plate_summary, split_types
 from backend.app.services.preview_artifacts import disk as preview_disk
 from backend.app.services.process_overrides import apply_process_overrides
+from backend.app.services.product_composition import is_assembled
 from backend.app.services.product_files import attachment_limit, exceeds_attachment_limit
 from backend.app.services.product_sync import (
     apply_folder_products,
     inherit_folder_products,
     is_plan_eligible,
+    join_products,
+    linked_product_ids,
     sync_product_for_file,
 )
 from backend.app.services.slice_output_check import (
@@ -4723,6 +4726,9 @@ async def slice_and_persist(
             current_user_id = principal.user.id
         for credential in credential_snapshots:
             await guard_snapshot(db, credential)
+        # The products a project assembled here is in now: what is sliced of it is a copy of what stands in them
+        # already, so it goes there without the right to change them (spec drukarmy-prepare §4).
+        project_products: set[int] = set()
         if source_proof is not None:
             row = await db.scalar(
                 LibraryFile.active().where(LibraryFile.id == source_proof.id).execution_options(populate_existing=True)
@@ -4730,6 +4736,8 @@ async def slice_and_persist(
             if not source_proof.matches(row):
                 raise HTTPException(409, {"code": "source_changed"})
             (await read_access(db, authority=ingest_authority)).ensure(row)
+            if is_assembled(row.file_metadata):
+                project_products = await linked_product_ids(db, row.id)
         reusable = await find_reusable_row(
             db,
             content_hash=sliced_hash,
@@ -4746,10 +4754,16 @@ async def slice_and_persist(
             # ⚠️ The sliced bytes are already written — remove them, or a
             # deduplication feature becomes an orphan-file generator.
             out_path.unlink(missing_ok=True)
+            not_joined = False
+            if existing.created_by_id == current_user_id:
+                await join_products(db, existing.id, project_products)
+            elif project_products:
+                not_joined = bool(project_products - await linked_product_ids(db, existing.id))
             await db.commit()
             return SliceResponse(
                 library_file_id=existing.id,
                 name=existing.filename,
+                not_joined=not_joined,
                 print_time_seconds=result.print_time_seconds,
                 filament_used_g=filament_g,
                 filament_used_mm=result.filament_used_mm,
@@ -4794,6 +4808,7 @@ async def slice_and_persist(
         ).scalar_one_or_none()
         if target_folder_for_inherit is not None:
             await inherit_folder_products(db, new_file, target_folder_for_inherit)
+    await join_products(db, new_file.id, project_products)
     await db.commit()
     # No refresh: expire_on_commit=False keeps id/filename accessible, and
     # refreshing here flakes under pytest-xdist when teardown of a sibling
@@ -5482,6 +5497,7 @@ async def slice_library_file(
                     "external_write_fallback": next(
                         (r.external_write_fallback for r in responses if r.external_write_fallback), None
                     ),
+                    "not_joined": any(r.not_joined for r in responses),
                 }
             )
         return response.model_dump()

@@ -139,6 +139,13 @@ describe('SliceJobTracker – "Add to queue" on the finished toast', () => {
     expect(screen.getByTestId('print-modal').textContent).toBe('add-to-queue|file=58|archive=|Part.gcode.3mf');
   });
 
+  it('says that somebody else’s file did not go into the product', async () => {
+    await finish(sliced({ library_file_id: 59, name: 'Part.gcode.3mf', not_joined: true }));
+
+    expect(screen.getByText(/Sliced Part\.3mf\. The same slice was already another person’s file/)).toBeDefined();
+    expect(action()).not.toBeNull();
+  });
+
   it.each([
     ['without queue:create', ['archives:reprint_all'], 'libraryFile' as const, { library_file_id: 57 }],
     ['for a re-sliced archive without a reprint right', ['queue:create'], 'archive' as const, { archive_id: 9 }],
