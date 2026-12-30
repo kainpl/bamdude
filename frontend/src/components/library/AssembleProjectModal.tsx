@@ -29,6 +29,7 @@ import {
 } from '../../utils/slicePresetPicker';
 import { buildCompatibilityIndex, presetCompatibility } from '../../utils/slicerPrinterMatch';
 import { useSlicerProcessData } from '../../lib/slicerProcessData';
+import { notJoined } from '../../utils/assemblyResult';
 import { invalidateMadeFiles } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
@@ -857,7 +858,7 @@ export function AssembleProjectModal({
   const printerInfos = useQueries({
     queries: (effectiveForm?.targets ?? []).map((target) => printerInfoQuery(target.printer)),
   });
-  // What the printers make of the layer the order asks for; one whose answer is not here yet is not judged.
+  // What the printers make of the layer the order asks for. One whose answer is on its way holds the start.
   const reaches: LayerReach[] = !order
     ? []
     : (effectiveForm?.targets ?? []).flatMap((target, index) => {
@@ -873,6 +874,7 @@ export function AssembleProjectModal({
       });
   const issues = effectiveForm ? validate(effectiveForm, reaches) : [];
   const layer = form?.processOverrides?.layer_height;
+  const reachUnknown = order !== null && layer !== undefined && printerInfos.some((info) => info.isLoading);
   const refusedLayer = issues.includes('layer') ? layerIssue(layer, reaches) : null;
   const [layersTaken, setLayersTaken] = useState(0);
   const takeLayer = (layer_height: number) => {
@@ -963,8 +965,6 @@ export function AssembleProjectModal({
       ? t('prepare.title', { order: order.orderCode, product: projectName(order, 1) })
       : t('fileManager.assemble.title');
   const result: AssemblyJobResult | undefined = finished?.result;
-  // Said once, however many printers and plates the project was written for.
-  const notJoined = new Set(result?.printers.flatMap((row) => row.files.map((file) => file.product)));
   const canceled = finished?.status === 'failed' && finished.error_status === 499;
 
   let body;
@@ -998,13 +998,11 @@ export function AssembleProjectModal({
         {result && result.outcome === 'ok' && result.printers.some((row) => row.status !== 'ok') && (
           <p className="text-sm text-amber-400">{t('fileManager.assemble.doneInPart')}</p>
         )}
-        {(['no_right', 'gone', 'failed'] as const)
-          .filter((said) => notJoined.has(said))
-          .map((said) => (
-            <p key={said} className="text-sm text-amber-400">
-              {t(`prepare.notJoined.${said}`)}
-            </p>
-          ))}
+        {notJoined(result).map((said) => (
+          <p key={said} className="text-sm text-amber-400">
+            {t(`prepare.notJoined.${said}`)}
+          </p>
+        ))}
         {result?.printers.map((row, index) => (
           <PrinterSummary
             key={index}
@@ -1319,7 +1317,7 @@ export function AssembleProjectModal({
         <Button variant="secondary" onClick={onClose} disabled={submit.isPending}>
           {t('common.cancel')}
         </Button>
-        <Button variant="primary" onClick={() => submit.mutate()} disabled={issues.length > 0 || !allPresetsListed || printerUnusable || submit.isPending}>
+        <Button variant="primary" onClick={() => submit.mutate()} disabled={issues.length > 0 || !allPresetsListed || printerUnusable || reachUnknown || submit.isPending}>
           {submit.isPending && <Loader2 className="w-4 h-4 mr-1 animate-spin" />}
           {relayout ? t('fileManager.assemble.relayoutSubmit') : t('fileManager.assemble.submit')}
         </Button>

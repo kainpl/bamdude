@@ -4992,6 +4992,7 @@ export default {
       size: 'The files are larger than 200 MB in total',
     },
     notJoined: {
+      title: 'Assembled, but not in the product',
       no_right: 'The project is in the Library, but not in the product: that takes the right to change products.',
       gone: 'The project is in the Library, but the product is no longer there.',
       failed: 'The project is in the Library, but could not be added to the product. Link the file to it there.',

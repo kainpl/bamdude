@@ -58,6 +58,21 @@ _STUDIO_UNSUPPORTED = {
     "seam_position": frozenset({"aligned_back"}),
     "brim_type": frozenset({"brim_ears"}),
 }
+#: Studio refuses an infill of 100 % with a pattern its top surface does not take (``Print::validate``), and its own
+#: tab turns such a one into Rectilinear. test_batch_choices_mirror_the_server.py holds the list to its enum.
+_STUDIO_FULL_INFILL = frozenset(
+    {
+        "concentric",
+        "zig-zag",
+        "monotonic",
+        "monotonicline",
+        "globalmonotonicline",
+        "alignedrectilinear",
+        "hilbertcurve",
+        "archimedeanchords",
+        "octagramspiral",
+    }
+)
 
 
 PROJECT_VERSION = "02.05.00.66"  # the project format the writer declares; the slicer rewrites it on save
@@ -76,6 +91,13 @@ def _colour(filament: FlatPreset) -> str:
         if isinstance(colour, str) and colour.strip():
             return colour.strip()
     return _DEFAULT_COLOUR
+
+
+def _is_full(density: object) -> bool:
+    try:
+        return float(str(density).rstrip("%")) >= 100
+    except ValueError:
+        return False
 
 
 def _of_nozzle(flat: Mapping, key: str, nozzle: int) -> float | None:
@@ -137,6 +159,10 @@ def compose_project_settings(
         minimum, maximum = layer_limits(printer.flat, nozzle)
         if not minimum <= float(height) <= maximum:
             raise LayerHeightOutOfRange(minimum, maximum, float(height))
+    if slicer == "bambu_studio" and clean.keys() & {"sparse_infill_density", "sparse_infill_pattern"}:
+        made = {**config, **clean}
+        if _is_full(made.get("sparse_infill_density")) and made.get("sparse_infill_pattern") not in _STUDIO_FULL_INFILL:
+            clean["sparse_infill_pattern"] = "zig-zag"
     config.update(clean)
 
     variants = filament.flat.get("filament_extruder_variant")

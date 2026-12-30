@@ -148,6 +148,36 @@ def test_studio_uses_its_native_infill_tokens(pattern, token):
     assert json.loads(result)["sparse_infill_pattern"] == token
 
 
+@pytest.mark.parametrize(
+    ("asked", "profile", "slicer", "written"),
+    [
+        ({"sparse_infill_density": 100}, "gyroid", "bambu_studio", "zig-zag"),
+        ({"sparse_infill_density": 100, "sparse_infill_pattern": "grid"}, "concentric", "bambu_studio", "zig-zag"),
+        ({"sparse_infill_density": 100}, "concentric", "bambu_studio", "concentric"),
+        ({"sparse_infill_density": 99}, "gyroid", "bambu_studio", "gyroid"),
+        ({"wall_loops": 4}, "gyroid", "bambu_studio", "gyroid"),  # the profile's own 100 % stays its own
+        ({"sparse_infill_density": 100}, "gyroid", "orcaslicer", "gyroid"),
+    ],
+)
+def test_full_infill_has_a_pattern_studio_slices_it_with(asked, profile, slicer, written):
+    """Studio refuses 100 % with a sparse pattern, and its own tab turns such a one into Rectilinear."""
+    process = preset("process", {"sparse_infill_pattern": profile, "sparse_infill_density": "100%"})
+    result = json.loads(
+        compose_project_settings(
+            process,
+            preset("filament", {}),
+            preset("printer", {}),
+            nozzle=1,
+            nozzle_count=1,
+            overrides=asked,
+            slicer=slicer,
+        )
+    )
+    assert result["sparse_infill_pattern"] == written
+    changed = result["different_settings_to_system"][0].split(";")
+    assert ("sparse_infill_pattern" in changed) == (written != profile or "sparse_infill_pattern" in asked)
+
+
 def test_auto_and_preset_brim_do_not_narrow_the_work_zone():
     zone = Zone(100, 100)
     auto = {"brim_type": "auto_brim", "brim_width": 24}

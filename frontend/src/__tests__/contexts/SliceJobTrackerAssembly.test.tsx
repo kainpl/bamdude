@@ -3,7 +3,7 @@
  * call a job a success when a printer's project is missing: the summary that would have said so is gone.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { api, type AssemblyJobResult, type AssemblyPrinterResult } from '../../api/client';
@@ -89,6 +89,24 @@ describe('SliceJobTracker – an assembly finished after its dialog was closed',
     await finish({ status: 'completed', result: result({ kept: [4, 5] }) });
     const dialog = await screen.findByRole('dialog', { name: /Assembled only in part/ });
     expect(dialog).toHaveTextContent('2 previous files were kept.');
+  });
+
+  it.each([
+    ['no_right', /that takes the right to change products/],
+    ['gone', /the product is no longer there/],
+    ['failed', /could not be added to the product/],
+  ] as const)('asks to be acknowledged when the project did not join the product of its order: %s', async (product, said) => {
+    const [file] = row().files;
+    await finish({ status: 'completed', result: result({ printers: [row({ files: [{ ...file, product }] }), row({ files: [{ ...file, product }] })] }) });
+    const dialog = await screen.findByRole('dialog', { name: 'Assembled, but not in the product' });
+    expect(within(dialog).getAllByText(said)).toHaveLength(1);
+    expect(screen.queryByText('Project assembled: jars')).not.toBeInTheDocument();
+  });
+
+  it('one that joined is a success', async () => {
+    const [file] = row().files;
+    await finish({ status: 'completed', result: result({ printers: [row({ files: [{ ...file, product: 'joined' }] })] }) });
+    expect(await screen.findByText('Project assembled: jars')).toBeInTheDocument();
   });
 
   it('shows why a job that saved nothing failed', async () => {

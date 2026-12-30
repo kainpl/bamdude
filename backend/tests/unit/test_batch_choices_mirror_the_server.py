@@ -18,7 +18,7 @@ from pathlib import Path
 import annotated_types
 
 from backend.app.schemas.assembly_process import AssemblyProcessOverrides
-from backend.app.services.assembly.settings import _STUDIO_UNSUPPORTED
+from backend.app.services.assembly.settings import _STUDIO_FULL_INFILL, _STUDIO_UNSUPPORTED
 
 ROOT = Path(__file__).resolve().parents[3]
 FORM = (ROOT / "frontend/src/components/library/assembleForm.ts").read_text(encoding="utf-8")
@@ -95,6 +95,20 @@ def test_studio_refuses_exactly_the_choices_its_own_enums_lack():
         if missing:
             lacking[key] = missing
     assert lacking == {key: set(values) for key, values in _STUDIO_UNSUPPORTED.items()}
+
+
+def test_full_infill_is_studios_own_rule():
+    """`compose_project_settings` writes the pattern Studio's own tab turns to at 100 %, for those it refuses."""
+
+    def checks(slicer: str) -> list[dict]:
+        rules = json.loads((DATA / slicer / "process-toggle-rules.json").read_text(encoding="utf-8"))
+        return [check for check in rules["validate"] if check["kind"] == "full_density_pattern"]
+
+    (check,) = checks("bambu_studio")
+    assert (check["density"], check["pattern"]) == ("sparse_infill_density", "sparse_infill_pattern")
+    assert (check["at"], check["fix"]) == (100, "zig-zag")
+    assert set(_schema("bambu_studio")[check["patterns_of"]]["enum_values"]) == _STUDIO_FULL_INFILL
+    assert checks("orcaslicer") == []
 
 
 def test_orcaslicer_has_every_portable_choice():

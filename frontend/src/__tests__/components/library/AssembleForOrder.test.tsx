@@ -310,6 +310,24 @@ describe('the layer and the nozzle', () => {
     expect(posted[0].targets).toMatchObject([{ process_overrides: { layer_height: 0.28 } }]);
   });
 
+  it('nothing is started before the printer has said which layers it takes', async () => {
+    let answer = () => {};
+    const waits = new Promise<void>((resolve) => { answer = resolve; });
+    server.use(
+      http.get('/api/v1/library/assemble/printer-info', async ({ request }) => {
+        await waits;
+        return HttpResponse.json(INFO[new URL(request.url).searchParams.get('id') ?? '']);
+      }),
+    );
+    open(from(PARTS, params({ layer_height: 0.3 })));
+    await formOpen();
+    await waitFor(() => expect(picked('Filament')).toHaveValue('local:20'));
+    expect(start()).toBeDisabled();
+    answer();
+    expect(await screen.findByRole('button', { name: 'Take 0.28' })).toBeInTheDocument();
+    expect(start()).toBeDisabled();
+  });
+
   it('two printers: the one that refuses is named', async () => {
     open(from(PARTS, REAL));
     await formOpen();

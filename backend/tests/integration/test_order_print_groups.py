@@ -319,6 +319,47 @@ async def test_another_layer_and_an_earlier_version_are_said(shop: Shop):  # noq
     }
 
 
+async def test_a_model_that_came_after_the_plate_is_no_other_version(shop: Shop):  # noqa: F811
+    """Two people take one variant: the second one's copies are younger than the first one's plate."""
+    maker, colleague = await shop.person("maker"), await shop.person("colleague")
+    theirs = [await shop.theirs("body.stl", shop.body), await shop.theirs("lid.stl", shop.lid)]
+    plate = await shop.sliced({"body.stl": 1, "lid.stl": 1}, created_by_id=maker.id)
+    day = datetime(2026, 5, 1)
+    for person, days in ((maker, 0), (colleague, 3)):
+        for of in theirs:
+            file = await shop.model(of.library_name, created_by_id=person.id)
+            await shop.copy(of, person, file)
+            made = update(LibraryFile).where(LibraryFile.id == file.id).values(created_at=day + timedelta(days))
+            await shop.db.execute(made)
+    await shop.db.execute(update(LibraryFile).where(LibraryFile.id == plate.id).values(created_at=day + timedelta(1)))
+    await shop.taken(colleague, [(of, 1) for of in theirs])
+    for person in (maker, colleague):
+        group = await only(shop, Reader(user_id=person.id, sees=lambda _file: True, sees_all=True))
+        assert [(one.library_file_id, one.outdated) for one in group.plates] == [(plate.id, False)]
+
+
+async def test_a_project_the_slicer_saved_is_not_assembled(shop: Shop):  # noqa: F811
+    """What is sliced of it joins no product by itself, so nothing is said to wait for that here."""
+    await models(shop)
+    each = [{"index": 1, "printable_objects": {"1": "body.stl", "2": "lid.stl"}, "filaments": []}]
+    await shop.linked_file("my jar.3mf", "3mf", file_metadata={"plates": each})
+    line = await of_line(shop)
+    assert states(line) == [("no_plate", {"body": "no_plate", "lid": "no_plate"})]
+    assert line.groups[0].plates == []
+
+
+async def test_a_plate_deleted_in_the_middle_of_the_read_is_left_out(shop: Shop, monkeypatch):  # noqa: F811
+    await models(shop)
+    gone, stays = await shop.sliced({"body.stl": 1}), await shop.sliced({"lid.stl": 1})
+    read = order_print_groups.models_since
+
+    async def after_a_deletion(db, file_ids):
+        return {file_id: at for file_id, at in (await read(db, file_ids)).items() if file_id != gone.id}
+
+    monkeypatch.setattr(order_print_groups, "models_since", after_a_deletion)
+    assert [plate.library_file_id for plate in (await only(shop)).plates] == [stays.id]
+
+
 async def test_left_is_the_plans_outstanding(shop: Shop):  # noqa: F811
     await models(shop)
     await printed(shop, {"body.stl": 3, "lid.stl": 3}, bad=1)

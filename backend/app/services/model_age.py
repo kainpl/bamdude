@@ -34,6 +34,20 @@ async def models_since(db: AsyncSession, file_ids: Collection[int]) -> dict[int,
     return found
 
 
+async def replaced_at(db: AsyncSession, file_ids: Collection[int]) -> dict[int, datetime]:
+    """File → when it got the version it has now. One that never had another is not in the answer: how long it is in
+    the Library says nothing of what was made of the same model before."""
+    ids, found = sorted(set(file_ids)), {}
+    for start in range(0, len(ids), IN_CHUNK):
+        rows = await db.execute(
+            select(LibraryFileVersion.library_file_id, LibraryFileVersion.created_at).where(
+                LibraryFileVersion.library_file_id.in_(ids[start : start + IN_CHUNK])
+            )
+        )
+        found.update(rows.tuples().all())
+    return found
+
+
 def _said(meta: dict | None) -> datetime | None:
     try:
         said = datetime.fromisoformat((meta or {})[MODELS_AT_KEY])

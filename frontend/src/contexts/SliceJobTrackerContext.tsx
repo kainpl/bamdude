@@ -22,6 +22,7 @@ import {
   type SliceJobState,
   type SliceJobStatus,
 } from '../api/client';
+import { notJoined } from '../utils/assemblyResult';
 import { invalidateMadeFiles } from '../utils/queryInvalidation';
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
@@ -225,7 +226,10 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
         // An assembly job always completes with its own verdict; "failed" here is a stop or a bug.
         const result = state.result as unknown as AssemblyJobResult | undefined;
         const missed = result?.printers.filter((row) => row.status !== 'ok') ?? [];
-        const clean = missed.length === 0 && (result?.kept.length ?? 0) === 0;
+        // An order's project that did not join its product: the order still waits for a plate, so it is no plain success.
+        const outside = notJoined(result);
+        const whole = missed.length === 0 && (result?.kept.length ?? 0) === 0;
+        const clean = whole && outside.length === 0;
         if (state.status === 'completed' && result?.outcome === 'ok' && clean) {
           showToast(t('fileManager.assemble.toast.done', { name: job.sourceName }), 'success');
         } else if (state.status === 'completed' && result?.outcome === 'ok') {
@@ -239,8 +243,9 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
               )}`,
           );
           if (result.kept.length > 0) lines.push(t('fileManager.assemble.kept', { count: result.kept.length }));
+          lines.push(...outside.map((said) => t(`prepare.notJoined.${said}`)));
           setSliceError({
-            title: t('fileManager.assemble.partialTitle'),
+            title: t(whole ? 'prepare.notJoined.title' : 'fileManager.assemble.partialTitle'),
             name: job.sourceName,
             detail: lines.join('\n'),
           });
@@ -312,10 +317,10 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
           : files > 1
             ? t('slice.completedFilesToast', { name, count: files })
             : t('slice.completedToast', 'Sliced {{name}}', { name });
-        const notJoined = result != null && 'not_joined' in result && result.not_joined === true;
+        const sliceOutside = result != null && 'not_joined' in result && result.not_joined === true;
         showToast(
-          notJoined ? `${said.replace(/\.$/, '')}. ${t('slice.notJoinedToast')}` : said,
-          fallback || notJoined ? 'warning' : 'success',
+          sliceOutside ? `${said.replace(/\.$/, '')}. ${t('slice.notJoinedToast')}` : said,
+          fallback || sliceOutside ? 'warning' : 'success',
           options,
         );
       } else if (state.status === 'failed') {

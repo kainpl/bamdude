@@ -121,7 +121,7 @@ def differences(
     plate: Plate, asked: PartPrintParams | None, line_material: str | None, models_at: Iterable[datetime]
 ) -> dict[str, Any]:
     """What of the plate is not as it was asked, by ``PrintGroupPlate``'s names. It counts all the same; what is
-    not known is not said. ``models_at`` – since when each model it is made of is what it is now."""
+    not known is not said. ``models_at`` – when those of its models that had another version got the one they have now."""
     out: dict[str, Any] = {}
     layer = asked.layer_height if asked is not None else None
     if layer is not None and plate.layer is not None and abs(layer - plate.layer) > 1e-6:

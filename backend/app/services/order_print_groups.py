@@ -39,7 +39,7 @@ from backend.app.services.assembly import job as assembly_job
 from backend.app.services.configuration_views import groups_by_product
 from backend.app.services.drukarmy_files import CopyState
 from backend.app.services.entity_codes import code_for
-from backend.app.services.model_age import models_since
+from backend.app.services.model_age import models_since, replaced_at
 from backend.app.services.order_metrics import (
     OrderContext,
     PartFigures,
@@ -53,7 +53,7 @@ from backend.app.services.plan_engine import Candidate, counted_parts_by_line, l
 from backend.app.services.preview_artifacts import disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
 from backend.app.services.print_groups import Plate, Said, asks, differences, first_choice, params_of, share, worst
-from backend.app.services.product_composition import part_called, plate_key_counts, recipes_for_products
+from backend.app.services.product_composition import is_assembled, part_called, plate_key_counts, recipes_for_products
 
 MODEL_FORMATS = (*assembly_job.MESH_FORMATS, *assembly_job.CAD_FORMATS)
 
@@ -95,8 +95,10 @@ class _Order:
     copies: dict[int, dict[int, CopyState]]
     #: product → its linked models by the part they are called as.
     linked: dict[int, dict[int, list[LibraryFile]]]
-    #: Since when a file is what it is, by its number; of the projects plates were sliced from as well.
+    #: Plate's file → since when the models in it are what they are. One deleted during the read is not here.
     since: dict[int, datetime]
+    #: Model → when it got the version it has now, of those that had another.
+    replaced: dict[int, datetime]
     cad: bool
 
     def problem(self, file: LibraryFile) -> FileProblem | None:
@@ -171,7 +173,8 @@ async def _read(db: AsyncSession, ctx: OrderContext, reader: Reader) -> _Order:
         theirs=theirs,
         copies=copies,
         linked=linked,
-        since=await _since(db, models | plates, plates.values()),
+        since=await _since(db, plates),
+        replaced=await replaced_at(db, models),
         cad=has_cad and await disk(assembly_job.cad_installed),
     )
 
@@ -202,16 +205,14 @@ def _key(name: str) -> str:
     return name_key(canonicalize(name))
 
 
-async def _since(
-    db: AsyncSession, files: Mapping[int, LibraryFile], plates: Iterable[LibraryFile]
-) -> dict[int, datetime]:
+async def _since(db: AsyncSession, plates: Mapping[int, LibraryFile]) -> dict[int, datetime]:
     """Since when each file is what it is now; a plate is as old as the project it was sliced from."""
-    sources = {file.id: source for file in plates if isinstance(source := _source_of(file), int)}
-    found = await models_since(db, {*files, *sources.values()})
+    sources = {file.id: source for file in plates.values() if isinstance(source := _source_of(file), int)}
+    found = await models_since(db, {*plates, *sources.values()})
     return {
         file_id: min(at, found.get(sources.get(file_id, file_id), at))
         for file_id, at in found.items()
-        if file_id in files
+        if file_id in plates
     }
 
 
@@ -336,6 +337,10 @@ def _group(order: _Order, line: ProjectLine, number: int, key: tuple, entries: l
     plates: dict[tuple[int, bool], PrintGroupPlate] = {}
     order_of: dict[tuple[int, bool], tuple] = {}
     for plate, file, recipe in order.recipes.get(line.product_id, ()):
+        at = order.since.get(file.id)
+        # What is sliced of a project the slicer saved joins no product by itself: here nothing waits for that.
+        if at is None or not (recipe.sliced or is_assembled(file.file_metadata)):
+            continue
         keys = None
         counts: dict[int, int] = {}
         for entry in entries:
@@ -358,12 +363,17 @@ def _group(order: _Order, line: ProjectLine, number: int, key: tuple, entries: l
         for part_id in counts:
             if states.get(part_id) != "sliced":
                 states[part_id] = state
-        at = order.since[file.id]
         said = differences(
             Plate(layer=_layer_of(file), materials=frozenset(materials), made_at=at),
             params,
             line.material,
-            [order.since[m.id] for entry in entries if entry.figures.part_id in counts for m in entry.models],
+            [
+                order.replaced[model.id]
+                for entry in entries
+                if entry.figures.part_id in counts
+                for model in entry.models
+                if model.id in order.replaced
+            ],
         )
         found = plates.setdefault((file.id, recipe.sliced), _plate_of(order, file, state))
         order_of[file.id, recipe.sliced] = (recipe.sliced, at, file.id)
