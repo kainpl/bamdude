@@ -1,4 +1,4 @@
-import { useEffect, useId } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
@@ -19,6 +19,7 @@ export function DispatchNoteCreated({
   code,
   units,
   fromOrder = true,
+  children,
   onClose,
 }: {
   id: number;
@@ -26,6 +27,8 @@ export function DispatchNoteCreated({
   /** The units the sealed note carries (E6 H03); without them the subtitle is the code alone. */
   units?: number | null;
   fromOrder?: boolean;
+  /** What else came of the issue. */
+  children?: ReactNode;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -63,9 +66,12 @@ export function DispatchNoteCreated({
       }
     >
       {/* The mockup's `docCreated` body is the secondary text colour (`.m-confirm`). */}
-      <p className="text-sm text-bambu-gray-light">
-        {fromOrder ? t('stock.dispatchNote.createdBody', { code }) : t('stock.dispatchNote.createdBodyStock')}
-      </p>
+      <div className="space-y-3">
+        <p className="text-sm text-bambu-gray-light">
+          {fromOrder ? t('stock.dispatchNote.createdBody', { code }) : t('stock.dispatchNote.createdBodyStock')}
+        </p>
+        {children}
+      </div>
     </WorkshopDialog>
   );
 }

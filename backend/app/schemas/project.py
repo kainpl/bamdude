@@ -1212,6 +1212,7 @@ class StockPositionRefOut(BaseModel):
 
 class LineStateOut(BaseModel):
     line_id: int
+    product_id: int
     product_name: str
     mode: Literal["product", "parts"]
     ordered: int
@@ -1222,6 +1223,8 @@ class LineStateOut(BaseModel):
     held: int
     issued: int
     written_off: int = 0
+    #: Printed beyond the line's quantity: so many more units could be received were it raised by them.
+    over: int = 0
     parts: list[PartStateOut] = []
     #: WS-13 E6 H04: the line's configuration with names — two lines of one product
     #: are told apart by it. Built off the same context ``state`` read.

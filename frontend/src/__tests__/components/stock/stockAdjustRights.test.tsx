@@ -159,7 +159,9 @@ describe.each(ROLES)('%s', (_who, permissions, adjusts) => {
       lines: [
         {
           line_id: 7,
+          product_id: 1,
           product_name: 'Pipe',
+          over: 0,
           mode: 'product',
           ordered: 10,
           from_finished: 2,

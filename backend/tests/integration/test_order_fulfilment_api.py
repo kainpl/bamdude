@@ -61,7 +61,7 @@ async def order(db_session):
     await db_session.flush()
     db_session.add(PrintArchivePart(archive_id=archive.id, name="flask", name_key="flask", quantity=5))
     await db_session.commit()
-    return {"id": project.id, "line_id": line.id, "acme": acme}
+    return {"id": project.id, "line_id": line.id, "pipe": pipe, "acme": acme}
 
 
 def _url(order):
@@ -87,6 +87,7 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
     assert body["lines"] == [
         {
             "line_id": order["line_id"],
+            "product_id": order["pipe"].id,
             "product_name": "Pipe",
             "mode": "product",
             "ordered": 10,
@@ -97,6 +98,7 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
             "held": 2,
             "issued": 0,
             "written_off": 0,
+            "over": 0,
             "parts": [],
         }
     ]

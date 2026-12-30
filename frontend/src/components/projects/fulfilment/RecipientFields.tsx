@@ -41,10 +41,13 @@ export function RecipientFields({
   value,
   onChange,
   customerId = null,
+  keepable = true,
 }: {
   value: FulfilmentRecipient;
   onChange: (next: FulfilmentRecipient) => void;
   customerId?: number | null;
+  /** False – whoever this is, they are no contact of the customer's: the box is not offered. */
+  keepable?: boolean;
 }) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
@@ -119,7 +122,7 @@ export function RecipientFields({
           className={FIELD_CLS}
         />
       </label>
-      {customerId != null && hasPermission('customers:update') && (
+      {keepable && customerId != null && hasPermission('customers:update') && (
         <KeepAsContact customerId={customerId} value={value} onChange={onChange} />
       )}
     </>

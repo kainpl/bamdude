@@ -156,7 +156,9 @@ describe('an order manager – orders:*, products:read, customers:read + create,
       lines: [
         {
           line_id: 7,
+          product_id: 1,
           product_name: 'Pipe',
+          over: 0,
           mode: 'product',
           ordered: 2,
           from_finished: 0,

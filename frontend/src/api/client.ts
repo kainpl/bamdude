@@ -5066,6 +5066,7 @@ export interface FulfilmentPartState {
  *  same arithmetic the POST checks against. */
 export interface FulfilmentLineState {
   line_id: number;
+  product_id: number;
   product_name: string;
   mode: LineMode;
   ordered: number;
@@ -5073,6 +5074,8 @@ export interface FulfilmentLineState {
   kits_reserved: number;
   can_assemble: number;
   can_receive: number;
+  /** Printed beyond the line's quantity: so many more units could be received were it raised by them. */
+  over: number;
   held: number;
   issued: number;
   /** Written off under the order — a parts line sums its parts'. */
@@ -5147,6 +5150,10 @@ export interface FulfilmentBody {
   /** What the dialog was opened over: a newer document refuses the batch (409
    *  `order_document_since`), so a press whose answer was lost hands nothing over again. */
   seen: FulfilmentDocuments;
+  /** The order was made of a DrukArmy request: tell it of this dispatch note. */
+  report?: DrukArmyReportBody;
+  /** Or: the parcel is reported on DrukArmy's site already – that report. */
+  report_there?: number;
 }
 
 export interface FulfilmentResult {
@@ -5160,6 +5167,8 @@ export interface FulfilmentResult {
   /** The write-off act this batch opened, `WO-0007`; null when it wrote nothing off. */
   write_off_id?: number | null;
   write_off_code?: string | null;
+  /** The note's report to DrukArmy, on its way now; null – it is not told of this note. */
+  report_id?: number | null;
 }
 
 /** `GET /projects/{id}/stock-offers` — what the shelves could give for what nobody
@@ -6826,6 +6835,93 @@ export interface DrukArmyUnorderedTake {
   minimum: number | null;
   deadline: string | null;
   materials: string[];
+  /** Something is left of it, and no report on its way stands in the way of a new order. */
+  can_order: boolean;
+  /** The reports that did not go yet. */
+  shipments: DrukArmyShipment[];
+}
+
+/** A photo of what was printed for an order; `report_id` null – it belongs to no parcel yet. */
+export interface DrukArmyPhoto {
+  id: number;
+  name: string | null;
+  width: number;
+  height: number;
+  report_id: number | null;
+  /** False while DrukArmy does not have that report. */
+  removable: boolean;
+  created_at: string;
+}
+
+/** `np` – Nova Post, `datn` – any other way. */
+export type DrukArmyMethod = 'np' | 'datn';
+
+/** What a dispatch note tells DrukArmy beside its quantity and its waybill. */
+export interface DrukArmyReportBody {
+  method: DrukArmyMethod;
+  photos: number[];
+  comment: string | null;
+}
+
+export type DrukArmyShipmentAction =
+  | 'report' | 'waybill' | 'change' | 'retry' | 'without_waybill' | 'drop' | 'answer' | 'issue' | 'note';
+
+/** One parcel of a take: a dispatch note with the report it has, if any, or a report made on DrukArmy's
+ *  site (`issue_id` is null). What this reader may do about it is the server's word. */
+export interface DrukArmyShipment {
+  report_id: number | null;
+  issue_id: number | null;
+  issue_code: string | null;
+  quantity: number;
+  /** Its maker changed it on the site; null – the same. */
+  quantity_there: number | null;
+  /** DrukArmy's own number of the report. */
+  code: string | null;
+  /** `np`, `datn`, or another of theirs. */
+  method: string | null;
+  comment: string | null;
+  /** The dispatch note's. */
+  waybill: string | null;
+  /** The report's, where it is another one. */
+  waybill_there: string | null;
+  /** Where the parcel is and what the recipient made of it, in DrukArmy's words. */
+  parcel: string | null;
+  quality: string | null;
+  rejected: number;
+  /** `none` – nobody reported it; `waiting` – it goes by itself; `asking` – is it `asks`?; `refused`. */
+  state: 'none' | 'waiting' | 'asking' | 'refused' | 'there';
+  /** Why it does not go; of one that is there – why its waybill was not accepted. */
+  reason: string | null;
+  /** The number of the report on the site that may be this one. */
+  asks: number | null;
+  photos: DrukArmyPhoto[];
+  /** Of a report made on the site: the notes without a report that may be it. */
+  may_be: { issue_id: number; issue_code: string }[];
+  actions: DrukArmyShipmentAction[];
+}
+
+/** What the window that issues the goods starts from. */
+export interface DrukArmyShipping {
+  /** Why no report can be written now; null – one can. */
+  why_not: 'not_accepted' | 'not_connected' | null;
+  /** The take was cancelled: a report is accepted all the same. */
+  cancelled: boolean;
+  /** This person's last way of sending. */
+  method: DrukArmyMethod;
+  /** The product whose units are reported; null – it cannot be told. */
+  product_id: number | null;
+  /** DrukArmy's own code of it, for the words on the parcel. */
+  product_code: string | null;
+}
+
+/** Who a parcel goes to, as DrukArmy says it now. Stored nowhere. */
+export interface DrukArmyRecipient {
+  name: string | null;
+  phone: string | null;
+  delivery_method: string | null;
+  delivery_details: string | null;
+  /** Whole, what a field of the dispatch note cannot hold, and the recipient's remark. */
+  rest: string | null;
 }
 
 /** A file one unit is printed from. */
@@ -6855,7 +6951,7 @@ export interface DrukArmyNote {
 
 /** What a person decides between two quantities, in the order's units. */
 export interface DrukArmyAsk {
-  why: 'both' | 'lines' | 'unsure' | 'closes' | 'finished' | 'zero' | 'trouble' | 'cancelled' | 'nothing_left' | 'reopen';
+  why: 'both' | 'lines' | 'unsure' | 'closes' | 'finished' | 'zero' | 'trouble' | 'cancelled' | 'nothing_left' | 'reopen' | 'left';
   /** What DrukArmy asks of the order. */
   theirs: number;
   /** The order's quantity may be sent there; false – only giving the take back does it. */
@@ -6864,6 +6960,9 @@ export interface DrukArmyAsk {
   adopt: number | null;
   /** DrukArmy adds the number to the take and leaves it done. */
   stays_closed: boolean;
+  /** Of a completed order: the take may be closed with what was shipped (`now`), or once its parcels on
+   *  their way are there (`waits`); null – only giving it back closes it. */
+  close: 'now' | 'waits' | null;
 }
 
 /** How the take of an order stood at DrukArmy when it was last read, and the order beside it. */
@@ -6891,6 +6990,9 @@ export interface DrukArmyOrderTake {
   connected: boolean;
   /** It is not over, and this person may give it back. */
   can_refuse: boolean;
+  /** It was cancelled, the order is not, and this person may bring it back: with which quantity, and whether
+   *  it is in work again or, with the request full, done. */
+  restore: { quantity: number; then: 'work' | 'closed' } | null;
 }
 
 /** What an order knows of the request it was made of. */
@@ -6908,6 +7010,13 @@ export interface DrukArmyOrder {
   /** DrukArmy has another version of something, and this person may ask for it. */
   can_update: boolean;
   sync_held: boolean;
+  /** The take on DrukArmy's site, which shows it to its maker only. */
+  take_url: string | null;
+  shipments: DrukArmyShipment[];
+  /** The photos that belong to no parcel yet. */
+  photos: DrukArmyPhoto[];
+  /** Null – the reader may not issue the order's goods. */
+  shipping: DrukArmyShipping | null;
 }
 
 export interface DrukArmyRequestFilters {
@@ -15628,6 +15737,38 @@ export const api = {
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/quantity`, { method: 'POST', body: JSON.stringify(decision) }),
   drukarmyProlong: (orderId: number) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/prolong`, { method: 'POST' }),
+  /** Closes the take of a completed order with what was shipped; the numbers as they are shown. */
+  drukarmyClose: (orderId: number, shown: { reserved: number; shipped: number }) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/close`, { method: 'POST', body: JSON.stringify(shown) }),
+  /** Brings a cancelled take back with the order's quantity, `ours` as it is shown. */
+  drukarmyRestore: (orderId: number, ours: number) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/restore`, { method: 'POST', body: JSON.stringify({ ours }) }),
+  /** Read at DrukArmy each time; null – it does not say. `pressed`: after a restore nothing is asked otherwise. */
+  drukarmyRecipient: (orderId: number, pressed = false) =>
+    request<DrukArmyRecipient | null>(`/drukarmy/orders/${orderId}/recipient${pressed ? '?pressed=true' : ''}`),
+  /** Reports a dispatch note that has no report. */
+  drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
+    request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
+  /** A `waybill` left out stays as it is; `without_waybill` – it goes in words, and the note keeps it. */
+  drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null; without_waybill?: boolean }) =>
+    request<void>(`/drukarmy/reports/${reportId}/change`, { method: 'POST', body: JSON.stringify(body) }),
+  /** The dispatch note stays without a report. */
+  drukarmyReportDrop: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/drop`, { method: 'POST' }),
+  /** Is the report `site_report` made on the site this one? If not, this one is sent. */
+  drukarmyReportAnswer: (reportId: number, said: { site_report: number; same: boolean }) =>
+    request<void>(`/drukarmy/reports/${reportId}/answer`, { method: 'POST', body: JSON.stringify(said) }),
+  /** The parcel reported on the site is this dispatch note. */
+  drukarmyReportNote: (reportId: number, issueId: number) =>
+    request<void>(`/drukarmy/reports/${reportId}/note`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) }),
+  drukarmyAddPhoto: (orderId: number, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, formData);
+  },
+  drukarmyDeletePhoto: (photoId: number) => request<void>(`/drukarmy/photos/${photoId}`, { method: 'DELETE' }),
+  drukarmyPhotoUrl: (photoId: number, small = false) =>
+    withMediaToken(`${API_BASE}/drukarmy/photos/${photoId}${small ? '?small=true' : ''}`),
   drukarmyResumeSync: () => request<void>('/drukarmy/sync/resume', { method: 'POST' }),
   /** Loads what is missing; `newer` – and what DrukArmy has changed since, as new versions. */
   drukarmyLoadFiles: (orderId: number, newer: boolean) =>

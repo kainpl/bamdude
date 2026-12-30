@@ -59,7 +59,9 @@ const state: FulfilmentState = {
   lines: [
     {
       line_id: 7,
+      product_id: 1,
       product_name: 'Pipe',
+      over: 0,
       mode: 'product',
       ordered: 10,
       from_finished: 2,
@@ -75,7 +77,9 @@ const state: FulfilmentState = {
     },
     {
       line_id: 8,
+      product_id: 2,
       product_name: 'Lamp',
+      over: 0,
       mode: 'parts',
       ordered: 5,
       from_finished: 0,

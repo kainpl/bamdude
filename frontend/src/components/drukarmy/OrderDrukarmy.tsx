@@ -13,6 +13,7 @@ import { FailureNote } from '../FailureNote';
 import { PARAM_KEYS, useParamWords, type ParamKey } from '../products/detail/paramWords';
 import { PartPrintParams } from '../products/detail/PartPrintParams';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
+import { keepOrderBlock, orderBlockQuery } from './orderBlock';
 import { OrderTake } from './OrderTake';
 import { useVariantWords } from './requestText';
 
@@ -117,16 +118,14 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
   const variantWords = useVariantWords();
-  const queryKey = ['drukarmyOrder', orderId];
   const { data, error, isFetching, refetch } = useQuery({
-    queryKey,
-    queryFn: () => api.drukarmyOrder(orderId),
+    ...orderBlockQuery(orderId),
     staleTime: 0,
     refetchInterval: ({ state: { data: kept } }) => (kept && (kept.take.sending !== null || kept.files.some(onTheWay)) ? POLL_MS : false),
   });
   const load = useMutation({
     mutationFn: (newer: boolean) => api.drukarmyLoadFiles(orderId, newer),
-    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
+    onSuccess: (answer) => keepOrderBlock(queryClient, orderId, answer),
   });
 
   // A file that has come, or its new version, is a part's source and stands in the library: the page and the

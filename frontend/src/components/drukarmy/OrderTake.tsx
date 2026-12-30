@@ -9,6 +9,7 @@ import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { formatCalendarDate, formatRelativeTime } from '../../utils/date';
 import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
+import { keepOrderBlock } from './orderBlock';
 import { RefuseTake } from './RefuseTake';
 
 type Press = 'here' | 'there' | 'prolong';
@@ -35,11 +36,7 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
   const { ask } = take;
   const theirs = block.mine && hasPermission('drukarmy:auth') && take.connected;
   const asks = theirs && !block.sync_held;
-  const keep = async (answer: DrukArmyOrder | null) => {
-    // What was kept before must not come over what was just read.
-    await queryClient.cancelQueries({ queryKey: ['drukarmyOrder', orderId] });
-    queryClient.setQueryData(['drukarmyOrder', orderId], answer);
-  };
+  const keep = (answer: DrukArmyOrder | null) => keepOrderBlock(queryClient, orderId, answer);
   const live = useQuery({
     queryKey: ['drukarmyTakeState', orderId],
     queryFn: async () => {

@@ -97,7 +97,9 @@ const fulfilmentState = {
   lines: [
     {
       line_id: 10,
+      product_id: 1,
       product_name: 'Flask',
+      over: 0,
       mode: 'product' as const,
       ordered: 2,
       from_finished: 0,
