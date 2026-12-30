@@ -29,6 +29,7 @@ from backend.app.api.routes._workshop_rights import (
     bind_workshop_credentials,
     ensure,
     ensure_coded,
+    ensure_consequence,
     ensure_may_file,
     workshop_view,
 )
@@ -122,6 +123,7 @@ from backend.app.schemas.project import (
     BatchPartsLineIn,
     BatchProductLineIn,
     BatchStockIn,
+    CancelPreview,
     DispatchProgressOut,
     DroppedPartOut,
     FulfilmentIn,
@@ -167,7 +169,6 @@ from backend.app.schemas.project import (
     ProjectUpdate,
     RebalanceOut,
     RecipientOut,
-    StockMovedOut,
     StockOfferOut,
     StockPositionRefOut,
     StockTakenOut,
@@ -191,6 +192,7 @@ from backend.app.services import (
     order_fulfilment,
     order_journal,
     order_part_removal,
+    order_surplus,
     part_images,
     part_stock,
     plate_fit,
@@ -1445,8 +1447,11 @@ async def update_project(
     request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = RequirePermission(Permission.ORDERS_UPDATE),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     project = await _get_project(db, project_id)
+    if data.prints_to_stock:
+        await ensure_consequence(creds, Permission.STOCK_MOVE)
     completing = data.status == "completed" and project.status != "completed"
     gated = {line.product_id for line in project.lines}
     if completing:
@@ -1466,6 +1471,8 @@ async def update_project(
     # Read BEFORE the fields are written: cancelling asks what the order was,
     # not what it is about to become (Ruling 25).
     was_completed = _consumed_its_stock(project.status)
+    if data.prints_to_stock and was_completed:
+        raise HTTPException(status_code=409, detail="A completed order has nothing to give to the stock")
     if data.status is not None and data.status not in PROJECT_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid status")
     if data.priority is not None and data.priority not in PROJECT_PRIORITIES:
@@ -1513,7 +1520,7 @@ async def update_project(
     status_before = project.status
     # Every field keys off model_fields_set: an explicit null CLEARS, an absent
     # field leaves the column alone (the tags/due_date/#2536 lesson, applied to all).
-    for field_name in data.model_fields_set - {"auto_eject_skip_acknowledged"}:
+    for field_name in data.model_fields_set - {"auto_eject_skip_acknowledged", "prints_to_stock"}:
         value = getattr(data, field_name)
         if field_name == "auto_eject_settings":
             value = value.model_dump()
@@ -1565,8 +1572,15 @@ async def update_project(
             await finished_stock.lock_lines_with_parts(db, lines)
         except finished_stock.FinishedStockError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
+        actor = await acting_user(request, db, current_user)
         for line in lines:
-            await _release(db, line, part_stock.NOTE_ORDER_CANCELLED, await acting_user(request, db, current_user))
+            await _release(db, line, part_stock.NOTE_ORDER_CANCELLED, actor)
+        if data.prints_to_stock:
+            # The order is cancelled by now, so what it has left of its prints is its surplus.
+            try:
+                await order_surplus.bank(db, project.id, actor=actor)
+            except part_stock.PartStockError as e:
+                raise HTTPException(status_code=409, detail=str(e)) from e
     if project.status != status_before and project.status in ("completed", "cancelled"):
         from backend.app.services.order_plan_submission import fence
 
@@ -1574,6 +1588,19 @@ async def update_project(
         # dialog's close uses the same order; a repeated fence is a no-op.
         await fence(db, project.id)
     return await _response(db, project.id)
+
+
+@router.get("/{project_id}/cancel-preview", response_model=CancelPreview)
+async def preview_cancel(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """What a cancel could give to the free stock now (spec drukarmy-shipping, §6)."""
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    parts, uncounted = await order_surplus.given_by_a_cancel(db, project_id)
+    return CancelPreview(parts=parts, uncounted_prints=uncounted, can_move=(await workshop_view()).ships)
 
 
 @router.put("/{project_id}/stage", response_model=ProjectResponse)
@@ -1864,6 +1891,8 @@ async def delete_project(
         # The gates of its products first (WS-13 E1 BL3): the cascade below may delete a
         # one-off product, which is a product writer.
         await product_gate(session, sorted(gated))
+        # Then the order: what it used of its prints is read below and must not grow meanwhile.
+        await order_fulfilment.lock_order(session, project_id)
         # …and the order read again behind them (BL2): a line added meanwhile is released
         # and detached like the others — or, of a product not gated, the request starts over.
         fresh = await _get_project(session, project_id, fresh=True)
@@ -1913,12 +1942,11 @@ async def _delete_project_in_lanes(
     # The same answer decides the un-filing credit below (Ruling 32), which is
     # why it is one variable and not two reads of the status.
     still_owns_its_stock = early_state["owns"]
-    # An order whose lines received, assembled or issued anything has USED its prints:
-    # the parts are finished units on the shelf or with the customer, so un-filing must
-    # not credit them to the free parts shelf a second time — Ruling 32's reason, reached
-    # without completing (spec workshop-order-issue; final review C1). Read before the
-    # parts lines' counters go with their lines below.
-    prints_are_free = still_owns_its_stock and not await order_fulfilment.moved_line_ids(db, list(project.lines))
+    # What its lines received or gave to free stock is on a shelf or with the customer
+    # already, so un-filing must not credit those parts a second time — Ruling 32's reason,
+    # reached without completing (spec workshop-order-issue, final review C1; spec
+    # drukarmy-shipping, §6). Before the lines go, and what they gave with them.
+    await order_surplus.keep_used(db, project_id)
     actor = await acting_user(request, db, current_user)
     if only_if_unsubmitted:
         # The library wizard may discard an unsubmitted draft, not un-file
@@ -1988,7 +2016,7 @@ async def _delete_project_in_lanes(
     for archive in unfiled:
         archive.project_id = None
         archive.project_line_id = None
-        if prints_are_free:
+        if still_owns_its_stock:
             await part_stock.credit_if_unfiled(db, archive, note=part_stock.NOTE_PROJECT_DELETED)
     line_products = {line.product_id for line in project.lines}
     # SQLite does not enforce cascades; receipts belong to this order only.
@@ -2447,8 +2475,10 @@ async def delete_line(
     await db.commit()
 
     async def early(session) -> None:
-        # The gate of its product first (WS-13 E1 BL3): the cascade below may delete it.
+        # The gate of its product first (WS-13 E1 BL3): the cascade below may delete it. Then the order,
+        # as receiving takes it: what the line used is read below and must not grow meanwhile.
         await product_gate(session, [product_id])
+        await order_fulfilment.lock_order(session, project_id)
 
     async with claim_lanes(db, sorted(lanes), before_db=early):
         await _delete_line_in_lanes(db, project_id, line, request, current_user, lanes, autos)
@@ -2463,6 +2493,10 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     if line.part_count_adjustments:
         raise HTTPException(409, "Reverse this line's recount corrections before deleting it")
     project = await _get_project(db, project_id)
+    # Its prints stay in the order, and what the line received of them or gave to free stock stays
+    # used: another line, or the next one of this product, has only the rest.
+    beyond = await order_fulfilment.beyond_made(db, project_id)
+    await order_surplus.keep_used(db, project_id, line_id)
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
     #
@@ -2497,6 +2531,12 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     )
     project.lines.remove(line)  # delete-orphan turns this into the DELETE
     await db.flush()
+    if await order_fulfilment.beyond_made(db, project_id) > beyond:
+        # Its prints made one object of two products' parts, and another line's goods came from them.
+        raise HTTPException(
+            409,
+            "Goods of another line were received from the prints of this one – file those prints under that line first",
+        )
     try:
         await product_delete.delete_orphaned_adhoc_products(db, [line.product_id])
     except product_gate_module.ProductBusy as e:
@@ -2517,83 +2557,21 @@ async def bank_surplus(
     Never automatic, and that is the whole point of the button: a surplus is
     sometimes shipped with the order and sometimes scrapped, and only the
     operator knows which. Pressing it a second time moves only what has
-    appeared since — ``surplus`` as ``order_metrics`` computes it (``usable −
-    qty_per_unit × quantity`` per counted part, defective already excluded by
-    ``row_quantity``, and measured against the FULL quantity rather than the
-    reservation-reduced need — Ruling 24) minus what this line has already
-    banked. So the ledger holds the line's surplus once however many times the
-    button is pressed, and a later print that grows it is still bankable.
+    appeared since, so a later print that grows it is still bankable.
 
-    A CANCELLED order banks too: the parts came off a bed regardless of what
-    happened to the order afterwards, and they are exactly the ones most worth
-    keeping.
-
-    ⚠️ **What moves is ``PartFigures.bankable``** — the surplus this line has
-    not banked yet, computed in ``order_metrics`` off the same grouped ledger
-    read the order page renders from (Ruling 30). This route used to run its own
-    ``SELECT`` for the "already banked" half, which was a second answer to the
-    question the BUTTON is enabled on; the button read ``surplus``, which
-    banking never lowers, and so stayed lit over an order with nothing left.
+    A CANCELLED order banks everything it printed and did not receive: the parts
+    came off a bed regardless of what happened to the order afterwards, and they
+    are exactly the ones most worth keeping.
     """
-    # ⚠️ Lock before the figures are LOADED, not after (finding M5): the
-    # "already banked" half is read inside ``load_order_context``, so a lock
-    # taken afterwards would leave the read-decide-write of two operators
-    # pressing the button at once free to interleave. The order's products are
-    # therefore resolved first, in one cheap statement, and every counted part
-    # of them is locked in id order.
-    product_ids = (
-        (await db.execute(select(ProjectLine.product_id).where(ProjectLine.project_id == project_id).distinct()))
-        .scalars()
-        .all()
-    )
-    await part_stock.lock_parts(db, await part_stock.counted_parts_of(db, list(product_ids)))
-
-    ctx = await load_order_context(db, project_id)
-    if ctx is None:
+    if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    figures, _other = attribute(ctx)
-
-    # Per part, not per line: two lines of the same product feed one shelf, and
-    # the toast says what landed on it.
-    moved: dict[int, StockMovedOut] = {}
-    for line in ctx.lines:
-        for pf in figures[line.id].parts:
-            if pf.bankable <= 0:
-                continue
-            try:
-                movement = await part_stock.move(
-                    db,
-                    part_id=pf.part_id,
-                    delta=pf.bankable,
-                    reason="surplus_banked",
-                    project_line_id=line.id,
-                    created_by=current_user.id if current_user else None,
-                )
-            except part_stock.PartStockError as e:
-                raise HTTPException(status_code=409, detail=str(e)) from e
-            if movement is None:
-                continue
-            # ``movement.delta``, not the ``delta`` asked for: the operator is
-            # told what the LEDGER wrote. The two agree for a surplus today,
-            # and the day they stop agreeing (a clamp, a rule added to ``move``)
-            # the toast must follow the shelf, not the request.
-            entry = moved.get(pf.part_id)
-            if entry is None:
-                moved[pf.part_id] = StockMovedOut(part_id=pf.part_id, name=pf.name, delta=movement.delta)
-            else:
-                entry.delta += movement.delta
-    if moved:
-        await order_journal.record(
-            db,
-            project_id,
-            "surplus_banked",
-            {"parts": sum(entry.delta for entry in moved.values())},
-            actor=current_user,
-        )
+    try:
+        moved = await order_surplus.bank(db, project_id, actor=current_user)
+    except part_stock.PartStockError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     # No commit here: ``get_db`` closes the transaction once, after the response
-    # is built (finding M6). The response is built from the movement rows above,
-    # before any commit could expire them.
-    return BankSurplusResponse(moved=list(moved.values()), nothing_to_bank=not moved)
+    # is built (finding M6).
+    return BankSurplusResponse(moved=moved, nothing_to_bank=not moved)
 
 
 @router.get("/{project_id}/lines/{line_id}/recount")
@@ -2854,6 +2832,9 @@ async def add_archives_to_project(
     # any print, shelf or journal row moves (WS-13 E13 V08) — never filed, never skipped.
     if any(archive.deleted_at is not None for archive in archives):
         raise HTTPException(status_code=409, detail=order_filing.PRINT_IN_TRASH)
+    for archive in archives:
+        if archive.project_id != project_id and await archive_parts.used_up(db, archive.id):
+            raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     await order_filing.resolve_link(db, project_id, data.project_line_id)
     # A print taken from another order leaves it by that order's rules — the same
     # judge as the two other exits (WS-13 E13 B05), asked of every order a print
@@ -2861,11 +2842,13 @@ async def add_archives_to_project(
     leaving: dict[int, list[int]] = {}
     from backend.app.services.order_recount import ensure_history_can_change
 
-    await ensure_history_can_change(
-        db,
-        project_id,
-        [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id],
-    )
+    moving = [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id]
+    await ensure_history_can_change(db, project_id, moving)
+    if moving:
+        try:
+            await order_fulfilment.ensure_prints_can_move(db, project_id, [a.id for a in moving], data.project_line_id)
+        except order_fulfilment.FulfilmentError as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from e
     for archive in archives:
         if archive.project_id is not None and archive.project_id != project_id:
             leaving.setdefault(archive.project_id, []).append(archive.id)
@@ -2956,6 +2939,9 @@ async def remove_archives_from_project(
     await order_fulfilment.lock_orders(db, [project_id])
     in_order = {archive.id: archive for archive in await lock_prints(db, data.archive_ids, filed_under=project_id)}
     await ensure_may_file(creds, list(in_order.values()))
+    # Out of its order it could be filed nowhere again, its own order included.
+    if any([await archive_parts.used_up(db, archive_id) for archive_id in in_order]):
+        raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     try:
         await order_fulfilment.ensure_prints_can_leave(db, project_id, data.archive_ids)
     except order_fulfilment.FulfilmentError as e:

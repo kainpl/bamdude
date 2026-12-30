@@ -163,6 +163,8 @@ describe('invalidateOrderViews', () => {
       'order-print-options',
       // spec workshop-order-stage: every order mutation writes the journal the feed shows.
       'project-timeline',
+      // spec drukarmy-shipping, §6: what a cancel could give moves with the order's prints.
+      'order-cancel-preview',
       // spec workshop-order-queue: the order's queue section moves with the plan and the lines.
       'project-queue',
       // What the take of an order's request asks of its lines moves with them.

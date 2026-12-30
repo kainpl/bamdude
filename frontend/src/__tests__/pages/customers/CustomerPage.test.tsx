@@ -142,6 +142,7 @@ describe('CustomerPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], uncounted_prints: 0, can_move: true });
     // The page lists the customer's issues too (spec workshop-order-issue, rule 30).
     vi.spyOn(api, 'getDispatchNotes').mockResolvedValue({
       items: [],
@@ -418,7 +419,9 @@ describe('CustomerPage', () => {
     fireEvent.click(await within(await screen.findByTestId('customer-main')).findByRole('button', { name: /actions/i }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel' }));
     // Cancelling asks first (WS-13 E6 B05).
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    const cancel = await screen.findByRole('button', { name: 'Cancel order' });
+    await waitFor(() => expect(cancel).toBeEnabled());
+    fireEvent.click(cancel);
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 
     expect(screen.getByRole('heading', { name: 'ACME' })).toBeInTheDocument();
@@ -450,7 +453,9 @@ describe('CustomerPage', () => {
     // The order's own menu — the customer's «Actions for …» is in the header (WS-13 E11 E01).
     fireEvent.click(await within(await screen.findByTestId('customer-main')).findByRole('button', { name: /actions/i }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel order' }));
+    const cancel = await screen.findByRole('button', { name: 'Cancel order' });
+    await waitFor(() => expect(cancel).toBeEnabled());
+    fireEvent.click(cancel);
 
     expect(await screen.findByText(/could not refresh/i)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'ACME' })).toBeInTheDocument();

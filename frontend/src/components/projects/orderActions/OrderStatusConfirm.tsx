@@ -8,12 +8,12 @@ import { Button } from '../../Button';
 import { WorkshopDialog } from '../../workshop/WorkshopDialog';
 import type { OrderRef } from './orderRef';
 
-export type OrderConfirmKind = 'cancel' | 'reopen' | 'delete';
+export type OrderConfirmKind = 'reopen' | 'delete';
 
 /**
- * The confirmations of an order's lifecycle (WS-13 E6 B05, F27 for the order): the
- * order named, what THIS action does to it, a dismiss and a primary named for the
- * action. A refusal stays in the dialog with the server's sentence — a 409 on
+ * Reopening and deleting an order (WS-13 E6 B05, F27 for the order; cancelling asks
+ * more – `CancelOrderDialog`): the order named, what THIS action does to it, a dismiss
+ * and a primary named for the action. A refusal stays in the dialog with the server's sentence — a 409 on
  * reopening says why and runs nothing after it (R01).
  *
  * `onDeleted` — set by a view that observes the order's own query (the detail): it
@@ -45,7 +45,7 @@ export function OrderStatusConfirm({
   const write = useMutation({
     mutationFn: async () => {
       if (kind === 'delete') await api.deleteOrder(order.id);
-      else await api.updateOrder(order.id, { status: kind === 'cancel' ? 'cancelled' : 'active' });
+      else await api.updateOrder(order.id, { status: 'active' });
     },
     onSuccess: () => {
       if (kind === 'delete') {
@@ -59,7 +59,7 @@ export function OrderStatusConfirm({
         showToast(t('orders.toast.deleted'));
       } else {
         invalidateOrderViews(queryClient, { orderId: order.id });
-        showToast(t(kind === 'cancel' ? 'orders.toast.cancelled' : 'orders.toast.reopened'));
+        showToast(t('orders.toast.reopened'));
       }
       onClose();
     },
@@ -74,13 +74,11 @@ export function OrderStatusConfirm({
   }, [write.isError, write.error, primaryId]);
 
   const body =
-    kind === 'cancel'
-      ? t('orders.confirm.cancelBody')
-      : kind === 'delete'
-        ? t('orders.confirm.deleteBody')
-        : order.status === 'completed'
-          ? t('orders.confirm.reopenCompletedBody')
-          : t('orders.confirm.reopenCancelledBody');
+    kind === 'delete'
+      ? t('orders.confirm.deleteBody')
+      : order.status === 'completed'
+        ? t('orders.confirm.reopenCompletedBody')
+        : t('orders.confirm.reopenCancelledBody');
 
   return (
     <WorkshopDialog
@@ -93,7 +91,7 @@ export function OrderStatusConfirm({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={write.isPending}>
-            {t(kind === 'cancel' ? 'orders.confirm.cancelNo' : 'common.cancel')}
+            {t('common.cancel')}
           </Button>
           <Button
             id={primaryId}
@@ -114,9 +112,6 @@ export function OrderStatusConfirm({
     >
       {/* The mockup's confirmation body is the secondary text colour (`.m-confirm`). */}
       <p className="text-sm text-bambu-gray-light">{body}</p>
-      {kind === 'cancel' && order.drukarmy_request_id != null && (
-        <p className="mt-2 text-sm text-bambu-gray-light">{t('orders.confirm.cancelDrukarmy')}</p>
-      )}
     </WorkshopDialog>
   );
 }

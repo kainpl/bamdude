@@ -15,8 +15,9 @@ rather than looped, why its ``IN`` lists are chunked, and why its parity with
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -127,7 +128,8 @@ class PartFigures:
 
     ``already_banked`` is Σ ``surplus_banked`` for this (line, part) and
     ``bankable`` the part of the surplus still to move — one computation, read
-    by the button's gate and by the button itself (Ruling 30).
+    by the button's gate and by the button itself (Ruling 30). A cancelled order
+    wants nothing, so its surplus is everything it has left (:func:`left_over`).
 
     ``usable`` is what the prints made; ``kept`` is what of it the order still
     holds. What went to free stock lies on a shelf for whoever comes first, so it
@@ -314,6 +316,9 @@ class OrderContext:
     # ``(line_id, part_id) → parts written off`` of the parts lines (spec
     # workshop-order-issue-followups, rule 47) — made again. Empty for a hand-built context.
     written_off_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
+    # ``(line_id, part_id) → parts received`` of the parts lines — each line's own
+    # counter, off the same read as the write-offs (:func:`order_parts`).
+    received_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     # ``line_id → pending queue rows on that line`` and the rows under the order
     # with no line, both tiers summed (an auto row already handed to a printer
     # item is counted through that item — ``queued_yield_by_line``'s rule).
@@ -328,6 +333,77 @@ class OrderContext:
     used_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     made_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     extra_received_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
+
+    def object_of(self, part_id: int) -> int:
+        """One number for the parts that name one printed object: the prints of the order that two of its
+        products count, each under a part of its own, are the same pieces. What the order has and what it
+        used is summed by it, or a print moved from the line of one to the line of the other would be
+        there twice. Only a print says so: a plate the two share does not, for a part of the same name
+        may come to each from a file of its own."""
+        return self._objects.get(part_id, part_id)
+
+    def parts_named(self, archive: PrintArchive, name_key: str) -> list[int]:
+        """The parts that object of the print answers for: of the products its plate belongs to, and of the
+        line it is filed under."""
+        product_ids = products_for_print(
+            self.plate_product,
+            self.whole_file_product,
+            library_file_id=archive.library_file_id,
+            plate_index=archive.plate_index,
+        )
+        home = [line.product_id for line in self.lines if line.id == archive.project_line_id]
+        named = (self._part_indexes.get(product_id, {}).get(name_key) for product_id in {*product_ids, *home})
+        return sorted(part.id for part in named if part is not None)
+
+    def objects_of_rows(self) -> dict[int, int | None]:
+        """``print_archive_parts.id → the object`` it answers for; None when no product of the order counts it."""
+        return {
+            row.id: next((self.object_of(part_id) for part_id in self.parts_named(archive, row.name_key)), None)
+            for archive in self.archives
+            for row in self.archive_parts_by_archive.get(archive.id, [])
+        }
+
+    @cached_property
+    def _part_indexes(self) -> dict[int, dict[str, ProductPart]]:
+        return {product_id: part_index(parts) for product_id, parts in self.parts_by_product.items()}
+
+    @cached_property
+    def _objects(self) -> dict[int, int]:
+        named: dict[int, int] = {}
+
+        def first(part_id: int) -> int:
+            while (known := named.get(part_id, part_id)) != part_id:
+                part_id = known
+            return part_id
+
+        for archive in self.archives if len(self.parts_by_product) > 1 else ():
+            if archive.status != _DONE:
+                continue
+            for row in self.archive_parts_by_archive.get(archive.id, []):
+                same = sorted({first(part_id) for part_id in self.parts_named(archive, row.name_key)})
+                for other in same[1:]:
+                    named[other] = same[0]
+        return {part_id: first(part_id) for part_id in named}
+
+    def refiled(self, archive_ids: Collection[int], line_id: int | None) -> OrderContext:
+        """The order as it would be with these prints under that line – None, under none."""
+        moving = set(archive_ids)
+        return replace(self, archives=[_FiledUnder(row, line_id) if row.id in moving else row for row in self.archives])
+
+    def without_line(self, line_id: int) -> OrderContext:
+        """The order as it would be with the line gone and its prints under none."""
+        left = self.refiled([row.id for row in self.archives if row.project_line_id == line_id], None)
+        return replace(left, lines=[line for line in self.lines if line.id != line_id])
+
+
+class _FiledUnder:
+    """A print as it would stand under another line. The row itself is not touched: a flush would write it."""
+
+    def __init__(self, archive: PrintArchive, line_id: int | None):
+        self._archive, self.project_line_id = archive, line_id
+
+    def __getattr__(self, name: str):
+        return getattr(self._archive, name)
 
 
 def composition_of(ctx: OrderContext, line: ProjectLine) -> Composition:
@@ -382,19 +458,32 @@ async def _load_reserved(
     return await line_ledger_reads(db, line_ids, per_by_line_part)
 
 
-async def _load_written_off_parts(db: AsyncSession, line_ids: Sequence[int]) -> dict[tuple[int, int], int]:
-    """``(line_id, part_id) → written_off`` of the parts lines among ``line_ids`` — one read
-    (spec workshop-order-issue-followups, rule 47). A reader: only ``part_stock`` writes it."""
-    out: dict[tuple[int, int], int] = {}
-    ids = sorted(set(line_ids))
+async def _load_part_counters(
+    db: AsyncSession, lines: Sequence[ProjectLine]
+) -> tuple[dict[tuple[int, int], int], dict[tuple[int, int], int]]:
+    """``(written off, received)`` by ``(line_id, part_id)`` — one read. The write-offs are of the
+    parts lines and of the lines with extras (spec workshop-order-issue-followups, rule 47), the
+    receipts of the parts lines only: a product line's are its units, and its extras' come from
+    :func:`_load_extra_receipts`. A reader: only ``part_stock`` writes them."""
+    written_off: dict[tuple[int, int], int] = {}
+    received: dict[tuple[int, int], int] = {}
+    parts_lines = {line.id for line in lines if line.mode == "parts"}
+    ids = sorted(parts_lines | {line.id for line in lines if line.extra_percentages})
     for start in range(0, len(ids), IN_CHUNK):
         rows = await db.execute(
-            select(ProjectLinePartStock.line_id, ProjectLinePartStock.part_id, ProjectLinePartStock.written_off).where(
-                ProjectLinePartStock.line_id.in_(ids[start : start + IN_CHUNK]), ProjectLinePartStock.written_off > 0
-            )
+            select(
+                ProjectLinePartStock.line_id,
+                ProjectLinePartStock.part_id,
+                ProjectLinePartStock.written_off,
+                ProjectLinePartStock.received,
+            ).where(ProjectLinePartStock.line_id.in_(ids[start : start + IN_CHUNK]))
         )
-        out.update({(line_id, part_id): n for line_id, part_id, n in rows.all()})
-    return out
+        for line_id, part_id, off, got in rows.all():
+            if off:
+                written_off[(line_id, part_id)] = off
+            if got and line_id in parts_lines:
+                received[(line_id, part_id)] = got
+    return written_off, received
 
 
 async def _load_extra_receipts(db: AsyncSession, lines: Sequence[ProjectLine]) -> dict[tuple[int, int], int]:
@@ -502,9 +591,7 @@ async def load_order_context(db: AsyncSession, project_id: int) -> OrderContext 
     }
     configs, defaults, compositions = await _load_configs(db, lines, products)
     reads = await _load_reserved(db, [line.id for line in lines], per_by_line(compositions))
-    written_off = await _load_written_off_parts(
-        db, [line.id for line in lines if line.mode == "parts" or line.extra_percentages]
-    )
+    written_off, received = await _load_part_counters(db, lines)
     extra_received = await _load_extra_receipts(db, lines)
     queued = (await _load_queued(db, [project_id])).get(project_id, {})
     return OrderContext(
@@ -524,6 +611,7 @@ async def load_order_context(db: AsyncSession, project_id: int) -> OrderContext 
         extra_received_by_line_part=extra_received,
         banked_by_line_part=reads.banked_by_part,
         written_off_by_line_part=written_off,
+        received_by_line_part=received,
         queued_by_line={lid: n for lid, n in queued.items() if lid is not None},
         queued_unfiled=queued.get(None, 0),
         config_by_line=configs,
@@ -717,14 +805,14 @@ def line_accepts_materials(line: ProjectLine, materials: set[str]) -> bool:
 
 
 def row_quantity(row: PrintArchivePart, status: str) -> int:
-    """A completed row hands over what came out good; a running one its full count.
+    """A completed row hands over what came out good and is not used yet; a running one its full count.
 
     Public because the order-less credit in ``part_stock`` asks the same
     question of the same rows: what a finished plate actually put on a shelf is
     what a finished plate would have put against a line.
     """
     if status == _DONE:
-        return max(0, (row.quantity or 0) - (row.defective or 0))
+        return max(0, (row.quantity or 0) - (row.defective or 0) - (row.used or 0))
     return row.quantity or 0
 
 
@@ -756,6 +844,8 @@ class PartAttribution:
     line_id: int
     part_id: int
     quantity: int
+    #: The print's own row of the object.
+    row_id: int
 
 
 def attribute(
@@ -789,14 +879,14 @@ def attribute(
         )
         for line in ctx.lines
     }
-    indexes = {pid: part_index(parts) for pid, parts in ctx.parts_by_product.items()}
+    indexes = ctx._part_indexes
     by_part_id = {line_id: {pf.part_id: pf for pf in figs.parts} for line_id, figs in figures.items()}
     line_by_id = {line.id: line for line in ctx.lines}
 
-    def award(archive: PrintArchive, line: ProjectLine, pf: PartFigures, quantity: int) -> None:
+    def award(archive: PrintArchive, row: PrintArchivePart, line: ProjectLine, pf: PartFigures, quantity: int) -> None:
         _award(pf, archive.status, quantity)
         if part_attributions is not None and quantity and archive.status == _DONE:
-            part_attributions.append(PartAttribution(archive.id, line.id, pf.part_id, quantity))
+            part_attributions.append(PartAttribution(archive.id, line.id, pf.part_id, quantity, row.id))
 
     def counted(line: ProjectLine, name_key: str) -> PartFigures | None:
         """This line's figures for that object, or None when its product does not
@@ -902,7 +992,7 @@ def attribute(
                     pf = spare(ln, row.name_key)
                     if pf is not None:
                         if quantity:
-                            award(archive, ln, pf, quantity)
+                            award(archive, row, ln, pf, quantity)
                             fed.add(ln.id)
                             if pooled and archive.status == _DONE and redistributable_to is not None:
                                 redistributable_to.add(ln.id)
@@ -916,13 +1006,13 @@ def attribute(
                 give = min(quantity, _room(pf, archive.status, wanted))
                 if not give:
                     continue
-                award(archive, line, pf, give)
+                award(archive, row, line, pf, give)
                 quantity -= give
                 fed.add(line.id)
                 if not quantity:
                     break
             if quantity:
-                award(archive, takers[0][0], takers[0][1], quantity)
+                award(archive, row, takers[0][0], takers[0][1], quantity)
                 fed.add(takers[0][0].id)
         return fed
 
@@ -995,7 +1085,177 @@ def attribute(
     apply_figures(ctx, figures)
     for figs in figures.values():
         _finish(figs)
+    _settle_bankable(ctx, figures)
     return figures, other
+
+
+def _balance_by_line_part(
+    ctx: OrderContext, figures: Mapping[int, LineFigures]
+) -> tuple[dict[tuple[int, int], int], dict[tuple[int, int], int]]:
+    """``(kept, received)`` by ``(line_id, part_id)``: the good parts the line's prints made less
+    what it gave to free stock – below zero for a line whose prints were moved away since – and
+    what it received of its own prints (a product line – ``received × per`` and its extras; a
+    parts line – its counter).
+
+    Read off the context, not off the figures alone: a line gave away or received a part its
+    configuration does not name any more all the same."""
+    kept: dict[tuple[int, int], int] = defaultdict(int)
+    received: dict[tuple[int, int], int] = defaultdict(int, ctx.received_by_line_part)
+    parts_lines = {line.id for line in ctx.lines if line.mode == "parts"}
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            kept[(line.id, pf.part_id)] += pf.usable
+            if line.mode != "parts" and pf.per > 0:
+                received[(line.id, pf.part_id)] += max(0, (line.received or 0) * pf.per - pf.stock_used_qty)
+    for key, given in ctx.banked_by_line_part.items():
+        kept[key] -= given
+    for key, made in ctx.made_by_line_part.items():
+        if key[0] not in parts_lines:
+            received[key] += made
+    return kept, received
+
+
+def order_parts(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> tuple[dict[int, int], dict[int, int]]:
+    """``(kept, received)`` per object (``OrderContext.object_of``) over the WHOLE order: the good
+    parts its prints made and did not give to free stock, and the parts its lines already received.
+
+    Receiving is capped by the order's prints, not by a line's share of them (final
+    review C2): ``attribute`` hands prints out by each line's remaining need, and that
+    share moves when a quantity, a take or a deletion changes the needs — a line's own
+    ``received`` stays where it was, so a per-line bound alone received one print twice."""
+    kept: dict[int, int] = defaultdict(int)
+    received: dict[int, int] = defaultdict(int)
+    by_line_kept, by_line_received = _balance_by_line_part(ctx, figures)
+    for (_line_id, part_id), n in by_line_kept.items():
+        kept[ctx.object_of(part_id)] += n
+    for (_line_id, part_id), n in by_line_received.items():
+        received[ctx.object_of(part_id)] += n
+    return kept, received
+
+
+def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tuple[int, int], int]:
+    """``(line_id, part_id) → pieces`` the order still has of its prints: good, not given to free
+    stock, not received (spec drukarmy-shipping, §6). Over an object's lines they add up to
+    ``max(0, kept − received)`` of :func:`order_parts`; only parts with a shelf, only what there is."""
+    return _shared_out(ctx, figures, lambda _pf, has: has)
+
+
+def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, int]:
+    """``print_archive_parts.id → pieces`` the order received or gave to free stock; with ``line_id``,
+    that line alone, before it is deleted.
+
+    The books name a line and a part, never a print, so this is a reading of them: a line used the
+    good parts of its own prints first, the oldest first, and what they do not cover came from the
+    order's other prints. What no good part answers for was called defective after it was used: it is
+    written all the same, or the parts would be there once more when that turns out a mistake.
+
+    A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
+    only one of another line's product."""
+    awards: list[PartAttribution] = []
+    figures, _other = attribute(ctx, part_attributions=awards)
+    _kept, gone = _balance_by_line_part(ctx, figures)
+    for key, given in ctx.banked_by_line_part.items():
+        gone[key] += given
+    age = {archive.id: position for position, archive in enumerate(ctx.archives)}
+    awards.sort(key=lambda award: age[award.archive_id])
+    good = [Pieces(award.row_id, award.line_id, {award.part_id}, award.quantity) for award in awards]
+    hidden = not_awarded(ctx, awards)
+    used: dict[int, int] = defaultdict(int)
+    later = ctx if line_id is None else ctx.without_line(line_id)
+    then = later.objects_of_rows()
+    # What a print answers for once the line is gone, beyond what the lines that stay need of it.
+    spare: dict[int | None, int] = defaultdict(int)
+    for some in good + hidden:
+        spare[then[some.row_id]] += some.left
+    for (line, part_id), wanted in gone.items():
+        if line_id is not None and line != line_id:
+            spare[later.object_of(part_id)] -= wanted
+
+    def take(pieces: list[Pieces]) -> None:
+        for own in (True, False):
+            for (line, part_id), wanted in gone.items():
+                goes = line_id in (None, line)
+                for some in pieces:
+                    mine = some.line_id == line and part_id in some.part_ids
+                    if not (mine if own else ctx.object_of(part_id) in map(ctx.object_of, some.part_ids)):
+                        continue
+                    object_then = then[some.row_id]
+                    if not goes and object_then != later.object_of(part_id):
+                        continue
+                    taken = max(0, min(some.left, wanted, spare[object_then] if goes else wanted))
+                    some.left -= taken
+                    wanted -= taken
+                    if goes:
+                        spare[object_then] -= taken
+                        used[some.row_id] += taken
+                gone[(line, part_id)] = wanted
+
+    take(good)
+    if any(wanted > 0 for wanted in gone.values()):
+        take(hidden)
+    return {row_id: pieces for row_id, pieces in used.items() if pieces}
+
+
+@dataclass
+class Pieces:
+    """Pieces of one object of one print: whose they are, which parts they answer for, how many are left."""
+
+    row_id: int
+    line_id: int | None
+    part_ids: set[int]
+    left: int
+
+
+def not_awarded(ctx: OrderContext, awards: Sequence[PartAttribution]) -> list[Pieces]:
+    """The pieces of the order's prints that no line was given and nobody used: the defective, and after
+    them the good ones of a print no line counts any more."""
+    given: dict[int, int] = defaultdict(int)
+    for award in awards:
+        given[award.row_id] += award.quantity
+    defective, uncounted = [], []
+    for archive in ctx.archives:
+        for row in ctx.archive_parts_by_archive.get(archive.id, []) if archive.status == _DONE else ():
+            left = (row.quantity or 0) - (row.used or 0) - given[row.id]
+            parts = set(ctx.parts_named(archive, row.name_key))
+            there = uncounted if row_quantity(row, _DONE) > given[row.id] else defective
+            there.append(Pieces(row.id, archive.project_line_id, parts, left))
+    return defective + uncounted
+
+
+def _shared_out(
+    ctx: OrderContext, figures: Mapping[int, LineFigures], offer: Callable[[PartFigures, int], int]
+) -> dict[tuple[int, int], int]:
+    """What each line offers of what it has, less what other lines of the order owe.
+
+    A line owes when it received or gave away more than the prints it now has: they were filed to
+    another line since, and that line offers parts that are gone. ``offer`` is asked with the
+    line's figures and with what it has left."""
+    kept, received = _balance_by_line_part(ctx, figures)
+    owed: dict[int, int] = defaultdict(int)
+    for key in kept.keys() | received.keys():
+        owed[ctx.object_of(key[1])] += max(0, received.get(key, 0) - kept.get(key, 0))
+    out: dict[tuple[int, int], int] = {}
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            key = (line.id, pf.part_id)
+            offered = offer(pf, max(0, kept.get(key, 0) - received.get(key, 0))) if pf.shelf else 0
+            settled = min(offered, owed[ctx.object_of(pf.part_id)])
+            owed[ctx.object_of(pf.part_id)] -= settled
+            if offered > settled:
+                out[key] = offered - settled
+    return out
+
+
+def _settle_bankable(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> None:
+    """What the surplus action may move. An order that is on keeps what its lines ordered; a
+    cancelled one wants nothing, so everything it has left is its surplus."""
+    cancelled = ctx.project.status == "cancelled"
+    going = left_over(ctx, figures) if cancelled else _shared_out(ctx, figures, lambda pf, has: min(pf.bankable, has))
+    for line in ctx.lines:
+        for pf in figures[line.id].parts:
+            pf.bankable = going.get((line.id, pf.part_id), 0)
+            if cancelled:
+                pf.surplus = pf.already_banked + pf.bankable
 
 
 def procurement_figures(ctx: OrderContext) -> list[ProcurementFigures]:
@@ -1319,9 +1579,7 @@ async def batch_contexts(db: AsyncSession, project_ids: Sequence[int]) -> list[O
     configs, defaults, compositions = await _load_configs(db, all_lines, products)
     reads = await _load_reserved(db, [line.id for line in all_lines], per_by_line(compositions))
     reserved = reads.reserved_units
-    written_off_all = await _load_written_off_parts(
-        db, [line.id for line in all_lines if line.mode == "parts" or line.extra_percentages]
-    )
+    written_off_all, received_all = await _load_part_counters(db, all_lines)
     extra_received_all = await _load_extra_receipts(db, all_lines)
     # Same helper the per-order loader uses, so a list row and the page it opens
     # cannot disagree about what is waiting in either queue tier.
@@ -1359,6 +1617,7 @@ async def batch_contexts(db: AsyncSession, project_ids: Sequence[int]) -> list[O
                 extra_received_by_line_part={key: net for key, net in extra_received_all.items() if key[0] in line_ids},
                 banked_by_line_part={key: net for key, net in reads.banked_by_part.items() if key[0] in line_ids},
                 written_off_by_line_part={key: n for key, n in written_off_all.items() if key[0] in line_ids},
+                received_by_line_part={key: n for key, n in received_all.items() if key[0] in line_ids},
                 queued_by_line={lid: n for lid, n in queued.items() if lid is not None},
                 queued_unfiled=queued.get(None, 0),
                 config_by_line={line.id: configs[line.id] for line in lines},

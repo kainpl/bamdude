@@ -90,6 +90,15 @@ PRINT_IN_TRASH = {
     "message": "This print is in the trash – restore it before filing it under an order",
 }
 
+#: A print every good piece of which an order, or a line of it, received or gave to free stock
+#: before it was deleted (spec drukarmy-shipping, §6): they are finished goods, on the free shelf
+#: or with a customer, and the print has nothing left for another order.
+PRINT_USED = {
+    "error": "print_used",
+    "message": "Every part of this print is counted already: an order, or a line of it, that is gone now "
+    "received them or gave them to free stock",
+}
+
 
 @dataclass
 class OrderCandidate:

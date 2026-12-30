@@ -2539,7 +2539,8 @@ async def test_a_surplus_that_grows_later_banks_only_the_difference(committing_c
 @pytest.mark.asyncio
 async def test_a_cancelled_order_can_still_bank_its_surplus(committing_client, db_session, catalog):
     """The parts came off a bed regardless of what happened to the order, and
-    the ones from an order nobody will ship are the most worth keeping."""
+    the ones from an order nobody will ship are the most worth keeping – all
+    seven kits, the two it had asked for included."""
     project_id, _first, _second = await _two_lines(committing_client, catalog)
     for _ in range(7):
         await _completed_print(db_session, project_id, catalog["file"].id)
@@ -2547,7 +2548,7 @@ async def test_a_cancelled_order_can_still_bank_its_surplus(committing_client, d
     r = await committing_client.post(f"/api/v1/projects/{project_id}/bank-surplus")
 
     assert r.status_code == 200, r.text
-    assert {m["name"]: m["delta"] for m in r.json()["moved"]} == {"shade": 5, "arm": 10}
+    assert {m["name"]: m["delta"] for m in r.json()["moved"]} == {"shade": 7, "arm": 14}
 
 
 @pytest.mark.asyncio

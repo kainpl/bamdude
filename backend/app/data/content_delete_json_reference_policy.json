@@ -434,6 +434,11 @@
     "column": "filament_low_announced",
     "policy": "Global tray ids and tray identities of the Spoolman-bound slots already announced low (services/filament_low.py, m298): device facts, never local parent ids; the printer deletion owner removes the row."
   },
+  "drukarmy_products.sku_options": {
+    "table": "drukarmy_products",
+    "column": "sku_options",
+    "policy": "Local variant options the adopted SKU stood on: a deleted option is taken out and a deleted product empties it (drukarmy_catalog.detach_options / detach_product); not a content reference."
+  },
   "drukarmy_variants.options": {
     "table": "drukarmy_variants",
     "column": "options",
