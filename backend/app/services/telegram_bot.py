@@ -8,7 +8,8 @@ one polling session holding a bot for EVERY enabled provider — see
 
 import asyncio
 import logging
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from typing import Literal
 
 from aiogram import Bot, Dispatcher
@@ -39,7 +40,8 @@ logger = logging.getLogger(__name__)
 # the startup/shutdown hooks re-implemented. The price of the shared session —
 # any provider save reconnects every bot — is close to nil: Telegram re-serves
 # updates nobody confirmed, so a command from the second the restart takes
-# arrives after it, and a provider save is an operator's action, not a flow.
+# arrives after it (see ``_AWAY_AFTER``), and a provider save is an operator's
+# action, not a flow.
 _bots: dict[int, Bot] = {}  # provider id -> its bot, oldest provider first
 _bot_ids: dict[int, int] = {}  # Telegram bot account id (from get_me) -> provider id
 _dispatcher: Dispatcher | None = None
@@ -93,6 +95,54 @@ _RETRY_DELAYS = (5, 10, 20, 40, 60)  # seconds; the last one repeats
 _GET_ME_TIMEOUT = 15  # seconds; a start waits for this, and a missed answer is asked for again
 
 
+@dataclass
+class Missed:
+    """The updates that waited for a bot while it was away; none of them is carried out."""
+
+    update_ids: set[int] = field(default_factory=set)
+    told: set[int] = field(default_factory=set)  # the chats that have been told
+    complete: bool = False
+
+
+# Telegram keeps what is sent to a bot for a day and hands all of it over once the bot asks again.
+# A «Stop» pressed an hour ago would stop the print that runs now, so after a break this long nothing
+# of it is carried out and the chat is told once (``TelegramAuthMiddleware``). Measured here, by the
+# answers to the long poll, and never by a message's date: a button's press has none, and a small
+# computer's clock can be hours off until it has a network. Both survive a rebuilt session.
+_AWAY_AFTER = 60  # seconds without an answer, which otherwise comes every ten or so
+_FULL_ANSWER = 100  # updates Telegram hands over at a time; a full answer may have more behind it
+_answered_at: dict[int, float] = {}  # Telegram bot account id -> when its poll was last answered
+_missed: dict[int, Missed] = {}  # Telegram bot account id -> what waited during its last break
+
+
+def _is_behind(bot_id: int) -> bool:
+    """Whether what Telegram holds for the bot now has waited, for all we know, too long."""
+    missed = _missed.get(bot_id)
+    if missed is not None and not missed.complete:
+        return True
+    answered_at = _answered_at.get(bot_id)
+    # Never answered since BamDude started: nobody can say how long it was down.
+    return answered_at is None or time.monotonic() - answered_at >= _AWAY_AFTER
+
+
+def _note_missed(bot_id: int, updates: list) -> None:
+    missed = _missed.get(bot_id)
+    if missed is None or missed.complete:
+        if not updates:
+            return  # nothing waited, and the last pile may still be on its way through the handlers
+        missed = _missed[bot_id] = Missed()
+    missed.update_ids.update(update.update_id for update in updates)
+    missed.complete = len(updates) < _FULL_ANSWER
+    if missed.complete:
+        logger.info("%d Telegram update(s) had waited for the bot and are not carried out", len(missed.update_ids))
+
+
+def missed_while_away(bot_id: int, update_id: int) -> Missed | None:
+    """The pile an update belongs to, or ``None`` for one that came while the bot was there."""
+    missed = _missed.get(bot_id)
+    return missed if missed is not None and update_id in missed.update_ids else None
+
+
 def _status_of(error: Exception) -> BotStatus:
     """What an answer of Telegram, or the lack of one, says about the bot."""
     # The first line: an answer that is no JSON (a proxy's page) is quoted whole below it.
@@ -106,17 +156,27 @@ def _status_of(error: Exception) -> BotStatus:
 
 
 def _observe_updates(provider_id: int):
-    """A request middleware: the long poll's own outcome is the running bot's status."""
+    """A request middleware: the long poll's own outcome is the running bot's status.
+
+    After a break the first question is asked without waiting: what is answered at once was sent
+    before it, and what comes later is somebody pressing a button now.
+    """
 
     async def observe(make_request, bot, method):
         if not isinstance(method, GetUpdates):
             return await make_request(bot, method)
+        behind = _is_behind(bot.id)
+        if behind:
+            method = method.model_copy(update={"timeout": 0})  # aiogram asks with the one object throughout
         try:
             response = await make_request(bot, method)
         except Exception as e:
             if _bots.get(provider_id) is bot:
                 _statuses[provider_id] = _status_of(e)
             raise
+        if behind:
+            _note_missed(bot.id, response)
+        _answered_at[bot.id] = time.monotonic()
         if _bots.get(provider_id) is bot:
             _statuses[provider_id] = BotStatus("running")
         return response
@@ -539,11 +599,13 @@ async def _run_polling(dispatcher: Dispatcher, bots: list[Bot]) -> None:
 
     ``start_polling`` runs a long-poll task per bot inside this one task and
     dispatches every update through the same router tree, handing the handler
-    the bot it arrived on. Two things end it: cancelling this task, and
-    ``dispatcher.stop_polling()``, which ends every bot of the session at
-    once. ``_stop_locked`` does both — the cancel first, which is why the
-    ``stop_polling()`` after it usually reports "Polling is not started", and
-    why that answer is tolerated there.
+    the bot it arrived on. ``dispatcher.stop_polling()`` is what ends it, for
+    every bot of the session at once. ⚠️ Cancelling this task does not: aiogram
+    waits for its long polls with ``asyncio.wait``, which leaves them running
+    when it is cancelled, and closing their HTTP sessions only makes them open
+    new ones a second later. Such a leftover polls the same token as the next
+    session and swallows part of its commands. ``_stop_locked`` cancels only
+    after that, for a task aiogram has not begun yet.
 
     A lost network does not end it: aiogram repeats ``getUpdates`` until it is
     answered. What does is the ``getMe`` it opens a session with — it is not
@@ -604,6 +666,18 @@ async def _stop_locked() -> None:
 
     clear_completion_drafts(set(bots))
 
+    if dispatcher is not None:
+        # First, because it is the only thing that ends aiogram's long polls (see
+        # ``_run_polling``). It raises RuntimeError("Polling is not started")
+        # when there is nothing to end: the session is not open yet, or it ended
+        # by itself. Tolerate that case; any other RuntimeError still surfaces.
+        try:
+            await dispatcher.stop_polling()
+        except RuntimeError as e:
+            if "not started" not in str(e).lower():
+                raise
+            logger.debug("stop_polling() reported polling already stopped - ignoring")
+
     if task is not None and not task.done():
         task.cancel()
         try:
@@ -617,19 +691,6 @@ async def _stop_locked() -> None:
             current = asyncio.current_task()
             if current is not None and current.cancelling():
                 raise
-
-    if dispatcher is not None:
-        # aiogram's stop_polling() raises RuntimeError("Polling is not started")
-        # when polling already stopped - which is exactly our state after the
-        # cancel above, or if an earlier TelegramNetworkError tore the poller
-        # down on its own. Tolerate that case; any other RuntimeError still
-        # surfaces.
-        try:
-            await dispatcher.stop_polling()
-        except RuntimeError as e:
-            if "not started" not in str(e).lower():
-                raise
-            logger.debug("stop_polling() reported polling already stopped - ignoring")
 
     # Detach the module-level router singletons so the next Dispatcher can
     # re-attach them, close the session, and leave the globals empty — the
