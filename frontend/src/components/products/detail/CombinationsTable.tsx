@@ -27,6 +27,8 @@ const TABS: Tab[] = ['available', 'unavailable'];
  * Every combination of the product's variant options, and whether an order can take it (spec
  * product-part-variant-combinations п. 24): a column per group, then «State» — available, or one
  * sentence per reason (a value no part of the kit names, a printed part with no sliced source).
+ * An available row names the options nothing is made for (`notes`): they close nothing while their
+ * group is not marked, and «available» alone hid it (owner, 2026-12-29).
  *
  * ⚠️ The server decides, counts and pages (`GET /products/{id}/combinations`); this table only
  * composes the sentences (`partBinding.reasonText`). The columns are read off the answer itself, so
@@ -95,6 +97,7 @@ export function CombinationsTable({ product }: { product: Pick<Product, 'id' | '
   } else {
     const items = data?.items ?? [];
     const head = items[0]?.choices ?? [];
+    const noted = items.some((item) => (item.notes ?? []).length > 0);
     body = (
       <div className={state === 'transition' ? 'opacity-60' : undefined} aria-busy={state === 'transition' || undefined}>
         {state === 'refresh-failed' && <RefreshFailedNote onRetry={() => query.refetch()} />}
@@ -147,7 +150,14 @@ export function CombinationsTable({ product }: { product: Pick<Product, 'id' | '
                     ))}
                     <td className={CELL}>
                       {item.available ? (
-                        <span className="text-xs text-bambu-green">{t('products.combinations.available')}</span>
+                        <>
+                          <span className="block text-xs text-bambu-green">{t('products.combinations.available')}</span>
+                          {(item.notes ?? []).map((note, index) => (
+                            <span key={index} className={`block text-xs ${AMBER}`}>
+                              {reasonText(t, note)}
+                            </span>
+                          ))}
+                        </>
                       ) : (
                         item.reasons.map((reason, index) => (
                           <span key={index} className={`block text-xs ${AMBER}`}>
@@ -161,6 +171,11 @@ export function CombinationsTable({ product }: { product: Pick<Product, 'id' | '
               </tbody>
             </table>
           </div>
+        )}
+        {noted && (
+          <p data-testid="combination-notes-hint" className="mt-2 text-xs text-bambu-gray">
+            {t('products.combinations.notesHint', { mark: t('products.variantsDialog.requiresPart') })}
+          </p>
         )}
         {data && data.total > 0 && (
           <PaginationBar

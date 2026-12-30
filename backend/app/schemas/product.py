@@ -1055,11 +1055,14 @@ class CombinationChoiceOut(BaseModel):
 
 
 class CombinationOut(BaseModel):
-    """One combination of the table: a value of every group, in the groups' order."""
+    """One combination of the table: a value of every group, in the groups' order. ``notes`` –
+    of an available one: the options no part of its kit names (``option_without_part``) in
+    groups not marked «every value needs its own part»; they close nothing."""
 
     choices: list[CombinationChoiceOut]
     available: bool
     reasons: list[CombinationReasonOut] = []
+    notes: list[CombinationReasonOut] = []
 
 
 class ProductCombinationsOut(BaseModel):

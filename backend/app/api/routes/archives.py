@@ -74,6 +74,7 @@ from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRef
 from backend.app.services import (
     archive_listing,
     archive_outcome,
+    archive_parts,
     archive_total_cost,
     meter_watch,
     part_stock,
@@ -1686,17 +1687,18 @@ async def _update_archive_locked(
     if ("project_id" in fields and update_data.project_id != archive.project_id) or (
         "project_line_id" in fields and update_data.project_line_id != archive.project_line_id
     ):
+        from backend.app.services import order_filing
+
         await ensure_may_file_future(creds)
         target_project = update_data.project_id if "project_id" in fields else archive.project_id
+        # Out of its order it could be filed nowhere again, its own order included.
+        if target_project != archive.project_id and await archive_parts.used_up(db, archive.id):
+            raise HTTPException(409, detail=order_filing.PRINT_USED)
         if target_project is not None:
-            from backend.app.services import order_filing
-
             # The batch door's rule (WS-13 E13 V08): a print in the trash is not filed —
             # read under the print's lock, before anything is written.
             if archive.deleted_at is not None:
                 raise HTTPException(409, detail=order_filing.PRINT_IN_TRASH)
-            if archive.used_by_deleted_order:
-                raise HTTPException(409, detail=order_filing.PRINT_USED)
             await order_filing.resolve_link(db, target_project, None)
 
     # Filed under an order for the first time: whatever this print put on the
@@ -1726,6 +1728,17 @@ async def _update_archive_locked(
         from backend.app.services.order_recount import ensure_history_can_change
 
         await ensure_history_can_change(db, project_before, [archive])
+        if "project_id" not in fields or update_data.project_id == project_before:
+            from backend.app.services import order_fulfilment
+
+            # Locked since before the print, as for leaving below; asked again at no cost.
+            await order_fulfilment.lock_orders(db, [project_before])
+            try:
+                await order_fulfilment.ensure_prints_can_move(
+                    db, project_before, [archive.id], update_data.project_line_id
+                )
+            except order_fulfilment.FulfilmentError as e:
+                raise HTTPException(status_code=e.status, detail=str(e)) from e
     # A print whose output the order received onto its shelf stays with the order —
     # un-filing it, moving it to another order, or taking it out of ``completed`` (which
     # takes it out of the order's coverage, WS-13 E13 O09) would count those parts twice
@@ -2007,6 +2020,7 @@ async def count_archive_into_stock(
         raise HTTPException(404, "Archive not found")
     # The archive held before the parts (G03 B, A29): the request's transaction ends, then its write scope and row;
     # the visibility and both 409 conditions are read under that lock.
+    from backend.app.services import order_filing
     from backend.app.services.archive_write_scope import archive_write_scope, load_active_archive_for_write
 
     await db.commit()
@@ -2014,7 +2028,9 @@ async def count_archive_into_stock(
         archive = _ensure_archive_visible(await load_active_archive_for_write(db, archive_id), current_user, reads_all)
         if archive.project_id is not None:
             raise HTTPException(409, "This print is filed under an order – its parts are counted there")
-        if archive.used_by_deleted_order or await part_stock.unfiled_credit_net(db, archive.id) > 0:
+        if await archive_parts.used_up(db, archive.id):
+            raise HTTPException(409, order_filing.PRINT_USED["message"])
+        if await part_stock.unfiled_credit_net(db, archive.id) > 0:
             raise HTTPException(409, "This print has already been counted into stock")
 
         try:

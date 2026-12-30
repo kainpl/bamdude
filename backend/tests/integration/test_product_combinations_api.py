@@ -161,6 +161,55 @@ async def test_table_filters_by_state_and_counts_both_kinds(async_client, jar): 
     assert (await async_client.get(f"{_table_url(jar.id)}?state=some")).status_code == 422
 
 
+@pytest.fixture
+async def lamp(db_session):
+    """Two groups, a sliced base in every kit. «Shade» round / square: the round shade alone has
+    a part, sliced. «Dimmer» no / yes: a knob on «yes». «Colour»: no part belongs to it."""
+    product = Product(name="Lamp")
+    db_session.add(product)
+    await db_session.flush()
+    (shade, (round_, square)), (dimmer, (no, yes)), _colour = await _groups(
+        db_session, product.id, [("Shade", ["round", "square"]), ("Dimmer", ["no", "yes"]), ("Colour", ["white"])]
+    )
+    base = ProductPart(product_id=product.id, kind="printed", name="base", name_key="base", qty_per_unit=1)
+    parts = [bind(base)]
+    for name, option in (("round shade", round_), ("knob", yes)):
+        part = ProductPart(product_id=product.id, kind="printed", name=name, name_key=name, qty_per_unit=1)
+        parts.append(bind(part, option))
+    db_session.add_all(parts)
+    await db_session.flush()
+    await slice_parts(db_session, product.id, parts)
+    await db_session.commit()
+    return SimpleNamespace(id=product.id, shade=shade.id, dimmer=dimmer.id, base=parts[0].id)
+
+
+def _missing(group: str, option: str) -> dict:
+    return {"code": "option_without_part", "group": group, "option": option, "part": None}
+
+
+@pytest.mark.asyncio
+async def test_an_available_combination_says_which_option_has_no_part(async_client, db_session, lamp):
+    """An unmarked group closes nothing, but «available» alone hid that nothing was made for the
+    option yet. A group no part belongs to has nothing to say."""
+    items = (await async_client.get(_table_url(lamp.id))).json()["items"]
+    assert [(_names(i)[:2], i["available"], i["reasons"], i["notes"]) for i in items] == [
+        (("round", "no"), True, [], [_missing("Dimmer", "no")]),
+        (("round", "yes"), True, [], []),
+        (("square", "no"), True, [], [_missing("Shade", "square"), _missing("Dimmer", "no")]),
+        (("square", "yes"), True, [], [_missing("Shade", "square")]),
+    ]
+    # Marked, the same lack is the reason that closes it – said once, never as a note as well.
+    (await db_session.get(ProductVariantGroup, lamp.shade)).requires_part = True
+    await db_session.commit()
+    items = (await async_client.get(_table_url(lamp.id))).json()["items"]
+    assert [(i["available"], i["reasons"], i["notes"]) for i in items] == [
+        (True, [], [_missing("Dimmer", "no")]),
+        (True, [], []),
+        (False, [_missing("Shade", "square")], []),
+        (False, [_missing("Shade", "square")], []),
+    ]
+
+
 @pytest.mark.asyncio
 async def test_a_table_too_large_to_count_is_answered_unfiltered(async_client, six_by_five):
     body = (await async_client.get(f"{_table_url(six_by_five.id)}?state=unavailable&page_size=10")).json()

@@ -38,7 +38,7 @@ Read the release the slicer-api sidecar runs, byte for byte, then extract it. Fr
         src/libslic3r src/slic3r/GUI/Tab.cpp | tar -x -C <dir>
     python scripts/extract_slicer_filament_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
 
-(OrcaSlicer: tag ``v2.5.4``, ``--out frontend/src/data/slicer/orcaslicer``.) Then regenerate the
+(OrcaSlicer: tag ``v2.5.5``, ``--out frontend/src/data/slicer/orcaslicer``.) Then regenerate the
 translations with ``scripts/sync_slicer_translations.py --kind filament``.
 
 Prints what it could not read for review; never writes anything but ``--out``.

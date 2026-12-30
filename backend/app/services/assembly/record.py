@@ -45,6 +45,7 @@ class LayoutInput:
     centre: bool
     split_plates: bool
     long_search: bool = False
+    straighten: bool = False  # absent in older records, which were laid out without it
 
 
 @dataclass(frozen=True)
@@ -160,8 +161,16 @@ def load(data: bytes) -> AssemblyRecord:
     long_search = layout_raw.get("long_search", False)
     if not isinstance(long_search, bool):
         raise _fail("the search flag is wrong")
+    straighten = layout_raw.get("straighten", False)
+    if not isinstance(straighten, bool):
+        raise _fail("the straightening flag is wrong")
     layout = LayoutInput(
-        float(spacing), layout_raw["rotation_step"], layout_raw["centre"], layout_raw["split_plates"], long_search
+        float(spacing),
+        layout_raw["rotation_step"],
+        layout_raw["centre"],
+        layout_raw["split_plates"],
+        long_search,
+        straighten,
     )
 
     plates = []

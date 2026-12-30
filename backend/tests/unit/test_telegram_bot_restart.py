@@ -25,6 +25,18 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
+from aiogram.methods import GetMe
+
+
+def _refusal() -> TelegramUnauthorizedError:
+    """Telegram answered, and does not know the token."""
+    return TelegramUnauthorizedError(method=GetMe(), message="Unauthorized")
+
+
+def _no_network() -> TelegramNetworkError:
+    """Nobody answered: a server that came up before its router did."""
+    return TelegramNetworkError(method=GetMe(), message="ClientConnectorDNSError: Cannot connect to host")
 
 
 @pytest.mark.asyncio
@@ -61,7 +73,7 @@ async def test_start_failure_detaches_routers_so_next_start_succeeds(monkeypatch
         m.session.close = AsyncMock()
         # First instance fails get_me(); subsequent succeed.
         if not bot_instances:
-            m.get_me = AsyncMock(side_effect=Exception("Unauthorized: invalid token"))
+            m.get_me = AsyncMock(side_effect=_refusal())
         else:
             me = MagicMock()
             me.username = "bamdude_test_bot"
@@ -186,6 +198,7 @@ class _TelegramHarness:
     def __init__(self, tb):
         self.tb = tb
         self._real_dispatcher = tb.Dispatcher
+        self.real_run_polling = tb._run_polling
         self.bots: list[MagicMock] = []
         self.dispatchers: list = []
         self.pollers: list[asyncio.Task] = []
@@ -194,6 +207,8 @@ class _TelegramHarness:
         self.polled: list[tuple] = []
         # Tokens whose ``get_me`` raises: a bot that will not answer.
         self.bad_tokens: set[str] = set()
+        # Tokens nobody answers for: no network yet, or Telegram is down.
+        self.offline_tokens: set[str] = set()
         # Never set while a test body runs: the fake pollers stay alive so the
         # test can count them. Released in teardown.
         self.release = asyncio.Event()
@@ -218,13 +233,15 @@ class _TelegramHarness:
         me.username = f"bamdude_test_bot_{me.id}"
         me.full_name = "BamDude Test"
 
-        async def _get_me():
+        async def _get_me(request_timeout=None):  # noqa: ARG001
             if self.get_me_gate is not None:
                 await self.get_me_gate.wait()
             else:
                 await asyncio.sleep(0)
             if token in self.bad_tokens:
-                raise RuntimeError("Unauthorized: invalid token")
+                raise _refusal()
+            if token in self.offline_tokens:
+                raise _no_network()
             return me
 
         bot.get_me = _get_me
@@ -278,16 +295,22 @@ async def tg(monkeypatch):
     monkeypatch.setattr(tb, "Dispatcher", harness.make_dispatcher)
     monkeypatch.setattr(tb, "_run_polling", harness.run_polling)
 
+    monkeypatch.setattr(tb, "_RETRY_DELAYS", (0.01,))
+
     tb._bots.clear()
     tb._bot_ids.clear()
+    tb._statuses.clear()
+    tb._unreached.clear()
     tb._dispatcher = None
     tb._polling_task = None
+    tb._retry_task = None
 
     yield harness
 
     harness.release.set()
     if harness.get_me_gate is not None:
         harness.get_me_gate.set()
+    await tb._cancel_retry()
     # Cancel in rounds: one of these fakes ignores its first cancel on purpose,
     # so a single ``gather`` would wait on it for as long as it chooses to sleep.
     for _ in range(3):
@@ -301,6 +324,8 @@ async def tg(monkeypatch):
         tb._detach_sub_routers(dispatcher)
     tb._bots.clear()
     tb._bot_ids.clear()
+    tb._statuses.clear()
+    tb._unreached.clear()
     tb._dispatcher = None
     tb._polling_task = None
 
@@ -520,8 +545,6 @@ async def test_a_token_that_will_not_answer_takes_only_its_own_provider_out(tg, 
     """A stale token pasted into one provider must not cost the farm its working bot."""
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:A"), (2, "222:BAD"), (3, "333:C")))
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
     tg.bad_tokens.add("222:BAD")
 
     await tb.start_telegram_bot()
@@ -530,7 +553,7 @@ async def test_a_token_that_will_not_answer_takes_only_its_own_provider_out(tg, 
     assert list(tb._bots) == [1, 3]
     assert len(tg.alive_pollers) == 1
     assert tg.polled[-1] == (tg.bots[0], tg.bots[2])
-    assert recorded.await_args.args[0] == 2, "the failure is written where the operator sees it"
+    assert tb.bot_status(2).state == "refused", "the card and the review of the channels read it"
     tg.bots[1].session.close.assert_awaited(), "the bot that never started does not keep a session"
 
 
@@ -538,21 +561,18 @@ async def test_two_providers_behind_one_token_start_one_bot(tg, monkeypatch):
     """The backstop: one token is one bot, and polling it twice is a 409 from Telegram."""
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:SAME"), (2, "111:SAME"), (3, "333:C")))
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
 
     await tb.start_telegram_bot()
     await _settle()
 
     assert list(tb._bots) == [1, 3], "the older row polls the shared token"
-    assert recorded.await_args.args[0] == 2
-    assert "already polled" in recorded.await_args.args[1]
+    assert tb.bot_status(2).state == "conflict"
+    assert "already polled" in tb.bot_status(2).error
 
 
 async def test_no_bot_at_all_starts_no_session(tg, monkeypatch):
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:BAD"), (2, "222:BAD2")))
-    monkeypatch.setattr(tb, "_record_provider_error", AsyncMock())
     tg.bad_tokens.update({"111:BAD", "222:BAD2"})
 
     await tb.start_telegram_bot()
@@ -587,3 +607,179 @@ async def test_stopping_closes_every_bot_of_the_session(tg, monkeypatch):
     for bot in tg.bots:
         bot.session.close.assert_awaited()
     assert tb._bots == {} and tb._bot_ids == {}
+
+
+# ---------------------------------------------------------------------------
+# A bot nobody answered for is tried again, and so is a session that died.
+#
+# ``get_me()`` was asked once, at start. A server that came up before its
+# router did got no answer, started no bot and never asked again: notifications
+# went on by the direct route, so nothing looked broken, while every button
+# pressed in the bot was left without an answer until BamDude was restarted.
+# ---------------------------------------------------------------------------
+
+
+async def _until(condition, timeout: float = 3.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def test_a_bot_nobody_answered_for_at_start_runs_once_telegram_answers(tg):
+    tb = tg.tb
+    tg.offline_tokens.add("123:AAfake")
+
+    await tb.start_telegram_bot()
+    assert tb.get_bot(1) is None
+    assert tb.bot_status(1).state == "connecting"
+    assert "Cannot connect" in tb.bot_status(1).error
+
+    built = len(tg.bots)
+    await _until(lambda: len(tg.bots) >= built + 3)  # asked again and again, still nobody there
+    assert tb.get_bot(1) is None and tg.alive_pollers == []
+    for bot in tg.bots[:built]:
+        bot.session.close.assert_awaited()
+
+    tg.offline_tokens.clear()
+    await _until(lambda: tg.alive_pollers)
+    assert len(tg.alive_pollers) == 1
+    assert tb.get_bot(1) is not None
+    assert tb.bot_status(1) == tb.BotStatus("running")
+    await _until(lambda: tb._retry_task.done())  # nothing left to try
+
+
+async def test_a_refused_token_is_not_tried_again(tg, monkeypatch):
+    tb = tg.tb
+    tg.bad_tokens.add("123:AAfake")
+
+    await tb.start_telegram_bot()
+
+    assert tb._retry_task is None
+    assert tb.bot_status(1).state == "refused"
+
+
+async def test_a_token_found_refused_while_trying_again_ends_the_tries(tg, monkeypatch):
+    tb = tg.tb
+    tg.offline_tokens.add("123:AAfake")
+    await tb.start_telegram_bot()
+
+    tg.bad_tokens.add("123:AAfake")  # the network is back, and Telegram does not know the token
+    await _until(lambda: tb._retry_task.done())
+
+    assert tb.bot_status(1).state == "refused"
+    assert "Unauthorized" in tb.bot_status(1).error
+    assert tb.get_bot(1) is None
+
+
+async def test_the_bots_that_run_are_left_alone_while_another_is_tried_again(tg, monkeypatch):
+    tb = tg.tb
+    monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:A"), (2, "222:B")))
+    tg.offline_tokens.add("222:B")
+
+    await tb.start_telegram_bot()
+    await _settle()
+    first_bot, built = tb.get_bot(1), len(tg.bots)
+    await _until(lambda: len(tg.bots) >= built + 3)
+    assert tb.get_bot(1) is first_bot and len(tg.pollers) == 1, "the healthy session was not rebuilt for a try"
+    assert (tb.bot_status(1).state, tb.bot_status(2).state) == ("running", "connecting")
+
+    tg.offline_tokens.clear()
+    await _until(lambda: tb.get_bot(2) is not None and tg.alive_pollers and len(tg.polled[-1]) == 2)
+    assert len(tg.alive_pollers) == 1, "one session holds both"
+
+
+async def test_a_malformed_token_takes_only_its_own_provider_out(tg, monkeypatch):
+    """aiogram refuses such a token in the ``Bot`` constructor, before any request."""
+    from aiogram.utils.token import TokenValidationError
+
+    tb = tg.tb
+    monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "no-colon"), (2, "222:B")))
+
+    def make_bot(*args, **kwargs):
+        if ":" not in kwargs["token"]:
+            raise TokenValidationError("Token is invalid!")
+        return tg.make_bot(*args, **kwargs)
+
+    monkeypatch.setattr(tb, "Bot", make_bot)
+
+    await tb.start_telegram_bot()
+    await _settle()
+
+    assert list(tb._bots) == [2] and len(tg.alive_pollers) == 1
+    assert tb.bot_status(1).state == "refused"
+
+
+async def test_a_session_that_died_on_its_own_is_built_again(tg, monkeypatch):
+    """aiogram asks ``getMe`` once more as a session opens: a failure there ends every bot of it."""
+    tb = tg.tb
+    monkeypatch.setattr(tb, "_run_polling", tg.real_run_polling)
+    sessions = []
+
+    async def start_polling(self, *bots, **kwargs):  # noqa: ARG001
+        sessions.append(bots)
+        if len(sessions) == 1:
+            raise _no_network()
+        await tg.release.wait()
+
+    monkeypatch.setattr(tg._real_dispatcher, "start_polling", start_polling)
+
+    await tb.start_telegram_bot()
+    first = tb.get_bot(1)
+    await _until(lambda: tb.bot_status(1).state == "connecting")
+    await _until(lambda: len(sessions) == 2)
+
+    assert tb.get_bot(1) is not first
+    assert tb.bot_status(1).state == "running"
+    assert not tb._polling_task.done()
+    await tb.stop_telegram_bot()
+
+
+async def test_a_stop_ends_the_tries(tg):
+    tb = tg.tb
+    tg.offline_tokens.add("123:AAfake")
+    await tb.start_telegram_bot()
+
+    await tb.stop_telegram_bot()
+    built = len(tg.bots)
+    tg.offline_tokens.clear()
+    await asyncio.sleep(0.1)
+
+    assert len(tg.bots) == built and tb.get_bot(1) is None
+    assert tb._retry_task is None and tb.bot_status(1) is None
+
+
+async def test_a_stop_does_not_wait_for_a_try_in_flight(tg):
+    """The try holds the lock and waits on Telegram: shutdown must not spend its budget on that."""
+    tb = tg.tb
+    tg.offline_tokens.add("123:AAfake")
+    await tb.start_telegram_bot()
+    tg.offline_tokens.clear()
+    # The probe is answered; the start it leads to parks inside ``get_me`` with the lock held.
+    real_stop = tb._stop_locked
+
+    async def park_after_stop():
+        await real_stop()
+        tg.get_me_gate = asyncio.Event()
+
+    with patch.object(tb, "_stop_locked", park_after_stop):
+        await _until(lambda: tg.get_me_gate is not None and tb._lifecycle_lock.locked())
+    await _settle()
+
+    await asyncio.wait_for(tb.stop_telegram_bot(), timeout=1)
+
+    assert tb.get_bot(1) is None and tb._dispatcher is None and tg.alive_pollers == []
+    tg.bots[-1].session.close.assert_awaited(), "the bot being asked about does not keep a session"
+
+
+async def test_a_try_that_failed_on_our_side_is_not_the_last_one(tg, monkeypatch):
+    """The rebuild lets the old session go before it reads the providers: a database busy just then."""
+    tb = tg.tb
+    tg.offline_tokens.add("123:AAfake")
+    await tb.start_telegram_bot()
+
+    answers = [RuntimeError("database is locked"), [(1, "123:AAfake")]]
+    monkeypatch.setattr(tb, "current_bot_providers", AsyncMock(side_effect=answers))
+    tg.offline_tokens.clear()
+
+    await _until(lambda: tg.alive_pollers)
+    assert tb.get_bot(1) is not None and tb.bot_status(1).state == "running"

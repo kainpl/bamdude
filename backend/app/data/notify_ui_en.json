@@ -11,6 +11,20 @@
     "filament_runout": "Filament runout",
     "printer_error": "Printer error"
   },
+  "channel_failure": {
+    "reason_timeout": "the service did not answer in time",
+    "reason_unreachable": "no connection to the service",
+    "lost": "A message was not delivered: {reason}. BamDude does not send it again.",
+    "refused": "Telegram refused the bot's token. Check the token.",
+    "silent": "Telegram has not answered the bot for more than 5 minutes. BamDude keeps trying by itself.",
+    "works": "Messages get through again.",
+    "works_since": "The channel has worked again since.",
+    "one_chat": "{channel}, chat \"{chat}\"",
+    "several_chats": "{channel}, chats: {count}",
+    "chats_lost": "Did not get a message:",
+    "chat_line": "\"{chat}\": {reason}",
+    "chat_line_back": "\"{chat}\": {reason} (gets messages again)"
+  },
   "print_in_progress": "Print in progress",
   "print_default": "Print",
   "plate_changer_count_unknown": "{printer}: the plate count could not be saved. Check the plate changer and reset the count on the printer card. The queue sends this printer nothing until then.",

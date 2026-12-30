@@ -146,6 +146,28 @@ describe('long layout search', () => {
     expect(posted[0].body.layout).toMatchObject({ rotation_step: -1, long_search: true });
   });
 
+  it('straightens parts unless switched off, and not where the step keeps their direction', async () => {
+    open();
+    const dialog = await screen.findByRole('dialog', { name: 'Assemble project' });
+    const toggle = await within(dialog).findByRole('switch', { name: 'Straighten parts' });
+    const rotation = within(dialog).getByRole('combobox', { name: 'Rotation of parts on the plate' });
+    expect(toggle).toBeChecked();
+    for (const step of ['0', '180']) {
+      fireEvent.change(rotation, { target: { value: step } });
+      expect(toggle).toBeDisabled();
+      expect(toggle).not.toBeChecked();
+    }
+    fireEvent.change(rotation, { target: { value: '90' } });
+    expect(toggle).toBeEnabled();
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Assemble' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Assemble' }));
+    await screen.findByTestId('assemble-summary');
+    expect(posted[0].body.layout).toMatchObject({ rotation_step: 90, straighten: false });
+  });
+
   it('finishes with the best result without sending a cancel', async () => {
     let finishes = 0;
     server.use(http.post('/api/v1/slice-jobs/31/finish-search', () => {
@@ -267,7 +289,7 @@ describe('AssembleProjectModal', () => {
         },
       ],
       slicer: 'bambu_studio',
-      layout: { spacing: 3, rotation_step: 90, centre: true, split_plates: true },
+      layout: { spacing: 3, rotation_step: 90, centre: true, split_plates: true, straighten: true },
       name: 'jar +1',
     });
     expect(within(summary).getByText('The project is assembled.')).toBeInTheDocument();

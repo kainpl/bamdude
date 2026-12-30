@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import struct
 import sys
 import tempfile
@@ -57,6 +58,16 @@ SHAPES = {
 }
 
 
+def _bracket(turn):
+    """An L, 60 x 45 mm with legs 15 mm wide, drawn at an angle."""
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    legs = _box(60, 15, 5) + [[(x, y + 15, z) for x, y, z in triangle] for triangle in _box(15, 30, 5)]
+    return [[(c * x - s * y, s * x + c * y, z) for x, y, z in triangle] for triangle in legs]
+
+
+SHAPES |= {f"bracket{turn}": _bracket(turn) for turn in (0, 30, 90)}
+
+
 def _printer(key, size, max_height=250.0):
     return {
         "key": key,
@@ -86,7 +97,14 @@ def stage(root: Path, parts, printers, *, fmt="stl", layout=None, raw=None) -> P
         "mode": "new",
         "sources": sources,
         "parts": specs,
-        "layout": {"spacing": 2.0, "rotation_step": 90, "centre": True, "split_plates": False, **(layout or {})},
+        "layout": {
+            "spacing": 2.0,
+            "rotation_step": 90,
+            "centre": True,
+            "split_plates": False,
+            "straighten": True,
+            **(layout or {}),
+        },
         "base_name": "demo",
         "printers": printers,
     }
@@ -130,6 +148,29 @@ def test_fill_part_gets_its_own_plate_and_reports_the_count(tmp_path):
     printer = result["printers"][0]
     assert printer["fill_counts"] == {"1": 16} and printer["fill_limited"] == []
     assert [p["fill"] for p in printer["plates"]] == [False, True] and printer["plates"][1]["counts"] == {"1": 16}
+
+
+@pytest.mark.parametrize("shape", ["bracket0", "bracket30", "bracket90"])
+def test_a_part_fills_a_plate_alike_however_it_was_drawn(tmp_path, shape):
+    result = run(stage(tmp_path, [(shape, "fill")], [_printer("p0", 120)]))
+    assert result["printers"][0]["fill_counts"] == {"0": 6}
+
+
+@pytest.mark.parametrize("step", [0, 180])
+def test_a_step_that_keeps_the_direction_of_a_part_does_not_straighten_it(tmp_path, step):
+    result = run(stage(tmp_path, [("bracket30", "fill")], [_printer("p0", 120)], layout={"rotation_step": step}))
+    project = _project(tmp_path, result["printers"][0]["files"][0]["member"])
+    assert {instance.angle % 360 for instance in project.instances} <= {0, 180}
+
+
+@pytest.mark.parametrize(("straighten", "copies"), [(True, 6), (False, 4)])
+def test_straightening_can_be_switched_off_and_is_kept_in_the_file(tmp_path, straighten, copies):
+    layout = {"straighten": straighten}
+    result = run(stage(tmp_path, [("bracket30", "fill")], [_printer("p0", 120)], layout=layout))
+    assert result["printers"][0]["fill_counts"] == {"0": copies}
+    project = _project(tmp_path, result["printers"][0]["files"][0]["member"])
+    assert ({instance.angle % 360 for instance in project.instances} <= {0, 90, 180, 270}) is not straighten
+    assert record.load(project.extra_files[RECORD_MEMBER]).layout.straighten is straighten
 
 
 def test_finish_search_keeps_real_projects_for_every_printer(tmp_path):
@@ -226,7 +267,13 @@ def test_relayout_reads_meshes_from_the_previous_files(tmp_path):
             {"name": "frame", "quantity": 1, "fill": False, "orientation": "as_is"},
             {"name": "lid", "quantity": 5, "fill": False, "orientation": "as_is"},
         ],
-        "layout": {"spacing": 6.0, "rotation_step": 0, "centre": False, "split_plates": False},
+        "layout": {
+            "spacing": 6.0,
+            "rotation_step": 0,
+            "centre": False,
+            "split_plates": False,
+            "straighten": True,
+        },
         "base_name": "demo",
         "printers": [printer],
     }
@@ -253,7 +300,13 @@ def test_relayout_with_a_part_missing_from_the_files_names_it(tmp_path):
             {"name": "big200", "quantity": 1, "fill": False, "orientation": "as_is"},
             {"name": "ghost", "quantity": 1, "fill": False, "orientation": "as_is"},
         ],
-        "layout": {"spacing": 2.0, "rotation_step": 90, "centre": True, "split_plates": False},
+        "layout": {
+            "spacing": 2.0,
+            "rotation_step": 90,
+            "centre": True,
+            "split_plates": False,
+            "straighten": True,
+        },
         "base_name": "demo",
         "printers": [printer],
     }

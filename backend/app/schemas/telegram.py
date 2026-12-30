@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
+from backend.app.schemas.notification import ChannelFailureFields
 
 
 class TelegramChatCreate(BaseModel):
@@ -54,7 +55,7 @@ class TelegramChatUpdate(IgnoresNullForRequiredColumns):
     printer_ids: list[int] | None = None
 
 
-class TelegramChatResponse(BaseModel):
+class TelegramChatResponse(ChannelFailureFields):
     """Response schema for a Telegram chat."""
 
     id: int

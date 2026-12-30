@@ -1402,11 +1402,11 @@
     },
     {
       "site": [
-        "services/auto_stock_spool.py::claim_on_insertion",
+        "services/auto_stock_spool.py::_bind_stock_spool",
         "db.delete",
         "existing"
       ],
-      "owner_policy": "Outside C parent purge: services/auto_stock_spool.py::claim_on_insertion retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+      "owner_policy": "Outside C parent purge: services/auto_stock_spool.py::_bind_stock_spool replaces the slot's earlier assignment with the stock reel's, in its callers' own transaction (claim_on_insertion, the next-full confirmation); no parent goes"
     },
     {
       "site": [
@@ -1810,19 +1810,11 @@
     },
     {
       "site": [
-        "services/line_config.py::_write_rows",
+        "services/line_config.py::_write_all_rows",
         "sqlalchemy.delete",
-        "choice_model"
+        "model"
       ],
-      "owner_policy": "Outside C parent purge: services/line_config.py::_write_rows retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "services/line_config.py::_write_rows",
-        "sqlalchemy.delete",
-        "count_model"
-      ],
-      "owner_policy": "Outside C parent purge: services/line_config.py::_write_rows retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+      "owner_policy": "Outside C parent purge: services/line_config.py::_write_all_rows replaces the saved configuration of order lines or stock positions, the rows written anew in the same step; no parent goes"
     },
     {
       "site": [
@@ -1983,6 +1975,14 @@
         "backend.app.models.project.ProjectEvent"
       ],
       "owner_policy": "Outside C parent purge: services/order_journal.py::delete_for_project retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/order_procurement.py::repoint",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Outside C parent purge: services/order_procurement.py::repoint drops one of two procurement rows of an order once its quantity is added to the other, when two products are merged; no parent goes"
     },
     {
       "site": [
@@ -2287,6 +2287,14 @@
         "backend.app.models.product.ProductFacet"
       ],
       "owner_policy": "non-parent / facet owner: Replaces derived product facets, not a parent LibraryFile row."
+    },
+    {
+      "site": [
+        "services/product_skus.py::absorb",
+        "db.delete",
+        "Subscript(value=Name(id='rows', ctx=Load()), slice=Attribute(value=Name(id='move', ctx=Load()), attr='id', ctx=Load()), ctx=Load())"
+      ],
+      "owner_policy": "Outside C parent purge: services/product_skus.py::absorb drops the SKUs a product merge has no place for, shown to the person before, in the merge's own transaction"
     },
     {
       "site": [

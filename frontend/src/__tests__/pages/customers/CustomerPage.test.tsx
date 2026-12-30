@@ -143,7 +143,7 @@ describe('CustomerPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
-    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], can_move: true });
+    vi.spyOn(api, 'getOrderCancelPreview').mockResolvedValue({ parts: [], uncounted_prints: 0, can_move: true });
     // The page lists the customer's issues too (spec workshop-order-issue, rule 30).
     vi.spyOn(api, 'getDispatchNotes').mockResolvedValue({
       items: [],

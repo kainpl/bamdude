@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from backend.app.models.product import Product, ProductPart, ProductPlate
+from backend.app.services import part_stock
 from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401
 from backend.tests.integration.test_external_folder_rights import _make_user
 
@@ -11,7 +13,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 def _body(count: int) -> dict:
-    return {"parts": [{"name": "body", "count": count}] if count else [], "can_move": True}
+    parts = [{"name": "body", "count": count}] if count else []
+    return {"parts": parts, "uncounted_prints": 0, "can_move": True}
 
 
 async def test_cancelling_gives_what_is_printed(shop: Shop):
@@ -170,3 +173,56 @@ async def test_the_answer_shows_the_order_as_it_is_now(shop: Shop):
 
 async def test_there_is_no_order(shop: Shop):
     assert (await shop.client.get("/api/v1/projects/999999/cancel-preview")).status_code == 404
+
+
+async def test_the_preview_counts_the_prints_no_line_counts(shop: Shop):
+    """Their parts are not given; out of the order, they are."""
+    line = await shop.line(5)
+    await shop.printed(3, line)
+    left = [await shop.printed(4), await shop.printed(2)]
+    await shop.printed(2, status="failed")
+    assert (await shop.cancel_preview())["uncounted_prints"] == 0
+    other = await shop.second_product(on_the_plate=False)
+    await other.line(5)
+    await shop.remove(line)
+    preview = await shop.cancel_preview()
+    assert (preview["parts"], preview["uncounted_prints"]) == ([], 3)
+    await shop.cancel(prints_to_stock=True)
+    assert await shop.shelf() == 0
+    assert (await shop.leave("editor", left[0])).status_code == 200
+    assert (await shop.shelf(), (await shop.cancel_preview())["uncounted_prints"]) == (4, 2)
+
+
+async def test_parts_no_line_counts_are_named_too(shop: Shop):
+    """A plate the order counts in part, and a print filed by hand under a line that has no such part."""
+    line = await shop.line(3)
+    cap = Product(name="Cap")
+    shop.db.add(cap)
+    await shop.db.flush()
+    shop.db.add_all(
+        [
+            ProductPart(product_id=cap.id, kind="printed", name="cap", name_key="cap", qty_per_unit=1),
+            ProductPlate(product_id=cap.id, library_file_id=shop.file_id, plate_index=1),
+        ]
+    )
+    await shop.db.commit()
+    await shop.printed(3, line, cap=2)
+    await shop.printed(3, line)
+    await shop.printed(4, line, name="cap")
+    await shop.printed(4, line, name="test cube")
+    preview = await shop.cancel_preview()
+    assert (preview["parts"], preview["uncounted_prints"]) == ([{"name": "body", "count": 6}], 2)
+    await shop.cancel(prints_to_stock=True)
+    assert (await shop.cancel_preview())["uncounted_prints"] == 2
+    await shop.delete()
+    [free] = (await part_stock.balances(shop.db, cap.id)).values()
+    assert (await shop.shelf(), free) == (6, 6)
+
+
+async def test_a_print_that_would_give_nothing_is_not_counted(shop: Shop):
+    """All of it is used, or its plate belongs to no product."""
+    line = await shop.line(3)
+    await shop.printed(3, line)
+    await shop.fulfil(line, receive=3)
+    await shop.remove(line)
+    assert (await shop.cancel_preview())["uncounted_prints"] == 0

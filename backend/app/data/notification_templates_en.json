@@ -334,6 +334,16 @@
     "title_template": "Not queued: {filename}",
     "body_template": "{virtual_printer} did not queue {filename}: {reason} The file stays in the File Manager."
   },
+  "notification_channel_failed": {
+    "name": "Notification channel does not work",
+    "title_template": "Notification channel failure: {channel}",
+    "body_template": "{what}"
+  },
+  "notification_channel_recovered": {
+    "name": "Notification channel works again",
+    "title_template": "Notification channel works again: {channel}",
+    "body_template": "{what}"
+  },
   "worker_services_blocked": {
     "name": "Worker service stopped until restart",
     "title_template": "A worker service needs a BamDude restart",

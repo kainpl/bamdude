@@ -193,7 +193,10 @@ async def state(db, project_id, line_id):
                 a.id,
                 a.status,
                 a.project_line_id,
-                [(r.id, r.name_key, r.quantity, r.defective) for r in ctx.archive_parts_by_archive.get(a.id, [])],
+                [
+                    (r.id, r.name_key, r.quantity, r.defective, r.used)
+                    for r in ctx.archive_parts_by_archive.get(a.id, [])
+                ],
             )
             for a in ctx.archives
         ],

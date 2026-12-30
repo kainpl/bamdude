@@ -3380,6 +3380,8 @@ export interface OrderUpdate {
 /** What a cancel could give to the free stock (`GET /projects/{id}/cancel-preview`). */
 export interface CancelPreview {
   parts: { name: string; count: number }[];
+  /** Prints no line counts: their good parts stay with the order until the print is taken out of it. */
+  uncounted_prints: number;
   /** The reader has `stock:move`. */
   can_move: boolean;
 }
@@ -4339,6 +4341,9 @@ export interface CombinationRow {
   choices: CombinationChoice[];
   available: boolean;
   reasons: CombinationReason[];
+  /** Of an available one: options nothing is made for, in groups not marked «every value needs its
+   *  own part». They close nothing. */
+  notes?: CombinationReason[];
 }
 
 /** Which combinations the table's page holds. */
@@ -8037,6 +8042,8 @@ export interface AssemblyLayout {
   centre: boolean;
   split_plates: boolean;
   long_search?: boolean;
+  /** Absent in a file made before the setting: it was laid out without it. */
+  straighten?: boolean;
 }
 
 export interface AssemblyRequest {
@@ -10082,6 +10089,15 @@ export interface NotificationProvider {
   last_success: string | null;
   last_error: string | null;
   last_error_at: string | null;
+  /** Whether an enabled telegram provider's bot takes commands; null for every other provider. */
+  bot_state?: 'running' | 'connecting' | 'refused' | 'conflict' | null;
+  bot_error?: string | null;
+  /** A failure that is going on (`services/channel_failures.py`); all four are null when nothing is failing. */
+  failing_since?: string | null;
+  /** The last message that did not get through; null while only the bot itself fails. */
+  failure_last_at?: string | null;
+  failure_kind?: 'delivery' | 'bot_refused' | 'bot_silent' | null;
+  failure_reason?: string | null;
   // Timestamps
   created_at: string;
   updated_at: string;
@@ -19571,6 +19587,12 @@ export interface TelegramChat {
   quiet_hours_end: string | null;
   progress_min_duration_minutes: number | null;
   printer_ids: number[] | null;
+  /** A failure that is going on (`services/channel_failures.py`); all four are null when nothing is failing. */
+  failing_since?: string | null;
+  /** The last message that did not get through; null while only the bot itself fails. */
+  failure_last_at?: string | null;
+  failure_kind?: 'delivery' | 'bot_refused' | 'bot_silent' | null;
+  failure_reason?: string | null;
   created_at: string;
   updated_at: string;
 }

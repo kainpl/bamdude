@@ -16,7 +16,7 @@ const NAMED = 10;
  * Cancelling an order (WS-13 E6 B05; spec drukarmy-shipping, §6): what the order printed and did not
  * receive goes to the free stock with it, unless the person takes the tick off. The parts and their
  * counts are the server's (`cancel-preview`), read when the dialog opens – and it recounts them when
- * the order is cancelled.
+ * the order is cancelled. Prints no line counts are not part of it: they stay, and the dialog says so.
  *
  * ⚠️ The choice never stands in the way of the cancel: where the parts cannot be read, or the person
  * may not move stock, the order is cancelled without giving, and the dialog says so before.
@@ -90,14 +90,19 @@ export function CancelOrderDialog({ order, onClose }: { order: OrderRef; onClose
         <p>{t('orders.confirm.cancelBody')}</p>
         {order.drukarmy_request_id != null && <p>{t('orders.confirm.cancelDrukarmy')}</p>}
         {preview.data != null ? (
-          printed && (
-            <GivePrinted
-              preview={preview.data}
-              checked={gives}
-              disabled={cancel.isPending}
-              onChange={(give) => setKeeps(!give)}
-            />
-          )
+          <>
+            {printed && (
+              <GivePrinted
+                preview={preview.data}
+                checked={gives}
+                disabled={cancel.isPending}
+                onChange={(give) => setKeeps(!give)}
+              />
+            )}
+            {preview.data.uncounted_prints > 0 && (
+              <p>{t('orders.confirm.cancelUncounted', { count: preview.data.uncounted_prints })}</p>
+            )}
+          </>
         ) : preview.isError ? (
           <div role="alert" className="space-y-2 text-red-600 dark:text-red-500">
             <p>{t('orders.confirm.cancelGiveFailed')}</p>

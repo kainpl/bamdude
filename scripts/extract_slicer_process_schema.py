@@ -53,7 +53,7 @@ Read the release the slicer-api sidecar runs (its ``BAMBU_VERSION`` /
         resources/profiles/BBL/machine | tar -x -C <dir>
     python scripts/extract_slicer_process_schema.py --source <dir> --out frontend/src/data/slicer/bambu_studio
 
-(OrcaSlicer: tag ``v2.5.4``, ``--out frontend/src/data/slicer/orcaslicer``.) Then
+(OrcaSlicer: tag ``v2.5.5``, ``--out frontend/src/data/slicer/orcaslicer``.) Then
 regenerate the translations with ``scripts/sync_slicer_translations.py``.
 
 Prints what it could not read (a default, a bound, a key the tree names but the

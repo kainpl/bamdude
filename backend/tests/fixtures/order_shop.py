@@ -28,8 +28,10 @@ class Shop:
         self.client, self.db, self.part, self.part_id = client, db, part, part.id
         self.product_id, self.file_id, self.order_id = product.id, file.id, order.id
 
-    async def line(self, quantity: int, *, mode: str = "product") -> int:
-        line = ProjectLine(project_id=self.order_id, product_id=self.product_id, quantity=quantity, mode=mode)
+    async def line(self, quantity: int, *, mode: str = "product", material: str | None = None) -> int:
+        line = ProjectLine(
+            project_id=self.order_id, product_id=self.product_id, quantity=quantity, mode=mode, material=material
+        )
         if mode == "parts":
             line.quantity = 1
         self.db.add(line)
@@ -41,9 +43,16 @@ class Shop:
         return line.id
 
     async def printed(
-        self, quantity: int, line_id: int | None = None, *, status: str = "completed", name: str = "body"
+        self,
+        quantity: int,
+        line_id: int | None = None,
+        *,
+        status: str = "completed",
+        name: str = "body",
+        material: str | None = None,
+        **beside: int,
     ) -> int:
-        """Without a line the print is filed to none: the order deals it out."""
+        """Without a line the print is filed to none: the order deals it out. ``beside`` – what else is on the plate."""
         archive = PrintArchive(
             project_id=self.order_id,
             project_line_id=line_id,
@@ -53,11 +62,13 @@ class Shop:
             file_path="",
             file_size=0,
             status=status,
+            filament_type=material,
             quantity=1,
         )
         self.db.add(archive)
         await self.db.flush()
-        self.db.add(PrintArchivePart(archive_id=archive.id, name=name, name_key=name, quantity=quantity))
+        for key, count in {name: quantity, **beside}.items():
+            self.db.add(PrintArchivePart(archive_id=archive.id, name=key, name_key=key, quantity=count))
         await self.db.commit()
         return archive.id
 
@@ -130,9 +141,17 @@ class Shop:
     async def complete(self) -> None:
         await self._ok(await self.client.post(f"{self.url}/fulfilment", json={"complete": True}))
 
-    async def refile(self, print_id: int, line_id: int) -> None:
-        """The print goes to another line of the same order."""
-        await self._ok(await self.client.patch(f"/api/v1/archives/{print_id}", json={"project_line_id": line_id}))
+    async def refile(self, print_id: int, line_id: int | None) -> None:
+        """The print goes to another line of the same order; None – to no line."""
+        await self._ok(await self.moves("editor", print_id, line_id))
+
+    async def moves(self, door: str, print_id: int, line_id: int | None):
+        """The same by one of the two doors; the answer is the caller's to read."""
+        if door == "editor":
+            return await self.edit(print_id, project_line_id=line_id)
+        return await self.client.post(
+            f"{self.url}/add-archives", json={"archive_ids": [print_id], "project_line_id": line_id}
+        )
 
     async def leave(self, door: str, print_id: int):
         """The print leaves the order by one of the four doors; the answer is the caller's to read."""
@@ -171,6 +190,49 @@ class Shop:
         )
         await self.db.commit()
 
+    async def second_product(self, *, on_the_plate: bool = True) -> Shop:
+        """Another product of the same order that counts the same object: its own lines and shelf.
+        ``on_the_plate`` – its plate is the shop's file too."""
+        product = Product(name="Other pipe")
+        self.db.add(product)
+        await self.db.flush()
+        part = ProductPart(product_id=product.id, kind="printed", name="body", name_key="body", qty_per_unit=1)
+        self.db.add(part)
+        if on_the_plate:
+            self.db.add(ProductPlate(product_id=product.id, library_file_id=self.file_id, plate_index=1))
+        await self.db.commit()
+        file, order = await self.db.get(LibraryFile, self.file_id), await self.db.get(Project, self.order_id)
+        return Shop(self.client, self.db, product, part, file, order)
+
+    async def relative(self) -> Shop:
+        """Another size of the product: a body of its own from a file of its own, under the same name. The two
+        share the plate of a clip neither counts."""
+        other = await self.second_product(on_the_plate=False)
+        large, clips = (
+            LibraryFile(filename=name, file_path=name, file_size=1, file_type="gcode")
+            for name in ("large.gcode.3mf", "clips.gcode.3mf")
+        )
+        self.db.add_all([large, clips])
+        await self.db.flush()
+        for product_id, file in ((other.product_id, large), (other.product_id, clips), (self.product_id, clips)):
+            self.db.add(ProductPlate(product_id=product_id, library_file_id=file.id, plate_index=1))
+        await self.db.commit()
+        other.file_id = large.id
+        return other
+
+    async def own_plate(self) -> None:
+        """A second plate with the product's object, of a file no other product has: its prints from now on."""
+        file = LibraryFile(filename="own.gcode.3mf", file_path="own.gcode.3mf", file_size=1, file_type="gcode")
+        self.db.add(file)
+        await self.db.flush()
+        self.db.add(ProductPlate(product_id=self.product_id, library_file_id=file.id, plate_index=1))
+        await self.db.commit()
+        self.file_id = file.id
+
+    async def remove(self, line_id: int) -> None:
+        """The line goes, its prints stay with the order."""
+        await self._ok(await self.client.delete(f"{self.url}/lines/{line_id}"))
+
     async def second_part(self) -> None:
         """The product counts a lid too, one to a body."""
         part = ProductPart(product_id=self.product_id, kind="printed", name="lid", name_key="lid", qty_per_unit=1)
@@ -185,11 +247,6 @@ class Shop:
     async def shelf(self) -> int:
         """The free stock of the part."""
         return (await part_stock.balances(self.db, self.product_id))[self.part_id]
-
-    async def shelf_of(self, product_id: int) -> int:
-        """The free stock of a product of one part."""
-        [count] = (await part_stock.balances(self.db, product_id)).values()
-        return count
 
     async def archive(self, print_id: int) -> PrintArchive:
         return await self.db.get(PrintArchive, print_id, populate_existing=True)

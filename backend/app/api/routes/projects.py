@@ -249,7 +249,6 @@ from backend.app.services.order_metrics import (
     procurement_figures,
     procurement_totals,
     project_figures,
-    used_of_prints,
 )
 from backend.app.services.order_print_options import inherited_options, override_options
 from backend.app.services.order_queue import (
@@ -1603,8 +1602,8 @@ async def preview_cancel(
     """What a cancel could give to the free stock now (spec drukarmy-shipping, §6)."""
     if await db.scalar(select(Project.id).where(Project.id == project_id)) is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    parts = await order_surplus.given_by_a_cancel(db, project_id)
-    return CancelPreview(parts=parts, can_move=(await workshop_view()).ships)
+    parts, uncounted = await order_surplus.given_by_a_cancel(db, project_id)
+    return CancelPreview(parts=parts, uncounted_prints=uncounted, can_move=(await workshop_view()).ships)
 
 
 @router.put("/{project_id}/stage", response_model=ProjectResponse)
@@ -1928,6 +1927,8 @@ async def delete_project(
         # The gates of its products first (WS-13 E1 BL3): the cascade below may delete a
         # one-off product, which is a product writer.
         await product_gate(session, sorted(gated))
+        # Then the order: what it used of its prints is read below and must not grow meanwhile.
+        await order_fulfilment.lock_order(session, project_id)
         # …and the order read again behind them (BL2): a line added meanwhile is released
         # and detached like the others — or, of a product not gated, the request starts over.
         fresh = await _get_project(session, project_id, fresh=True)
@@ -1980,9 +1981,8 @@ async def _delete_project_in_lanes(
     # What its lines received or gave to free stock is on a shelf or with the customer
     # already, so un-filing must not credit those parts a second time — Ruling 32's reason,
     # reached without completing (spec workshop-order-issue, final review C1; spec
-    # drukarmy-shipping, §6). Read before the lines go, and what they gave with them.
-    ctx = await load_order_context(db, project_id)
-    used = used_of_prints(ctx) if ctx is not None else {}
+    # drukarmy-shipping, §6). Before the lines go, and what they gave with them.
+    await order_surplus.keep_used(db, project_id)
     actor = await acting_user(request, db, current_user)
     if only_if_unsubmitted:
         # The library wizard may discard an unsubmitted draft, not un-file
@@ -2054,7 +2054,8 @@ async def _delete_project_in_lanes(
     for archive in unfiled:
         archive.project_id = None
         archive.project_line_id = None
-    await part_stock.settle_deleted_order(db, unfiled, used, gives=still_owns_its_stock)
+        if still_owns_its_stock:
+            await part_stock.credit_if_unfiled(db, archive, note=part_stock.NOTE_PROJECT_DELETED)
     line_products = {line.product_id for line in project.lines}
     # SQLite does not enforce cascades; receipts belong to this order only.
     from sqlalchemy import delete
@@ -2512,8 +2513,10 @@ async def delete_line(
     await db.commit()
 
     async def early(session) -> None:
-        # The gate of its product first (WS-13 E1 BL3): the cascade below may delete it.
+        # The gate of its product first (WS-13 E1 BL3): the cascade below may delete it. Then the order,
+        # as receiving takes it: what the line used is read below and must not grow meanwhile.
         await product_gate(session, [product_id])
+        await order_fulfilment.lock_order(session, project_id)
 
     async with claim_lanes(db, sorted(lanes), before_db=early):
         await _delete_line_in_lanes(db, project_id, line, request, current_user, lanes, autos)
@@ -2528,6 +2531,10 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     if line.part_count_adjustments:
         raise HTTPException(409, "Reverse this line's recount corrections before deleting it")
     project = await _get_project(db, project_id)
+    # Its prints stay in the order, and what the line received of them or gave to free stock stays
+    # used: another line, or the next one of this product, has only the rest.
+    beyond = await order_fulfilment.beyond_made(db, project_id)
+    await order_surplus.keep_used(db, project_id, line_id)
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
     #
@@ -2562,6 +2569,12 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     )
     project.lines.remove(line)  # delete-orphan turns this into the DELETE
     await db.flush()
+    if await order_fulfilment.beyond_made(db, project_id) > beyond:
+        # Its prints made one object of two products' parts, and another line's goods came from them.
+        raise HTTPException(
+            409,
+            "Goods of another line were received from the prints of this one – file those prints under that line first",
+        )
     try:
         await product_delete.delete_orphaned_adhoc_products(db, [line.product_id])
     except product_gate_module.ProductBusy as e:
@@ -2857,8 +2870,9 @@ async def add_archives_to_project(
     # any print, shelf or journal row moves (WS-13 E13 V08) — never filed, never skipped.
     if any(archive.deleted_at is not None for archive in archives):
         raise HTTPException(status_code=409, detail=order_filing.PRINT_IN_TRASH)
-    if any(archive.used_by_deleted_order for archive in archives):
-        raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
+    for archive in archives:
+        if archive.project_id != project_id and await archive_parts.used_up(db, archive.id):
+            raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     await order_filing.resolve_link(db, project_id, data.project_line_id)
     # A print taken from another order leaves it by that order's rules — the same
     # judge as the two other exits (WS-13 E13 B05), asked of every order a print
@@ -2866,11 +2880,13 @@ async def add_archives_to_project(
     leaving: dict[int, list[int]] = {}
     from backend.app.services.order_recount import ensure_history_can_change
 
-    await ensure_history_can_change(
-        db,
-        project_id,
-        [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id],
-    )
+    moving = [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id]
+    await ensure_history_can_change(db, project_id, moving)
+    if moving:
+        try:
+            await order_fulfilment.ensure_prints_can_move(db, project_id, [a.id for a in moving], data.project_line_id)
+        except order_fulfilment.FulfilmentError as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from e
     for archive in archives:
         if archive.project_id is not None and archive.project_id != project_id:
             leaving.setdefault(archive.project_id, []).append(archive.id)
@@ -2961,6 +2977,9 @@ async def remove_archives_from_project(
     await order_fulfilment.lock_orders(db, [project_id])
     in_order = {archive.id: archive for archive in await lock_prints(db, data.archive_ids, filed_under=project_id)}
     await ensure_may_file(creds, list(in_order.values()))
+    # Out of its order it could be filed nowhere again, its own order included.
+    if any([await archive_parts.used_up(db, archive_id) for archive_id in in_order]):
+        raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     try:
         await order_fulfilment.ensure_prints_can_leave(db, project_id, data.archive_ids)
     except order_fulfilment.FulfilmentError as e:

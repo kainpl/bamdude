@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {useMutation, useQueryClient, useQuery} from '@tanstack/react-query';
 import {useTranslation} from 'react-i18next';
 import {
+    AlertTriangle,
     Bell,
     Trash2,
     Settings2,
@@ -31,6 +32,7 @@ import {isNotifyPushOnlyTarget, isNotifyPhotoUnsupported} from '../utils/notify'
 import {ProviderEventToggles} from './ProviderEventToggles';
 import {photoEventRows, useEventLabel, useProviderEvents} from './providerEvents';
 import {TelegramChatCard} from './TelegramChatCard';
+import {ChannelFailureLine, hasLostMessage} from './ChannelFailureLine';
 import {AddTelegramChatModal} from './AddTelegramChatModal';
 
 function RegistrationModeToggle() {
@@ -79,6 +81,13 @@ const SEVERITY_CHIP: Record<string, string> = {
     info: 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400',
 };
 
+/** Why the Telegram bot takes no commands. Notifications go out without it, so nothing else on the card tells. */
+const BOT_TROUBLE = {
+    connecting: 'notifications.telegram.botConnecting',
+    refused: 'notifications.telegram.botRefused',
+    conflict: 'notifications.telegram.botConflict',
+} as const;
+
 export function NotificationProviderCard({provider, onEdit}: NotificationProviderCardProps) {
     const {t} = useTranslation();
     const queryClient = useQueryClient();
@@ -103,6 +112,7 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
     const dateFormat = (settings?.date_format ?? 'system') as DateFormat;
 
     const isTelegram = provider.provider_type === 'telegram';
+    const botTrouble = isTelegram && provider.enabled && provider.bot_state && provider.bot_state !== 'running' ? provider.bot_state : null;
 
     // Flag -> subscribed, read off the provider row, and the subset to show as
     // chips. Both walk the API's list rather than a list written here.
@@ -119,6 +129,9 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
         queryKey: ['telegram-chats'],
         queryFn: api.getTelegramChats,
         enabled: isTelegram,
+        // The next message may get through: show it without a reload.
+        refetchInterval: (query) =>
+            provider.failing_since || query.state.data?.some((chat) => chat.failing_since) ? 10_000 : false,
     });
     // A chat belongs to the bot it wrote to (m180): this card shows only ITS
     // chats, and a chat it adds is registered under this provider.
@@ -140,6 +153,8 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
         mutationFn: (data: NotificationProviderUpdate) => api.updateNotificationProvider(provider.id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({queryKey: ['notification-providers']});
+            // Switched off or on, its chats start afresh too.
+            queryClient.invalidateQueries({queryKey: ['telegram-chats']});
         },
     });
 
@@ -193,8 +208,8 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                 <span
                                     className="text-xs text-status-ok hidden sm:inline">{t('notifications.lastSuccess', {date: formatDateOnly(provider.last_success, undefined, dateFormat)})}</span>
                             )}
-                            {/* Only show error if it's more recent than last success */}
-                            {provider.last_error && provider.last_error_at && (
+                            {/* Only show error if it's more recent than last success, and the card does not spell it out below */}
+                            {!hasLostMessage(provider) && !botTrouble && provider.last_error && provider.last_error_at && (
                                 !provider.last_success || (parseUTCDate(provider.last_error_at)?.getTime() || 0) > (parseUTCDate(provider.last_success)?.getTime() || 0)
                             ) && (
                                 <span className="text-xs text-status-error"
@@ -220,6 +235,20 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                             </button>
                         </div>
                     </div>
+
+                    <ChannelFailureLine row={provider} className="mb-3"/>
+                    {botTrouble && (
+                        <div role="status" className="mb-3 px-2 py-1.5 bg-bambu-dark rounded-lg flex items-start gap-2">
+                            <AlertTriangle
+                                className={`w-4 h-4 mt-0.5 shrink-0 ${botTrouble === 'refused' ? 'text-status-error' : 'text-status-warning'}`}/>
+                            <div className="min-w-0">
+                                <p className="text-sm text-white">{t(BOT_TROUBLE[botTrouble])}</p>
+                                {provider.bot_error && (
+                                    <p className="text-xs text-bambu-gray break-words">{provider.bot_error}</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {/* Printer scope — all / one / several (m157 3b) */}
                     {provider.printer_ids != null ? (

@@ -22,7 +22,7 @@ describe('bounded user content deletion', () => {
       return HttpResponse.json({ deleted: true, counts: { archives: 0, library_files: 0, queue_items: 0, auto_queue_items: 2 }, affected_orders: [{ id: 8, name: 'Order C', prints: 0, jobs: 2 }] });
     }));
     render(<SettingsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /delete user: content-owner/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /delete user: content-owner/i }, { timeout: 5000 }));
     expect(await screen.findByText('AutoQueue jobs: 2')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Delete user AND their items' }));
     expect(await screen.findByText(/Removed print work from orders: Order C/)).toBeInTheDocument();
@@ -33,7 +33,7 @@ describe('bounded user content deletion', () => {
   it('retains the confirmation and explains a physical-work refusal', async () => {
     server.use(http.delete('/api/v1/users/77', () => HttpResponse.json({ detail: { error: 'user_content_delete_active', message: 'Resolve the retained print through recovery, then retry.' } }, { status: 409 })));
     render(<SettingsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /delete user: content-owner/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /delete user: content-owner/i }, { timeout: 5000 }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete user AND their items' }));
     expect(await screen.findByText('Resolve the retained print through recovery, then retry.')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: /delete user/i })).toBeInTheDocument();

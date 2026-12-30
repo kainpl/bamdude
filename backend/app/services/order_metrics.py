@@ -15,8 +15,9 @@ rather than looped, why its ``IN`` lists are chunked, and why its parity with
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -332,6 +333,77 @@ class OrderContext:
     used_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     made_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
     extra_received_by_line_part: dict[tuple[int, int], int] = field(default_factory=dict)
+
+    def object_of(self, part_id: int) -> int:
+        """One number for the parts that name one printed object: the prints of the order that two of its
+        products count, each under a part of its own, are the same pieces. What the order has and what it
+        used is summed by it, or a print moved from the line of one to the line of the other would be
+        there twice. Only a print says so: a plate the two share does not, for a part of the same name
+        may come to each from a file of its own."""
+        return self._objects.get(part_id, part_id)
+
+    def parts_named(self, archive: PrintArchive, name_key: str) -> list[int]:
+        """The parts that object of the print answers for: of the products its plate belongs to, and of the
+        line it is filed under."""
+        product_ids = products_for_print(
+            self.plate_product,
+            self.whole_file_product,
+            library_file_id=archive.library_file_id,
+            plate_index=archive.plate_index,
+        )
+        home = [line.product_id for line in self.lines if line.id == archive.project_line_id]
+        named = (self._part_indexes.get(product_id, {}).get(name_key) for product_id in {*product_ids, *home})
+        return sorted(part.id for part in named if part is not None)
+
+    def objects_of_rows(self) -> dict[int, int | None]:
+        """``print_archive_parts.id → the object`` it answers for; None when no product of the order counts it."""
+        return {
+            row.id: next((self.object_of(part_id) for part_id in self.parts_named(archive, row.name_key)), None)
+            for archive in self.archives
+            for row in self.archive_parts_by_archive.get(archive.id, [])
+        }
+
+    @cached_property
+    def _part_indexes(self) -> dict[int, dict[str, ProductPart]]:
+        return {product_id: part_index(parts) for product_id, parts in self.parts_by_product.items()}
+
+    @cached_property
+    def _objects(self) -> dict[int, int]:
+        named: dict[int, int] = {}
+
+        def first(part_id: int) -> int:
+            while (known := named.get(part_id, part_id)) != part_id:
+                part_id = known
+            return part_id
+
+        for archive in self.archives if len(self.parts_by_product) > 1 else ():
+            if archive.status != _DONE:
+                continue
+            for row in self.archive_parts_by_archive.get(archive.id, []):
+                same = sorted({first(part_id) for part_id in self.parts_named(archive, row.name_key)})
+                for other in same[1:]:
+                    named[other] = same[0]
+        return {part_id: first(part_id) for part_id in named}
+
+    def refiled(self, archive_ids: Collection[int], line_id: int | None) -> OrderContext:
+        """The order as it would be with these prints under that line – None, under none."""
+        moving = set(archive_ids)
+        return replace(self, archives=[_FiledUnder(row, line_id) if row.id in moving else row for row in self.archives])
+
+    def without_line(self, line_id: int) -> OrderContext:
+        """The order as it would be with the line gone and its prints under none."""
+        left = self.refiled([row.id for row in self.archives if row.project_line_id == line_id], None)
+        return replace(left, lines=[line for line in self.lines if line.id != line_id])
+
+
+class _FiledUnder:
+    """A print as it would stand under another line. The row itself is not touched: a flush would write it."""
+
+    def __init__(self, archive: PrintArchive, line_id: int | None):
+        self._archive, self.project_line_id = archive, line_id
+
+    def __getattr__(self, name: str):
+        return getattr(self._archive, name)
 
 
 def composition_of(ctx: OrderContext, line: ProjectLine) -> Composition:
@@ -733,14 +805,14 @@ def line_accepts_materials(line: ProjectLine, materials: set[str]) -> bool:
 
 
 def row_quantity(row: PrintArchivePart, status: str) -> int:
-    """A completed row hands over what came out good; a running one its full count.
+    """A completed row hands over what came out good and is not used yet; a running one its full count.
 
     Public because the order-less credit in ``part_stock`` asks the same
     question of the same rows: what a finished plate actually put on a shelf is
     what a finished plate would have put against a line.
     """
     if status == _DONE:
-        return max(0, (row.quantity or 0) - (row.defective or 0))
+        return max(0, (row.quantity or 0) - (row.defective or 0) - (row.used or 0))
     return row.quantity or 0
 
 
@@ -772,6 +844,8 @@ class PartAttribution:
     line_id: int
     part_id: int
     quantity: int
+    #: The print's own row of the object.
+    row_id: int
 
 
 def attribute(
@@ -805,14 +879,14 @@ def attribute(
         )
         for line in ctx.lines
     }
-    indexes = {pid: part_index(parts) for pid, parts in ctx.parts_by_product.items()}
+    indexes = ctx._part_indexes
     by_part_id = {line_id: {pf.part_id: pf for pf in figs.parts} for line_id, figs in figures.items()}
     line_by_id = {line.id: line for line in ctx.lines}
 
-    def award(archive: PrintArchive, line: ProjectLine, pf: PartFigures, quantity: int) -> None:
+    def award(archive: PrintArchive, row: PrintArchivePart, line: ProjectLine, pf: PartFigures, quantity: int) -> None:
         _award(pf, archive.status, quantity)
         if part_attributions is not None and quantity and archive.status == _DONE:
-            part_attributions.append(PartAttribution(archive.id, line.id, pf.part_id, quantity))
+            part_attributions.append(PartAttribution(archive.id, line.id, pf.part_id, quantity, row.id))
 
     def counted(line: ProjectLine, name_key: str) -> PartFigures | None:
         """This line's figures for that object, or None when its product does not
@@ -918,7 +992,7 @@ def attribute(
                     pf = spare(ln, row.name_key)
                     if pf is not None:
                         if quantity:
-                            award(archive, ln, pf, quantity)
+                            award(archive, row, ln, pf, quantity)
                             fed.add(ln.id)
                             if pooled and archive.status == _DONE and redistributable_to is not None:
                                 redistributable_to.add(ln.id)
@@ -932,13 +1006,13 @@ def attribute(
                 give = min(quantity, _room(pf, archive.status, wanted))
                 if not give:
                     continue
-                award(archive, line, pf, give)
+                award(archive, row, line, pf, give)
                 quantity -= give
                 fed.add(line.id)
                 if not quantity:
                     break
             if quantity:
-                award(archive, takers[0][0], takers[0][1], quantity)
+                award(archive, row, takers[0][0], takers[0][1], quantity)
                 fed.add(takers[0][0].id)
         return fed
 
@@ -1042,8 +1116,8 @@ def _balance_by_line_part(
 
 
 def order_parts(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> tuple[dict[int, int], dict[int, int]]:
-    """``(kept, received)`` per part over the WHOLE order: the good parts its prints made
-    and did not give to free stock, and the parts its lines already received.
+    """``(kept, received)`` per object (``OrderContext.object_of``) over the WHOLE order: the good
+    parts its prints made and did not give to free stock, and the parts its lines already received.
 
     Receiving is capped by the order's prints, not by a line's share of them (final
     review C2): ``attribute`` hands prints out by each line's remaining need, and that
@@ -1053,25 +1127,30 @@ def order_parts(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> tuple[
     received: dict[int, int] = defaultdict(int)
     by_line_kept, by_line_received = _balance_by_line_part(ctx, figures)
     for (_line_id, part_id), n in by_line_kept.items():
-        kept[part_id] += n
+        kept[ctx.object_of(part_id)] += n
     for (_line_id, part_id), n in by_line_received.items():
-        received[part_id] += n
+        received[ctx.object_of(part_id)] += n
     return kept, received
 
 
 def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tuple[int, int], int]:
     """``(line_id, part_id) → pieces`` the order still has of its prints: good, not given to free
-    stock, not received (spec drukarmy-shipping, §6). Over a part's lines they add up to
+    stock, not received (spec drukarmy-shipping, §6). Over an object's lines they add up to
     ``max(0, kept − received)`` of :func:`order_parts`; only parts with a shelf, only what there is."""
     return _shared_out(ctx, figures, lambda _pf, has: has)
 
 
-def used_of_prints(ctx: OrderContext) -> dict[int, dict[int, int]]:
-    """``archive_id → {part_id: pieces}``: whose parts the order received or gave to free stock.
+def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, int]:
+    """``print_archive_parts.id → pieces`` the order received or gave to free stock; with ``line_id``,
+    that line alone, before it is deleted.
 
     The books name a line and a part, never a print, so this is a reading of them: a line used the
-    parts of its own prints first, the oldest first, and what they do not cover came from the
-    order's other prints. What no print answers for any more is in no answer."""
+    good parts of its own prints first, the oldest first, and what they do not cover came from the
+    order's other prints. What no good part answers for was called defective after it was used: it is
+    written all the same, or the parts would be there once more when that turns out a mistake.
+
+    A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
+    only one of another line's product."""
     awards: list[PartAttribution] = []
     figures, _other = attribute(ctx, part_attributions=awards)
     _kept, gone = _balance_by_line_part(ctx, figures)
@@ -1079,23 +1158,68 @@ def used_of_prints(ctx: OrderContext) -> dict[int, dict[int, int]]:
         gone[key] += given
     age = {archive.id: position for position, archive in enumerate(ctx.archives)}
     awards.sort(key=lambda award: age[award.archive_id])
-    used: dict[int, dict[int, int]] = defaultdict(lambda: defaultdict(int))
-    free = [award.quantity for award in awards]
-    of_the_order: dict[int, int] = defaultdict(int)
+    good = [Pieces(award.row_id, award.line_id, {award.part_id}, award.quantity) for award in awards]
+    hidden = not_awarded(ctx, awards)
+    used: dict[int, int] = defaultdict(int)
+    later = ctx if line_id is None else ctx.without_line(line_id)
+    then = later.objects_of_rows()
+    # What a print answers for once the line is gone, beyond what the lines that stay need of it.
+    spare: dict[int | None, int] = defaultdict(int)
+    for some in good + hidden:
+        spare[then[some.row_id]] += some.left
+    for (line, part_id), wanted in gone.items():
+        if line_id is not None and line != line_id:
+            spare[later.object_of(part_id)] -= wanted
 
-    def settle(wanted: dict, key_of: Callable[[PartAttribution], object]) -> None:
-        for i, award in enumerate(awards):
-            taken = min(free[i], wanted.get(key_of(award), 0))
-            if taken > 0:
-                free[i] -= taken
-                wanted[key_of(award)] -= taken
-                used[award.archive_id][award.part_id] += taken
+    def take(pieces: list[Pieces]) -> None:
+        for own in (True, False):
+            for (line, part_id), wanted in gone.items():
+                goes = line_id in (None, line)
+                for some in pieces:
+                    mine = some.line_id == line and part_id in some.part_ids
+                    if not (mine if own else ctx.object_of(part_id) in map(ctx.object_of, some.part_ids)):
+                        continue
+                    object_then = then[some.row_id]
+                    if not goes and object_then != later.object_of(part_id):
+                        continue
+                    taken = max(0, min(some.left, wanted, spare[object_then] if goes else wanted))
+                    some.left -= taken
+                    wanted -= taken
+                    if goes:
+                        spare[object_then] -= taken
+                        used[some.row_id] += taken
+                gone[(line, part_id)] = wanted
 
-    settle(gone, lambda award: (award.line_id, award.part_id))
-    for (_line_id, part_id), rest in gone.items():
-        of_the_order[part_id] += rest
-    settle(of_the_order, lambda award: award.part_id)
-    return {archive_id: dict(parts) for archive_id, parts in used.items()}
+    take(good)
+    if any(wanted > 0 for wanted in gone.values()):
+        take(hidden)
+    return {row_id: pieces for row_id, pieces in used.items() if pieces}
+
+
+@dataclass
+class Pieces:
+    """Pieces of one object of one print: whose they are, which parts they answer for, how many are left."""
+
+    row_id: int
+    line_id: int | None
+    part_ids: set[int]
+    left: int
+
+
+def not_awarded(ctx: OrderContext, awards: Sequence[PartAttribution]) -> list[Pieces]:
+    """The pieces of the order's prints that no line was given and nobody used: the defective, and after
+    them the good ones of a print no line counts any more."""
+    given: dict[int, int] = defaultdict(int)
+    for award in awards:
+        given[award.row_id] += award.quantity
+    defective, uncounted = [], []
+    for archive in ctx.archives:
+        for row in ctx.archive_parts_by_archive.get(archive.id, []) if archive.status == _DONE else ():
+            left = (row.quantity or 0) - (row.used or 0) - given[row.id]
+            parts = set(ctx.parts_named(archive, row.name_key))
+            there = uncounted if row_quantity(row, _DONE) > given[row.id] else defective
+            there.append(Pieces(row.id, archive.project_line_id, parts, left))
+    return defective + uncounted
 
 
 def _shared_out(
@@ -1109,14 +1233,14 @@ def _shared_out(
     kept, received = _balance_by_line_part(ctx, figures)
     owed: dict[int, int] = defaultdict(int)
     for key in kept.keys() | received.keys():
-        owed[key[1]] += max(0, received.get(key, 0) - kept.get(key, 0))
+        owed[ctx.object_of(key[1])] += max(0, received.get(key, 0) - kept.get(key, 0))
     out: dict[tuple[int, int], int] = {}
     for line in ctx.lines:
         for pf in figures[line.id].parts:
             key = (line.id, pf.part_id)
             offered = offer(pf, max(0, kept.get(key, 0) - received.get(key, 0))) if pf.shelf else 0
-            settled = min(offered, owed[pf.part_id])
-            owed[pf.part_id] -= settled
+            settled = min(offered, owed[ctx.object_of(pf.part_id)])
+            owed[ctx.object_of(pf.part_id)] -= settled
             if offered > settled:
                 out[key] = offered - settled
     return out

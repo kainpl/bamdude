@@ -204,6 +204,7 @@ ALLOWED: dict[str, str] = {
     "services/order_auto_eject.py::automatic_predecessor": NO_ORDER,
     "services/order_auto_eject.py::dispatch_check": NO_ORDER,
     "services/order_resources.py::pending": NO_ORDER,
+    "services/order_surplus.py::keep_used": NO_ORDER,
     "services/telegram_handlers/defects.py::_load": GATED,
     "services/telegram_handlers/defects.py::_finish": GATED,
     # accounting

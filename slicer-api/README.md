@@ -4,14 +4,22 @@ Self-contained Docker Compose stack that runs HTTP wrappers around the
 OrcaSlicer and/or Bambu Studio CLI. BamDude's **Slice** action calls
 these to slice models server-side, no desktop slicer required.
 
-This folder is **optional**. BamDude works without it — Slice falls back
-to opening the model in the user's local desktop slicer via URI scheme.
-Enable the API path by:
+This folder is **optional**, in two ways:
 
-1. Starting one or both services here
-2. **Settings → Profiles → Slicer API → Enable server-side slicing** = on
-3. Set **OrcaSlicer API URL** / **BambuStudio API URL** for whichever
-   slicer you've started
+- **BamDude on Windows x64 without Docker** can slice with the OrcaSlicer or
+  Bambu Studio installed on the same computer instead: **Settings → Slicing →
+  Where it runs → Installed on this computer**. Nothing here is needed then.
+  See [Where the slicer runs](https://docs.bamdude.top/features/slicer-api/#where-it-runs).
+- **Without server-side slicing** BamDude opens the model in the user's local
+  desktop slicer via URI scheme.
+
+To slice with these containers:
+
+1. Start one or both services here
+2. **Settings → Slicing → Enable server-side slicing** = on
+3. For each slicer you've started leave **Where it runs** on **Sidecar at an
+   address** (the default) and set its **OrcaSlicer API URL** /
+   **BambuStudio API URL**
 
 ## Quick start
 
@@ -167,7 +175,7 @@ must be able to write to `./data/orca` or `./data/bambu`.
 
 ## BamDude wiring
 
-In the BamDude UI: **Settings → Profiles**:
+In the BamDude UI: **Settings → Slicing**:
 
 - **Preferred Slicer**: pick OrcaSlicer or Bambu Studio (also drives the
   desktop "Open in Slicer" URI on archives that aren't sliced
@@ -175,6 +183,8 @@ In the BamDude UI: **Settings → Profiles**:
 - **Enable server-side slicing**: turn on. The Slice action then surfaces
   on STL / 3MF / STEP / STP files in the file manager and on
   source-file archives.
+- **Where it runs**: **Sidecar at an address**, for each slicer separately.
+  The URL field is shown only then.
 - **OrcaSlicer API URL** / **BambuStudio API URL**: paste the full URL of
   the chosen slicer's sidecar. Defaults match the Compose defaults:
   - OrcaSlicer: `http://localhost:3003`
@@ -211,9 +221,9 @@ There are two reasons to rebuild, and the second needs no version change:
 - **A newer sidecar** — the HTTP wrapper around the slicer is built from the
   fork's branch at build time, so it is as old as your last build. BamDude
   asks the sidecar for its code version; when the running one is older than
-  this BamDude needs, the slicer cards of the Slice dialog say **"rebuild the
-  slicer containers"**. Slicing keeps working meanwhile as far as it can, but
-  newer behaviour is missing — presets in brand subfolders, presets with `/`
+  this BamDude needs, the Slice dialog says so under the slicer cards: **"This
+  slicer container is older than this BamDude needs"**. Slicing keeps working
+  meanwhile as far as it can, but newer behaviour is missing — presets in brand subfolders, presets with `/`
   in the name, renamed printer presets, OrcaSlicer's filament library, and the
   refusal of a preset the slicer cannot resolve (an older sidecar slices such
   a preset on the slicer's built-in defaults instead).

@@ -56,7 +56,9 @@ Current sources:
 | `orca_filament_ids.json` | OrcaSlicer | v2.5.4 |
 
 `bambu.json` was checked against v02.09.02.65 on 2026-12-18: the BBL profiles
-did not change, so the file stays as distilled.
+did not change, so the file stays as distilled. `orca.json` and
+`orca_filament_ids.json` distilled from v2.5.5 on 2026-12-29 came out the same,
+so they stay too.
 
 ### OrcaSlicer's own filament ids (`orca_filament_ids.json`)
 
