@@ -364,12 +364,24 @@ async def test_a_print_moved_to_another_product(shop: Shop):
     other = await shop.relative()
     home, foreign = await shop.line(8), await other.line(8)
     wrong = await shop.printed(4, foreign)
-    await other.printed(8, foreign)
     await other.fulfil(foreign, receive=4)
+    await other.printed(8, foreign)
     assert await _taken(shop) == [4, 0]
     await shop.refile(wrong, home)
     assert await _taken(shop) == [0, 4]
     assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 4)
+
+
+async def test_a_print_of_another_product_is_taken_last(shop: Shop):
+    """It stands under the line by hand, and that may be a mistake somebody puts right later."""
+    other = await shop.relative()
+    _home, foreign = await shop.line(8), await other.line(8)
+    await shop.printed(4, foreign)
+    await other.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    assert await _taken(shop) == [0, 4]
+    await other.fulfil(foreign, receive=1)
+    assert await _taken(shop) == [1, 4]
 
 
 async def test_a_line_that_goes_takes_its_own(shop: Shop):

@@ -122,7 +122,8 @@ async def lock_order_prints(db: AsyncSession, project_id: int, *, wait: bool = T
     writes on them what it takes (``print_pieces``). The caller holds the order's row, so none joins or leaves.
 
     ``wait=False`` for a door that holds prints already: a print of a lower id somebody else holds is not waited
-    for – they may wait for one of ours – but refused (``product_gate.ProductBusy``)."""
+    for – they may wait for one of ours – but refused (``product_gate.ProductBusy``). Whoever only writes a row
+    that names one – a spool's usage, a pause – does not hold it so: only the part rows are written here."""
     prints = select(PrintArchive).where(PrintArchive.project_id == project_id)
     ids = list(await db.scalars(prints.with_only_columns(PrintArchive.id)))
     if wait:
@@ -130,7 +131,7 @@ async def lock_order_prints(db: AsyncSession, project_id: int, *, wait: bool = T
     else:
         from backend.app.services.product_gate import lock_nowait
 
-        await lock_nowait(db, PrintArchive.__table__, ids)
+        await lock_nowait(db, PrintArchive.__table__, ids, key_share=True)
         await db.execute(prints.execution_options(populate_existing=True))
     await fresh_parts(db, project_id)
 

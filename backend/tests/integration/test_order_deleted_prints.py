@@ -22,7 +22,9 @@ USED = {
 }
 
 
-LINE_STAYS = "Goods of another line were received from the prints of this one – file those prints under that line first"
+LINE_STAYS = (
+    "The goods received for «{0}» would be left without their prints – file those prints under a line of «{0}» first"
+)
 RECEIVED_THERE = "Goods of their line were received from these prints – they cannot move to another line"
 
 
@@ -431,7 +433,7 @@ async def test_a_line_whose_prints_another_received_stays(shop: Shop):
     await shop.fulfil(small_line, receive=2)
     await shop.refile(first, None)
     refused = await shop.client.delete(f"{shop.url}/lines/{large_line}")
-    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS)
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS.format("Pipe"))
     assert await large.can_receive(large_line) == 1
     await shop.refile(first, small_line)
     await shop.remove(large_line)
@@ -495,6 +497,70 @@ async def test_a_wrong_print_goes_home_after_a_defect(shop: Shop):
     assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 0)
     await shop.defective(own, 0)
     assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 0)
+
+
+@pytest.mark.parametrize("door", ["editor", "trash", "remove", "another order"])
+async def test_the_goods_of_a_replacement_stay_its_own(shop: Shop, door: str):
+    """The line's own print was scrapped before the receipt: its pieces answer for nothing that was received.
+    Under another line, or under none, the replacement still does – and so it does not leave the order."""
+    pla, petg = await shop.line(5, material="PLA"), await shop.line(5, material="PETG")
+    await shop.defective(await shop.printed(5, pla, material="PLA"), 5)
+    instead = await shop.printed(5, pla, material="PETG")
+    await shop.fulfil(pla, receive=5)
+    assert (await shop.leave(door, instead)).status_code == 409
+    await shop.refile(instead, petg)
+    assert await shop.can_receive(petg) == 0
+    assert (await shop.leave(door, instead)).status_code == 409
+    await shop.remove(petg)
+    assert (await shop.leave(door, instead)).status_code == 409
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (0, 5)
+
+
+@pytest.mark.parametrize("door", ["editor", "the order"])
+async def test_a_replacement_of_another_product_does_not_go_home(shop: Shop, door: str):
+    other = await shop.second_product(on_the_plate=False)
+    await other.own_plate()
+    home, foreign = await shop.line(4), await other.line(4)
+    await shop.defective(await other.printed(4, foreign), 4)
+    instead = await shop.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    refused = await shop.moves(door, instead, home)
+    assert (refused.status_code, refused.json()["detail"]) == (409, RECEIVED_THERE)
+    assert await shop.can_receive(home) == 0
+
+
+async def test_a_replacement_no_product_claims(shop: Shop):
+    """A print from outside the library is its line's by hand alone: neither moved to no line nor left there by
+    the line's removal does it answer for what was received of it."""
+    await shop.db.execute(delete(ProductPlate))
+    await shop.db.commit()
+    first, second = await shop.line(5), await shop.line(5)
+    await shop.defective(await shop.printed(5, first), 5)
+    instead = await shop.printed(5, first)
+    await shop.fulfil(first, receive=5)
+    refused = await shop.moves("editor", instead, None)
+    assert (refused.status_code, refused.json()["detail"]) == (409, RECEIVED_THERE)
+    await shop.refile(instead, second)
+    refused = await shop.client.delete(f"{shop.url}/lines/{second}")
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS.format("Pipe"))
+    await shop.refile(instead, first)
+    await shop.remove(second)
+    assert (await shop.leave("remove", instead)).status_code == 409
+
+
+async def test_the_goods_that_would_lose_their_prints_are_named(shop: Shop):
+    """Not those of the prints under the line that goes: these only made the two sizes one object."""
+    large = await shop.relative()
+    small_line, first, second = await shop.line(4), await large.line(6), await large.line(6)
+    theirs = await large.printed(2, small_line)
+    await shop.printed(1, first)
+    await shop.fulfil(small_line, receive=2)
+    await shop.refile(theirs, second)
+    refused = await shop.client.delete(f"{shop.url}/lines/{first}")
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS.format("Pipe"))
+    await shop.refile(theirs, small_line)
+    await shop.remove(first)
 
 
 async def test_what_was_not_received_goes_home(shop: Shop):

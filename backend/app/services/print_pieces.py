@@ -7,18 +7,20 @@ with it. So it is written on the print's own rows (``print_archive_parts``):
 
 * ``taken`` (m338) – pieces the order the print is in received or gave away, written in the transaction that does it
   (:func:`write_taken`); the prints of an order together say what its books say. A print that leaves the order, or
-  goes to a line it answers for otherwise, leaves its share to the prints that stay (:func:`pass_on`);
+  goes to a line it answers for otherwise, leaves its share to the prints that stay (:func:`pass_on`), and stays
+  itself where they do not have as many good pieces;
 * ``used`` (m335) – the same, kept when the order or the line is gone (:func:`keep_used`).
 
-Which print a piece was of nobody asks the person: a line's own prints come before the order's others, and the one
-that ended first before the rest (``order_metrics.prints_giving``). What was received or given before m338 is not
-written, and a defect of such a print counts as it did.
+Which print a piece was of nobody asks the person: a line's own prints come before the order's others, one of another
+product's plate after the rest, and the one that ended first before the others (``order_metrics.prints_giving``).
+What was received or given before m338 is not written, and a defect of such a print counts as it did.
 
 Flushes; the caller holds the order's row and commits.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping
 
 from sqlalchemy import select
@@ -32,6 +34,7 @@ from backend.app.services.order_metrics import (
     gone_by_line_part,
     load_order_context,
     prints_giving,
+    shortage,
     used_of_prints,
 )
 
@@ -60,46 +63,64 @@ def _add(ctx: OrderContext, wanted: Mapping[tuple[int, int], int]) -> None:
 
 async def pass_on(
     db: AsyncSession, project_id: int, archive_ids: Collection[int], change: Callable[[OrderContext], OrderContext]
-) -> None:
-    """These prints are about to leave the order or to stand under another of its lines (``change``). What was
-    taken of them, and they will not answer for, is the other prints' from now on, as long as they have any: the
+) -> bool:
+    """These prints are about to leave the order, or to stand under another of its lines or under none
+    (``change``). What was taken of them, and they will not answer for, is the other prints' from now on: the
     goods stay where they are, and the print that goes hands over what is good of it. Whether its bad pieces were
     written off there already nobody can tell: as many good ones of the others stay counted as taken.
 
+    False – the others do not have so many good ones: those pieces would be counted once more, and nothing is
+    written.
+
     The caller holds the prints that go, so the others are not waited for (``product_gate.ProductBusy``)."""
+    ctx = await load_order_context(db, project_id)
+    if ctx is None or _after(ctx, change(ctx), archive_ids) == {}:
+        return True
     await lock_order_prints(db, project_id, wait=False)
     ctx = await load_order_context(db, project_id)
-    if ctx is None:
-        return
-    then, moving = change(ctx), set(archive_ids)
-    stands, gone = then.objects_of_rows(), gone_by_line_part(then)
-    owed: dict[int | None, int] = {}
+    if (now := _after(ctx, change(ctx), archive_ids)) is None:
+        return False
+    rows = _rows(ctx)
+    for row_id, taken in now.items():
+        rows[row_id].taken = taken
+    await db.flush()
+    return True
+
+
+def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) -> dict[int, int] | None:
+    """``print_archive_parts.id → taken`` of the rows that say something else once the order is ``then``; None –
+    it would be left with goods no print answers for. A print that stays where it is may answer for another
+    object then: two products' parts are one by a print of both."""
+    stands, stood = then.objects_of_rows(), ctx.objects_of_rows()
+    gone = gone_by_line_part(then)
+    owed: dict[int | None, int] = defaultdict(int)
     for (_line_id, part_id), pieces in gone.items():
-        owed[then.object_of(part_id)] = owed.get(then.object_of(part_id), 0) + pieces
-    going = []
-    for row in _rows(ctx).values():
-        if row.archive_id in moving:
-            going.append(row)
-        elif stands.get(row.id) is not None:
-            owed[stands[row.id]] = owed.get(stands[row.id], 0) - row.taken
+        owed[then.object_of(part_id)] += pieces
+    rows, moving = _rows(ctx), set(archive_ids)
+    taken: dict[int, int] = {}
     # By the object as it was: the print that goes may be all that made one of two parts.
-    stood = ctx.objects_of_rows()
-    freed: dict[int | None, int] = {}
-    for row in going:
+    freed: dict[int | None, int] = defaultdict(int)
+    for row in sorted(rows.values(), key=lambda row: row.archive_id in moving):
         here = stands.get(row.id)
-        keeps = 0 if here is None else max(0, min(row.taken, owed.get(here, 0)))
-        if here is not None:
-            owed[here] = owed.get(here, 0) - keeps
-        freed[stood.get(row.id)] = freed.get(stood.get(row.id), 0) + row.taken - keeps
-        row.taken = keeps
-    wanted = {}
+        taken[row.id] = keeps = 0 if here is None else max(0, min(row.taken, owed[here]))
+        owed[here] -= keeps
+        freed[stood.get(row.id)] += row.taken - keeps
+    wanted, lost = {}, defaultdict(int)
     for (line_id, part_id), pieces in gone.items():
         here, was = then.object_of(part_id), ctx.object_of(part_id)
-        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed.get(was, 0)))
+        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed[was]))
         owed[here] -= now
-        freed[was] = freed.get(was, 0) - now
-    _add(then, wanted)
-    await db.flush()
+        freed[was] -= now
+        lost[here] += now
+    for row_id, pieces in prints_giving(then, wanted, taken).items():
+        taken[row_id] += pieces
+        lost[stands[row_id]] -= pieces
+    if any(lost.values()):
+        # What a person counted in beside the prints (``order_recount``) answers for them too.
+        short = shortage(then)
+        if any(pieces and short.get(key, (0, 0))[0] for key, pieces in lost.items()):
+            return None
+    return {row_id: pieces for row_id, pieces in taken.items() if pieces != rows[row_id].taken}
 
 
 async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = None) -> None:

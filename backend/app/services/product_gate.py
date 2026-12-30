@@ -73,14 +73,15 @@ def _sqlite(db: AsyncSession) -> bool:
     return db.get_bind().dialect.name == "sqlite"
 
 
-async def lock_nowait(db: AsyncSession, table: Table, ids: Iterable[int]) -> None:
-    """``FOR UPDATE NOWAIT`` on these rows of ``table`` (keyed by ``id``)."""
+async def lock_nowait(db: AsyncSession, table: Table, ids: Iterable[int], *, key_share: bool = False) -> None:
+    """``FOR UPDATE NOWAIT`` on these rows of ``table`` (keyed by ``id``). ``key_share`` – ``FOR NO KEY UPDATE``:
+    the rows stay, so a transaction that has just written a reference to one of them is no reason to refuse."""
     ids = sorted({int(i) for i in ids})
     if not ids or _sqlite(db):
         return
     for start in range(0, len(ids), _CHUNK):
         chunk = ids[start : start + _CHUNK]
-        await _nowait(db, table, select(table.c.id).where(table.c.id.in_(chunk)))
+        await _nowait(db, table, select(table.c.id).where(table.c.id.in_(chunk)), key_share=key_share)
     held = ledger(db)
     held.locked_rows.update((table.name, i) for i in ids)
 
@@ -93,9 +94,9 @@ async def lock_nowait_where(db: AsyncSession, table: Table, *conditions) -> None
     await _nowait(db, table, select(*table.primary_key.columns).where(*conditions))
 
 
-async def _nowait(db: AsyncSession, table: Table, statement) -> None:
+async def _nowait(db: AsyncSession, table: Table, statement, *, key_share: bool = False) -> None:
     try:
-        await db.execute(statement.with_for_update(nowait=True))
+        await db.execute(statement.with_for_update(nowait=True, key_share=key_share))
     except DBAPIError as e:
         if sqlstate(e) == LOCK_NOT_AVAILABLE:
             raise ProductBusy(table.name) from e

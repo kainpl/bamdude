@@ -102,3 +102,15 @@ async def test_a_print_leaves_while_somebody_holds_another(shop: Shop, test_engi
     assert await _taken(shop) == [0, 8]
     assert (await shop.leave(door, gone)).status_code == 200
     assert await _taken(shop) == [8, 0]
+
+
+async def test_who_only_names_a_print_does_not_hold_it(shop: Shop, test_engine):  # noqa: F811
+    """A row that refers to it – a spool's usage, a pause, a video – is being written at that moment."""
+    line = await shop.line(20)
+    gone, stays = await shop.printed(8, line), await shop.printed(8, line)
+    await shop.fulfil(line, receive=8)
+    async with test_engine.connect() as somebody:
+        named = select(PrintArchive.id).where(PrintArchive.id == stays)
+        await somebody.execute(named.with_for_update(read=True, key_share=True))
+        left = await asyncio.wait_for(shop.leave("remove", gone), 20)
+    assert (left.status_code, await _taken(shop)) == (200, [0, 8])

@@ -2536,10 +2536,10 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     if line.part_count_adjustments:
         raise HTTPException(409, "Reverse this line's recount corrections before deleting it")
     project = await _get_project(db, project_id)
-    # Its prints stay in the order, and what the line received of them or gave to free stock stays
-    # used: another line, or the next one of this product, has only the rest.
-    beyond = await order_fulfilment.beyond_made(db, project_id)
-    await print_pieces.keep_used(db, project_id, line_id)
+    try:
+        await order_fulfilment.let_line_go(db, project_id, line_id)
+    except order_fulfilment.FulfilmentError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from e
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
     #
@@ -2574,12 +2574,6 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     )
     project.lines.remove(line)  # delete-orphan turns this into the DELETE
     await db.flush()
-    if await order_fulfilment.beyond_made(db, project_id) > beyond:
-        # Its prints made one object of two products' parts, and another line's goods came from them.
-        raise HTTPException(
-            409,
-            "Goods of another line were received from the prints of this one – file those prints under that line first",
-        )
     try:
         await product_delete.delete_orphaned_adhoc_products(db, [line.product_id])
     except product_gate_module.ProductBusy as e:

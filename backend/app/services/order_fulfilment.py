@@ -40,13 +40,13 @@ from backend.app.services.entity_codes import code_for
 from backend.app.services.order_metrics import (
     LineFigures,
     OrderContext,
-    PartAttribution,
     PartFigures,
     attribute,
     gone_by_line_part,
     load_order_context,
-    not_awarded,
     order_parts,
+    shortage,
+    shortest_line,
 )
 from backend.app.services.product_gate import ProductBusy, product_gate
 from backend.app.services.stock_issues import Recipient
@@ -509,7 +509,8 @@ async def let_prints_leave(db: AsyncSession, project_id: int, archive_ids: Seque
     again if it turns out a mistake.
 
     Only what the leaving makes WORSE is refused: an order that is short already (a print
-    left it before the free stock was asked about) lets an unrelated print go."""
+    left it before the free stock was asked about) lets an unrelated print go. One whose own pieces were taken
+    does not go by that: the shortage may be the very goods it was filed away from."""
     ctx = await load_order_context(db, project_id)
     if ctx is None or not archive_ids:
         return
@@ -521,9 +522,9 @@ async def let_prints_leave(db: AsyncSession, project_id: int, archive_ids: Seque
     def without(order: OrderContext) -> OrderContext:
         return replace(order, archives=[archive for archive in order.archives if archive.id not in leaving])
 
-    if any(now > then for then, now in zip(shortage(ctx), shortage(without(ctx)), strict=True)):
+    worse = any(now > then for then, now in zip(_short(ctx), _short(without(ctx)), strict=True))
+    if worse or not await _passed_on(db, ctx, leaving, without):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
-    await _pass_on(db, ctx, leaving, without)
 
 
 async def let_prints_move(db: AsyncSession, project_id: int, archive_ids: Sequence[int], line_id: int | None) -> None:
@@ -532,49 +533,64 @@ async def let_prints_move(db: AsyncSession, project_id: int, archive_ids: Sequen
     have its plate, a print answers for that product's part only while it stands there. The other way about it
     may go: it answers for its own product's part wherever it is filed.
 
-    Asked by all that was made, the defective pieces too: goods received before m338 do not say of which print
-    they were, so nothing tells a defect found after that, which takes nothing from them, from one found before,
-    which these prints made up for. So the second kind may go, and as many pieces as the order's own defects may
-    be received once more – never more than were printed."""
+    The prints say how much of each was taken. Goods received before that was written down (m338) are asked about
+    by all that was made, the defective pieces too: nothing tells a defect found after such a receipt, which takes
+    nothing from it, from one found before, which these prints made up for. So of those, as many pieces as the
+    order's own defects may be received once more – never more than were printed."""
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return
-    if shortage(ctx.refiled(archive_ids, line_id))[1] > shortage(ctx)[1]:
+
+    def moved(order: OrderContext) -> OrderContext:
+        return order.refiled(archive_ids, line_id)
+
+    if _short(moved(ctx))[1] > _short(ctx)[1] or not await _passed_on(db, ctx, archive_ids, moved):
         raise FulfilmentError("Goods of their line were received from these prints – they cannot move to another line")
-    await _pass_on(db, ctx, archive_ids, lambda order: order.refiled(archive_ids, line_id))
 
 
-async def _pass_on(
-    db: AsyncSession, ctx: OrderContext, archive_ids: Collection[int], change: Callable[[OrderContext], OrderContext]
-) -> None:
-    """What the order took of these prints is the others' from now on (``print_pieces.pass_on``). Somebody
-    holds one of the others: they are changing it, and may wait for these."""
-    if not ctx.took_of(archive_ids):
+async def let_line_go(db: AsyncSession, project_id: int, line_id: int) -> None:
+    """Before a line is removed. Its prints stay in the order, and what the line received of them or gave to free
+    stock is written on them as used (``print_pieces.keep_used``): another line, or the next one of this product,
+    has only the rest.
+
+    Refused when the goods of another line would be left without the prints they came from: only the filing under
+    this line said what these answer for, or that parts of two products are one. By the same two rules as
+    :func:`let_prints_move`."""
+    ctx = await load_order_context(db, project_id)
+    if ctx is None:
         return
+    beyond = _short(ctx)[1]
+    await print_pieces.keep_used(db, project_id, line_id)
+    ctx = await load_order_context(db, project_id)
+    then = ctx.without_line(line_id)
+    unfiled = [archive.id for archive in ctx.archives if archive.project_line_id == line_id]
+    if _short(then)[1] <= beyond and await _passed_on(db, ctx, unfiled, lambda order: order.without_line(line_id)):
+        return
+    name = ctx.products_by_id[shortest_line(then).product_id].name
+    raise FulfilmentError(
+        f"The goods received for «{name}» would be left without their prints – "
+        f"file those prints under a line of «{name}» first"
+    )
+
+
+async def _passed_on(
+    db: AsyncSession, ctx: OrderContext, archive_ids: Collection[int], change: Callable[[OrderContext], OrderContext]
+) -> bool:
+    """What the order took of these prints is the others' from now on (``print_pieces.pass_on``); False – they do
+    not have so many. Somebody holds one of the others: they are changing it, and may wait for these."""
+    if not ctx.took_of([archive.id for archive in ctx.archives]):
+        return True
     try:
-        await print_pieces.pass_on(db, ctx.project.id, archive_ids, change)
+        return await print_pieces.pass_on(db, ctx.project.id, archive_ids, change)
     except ProductBusy as busy:
         raise FulfilmentError(ORDER_CHANGED, 409) from busy
 
 
-async def beyond_made(db: AsyncSession, project_id: int) -> int:
-    """How many parts the order received and gave away beyond all its prints made, as it is written now."""
-    ctx = await load_order_context(db, project_id)
-    return shortage(ctx)[1] if ctx is not None else 0
-
-
-def shortage(ctx: OrderContext) -> tuple[int, int]:
-    """How many parts the order received and gave away beyond the good ones its prints made, and beyond all
-    they made: so many could be counted once more. Summed over its objects, for these are not the same in two
-    states of an order – only the prints of now say which parts of two products are one."""
-    awards: list[PartAttribution] = []
-    kept, received = order_parts(ctx, attribute(ctx, part_attributions=awards)[0])
-    hidden: dict[int, int] = defaultdict(int)
-    for pieces in not_awarded(ctx, awards):
-        for key in {ctx.object_of(part_id) for part_id in pieces.part_ids}:
-            hidden[key] += pieces.left
-    short = {key: received.get(key, 0) - kept.get(key, 0) for key in kept.keys() | received.keys()}
-    return sum(max(0, n) for n in short.values()), sum(max(0, n - hidden[key]) for key, n in short.items())
+def _short(ctx: OrderContext) -> tuple[int, int]:
+    """``order_metrics.shortage`` over all the order's objects: these are not the same in two states of an order –
+    only the prints of now say which parts of two products are one."""
+    short = shortage(ctx).values()
+    return sum(good for good, _made in short), sum(made for _good, made in short)
 
 
 def _check(row: LineState, request: LineRequest) -> None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -343,17 +344,21 @@ class OrderContext:
         may come to each from a file of its own."""
         return self._objects.get(part_id, part_id)
 
-    def parts_named(self, archive: PrintArchive, name_key: str) -> list[int]:
-        """The parts that object of the print answers for: of the products its plate belongs to, and of the
-        line it is filed under."""
-        product_ids = products_for_print(
+    def claiming(self, archive: PrintArchive) -> list[int]:
+        """The products the print's plate belongs to (:func:`products_for_print`)."""
+        return products_for_print(
             self.plate_product,
             self.whole_file_product,
             library_file_id=archive.library_file_id,
             plate_index=archive.plate_index,
         )
+
+    def parts_named(self, archive: PrintArchive, name_key: str) -> list[int]:
+        """The parts that object of the print answers for: of the products its plate belongs to, and of the
+        line it is filed under."""
         home = [line.product_id for line in self.lines if line.id == archive.project_line_id]
-        named = (self._part_indexes.get(product_id, {}).get(name_key) for product_id in {*product_ids, *home})
+        products = {*self.claiming(archive), *home}
+        named = (self._part_indexes.get(product_id, {}).get(name_key) for product_id in products)
         return sorted(part.id for part in named if part is not None)
 
     def objects_of_rows(self) -> dict[int, int | None]:
@@ -397,9 +402,13 @@ class OrderContext:
         return replace(self, archives=[_FiledUnder(row, line_id) if row.id in moving else row for row in self.archives])
 
     def without_line(self, line_id: int) -> OrderContext:
-        """The order as it would be with the line gone and its prints under none."""
+        """The order as it would be with the line gone, its books with it and its prints under none."""
         left = self.refiled([row.id for row in self.archives if row.project_line_id == line_id], None)
-        return replace(left, lines=[line for line in self.lines if line.id != line_id])
+        books = ("banked_by_line_part", "received_by_line_part", "made_by_line_part")
+        others = {
+            name: {key: pieces for key, pieces in getattr(self, name).items() if key[0] != line_id} for name in books
+        }
+        return replace(left, lines=[line for line in self.lines if line.id != line_id], **others)
 
 
 class _FiledUnder:
@@ -1140,6 +1149,29 @@ def order_parts(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> tuple[
     return kept, received
 
 
+def shortage(ctx: OrderContext) -> dict[int, tuple[int, int]]:
+    """How many parts of each object the order received and gave away beyond the good ones its prints made, and
+    beyond all they made: so many could be counted once more."""
+    awards: list[PartAttribution] = []
+    kept, received = order_parts(ctx, attribute(ctx, part_attributions=awards)[0])
+    hidden: dict[int, int] = defaultdict(int)
+    for pieces in not_awarded(ctx, awards):
+        for key in {ctx.object_of(part_id) for part_id in pieces.part_ids}:
+            hidden[key] += pieces.left
+    short = {key: received.get(key, 0) - kept.get(key, 0) for key in kept.keys() | received.keys()}
+    return {key: (max(0, n), max(0, n - hidden[key])) for key, n in short.items()}
+
+
+def shortest_line(ctx: OrderContext) -> ProjectLine:
+    """Of an order that is short (:func:`shortage`): the line that received and gave away the most beyond what
+    it has of the order's prints."""
+    kept, received = _balance_by_line_part(ctx, attribute(ctx)[0])
+    short: dict[int, int] = defaultdict(int)
+    for key in kept.keys() | received.keys():
+        short[key[0]] += max(0, received.get(key, 0) - kept.get(key, 0))
+    return max(ctx.lines, key=lambda line: short[line.id])
+
+
 def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tuple[int, int], int]:
     """``(line_id, part_id) → pieces`` the order still has of its prints: good, not given to free
     stock, not received (spec drukarmy-shipping, §6). Over an object's lines they add up to
@@ -1157,16 +1189,25 @@ def gone_by_line_part(
     return dict(gone)
 
 
-def prints_giving(ctx: OrderContext, wanted: Mapping[tuple[int, int], int]) -> dict[int, int]:
+def prints_giving(
+    ctx: OrderContext, wanted: Mapping[tuple[int, int], int], taken: Mapping[int, int] | None = None
+) -> dict[int, int]:
     """``print_archive_parts.id → pieces``: of which prints so many of each ``(line_id, part_id)`` are taken
-    now. A line's own prints before the order's others of that object, the one that ended first before the
-    rest, and of a print no more than the order has not taken yet. What no print has – a person counted it in
-    (``order_recount``) – is no print's."""
+    now. A line's own prints before the order's others of that object; one of another product's plate, which is
+    there by hand and may turn out a mistake, after the others; the one that ended first before the rest. And of a
+    print no more than the order has not taken yet (``taken`` – by the rows' ids, where it is not what they say).
+    What no print has – a person counted it in (``order_recount``) – is no print's."""
     awards: list[PartAttribution] = []
     attribute(ctx, part_attributions=awards)
-    ended = {row.id: (row.completed_at or row.created_at).replace(tzinfo=None) for row in ctx.archives}
-    awards.sort(key=lambda award: (ended[award.archive_id], award.archive_id))
-    _taken, free = _known(ctx, _awarded(awards))
+    prints, products = {row.id: row for row in ctx.archives}, {line.id: line.product_id for line in ctx.lines}
+
+    def comes(award: PartAttribution) -> tuple[bool, datetime, int]:
+        archive = prints[award.archive_id]
+        ended, theirs = (archive.completed_at or archive.created_at).replace(tzinfo=None), ctx.claiming(archive)
+        return bool(theirs) and products[award.line_id] not in theirs, ended, archive.id
+
+    awards.sort(key=comes)
+    _taken, free = _known(ctx, _awarded(awards), taken)
     given: dict[int, int] = defaultdict(int)
     left = dict(wanted)
     for own in (True, False):
@@ -1257,9 +1298,12 @@ def _awarded(awards: Sequence[PartAttribution]) -> list[Pieces]:
     return [Pieces(award.row_id, award.line_id, {award.part_id}, award.quantity) for award in awards]
 
 
-def _known(ctx: OrderContext, pieces: Sequence[Pieces]) -> tuple[list[Pieces], list[Pieces]]:
-    """The pieces the prints say their order took, and the rest."""
+def _known(
+    ctx: OrderContext, pieces: Sequence[Pieces], said: Mapping[int, int] | None = None
+) -> tuple[list[Pieces], list[Pieces]]:
+    """The pieces the prints say their order took, and the rest. ``said`` – by the rows' ids, in their place."""
     taken = {row.id: row.taken or 0 for rows in ctx.archive_parts_by_archive.values() for row in rows}
+    taken |= said or {}
     known, rest = [], []
     for some in pieces:
         now = min(some.left, taken[some.row_id])
