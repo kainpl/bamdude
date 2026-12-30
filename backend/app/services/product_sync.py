@@ -12,7 +12,8 @@ guarantees three things for each product in ``product_ids``:
    (``{0}`` for ≤ 1 plate or no plate metadata, else the positive indices);
 3. every object key on those plates resolves to exactly one printed part —
    an unknown key creates one (``aliases=[key]``, ``auto=True``,
-   ``qty_per_unit`` = its count on the plate where it was first seen).
+   ``qty_per_unit`` = its count on the plate where it was first seen) – but a
+   catalogue product gets none of a project assembled here and not sliced.
 
 Products NOT in ``product_ids`` lose their plates for this file. Parts are
 never deleted here: targets belong to the product, not the file.
@@ -50,7 +51,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product, ProductOrigin, ProductPart, ProductPlate, product_files, product_folders
 from backend.app.services import part_images, part_renders, product_facets
-from backend.app.services.product_composition import part_index, plate_key_counts
+from backend.app.services.product_composition import is_assembled, part_index, plate_key_counts
 
 if TYPE_CHECKING:
     from backend.app.services.product_merge_plan import MergeMap
@@ -200,9 +201,15 @@ async def sync_product_for_file(
     for plate in existing:
         by_product.setdefault(plate.product_id, {})[plate.plate_index] = plate
 
+    products = {product.id: product for product in await db.scalars(select(Product).where(Product.id.in_(desired)))}
     origins = {
         product.id: product.origin_plate_index if product.origin == ProductOrigin.ADHOC_PLATE.value else None
-        for product in (await db.execute(select(Product).where(Product.id.in_(desired)))).scalars()
+        for product in products.values()
+    }
+    # A project assembled here is made of models: what the product calls them it knows, or will be told by the
+    # sliced file, as ever. A one-off product is made of its file, so there the objects are its parts.
+    knows_its_parts = {
+        product.id for product in products.values() if is_assembled(meta) and product.origin == ProductOrigin.CATALOG
     }
     for product_id in desired:
         have = by_product.get(product_id, {})
@@ -211,7 +218,7 @@ async def sync_product_for_file(
                 await db.delete(plate)
         for plate_index in sorted(wanted - have.keys()):
             db.add(ProductPlate(product_id=product_id, library_file_id=library_file_id, plate_index=plate_index))
-        if seed_parts_for is not None and product_id not in seed_parts_for:
+        if product_id in knows_its_parts or (seed_parts_for is not None and product_id not in seed_parts_for):
             continue
         await seed_parts_for_product(
             db, product_id=product_id, meta=meta, plate_indices=wanted, origin_plate_index=origins.get(product_id)

@@ -45,6 +45,11 @@ def _plates(meta: dict | None, plate_index: int) -> list[dict]:
     return plates
 
 
+def is_assembled(meta: dict | None) -> bool:
+    """A project «Assemble project» made, and nobody has sliced: its contents are known all the same."""
+    return (meta or {}).get("assembled") is True and (meta or {}).get("has_sliced_gcode") is not True
+
+
 def plate_instance_names(meta: dict | None, plate_index: int) -> list[str]:
     """Raw object names, one per instance. Plate 0 = the whole file."""
     names: list[str] = []
@@ -58,6 +63,10 @@ def plate_instance_names(meta: dict | None, plate_index: int) -> list[str]:
         po = (meta or {}).get("printable_objects")
         if isinstance(po, dict):
             names.extend(str(v) for v in po.values())
+    if not names and plate_index == 0 and is_assembled(meta):
+        assembled = (meta or {}).get("assembly_objects")
+        if isinstance(assembled, dict):
+            names.extend(str(name) for name, n in assembled.items() if isinstance(n, int) for _ in range(n))
     return names
 
 
