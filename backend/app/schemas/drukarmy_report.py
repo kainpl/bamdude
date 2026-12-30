@@ -41,5 +41,11 @@ class DrukArmyReportAnswer(BaseModel):
     same: bool
 
 
+class DrukArmyNoteOfSite(BaseModel):
+    """«The parcel reported on the site is this dispatch note.»"""
+
+    issue_id: int = Field(ge=1, le=2**31 - 1)
+
+
 class DrukArmyReportRef(BaseModel):
     report_id: int

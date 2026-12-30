@@ -568,7 +568,7 @@ async def test_each_button_does_what_it_says(kept, why, side):
     if side == "there" and there is None:
         pytest.skip("not offered, or refused: see below")
     await kept.passes(ROUND)
-    ask = {"theirs": theirs, "keep": keep, "adopt": adopt, "stays_closed": False}
+    ask = {"theirs": theirs, "keep": keep, "adopt": adopt, "stays_closed": False, "close": None}
     assert (await kept.shown())["ask"] == {"why": "finished" if why == "archived" else why, **ask}
     puts = len(kept.there.puts)
     shown = kept.farm.said(await kept.presses(side))["take"]
@@ -1300,10 +1300,12 @@ async def test_without_followed_takes_nothing_is_asked(kept, status):
         assert (await kept.farm.client.delete(f"/api/v1/projects/{kept.project}")).status_code == 200
     else:
         await kept.becomes(status)
-    kept.there.requests.clear()
     kept.reads()
+    await kept.passes(1)  # looked at once more as it is closed: one that is over would go into the archive
+    assert kept.reads() == (["/901"] if status else [])
+    kept.there.requests.clear()
     await kept.passes(2 * ROUND)
-    assert (kept.reads(), kept.there.requests) == ([], [])
+    assert (kept.reads(), kept.there.requests, kept.there.puts) == ([], [], [])
 
 
 async def test_a_completed_order_is_followed_until_the_take_is_over(kept):
@@ -1312,7 +1314,7 @@ async def test_a_completed_order_is_followed_until_the_take_is_over(kept):
     kept.lands(30)
     kept.reads()
     await kept.passes(ROUND)
-    assert (kept.reads(), await kept.quantities()) == ([""], [20])
+    assert (kept.reads(), await kept.quantities()) == (["/901", ""], [20])  # once as it was closed, then the round
     assert (await kept.row()).reserved == 30
     kept.farm.there(kept.number, state="cancelled")
     await kept.passes(ROUND)

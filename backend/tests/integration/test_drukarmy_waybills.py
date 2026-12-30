@@ -237,7 +237,7 @@ async def test_not_accepted(ships):
     assert (await ships.report_row(report)).reason == TAKEN
     await ships.goes(3)
     await ships.passes(2 * ROUND)
-    assert (await ships.states(), len(ships.there.report_puts)) == (["there", "there"], tried)
+    assert (await ships.states(), len(ships.there.report_puts)) == (["there"] * 3, tried)
     assert (await noted(ships))[0] == B
     await writes(ships, C, note)
     await ships.passes(1)
@@ -327,6 +327,8 @@ async def test_after_the_order(ships, status):
     else:
         await ships.becomes(status)
     puts = list(ships.there.puts)
+    if status != "deleted":
+        puts.append({"reserved": 20, "archived": True})  # it is over, and so is its order
     await writes(ships, A)
     await ships.passes(1)
     assert (there(ships), ships.there.puts) == ([(A, [A])], puts)

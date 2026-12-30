@@ -80,6 +80,7 @@ class Ships(Kept):
         waybill: str | None = None,
         photos: int | list[int] = 1,
         report: bool = True,
+        report_there: int | None = None,
         complete: bool = False,
         recipient: dict | None = None,
         headers: dict | None = None,
@@ -87,7 +88,7 @@ class Ships(Kept):
     ) -> httpx.Response:
         (line, *_) = await self.lines()
         body = {"lines": [{"line_id": line.id, "issue": quantity}], "waybill": waybill, "complete": complete}
-        body["recipient"] = recipient or {}
+        body |= {"recipient": recipient or {}, "report_there": report_there}
         if report:
             photos = await self.photos(photos) if isinstance(photos, int) else photos
             body["report"] = {"method": "np", "photos": photos, **said}
@@ -438,7 +439,7 @@ async def test_known_before_is_never_ours(ships):
     ships.there.ship(ships.number, 4)
     await ships.passes(5)
     await ships.goes(4)
-    assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there"])
+    assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there", "there"])
 
 
 async def asked(ships) -> int:
@@ -461,7 +462,7 @@ async def test_it_is_the_one(ships):
 async def test_it_is_another_one(ships):
     report = await asked(ships)
     await ships.done("answer", site_report=report, same=False)
-    assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there"])
+    assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there", "there"])
     assert (await ships.report_row()).da_id != report
 
 
@@ -494,7 +495,7 @@ async def test_a_rated_one_that_is_hidden_there(ships):
     ships.there.hidden.add(report := ships.there.ship(ships.number, 20, ttn=THERE))
     ships.there.rate(report, "mediocre", 17)
     await ships.goes(20, waybill="59000000000001")
-    assert (len(ships.sent()), await ships.states()) == (1, ["there"])
+    assert (len(ships.sent()), await ships.states()) == (1, ["there", "there"])
 
 
 # --- beside the numbers ---------------------------------------------------------------------------------
@@ -554,7 +555,7 @@ async def test_refused_once(ships):
     await ships.passes(2 * ROUND)
     assert len(ships.sent()) == 1
     await ships.goes(3)
-    assert (ships.quantities_there(), await ships.states()) == ([4, 3], ["refused", "there"])
+    assert (ships.quantities_there(), await ships.states()) == ([4, 3], ["refused", "there", "there"])
 
 
 async def test_a_refused_one_asks_nothing(ships):
@@ -600,7 +601,7 @@ async def test_changed(ships):
     fields, files = ships.there.report_posts[-1]
     assert (fields["shipping_method"], fields["ttn"]) == ("datn", "AB 12")
     assert (fields["fulfillment_request_comment"], len(files)) == ("Інша коробка", 1)
-    assert (ships.quantities_there(), await ships.states()) == ([4, 8], ["there"])
+    assert (ships.quantities_there(), await ships.states()) == ([4, 8], ["there", "there"])
     assert await ships.db.scalar(select(StockIssue.waybill).where(StockIssue.id == ships.issue)) == "AB 12"
     of_report = await ships.farm.all(DrukArmyPhoto, DrukArmyPhoto.report_id == before)
     assert [row.id for row in of_report] == [photo]
@@ -611,7 +612,7 @@ async def test_given_up(ships):
     await not_accepted(ships)
     await ships.done("drop")
     (photo,) = await ships.farm.all(DrukArmyPhoto)
-    assert (await ships.states(), photo.report_id) == (["dropped"], None)
+    assert (await ships.states(), photo.report_id) == (["dropped", "there"], None)
     await ships.passes(ROUND)
     assert len(ships.sent()) == 1
     # The note may be told of after all, by the same door as one that never was.
@@ -619,9 +620,9 @@ async def test_given_up(ships):
     await ships.db.commit()
     out = ships.farm.said(await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body))
     await ships.runs()
-    assert (out["report_id"], len(await ships.rows())) == (ships.report, 1)
+    assert (out["report_id"], len(await ships.rows())) == (ships.report, 2)
     # By another way of delivery the same letters are another number there.
-    assert (ships.quantities_there(), await ships.states()) == ([4, 8], ["there"])
+    assert (ships.quantities_there(), await ships.states()) == ([4, 8], ["there", "there"])
 
 
 async def test_without_the_waybill(ships):

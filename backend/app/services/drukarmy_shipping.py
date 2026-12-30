@@ -88,9 +88,19 @@ def waybill(
     return "write" if here == known else "differs"
 
 
-def closes(status: str | None, state: str, reserved: int, shipped: int) -> bool:
-    """Is a take over with its order? By the numbers: DrukArmy calls "fulfilled" also one with units still to
-    print, and one it gave back to be made better is not over. ``status`` – the order's, None – it is gone."""
-    if status not in ("completed", "cancelled"):
-        return False
+def over(state: str | None, reserved: int, shipped: int) -> bool:
+    """Is a take over? By the numbers: DrukArmy calls "fulfilled" also one with units still to print, and one it
+    gave back to be made better is not over."""
     return state == "cancelled" or (state != "rejected" and 0 < reserved <= shipped)
+
+
+def closing(status: str | None, was: str | None, *, over: bool, waits: bool) -> str | None:
+    """Where a take stands on its way into DrukArmy's archive, which it goes to once for one closing of its
+    order: ``due`` – as soon as it is over, ``done``, ``left`` – it is its person's, and BamDude leaves it.
+    None – there is nothing to close. ``status`` – the order's, None – it is gone; ``waits`` – a parcel is
+    still on its way there."""
+    if status == "active":
+        return None
+    if was in ("done", "left") or (status is None and was is None):
+        return was
+    return "due" if status == "completed" or over or waits else "left"

@@ -342,7 +342,8 @@ class DrukArmyAsk(BaseModel):
     """What a person decides between two quantities, in the order's units."""
 
     #: How it came to it: ``drukarmy_quantity``'s reasons; ``trouble`` – the line refused theirs; and of a take
-    #: that is over or an order that is: ``cancelled``, ``nothing_left``, ``reopen``.
+    #: that is over or an order that is: ``cancelled``, ``nothing_left``, ``reopen``; ``left`` – the order is
+    #: completed, and less went there than was taken.
     why: Literal[
         "both",
         "lines",
@@ -354,6 +355,7 @@ class DrukArmyAsk(BaseModel):
         "cancelled",
         "nothing_left",
         "reopen",
+        "left",
     ]
     #: What DrukArmy asks of the order.
     theirs: int
@@ -363,6 +365,31 @@ class DrukArmyAsk(BaseModel):
     adopt: int | None
     #: The request has its makers: the number is added to the take, and it stays over there.
     stays_closed: bool = False
+    #: Of a completed order: the take may be closed with what was shipped (``now``), or once its parcels on
+    #: their way are there (``waits``); None – only giving it back closes it.
+    close: Literal["now", "waits"] | None = None
+
+
+class DrukArmyRestore(BaseModel):
+    """What bringing a cancelled take back makes of it."""
+
+    #: The order's quantity, as DrukArmy will count it.
+    quantity: int
+    #: In work again; or, with the request full, a fulfilled one that takes the rest all the same.
+    then: Literal["work", "closed"]
+
+
+class DrukArmyClose(BaseModel):
+    """The two numbers are the ones the page showed: with others nothing is done."""
+
+    reserved: int
+    shipped: int
+
+
+class DrukArmyBringBack(BaseModel):
+    """The order's quantity as the page showed it."""
+
+    ours: int
 
 
 class DrukArmyDecision(BaseModel):
@@ -398,6 +425,8 @@ class DrukArmyOrderTake(BaseModel):
     connected: bool
     #: It is not over, and this person may give it back.
     can_refuse: bool
+    #: It was cancelled, the order is not, and this person may bring it back.
+    restore: DrukArmyRestore | None = None
 
 
 class DrukArmyOrder(BaseModel):

@@ -78,6 +78,7 @@ from backend.app.services import (
     drukarmy_connection,
     drukarmy_files,
     drukarmy_folders,
+    drukarmy_shipping,
     finished_stock,
     line_intake,
     order_journal,
@@ -385,11 +386,17 @@ async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, 
 
 async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
-    itself tells what became of it."""
+    itself tells what became of it. With no live order it has nothing to wait for, and goes to their archive
+    as well; an order closes its take itself (``drukarmy_sync``)."""
     await db.commit()
     async with lock_soon(take_id):
         await _same_account(db, user, await of_take(db, take_id))
-        facts = await _refuse(db, user, take_id)
+        live = await db.scalar(
+            select(Project.id)
+            .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
+            .where(DrukArmyTake.da_id == take_id, Project.status != "cancelled")
+        )
+        facts = await _refuse(db, user, take_id, archive=live is None)
     if facts.state == "fulfilled":
         _refuse_nothing_left()
     if facts.state != "cancelled":
@@ -397,10 +404,10 @@ async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
 
 
-async def _refuse(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
+async def _refuse(db: AsyncSession, user: User, take_id: int, *, archive: bool) -> TakeFacts:
     async def send(token: str) -> None:
         try:
-            await drukarmy.refuse(token, take_id)
+            await drukarmy.refuse(token, take_id, archive=archive)
         except drukarmy.AnswerLost as e:
             logger.warning("DrukArmy: take %s: %s", take_id, e)
         except drukarmy.RequestsRefused as e:  # over already, or not there
@@ -590,7 +597,7 @@ def _agreement(old: DrukArmyTake, facts: TakeFacts, seen: Defects, now: datetime
 
 # What an order made of a take begins without, whatever an older order of it left.
 _ANEW = dict.fromkeys(
-    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at")
+    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at", "closing")
 )
 
 
@@ -984,9 +991,20 @@ def _said_now(
 
 
 async def detach_project(db: AsyncSession, project_id: int) -> None:
-    """An order about to go leaves its take: at DrukArmy it is still taken."""
+    """An order about to go leaves its take: at DrukArmy it is still taken, unless the order was closed and
+    only the archive is left."""
+    if (row := await of_order(db, project_id)) is None:
+        return
+    status = await db.scalar(select(Project.status).where(Project.id == project_id))
+    waits = await db.scalar(
+        select(func.count(DrukArmyReport.id)).where(
+            DrukArmyReport.take_id == row.id, DrukArmyReport.state.not_in(FINISHED_REPORTS)
+        )
+    )
+    over = drukarmy_shipping.over(row.da_state, row.reserved or 0, row.shipped or 0)
+    closing = drukarmy_shipping.closing(status, row.closing, over=over, waits=waits > 0)
     await db.execute(
-        update(DrukArmyTake).where(DrukArmyTake.project_id == project_id).values(project_id=None, line_id=None)
+        update(DrukArmyTake).where(DrukArmyTake.id == row.id).values(project_id=None, line_id=None, closing=closing)
     )
 
 

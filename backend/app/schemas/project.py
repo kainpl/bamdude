@@ -1176,6 +1176,14 @@ class FulfilmentIn(BaseModel):
     seen: DocumentsSeen | None = None
     #: The order was made of a PrintArmy request: tell it of this dispatch note. Persons only.
     report: DrukArmyReportIn | None = None
+    #: Or: the parcel is reported on PrintArmy's site already – that report (BamDude's number of it).
+    report_there: int | None = Field(default=None, ge=1, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def _one_report(self) -> "FulfilmentIn":
+        if self.report is not None and self.report_there is not None:
+            raise ValueError("A dispatch note has one report")
+        return self
 
 
 class PartStateOut(BaseModel):

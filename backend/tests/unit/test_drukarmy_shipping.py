@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from backend.app.services.drukarmy_shipping import Sent, There, closes, key, waybill, whose
+from backend.app.services.drukarmy_shipping import Sent, There, closing, key, over, waybill, whose
 
 WENT = datetime(2026, 12, 30, 10, 0)
 MINE = Sent(quantity=20, waybill="20 4500 1234", known=(), sent_at=None)
@@ -117,16 +117,26 @@ def test_two_that_differ_wait_for_the_next_change_here():
     assert pair(None, "3", "3", unshared="") == "nothing"
 
 
-@pytest.mark.parametrize("order", ["completed", "cancelled"])
-def test_a_take_that_is_over(order):
-    assert closes(order, "fulfilled", 20, 20)
-    assert closes(order, "accepted", 20, 25)
-    assert closes(order, "cancelled", 20, 0)
-    assert not closes(order, "fulfilled", 20, 12)
-    assert not closes(order, "accepted", 0, 0)
-    assert not closes(order, "rejected", 20, 20)
+def test_a_take_that_is_over():
+    assert over("fulfilled", 20, 20)
+    assert over("accepted", 20, 25)
+    assert over("cancelled", 20, 0)
+    assert not over("fulfilled", 20, 12)
+    assert not over("accepted", 0, 0)
+    assert not over("rejected", 20, 20)
 
 
-@pytest.mark.parametrize("order", ["active", None])
-def test_only_a_closed_order_closes_its_take(order):
-    assert not closes(order, "fulfilled", 20, 20)
+@pytest.mark.parametrize("order", ["active", "completed", "cancelled", None])
+def test_the_way_into_the_archive(order):
+    """By what the order is, whatever was before; a deleted one leaves what it had."""
+
+    def step(was: str | None, *, over: bool = False, waits: bool = False) -> str | None:
+        return closing(order, was, over=over, waits=waits)
+
+    anew = {"active": None, "completed": "due", "cancelled": "left", None: None}[order]
+    assert step(None) == anew
+    assert step("due") == {"active": None, "completed": "due"}.get(order, "left")
+    assert step("due", over=True) == step("due", waits=True) == (None if order == "active" else "due")
+    assert step(None, over=True) == ("due" if order in ("completed", "cancelled") else None)
+    for once in ("done", "left"):
+        assert step(once, over=True) == (None if order == "active" else once)

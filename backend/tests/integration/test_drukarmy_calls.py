@@ -93,6 +93,7 @@ class Takes(Requests):
         #: What the maker sent, by report: kept once a rating changed it, else 0. Only the report itself says it.
         self.sent_by: dict[int, int] = {}
         self.hidden: set[int] = set()  # reports it does not show
+        self.unlisted: set[int] = set()  # hidden on the site: out of their take, and read by their number
         #: The list of numbers of each report: entry → number. The report's own ``ttn`` is beside it.
         self.lists: dict[int, dict[str, str]] = {}
         #: Every report that was sent: its fields and its files.
@@ -157,7 +158,8 @@ class Takes(Requests):
         if needed not in self.scope and "manage:requests" not in self.scope:
             return self.error(404, "insufficient_scope", required_scope=needed)
         if request.method == "POST" and path.endswith("/cancel"):
-            return self.refused(int(path.split("/")[-2]))
+            form = parse_qs(request.content.decode())
+            return self.refused(int(path.split("/")[-2]), archived=form.get("archived") == ["true"])
         if request.method == "POST" and path.endswith("/restore"):
             return self.brought_back(int(path.split("/")[-2]))
         if path.startswith(REPORTS) and (request.method != "GET" or path.endswith("/trackings")):
@@ -175,9 +177,13 @@ class Takes(Requests):
                 return httpx.Response(502, text="<html>")
             wanted = request.url.params.get("request_id")
             rows = [t for t in reversed(self.takes) if wanted is None or str(t["request"]["id"]) == wanted]
-            return self.page(request, rows)
-        found = [take for take in self.takes if path == f"{TAKES}/{take['id']}"]
+            return self.page(request, [self.listing(take) for take in rows])
+        found = [self.listing(take) for take in self.takes if path == f"{TAKES}/{take['id']}"]
         return httpx.Response(200, json=found[0]) if found else self.error(404, "not_found")
+
+    def listing(self, take: dict) -> dict:
+        shown = [row for row in take["fulfillment_reports"] if row["id"] not in self.unlisted]
+        return {**take, "fulfillment_reports": shown}
 
     def taken(self, form: dict[str, int]) -> httpx.Response:
         self.posts.append(form)
@@ -193,7 +199,7 @@ class Takes(Requests):
         self.takes.append(made)
         return self.give(lost) if lost is not None else httpx.Response(201, json=self.takes[-1])
 
-    def refused(self, number: int) -> httpx.Response:
+    def refused(self, number: int, *, archived: bool = False) -> httpx.Response:
         """What is not shipped goes back; one that is over already is a 404 like one that is not there."""
         self.refusals.append(number)
         lost, self.lost = self.lost, None
@@ -202,7 +208,8 @@ class Takes(Requests):
         found = [t for t in self.takes if t["id"] == number and t["state"] in ("application", "accepted", "rejected")]
         if not found:
             return self.error(404, "not_found")
-        found[0].update(state="cancelled", reserved=found[0]["shipped"], printed=found[0]["shipped"])
+        shipped = found[0]["shipped"]
+        found[0].update(state="cancelled", reserved=shipped, printed=shipped, archived=archived)
         return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
 
     def changed(self, number: int, form: dict) -> httpx.Response:
@@ -377,6 +384,13 @@ class Takes(Requests):
         self.recalculated(report)
         return report
 
+    def erased(self, report: int) -> None:
+        """Deleted by its maker."""
+        take = self.take_of(report)
+        take["fulfillment_reports"] = [row for row in take["fulfillment_reports"] if row["id"] != report]
+        del self.lists[report]
+        self.recounted(take)
+
     def corrected(self, report: int, quantity: int) -> None:
         """The maker's own typo in a report."""
         self.report_of(report)["quantity_sent"] = quantity
@@ -398,8 +412,13 @@ class Takes(Requests):
     def report_of(self, report: int) -> dict:
         return next(r for take in self.takes for r in take["fulfillment_reports"] if r["id"] == report)
 
+    def take_of(self, report: int) -> dict:
+        return next(t for t in self.takes if any(r["id"] == report for r in t["fulfillment_reports"]))
+
     def recalculated(self, report: int, defective: int = 0) -> None:
-        take = next(t for t in self.takes if any(r["id"] == report for r in t["fulfillment_reports"]))
+        self.recounted(self.take_of(report), defective)
+
+    def recounted(self, take: dict, defective: int = 0) -> None:
         shipped = sum(row["quantity_sent"] for row in take["fulfillment_reports"])
         if take["state"] == "cancelled":
             take.update(reserved=shipped, printed=shipped, shipped=shipped)

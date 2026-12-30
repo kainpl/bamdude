@@ -1763,7 +1763,7 @@ async def fulfil_order(
     if data.recipient.save_as_contact:
         # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
         await ensure(creds, Permission.CUSTOMERS_UPDATE)
-    if data.report is not None and current_user is None:
+    if (data.report is not None or data.report_there is not None) and current_user is None:
         raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
     requests = []
@@ -1820,6 +1820,8 @@ async def fulfil_order(
     report = None
     if data.report is not None:  # written with the note, or neither
         report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)
+    elif data.report_there is not None:
+        report = await drukarmy_sync.report_there(db, project_id, issue, data.report_there, actor=current_user)
     out = FulfilmentOut(
         order=await _response(db, project_id),
         write_off_id=act.id if act is not None else None,

@@ -19,6 +19,8 @@
     GET  /drukarmy/orders/{id}        what an order knows of its request; null for an ordinary one
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
+    POST /drukarmy/orders/{id}/close     close the take of a completed order with less shipped than taken
+    POST /drukarmy/orders/{id}/restore   bring its cancelled take back
     POST /drukarmy/orders/{id}/files  load what is missing of its files
     GET  /drukarmy/orders/{id}/recipient  who its parcel goes to, asked of DrukArmy and kept nowhere
     POST /drukarmy/orders/{id}/reports  report a dispatch note of it that has no report
@@ -26,6 +28,7 @@
     POST /drukarmy/reports/{id}/change  send it with what is said now
     POST /drukarmy/reports/{id}/drop    leave its dispatch note without a report
     POST /drukarmy/reports/{id}/answer  is the report made on the site this one
+    POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
     GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
     POST /drukarmy/orders/{id}/photos  add one
     GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
@@ -61,6 +64,8 @@ from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
+    DrukArmyBringBack,
+    DrukArmyClose,
     DrukArmyDecision,
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
@@ -83,6 +88,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyUnorderedTake,
 )
 from backend.app.schemas.drukarmy_report import (
+    DrukArmyNoteOfSite,
     DrukArmyNoteReport,
     DrukArmyReportAnswer,
     DrukArmyReportChange,
@@ -393,6 +399,33 @@ async def prolong_take(
     return await _block(request, db, project_id, user)
 
 
+@router.post("/orders/{project_id}/close", response_model=DrukArmyOrder | None)
+async def close_take(
+    project_id: Number,
+    shown: DrukArmyClose,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_changer),
+):
+    """Close the take of a completed order with what was shipped: the rest goes back to the request."""
+    await drukarmy_sync.close(db, user, project_id, reserved=shown.reserved, shipped=shown.shipped)
+    return await _block(request, db, project_id, user)
+
+
+@router.post("/orders/{project_id}/restore", response_model=DrukArmyOrder | None)
+async def restore_take(
+    project_id: Number,
+    shown: DrukArmyBringBack,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
+):
+    """Bring the order's cancelled take back with the order's quantity. Only for who took the request."""
+    user = _a_person(current_user)
+    await drukarmy_sync.restore(db, user, project_id, ours=shown.ours)
+    return await _block(request, db, project_id, user)
+
+
 async def _loader(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -481,6 +514,16 @@ async def answer_report(
 ):
     """Whether the report made on PrintArmy's site is this one: if not, this one is sent."""
     await drukarmy_reports.answer(db, report_id, said)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/note", status_code=204)
+async def note_of_report(
+    report_id: Number, said: DrukArmyNoteOfSite, db: AsyncSession = Depends(get_db), user: User = Depends(_shipper)
+):
+    """The parcel reported on PrintArmy's site is this dispatch note: nothing is sent, and their waybills are
+    kept as one from now on."""
+    await drukarmy_sync.is_note(db, report_id, said.issue_id, actor=user)
     await drukarmy_sync.hurry(db, report_id)
 
 

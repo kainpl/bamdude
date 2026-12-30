@@ -14,10 +14,13 @@ it goes or not, and the report goes whatever became of the order or of the take 
   told apart otherwise. One that is refused or asked about holds nobody.
 * **What DrukArmy refused for good is not repeated**; everything else is tried again by itself.
 
+A report made on the site while there is an order gets a row of its own, without a note (§5): :func:`bind` gives it
+one, and nothing is sent.
+
 The waybill of a note and of its report is one number in two places (§4): :func:`waybills` takes it to the side
 that did not change it, by ``drukarmy_shipping.waybill``.
 
-Whoever sends or answers holds the take's ``drukarmy_takes.lock``. Persons' doors commit; :func:`intend` does not.
+Whoever sends or answers holds the take's ``drukarmy_takes.lock``. Persons' doors commit; :func:`intend` and :func:`bind` do not.
 """
 
 from __future__ import annotations
@@ -30,12 +33,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
+from backend.app.models.project import Project
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
@@ -143,9 +147,11 @@ async def intend(
     data: DrukArmyReportIn,
     *,
     actor: User,
+    may_be: Collection[int] = (),
 ) -> DrukArmyReport:
     """Write down that a dispatch note is to be told to DrukArmy: so many units of the take's product as it has.
-    In the caller's transaction, the order's row held. A note has one report, and one given up may go after all."""
+    In the caller's transaction, the order's row held. A note has one report, and one given up may go after all.
+    ``may_be`` – reports there that may be this one: a note older than they are had none so far."""
     if take.da_state in ("application", "rejected"):
         raise _refusal(409, "drukarmy_not_accepted", "PrintArmy has not accepted the test print of this take yet.")
     units = await _units(db, issue.id, product_id) if issue is not None and product_id is not None else 0
@@ -162,7 +168,7 @@ async def intend(
         .execution_options(populate_existing=True)
     )
     if row is None:
-        row = DrukArmyReport(take_id=take.id, issue_id=issue.id, quantity=units, known=_known(take))
+        row = DrukArmyReport(take_id=take.id, issue_id=issue.id, quantity=units, known=_known(take, may_be))
         db.add(row)
     elif row.state != "dropped":
         raise _changed()
@@ -174,9 +180,115 @@ async def intend(
     return row
 
 
-def _known(take: DrukArmyTake) -> list[int]:
+def _known(take: DrukArmyTake, may_be: Collection[int]) -> list[int]:
     """The numbers its reports had when it was last read: none of them is of a note made now."""
-    return sorted(int(number) for number in take.reports or {})
+    return sorted({int(number) for number in take.reports or {}} - set(may_be))
+
+
+# --- Made on the site --------------------------------------------------------------------------------
+
+
+def of_the_site(row: DrukArmyReport) -> bool:
+    """Made there, and no note here is known to be it."""
+    return row.known is None
+
+
+async def made_there(db: AsyncSession, take: DrukArmyTake) -> set[int]:
+    """The numbers of the take's reports without a note."""
+    return {row.da_id for row in await db.scalars(_of(take.da_id)) if of_the_site(row)}
+
+
+async def bind(
+    db: AsyncSession,
+    take: DrukArmyTake,
+    report_id: int,
+    issue: StockIssue | None,
+    product_id: int | None,
+    *,
+    actor: User,
+) -> DrukArmyReport:
+    """A dispatch note is of a report made on the site: nothing is sent, and their waybills are compared at the
+    next reading. In the caller's transaction, the order's row held. It has to be of as many units."""
+    row = await db.scalar(
+        select(DrukArmyReport)
+        .where(DrukArmyReport.id == report_id, DrukArmyReport.take_id == take.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None or not of_the_site(row):
+        raise _changed()
+    units = await _units(db, issue.id, product_id) if issue is not None and product_id is not None else 0
+    if units != row.quantity:
+        raise _refusal(
+            409,
+            "drukarmy_other_quantity",
+            f"The report on PrintArmy's site is of {row.quantity} pcs and the dispatch note of {units}.",
+        )
+    given_up = await db.scalar(select(DrukArmyReport).where(DrukArmyReport.issue_id == issue.id))
+    if given_up is not None:
+        if given_up.state != "dropped":
+            raise _changed()
+        await db.delete(given_up)
+        await db.flush()
+    row.issue_id, row.known, row.created_by_id = issue.id, [], actor.id
+    await db.flush()
+    return row
+
+
+async def _keep_made_there(db: AsyncSession, user: User, take_id: int, parcels: Mapping[int, Parcel]) -> None:
+    """The reports made on the site since the order was: it is not finished without a note of each. One that may
+    be of a note here is asked about first; what is older is counted in the order's quantity."""
+    order = select(Project.created_at).join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
+    since = await db.scalar(order.where(DrukArmyTake.da_id == take_id))
+    rows = list(await db.scalars(_of(take_id).execution_options(populate_existing=True)))
+    going = [row for row in rows if row.state not in FINISHED_REPORTS]
+    notes = await _waybills(db, going)
+    await db.commit()
+    numbers = {row.da_id for row in rows}
+    for parcel in parcels.values():
+        if parcel.number in numbers or None in (since, parcel.created_at) or parcel.created_at < since:
+            continue
+        theirs = await _as_sent(db, user, parcel)
+        if any(whose(_mine(row, _goes_with(row, notes)), theirs) != "other" for row in going):
+            continue
+        take = select(DrukArmyTake.id).where(DrukArmyTake.da_id == take_id).scalar_subquery()
+        made = {"take_id": take, "state": "there", "da_id": parcel.number, "created_at": parcel.created_at}
+        said = {"quantity": theirs.sent, "da_quantity": theirs.sent, "method": parcel.method, **_said(parcel)}
+        await db.execute(insert(DrukArmyReport).values(**made, **said))
+        await db.commit()
+
+
+async def _gone(db: AsyncSession, user: User, rows: Iterable[DrukArmyReport], parcels: Mapping[int, Parcel]) -> bool:
+    """A report that is no longer among the take's is read by itself: a hidden one is still there, and the note
+    of a deleted one is without a report again. True – one was deleted."""
+    found = False
+    for row in rows:
+        if row.state != "there" or row.da_id in parcels:
+            continue
+        _, stands = await drukarmy_connection.ask(db, user, lambda token, n=row.da_id: _is_there(token, n))
+        if stands:
+            continue
+        found = True
+        if of_the_site(row):
+            await db.execute(delete(DrukArmyReport).where(DrukArmyReport.id == row.id))
+        else:
+            nothing = ("da_id", "da_code", "da_waybill", "da_quantity", "parcel", "quality", "accepted")
+            nothing += ("agreed_waybill", "freeing", "unshared", "sent_at", "sent_waybill", "reason", "try_after")
+            await _put(db, row, state="dropped", **dict.fromkeys(nothing))
+            await drukarmy_photos.unbind(db, row.id)
+        await db.commit()
+        logger.info("DrukArmy: report %s (%s) was deleted there", row.id, row.da_id)
+    return found
+
+
+async def _is_there(token: str, number: int) -> bool:
+    try:
+        await drukarmy.report(token, number)
+    except drukarmy.RequestsRefused as e:
+        if e.reason is not drukarmy.RefusedFor.GONE:
+            raise
+        return False
+    return True
 
 
 async def _units(db: AsyncSession, issue_id: int, product_id: int) -> int:
@@ -206,16 +318,19 @@ async def advance(
         return False
     rows = list(await db.scalars(_of(facts.take_id).execution_options(populate_existing=True)))
     parcels = {parcel.number: parcel for parcel in facts.parcels}
+    await db.commit()
+    if await _gone(db, user, rows, parcels):
+        rows = list(await db.scalars(_of(facts.take_id).execution_options(populate_existing=True)))
     await _refresh(db, rows, parcels)
     going = [row for row in rows if row.state not in FINISHED_REPORTS]
     notes = await _waybills(db, going)
     await db.commit()
-    if not going:
-        return False
-    bound = {row.da_id for row in rows}
-    there = await _theirs(db, user, [parcel for number, parcel in parcels.items() if number not in bound], going)
-    for row in going:
-        there = await _recognise(db, row, _goes_with(row, notes), there, parcels)
+    if going:
+        bound = {row.da_id for row in rows if not of_the_site(row)}
+        there = await _theirs(db, user, [parcel for number, parcel in parcels.items() if number not in bound], going)
+        for row in going:
+            there = await _recognise(db, row, _goes_with(row, notes), there, parcels)
+    await _keep_made_there(db, user, facts.take_id, parcels)
     now = drukarmy_takes._now()
     for row in going:
         if row.state != "waiting" or only not in (None, row.id):
@@ -234,6 +349,8 @@ async def _refresh(db: AsyncSession, rows: Sequence[DrukArmyReport], parcels: Ma
         said = _said(parcel)
         if parcel.quality is None:
             said["da_quantity"] = parcel.quantity
+            if of_the_site(row):
+                said["quantity"] = parcel.quantity
         if any(getattr(row, name) != value for name, value in said.items()):
             await _put(db, row, **said)
 
@@ -273,15 +390,16 @@ async def _theirs(
     in the take's list. One known to every report that waits is nobody's, and is not asked for."""
     found = []
     for parcel in parcels:
-        if all(parcel.number in (row.known or ()) for row in going):
-            continue
-        sent = parcel.quantity
-        if parcel.quality is not None:
-            _, sent = await drukarmy_connection.ask(db, user, lambda token, p=parcel: _sent(token, p))
-        found.append(
-            There(parcel.number, parcel.code, sent, parcel.waybill, method=parcel.method, created_at=parcel.created_at)
-        )
+        if not all(parcel.number in (row.known or ()) for row in going):
+            found.append(await _as_sent(db, user, parcel))
     return found
+
+
+async def _as_sent(db: AsyncSession, user: User, parcel: Parcel) -> There:
+    sent = parcel.quantity
+    if parcel.quality is not None:
+        _, sent = await drukarmy_connection.ask(db, user, lambda token: _sent(token, parcel))
+    return There(parcel.number, parcel.code, sent, parcel.waybill, method=parcel.method, created_at=parcel.created_at)
 
 
 async def _sent(token: str, parcel: Parcel) -> int:
@@ -301,12 +419,11 @@ async def _recognise(
     parcels: Mapping[int, Parcel],
 ) -> list[There]:
     """Is one of these reports the one of this note? What is left of them for the next note."""
-    went_with = row.sent_waybill if row.sent_at is not None else waybill
-    mine = Sent(row.quantity, went_with, row.known or (), row.sent_at)
+    mine = _mine(row, waybill)
     verdicts = {theirs.number: whose(mine, theirs) for theirs in there}
     if (found := next((theirs for theirs in there if verdicts[theirs.number] == "mine"), None)) is not None:
         said = _said(parcels[found.number])
-        await _arrived(db, row, found.number, agreed=went_with or "", da_quantity=found.sent, **said)
+        await _arrived(db, row, found.number, agreed=mine.waybill or "", da_quantity=found.sent, **said)
         return [theirs for theirs in there if theirs is not found]
     asks = [number for number, verdict in verdicts.items() if verdict == "ask"]
     if row.state == "refused" or (asks and row.state == "asking" and row.asks in asks):
@@ -316,6 +433,12 @@ async def _recognise(
         await _put(db, row, state=state, asks=asks[0] if asks else None, reason=None, try_after=None)
         await db.commit()
     return there
+
+
+def _mine(row: DrukArmyReport, waybill: str | None) -> Sent:
+    """What to look for: a report as it was sent, or as it would go now."""
+    went_with = row.sent_waybill if row.sent_at is not None else waybill
+    return Sent(row.quantity, went_with, row.known or (), row.sent_at)
 
 
 # --- One waybill in two places ---------------------------------------------------------------------------
@@ -450,6 +573,8 @@ async def _tell(db: AsyncSession, user: User, told: _Told) -> None:
 async def _arrived(db: AsyncSession, row: DrukArmyReport, number: int, *, agreed: str | None, **said: Any) -> None:
     """DrukArmy has it, under this number. ``agreed`` – the waybill both sides have; None – nobody compared."""
     await db.commit()  # the report's row first, as whoever deletes its order takes them
+    # It was taken for one without a note until now.
+    await db.execute(delete(DrukArmyReport).where(DrukArmyReport.da_id == number, DrukArmyReport.id != row.id))
     values = {"state": "there", "da_id": number, "da_quantity": row.quantity, "agreed_waybill": agreed, **said}
     await _put(db, row, **values, reason=None, try_after=None, asks=None)
     await drukarmy_photos.released(db, row.id)
@@ -530,7 +655,7 @@ def _changed() -> HTTPException:
 
 
 @asynccontextmanager
-async def _pressed(db: AsyncSession, report_id: int, *states: str) -> AsyncIterator[DrukArmyReport]:
+async def pressed(db: AsyncSession, report_id: int, *states: str) -> AsyncIterator[DrukArmyReport]:
     """A report in one of these states, for a person to change it; committed after it."""
     take = await db.scalar(
         select(DrukArmyTake)
@@ -564,13 +689,13 @@ def _anew(row: DrukArmyReport) -> None:
 
 async def retry(db: AsyncSession, report_id: int) -> None:
     """Send it again as it is."""
-    async with _pressed(db, report_id, "waiting", "refused") as row:
+    async with pressed(db, report_id, "waiting", "refused") as row:
         _anew(row)
 
 
 async def change(db: AsyncSession, report_id: int, data: DrukArmyReportChange) -> None:
     """Send it as it is said now; how many is the note's to say."""
-    async with _pressed(db, report_id, "waiting", "asking", "refused") as row:
+    async with pressed(db, report_id, "waiting", "asking", "refused") as row:
         project_id = await db.scalar(select(DrukArmyTake.project_id).where(DrukArmyTake.id == row.take_id))
         issue = await db.get(StockIssue, row.issue_id, populate_existing=True) if row.issue_id is not None else None
         if issue is not None and "waybill" in data.model_fields_set:
@@ -584,7 +709,7 @@ async def change(db: AsyncSession, report_id: int, data: DrukArmyReportChange) -
 
 async def drop(db: AsyncSession, report_id: int) -> None:
     """Do not report it: the note stays without a report, and its photos wait for the next one."""
-    async with _pressed(db, report_id, "waiting", "asking", "refused") as row:
+    async with pressed(db, report_id, "waiting", "asking", "refused") as row:
         _anew(row)
         row.state = "dropped"
         await db.flush()
@@ -593,9 +718,9 @@ async def drop(db: AsyncSession, report_id: int) -> None:
 
 async def answer(db: AsyncSession, report_id: int, said: DrukArmyReportAnswer) -> None:
     """Is the report made there the one of this note?"""
-    async with _pressed(db, report_id, "asking") as row:
-        taken = await db.scalar(select(DrukArmyReport.id).where(DrukArmyReport.da_id == said.site_report))
-        if row.asks != said.site_report or taken is not None:
+    async with pressed(db, report_id, "asking") as row:
+        taken = await db.scalar(select(DrukArmyReport).where(DrukArmyReport.da_id == said.site_report))
+        if row.asks != said.site_report or (taken is not None and not of_the_site(taken)):
             raise _changed()
         if said.same:
             await _arrived(db, row, said.site_report, agreed=None)

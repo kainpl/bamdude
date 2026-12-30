@@ -479,11 +479,13 @@ async def _why_not_taken(access_token: str, request_id: int) -> RefusedFor:
     return RefusedFor.FULL if full else RefusedFor.NOT_ALLOWED
 
 
-async def refuse(access_token: str, take_id: int) -> None:
-    """Give back what is not shipped of a take. One that is over already is ``GONE``, like one that is
-    not this person's: the take itself tells them apart, and an ``AnswerLost`` from what was done."""
+async def refuse(access_token: str, take_id: int, *, archive: bool = False) -> None:
+    """Give back what is not shipped of a take, and put it into their archive if it is ``archive``. One that
+    is over already is ``GONE``, like one that is not this person's: the take itself tells them apart, and an
+    ``AnswerLost`` from what was done."""
     call = "refusal"
-    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", token=access_token)
+    form = {"archived": "true"} if archive else None
+    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", form=form, token=access_token)
     await _written(call, resp, access_token)
 
 
