@@ -18,7 +18,6 @@ import pytest
 
 from backend.app.models.project_line import ProjectLine
 from backend.app.services import order_fulfilment, part_stock
-from backend.tests import conftest as shared_fixtures
 from backend.tests.integration.test_order_issue_review_fixes import _fulfil, _lamp_order
 from backend.tests.integration.test_orders_api import _completed_print, catalog  # noqa: F401 — the fixture
 from backend.tests.integration.test_workshop_archive_rights import _order_of
@@ -31,18 +30,9 @@ ACTIONS = ["remove-archives", "add-archives", "patch", "trash"]
 
 
 @pytest.fixture
-async def test_engine(monkeypatch, tmp_path):
+def database_url(tmp_path) -> str:
     """A file database: every session its own connection, as in production."""
-    monkeypatch.setattr(shared_fixtures, "TEST_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'exit.db'}")
-    generator = shared_fixtures.test_engine.__wrapped__(monkeypatch)
-    engine = await anext(generator)
-    try:
-        yield engine
-    finally:
-        try:
-            await anext(generator)
-        except StopAsyncIteration:
-            pass
+    return f"sqlite+aiosqlite:///{tmp_path / 'exit.db'}"
 
 
 async def _setup(committing_client, db_session, catalog):  # noqa: F811

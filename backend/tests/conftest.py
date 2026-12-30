@@ -282,7 +282,15 @@ def event_loop():
 
 
 @pytest.fixture
-async def test_engine(monkeypatch):
+def database_url() -> str:
+    """Where a test's database lives: in memory, one connection for every session. A module whose
+    background work and requests hold transactions at the same moment overrides this with a file
+    of its own (see the caveats of ``test_engine``)."""
+    return TEST_DATABASE_URL
+
+
+@pytest.fixture
+async def test_engine(monkeypatch, database_url):
     """Create a test database engine — and make the module-level session use it.
 
     ``backend.app.core.database.async_session`` is how every service that owns its
@@ -334,8 +342,12 @@ async def test_engine(monkeypatch):
     whose deadline can land inside a query runs on a file-backed SQLite of its
     own, as production does
     (``unit/services/test_credential_rollout.py::file_db_session``).
+
+    A module that cannot do without polling while its job runs overrides ``database_url``
+    with a file: every session then has a connection of its own, as in production
+    (``integration/test_timelapse_edit_jobs.py``).
     """
-    engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+    engine = create_async_engine(database_url, echo=False)
 
     # The same connect listener production uses: pragmas plus the Unicode
     # lower()/upper() that make ilike fold Cyrillic on SQLite. Without it a

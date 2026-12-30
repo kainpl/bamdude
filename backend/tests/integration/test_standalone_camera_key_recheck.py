@@ -26,12 +26,14 @@ from backend.tests.integration.test_connector_camera_recheck import (
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
-@pytest.fixture(autouse=True)
-async def clean(monkeypatch, tmp_path):
-    from backend.tests import conftest as shared_fixtures
-
+@pytest.fixture
+def database_url(tmp_path) -> str:
     # As in test_connector_camera_recheck: concurrent sessions need a file database.
-    monkeypatch.setattr(shared_fixtures, "TEST_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'standalone.db'}")
+    return f"sqlite+aiosqlite:///{tmp_path / 'standalone.db'}"
+
+
+@pytest.fixture(autouse=True)
+async def clean(monkeypatch):
     connector_runtime._reset_for_tests()
     monkeypatch.setattr(live_authority, "RECHECK_SECONDS", 0.50)
     monkeypatch.setattr(live_authority, "CHECK_SECONDS", 1.0)

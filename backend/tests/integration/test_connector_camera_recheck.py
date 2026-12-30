@@ -34,16 +34,18 @@ REVOCATION_SECONDS = 5
 logger = logging.getLogger(__name__)
 
 
-@pytest.fixture(autouse=True)
-async def clean(monkeypatch, tmp_path):
-    from backend.tests import conftest as shared_fixtures
-
+@pytest.fixture
+def database_url(tmp_path) -> str:
     # Rechecks and authority mutations intentionally use concurrent sessions.
     # A cancelled aiosqlite read can invalidate StaticPool's one connection,
     # destroying an in-memory database beneath the mutation. Use the regular
     # shared bootstrap with a disposable file, so replacement connections keep
     # the schema and sessions have independent transaction/close ownership.
-    monkeypatch.setattr(shared_fixtures, "TEST_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'camera-recheck.db'}")
+    return f"sqlite+aiosqlite:///{tmp_path / 'camera-recheck.db'}"
+
+
+@pytest.fixture(autouse=True)
+async def clean(monkeypatch):
     connector_runtime._reset_for_tests()
     monkeypatch.setattr(live_authority, "RECHECK_SECONDS", 0.50)
     monkeypatch.setattr(live_authority, "CHECK_SECONDS", 1.0)

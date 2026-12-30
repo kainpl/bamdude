@@ -103,6 +103,14 @@ def clips(tmp_path_factory):
 
 
 @pytest.fixture
+def database_url(tmp_path) -> str:
+    """A database on disk: the job writes in the background while a test polls it over HTTP, and on
+    the one shared connection of the in-memory database the end of a request took the job's
+    savepoint with it («no such savepoint», one run in many)."""
+    return f"sqlite+aiosqlite:///{(tmp_path / 'jobs.db').as_posix()}"
+
+
+@pytest.fixture
 async def edit(monkeypatch, tmp_path, async_client, printer_factory, archive_factory, db_session, clips):
     """An archive showing a real video, and the editor's runtime rooted in the test's own directory."""
     monkeypatch.setattr(download_routes.settings, "base_dir", tmp_path)
@@ -172,13 +180,7 @@ async def _start(client, box, *, content: bytes | None = None, headers=None, exp
 
 
 async def _ended(client, url, job_id, headers=None, seconds=60.0):
-    """The job's final status, read once after its own ``done`` event.
-
-    ⚠️ Not polled over HTTP while it ends: every session of a test shares ONE
-    connection, so a status request's own commit would release the savepoint
-    the publication is inside ("no such savepoint"). In production each session
-    has a connection of its own.
-    """
+    """The job's final status, read once after its own ``done`` event."""
     own = timelapse_edit_runtime.jobs[job_id]
     await asyncio.wait_for(own.done.wait(), seconds)
     response = await client.get(url, headers=headers)
@@ -254,8 +256,10 @@ class TestReplace:
         job = await _start(async_client, edit, save_mode="replace")
         url = f"{edit.base}/edit-jobs/{job['job_id']}"
         seen = await _until(async_client, url, phases=("encoding",))
-        await asyncio.sleep(0.6)
-        seen = (await async_client.get(url)).json()
+        deadline = asyncio.get_running_loop().time() + 30
+        while not seen["progress"] and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+            seen = (await async_client.get(url)).json()
         # The stand-in reported half a second of a two-second video: progress moved, and is not 100 %.
         assert 0 < seen["progress"] < 1.0, seen
         await async_client.delete(url)
