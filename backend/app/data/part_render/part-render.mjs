@@ -1117,6 +1117,12 @@ function segmentVertices(data, ia, rgb, cam, pixels, out) {
 		out.z[v] = (za * ez + zb) / ez;
 	}
 }
+/**
+* Largest side of a render target, in samples: 256 MiB of buffers, four times the side of a production
+* render (512 px at 2x2). Checked before allocating: typed arrays live outside the V8 heap, and an OS that
+* overcommits accepts terabytes and runs out of memory only when `clear` writes the pages.
+*/
+const MAX_TARGET_SIDE = 4096;
 /** Depth and colour samples of one render target (side = size x supersample). */
 var RenderTarget = class {
 	side;
@@ -1128,6 +1134,7 @@ var RenderTarget = class {
 		this.size = size;
 		this.supersample = supersample;
 		this.side = size * supersample;
+		if (this.side > 4096) throw new RenderError("memory_limit", `render target of ${this.side} samples a side exceeds ${MAX_TARGET_SIDE}`);
 		this.depth = new Float32Array(this.side * this.side);
 		this.rgb = new Float32Array(this.side * this.side * 3);
 	}

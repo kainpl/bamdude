@@ -4,6 +4,7 @@ import { Readable, Writable } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeGcode, main } from '../../part-render/io';
+import { MAX_TARGET_SIDE } from '../../part-render/raster';
 
 const FIXTURES = join(process.cwd(), '..', 'backend', 'app', 'data', 'render_probe');
 
@@ -79,8 +80,9 @@ describe('main', () => {
     expect(reason(frames[0])).toBe('invalid_output');
   });
 
-  it('reports an allocation the heap cannot satisfy as memory_limit', async () => {
-    const huge = JSON.stringify({ size: 1_000_000, outputBytes: 8 * 2 ** 20, objects: [{ id: 101, mode: 'toolpath' }] });
+  it('reports a render target above the cap as memory_limit', async () => {
+    // twice the cap (1 GiB), so that a lost cap fails this test instead of filling the machine's memory
+    const huge = JSON.stringify({ size: MAX_TARGET_SIDE, outputBytes: 8 * 2 ** 20, objects: [{ id: 101, mode: 'toolpath' }] });
     const { code, frames } = await run(input(huge, plate));
     expect(code).toBe(1);
     expect(reason(frames[0])).toBe('memory_limit');

@@ -12,7 +12,7 @@
  * costs the interpreter dearly (spec §6.3).
  */
 import type { SegmentData } from '../lib/vendor/toolpathRenderer.js';
-import type { Bounds } from './protocol';
+import { RenderError, type Bounds } from './protocol';
 
 // libvgcode shader constants -- keep in step with toolpathRenderer.js.
 const LTX = -0.4574957, LTY = 0.4574957, LTZ = 0.7624929; // light_top_dir
@@ -217,6 +217,13 @@ export function segmentVertices(
   }
 }
 
+/**
+ * Largest side of a render target, in samples: 256 MiB of buffers, four times the side of a production
+ * render (512 px at 2x2). Checked before allocating: typed arrays live outside the V8 heap, and an OS that
+ * overcommits accepts terabytes and runs out of memory only when `clear` writes the pages.
+ */
+export const MAX_TARGET_SIDE = 4096;
+
 /** Depth and colour samples of one render target (side = size x supersample). */
 export class RenderTarget {
   readonly side: number;
@@ -229,6 +236,9 @@ export class RenderTarget {
     this.size = size;
     this.supersample = supersample;
     this.side = size * supersample;
+    if (this.side > MAX_TARGET_SIDE) {
+      throw new RenderError('memory_limit', `render target of ${this.side} samples a side exceeds ${MAX_TARGET_SIDE}`);
+    }
     this.depth = new Float32Array(this.side * this.side);
     this.rgb = new Float32Array(this.side * this.side * 3);
   }

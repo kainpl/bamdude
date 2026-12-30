@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildSegmentData } from '../../lib/vendor/toolpathRenderer.js';
 import {
   frameCamera, geometryBounds, isEmpty, lighting, segmentVertices, SegmentVertices, RenderTarget, drawSegments, rasterTriangle, resolve,
+  MAX_TARGET_SIDE,
 } from '../../part-render/raster';
 import type { Bounds } from '../../part-render/protocol';
 
@@ -138,5 +139,23 @@ describe('drawSegments + resolve', () => {
   it('is deterministic', () => {
     const layers = [layer(0.2, [0, 0, 0.2, 1, 10, 3, 0.2, 0], [10, 3, 0.2, 1, 2, 9, 0.2, 0])];
     expect(Buffer.from(render(layers, { 1: [0.3, 0.6, 0.9] })).equals(Buffer.from(render(layers, { 1: [0.3, 0.6, 0.9] })))).toBe(true);
+  });
+});
+
+describe('RenderTarget', () => {
+  // Typed arrays live outside the V8 heap: no heap limit stops them, and an OS that overcommits accepts
+  // terabytes and only runs out when clear() writes the pages. Sizes here stay harmless without the cap.
+  it('refuses a side above the cap as memory_limit, before it allocates', () => {
+    let reason: unknown;
+    try {
+      new RenderTarget(MAX_TARGET_SIDE / 2 + 1, 2);
+    } catch (error) {
+      reason = (error as { reason?: unknown }).reason;
+    }
+    expect(reason).toBe('memory_limit');
+  });
+
+  it('accepts a side at the cap', () => {
+    expect(new RenderTarget(MAX_TARGET_SIDE / 2, 2).side).toBe(MAX_TARGET_SIDE);
   });
 });
