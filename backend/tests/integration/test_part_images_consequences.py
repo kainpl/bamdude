@@ -78,7 +78,7 @@ async def test_a_duplicate_copies_the_photo_and_a_pin_whose_file_it_linked(commi
     }
     assert rows["Body"].image_source == "instance" and rows["Body"].image_file_id == farm.file.id
     assert rows["Lid"].image_source == "photo"
-    assert (product_part_images_dir(copy_id) / rows["Lid"].image_photo).is_file()
+    assert (product_part_images_dir(copy_id) / rows["Lid"].image_photo).stat().st_nlink == 1
 
 
 async def test_a_duplicate_without_the_link_makes_the_pin_auto(committing_client, db_session, monkeypatch):

@@ -8,6 +8,7 @@ tests run on PostgreSQL (``test_product_merge_postgres.py``).
 from __future__ import annotations
 
 import errno
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -411,6 +412,27 @@ async def test_a_cover_that_is_a_picture_of_the_gallery_is_the_same_picture(pict
     assert kept.cover_image_filename == shot
 
 
+def no_links(*_args, **_kwargs):
+    raise OSError(errno.EPERM, "Operation not permitted")
+
+
+@pytest.mark.parametrize("links", [True, False])
+async def test_the_files_move_without_a_second_copy(pictured, db_session, monkeypatch, links):
+    """The second's folder goes with it: what moves is the same file under its new name where the disk can."""
+    _, first, second, ids, _ = pictured
+    first_id, second_id = first.id, second.id
+    theirs = {path.read_bytes(): path.stat() for path in files_of(second_id)}
+    old = files_of(first_id)
+    if not links:
+        monkeypatch.setattr(os, "link", no_links)
+    await merge(db_session, first_id, second_id, **answers_of(ids))
+    await part_images.drain()
+    moved = {path.read_bytes(): path.stat() for path in files_of(first_id) - old}
+    assert moved and moved.keys() <= theirs.keys()
+    assert {os.path.samestat(now, theirs[content]) for content, now in moved.items()} == {links}
+    assert files_of(second_id) == set()
+
+
 @pytest.mark.parametrize("what", ["attachment", "cover", "photo"])
 async def test_a_file_that_cannot_be_copied_stops_the_merge(pictured, db_session, monkeypatch, what):
     """The originals go after the commit, so a copy that was not made would be the end of the file."""
@@ -430,6 +452,7 @@ async def test_a_file_that_cannot_be_copied_stops_the_merge(pictured, db_session
 
         return copies
 
+    monkeypatch.setattr(os, "link", no_links)
     monkeypatch.setattr(shutil, "copy2", full(shutil.copy2))
     monkeypatch.setattr(shutil, "copyfile", full(shutil.copyfile))
     with pytest.raises(product_merge.MergeRefused) as no:
@@ -501,6 +524,7 @@ async def test_a_duplicate_still_copies_its_attachments(pictured):
     cover = await client.get(f"/api/v1/products/{copy['id']}/cover-image?token={await _media_token()}")
     assert cover.content == PNG + b"cover"
     assert files_of(second.id) == before  # a copy, never a move
+    assert {path.stat().st_nlink for path in before | files_of(copy["id"])} == {1}  # and a file of its own
 
 
 async def test_what_a_pair_takes_and_what_is_lost(db_session):

@@ -73,7 +73,7 @@ from backend.app.services.part_render_protocol import ID_MAX, RENDERED, RENDERER
 from backend.app.services.preview_artifacts import disk
 from backend.app.services.product_composition import part_index, part_sources, plate_objects, recipes_for_products
 from backend.app.services.product_facets import SQL_CHUNK, id_chunks
-from backend.app.services.product_files import attachment_limit, product_part_images_dir
+from backend.app.services.product_files import attachment_limit, linked, product_part_images_dir
 
 logger = logging.getLogger(__name__)
 
@@ -1088,15 +1088,17 @@ def forget_product(db, product_id: int) -> None:
 
 def _copy_photos(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
     """Copy each photo with its small copy (a thread). A pair that fails leaves nothing of itself; ``moving``
-    – and is raised (``OSError``), unless its original is not there at all."""
+    – it is linked where it can be, and a failure is raised (``OSError``), unless the original is not there at
+    all."""
     copied: set[str] = set()
     for source, target in pairs:
         written = [target, target.with_name(small_photo_name(target.name))]
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, written[0])
+            if not (moving and linked(source, written[0])):
+                shutil.copyfile(source, written[0])
             small = source.with_name(small_photo_name(source.name))
-            if small.is_file():
+            if small.is_file() and not (moving and linked(small, written[1])):
                 shutil.copyfile(small, written[1])
         except OSError as exc:
             _unlink_all(written)

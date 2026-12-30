@@ -14,6 +14,7 @@ no way to reach the writer without passing one of them.
 
 import asyncio
 import logging
+import os
 import shutil
 import uuid
 from datetime import UTC, datetime
@@ -334,16 +335,29 @@ async def missing_files(product: Any) -> set[str]:
     return listed - await disk(lambda: {path.name for path in directory.iterdir()} if directory.is_dir() else set())
 
 
+def linked(source: Path, target: Path) -> bool:
+    """The file under a second name, for one whose first name goes when the transaction lands: a merge needs
+    no room on the disk for what it moves. False – it has to be copied: not every file system has links."""
+    try:
+        os.link(source, target)
+    except OSError as e:
+        logger.debug("%s cannot be linked: %s", source.name, e)
+        return False
+    return True
+
+
 def _copy_attachments(pairs: list[tuple[Path, Path]], moving: bool) -> set[str]:
     """Copy each file (a thread) and name the copies that were made. One that fails leaves nothing of itself;
-    ``moving`` – and is raised (``OSError``), unless its original is not there at all."""
+    ``moving`` – it is linked where it can be, and a failure is raised (``OSError``), unless the original is not
+    there at all."""
     made: set[str] = set()
     for source, target in pairs:
         if not source.is_file():
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            if not (moving and linked(source, target)):
+                shutil.copy2(source, target)
         except OSError as e:
             target.unlink(missing_ok=True)
             logger.warning("Product attachment %s could not be copied: %s", source.name, e)
