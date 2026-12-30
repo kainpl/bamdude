@@ -1,6 +1,6 @@
 """Which parts of an order one project can hold – the rules (spec drukarmy-prepare §1–§2).
 
-Pure: ``order_print_groups`` reads the order and asks here. A project is printed in one filament with one set of
+Pure: ``order_print_groups`` reads the order and asks here, and so does the door that assembles. A project is printed in one filament with one set of
 process settings, so parts stand together only when the same is asked for all of them. «Not said» is a value of its
 own, and what was not understood is compared as it was written.
 """
@@ -12,8 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from backend.app.models.product import ProductPart
 from backend.app.schemas.print_groups import GroupState
 from backend.app.schemas.product import PartPrintParams
+from backend.app.services.part_names import canonicalize, name_key
+from backend.app.services.product_composition import known_by, part_index
 
 _NUMBERS = ("layer_height", "wall_loops", "top_layers", "bottom_layers", "infill_percent")
 _LISTS = ("materials", "nozzles")
@@ -78,6 +81,17 @@ def share(per: int, said: Sequence[int]) -> list[int]:
     if total > 0 and per % total == 0:
         return [per // total * n for n in said]
     return [per if place == 0 else 0 for place in range(len(said))]
+
+
+def object_name(part: ProductPart, parts: Iterable[ProductPart], filename: str, source_name: str | None) -> str:
+    """What the part's object is called in a project, so that the product counts it: as the library's file is when
+    the product knows that name, else as DrukArmy's, else as the product itself knows the part."""
+    known = part_index(parts)
+    for name in (filename, source_name):
+        if name and known.get(name_key(canonicalize(name))) is part:
+            return name
+    # A name with a model's ending is never taken for a copy of another one (``part_names``, rule 3).
+    return min(known_by(part), key=lambda key: ("." not in key, key != part.name_key, key))
 
 
 def first_choice(files: Collection[Any], reader_id: int | None) -> Any | None:

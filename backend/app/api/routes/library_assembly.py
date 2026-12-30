@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import String, cast
+from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes.cloud import resolve_api_key_cloud_owner
@@ -23,12 +23,14 @@ from backend.app.core.auth import (
     acting_user,
     library_name_scope,
     request_credentials,
+    require_any_permission,
     require_ownership_permission,
     require_permission,
 )
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.library import LibraryFile
+from backend.app.models.product import ProductPart
 from backend.app.models.user import User
 from backend.app.schemas.assembly import (
     MAX_COPIES,
@@ -44,8 +46,11 @@ from backend.app.services.assembly import job as assembly_job
 from backend.app.services.assembly.presets import PresetUnresolved, flatten
 from backend.app.services.assembly.settings import LayerHeightLimitsUnknown, layer_limits, nozzle_diameter
 from backend.app.services.assembly.zone import GeometryUnknown, OriginUnsupported, printer_geometry
+from backend.app.services.drukarmy_files import source_names
+from backend.app.services.model_age import models_since
 from backend.app.services.preview_artifacts import disk as preview_disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
+from backend.app.services.print_groups import object_name
 from backend.app.services.slicer_routing import refuse_bed_type_for_slicer
 from backend.app.utils.printer_models import canonical_printer_model
 
@@ -54,6 +59,8 @@ router = APIRouter(prefix="/library", tags=["library"])
 _MESH_TYPES = assembly_job.MESH_FORMATS
 _CAD_TYPES = assembly_job.CAD_FORMATS
 _DELETE_GATE = require_ownership_permission(Permission.LIBRARY_DELETE_ALL, Permission.LIBRARY_DELETE_OWN)
+#: Assembling for an order names its product: a caller who could read it there.
+_PRODUCT_GATE = require_any_permission(Permission.ORDERS_READ, Permission.PRODUCTS_READ)
 
 
 def _proof(file: LibraryFile):
@@ -72,6 +79,20 @@ async def _visible_files(db: AsyncSession, request: Request, user: User | None, 
     if set(ids) - set(files):
         raise HTTPException(404, "File not found")
     return actor, scope, files
+
+
+async def _object_names(db: AsyncSession, body: AssemblyRequest, files: list[LibraryFile]) -> list[str]:
+    """What the object of each part is called: as the order's product knows it, else as the file is. A part that
+    is gone, or is another product's, refuses nothing."""
+    parts: list[ProductPart] = []
+    if body.product_id is not None:
+        parts = list(await db.scalars(select(ProductPart).where(ProductPart.product_id == body.product_id)))
+    by_id = {part.id: part for part in parts}
+    theirs = await source_names(db, [file.id for file in files]) if parts else {}
+    return [
+        file.filename if part is None else object_name(part, parts, file.filename, theirs.get(file.id))
+        for file, part in ((file, by_id.get(asked.part_id)) for asked, file in zip(body.parts, files, strict=True))
+    ]
 
 
 async def _on_disk(file: LibraryFile) -> Path:
@@ -110,8 +131,11 @@ async def assemble_project(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_permission(Permission.LIBRARY_UPLOAD)),
     api_key_cloud_owner: User | None = Depends(resolve_api_key_cloud_owner),
+    creds: RequestCredentials = Depends(request_credentials),
 ):
     """Enqueue an assembly of the chosen STL / OBJ / STEP files. Returns 202 + job id; poll ``GET /slice-jobs/{id}``."""
+    if body.product_id is not None:
+        await creds.check(_PRODUCT_GATE)
     for target in body.targets:
         refuse_bed_type_for_slicer(target.bed_type, body.slicer)
     if any(part.file_id is None for part in body.parts):
@@ -141,8 +165,8 @@ async def assemble_project(
         mode="new",
         name=body.name.strip() or "assembly",
         parts=tuple(
-            {"name": file.filename, "quantity": part.quantity, "fill": part.fill, "orientation": part.orientation}
-            for part, file in zip(body.parts, ordered, strict=True)
+            {"name": name, "quantity": part.quantity, "fill": part.fill, "orientation": part.orientation}
+            for part, name in zip(body.parts, await _object_names(db, body, ordered), strict=True)
         ),
         sources=tuple(sources),
         printers=tuple(body.targets),
@@ -153,6 +177,7 @@ async def assemble_project(
         owner_id=actor.id if actor else None,
         cloud_user_id=cloud_user.id if cloud_user else None,
         sees_all_folders=scope == "all",
+        product_id=body.product_id,
     )
     await db.commit()
     return await _enqueue(plan, source=ordered[0], actor=actor, authority=authority)
@@ -319,6 +344,7 @@ async def relayout_file(
         cloud_user_id=cloud_user.id if cloud_user else None,
         trash_ids=trash_ids,
         sees_all_folders=scope == "all",
+        models_at=min((await models_since(db, [row.id for row in members])).values()),
     )
     await db.commit()
     return await _enqueue(plan, source=file, actor=actor, authority=authority)

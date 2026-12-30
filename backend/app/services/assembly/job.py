@@ -25,6 +25,7 @@ import shutil
 import uuid
 import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -51,6 +52,7 @@ from backend.app.services.assembly.zone import (
     work_zone,
 )
 from backend.app.services.library_identity import LibraryIdentity
+from backend.app.services.model_age import MODELS_AT_KEY
 from backend.app.services.preview_artifacts import disk
 from backend.app.utils.filename import safe_path_component
 
@@ -115,6 +117,10 @@ class Plan:
     # the result's folder is asked for when it is published.
     sees_all_folders: bool = False
     slicer: str | None = None
+    #: The product of the order's line it is assembled for (spec drukarmy-prepare §4): the project joins it.
+    product_id: int | None = None
+    #: A re-layout: since when the models are what they are (``model_age``) – they are the previous project's.
+    models_at: datetime | None = None
 
 
 @dataclass
@@ -565,6 +571,7 @@ async def _publish(plan: Plan, row: Row, outputs: list[tuple[str, int | None]], 
                     publication_check=check,
                     destination="unique",
                     swap_origin="generated",
+                    extra_metadata={MODELS_AT_KEY: plan.models_at.isoformat()} if plan.models_at else None,
                 )
                 entry = {
                     "library_file_id": saved.file.id,
@@ -572,9 +579,9 @@ async def _publish(plan: Plan, row: Row, outputs: list[tuple[str, int | None]], 
                     "plate": plate,
                     "fallback_reason": saved.fallback_reason or fallback,
                 }
-                # Only a row this call created may be taken back. The output is deterministic, so a repeated
-                # assembly's plate can come back as a library file that already existed (``deduped``) or one
-                # pulled out of the trash (``restored``); withdrawing it would hard-delete somebody's file.
+                # Only a row this call created may be taken back. Every project has a set number of its own, so
+                # its bytes are new; should the ingest answer with a file that was there all the same
+                # (``deduped``, ``restored``), withdrawing it would hard-delete somebody's file.
                 if saved.outcome == "created":
                     row.cleanup_proofs[saved.file.id] = LibraryIdentity.capture(saved.file)
                 row.cleanup_authority = plan.authority
@@ -592,6 +599,47 @@ async def _publish(plan: Plan, row: Row, outputs: list[tuple[str, int | None]], 
             await ws_manager.send_library_file_added({"id": entry["library_file_id"], "filename": entry["name"]})
         except Exception:
             pass
+    for entry in row.files:  # none of them is taken back any more
+        await _join_products(plan, entry)
+
+
+async def _join_products(plan: Plan, entry: dict) -> None:
+    """The project goes into the product it was assembled for, or a re-laid one into those the previous files are
+    in – those stand there already, so that asks no right. A transaction of its own: a project that did not join
+    stays in the Library, and ``entry["product"]`` says why."""
+    from sqlalchemy import select
+
+    from backend.app.core.database import async_session
+    from backend.app.models.product import Product, product_files
+    from backend.app.services import domain_authority, product_sync
+
+    if plan.mode == "new" and plan.product_id is None:
+        return
+    file_id, said = entry["library_file_id"], "joined"
+    try:
+        async with async_session() as db:
+            if plan.mode == "relayout":
+                previous = select(product_files.c.product_id).where(
+                    product_files.c.library_file_id.in_([source.proof.id for source in plan.sources])
+                )
+                await product_sync.join_products(db, file_id, (await db.scalars(previous)).all())
+            elif plan.product_id in await product_sync.linked_product_ids(db, file_id):
+                pass  # its folder's link: a standing rule for whatever lands there
+            elif await db.scalar(select(Product.id).where(Product.id == plan.product_id)) is None:
+                said = "gone"
+            else:
+                # asked of who they are now: minutes have passed since the request
+                await domain_authority.fresh(db, plan.authority, permissions=(Permission.PRODUCTS_UPDATE.value,))
+                if plan.product_id not in await product_sync.join_products(db, file_id, [plan.product_id]):
+                    said = "gone"
+            await db.commit()
+    except HTTPException:
+        said = "no_right"
+    except Exception as error:  # the disk, the database: the type only
+        logger.warning("Assembled project did not join its product: error=%s", type(error).__name__)
+        said = "failed"
+    if plan.mode == "new":
+        entry["product"] = said
 
 
 async def _delete_rights(db, authority, proof) -> tuple[bool, int | None]:

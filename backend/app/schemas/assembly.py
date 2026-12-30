@@ -22,6 +22,8 @@ class AssemblyPart(BaseModel):
     quantity: int = Field(1, ge=1, le=MAX_COPIES)
     fill: bool = False  # as many copies as one plate takes, on a plate of its own
     orientation: Orientation = "as_is"
+    # the part of the request's product this file is: its object is called as the product knows it
+    part_id: int | None = None
 
 
 class AssemblyPrinter(BaseModel):
@@ -50,6 +52,9 @@ class AssemblyRequest(BaseModel):
     layout: AssemblyLayout = AssemblyLayout()
     name: str = Field(min_length=1, max_length=120)
     slicer: Literal["orcaslicer", "bambu_studio"] | None = None  # checks plate support; packing uses no slicer
+    # assembled for an order: the product of its line, which the project joins; a re-layout joins what the
+    # previous files are in, and does not read it
+    product_id: int | None = None
 
 
 class RelayoutRequest(AssemblyRequest):

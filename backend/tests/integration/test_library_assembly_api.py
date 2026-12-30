@@ -35,40 +35,8 @@ def _area(x0, y0, x1, y1) -> str:
     return f"{x0}x{y0},{x1}x{y0},{x1}x{y1},{x0}x{y1}"
 
 
-@pytest_asyncio.fixture
-async def farm(db_session, tmp_path, monkeypatch):
-    """A library folder with models on disk, local presets, and the real assembly service."""
-    monkeypatch.setattr(app_settings, "base_dir", tmp_path, raising=False)
-    monkeypatch.setattr(app_settings, "archive_dir", tmp_path / "archive", raising=False)
-    (tmp_path / "archive").mkdir()
-    storage = tmp_path / "library" / "files"
-    storage.mkdir(parents=True)
-    folder = LibraryFolder(name="parts")
-    db_session.add(folder)
-    await db_session.flush()
-
-    files = {}
-    for name, shape, suffix in [
-        ("frame", "frame", "stl"),
-        ("lid", "lid", "stl"),
-        ("big", "big200", "stl"),
-        ("drawing", "lid", "step"),
-        ("project", "lid", "3mf"),
-    ]:
-        data = _stl(SHAPES[shape])
-        path = storage / f"{name}.{suffix}"
-        path.write_bytes(data)
-        row = LibraryFile(
-            folder_id=folder.id,
-            filename=f"{name}.{suffix}",
-            file_path=str(path.relative_to(tmp_path)),
-            file_type=suffix,
-            file_size=len(data),
-            file_hash=hashlib.sha256(data).hexdigest(),
-        )
-        db_session.add(row)
-        files[name] = row
-
+async def local_presets(db_session) -> dict[str, LocalPreset]:
+    """Presets of a few printers, one process and one filament, added to the session."""
     presets = {}
     for key, kind, setting in [
         (
@@ -117,7 +85,11 @@ async def farm(db_session, tmp_path, monkeypatch):
         )
         db_session.add(preset)
         presets[key] = preset
-    await db_session.commit()
+    return presets
+
+
+def without_network(monkeypatch) -> None:
+    """No profile of the slicer's own is fetched."""
 
     class _NoNetwork:
         def __init__(self, *args, **kwargs):
@@ -133,6 +105,45 @@ async def farm(db_session, tmp_path, monkeypatch):
             raise orca_profiles.httpx.ConnectError("no network in tests")
 
     monkeypatch.setattr(orca_profiles.httpx, "AsyncClient", _NoNetwork)
+
+
+@pytest_asyncio.fixture
+async def farm(db_session, tmp_path, monkeypatch):
+    """A library folder with models on disk, local presets, and the real assembly service."""
+    monkeypatch.setattr(app_settings, "base_dir", tmp_path, raising=False)
+    monkeypatch.setattr(app_settings, "archive_dir", tmp_path / "archive", raising=False)
+    (tmp_path / "archive").mkdir()
+    storage = tmp_path / "library" / "files"
+    storage.mkdir(parents=True)
+    folder = LibraryFolder(name="parts")
+    db_session.add(folder)
+    await db_session.flush()
+
+    files = {}
+    for name, shape, suffix in [
+        ("frame", "frame", "stl"),
+        ("lid", "lid", "stl"),
+        ("big", "big200", "stl"),
+        ("drawing", "lid", "step"),
+        ("project", "lid", "3mf"),
+    ]:
+        data = _stl(SHAPES[shape])
+        path = storage / f"{name}.{suffix}"
+        path.write_bytes(data)
+        row = LibraryFile(
+            folder_id=folder.id,
+            filename=f"{name}.{suffix}",
+            file_path=str(path.relative_to(tmp_path)),
+            file_type=suffix,
+            file_size=len(data),
+            file_hash=hashlib.sha256(data).hexdigest(),
+        )
+        db_session.add(row)
+        files[name] = row
+
+    presets = await local_presets(db_session)
+    await db_session.commit()
+    without_network(monkeypatch)
     monkeypatch.setattr(assembly_runtime, "_POLL_SECONDS", 0.1)
     broker = LocalWorkerBroker(tmp_path / ".cache" / "preview-service")
     await broker.start()

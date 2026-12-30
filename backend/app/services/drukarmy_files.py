@@ -263,6 +263,16 @@ async def everybodys(db: AsyncSession, file_ids: Sequence[int]) -> dict[int, dic
     return out
 
 
+async def source_names(db: AsyncSession, library_file_ids: Sequence[int]) -> dict[int, str]:
+    """What DrukArmy calls the files that came from it: library file → name."""
+    rows = await db.execute(
+        select(DrukArmyFileCopy.library_file_id, DrukArmyProductFile.library_name)
+        .join(DrukArmyProductFile, DrukArmyProductFile.id == DrukArmyFileCopy.file_id)
+        .where(DrukArmyFileCopy.library_file_id.in_(list(library_file_ids)))
+    )
+    return dict(rows.tuples().all())
+
+
 async def detach_library_file(db: AsyncSession, file_id: int) -> None:
     """The library's file is gone for good (a file in the trash may still come back): the order says
     so and offers to load it again."""

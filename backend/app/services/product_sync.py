@@ -124,7 +124,7 @@ async def seed_parts_for_product(
     return created
 
 
-async def _linked_product_ids(db: AsyncSession, library_file_id: int) -> set[int]:
+async def linked_product_ids(db: AsyncSession, library_file_id: int) -> set[int]:
     """Every product this file belongs to, read off the pivot itself."""
     return set(
         (await db.execute(select(product_files.c.product_id).where(product_files.c.library_file_id == library_file_id)))
@@ -135,7 +135,7 @@ async def _linked_product_ids(db: AsyncSession, library_file_id: int) -> set[int
 
 async def _reconcile_links(db: AsyncSession, library_file_id: int, desired: set[int]) -> None:
     """Make ``product_files`` for this file equal ``desired``, as a delta."""
-    linked = await _linked_product_ids(db, library_file_id)
+    linked = await linked_product_ids(db, library_file_id)
     for product_id in sorted(desired - linked):
         await db.execute(insert(product_files).values(product_id=product_id, library_file_id=library_file_id))
     gone = linked - desired
@@ -164,7 +164,7 @@ async def sync_product_for_file(
         return
     file_type, meta = row
     desired = set(product_ids)
-    linked_before = await _linked_product_ids(db, library_file_id)
+    linked_before = await linked_product_ids(db, library_file_id)
     await _reconcile_links(db, library_file_id, desired)
 
     existing = (
@@ -279,7 +279,7 @@ async def apply_folder_products(db: AsyncSession, *, folder_id: int, product_ids
 
     child_ids = (await db.execute(select(LibraryFile.id).where(LibraryFile.folder_id == folder_id))).scalars().all()
     for child_id in child_ids:
-        desired = (await _linked_product_ids(db, child_id) - previous) | new_ids
+        desired = (await linked_product_ids(db, child_id) - previous) | new_ids
         await sync_product_for_file(db, library_file_id=child_id, product_ids=sorted(desired))
 
 
@@ -314,14 +314,22 @@ async def join_folder_products(db: AsyncSession, library_file_id: int, folder_id
     """
     if folder_id is None:
         return
-    of_folder = set(
-        (await db.execute(select(product_folders.c.product_id).where(product_folders.c.library_folder_id == folder_id)))
-        .scalars()
-        .all()
+    of_folder = await db.scalars(
+        select(product_folders.c.product_id).where(product_folders.c.library_folder_id == folder_id)
     )
-    linked = await _linked_product_ids(db, library_file_id)
-    if of_folder - linked:
-        await sync_product_for_file(db, library_file_id=library_file_id, product_ids=sorted(linked | of_folder))
+    await join_products(db, library_file_id, of_folder.all())
+
+
+async def join_products(db: AsyncSession, library_file_id: int, product_ids: Iterable[int]) -> set[int]:
+    """The file is in these products as well now; it leaves none it is in. A product that is gone is left out.
+    The products it is in after that."""
+    linked = await linked_product_ids(db, library_file_id)
+    new = set(product_ids) - linked
+    if new:
+        new = set(await db.scalars(select(Product.id).where(Product.id.in_(new))))
+    if new:
+        await sync_product_for_file(db, library_file_id=library_file_id, product_ids=sorted(linked | new))
+    return linked | new
 
 
 async def purge_file_product_links(db: AsyncSession, library_file_ids: Sequence[int]) -> None:
@@ -364,7 +372,7 @@ async def purge_folder_product_links(db: AsyncSession, folder_ids: Sequence[int]
 async def resync_file_products(db: AsyncSession, library_file_id: int) -> None:
     """Re-run the sync against the file's CURRENT links — for callers that
     rewrote ``file_metadata`` (re-scan) and changed nothing about the links."""
-    ids = await _linked_product_ids(db, library_file_id)
+    ids = await linked_product_ids(db, library_file_id)
     if ids:
         await sync_product_for_file(db, library_file_id=library_file_id, product_ids=sorted(ids))
 
@@ -407,6 +415,8 @@ __all__ = [
     "inherit_folder_products",
     "is_plan_eligible",
     "join_folder_products",
+    "join_products",
+    "linked_product_ids",
     "purge_file_product_links",
     "purge_folder_product_links",
     "resync_file_products",

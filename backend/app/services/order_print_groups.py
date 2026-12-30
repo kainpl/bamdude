@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.drukarmy import DrukArmyProductFile, DrukArmyTake
 from backend.app.models.library import LibraryFile
-from backend.app.models.library_file_version import LibraryFileVersion
 from backend.app.models.product import ProductPart, product_files
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
@@ -40,8 +39,8 @@ from backend.app.services.assembly import job as assembly_job
 from backend.app.services.configuration_views import groups_by_product
 from backend.app.services.drukarmy_files import CopyState
 from backend.app.services.entity_codes import code_for
+from backend.app.services.model_age import models_since
 from backend.app.services.order_metrics import (
-    IN_CHUNK,
     OrderContext,
     PartFigures,
     archive_material_set,
@@ -57,8 +56,6 @@ from backend.app.services.print_groups import Plate, Said, asks, differences, fi
 from backend.app.services.product_composition import part_called, plate_key_counts, recipes_for_products
 
 MODEL_FORMATS = (*assembly_job.MESH_FORMATS, *assembly_job.CAD_FORMATS)
-#: A project assembled here says since when its models are what they are (``assembly.job``).
-MODELS_AT_KEY = "models_at"
 
 
 @dataclass(frozen=True)
@@ -208,19 +205,9 @@ def _key(name: str) -> str:
 async def _since(
     db: AsyncSession, files: Mapping[int, LibraryFile], plates: Iterable[LibraryFile]
 ) -> dict[int, datetime]:
-    """Since when each file is what it is now. A plate is as old as the project it was sliced from, and a project
-    laid out again as the models of the first one."""
+    """Since when each file is what it is now; a plate is as old as the project it was sliced from."""
     sources = {file.id: source for file in plates if isinstance(source := _source_of(file), int)}
-    ids = sorted({*files, *sources.values()})
-    found: dict[int, datetime] = {}
-    for start in range(0, len(ids), IN_CHUNK):
-        rows = await db.execute(
-            select(LibraryFile.id, LibraryFile.created_at, LibraryFile.file_metadata, LibraryFileVersion.created_at)
-            .outerjoin(LibraryFileVersion, LibraryFileVersion.library_file_id == LibraryFile.id)
-            .where(LibraryFile.id.in_(ids[start : start + IN_CHUNK]))
-        )
-        for file_id, created_at, meta, version_at in rows:
-            found[file_id] = _models_at(meta) or version_at or created_at
+    found = await models_since(db, {*files, *sources.values()})
     return {
         file_id: min(at, found.get(sources.get(file_id, file_id), at))
         for file_id, at in found.items()
@@ -230,13 +217,6 @@ async def _since(
 
 def _source_of(file: LibraryFile) -> int | None:
     return (file.file_metadata or {}).get("sliced_from_library_file_id")
-
-
-def _models_at(meta: dict | None) -> datetime | None:
-    try:
-        return datetime.fromisoformat((meta or {})[MODELS_AT_KEY])
-    except (KeyError, TypeError, ValueError):
-        return None
 
 
 def _variant(ctx: OrderContext, line: ProjectLine, groups: Sequence) -> str | None:

@@ -22,7 +22,7 @@ from backend.app.models.library import LibraryFile
 from backend.app.services.library_delete_scope import lock_library
 from backend.app.services.library_file_preparation import ASSEMBLY_OBJECTS_KEY, assembled_objects
 from backend.app.services.product_composition import is_assembled
-from backend.app.services.product_sync import _linked_product_ids, sync_product_for_file
+from backend.app.services.product_sync import linked_product_ids, sync_product_for_file
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ async def _write(session_factory, file_id: int, read_from: tuple[str, str | None
             return False  # other bytes by now: whoever wrote them read them
         file.file_metadata = {**file.file_metadata, ASSEMBLY_OBJECTS_KEY: objects}
         await db.flush()
-        if linked := await _linked_product_ids(db, file_id):
+        if linked := await linked_product_ids(db, file_id):
             await sync_product_for_file(db, library_file_id=file_id, product_ids=sorted(linked), seed_parts_for=set())
         await db.commit()
         return True

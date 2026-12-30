@@ -68,7 +68,7 @@ from sqlalchemy import func, select, update
 
 from backend.app.models.library import LibraryFile
 from backend.app.services.library_helpers import skip_objects_supported_from_metadata
-from backend.app.services.product_sync import _linked_product_ids, sync_product_for_file
+from backend.app.services.product_sync import linked_product_ids, sync_product_for_file
 
 logger = logging.getLogger(__name__)
 
@@ -308,7 +308,7 @@ async def _write_chunk(
                 # collection in an async session is a ``MissingGreenlet``. Same
                 # reader ``resync_file_products`` uses, so "who is linked" has
                 # one answer.
-                product_ids = sorted(await _linked_product_ids(session, file_id))
+                product_ids = sorted(await linked_product_ids(session, file_id))
                 if not product_ids:
                     continue
                 try:
