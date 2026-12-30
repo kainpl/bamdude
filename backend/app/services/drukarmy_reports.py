@@ -14,6 +14,9 @@ it goes or not, and the report goes whatever became of the order or of the take 
   told apart otherwise. One that is refused or asked about holds nobody.
 * **What DrukArmy refused for good is not repeated**; everything else is tried again by itself.
 
+The waybill of a note and of its report is one number in two places (§4): :func:`waybills` takes it to the side
+that did not change it, by ``drukarmy_shipping.waybill``.
+
 Whoever sends or answers holds the take's ``drukarmy_takes.lock``. Persons' doors commit; :func:`intend` does not.
 """
 
@@ -22,22 +25,24 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
+from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
-from backend.app.models.stock_issue import StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
 from backend.app.services import drukarmy, drukarmy_connection, drukarmy_photos, drukarmy_takes, stock_issues
 from backend.app.services.drukarmy_connection import _refusal, code_of, words_of
 from backend.app.services.drukarmy_reading import Parcel, TakeFacts, report_sent
-from backend.app.services.drukarmy_shipping import Sent, There, key, whose
+from backend.app.services.drukarmy_shipping import Sent, There, key, waybill, whose
 from backend.app.services.order_fulfilment import lock_order
 
 logger = logging.getLogger(__name__)
@@ -59,7 +64,11 @@ _OF_THE_CONNECTION = ("drukarmy_unreachable", "drukarmy_ended", "drukarmy_not_co
 def is_due(row: DrukArmyReport, now: datetime) -> bool:
     """Whether it may be tried now. A moment further away than a pause is a clock that was set back."""
     pauses = (row.try_after, row.sent_at + PAUSE if row.sent_at is not None else None)
-    return not any(end is not None and now < end <= now + PAUSE for end in pauses)
+    return not any(_ahead(end, now) for end in pauses)
+
+
+def _ahead(end: datetime | None, now: datetime) -> bool:
+    return end is not None and now < end <= now + PAUSE
 
 
 def ready(rows: Iterable[DrukArmyReport]) -> bool:
@@ -78,15 +87,44 @@ async def on_the_way(db: AsyncSession, take_id: int) -> list[DrukArmyReport]:
 
 
 async def due(db: AsyncSession) -> set[int]:
-    """The takes, by their numbers there, with a report to send now."""
+    """The takes, by their numbers there, with a report or a waybill to send now."""
     rows = await db.execute(
         select(DrukArmyTake.da_id, DrukArmyReport)
         .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
-        .where(DrukArmyReport.state == "waiting")
+        .where(or_(DrukArmyReport.state == "waiting", DrukArmyReport.id.in_(waybill_to_tell())))
         .execution_options(populate_existing=True)
     )
     now = drukarmy_takes._now()
-    return {take_id for take_id, row in rows if is_due(row, now)}
+    return {
+        take_id
+        for take_id, row in rows
+        if (is_due(row, now) if row.state == "waiting" else not _ahead(row.try_after, now))
+    }
+
+
+def waybill_to_tell():
+    """The reports whose note has another number than the one both sides had last, or whose old number is being
+    taken off there. Not one that is to stay here: asked for once, it is not asked for again."""
+    noted = func.coalesce(StockIssue.waybill, "")
+    changed = and_(
+        noted != DrukArmyReport.agreed_waybill,
+        or_(DrukArmyReport.unshared.is_(None), noted != DrukArmyReport.unshared),
+    )
+    return (
+        select(DrukArmyReport.id)
+        .join(StockIssue, StockIssue.id == DrukArmyReport.issue_id)
+        .where(DrukArmyReport.state == "there", or_(changed, DrukArmyReport.freeing.is_not(None)))
+    )
+
+
+async def tells_a_waybill(db: AsyncSession, take_id: int) -> bool:
+    """Whether a waybill of this take (its number there) is to be sent."""
+    return (
+        await db.scalar(
+            _of(take_id).with_only_columns(func.count()).order_by(None).where(DrukArmyReport.id.in_(waybill_to_tell()))
+        )
+        > 0
+    )
 
 
 def _of(take_id: int):
@@ -280,6 +318,135 @@ async def _recognise(
     return there
 
 
+# --- One waybill in two places ---------------------------------------------------------------------------
+
+
+async def waybills(db: AsyncSession, user: User, facts: TakeFacts, *, may_send: bool = True) -> bool:
+    """What a take just read says of its waybills is kept, and a number changed here is written there. True –
+    DrukArmy was written to, and the take is to be read again. Under the take's lock; raises when DrukArmy does
+    not answer. What is broken off anywhere is taken up from what is read next."""
+    if facts.parcels is None:
+        return False
+    parcels = {parcel.number: parcel for parcel in facts.parcels}
+    query = _of(facts.take_id).where(DrukArmyReport.state == "there", DrukArmyReport.issue_id.is_not(None))
+    rows = [row for row in await db.scalars(query.execution_options(populate_existing=True)) if row.da_id in parcels]
+    notes = await _waybills(db, rows)
+    await db.commit()
+    told: list[_Told] = []
+    for row in rows:
+        parcel, ours = parcels[row.da_id], notes.get(row.issue_id)
+        what = waybill(
+            ours, parcel.waybill, row.agreed_waybill, method=parcel.method, freeing=row.freeing, unshared=row.unshared
+        )
+        if what == "send" or (what == "remember" and row.freeing is not None):
+            told.append(_Told(row, parcel, ours))
+        elif what == "write":
+            await _write_down(db, user, facts.take_id, row, parcel, ours)
+        else:
+            await _keep_waybill(db, row, parcel, ours, what)
+    if not told or not may_send:
+        return False
+    try:
+        # All of them are free before one is written: the number of one may be another's from now on.
+        for parcel in told:
+            await _free(db, user, parcel)
+        for parcel in told:
+            await _tell(db, user, parcel)
+    except HTTPException:
+        for parcel in told:
+            await _put(db, parcel.row, try_after=drukarmy_takes._now() + PAUSE)
+        await _written(db, facts.take_id)
+        raise
+    await _written(db, facts.take_id)
+    return True
+
+
+async def _written(db: AsyncSession, take_id: int) -> None:
+    """A list asked for before this has the old numbers, and is no reading of the take any more."""
+    await drukarmy_takes.note(db, take_id, read_at=drukarmy_takes._now())
+
+
+@dataclass(frozen=True)
+class _Told:
+    """A report whose number is to be written there."""
+
+    row: DrukArmyReport
+    parcel: Parcel
+    ours: str | None
+
+
+async def _keep_waybill(db: AsyncSession, row: DrukArmyReport, parcel: Parcel, ours: str | None, what: str) -> None:
+    """Nothing is to be written on either side; what both have, or that they differ, is remembered."""
+    if what == "differs":  # the next change here goes there
+        values = {"agreed_waybill": parcel.waybill or "", "unshared": ours or ""}
+    elif key(ours, parcel.method) == key(parcel.waybill, parcel.method):
+        values = {"agreed_waybill": ours or "", "unshared": None, "reason": None}
+    else:
+        values = {"unshared": ours or ""}
+    values["freeing"] = None
+    if any(getattr(row, name) != value for name, value in values.items()):
+        await _put(db, row, **values)
+        await db.commit()
+
+
+async def _write_down(
+    db: AsyncSession, user: User, take_id: int, row: DrukArmyReport, parcel: Parcel, ours: str | None
+) -> None:
+    """A number written there goes into the note, if whoever took the take may and it has room for it."""
+    if not user.has_permission(Permission.STOCK_MOVE) or len(parcel.waybill or "") > WAYBILL_MAX:
+        return
+    take = await drukarmy_takes.of_take(db, take_id)
+    await db.commit()
+    if take is not None and take.project_id is not None:  # before the note, as whoever deletes the order takes them
+        await lock_order(db, take.project_id)
+    note = select(StockIssue).where(StockIssue.id == row.issue_id).with_for_update()
+    issue = await db.scalar(note.execution_options(populate_existing=True))
+    if issue is not None and issue.waybill == ours:  # else it was edited meanwhile, and both have changed
+        await stock_issues.update(db, issue, waybill=parcel.waybill)
+        await _put(db, row, agreed_waybill=parcel.waybill or "", unshared=None, reason=None, freeing=None)
+        logger.info("DrukArmy: report %s: dispatch note %s has its waybill now", row.id, row.issue_id)
+    await db.commit()
+
+
+async def _free(db: AsyncSession, user: User, told: _Told) -> None:
+    """Take the number a report had off DrukArmy's list, where it would be in the way of another report. It is
+    in two places there, and saving the report puts its own back into the list."""
+    row, parcel, method = told.row, told.parcel, told.parcel.method
+    old = row.freeing
+    if parcel.waybill and key(parcel.waybill, method) != key(told.ours, method):
+        if old is None:
+            old = parcel.waybill
+            await _put(db, row, freeing=old)
+            await db.commit()
+        await drukarmy_connection.ask(db, user, lambda token: drukarmy.change_report(token, row.da_id, waybill=""))
+    if old is None or key(old, method) == key(told.ours, method):
+        return
+    _, listed = await drukarmy_connection.ask(db, user, lambda token: drukarmy.waybills(token, row.da_id))
+    for entry in listed:
+        if key(entry.number, method) == key(old, method):
+            await drukarmy_connection.ask(
+                db, user, lambda token, e=entry: drukarmy.drop_waybill(token, row.da_id, e.entry)
+            )
+
+
+async def _tell(db: AsyncSession, user: User, told: _Told) -> None:
+    """Write the note's number there. One that is not accepted stays here until somebody changes it."""
+    row, ours = told.row, told.ours or ""
+    values = {"agreed_waybill": ours, "unshared": None, "reason": None}
+    if key(ours, told.parcel.method) and key(ours, told.parcel.method) != key(told.parcel.waybill, told.parcel.method):
+        try:
+            await drukarmy_connection.ask(
+                db, user, lambda token: drukarmy.change_report(token, row.da_id, waybill=ours)
+            )
+        except HTTPException as e:
+            if code_of(e) not in ("drukarmy_waybill_taken", "drukarmy_report_refused"):
+                raise
+            logger.info("DrukArmy: the waybill of report %s was not accepted (%s)", row.id, code_of(e))
+            values = {"agreed_waybill": "", "unshared": ours, "reason": words_of(e)[:500]}
+    await _put(db, row, **values, freeing=None, try_after=None)
+    await db.commit()
+
+
 async def _arrived(db: AsyncSession, row: DrukArmyReport, number: int, *, agreed: str | None, **said: Any) -> None:
     """DrukArmy has it, under this number. ``agreed`` – the waybill both sides have; None – nobody compared."""
     await db.commit()  # the report's row first, as whoever deletes its order takes them
@@ -348,6 +515,10 @@ async def not_read(db: AsyncSession, take_id: int, error: HTTPException) -> None
     for row in await on_the_way(db, take_id):
         if row.state == "waiting" and is_due(row, now):
             await _held_up(db, row, error)
+    told = _of(take_id).where(DrukArmyReport.id.in_(waybill_to_tell())).execution_options(populate_existing=True)
+    for row in list(await db.scalars(told)):
+        if not _ahead(row.try_after, now):
+            await _put(db, row, try_after=now + PAUSE)
     await db.commit()
 
 

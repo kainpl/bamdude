@@ -86,7 +86,7 @@ _PASS = 60.0
 _ROUND = 30 * 60.0
 _RETRY = 5 * 60.0
 #: A take is read at most so many times in one go, with a write between two readings.
-_READINGS = 3
+_READINGS = 4
 #: How often the files of a take are compared with DrukArmy's.
 _FILES = timedelta(days=1)
 #: DrukArmy takes back a small take that stood still for two days, and warns after one.
@@ -152,13 +152,18 @@ async def resume(db: AsyncSession) -> None:
 async def followed(db: AsyncSession, user_id: int | None = None) -> list[DrukArmyTake]:
     """The takes to keep in step: every one of an active order, for a cancelled one may be restored and a
     fulfilled one added to; of a completed order while something is still to be shipped; and whatever became
-    of its order, one with a report that DrukArmy does not have."""
+    of its order, one with a report or a waybill that DrukArmy does not have."""
     left = and_(
         DrukArmyTake.da_state.is_distinct_from("cancelled"),
         func.coalesce(DrukArmyTake.archived, False).is_(False),
         DrukArmyTake.shipped < DrukArmyTake.reserved,
     )
-    reports = select(DrukArmyReport.take_id).where(DrukArmyReport.state.in_(("waiting", "asking")))
+    reports = select(DrukArmyReport.take_id).where(
+        or_(
+            DrukArmyReport.state.in_(("waiting", "asking")),
+            DrukArmyReport.id.in_(drukarmy_reports.waybill_to_tell()),
+        )
+    )
     query = (
         select(DrukArmyTake)
         .outerjoin(Project, Project.id == DrukArmyTake.project_id)
@@ -483,7 +488,8 @@ async def settle(
         async with drukarmy_takes.lock_soon(take_id) if by_person else drukarmy_takes.lock(take_id):
             for left in reversed(range(_READINGS + len(await drukarmy_reports.on_the_way(db, take_id)))):
                 row, parcels = await drukarmy_takes.of_take(db, take_id), await drukarmy_reports.on_the_way(db, take_id)
-                wanted = row is not None and (row.project_id is not None or parcels)
+                told = await drukarmy_reports.tells_a_waybill(db, take_id)
+                wanted = row is not None and (row.project_id is not None or parcels or told)
                 if not wanted or (user := await taker(db, row)) is None:
                     await db.commit()
                     return
@@ -499,6 +505,8 @@ async def settle(
                     ships = drukarmy_reports.ready(parcels)
                     if await _move(db, user, take_id, reading.facts, news, may_send=may_send, ships=ships):
                         continue
+                if only is None and await drukarmy_reports.waybills(db, user, reading.facts, may_send=may_send):
+                    continue
                 may_send = may_send and not by_person
                 if not await drukarmy_reports.advance(db, user, reading.facts, may_send=may_send, only=only):
                     return

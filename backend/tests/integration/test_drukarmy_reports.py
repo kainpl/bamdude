@@ -32,6 +32,7 @@ from backend.app.services import (
     drukarmy_takes,
     finished_stock,
 )
+from backend.app.services.drukarmy_reading import take_facts
 from backend.tests.integration.test_drukarmy_calls import REPORTS, takes  # noqa: F401
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
@@ -221,7 +222,7 @@ async def test_the_other_way(ships):
     (report,) = ships.there.reports()
     assert (report["shipping_method"], report["ttn"]) == ("datn", report["code"])
     row = await ships.report_row()
-    assert (row.state, row.da_waybill, row.agreed_waybill) == ("there", report["code"], "")
+    assert (row.state, row.da_waybill, row.agreed_waybill) == ("there", report["code"], report["code"])
 
 
 async def test_what_happened_to_the_parcel(ships):
@@ -248,6 +249,23 @@ async def test_only_the_units_of_the_take_are_reported(ships):
     out = ships.farm.said(await ships.pressed("POST", order, body))
     await ships.runs()
     assert (out["issue_units"], ships.quantities_there()) == (21, [20])
+
+
+async def test_another_product_of_the_order_is_not_theirs_to_count(ships):
+    product = ships.farm.said(await ships.farm.client.post("/api/v1/products/", json={"name": "Подарунок"}))["id"]
+    order = f"/api/v1/projects/{ships.project}"
+    ships.farm.said(await ships.farm.client.post(f"{order}/lines", json={"product_id": product, "quantity": 2}))
+    await ships.ready(20)
+    ours, gift = await ships.lines()
+    item = await finished_stock.item_for(ships.db, product, {}, create=True)
+    await finished_stock.receive(ships.db, item, 2)
+    await finished_stock.reserve_for_line(ships.db, await ships.db.get(ProjectLine, gift.id), 2)
+    await ships.db.commit()
+    lines = [{"line_id": ours.id, "issue": 20}, {"line_id": gift.id, "issue": 2}]
+    body = {"lines": lines, "report": {"method": "np", "photos": await ships.photos()}}
+    out = ships.farm.said(await ships.pressed("POST", f"{order}/fulfilment", body))
+    await ships.runs()
+    assert (out["issue_units"], ships.quantities_there()) == (22, [20])
 
 
 # --- a lost answer ------------------------------------------------------------------------------------
@@ -285,8 +303,8 @@ async def test_a_waybill_changed_before_the_lost_answer_was_read(ships):
         assert (note.status_code, await ships.states()) == (200, ["waiting"])
     await ships.passes(6)
     assert (ships.quantities_there(), len(ships.sent())) == ([20], 1)
-    row = await ships.report_row()
-    assert (row.state, row.agreed_waybill) == ("there", WAYBILL)
+    row, (report,) = await ships.report_row(), ships.there.reports()
+    assert (row.state, row.agreed_waybill, report["ttn"]) == ("there", "59000000000001", "59000000000001")
 
 
 @pytest.mark.parametrize("recorded", [True, False])
@@ -354,6 +372,17 @@ async def test_what_never_left_is_no_lost_answer(ships):
     assert (await ships.report_row()).reason is None
 
 
+async def test_a_list_is_no_reading_for_a_report(ships):
+    """A round's list may be minutes old when a take's turn comes."""
+    with ships.offline():
+        await ships.goes(8, waybill=WAYBILL)
+    listed = take_facts(ships.there.one(ships.number)), drukarmy_takes._now()
+    ships.there.ship(ships.number, 8, ttn=THERE)
+    ships.there.clock.forward(600)
+    await drukarmy_sync.settle(ships.db, ships.number, facts=listed)
+    assert (ships.sent(), await ships.states()) == ([], ["there"])
+
+
 async def test_offline_costs_one_question_in_five_minutes(ships):
     """For all the takes of a person together, whatever waits for them."""
     asked = []
@@ -369,6 +398,30 @@ async def test_offline_costs_one_question_in_five_minutes(ships):
         assert len(asked) == 1
         await ships.passes(21)
     assert len(asked) <= 8  # its own pace and the rounds'
+
+
+async def test_offline_one_parcel_a_minute_for_all_of_a_person(ships):
+    """An answer that does not come may take half a minute, and the next parcel would wait as long again."""
+    asked = []
+
+    def nothing(request: httpx.Request) -> httpx.Response:
+        if (take := request.url.path.rpartition("/")[2]).isdigit():
+            asked.append((ships.there.clock.mono, int(take)))
+        raise httpx.ConnectError("SECRET")
+
+    first = ships.number
+    await ships.issues(4)
+    await ships.of()
+    await ships.issues(4)
+    with pytest.MonkeyPatch.context() as down:
+        down.setattr(ships.there, "fulfillment", nothing)
+        await ships.runs()
+        asked.clear()
+        await ships.passes(6)
+    assert ships.number != first
+    assert len(asked) == len({when for when, _ in asked}) >= 1
+    await ships.passes(7)
+    assert await ships.states() == ["there", "there"]
 
 
 # --- is it that one -----------------------------------------------------------------------------------
@@ -402,7 +455,7 @@ async def test_it_is_the_one(ships):
     await ships.done("answer", site_report=report, same=True)
     row = await ships.report_row()
     assert (ships.sent(), row.state, row.da_id, row.asks) == ([], "there", report, None)
-    assert row.agreed_waybill is None  # the two were never one
+    assert (row.agreed_waybill, ships.there.reports()[0]["ttn"]) == (WAYBILL, "20450012345678")
 
 
 async def test_it_is_another_one(ships):
@@ -502,6 +555,15 @@ async def test_refused_once(ships):
     assert len(ships.sent()) == 1
     await ships.goes(3)
     assert (ships.quantities_there(), await ships.states()) == ([4, 3], ["refused", "there"])
+
+
+async def test_a_refused_one_asks_nothing(ships):
+    """One like it without a waybill is no answer to it: what to do with it is asked already."""
+    await not_accepted(ships)
+    ships.there.ship(ships.number, 8)
+    await ships.passes(ROUND)
+    row = await ships.report_row()
+    assert (row.state, row.asks, row.reason is None) == ("refused", None, False)
 
 
 async def test_their_own_words_are_kept_for_the_person(ships, caplog):
