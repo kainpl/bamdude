@@ -8,6 +8,10 @@ import { etaShort } from '../../utils/forecast';
 import { formatDuration } from '../../utils/date';
 import { PlanRow } from './PlanRow';
 import { PlanUnsatisfiable } from './PlanUnsatisfiable';
+import { groupRows } from './printGroups/groupRows';
+import { PlanGroupRow } from './printGroups/PlanGroupRow';
+import { usePrepare } from './printGroups/prepareContext';
+import { usePrintGroups } from './printGroups/usePrintGroups';
 import { PartCounts } from './PartCounts';
 import { projectPlan, type YieldByPlate } from './planMath';
 import { lineConfigLabel } from './lineConfigLabel';
@@ -179,6 +183,12 @@ export function PlanLine({
     .filter((plate): plate is PlateRecipe => plate != null)
     .map(plateName);
 
+  // Which of the parts without a plate one project can hold. While nobody has said, or off the order's page, each
+  // part is told by itself.
+  const prepared = usePrepare() !== null;
+  const groups = usePrintGroups(order.id, { enabled: prepared && line.unsatisfiable.length > 0 });
+  const theirs = prepared ? groups.data?.lines.find((one) => one.line_id === line.line_id) : undefined;
+
   const head = 'px-2.5 py-2 text-left font-normal whitespace-nowrap';
   // ⚠️ Gated on EITHER permission, because adding a row writes nothing: it is a
   // client-side what-if that puts a plate on screen at count 1. Somebody who holds
@@ -304,16 +314,20 @@ export function PlanLine({
 
       {/* E10: what no plate makes, under the table — with the files that are linked
           but not sliced beside the link, since that is usually why. */}
-      {line.unsatisfiable.map((part) => (
-        <PlanUnsatisfiable
-          key={part.part_id}
-          lineId={line.line_id}
-          productId={line.product_id}
-          material={line.material}
-          part={part}
-          notSliced={notSliced}
-        />
-      ))}
+      {groupRows(line.unsatisfiable, theirs).map((gap) =>
+        gap.kind === 'group' && theirs ? (
+          <PlanGroupRow key={gap.group.key} line={theirs} group={gap.group} parts={gap.parts} notSliced={notSliced} />
+        ) : gap.kind === 'part' ? (
+          <PlanUnsatisfiable
+            key={gap.part.part_id}
+            lineId={line.line_id}
+            productId={line.product_id}
+            material={line.material}
+            part={gap.part}
+            notSliced={notSliced}
+          />
+        ) : null,
+      )}
 
       {hasFooter && (
       <div className="mt-2.5 flex items-center justify-between gap-3 flex-wrap">

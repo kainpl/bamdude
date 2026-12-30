@@ -615,6 +615,10 @@ async def test_the_block_hides_nothing_an_order_reader_may_see_and_names_no_addr
     (entry,) = theirs["files"]
     assert (entry["qty"], entry["state"], entry["params"]["layer_height"]) == (2, "ready", 0.2)
     assert set(entry["params"]["source"]) == {"from", "updated_at"}
+    # By this number the page puts the file into its print group, of which the reader learns no more.
+    door = f"/api/v1/projects/{out['project_id']}/print-groups"
+    ((group,),) = [line["groups"] for line in (await depot.client.get(door)).json()["lines"]]
+    assert [file["drukarmy_file"] for part in group["parts"] for file in part["files"]] == [entry["id"]]
     # The file is in the maker's own folder: the reader gets no number to open it by.
     assert entry["library_file_id"] is None and mine["files"][0]["library_file_id"] is not None
     auth, _ = await _make_user(depot.client, username="da_nobody", permissions=["library:read_all"])

@@ -14,6 +14,7 @@ import type {
   RelayoutRequest,
 } from '../../api/client';
 import type { SlicerKind } from '../../hooks/useSlicerHealth';
+import type { ProcessOption } from '../../types/slicerSettings';
 import { bedPlateForSlicer, isBedType, rememberedBedPlate } from '../slicing-setup/bedPlates';
 
 export const MAX_COPIES = 2000;
@@ -57,6 +58,21 @@ export const BATCH_PORTABLE: Record<SlicerKind, Partial<Record<keyof AssemblyPro
     bottom_surface_pattern: { 'zig-zag': 'rectilinear' },
   },
 };
+
+/**
+ * What a batch field offers on this slicer: the slicer's own choices, in their
+ * portable names, that the server takes. A choice the slicer labels "Painted"
+ * needs painting on a model, which an assembly has none of – Bambu Studio's
+ * `brim_ears` is one, unlike OrcaSlicer's automatic mouse ears.
+ */
+export function offeredChoices(slicer: SlicerKind, key: keyof AssemblyProcessOverrides, option: ProcessOption) {
+  const allowed = BATCH_CHOICES[key];
+  if (!option.enum_values || !allowed) return null;
+  const portable = BATCH_PORTABLE[slicer][key] ?? {};
+  return option.enum_values
+    .map((value, i) => ({ value: portable[value] ?? value, label: option.enum_labels?.[i] ?? value }))
+    .filter((choice) => choice.label !== 'Painted' && allowed.includes(choice.value));
+}
 
 // Bounds of the numeric batch fields; keep the same bounds as AssemblyProcessOverrides on the server.
 export const BATCH_NUMERIC_BOUNDS: Partial<Record<keyof AssemblyProcessOverrides, [min: number, max: number, integer?: true]>> = {

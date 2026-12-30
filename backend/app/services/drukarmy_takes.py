@@ -925,6 +925,7 @@ async def block(
     stand = [copies.get(file.id, none) for file in made]
     files = [
         DrukArmyOrderFile(
+            id=file.id,
             name=file.library_name,
             qty=units[file.id],
             state=copy.state,

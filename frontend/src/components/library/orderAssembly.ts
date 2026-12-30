@@ -51,12 +51,18 @@ export function orderForm(from: OrderAssembly): AssembleForm {
   };
 }
 
-const rowKey = (row: PartRow) => `${row.partId}:${row.fileId}`;
+export const rowKey = (row: PartRow) => `${row.partId}:${row.fileId}`;
 
 /** The files of the group the form does not hold, as they would stand in it. */
 export function rowsToAdd({ line, group }: OrderAssembly, form: AssembleForm): PartRow[] {
   const held = new Set(form.parts.map(rowKey));
   return group.parts.flatMap((part) => rowsOf(part, line, form.kits ?? 1)).filter((row) => !held.has(rowKey(row)));
+}
+
+/** The file of a row is not here any more, by what the groups say now; a part that left the group says nothing. */
+export function isGone({ group }: OrderAssembly, row: PartRow): boolean {
+  const part = group.parts.find(({ part_id }) => part_id === row.partId);
+  return part !== undefined && !part.files.some((file) => file.library_file_id === row.fileId && file.problem === null);
 }
 
 export function leftOut({ group }: OrderAssembly): LeftOut[] {

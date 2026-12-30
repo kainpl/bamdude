@@ -16,9 +16,9 @@ vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
   useAuth: () => ({ hasPermission: () => false }),
 }));
 
-function Harness({ onReady }: { onReady: (track: (id: number) => void) => void }) {
+function Harness({ kind, onReady }: { kind: 'assembly' | 'libraryFile'; onReady: (track: (id: number) => void) => void }) {
   const { trackJob } = useSliceJobTracker();
-  onReady((id) => trackJob(id, 'assembly', 'jars'));
+  onReady((id) => trackJob(id, kind, 'jars'));
   return null;
 }
 
@@ -47,15 +47,15 @@ const result = (over: Partial<AssemblyJobResult> = {}): AssemblyJobResult => ({
   ...over,
 });
 
-async function finish(state: Record<string, unknown>) {
+async function finish(state: Record<string, unknown>, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   vi.useFakeTimers();
   const spy = vi.spyOn(api, 'getSliceJob').mockResolvedValue({ job_id: 1, kind: 'assembly', progress: null, ...state } as never);
   let track: ((id: number) => void) | null = null;
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <ToastProvider>
         <SliceJobTrackerProvider>
-          <Harness onReady={(fn) => (track = fn)} />
+          <Harness kind={state.kind === 'library_file' ? 'libraryFile' : 'assembly'} onReady={(fn) => (track = fn)} />
         </SliceJobTrackerProvider>
       </ToastProvider>
     </QueryClientProvider>,
@@ -101,5 +101,20 @@ describe('SliceJobTracker – an assembly finished after its dialog was closed',
     await finish({ status: 'failed', error_status: 499, error_detail: 'Canceled' });
     expect(await screen.findByText('Assembly stopped: jars')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('SliceJobTracker – a made file may be a plate an order was waiting for', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['an assembly', { kind: 'assembly', status: 'completed', result: result() }],
+    ['a slice', { kind: 'library_file', status: 'completed', result: { library_file_id: 7, name: 'jars.gcode.3mf' } }],
+  ])('%s that ended after its window was closed: orders and products read themselves again', async (_, state) => {
+    const client = new QueryClient();
+    const keys = [['order-print-groups', 1], ['project-plan', 1], ['product-plates', 7], ['library-files']];
+    for (const key of keys) client.setQueryData(key, {});
+    await finish(state, client);
+    expect(keys.filter((key) => !client.getQueryState(key)?.isInvalidated)).toEqual([]);
   });
 });

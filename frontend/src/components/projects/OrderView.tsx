@@ -13,6 +13,7 @@ import { CloseSuggestionBanner } from './CloseSuggestionBanner';
 import { OrderFigures } from './OrderFigures';
 import { OrderLinesTable } from './OrderLinesTable';
 import { PlanBlock } from './PlanBlock';
+import { PrepareProvider } from './printGroups/PrepareProvider';
 import { ProcurementChecklist } from './ProcurementChecklist';
 import { OrderPrints } from './OrderPrints';
 import { OrderQueue } from './OrderQueue';
@@ -337,8 +338,9 @@ export function OrderView({
   // columns are the named container's call (`.order-view*` in index.css), not
   // the window's.
   return (
-    // The page's own padding is the view's (the mockup's #app 16); inside the
-    // workspace the list page has one already (H01).
+    <PrepareProvider key={order.id} projectId={order.id} active={order.status === 'active'}>
+    {/* The page's own padding is the view's (the mockup's #app 16); inside the
+        workspace the list page has one already (H01). */}
     <div data-testid="order-view" className={embedded ? 'order-view' : 'order-view p-4'}>
       {crumbs}
       <div data-testid="order-head" className="border-b border-bambu-dark-tertiary pb-3 mb-4">
@@ -444,5 +446,6 @@ export function OrderView({
       </div>
 
     </div>
+    </PrepareProvider>
   );
 }

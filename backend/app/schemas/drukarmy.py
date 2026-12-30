@@ -387,6 +387,8 @@ class DrukArmyRecipient(BaseModel):
 class DrukArmyOrderFile(BaseModel):
     """A file one unit is printed from, as it stands in its taker's library."""
 
+    #: ``PrintGroupFile.drukarmy_file`` of the print group it stands in.
+    id: int
     name: str
     qty: int
     state: str  # waiting / loading / ready / failed / withheld; unknown – the taker's account is gone

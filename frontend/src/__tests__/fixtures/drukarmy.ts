@@ -94,8 +94,8 @@ export const ORDER: DrukArmyOrder = {
     restore: null,
   },
   files: [
-    { ...file, name: 'case.stl', qty: 1, state: 'ready', library_file_id: 71 },
-    { ...file, name: 'bush.stl', qty: 4, state: 'ready', library_file_id: null },
+    { ...file, id: 1, name: 'case.stl', qty: 1, state: 'ready', library_file_id: 71 },
+    { ...file, id: 2, name: 'bush.stl', qty: 4, state: 'ready', library_file_id: null },
   ],
   notes: [],
   can_retry: false,

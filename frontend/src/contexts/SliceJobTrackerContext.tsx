@@ -22,6 +22,7 @@ import {
   type SliceJobState,
   type SliceJobStatus,
 } from '../api/client';
+import { invalidateMadeFiles } from '../utils/queryInvalidation';
 import { useToast } from './ToastContext';
 import { useAuth } from './AuthContext';
 import { AlertModal } from '../components/AlertModal';
@@ -258,7 +259,7 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
                 : state.error_detail || t('fileManager.assemble.failed'),
           });
         }
-        queryClient.invalidateQueries({ queryKey: ['library-files'] });
+        invalidateMadeFiles(queryClient);
         return;
       }
 
@@ -327,8 +328,8 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      // Refresh whichever list owns the result. Both are cheap to invalidate.
-      queryClient.invalidateQueries({ queryKey: ['library-files'] });
+      // Refresh whichever list owns the result, and the orders and products it may be a plate of now.
+      invalidateMadeFiles(queryClient);
       queryClient.invalidateQueries({ queryKey: ['archives'] });
     },
     [dismissToast, queryClient, showToast, t],

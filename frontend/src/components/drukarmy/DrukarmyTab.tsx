@@ -15,6 +15,7 @@ import { LoadingBlock } from '../LoadingBlock';
 import { Select } from '../Select';
 import { RequestCard } from './RequestCard';
 import { chosenFilters, FILTER_KEYS } from './filterKeys';
+import { connectionOf } from './connection';
 import { RequestFilters } from './RequestFilters';
 import { RequestModal } from './RequestModal';
 import { UntakenOrders } from './UntakenOrders';
@@ -96,8 +97,7 @@ export function DrukarmyTab() {
   const status = useQuery({ queryKey: ['drukarmyStatus'], queryFn: api.drukarmyStatus });
   const preferences = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
   const dateFormat = (preferences.data?.date_format ?? 'system') as DateFormat;
-  // Another account, or the same one connected anew, is another list.
-  const connection = status.data?.connected ? status.data.connected_at ?? 'connected' : null;
+  const connection = connectionOf(status.data);
   const read = { enabled: connection !== null, retry: false, staleTime: FRESH_MS } as const;
   const requests = useInfiniteQuery({
     ...read,

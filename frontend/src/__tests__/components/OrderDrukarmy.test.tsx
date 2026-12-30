@@ -72,7 +72,7 @@ const show = (over: Partial<Order> = {}, canEdit = true) =>
   );
 const files = (...states: Partial<DrukArmyOrder['files'][number]>[]) => ({
   ...ORDER,
-  files: states.map((file, index) => ({ ...ORDER.files[0], name: `part ${index}.stl`, library_file_id: null, ...file })),
+  files: states.map((file, index) => ({ ...ORDER.files[0], id: index + 1, name: `part ${index}.stl`, library_file_id: null, ...file })),
 });
 const block = () => screen.findByTestId('order-drukarmy');
 const buttons = (shown: HTMLElement) => within(shown).queryAllByRole('button').map((button) => button.textContent);

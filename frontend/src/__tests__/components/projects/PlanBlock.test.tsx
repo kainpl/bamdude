@@ -1305,8 +1305,8 @@ describe('PlanBlock', () => {
     expect(row).toHaveTextContent('Cap');
     expect(row).toHaveTextContent('PETG');
     expect(within(row).getByRole('link')).toHaveAttribute('href', '/products/7#files');
-    // The slice slot is reserved, not offered.
-    expect(within(row).getByRole('button')).toBeDisabled();
+    // There is no model of it to make a plate from.
+    expect(within(row).queryByRole('button')).toBeNull();
   });
 
   it('plans nothing for a closed order', async () => {

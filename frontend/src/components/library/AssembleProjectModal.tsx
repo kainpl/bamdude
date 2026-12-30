@@ -23,10 +23,13 @@ import { buildParentsBySource, buildPrinterParents } from '../../utils/printerPr
 import {
   findPreset,
   pickFilamentForSlot,
+  pickFilamentOfMaterials,
   pickPrinterFallback,
   pickProcessDefault,
 } from '../../utils/slicePresetPicker';
 import { buildCompatibilityIndex, presetCompatibility } from '../../utils/slicerPrinterMatch';
+import { useSlicerProcessData } from '../../lib/slicerProcessData';
+import { invalidateMadeFiles } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 import { Select } from '../Select';
@@ -55,16 +58,31 @@ import {
   emptyTarget,
   formFromRecord,
   initialForm,
+  layerIssue,
+  MAX_PARTS,
+  offeredChoices,
   toRelayoutRequest,
   toRequest,
   validate,
   type AssembleForm,
+  type LayerReach,
   type PartRow,
   type TargetRow,
 } from './assembleForm';
+import { infillPattern, isGone, orderForm, overridesOf, projectName, rowKey, withKits, type OrderAssembly } from './orderAssembly';
+import { AskedOfParts, FilesOfGroup, FilesToAdd, KitsField, LayerWarning } from './OrderAssemblyFields';
+
+/** What the window's first printer was set to: the next group of the page starts from it. */
+export interface TargetStart {
+  printer: PresetRef;
+  bedType: BedType;
+  nozzle: number;
+}
 
 export type AssembleMode =
   | { kind: 'new'; files: LibraryFileListItem[] }
+  /** The parts of an order's group. `from` may be read again while the window is open; the form stays a person's. */
+  | { kind: 'order'; from: OrderAssembly; start?: TargetStart }
   | { kind: 'relayout'; fileId: number; filename: string };
 
 interface AssembleProjectModalProps {
@@ -78,6 +96,10 @@ interface AssembleProjectModalProps {
    * embedded off the file itself, so nothing about them is handed over.
    */
   onSliceFile?: (fileId: number, name: string) => void;
+  /** The server took the request: what its first printer was set to. */
+  onStarted?: (used: TargetStart) => void;
+  /** The server did not take the request: what an order's window was opened with may be old. */
+  onRefused?: () => void;
 }
 
 const POLL_MS = 1500;
@@ -109,23 +131,34 @@ function rowContext(data: UnifiedPresetsResponse, printer: PresetRef | null, mod
   return { name, compat };
 }
 
+/** What an order's group may be printed with; empty – nobody said. */
+interface Wanted {
+  nozzles: string[];
+  materials: string[];
+}
+const NOTHING_WANTED: Wanted = { nozzles: [], materials: [] };
+
 /**
  * A row's automatic picks (spec slicing-setup R5): the printer by the Slice
  * dialog's last step (a 0.4 machine preset first, never a model card), the
  * process by `pickProcessDefault` on the whole catalogue, the filament by the
- * default PLA — a row has no material of its own.
+ * default PLA — a row has no material of its own. An order's group names the
+ * nozzles and the materials it may be printed with.
  */
 function defaultsFor(
   data: UnifiedPresetsResponse,
   printer: PresetRef | null,
   models: Record<string, string>,
+  { nozzles, materials }: Wanted,
 ): Record<RowSlot, PresetRef | null> {
-  const chosen = printer ?? pickPrinterFallback(data, buildParentsBySource(data));
+  const chosen = printer ?? pickPrinterFallback(data, buildParentsBySource(data), nozzles);
   const { name, compat } = rowContext(data, chosen, models);
   return {
     printer: chosen,
     process: pickProcessDefault(data, name, compat, null, chosen?.source),
-    filament: pickFilamentForSlot(data, { type: 'PLA', color: '' }, name, compat, chosen?.source),
+    filament:
+      pickFilamentOfMaterials(data, materials, name, compat, chosen?.source) ??
+      pickFilamentForSlot(data, { type: 'PLA', color: '' }, name, compat, chosen?.source),
   };
 }
 
@@ -318,7 +351,20 @@ function TargetEditor({
   );
 }
 
-function PartEditor({ part, index, onChange }: { part: PartRow; index: number; onChange: (next: PartRow) => void }) {
+function PartEditor({
+  part,
+  index,
+  gone = false,
+  onChange,
+  onRemove,
+}: {
+  part: PartRow;
+  index: number;
+  gone?: boolean;
+  onChange: (next: PartRow) => void;
+  /** Given where a part may leave the project: an order's, but its last one. */
+  onRemove?: () => void;
+}) {
   const { t } = useTranslation();
   const clamp = (value: number) => Math.min(MAX_COPIES, Math.max(1, Math.round(value) || 1));
   return (
@@ -332,7 +378,14 @@ function PartEditor({ part, index, onChange }: { part: PartRow; index: number; o
     >
       <td role="cell" className="block w-full sm:table-cell sm:w-auto sm:py-2 sm:pr-2 text-sm text-white break-all">
         {part.name}
+        {gone && <span className="block text-xs text-red-300">{t('prepare.gone')}</span>}
       </td>
+      {part.perKit !== undefined && (
+        <td role="cell" className="block sm:table-cell sm:py-2 sm:pr-2 text-sm text-bambu-gray whitespace-nowrap">
+          <span className="sm:hidden">{t('prepare.perKit')}: </span>
+          <span data-testid="per-kit">{part.perKit}</span>
+        </td>
+      )}
       <td role="cell" className="block sm:table-cell sm:py-2 sm:pr-2">
         <div className="flex items-center gap-1">
           <button
@@ -389,9 +442,27 @@ function PartEditor({ part, index, onChange }: { part: PartRow; index: number; o
           ))}
         </Select>
       </td>
+      {onRemove && (
+        <td role="cell" className="block sm:table-cell sm:py-2 sm:pl-2">
+          <button
+            type="button"
+            className="p-1 text-bambu-gray hover:text-red-400"
+            onClick={onRemove}
+            aria-label={t('prepare.remove', { name: part.name })}
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </td>
+      )}
     </tr>
   );
 }
+
+/** An order's group with what is asked of it; its infill waits for the slicer's own list. */
+const openedForm = (from: OrderAssembly): AssembleForm => ({
+  ...orderForm(from),
+  processOverrides: overridesOf(from.group.params, []),
+});
 
 function progressLine(t: ReturnType<typeof useTranslation>['t'], progress: AssemblyProgress | null): string {
   if (!progress) return t('fileManager.assemble.progress.preparing');
@@ -535,11 +606,19 @@ function PrinterSummary({
   );
 }
 
-export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }: AssembleProjectModalProps) {
+export function AssembleProjectModal({
+  mode,
+  onClose,
+  onOpenFile,
+  onSliceFile,
+  onStarted,
+  onRefused,
+}: AssembleProjectModalProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { trackJob } = useSliceJobTracker();
   const relayout = mode.kind === 'relayout';
+  const order = mode.kind === 'order' ? mode.from : null;
 
   // The family's catalogue, filters and choice state (spec slicing-setup §7.3).
   const slicer = useSlicerChoice(null, { catalogueOnly: true });
@@ -555,7 +634,9 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
     retry: false,
   });
 
-  const [form, setForm] = useState<AssembleForm | null>(() => (mode.kind === 'new' ? initialForm(mode.files) : null));
+  const [form, setForm] = useState<AssembleForm | null>(() =>
+    mode.kind === 'new' ? initialForm(mode.files) : mode.kind === 'order' ? openedForm(mode.from) : null,
+  );
   const [seeded, setSeeded] = useState(false);
   const [jobId, setJobId] = useState<number | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -582,10 +663,39 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
     process: choices.get(fieldKey(rowKey, 'process')).gone,
     filament: choices.get(fieldKey(rowKey, 'filament')).gone,
   });
-  const seedRow = (rowKey: string, d: UnifiedPresetsResponse) => {
-    const picks = defaultsFor(d, null, models);
+  const wanted: Wanted = order
+    ? {
+        nozzles: order.group.params?.nozzles ?? [],
+        materials: order.line.material !== null ? [order.line.material] : (order.group.params?.materials ?? []),
+      }
+    : NOTHING_WANTED;
+  const seedRow = (rowKey: string, d: UnifiedPresetsResponse, printer: PresetRef | null = null) => {
+    const picks = defaultsFor(d, printer, models, wanted);
     for (const slot of SLOTS) choices.dispatch(fieldKey(rowKey, slot), { kind: 'reset', pick: picks[slot] }, POLICY[slot]);
   };
+
+  // The infill of an order's group, by the slicer's own list: the list comes later, and another slicer has another.
+  const infillWord = order?.group.params?.infill_type ?? null;
+  const processData = useSlicerProcessData(infillWord !== null ? slicer.forPresets : null);
+  const pattern = useMemo(() => {
+    if (infillWord === null || slicer.forPresets === null || processData.failed) return null;
+    const option = processData.data?.schema.sparse_infill_pattern;
+    if (!processData.data) return undefined;
+    const offered = option ? offeredChoices(slicer.forPresets, 'sparse_infill_pattern', option) : null;
+    return infillPattern(infillWord, (offered ?? []).map((choice) => choice.value));
+  }, [infillWord, slicer.forPresets, processData]);
+  const seededPattern = useRef<string | null>(null);
+  useEffect(() => {
+    const before = seededPattern.current;
+    if (pattern === undefined || pattern === before) return;
+    seededPattern.current = pattern;
+    update((current) => {
+      const { sparse_infill_pattern: now, ...rest } = current.processOverrides ?? {};
+      // one a person set or took away stays theirs
+      if ((now ?? null) !== before) return current;
+      return { ...current, processOverrides: pattern === null ? rest : { ...rest, sparse_infill_pattern: pattern } };
+    });
+  }, [pattern]);
 
   // The first picks of a new form, or a re-layout's record (origin 'record'),
   // once both the form and the catalogue are in — whichever came first. A
@@ -594,12 +704,18 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
   const seenData = useRef<UnifiedPresetsResponse | undefined>(undefined);
   useEffect(() => {
     // wait for the printer-model registry too: without it nothing is known to suit the printer
-    if (seeded || !data || !form || !modelsSettled) return;
+    if (seeded || !data || !form || !modelsSettled || pattern === undefined) return;
     setSeeded(true);
     seenData.current = data;
     for (const target of form.targets) {
       if (!relayout) {
-        seedRow(target.key, data);
+        const start = mode.kind === 'order' ? mode.start : undefined;
+        const listed = start && findPreset(data, start.printer, 'printer') !== null ? start : null;
+        seedRow(target.key, data, listed?.printer);
+        if (listed) {
+          setNozzle(target.key, listed.nozzle);
+          setBedPlate(target.key, listed.bedType);
+        }
         continue;
       }
       for (const slot of SLOTS) {
@@ -612,7 +728,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seeded, data, form, relayout, modelsSettled]);
+  }, [seeded, data, form, relayout, modelsSettled, pattern]);
 
   // A new listing (a refresh): an automatic pick that left it is made again;
   // a chosen or recorded ref that left it blocks its row, and is restored when
@@ -628,12 +744,12 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
           kind: 'refresh',
           listed: (r) => findPreset(raw, r, 'printer') !== null,
           usable: (r) => findPreset(data, r, 'printer') !== null,
-          repick: () => defaultsFor(data, null, models).printer,
+          repick: () => defaultsFor(data, null, models, wanted).printer,
         },
         POLICY.printer,
       );
       const printer = refsOf(target.key).printer;
-      const picks = () => defaultsFor(data, printer, models);
+      const picks = () => defaultsFor(data, printer, models, wanted);
       for (const slot of ['process', 'filament'] as const) {
         choices.dispatch(
           fieldKey(target.key, slot),
@@ -665,7 +781,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
   const followPrinter = (rowKey: string, sourceChanged: boolean) => {
     if (!data) return;
     const printer = choices.get(fieldKey(rowKey, 'printer')).ref;
-    const picks = defaultsFor(data, printer, models);
+    const picks = defaultsFor(data, printer, models, wanted);
     for (const s of ['process', 'filament'] as const) {
       choices.dispatch(
         fieldKey(rowKey, s),
@@ -737,11 +853,41 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
   const effectiveForm: AssembleForm | null = form
     ? { ...form, targets: form.targets.map((target) => ({ ...target, ...refsOf(target.key) })) }
     : null;
-  const issues = effectiveForm ? validate(effectiveForm) : [];
   // the same queries the rows show their warning from: a printer preset that cannot be used blocks the button
   const printerInfos = useQueries({
     queries: (effectiveForm?.targets ?? []).map((target) => printerInfoQuery(target.printer)),
   });
+  // What the printers make of the layer the order asks for; one whose answer is not here yet is not judged.
+  const reaches: LayerReach[] = !order
+    ? []
+    : (effectiveForm?.targets ?? []).flatMap((target, index) => {
+        const info = printerInfos[index].data;
+        const nozzle = info?.nozzles.find((one) => one.index === target.nozzle);
+        if (!info || !nozzle) return [];
+        return {
+          label: info.model ?? (data && findPreset(data, target.printer, 'printer')?.name) ?? '',
+          nozzle: String(nozzle.diameter ?? '?'),
+          min: nozzle.min_layer ?? null,
+          max: nozzle.max_layer ?? null,
+        };
+      });
+  const issues = effectiveForm ? validate(effectiveForm, reaches) : [];
+  const layer = form?.processOverrides?.layer_height;
+  const refusedLayer = issues.includes('layer') ? layerIssue(layer, reaches) : null;
+  const [layersTaken, setLayersTaken] = useState(0);
+  const takeLayer = (layer_height: number) => {
+    update((current) => ({ ...current, processOverrides: { ...current.processOverrides, layer_height } }));
+    setLayersTaken((count) => count + 1);
+  };
+  // The plan compares the line's material with the plate's to the letter; a preset without one is not judged.
+  const lineMaterial = order?.line.material ?? null;
+  const otherMaterial =
+    lineMaterial !== null &&
+    data !== undefined &&
+    (effectiveForm?.targets ?? []).some((target) => {
+      const material = findPreset(data, target.filament, 'filament')?.filament_type?.trim();
+      return Boolean(material) && material?.toUpperCase() !== lineMaterial.toUpperCase();
+    });
   const printerUnusable =
     printerInfos.some((info) => info.isError) ||
     (form?.targets ?? []).some((target) => SLOTS.some((slot) => goneOf(target.key)[slot]));
@@ -756,9 +902,15 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
         : api.assembleProject(toRequest(effectiveForm as AssembleForm, slicer.forPresets));
     },
     onMutate: () => setSubmitError(null),
-    onSuccess: (job) => setJobId(job.job_id),
-    onError: (error) =>
-      setSubmitError(error instanceof ApiError ? error.message : t('fileManager.assemble.submitFailed')),
+    onSuccess: (job) => {
+      setJobId(job.job_id);
+      const first = effectiveForm?.targets[0];
+      if (first?.printer) onStarted?.({ printer: first.printer, bedType: first.bedType, nozzle: first.nozzle });
+    },
+    onError: (error) => {
+      setSubmitError(error instanceof ApiError ? error.message : t('fileManager.assemble.submitFailed'));
+      onRefused?.();
+    },
   });
 
   const job = useQuery({
@@ -772,7 +924,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
     const state = job.data;
     if (state && (state.status === 'completed' || state.status === 'failed') && finished === null) {
       setFinished(state);
-      queryClient.invalidateQueries({ queryKey: ['library-files'] });
+      invalidateMadeFiles(queryClient);
     }
   }, [job.data, finished, queryClient]);
 
@@ -797,8 +949,22 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
   const setPart = (index: number, next: PartRow) =>
     update((current) => ({ ...current, parts: current.parts.map((part, i) => (i === index ? next : part)) }));
 
-  const title = relayout ? t('fileManager.assemble.relayoutTitle') : t('fileManager.assemble.title');
+  const removePart = (index: number) =>
+    update((current) => ({ ...current, parts: current.parts.filter((_, i) => i !== index) }));
+  const setKits = (kits: number) =>
+    update((current) => {
+      const next = withKits(current, kits);
+      return order && !next.named ? { ...next, name: projectName(order, next.kits ?? 1) } : next;
+    });
+
+  const title = relayout
+    ? t('fileManager.assemble.relayoutTitle')
+    : order
+      ? t('prepare.title', { order: order.orderCode, product: projectName(order, 1) })
+      : t('fileManager.assemble.title');
   const result: AssemblyJobResult | undefined = finished?.result;
+  // Said once, however many printers and plates the project was written for.
+  const notJoined = new Set(result?.printers.flatMap((row) => row.files.map((file) => file.product)));
   const canceled = finished?.status === 'failed' && finished.error_status === 499;
 
   let body;
@@ -831,6 +997,13 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
         {result && result.outcome === 'ok' && result.printers.some((row) => row.status !== 'ok') && (
           <p className="text-sm text-amber-400">{t('fileManager.assemble.doneInPart')}</p>
         )}
+        {(['no_right', 'gone', 'failed'] as const)
+          .filter((said) => notJoined.has(said))
+          .map((said) => (
+            <p key={said} className="text-sm text-amber-400">
+              {t(`prepare.notJoined.${said}`)}
+            </p>
+          ))}
         {result?.printers.map((row, index) => (
           <PrinterSummary
             key={index}
@@ -937,7 +1110,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
         {t('common.close')}
       </Button>
     );
-  } else if (!form || !data) {
+  } else if (!form || !data || (order && !seeded)) {
     body = (
       <div className="flex justify-center py-8">
         <Loader2 className="w-6 h-6 animate-spin text-bambu-gray" />
@@ -953,23 +1126,43 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
       <div className="space-y-5">
         <section>
           <h3 className="text-sm font-medium text-white mb-2">{t('fileManager.assemble.parts')}</h3>
+          {order && <FilesOfGroup from={order} form={form} />}
+          {order && <KitsField form={form} onKits={setKits} />}
           <table role="table" className="w-full block sm:table">
             <thead role="rowgroup" className="hidden sm:table-header-group">
               <tr role="row" className="text-left text-xs text-bambu-gray">
                 <th role="columnheader" className="font-normal pb-1">{t('fileManager.assemble.part')}</th>
+                {form.kits !== undefined && <th role="columnheader" className="font-normal pb-1">{t('prepare.perKit')}</th>}
                 <th role="columnheader" className="font-normal pb-1">{t('fileManager.assemble.quantity')}</th>
                 <th role="columnheader" className="font-normal pb-1" />
                 <th role="columnheader" className="font-normal pb-1">{t('fileManager.assemble.orientationLabel')}</th>
+                {order && <th role="columnheader" className="font-normal pb-1" />}
               </tr>
             </thead>
             <tbody role="rowgroup" className="block sm:table-row-group">
               {form.parts.map((part, index) => (
-                <PartEditor key={index} part={part} index={index} onChange={(next) => setPart(index, next)} />
+                <PartEditor
+                  key={order ? rowKey(part) : index}
+                  part={part}
+                  index={index}
+                  gone={order !== null && isGone(order, part)}
+                  onChange={(next) => setPart(index, next)}
+                  onRemove={order && form.parts.length > 1 ? () => removePart(index) : undefined}
+                />
               ))}
             </tbody>
           </table>
           {issues.includes('copies') && (
             <p className="mt-1 text-xs text-red-300">{t('fileManager.assemble.issue.copies', { max: MAX_COPIES })}</p>
+          )}
+          {issues.includes('files') && <p className="mt-1 text-xs text-red-300">{t('prepare.issue.files', { max: MAX_PARTS })}</p>}
+          {issues.includes('size') && <p className="mt-1 text-xs text-red-300">{t('prepare.issue.size')}</p>}
+          {order && (
+            <FilesToAdd
+              from={order}
+              form={form}
+              onAdd={(row) => update((current) => ({ ...current, parts: [...current.parts, row] }))}
+            />
           )}
         </section>
 
@@ -1011,10 +1204,18 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
               onRemove={() => removeRow(target.key)}
             />
           ))}
+          {otherMaterial && (
+            <p className="text-xs text-amber-400 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              {t('prepare.lineMaterial', { material: lineMaterial })}
+            </p>
+          )}
         </section>
 
         {issues.includes('process') && <p role="alert" className="text-sm text-red-300">{t('batchProcess.invalid')}</p>}
-        <BatchProcessPanel slicer={slicer.forPresets} values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
+        {refusedLayer && layer !== undefined && <LayerWarning issue={refusedLayer} layer={layer} onTake={takeLayer} />}
+        <BatchProcessPanel revision={layersTaken} slicer={slicer.forPresets} values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
+        {order && <AskedOfParts from={order} pattern={pattern} />}
 
         <section className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="block text-xs text-bambu-gray">
@@ -1094,7 +1295,7 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
               maxLength={120}
               className={`${INPUT} w-full mt-1`}
               value={form.name}
-              onChange={(event) => update((current) => ({ ...current, name: event.target.value }))}
+              onChange={(event) => update((current) => ({ ...current, name: event.target.value, named: true }))}
               aria-invalid={issues.includes('name')}
             />
           </label>

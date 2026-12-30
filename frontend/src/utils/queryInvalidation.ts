@@ -53,6 +53,7 @@ export const ORDER_VIEW_KEYS = [
   'order-printer-resources',
   'project-archives', // the Prints grid
   'project-plan', // pass 3: what is still to print
+  'order-print-groups', // what of an order can be assembled, and what is
   'order-print-options', // models/settings change when an order gains lines or sliced files
   // spec workshop-order-stage: every order mutation writes the order journal,
   // so the activity feed is an order view like the rest.
@@ -430,6 +431,16 @@ export function invalidateProductFiles(qc: QueryClient, productId?: number): voi
   qc.invalidateQueries({
     queryKey: productId == null ? [PRODUCT_COMBINATIONS_KEY] : [PRODUCT_COMBINATIONS_KEY, productId],
   });
+}
+
+/**
+ * An assembly or a slice ended: its files are in the Library, and they may be in the products of their folder or
+ * of the project they were cut from – so a plan has plates it had not, and an order's group is no longer without one.
+ */
+export function invalidateMadeFiles(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: ['library-files'] });
+  invalidateProductFiles(qc);
+  invalidateOrderViews(qc);
 }
 
 /**

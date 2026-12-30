@@ -1,10 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { useSlicerSettingLabels } from '../../hooks/useSlicerSettingLabels';
-import { BATCH_CHOICES, BATCH_NUMERIC_BOUNDS, BATCH_PORTABLE } from './assembleForm';
+import { BATCH_NUMERIC_BOUNDS, BATCH_PORTABLE, offeredChoices } from './assembleForm';
 import { Select } from '../Select';
 import { useSlicerProcessData } from '../../lib/slicerProcessData';
-import type { ProcessOption } from '../../types/slicerSettings';
 import type { AssemblyProcessOverrides } from '../../api/client';
 import type { SlicerKind } from '../../hooks/useSlicerHealth';
 
@@ -17,21 +16,6 @@ const GROUPS = [
 ] as const;
 
 /**
- * What a batch field offers on this slicer: the slicer's own choices, in their
- * portable names, that the server takes. A choice the slicer labels "Painted"
- * needs painting on a model, which an assembly has none of – Bambu Studio's
- * `brim_ears` is one, unlike OrcaSlicer's automatic mouse ears.
- */
-function offeredChoices(slicer: SlicerKind, key: keyof AssemblyProcessOverrides, option: ProcessOption) {
-  const allowed = BATCH_CHOICES[key];
-  if (!option.enum_values || !allowed) return null;
-  const portable = BATCH_PORTABLE[slicer][key] ?? {};
-  return option.enum_values
-    .map((value, i) => ({ value: portable[value] ?? value, label: option.enum_labels?.[i] ?? value }))
-    .filter((choice) => choice.label !== 'Painted' && allowed.includes(choice.value));
-}
-
-/**
  * The common process settings of one assembly, in the options, labels and
  * choices of the slicer it slices with; what is sent keeps the portable names
  * the server takes.
@@ -40,11 +24,14 @@ export function BatchProcessPanel({
   values,
   onChange,
   slicer,
+  revision = 0,
 }: {
   values: AssemblyProcessOverrides;
   onChange: (v: AssemblyProcessOverrides) => void;
   /** The slicer the assembly slices with; `null` while it is not known. */
   slicer: SlicerKind | null;
+  /** Another number – a value was set from outside: the number boxes, which keep what is typed, read it. */
+  revision?: number;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -91,7 +78,7 @@ export function BatchProcessPanel({
         </> : option.type === 'coBool' ?
         <Select tone="raised" aria-label={`${label}: ${t('batchProcess.value')}`} className="w-full" value={String(values[key])} onChange={(e) => set(key, e.target.value === 'true')}>
           <option value="true">{t('batchProcess.on')}</option><option value="false">{t('batchProcess.off')}</option>
-        </Select> : <input aria-label={`${label}: ${t('batchProcess.value')}`} type="number" required min={bounds?.[0]} max={bounds?.[1]} step={bounds?.[2] ? 1 : 0.01} className="w-full rounded bg-bambu-dark-secondary border border-bambu-dark-tertiary p-2" defaultValue={Number.isFinite(values[key]) ? String(values[key]) : ''} onChange={(e) => set(key, e.target.valueAsNumber)} />}
+        </Select> : <input key={revision} aria-label={`${label}: ${t('batchProcess.value')}`} type="number" required min={bounds?.[0]} max={bounds?.[1]} step={bounds?.[2] ? 1 : 0.01} className="w-full rounded bg-bambu-dark-secondary border border-bambu-dark-tertiary p-2" defaultValue={Number.isFinite(values[key]) ? String(values[key]) : ''} onChange={(e) => set(key, e.target.valueAsNumber)} />}
     </div>;
   };
   return <section className="rounded-lg border border-bambu-green/50 bg-bambu-green/5 p-3 space-y-3" data-testid="batch-process-panel">

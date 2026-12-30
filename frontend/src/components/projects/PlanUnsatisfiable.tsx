@@ -20,10 +20,8 @@ interface PlanUnsatisfiableProps {
  *
  * This is not "the plan fell short" — the greedy covered everything it could, and
  * there is simply nothing to print for this part in this material yet. So the block
- * offers the two things that would change that: the product's files, where a plate
- * is linked, and the slice slot, which is **reserved and disabled** (pass-3 scope).
- * The disabled button is kept rather than dropped so the answer to "why can't I just
- * slice it here" is on screen instead of absent.
+ * offers what would change that: the product's files, where a plate is linked. A part
+ * with a model to assemble stands in its group's row instead (`PlanGroupRow`).
  *
  * ⚠️ **The test id carries the LINE id beside the part's**, exactly as `PlanRow`'s
  * does: a `ProductPart.id` is unique per product, not per order.
@@ -50,14 +48,6 @@ export function PlanUnsatisfiable({ lineId, productId, material, part, notSliced
         </SectionLink>
         {notSliced.length > 0 && ` · ${t('orders.plan.notSlicedInline', { files: notSliced.join(', ') })}`}
       </span>
-      <button
-        type="button"
-        disabled
-        data-hint={t('orders.plan.sliceReserved')}
-        className="px-2 py-1 rounded border border-bambu-dark-tertiary text-bambu-gray opacity-50 cursor-not-allowed whitespace-nowrap"
-      >
-        {t('orders.plan.slice')}
-      </button>
     </div>
   );
 }

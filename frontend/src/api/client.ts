@@ -7013,6 +7013,8 @@ export interface DrukArmyRecipient {
 
 /** A file one unit is printed from. */
 export interface DrukArmyOrderFile {
+  /** `PrintGroupFile.drukarmy_file` of the print group it stands in. */
+  id: number;
   name: string;
   qty: number;
   /** `unknown`: whoever took the request is deleted. */
@@ -8298,7 +8300,14 @@ export interface AssemblyPrinterResult {
   detail: string;
   reason_args?: Record<string, string | number>;
   parts: AssemblyRejectedPart[];
-  files: { library_file_id: number; name: string; plate: number | null; fallback_reason: string | null }[];
+  files: {
+    library_file_id: number;
+    name: string;
+    plate: number | null;
+    fallback_reason: string | null;
+    /** Whether a project of an order joined the product; `failed` – it could not, for another reason. */
+    product?: 'joined' | 'no_right' | 'gone' | 'failed';
+  }[];
   plates: { plate: number; picture: string | null; counts: Record<string, number>; fill: boolean }[];
   fill_counts: Record<string, number>;
   fill_limited: number[];
@@ -18307,6 +18316,7 @@ export const api = {
   setOrderPrintOptions: (id: number, overrides: OrderPrintOptionsResponse['overrides']) =>
     request<OrderPrintOptionsResponse>(`/projects/${id}/print-options`, { method: 'PUT', body: JSON.stringify({ overrides }) }),
   getOrderPlan: (id: number) => request<OrderPlan>(`/projects/${id}/plan`),
+  getOrderPrintGroups: (id: number) => request<OrderPrintGroups>(`/projects/${id}/print-groups`),
   getWorkingPlan: (id: number) => request<WorkingPlan>(`/projects/${id}/working-plan`),
   getOrderPrinterResources: (id: number) => request<OrderPrinterResourceState>(`/projects/${id}/printer-resources`),
   updateOrderPrinterResources: (id: number, expected_token: string, resources: OrderPrinterResources) =>
