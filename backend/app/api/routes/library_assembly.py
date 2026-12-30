@@ -51,13 +51,9 @@ from backend.app.utils.printer_models import canonical_printer_model
 
 router = APIRouter(prefix="/library", tags=["library"])
 
-_MESH_TYPES = ("stl", "obj")
+_MESH_TYPES = assembly_job.MESH_FORMATS
 _CAD_TYPES = assembly_job.CAD_FORMATS
 _DELETE_GATE = require_ownership_permission(Permission.LIBRARY_DELETE_ALL, Permission.LIBRARY_DELETE_OWN)
-
-
-def _suffix(filename: str | None) -> str:
-    return Path(filename or "").suffix.lower().lstrip(".")
 
 
 def _proof(file: LibraryFile):
@@ -76,17 +72,6 @@ async def _visible_files(db: AsyncSession, request: Request, user: User | None, 
     if set(ids) - set(files):
         raise HTTPException(404, "File not found")
     return actor, scope, files
-
-
-def _cad_installed() -> bool:
-    """Whether this server can convert a STEP file at all (the bundle of the STEP thumbnails). Blocking."""
-    from backend.app import step_runtime  # stdlib-only: it never imports OCP
-    from backend.app.core.config import settings
-
-    try:
-        return bool(step_runtime.locate(settings.app_dir).ok)
-    except Exception:
-        return False
 
 
 async def _on_disk(file: LibraryFile) -> Path:
@@ -134,7 +119,7 @@ async def assemble_project(
     actor, scope, files = await _visible_files(db, http_request, current_user, [part.file_id for part in body.parts])
     ordered = [files[part.file_id] for part in body.parts]
     for file in ordered:
-        kind = _suffix(file.filename)
+        kind = assembly_job.suffix(file.filename)
         if kind not in _MESH_TYPES + _CAD_TYPES:
             raise HTTPException(400, f"Only STL, OBJ and STEP files can be assembled: {file.filename}")
         if kind in _CAD_TYPES and (file.file_size or 0) > STEP_PRINT_INPUT_BYTES:
@@ -142,11 +127,13 @@ async def assemble_project(
     if sum(file.file_size or 0 for file in files.values()) > MAX_SOURCE_BYTES:
         raise HTTPException(413, "The selected files are larger than 200 MB in total")
     _check_copies(body.parts)
-    if any(_suffix(file.filename) in _CAD_TYPES for file in ordered) and not await preview_disk(_cad_installed):
+    if any(assembly_job.suffix(file.filename) in _CAD_TYPES for file in ordered) and not await preview_disk(
+        assembly_job.cad_installed
+    ):
         raise HTTPException(409, "STEP files cannot be assembled: STEP support is not installed on this server")
     authority = await request_authority(http_request, current_user)
     sources = [
-        assembly_job.Source(_proof(file), await _on_disk(file), _suffix(file.filename), file.filename)
+        assembly_job.Source(_proof(file), await _on_disk(file), assembly_job.suffix(file.filename), file.filename)
         for file in ordered
     ]
     cloud_user = current_user or api_key_cloud_owner

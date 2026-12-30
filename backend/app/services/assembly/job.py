@@ -30,6 +30,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 
+from backend.app.core.config import settings as app_settings
 from backend.app.core.permissions import Permission
 from backend.app.schemas.assembly import MAX_SOURCE_BYTES, AssemblyLayout, AssemblyPrinter
 from backend.app.services.assembly import record as rec
@@ -59,6 +60,7 @@ PICTURE_BYTES = 4 * 1024 * 1024  # all plate pictures of one job, inlined into i
 OUTPUT_BYTES = 512 * 1024 * 1024  # one written 3MF
 JOB_BYTES = 256 * 1024
 MAX_ROW_FILES = 512  # a file per plate: more plates than this is not a layout anybody asked for
+MESH_FORMATS = ("stl", "obj")
 CAD_FORMATS = ("step", "stp")
 #: A free name is chosen and its row written under this lock: the ingest's own choice is check-then-write, and
 #: two assemblies saving "jar.3mf" into one folder at the same moment would both find the name free.
@@ -70,6 +72,20 @@ _STOPS_PUBLICATION = frozenset({"source_changed", "not_allowed", "restore_in_pro
 
 class SourceChanged(Exception):
     """The bytes on disk are not the ones the library row was chosen for."""
+
+
+def suffix(filename: str | None) -> str:
+    return Path(filename or "").suffix.lower().lstrip(".")
+
+
+def cad_installed() -> bool:
+    """Whether this server can convert a STEP file at all (the bundle of the STEP thumbnails). Blocking."""
+    from backend.app import step_runtime  # stdlib-only: it never imports OCP
+
+    try:
+        return bool(step_runtime.locate(app_settings.app_dir).ok)
+    except Exception:
+        return False
 
 
 @dataclass(frozen=True)

@@ -176,18 +176,24 @@ def may_change(user: User, file: LibraryFile) -> bool:
     return own or user.has_permission(Permission.LIBRARY_UPDATE_ALL)
 
 
-async def _library_files(
-    db: AsyncSession, user_id: int | None, file_ids: Iterable[int]
-) -> dict[int, tuple[DrukArmyFileCopy, LibraryFile | None]]:
-    """This person's copies, each with its library file unless that one is gone or in the trash."""
-    rows = await db.execute(
+def _with_library_files():
+    """Copies, each with its library file unless that one is gone or in the trash."""
+    return (
         select(DrukArmyFileCopy, LibraryFile)
         .outerjoin(
             LibraryFile,
             and_(LibraryFile.id == DrukArmyFileCopy.library_file_id, LibraryFile.deleted_at.is_(None)),
         )
-        .where(DrukArmyFileCopy.user_id == user_id, DrukArmyFileCopy.file_id.in_(list(file_ids)))
         .execution_options(populate_existing=True)
+    )
+
+
+async def _library_files(
+    db: AsyncSession, user_id: int | None, file_ids: Iterable[int]
+) -> dict[int, tuple[DrukArmyFileCopy, LibraryFile | None]]:
+    """This person's copies."""
+    rows = await db.execute(
+        _with_library_files().where(DrukArmyFileCopy.user_id == user_id, DrukArmyFileCopy.file_id.in_(list(file_ids)))
     )
     return {copy.file_id: (copy, file) for copy, file in rows}
 
@@ -247,6 +253,14 @@ def _copy(copy: DrukArmyFileCopy, file: LibraryFile | None) -> CopyState:
 async def copies(db: AsyncSession, user_id: int | None, file_ids: Sequence[int]) -> dict[int, CopyState]:
     """This person's copies, by their files."""
     return {file_id: _copy(*found) for file_id, found in (await _library_files(db, user_id, file_ids)).items()}
+
+
+async def everybodys(db: AsyncSession, file_ids: Sequence[int]) -> dict[int, dict[int, CopyState]]:
+    """How everybody's copies of these files stand: file → person → copy."""
+    out: dict[int, dict[int, CopyState]] = {file_id: {} for file_id in file_ids}
+    for copy, file in await db.execute(_with_library_files().where(DrukArmyFileCopy.file_id.in_(list(file_ids)))):
+        out[copy.file_id][copy.user_id] = _copy(copy, file)
+    return out
 
 
 async def detach_library_file(db: AsyncSession, file_id: int) -> None:

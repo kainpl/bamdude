@@ -598,9 +598,7 @@ async def test_a_source_whose_bytes_changed_on_disk_is_caught_before_packing(asy
 async def test_without_the_cad_bundle_a_step_source_is_refused_and_meshes_still_assemble(
     async_client, db_session, farm, monkeypatch
 ):
-    from backend.app.api.routes import library_assembly
-
-    monkeypatch.setattr(library_assembly, "_cad_installed", lambda: False)
+    monkeypatch.setattr(assembly_job, "cad_installed", lambda: False)
     refused = await async_client.post(f"{API}/library/assemble", json=_body(farm, [("lid", {}), ("drawing", {})]))
     assert refused.status_code == 409 and "STEP" in refused.json()["detail"]
     done = await _finish(
@@ -616,9 +614,7 @@ async def test_a_step_source_that_cannot_be_converted_fails_the_job_naming_the_p
 ):
     """The fixture's "drawing.step" is no STEP at all (or this checkout has no bundle): either way the job ends
     with that part named and nothing saved — never a layout without it."""
-    from backend.app.api.routes import library_assembly
-
-    monkeypatch.setattr(library_assembly, "_cad_installed", lambda: True)
+    monkeypatch.setattr(assembly_job, "cad_installed", lambda: True)
     response = await async_client.post(f"{API}/library/assemble", json=_body(farm, [("lid", {}), ("drawing", {})]))
     result = (await _finish(async_client, response))["result"]
     assert result["outcome"] == "failed" and result["reason"] in ("step_failed", "step_unavailable")
@@ -633,9 +629,7 @@ async def test_a_step_file_larger_than_the_converter_takes_is_refused_by_name(
 ):
     from sqlalchemy import update
 
-    from backend.app.api.routes import library_assembly
-
-    monkeypatch.setattr(library_assembly, "_cad_installed", lambda: True)
+    monkeypatch.setattr(assembly_job, "cad_installed", lambda: True)
     await db_session.execute(
         update(LibraryFile).where(LibraryFile.filename == "drawing.step").values(file_size=64 * 1024**2 + 1)
     )

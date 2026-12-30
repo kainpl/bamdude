@@ -111,6 +111,7 @@ from backend.app.schemas.order_working_plan import (
     WorkingWrite,
 )
 from backend.app.schemas.plate_fit import PlateFitPlate, PlateFitRequest, PlateFitResponse
+from backend.app.schemas.print_groups import OrderPrintGroups
 from backend.app.schemas.project import (
     PROJECT_PRIORITIES,
     PROJECT_STAGES,
@@ -251,6 +252,7 @@ from backend.app.services.order_metrics import (
     procurement_totals,
     project_figures,
 )
+from backend.app.services.order_print_groups import Reader, print_groups
 from backend.app.services.order_print_options import inherited_options, override_options
 from backend.app.services.order_queue import (
     RUNNING_STATUS,
@@ -4071,6 +4073,28 @@ async def get_order_plan(
                 if alternative.hidden:
                     alternative.source_token = None
     return response
+
+
+@router.get("/{project_id}/print-groups", response_model=OrderPrintGroups)
+@part_images.attach
+async def get_order_print_groups(
+    project_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """Which parts of each line one project can hold, of which models, and what of it is assembled or sliced already
+    (spec drukarmy-prepare). A file the library would not show the caller is said to be there, without its name."""
+    actor = await acting_user(request, db, user)
+    scope = await library_name_scope(request, db, actor)
+    reader = Reader(
+        user_id=actor.id if actor is not None else None,
+        sees=lambda file: file_name_visible(file, actor, scope),
+        sees_all=scope == "all",
+    )
+    if (answer := await print_groups(db, project_id, reader)) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return answer
 
 
 @router.post("/{project_id}/plan/forecast-preview", response_model=DraftPreviewResponse)

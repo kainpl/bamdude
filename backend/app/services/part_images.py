@@ -743,7 +743,7 @@ def part_image_shapes() -> dict[type[BaseModel], str]:
     in an order that can close a cycle. The structural guard (tests/unit/test_part_image_shapes.py)
     fails on a new shape that names a part and is neither here nor explained in its allowlist.
     """
-    from backend.app.schemas import finished_stock, listing, product, product_merge, project
+    from backend.app.schemas import finished_stock, listing, print_groups, product, product_merge, project
 
     return {
         product.ProductPartResponse: "id",
@@ -760,6 +760,7 @@ def part_image_shapes() -> dict[type[BaseModel], str]:
         finished_stock.StockItemPartOut: "part_id",
         finished_stock.StockJournalRow: "part_id",
         listing.ProductPartRow: "part_id",
+        print_groups.PrintGroupPart: "part_id",
         product.PlateUnassignedEntry: "instance",
         product.PlateRecipeResponse: "plate",
     }

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -12,10 +14,12 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.api.routes.library import save_3mf_bytes_to_library
 from backend.app.core.config import settings as app_settings
+from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProduct, DrukArmyProductFile, DrukArmyTake
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.product import Product, ProductPart, product_folders
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
+from backend.app.models.user import User
 from backend.app.services import line_config
 from backend.app.services.plan_engine import plan_for_order
 from backend.app.services.product_composition import recipes_for_products
@@ -65,14 +69,16 @@ class Shop:
         await self.db.flush()
         return folder
 
-    async def order_of(self, product: Product, quantity: int, **fields) -> tuple[Project, ProjectLine]:
+    async def order_of(
+        self, product: Product, quantity: int, *, choices=None, counts=None, **fields
+    ) -> tuple[Project, ProjectLine]:
         order = Project(name="Замовлення", status="active", priority="normal")
         self.db.add(order)
         await self.db.flush()
         line = ProjectLine(project_id=order.id, product_id=product.id, quantity=quantity, **fields)
         self.db.add(line)
         await self.db.flush()
-        await line_config.seed_line(self.db, line, choices=None, counts=None, unsliced_ok=True)
+        await line_config.seed_line(self.db, line, choices=choices, counts=counts, unsliced_ok=True)
         return order, line
 
     async def assembled(self, *plates: dict[str, int], folder: LibraryFolder | None = None, **how) -> LibraryFile:
@@ -131,6 +137,69 @@ class Shop:
         await self.db.commit()
         return file
 
+    async def person(self, name: str) -> User:
+        user = User(username=name, email=f"{name}@example.com", password_hash="x", role="user", is_active=True)
+        self.db.add(user)
+        await self.db.flush()
+        return user
+
+    async def model(self, name: str, **fields) -> LibraryFile:
+        """A model linked to the product."""
+        return await self.linked_file(name, name.rpartition(".")[2].lower(), **fields)
+
+    async def theirs(
+        self, name: str, part: ProductPart | None, params: dict | None = None, *, printable: bool = True
+    ) -> DrukArmyProductFile:
+        """A file DrukArmy has of the product."""
+        code = await self.db.scalar(select(DrukArmyProduct).where(DrukArmyProduct.product_id == self.product.id))
+        if code is None:
+            code = DrukArmyProduct(code="W1", product_id=self.product.id)
+            self.db.add(code)
+            await self.db.flush()
+        self.sets += 1
+        file = DrukArmyProductFile(
+            da_product_id=code.id,
+            da_created_at=datetime(2026, 5, 1, 10, self.sets),
+            da_name=name,
+            library_name=name,
+            part_id=part.id if part is not None else None,
+            printable=printable,
+            params=params,
+        )
+        self.db.add(file)
+        await self.db.flush()
+        return file
+
+    async def copy(
+        self, of: DrukArmyProductFile, person: User, file: LibraryFile | None, state: str = "ready", **fields
+    ) -> DrukArmyFileCopy:
+        """A person's copy of it."""
+        copy = DrukArmyFileCopy(
+            file_id=of.id, user_id=person.id, library_file_id=file and file.id, state=state, **fields
+        )
+        self.db.add(copy)
+        await self.db.flush()
+        return copy
+
+    async def taken(self, person: User, files: Sequence[tuple[DrukArmyProductFile, int]], line=None) -> DrukArmyTake:
+        """The order's line was made of a take of these files."""
+        line = line or self.line
+        self.sets += 1
+        take = DrukArmyTake(
+            da_id=self.sets,
+            request_id=57474,
+            request_key="key57474",
+            user_id=person.id,
+            project_id=line.project_id,
+            line_id=line.id,
+            asked=10,
+            reserved=10,
+            files=[[file.id, count] for file, count in files],
+        )
+        self.db.add(take)
+        await self.db.commit()
+        return take
+
     async def recipes(self):
         await self.db.execute(select(LibraryFile).execution_options(populate_existing=True))
         product = await self.db.scalar(
@@ -146,8 +215,10 @@ class Shop:
         return sorted(await self.db.scalars(select(ProductPart.name).where(ProductPart.product_id == self.product.id)))
 
     async def plan(self):
-        """The plan of the order's own line."""
-        plan = await plan_for_order(self.db, self.order.id)
+        """The plan of the order's own line, read as a request does: by a session of its own."""
+        await self.db.commit()
+        async with AsyncSession(self.db.bind) as db:
+            plan = await plan_for_order(db, self.order.id)
         return next(line for line in plan.lines if line.line_id == self.line.id)
 
 

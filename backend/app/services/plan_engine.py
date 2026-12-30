@@ -54,6 +54,7 @@ from backend.app.services.order_filing import line_for_plate
 from backend.app.services.order_metrics import (
     LineFigures,
     OrderContext,
+    PartFigures,
     attribute,
     batch_contexts,
     line_accepts_materials,
@@ -1252,6 +1253,15 @@ def plan_totals(lines: list[LinePlan], price_per_gram: float | None) -> PlanTota
     return _totals(lines, price_per_gram)
 
 
+def lacking(pf: PartFigures, queued: Mapping[int, int]) -> int:
+    """Copies of the part nobody has printed, is printing or has queued (spec decision 2) – the one answer
+    to «how many are still to be planned». ``queued`` is the line's ``part_id → parts queued``.
+
+    ⚠️ The ``max(0, …)`` floor is not decoration: more queued than remaining is an ordinary state (somebody
+    queued a plate that over-produces), and a negative count would flow into the surplus as a phantom."""
+    return max(0, pf.remaining - pf.in_progress - queued.get(pf.part_id, 0))
+
+
 def unplanned_units(figs: LineFigures, queued: Mapping[int, int]) -> int:
     """Whole units of the line nobody has printed, is printing or has queued — the part
     «take from stock» may cover (spec workshop-order-issue, rule 17). The plan's own
@@ -1261,8 +1271,7 @@ def unplanned_units(figs: LineFigures, queued: Mapping[int, int]) -> int:
     for pf in figs.parts:
         if pf.per <= 0:
             continue
-        lacking = max(0, pf.remaining - pf.in_progress - queued.get(pf.part_id, 0))
-        units = max(units, -(-lacking // pf.per))
+        units = max(units, -(-lacking(pf, queued) // pf.per))
     return units
 
 
@@ -1278,20 +1287,15 @@ def plan_lines(
 ) -> OrderPlan:
     """The plan for every line of the order. Pure — see the module docstring.
 
-    ``outstanding = max(0, remaining − in_progress − queued)`` per counted part
-    (spec decision 2): what the archives still owe, minus what is on a printer
-    right now, minus what somebody has already queued for this line. Unsliced
+    ``outstanding`` is :func:`lacking` per counted part: what the archives still
+    owe, minus what is on a printer right now, minus what somebody has already
+    queued for this line. Unsliced
     plates are reported under ``not_sliced`` and never planned; a part with
     outstanding work that no candidate plate yields at all is ``unsatisfiable``
     — note that a part the iteration guard simply ran out of prints for is NOT,
     because the guard is a defence and not a verdict about the plate. That the
     guard tripped at all is said once, for the whole order, in
     :attr:`OrderPlan.truncated`.
-
-    ⚠️ The ``max(0, …)`` floor is not decoration: more queued than remaining is
-    an ordinary state (somebody queued a plate that over-produces), and a
-    negative outstanding would flow straight into the surplus arithmetic as a
-    phantom.
 
     The names ride out with the plan (see :class:`OrderPlan`) — they come from
     the context this function was handed, so no caller need re-read them.
@@ -1313,7 +1317,7 @@ def plan_lines(
         parts = [pf for pf in figs.parts if pf.per > 0] if figs is not None else []
         counted = {pf.part_id for pf in parts}
         already = queued.get(line.id) or {}
-        outstanding = {pf.part_id: max(0, pf.remaining - pf.in_progress - already.get(pf.part_id, 0)) for pf in parts}
+        outstanding = {pf.part_id: lacking(pf, already) for pf in parts}
         recipes = recipes_by_product.get(line.product_id) or []
         # An unsliced plate has no filaments to match a material against, so it
         # is listed whole — the operator slices it and it becomes a candidate.
@@ -1714,6 +1718,7 @@ __all__ = [
     "PlanTotals",
     "counted_parts_by_line",
     "cover",
+    "lacking",
     "line_yield",
     "plan_for_order",
     "plan_for_orders",
