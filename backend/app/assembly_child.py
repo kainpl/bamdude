@@ -156,7 +156,7 @@ def _pack_printer(
         centre=bool(layout["centre"]),
         # A quarter turn never straightens a part drawn slanted. "Do not rotate" and "only by 180°" are about the
         # direction of the part on the bed, so those two keep it.
-        compact=layout["rotation_step"] not in (0, 180),
+        compact=bool(layout["straighten"]) and layout["rotation_step"] not in (0, 180),
     )
     parts = [
         Part(v, t, quantity=int(spec["quantity"]), fill=bool(spec["fill"]), name=spec["name"])
@@ -245,6 +245,7 @@ def _pack_printer(
             bool(layout["centre"]),
             bool(layout["split_plates"]),
             bool(layout.get("long_search", False)),
+            bool(layout["straighten"]),
         ),
         plates=tuple(plates),
     )

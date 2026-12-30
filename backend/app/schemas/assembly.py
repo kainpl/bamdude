@@ -39,6 +39,7 @@ class AssemblyLayout(BaseModel):
     centre: bool = True
     split_plates: bool = False  # a file per plate instead of one multi-plate file
     long_search: bool = False
+    straighten: bool = True  # also try every part turned to lie straight; not with the steps 0 and 180
 
 
 class AssemblyRequest(BaseModel):

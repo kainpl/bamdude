@@ -3,8 +3,9 @@
 `layout.long_search` defaults to false. Fresh UI forms and API requests omitting
 the step both use 90 degrees. Finer steps and `-1` (arbitrary Z angles during
 long search) remain explicit choices; stored project values are preserved.
-Except for the steps 0 and 180, every part is also tried turned into its smallest rectangle
-(`Options.compact`), so the angle it was drawn at does not decide how many fit.
+With `layout.straighten` (true in a request that omits it, never with the steps 0 and 180) every part is
+also tried turned into its smallest rectangle (`Options.compact`), so the angle it was drawn at does not
+decide how many fit. A record without the flag was laid out without it and reads as false.
 Old version-1 assembly records without the new flag remain readable.
 
 The existing assembly child owns the search, under the existing process,

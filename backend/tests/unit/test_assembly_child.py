@@ -97,7 +97,14 @@ def stage(root: Path, parts, printers, *, fmt="stl", layout=None, raw=None) -> P
         "mode": "new",
         "sources": sources,
         "parts": specs,
-        "layout": {"spacing": 2.0, "rotation_step": 90, "centre": True, "split_plates": False, **(layout or {})},
+        "layout": {
+            "spacing": 2.0,
+            "rotation_step": 90,
+            "centre": True,
+            "split_plates": False,
+            "straighten": True,
+            **(layout or {}),
+        },
         "base_name": "demo",
         "printers": printers,
     }
@@ -154,6 +161,16 @@ def test_a_step_that_keeps_the_direction_of_a_part_does_not_straighten_it(tmp_pa
     result = run(stage(tmp_path, [("bracket30", "fill")], [_printer("p0", 120)], layout={"rotation_step": step}))
     project = _project(tmp_path, result["printers"][0]["files"][0]["member"])
     assert {instance.angle % 360 for instance in project.instances} <= {0, 180}
+
+
+@pytest.mark.parametrize(("straighten", "copies"), [(True, 6), (False, 4)])
+def test_straightening_can_be_switched_off_and_is_kept_in_the_file(tmp_path, straighten, copies):
+    layout = {"straighten": straighten}
+    result = run(stage(tmp_path, [("bracket30", "fill")], [_printer("p0", 120)], layout=layout))
+    assert result["printers"][0]["fill_counts"] == {"0": copies}
+    project = _project(tmp_path, result["printers"][0]["files"][0]["member"])
+    assert ({instance.angle % 360 for instance in project.instances} <= {0, 90, 180, 270}) is not straighten
+    assert record.load(project.extra_files[RECORD_MEMBER]).layout.straighten is straighten
 
 
 def test_finish_search_keeps_real_projects_for_every_printer(tmp_path):
@@ -250,7 +267,13 @@ def test_relayout_reads_meshes_from_the_previous_files(tmp_path):
             {"name": "frame", "quantity": 1, "fill": False, "orientation": "as_is"},
             {"name": "lid", "quantity": 5, "fill": False, "orientation": "as_is"},
         ],
-        "layout": {"spacing": 6.0, "rotation_step": 0, "centre": False, "split_plates": False},
+        "layout": {
+            "spacing": 6.0,
+            "rotation_step": 0,
+            "centre": False,
+            "split_plates": False,
+            "straighten": True,
+        },
         "base_name": "demo",
         "printers": [printer],
     }
@@ -277,7 +300,13 @@ def test_relayout_with_a_part_missing_from_the_files_names_it(tmp_path):
             {"name": "big200", "quantity": 1, "fill": False, "orientation": "as_is"},
             {"name": "ghost", "quantity": 1, "fill": False, "orientation": "as_is"},
         ],
-        "layout": {"spacing": 2.0, "rotation_step": 90, "centre": True, "split_plates": False},
+        "layout": {
+            "spacing": 2.0,
+            "rotation_step": 90,
+            "centre": True,
+            "split_plates": False,
+            "straighten": True,
+        },
         "base_name": "demo",
         "printers": [printer],
     }

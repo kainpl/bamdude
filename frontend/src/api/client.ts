@@ -8015,6 +8015,8 @@ export interface AssemblyLayout {
   centre: boolean;
   split_plates: boolean;
   long_search?: boolean;
+  /** Absent in a file made before the setting: it was laid out without it. */
+  straighten?: boolean;
 }
 
 export interface AssemblyRequest {

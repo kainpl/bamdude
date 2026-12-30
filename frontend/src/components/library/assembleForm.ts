@@ -103,6 +103,7 @@ export interface AssembleForm {
   splitPlates: boolean;
   trashPrevious: boolean;
   longSearch?: boolean;
+  straighten: boolean;
 }
 
 export type FormIssue = 'name' | 'targets' | 'quantity' | 'copies' | 'spacing' | 'process';
@@ -143,6 +144,7 @@ export function initialForm(files: { id: number; filename: string }[]): Assemble
     splitPlates: false,
     trashPrevious: true,
     longSearch: false,
+    straighten: true,
   };
 }
 
@@ -171,6 +173,7 @@ export function formFromRecord(record: AssemblyRecordResponse): AssembleForm {
     spacing: String(record.layout.spacing),
     rotationStep: record.layout.rotation_step,
     longSearch: record.layout.long_search ?? false,
+    straighten: record.layout.straighten ?? false,
     centre: record.layout.centre,
     splitPlates: record.layout.split_plates,
     trashPrevious: true,
@@ -218,12 +221,18 @@ export function validate(form: AssembleForm): FormIssue[] {
   return issues;
 }
 
+/** "Do not rotate" and "only by 180°" are about the direction of a part on the bed, so nothing straightens it. */
+export function canStraighten(step: AssemblyRotationStep): boolean {
+  return step !== 0 && step !== 180;
+}
+
 function layoutOf(form: AssembleForm): AssemblyLayout {
   return {
     spacing: parseSpacing(form.spacing) ?? 2,
     rotation_step: form.rotationStep,
     centre: form.centre,
     split_plates: form.splitPlates,
+    straighten: form.straighten,
     ...(form.longSearch ? { long_search: true } : {}),
   };
 }

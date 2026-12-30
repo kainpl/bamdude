@@ -51,6 +51,7 @@ import {
   MAX_TARGETS,
   ORIENTATIONS,
   ROTATION_STEPS,
+  canStraighten,
   emptyTarget,
   formFromRecord,
   initialForm,
@@ -1043,6 +1044,21 @@ export function AssembleProjectModal({ mode, onClose, onOpenFile, onSliceFile }:
               ))}
             </Select>
           </label>
+          <div className="md:col-span-2">
+            <div className="flex items-center justify-between gap-3 text-sm text-white">
+              <span>{t('fileManager.assemble.straighten')}</span>
+              <Toggle
+                checked={form.straighten && canStraighten(form.rotationStep)}
+                onChange={(straighten) => update((current) => ({ ...current, straighten }))}
+                disabled={!canStraighten(form.rotationStep)}
+                label={t('fileManager.assemble.straighten')}
+                describedBy="assemble-straighten-help"
+              />
+            </div>
+            <p id="assemble-straighten-help" className="mt-1 text-xs text-bambu-gray">
+              {t(canStraighten(form.rotationStep) ? 'fileManager.assemble.straightenHelp' : 'fileManager.assemble.straightenOff')}
+            </p>
+          </div>
           <div className="flex items-center justify-between gap-3 text-sm text-white">
             <span>{t('fileManager.assemble.centre')}</span>
             <Toggle

@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.app.schemas.assembly import AssemblyLayout
 from backend.app.services.assembly.record import (
     RECORD_MEMBER,
     AssemblyRecord,
@@ -54,6 +55,17 @@ def test_old_records_keep_rotation_and_do_not_enable_long_search():
     assert rotations(0) == (0.0,)
 
 
+def test_an_old_record_was_laid_out_without_straightening():
+    raw = json.loads(dump(_record(layout=LayoutInput(2.0, 90, True, False, straighten=True))))
+    assert load(json.dumps(raw).encode()).layout.straighten is True
+    raw["layout"].pop("straighten")
+    assert load(json.dumps(raw).encode()).layout.straighten is False
+
+
+def test_a_new_assembly_straightens_unless_it_says_otherwise():
+    assert AssemblyLayout().straighten is True
+
+
 def test_free_rotation_and_search_round_trip_explicitly():
     value = _record(layout=LayoutInput(2, -1, True, False, True))
     assert load(dump(value)) == value
@@ -99,6 +111,7 @@ def test_rotations_per_step():
         _raw(layout={"spacing": -1, "rotation_step": 90, "centre": True, "split_plates": False}),
         _raw(layout={"spacing": 2, "rotation_step": 30, "centre": True, "split_plates": False}),
         _raw(layout={"spacing": 2, "rotation_step": 90, "centre": "yes", "split_plates": False}),
+        _raw(layout={"spacing": 2, "rotation_step": 90, "centre": True, "split_plates": False, "straighten": "yes"}),
         _raw(plates=[{"plate": 0, "counts": {"7": 1}, "fill": False}]),
         _raw(plates=[{"plate": -1, "counts": {"0": 1}, "fill": False}]),
         _raw(plates=[{"plate": 0, "counts": {"0": 0}, "fill": False}]),

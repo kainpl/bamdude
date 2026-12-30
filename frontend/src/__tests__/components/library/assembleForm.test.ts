@@ -48,7 +48,7 @@ describe('assembleForm', () => {
     ]);
     expect(form.targets).toHaveLength(1);
     expect(form.targets[0]).toMatchObject({ printer: null, process: null, filament: null, nozzle: 1 });
-    expect(form).toMatchObject({ spacing: '2', rotationStep: 90, centre: true, splitPlates: false, longSearch: false });
+    expect(form).toMatchObject({ spacing: '2', rotationStep: 90, centre: true, splitPlates: false, longSearch: false, straighten: true });
     expect(toRequest(ready()).layout).toMatchObject({ rotation_step: 90 });
   });
 
@@ -95,7 +95,7 @@ describe('assembleForm', () => {
         { file_id: 9, quantity: 1, fill: true, orientation: 'x+90' },
       ],
       targets: [{ printer_preset: ref('1'), process_preset: ref('2'), filament_preset: ref('3'), nozzle: 2, bed_type: 'Textured PEI Plate' }],
-      layout: { spacing: 1.5, rotation_step: 90, centre: true, split_plates: true },
+      layout: { spacing: 1.5, rotation_step: 90, centre: true, split_plates: true, straighten: true },
       name: 'jars',
     });
   });
@@ -120,12 +120,15 @@ describe('assembleForm', () => {
       ['lid.stl', 1, true, undefined],
     ]);
     expect(form.targets[0]).toMatchObject({ printer: ref('1'), process: ref('2'), filament: ref('3'), nozzle: 2 });
-    expect(form).toMatchObject({ spacing: '3', rotationStep: 45, centre: false, splitPlates: true, trashPrevious: true });
+    expect(form).toMatchObject({ spacing: '3', rotationStep: 45, centre: false, splitPlates: true, trashPrevious: true, straighten: false });
     expect(validate(form)).toEqual([]);
 
     const request = toRelayoutRequest({ ...form, trashPrevious: false });
     expect(request.trash_previous).toBe(false);
     expect(request.parts.every((part) => !('file_id' in part))).toBe(true);
-    expect(request.layout).toEqual({ spacing: 3, rotation_step: 45, centre: false, split_plates: true });
+    // the file is older than the setting: it was laid out without straightening, and stays so
+    expect(request.layout).toEqual({ spacing: 3, rotation_step: 45, centre: false, split_plates: true, straighten: false });
+    const newer = formFromRecord({ ...record, layout: { ...record.layout, straighten: true } });
+    expect(newer.straighten).toBe(true);
   });
 });
