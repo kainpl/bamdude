@@ -309,6 +309,18 @@ class DrukArmyPhotoOut(BaseModel):
     created_at: datetime
 
 
+class DrukArmyRecipient(BaseModel):
+    """Who a parcel goes to, as DrukArmy says it: read for the window that asks, and stored nowhere."""
+
+    name: str | None = None
+    phone: str | None = None
+    #: Called as the farm calls it.
+    delivery_method: str | None = None
+    delivery_details: str | None = None
+    #: Whole, what a field of the dispatch note cannot hold, and the recipient's remark.
+    rest: str | None = None
+
+
 class DrukArmyOrderFile(BaseModel):
     """A file one unit is printed from, as it stands in its taker's library."""
 

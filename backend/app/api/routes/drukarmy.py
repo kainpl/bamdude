@@ -20,6 +20,7 @@
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
     POST /drukarmy/orders/{id}/files  load what is missing of its files
+    GET  /drukarmy/orders/{id}/recipient  who its parcel goes to, asked of DrukArmy and kept nowhere
     POST /drukarmy/orders/{id}/reports  report a dispatch note of it that has no report
     POST /drukarmy/reports/{id}/retry   send a report that did not go once more
     POST /drukarmy/reports/{id}/change  send it with what is said now
@@ -70,6 +71,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyPairing,
     DrukArmyPhotoOut,
     DrukArmyPollResponse,
+    DrukArmyRecipient,
     DrukArmyRequestDetail,
     DrukArmyRequestFilters,
     DrukArmyRequestPage,
@@ -91,6 +93,7 @@ from backend.app.services import (
     drukarmy_connection,
     drukarmy_folders,
     drukarmy_photos,
+    drukarmy_recipient,
     drukarmy_reports,
     drukarmy_requests,
     drukarmy_sync,
@@ -423,6 +426,20 @@ async def _shipper(
 ) -> User:
     """Whoever may issue the order's goods, not only who took the request."""
     return _a_person(current_user)
+
+
+@router.get("/orders/{project_id}/recipient", response_model=DrukArmyRecipient | None)
+async def get_recipient(
+    project_id: Number,
+    response: Response,
+    pressed: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(_shipper),
+):
+    """Who the parcel goes to, for the window that issues the goods; null – DrukArmy does not say. ``pressed`` –
+    somebody asked for it by a button: held after a restore, it is not read otherwise."""
+    response.headers["Cache-Control"] = "no-store"
+    return await drukarmy_recipient.of_order(db, project_id, pressed=pressed)
 
 
 @router.post("/orders/{project_id}/reports", response_model=DrukArmyReportRef)

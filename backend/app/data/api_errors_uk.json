@@ -184,6 +184,7 @@
   "Admin username and password are required": "Імʼя користувача та пароль адміністратора обовʼязкові",
   "Administrator required": "Потрібні права адміністратора",
   "Advanced authentication is not enabled": "Розширену автентифікацію не ввімкнено",
+  "After a restore BamDude asks PrintArmy nothing by itself. Press to fill it in.": "Після відновлення BamDude сам нічого не питає в ДрукАрмії. Натисніть, щоб заповнити.",
   "After slicing, G-code lies in the printer's wrapping detection area. Move the objects away from that area of the plate.": "Після нарізки G-code потрапляє в зону виявлення намотування принтера. Відсуньте об'єкти від цієї зони плити.",
   "After slicing, G-code lies outside the printable area – often support, the prime tower, a brim or a skirt. Move the prime tower further inside the plate, or the objects away from its edge.": "Після нарізки G-code виходить за область друку – часто це підтримка, башта очищення, кайма чи спідниця. Пересуньте башту очищення далі всередину плити або об'єкти далі від її краю.",
   "After slicing, G-code lies where one extruder of this printer cannot print. Move the objects, or change the filament sides in the Slice dialog.": "Після нарізки G-code лежить там, де один з екструдерів цього принтера не може друкувати. Перемістіть об'єкти або змініть боки філаментів у вікні нарізки.",

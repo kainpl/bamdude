@@ -101,7 +101,7 @@ type News = tuple[str, dict[str, Any]]
 # The next reading may well go through: nothing for the person to do.
 _PASSING = ("drukarmy_unreachable", "cloud_credentials_changed")
 # The block says it from the connection itself.
-_UNCONNECTED = ("drukarmy_not_connected", "drukarmy_ended")
+UNCONNECTED = ("drukarmy_not_connected", "drukarmy_ended")
 
 
 def _monotonic() -> float:
@@ -425,18 +425,18 @@ async def _pressed(db: AsyncSession, actor: User, project_id: int) -> AsyncItera
     take_id, user = row.da_id, await taker(db, row)
     await db.commit()
     if user is None:
-        raise _disconnected()
+        raise disconnected()
     news: list[News] = []
     try:
         async with drukarmy_takes.lock_soon(take_id):
             yield take_id, user, news
         await settle(db, take_id, by_person=True)
     except HTTPException as e:
-        if code_of(e) not in _UNCONNECTED:
+        if code_of(e) not in UNCONNECTED:
             raise
         if actor.id != user.id:
             await _ended(take_id, e)
-        raise _disconnected() from e
+        raise disconnected() from e
     finally:
         for what, facts in news:
             await drukarmy_news.tell(take_id, what, **facts)
@@ -452,7 +452,7 @@ def _numbers_changed() -> HTTPException:
     )
 
 
-def _disconnected() -> HTTPException:
+def disconnected() -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={
@@ -598,7 +598,7 @@ async def _move(
             await _send(db, user, row, said)
             return True
         except HTTPException as e:
-            if code_of(e) in (*_PASSING, *_UNCONNECTED):
+            if code_of(e) in (*_PASSING, *UNCONNECTED):
                 raise
             trouble = words_of(e)
     if trouble != row.trouble:
@@ -716,7 +716,7 @@ async def _apply(user: User, row: DrukArmyTake, line_id: int, ours: int, quantit
 async def _read_failed(db: AsyncSession, take_id: int, error: HTTPException) -> None:
     """Keep the words of a refusal its person can do something about, and let its reports wait."""
     await db.rollback()
-    if code_of(error) not in (*_PASSING, *_UNCONNECTED):
+    if code_of(error) not in (*_PASSING, *UNCONNECTED):
         await drukarmy_takes.note(db, take_id, trouble=words_of(error))
     await drukarmy_reports.not_read(db, take_id, error)
 
