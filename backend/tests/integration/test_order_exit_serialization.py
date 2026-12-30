@@ -74,8 +74,8 @@ async def test_a_receipt_holding_the_order_makes_the_exit_wait_and_refuse(
     inside, go = asyncio.Event(), asyncio.Event()
     original = order_fulfilment.state
 
-    async def held(db, project):
-        answer = await original(db, project)
+    async def held(db, project, **read):
+        answer = await original(db, project, **read)
         if not inside.is_set():  # the receipt's own read, behind its locks
             inside.set()
             await go.wait()
@@ -108,14 +108,14 @@ async def test_an_exit_holding_the_order_leaves_the_receipt_nothing_to_receive(
 ):
     order, line, destination, printed = await _setup(committing_client, db_session, catalog)
     inside, go = asyncio.Event(), asyncio.Event()
-    original = order_fulfilment.ensure_prints_can_leave
+    original = order_fulfilment.let_prints_leave
 
     async def held(db, project_id, archive_ids):
         await original(db, project_id, archive_ids)
         inside.set()  # the exit's C1, behind its lock
         await go.wait()
 
-    monkeypatch.setattr(order_fulfilment, "ensure_prints_can_leave", held)
+    monkeypatch.setattr(order_fulfilment, "let_prints_leave", held)
     leaving = asyncio.create_task(_exit(committing_client, action, order, destination, printed.id))
     await asyncio.wait_for(inside.wait(), 10)
     receipt = asyncio.create_task(_fulfil(committing_client, order, [{"line_id": line, "receive": 1}]))

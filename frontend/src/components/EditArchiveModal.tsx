@@ -261,6 +261,9 @@ export function EditArchiveModal({ archive, onClose, existingTags = [] }: EditAr
     onMutate: () => setSaveError(null),
     onSuccess: (saved) => {
       if (saved?.stock_not_followed) showToast(t('archives.stockNotFollowed'), 'warning');
+      if (saved?.defects_already_used) {
+        showToast(t('orders.prints.defects.alreadyUsed', { count: saved.defects_already_used }), 'warning');
+      }
       queryClient.invalidateQueries({ queryKey: ['archives'] });
       // Re-filing a print moves it between orders and between customers, so
       // both pages the edit could have touched are stale — hence prefixes,

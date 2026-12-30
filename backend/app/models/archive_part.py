@@ -26,5 +26,20 @@ class PrintArchivePart(Base):
     defective: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # Pieces an order, or a line of it, received or gave to free stock before it was deleted (m335):
     # they are counted elsewhere, and this print hands them to nobody again. Written only by
-    # ``order_surplus.keep_used`` and carried over by ``archive_parts.seed_archive_parts``.
+    # ``print_pieces`` and carried over by ``archive_parts.seed_archive_parts``.
     used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Pieces the order the print is in received of it or gave to free stock, written down as it does
+    # (m338) – the order's own books name a line and a part, never a print. The same two write it.
+    taken: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    @property
+    def handed_over(self) -> int:
+        """What a finished print hands over: what came out good, less what was used of it, and never less than
+        its order took: a piece found bad after that was handed over good, and is written off where it went."""
+        good = (self.quantity or 0) - (self.defective or 0) - (self.used or 0)
+        return max(0, good, self.taken or 0)
+
+    @property
+    def defective_used(self) -> int:
+        """Of ``defective``, the pieces that had been used: what is left of the print does not cover them."""
+        return max(0, (self.defective or 0) + (self.used or 0) + (self.taken or 0) - (self.quantity or 0))

@@ -10,7 +10,7 @@ that merely sends the binding it already has asks nothing more.
 
 A print taken from another order by ``add-archives`` leaves that order, so the order
 it leaves is asked first, exactly as the two other exits ask it
-(``order_fulfilment.ensure_prints_can_leave``): a print whose output went onto that
+(``order_fulfilment.let_prints_leave``): a print whose output went onto that
 order's shelf stays; a spare may go.
 """
 

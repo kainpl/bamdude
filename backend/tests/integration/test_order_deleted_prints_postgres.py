@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.app.services import order_fulfilment, order_surplus
+from backend.app.services import order_fulfilment, print_pieces
 from backend.tests.integration.test_order_deleted_prints import *  # noqa: F401,F403
 from backend.tests.integration.test_order_deleted_prints import Shop, shop  # noqa: F401
 from backend.tests.integration.test_order_left_over_postgres import (  # noqa: F401
@@ -26,7 +26,7 @@ async def test_a_receipt_while_its_line_goes(shop: Shop, monkeypatch, gone: str)
     await shop.printed(5, line)
     url = shop.url if gone == "order" else f"{shop.url}/lines/{line}"
     answers = await _together(
-        monkeypatch, order_surplus, "keep_used", lambda: shop.client.delete(url), lambda: _receives(shop, line)
+        monkeypatch, print_pieces, "keep_used", lambda: shop.client.delete(url), lambda: _receives(shop, line)
     )
     assert answers[0] == 200 and 400 <= answers[1] < 500
     if gone == "line":

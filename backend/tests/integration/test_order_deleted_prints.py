@@ -573,15 +573,21 @@ async def test_a_used_print_stays_with_its_order(shop: Shop, door: str):
     assert (await shop.leave("trash", archive)).status_code == 200
 
 
-async def test_a_removed_line_leaves_the_others_what_they_used(shop: Shop):
-    """The first line's rest is taken from the second's print, and not from what the second received."""
+@pytest.mark.parametrize(("known_late", "left"), [(True, 2), (False, 0)])
+async def test_a_removed_line_leaves_the_others_what_they_used(shop: Shop, known_late: bool, left: int):
+    """What the first line received was good then: its own print answers for it, and the rest of the second's
+    stays. A defect recorded before that was written down (m338) says nothing of the kind: the first line's rest
+    is taken from the second's print, and not from what the second received."""
     first, second = await shop.line(4), await shop.line(8)
     archive = await shop.printed(4, first)
     await shop.fulfil(first, receive=4, issue=4)
     await shop.printed(8, second)
     await shop.fulfil(second, receive=6, issue=6)
     await shop.defective(archive, 4)
+    if not known_late:
+        await shop.db.execute(update(PrintArchivePart).values(taken=0))
+        await shop.db.commit()
     await shop.remove(first)
-    assert await shop.can_receive(second) == 0
+    assert await shop.can_receive(second) == left
     await shop.delete()
-    assert await shop.shelf() == 0
+    assert await shop.shelf() == left

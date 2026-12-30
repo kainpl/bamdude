@@ -677,6 +677,32 @@ describe('PrinterQueueWidget - Clear Plate', () => {
       );
     });
 
+    it.each([
+      ['Clear plate', 'clear-plate'],
+      ['Repeat print', 'repeat-print'],
+    ])('«%s» says how many of them are on a shelf already', async (label, answer) => {
+      server.use(
+        http.get('/api/v1/printers/:id/waiting-print', () =>
+          HttpResponse.json({
+            archive_id: 9, print_name: 'Done', status: 'completed', quantity: 4, defective_count: 0,
+            parts: [{ id: 21, name: 'lid', name_key: 'lid', quantity: 4, defective: 0 }],
+          }),
+        ),
+        http.post(`/api/v1/printers/:id/${answer}`, () =>
+          HttpResponse.json({ success: true, item_id: 11, ledger_refused_parts: 0, defects_already_used: 2 }),
+        ),
+      );
+      const user = userEvent.setup();
+      render(<PrinterQueueWidget printerId={1} printerState="FINISH" awaitingPlateClear={true} />);
+
+      await user.click(await screen.findByTestId('plate-defects-toggle'));
+      const lid = (await screen.findByTestId('part-defective-21')) as HTMLInputElement;
+      await user.clear(lid);
+      await user.type(lid, '3');
+      await user.click(screen.getByText(label));
+      expect(await screen.findByText(/^2 of these parts were already received or given to stock/)).toBeInTheDocument();
+    });
+
     it('says nothing about the shelf when nothing was refused', async () => {
       server.use(
         http.get('/api/v1/printers/:id/waiting-print', () =>
@@ -697,6 +723,7 @@ describe('PrinterQueueWidget - Clear Plate', () => {
         expect(screen.getAllByText('Plate cleared - ready for next print').length).toBeGreaterThanOrEqual(1),
       );
       expect(screen.queryByText(/could not be corrected/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/already received/)).not.toBeInTheDocument();
     });
 
     it('the toggle label follows the typed counters, never a stale flat total', async () => {

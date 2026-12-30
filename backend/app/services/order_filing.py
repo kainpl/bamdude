@@ -555,7 +555,7 @@ async def resolve_link(
     line named alone names its order. The order must be open: nothing new is filed
     under a completed or cancelled order (409 ``order_closed``). Taking work OUT of a
     closed order is not a new link and is not asked here — that is C1's
-    (``order_fulfilment.ensure_prints_can_leave``). ``(None, None)`` when nothing is named.
+    (``order_fulfilment.let_prints_leave``). ``(None, None)`` when nothing is named.
     """
     project = None
     if project_id is not None:

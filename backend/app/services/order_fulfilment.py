@@ -14,7 +14,7 @@ ledgers' own writers only (``finished_stock``, ``part_stock``, ``stock_issues``)
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 
 from sqlalchemy import func, select
@@ -28,7 +28,14 @@ from backend.app.models.project_line import ProjectLine, ProjectLinePartStock
 from backend.app.models.stock_issue import StockIssue
 from backend.app.models.stock_write_off import StockWriteOff
 from backend.app.models.user import User
-from backend.app.services import finished_stock, order_journal, part_stock, stock_issues, stock_write_offs
+from backend.app.services import (
+    finished_stock,
+    order_journal,
+    part_stock,
+    print_pieces,
+    stock_issues,
+    stock_write_offs,
+)
 from backend.app.services.entity_codes import code_for
 from backend.app.services.order_metrics import (
     LineFigures,
@@ -36,11 +43,12 @@ from backend.app.services.order_metrics import (
     PartAttribution,
     PartFigures,
     attribute,
+    gone_by_line_part,
     load_order_context,
     not_awarded,
     order_parts,
 )
-from backend.app.services.product_gate import product_gate
+from backend.app.services.product_gate import ProductBusy, product_gate
 from backend.app.services.stock_issues import Recipient
 
 # WS-13 E1 BL2: the set of products changed between the read and the gates.
@@ -490,13 +498,15 @@ def state_from_context(
     )
 
 
-async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids: Sequence[int]) -> None:
+async def let_prints_leave(db: AsyncSession, project_id: int, archive_ids: Sequence[int]) -> None:
     """Refuse taking prints out of an order when the order's remaining prints would no
     longer cover what its lines received and what it gave to free stock (final review C1;
     spec drukarmy-shipping, §6): those parts are on the shelf already — or with the customer —
     and un-filing would credit them to the free parts shelf a second time. A print beyond
-    that may leave. A defect found since takes nothing off this: the pieces it hides are the ones
-    that were received, and would be there again if it turns out a mistake.
+    that may leave, and what the order took of it is the other prints' then (``print_pieces.pass_on``):
+    the caller takes it out in this transaction. A defect takes nothing off this either: the pieces it hides
+    may be the ones that were received (goods received before m338 do not say of which print), and would be there
+    again if it turns out a mistake.
 
     Only what the leaving makes WORSE is refused: an order that is short already (a print
     left it before the free stock was asked about) lets an unrelated print go."""
@@ -507,26 +517,44 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
 
     await ensure_history_can_change(db, project_id, [a for a in ctx.archives if a.id in set(archive_ids)])
     leaving = set(archive_ids)
-    without = replace(ctx, archives=[archive for archive in ctx.archives if archive.id not in leaving])
-    if any(now > then for then, now in zip(shortage(ctx), shortage(without), strict=True)):
+
+    def without(order: OrderContext) -> OrderContext:
+        return replace(order, archives=[archive for archive in order.archives if archive.id not in leaving])
+
+    if any(now > then for then, now in zip(shortage(ctx), shortage(without(ctx)), strict=True)):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
+    await _pass_on(db, ctx, leaving, without)
 
 
-async def ensure_prints_can_move(
-    db: AsyncSession, project_id: int, archive_ids: Sequence[int], line_id: int | None
-) -> None:
+async def let_prints_move(db: AsyncSession, project_id: int, archive_ids: Sequence[int], line_id: int | None) -> None:
     """Refuse filing prints of an order under another of its lines (None – under none), when the goods
     received from them would be received there again. Filed by hand under a line of a product that does not
     have its plate, a print answers for that product's part only while it stands there. The other way about it
     may go: it answers for its own product's part wherever it is filed.
 
-    Asked by all that was made, the defective pieces too: nothing written tells a defect found after the goods
-    were received, which takes nothing from them, from one found before, which these prints made up for. So the
-    second kind may go, and as many pieces as the order's own defects may be received once more – never more
-    than were printed."""
+    Asked by all that was made, the defective pieces too: goods received before m338 do not say of which print
+    they were, so nothing tells a defect found after that, which takes nothing from them, from one found before,
+    which these prints made up for. So the second kind may go, and as many pieces as the order's own defects may
+    be received once more – never more than were printed."""
     ctx = await load_order_context(db, project_id)
-    if ctx is not None and shortage(ctx.refiled(archive_ids, line_id))[1] > shortage(ctx)[1]:
+    if ctx is None:
+        return
+    if shortage(ctx.refiled(archive_ids, line_id))[1] > shortage(ctx)[1]:
         raise FulfilmentError("Goods of their line were received from these prints – they cannot move to another line")
+    await _pass_on(db, ctx, archive_ids, lambda order: order.refiled(archive_ids, line_id))
+
+
+async def _pass_on(
+    db: AsyncSession, ctx: OrderContext, archive_ids: Collection[int], change: Callable[[OrderContext], OrderContext]
+) -> None:
+    """What the order took of these prints is the others' from now on (``print_pieces.pass_on``). Somebody
+    holds one of the others: they are changing it, and may wait for these."""
+    if not ctx.took_of(archive_ids):
+        return
+    try:
+        await print_pieces.pass_on(db, ctx.project.id, archive_ids, change)
+    except ProductBusy as busy:
+        raise FulfilmentError(ORDER_CHANGED, 409) from busy
 
 
 async def beyond_made(db: AsyncSession, project_id: int) -> int:
@@ -751,7 +779,7 @@ async def apply(
     if lines.keys() - products.keys() or set(products.values()) - {line.product_id for line in lines.values()}:
         # A line left the order after the read above, or one of another product joined it (BL2).
         raise FulfilmentError(ORDER_CHANGED, 409)
-    await finished_stock.lock_lines_with_parts(db, lines.values())
+    await finished_stock.lock_lines_with_parts(db, lines.values(), prints_of=project.id)
     # The order as it stands behind its lock (BL2, implementation review V03): the status —
     # a cancel that committed while this request waited has given the shelf back (final
     # review M1) — and the customer the issue is written to and the mode is judged by.
@@ -764,7 +792,9 @@ async def apply(
         # silently written to another one — or a close to stock the order no longer asks
         # for — is refused whole: nothing moved, no document.
         raise FulfilmentError(ORDER_CHANGED, 409)
-    current = {row.line_id: row for row in (await state(db, project)).lines}
+    ctx = await load_context(db, project)
+    current = {row.line_id: row for row in (await state(db, project, ctx=ctx)).lines}
+    before = gone_by_line_part(ctx)
     for line_id in sorted(asked):
         _check(current[line_id], asked[line_id])
     to_stock = project.customer_id is None
@@ -865,6 +895,8 @@ async def apply(
                 },
                 actor=actor,
             )
+    if any(request.receive or any(r for r, _i in request.parts.values()) for request in asked.values()):
+        await print_pieces.write_taken(db, project.id, before)
     if act is not None:
         try:
             await stock_write_offs.seal(db, act, actor=actor)

@@ -233,9 +233,9 @@ async def test_real_lifecycle_door_waits_for_the_claim_before_fencing_its_draft(
             await asyncio.wait_for(release_claim.wait(), 15)
         return await real_lock(db, *args, **kwargs)
 
-    async def before_lines(db, lines):
+    async def before_lines(db, lines, **kwargs):
         lifecycle_at_lines.set()
-        return await real_lines(db, lines)
+        return await real_lines(db, lines, **kwargs)
 
     monkeypatch.setattr(working, "lock", before_draft)
     monkeypatch.setattr(finished_stock, "lock_lines_with_parts", before_lines)

@@ -252,6 +252,7 @@ def archive_to_response(
     part_rows: list[PrintArchivePart] | None = None,
     cost_is_full_print: bool = False,
     stock_not_followed: bool = False,
+    defects_already_used: int = 0,
     wear_rows: list | None = None,
     wear_rows_count: int | None = None,
 ) -> dict:
@@ -261,6 +262,7 @@ def archive_to_response(
     data = {
         "cost_is_full_print": cost_is_full_print,
         "stock_not_followed": stock_not_followed,
+        "defects_already_used": defects_already_used,
         "id": archive.id,
         "printer_id": archive.printer_id,
         "project_id": archive.project_id,
@@ -1734,9 +1736,7 @@ async def _update_archive_locked(
             # Locked since before the print, as for leaving below; asked again at no cost.
             await order_fulfilment.lock_orders(db, [project_before])
             try:
-                await order_fulfilment.ensure_prints_can_move(
-                    db, project_before, [archive.id], update_data.project_line_id
-                )
+                await order_fulfilment.let_prints_move(db, project_before, [archive.id], update_data.project_line_id)
             except order_fulfilment.FulfilmentError as e:
                 raise HTTPException(status_code=e.status, detail=str(e)) from e
     # A print whose output the order received onto its shelf stays with the order —
@@ -1754,7 +1754,7 @@ async def _update_archive_locked(
         # locked as receiving locks it, before C1 is read — asked again at no cost.
         await order_fulfilment.lock_orders(db, [project_before])
         try:
-            await order_fulfilment.ensure_prints_can_leave(db, project_before, [archive.id])
+            await order_fulfilment.let_prints_leave(db, project_before, [archive.id])
         except order_fulfilment.FulfilmentError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
 
@@ -1821,10 +1821,11 @@ async def _update_archive_locked(
 
         await printer_counters.follow_weight(db, archive.id, archive.filament_used_grams)
 
+    defects_already_used = 0
     if update_data.parts_defective or (
         "defective_count" in update_data.model_fields_set and update_data.defective_count is not None
     ):
-        await record_defects(
+        recorded = await record_defects(
             db,
             archive,
             DefectsWrite(
@@ -1833,6 +1834,7 @@ async def _update_archive_locked(
             ),
             actor_id=user.id if user else None,
         )
+        defects_already_used = recorded.already_used
 
     # The shelf follows a status set by hand: an order-less print's free-stock credit belongs
     # to ``completed`` alone. After the defects above, so a print that becomes ``completed``
@@ -1897,6 +1899,7 @@ async def _update_archive_locked(
     return archive_to_response(
         archive,
         stock_not_followed=stock_not_followed,
+        defects_already_used=defects_already_used,
         cost_is_full_print=bool(await _unmeasured_unfinished(db, [archive])),
     )
 
@@ -2318,7 +2321,7 @@ async def _delete_archive_locked(
         # Held since before the print (``_lock_exit_orders``, WS-13 E13 V04) — asked again at no cost.
         await order_fulfilment.lock_orders(db, [archive.project_id])
         try:
-            await order_fulfilment.ensure_prints_can_leave(db, archive.project_id, [archive.id])
+            await order_fulfilment.let_prints_leave(db, archive.project_id, [archive.id])
         except order_fulfilment.FulfilmentError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
         await order_journal.record(db, archive.project_id, "print_trashed", _print_snapshot(archive), actor=user)

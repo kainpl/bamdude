@@ -985,6 +985,8 @@ class OrderPrintDefectsOut(BaseModel):
     quantity: int
     defective_count: int
     parts: list[ArchivePartRow] = []
+    #: Of the parts just called defective, those the order had received or given to free stock already.
+    already_used: int = 0
 
 
 class BankSurplusResponse(BaseModel):

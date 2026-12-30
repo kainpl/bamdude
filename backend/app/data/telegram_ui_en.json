@@ -256,6 +256,7 @@
     "recorded_part": "{name}: {defective} of {quantity} bad",
     "done": "Defects recorded: {defective} of {quantity}",
     "ledger_refused": "⚠ The free-stock shelf could not be corrected for {count} part(s) – they were already spent; fix it by hand on the product page",
+    "already_used": "⚠ Of these parts, already received or given to stock: {count}. They stay counted there – write off what is still on the shelf",
     "gone": "This print no longer exists",
     "cancelled": "Assessment cancelled; nothing was saved.",
     "busy": "Another operator is already completing this card.",

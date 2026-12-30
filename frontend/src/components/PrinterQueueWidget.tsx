@@ -49,7 +49,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
     mutationFn: () => api.repeatPrint(printerId, plateDefects.repeatBody()),
     onSuccess: (result) => {
       showToast(t('queue.repeatPrintSuccess'), 'success');
-      plateDefects.afterAnswer(result.ledger_refused_parts);
+      plateDefects.afterAnswer(result);
     },
     onError: (error: Error) => {
       showToast(error.message, 'error');
@@ -61,7 +61,7 @@ export function PrinterQueueWidget({ printerId, printerModel, printerState, awai
     mutationFn: () => api.clearPlate(printerId, plateDefects.body()),
     onSuccess: (result) => {
       showToast(t('queue.clearPlateSuccess'), 'success');
-      plateDefects.afterAnswer(result.ledger_refused_parts);
+      plateDefects.afterAnswer(result);
     },
     onError: (err: Error) => {
       showToast(err.message, 'error');

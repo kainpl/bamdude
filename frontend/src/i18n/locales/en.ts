@@ -10904,6 +10904,8 @@ export default {
         save: 'Save',
         saved_one: '{{count}} defective part recorded',
         saved_other: '{{count}} defective parts recorded',
+        alreadyUsed_one: '{{count}} of these parts was already received or given to stock. It stays counted there – write it off if it is still on the shelf.',
+        alreadyUsed_other: '{{count}} of these parts were already received or given to stock. They stay counted there – write off those still on the shelf.',
       },
     },
     queue: {

@@ -493,7 +493,7 @@ async def delete_content(db, target, admin, current_user, creds, check_target):
             await ensure_consequence(creds, Permission.ORDERS_READ)
         for order_id, rows in by_order.items():
             try:
-                await order_fulfilment.ensure_prints_can_leave(db, order_id, [row.id for row in rows])
+                await order_fulfilment.let_prints_leave(db, order_id, [row.id for row in rows])
             except order_fulfilment.FulfilmentError as error:
                 raise HTTPException(error.status, str(error)) from error
         parts = list(

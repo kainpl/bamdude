@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.lock_ledger import PRINT, before_lock, ledger
 from backend.app.models.archive import PrintArchive
+from backend.app.models.archive_part import PrintArchivePart
 
 _archive_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 _archive_file_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -114,6 +115,31 @@ async def locked_print(db: AsyncSession, archive_id: int, statement):
     found = (await db.execute(statement)).scalar_one_or_none()
     ledger(db).note("print_archives", archive_id, PRINT)
     return found
+
+
+async def lock_order_prints(db: AsyncSession, project_id: int, *, wait: bool = True) -> None:
+    """Every print of the order, held as :func:`lock_prints` holds them, and their part rows read fresh: a receipt
+    writes on them what it takes (``print_pieces``). The caller holds the order's row, so none joins or leaves.
+
+    ``wait=False`` for a door that holds prints already: a print of a lower id somebody else holds is not waited
+    for – they may wait for one of ours – but refused (``product_gate.ProductBusy``)."""
+    prints = select(PrintArchive).where(PrintArchive.project_id == project_id)
+    ids = list(await db.scalars(prints.with_only_columns(PrintArchive.id)))
+    if wait:
+        await lock_prints(db, ids)
+    else:
+        from backend.app.services.product_gate import lock_nowait
+
+        await lock_nowait(db, PrintArchive.__table__, ids)
+        await db.execute(prints.execution_options(populate_existing=True))
+    await fresh_parts(db, project_id)
+
+
+async def fresh_parts(db: AsyncSession, project_id: int) -> None:
+    """The part rows of the order's prints as they are now, over what the session read before the prints were held."""
+    prints = select(PrintArchive.id).where(PrintArchive.project_id == project_id)
+    rows = select(PrintArchivePart).where(PrintArchivePart.archive_id.in_(prints))
+    await db.execute(rows.execution_options(populate_existing=True))
 
 
 async def lock_prints(db: AsyncSession, archive_ids, *, filed_under: int | None = None) -> list[PrintArchive]:

@@ -50,15 +50,15 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
   const picture = rawPicture && lacksMediaToken(rawPicture) ? withMediaToken(rawPicture) : rawPicture;
   const canAnswer = hasPermission('printers:clear_plate');
 
-  const afterPlate = (refused: Parameters<typeof defects.afterAnswer>[0]) => {
+  const afterPlate = (left: Parameters<typeof defects.afterAnswer>[0]) => {
     invalidateQueueViews(queryClient);
     void queryClient.invalidateQueries({ queryKey: ['printerStatus', printerId] });
-    defects.afterAnswer(refused);
+    defects.afterAnswer(left);
   };
   const repeatPrint = useMutation({
     mutationFn: () => api.repeatPrint(printerId, defects.repeatBody()),
     onSuccess: (result) => {
-      afterPlate(result.ledger_refused_parts);
+      afterPlate(result);
       showToast(t('queue.repeatPrintSuccess'), 'success');
     },
     onError: (err: Error) => {
@@ -69,7 +69,7 @@ export function FinishedPrintRow({ row, showLane }: { row: FinishedRow; showLane
   const clearPlate = useMutation({
     mutationFn: () => api.clearPlate(printerId, defects.body()),
     onSuccess: (result) => {
-      afterPlate(result.ledger_refused_parts);
+      afterPlate(result);
       showToast(t('queue.clearPlateSuccess'), 'success');
     },
     onError: (err: Error) => {

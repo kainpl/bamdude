@@ -268,7 +268,7 @@ async def order_progress(db, access, args, request_id):
             },
             "blockers": blockers,
             "semantics": {
-                "ui_counts": "Completed part rows minus recorded defects, with canonical greedy attribution and signed recounts; unchecked outcomes are included by the existing UI.",
+                "ui_counts": "Completed part rows minus the defects recorded before their pieces were received or given to stock, with canonical greedy attribution and signed recounts; unchecked outcomes are included by the existing UI.",
                 "quality": "Checked/unchecked quantities are the same part awards before recounts, not independent re-attributions. A recount is not a QC verdict. Checked net output is not a stock receipt.",
                 "stock_receipts": "Existing line/stock-ledger counters, not additional production. Product and parts lines use different units. Never add receipts to printed output.",
                 "remaining": "Existing UI shortage after allocated stock, not yet reduced by future running or queued output. Queue claims are not physical proof.",

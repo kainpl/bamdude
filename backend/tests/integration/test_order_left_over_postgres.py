@@ -65,7 +65,7 @@ async def test_a_print_leaves_while_the_surplus_is_given(shop: Shop, monkeypatch
     answers = await _together(
         monkeypatch,
         order_fulfilment,
-        "ensure_prints_can_leave",
+        "let_prints_leave",
         lambda: shop.leave(door, archive),
         lambda: shop.client.post(f"{shop.url}/bank-surplus"),
     )

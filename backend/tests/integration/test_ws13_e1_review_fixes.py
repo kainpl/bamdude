@@ -95,7 +95,7 @@ async def test_deleting_an_order_whose_product_is_busy_answers_product_busy(comm
 async def test_a_cancel_that_finds_the_stock_changed_answers_409(committing_client, shop, monkeypatch):
     await _add_line(committing_client, shop["order"], shop["lamp"])
 
-    async def changed(db, lines):
+    async def changed(db, lines, **kwargs):
         raise finished_stock.FinishedStockError(finished_stock.STOCK_CHANGED, 409)
 
     monkeypatch.setattr(finished_stock, "lock_lines_with_parts", changed)

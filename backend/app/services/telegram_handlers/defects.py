@@ -352,11 +352,8 @@ async def _finish(message: Message, lang: str, draft: _Draft, tg_chat: TelegramC
     if stale or archive is None or result is None:
         await _replace_prompt(message, escape_md(t(lang, NS, "defects.stale_prompt")))
         return
-    tail = (
-        ""
-        if not result.ledger_refused
-        else "\n" + escape_md(t(lang, NS, "defects.ledger_refused", count=len(result.ledger_refused)))
-    )
+    by_hand = {"ledger_refused": len(result.ledger_refused), "already_used": result.already_used}
+    tail = "".join("\n" + escape_md(t(lang, NS, f"defects.{key}", count=n)) for key, n in by_hand.items() if n)
     await _replace_prompt(
         message,
         f"{await _context(lang, archive)}\n{escape_md(t(lang, NS, 'defects.done', defective=result.defective_count, quantity=archive.quantity or 0))}{tail}",

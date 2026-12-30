@@ -67,7 +67,7 @@ function PlateClearAction({ printerId }: { printerId: number }) {
   const clearPlate = useMutation({
     mutationFn: () => api.clearPlate(printerId, defects.body()),
     onSuccess: (result) => {
-      defects.afterAnswer(result.ledger_refused_parts);
+      defects.afterAnswer(result);
       showToast(t('queue.clearPlateSuccess'), 'success');
     },
     onError: (err: Error) => {

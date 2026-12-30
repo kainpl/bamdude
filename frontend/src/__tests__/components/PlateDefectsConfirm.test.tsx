@@ -69,6 +69,18 @@ describe('the plate defects row records the result on its own', () => {
     ]);
   });
 
+  it('says how many of them are on a shelf already', async () => {
+    server.use(http.patch('/api/v1/archives/77', () => HttpResponse.json({ id: 77, defects_already_used: 1 })));
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId('plate-defects-toggle'));
+    const [arm] = within(screen.getByTestId('plate-defects-fields')).getAllByRole('spinbutton');
+    await user.clear(arm);
+    await user.type(arm, '2');
+    await user.click(screen.getByTestId('plate-defects-confirm'));
+    expect(await screen.findByText(/^1 of these parts was already received or given to stock/)).toBeInTheDocument();
+  });
+
   it('once recorded, offers no counters – a later change goes through the archive', async () => {
     const user = userEvent.setup();
     render(<Harness />);

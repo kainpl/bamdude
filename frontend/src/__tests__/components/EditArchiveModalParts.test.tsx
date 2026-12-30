@@ -238,4 +238,20 @@ describe('per-part defective entry', () => {
     // 0 (lid, untouched) + 3 (base.stl, edited) = 3
     expect(sentBody!.defective_count).toBe(3);
   });
+
+  it.each([
+    [2, '2 of these parts were already received or given to stock. They stay counted there – write off those still on the shelf.'],
+    [0, null],
+  ])('says how many had left the order already (%i)', async (used, text) => {
+    server.use(
+      http.patch('/api/v1/archives/:id', () => HttpResponse.json({ ...baseArchive, defects_already_used: used }))
+    );
+    const onClose = vi.fn();
+    render(<EditArchiveModal archive={baseArchive} onClose={onClose} />);
+    fireEvent.change(screen.getByTestId('part-defective-2'), { target: { value: '3' } });
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    if (text) expect(await screen.findByText(text)).toBeInTheDocument();
+    else expect(screen.queryByText(/already received or given to stock/)).not.toBeInTheDocument();
+  });
 });

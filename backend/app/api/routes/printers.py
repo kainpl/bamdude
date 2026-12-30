@@ -96,7 +96,7 @@ from backend.app.services.archive import (
     parse_plates_from_3mf,
     sd_stem,
 )
-from backend.app.services.archive_defects import DefectsWrite
+from backend.app.services.archive_defects import DefectsResult, DefectsWrite
 from backend.app.services.auto_stock_spool import NAMESPACE as AUTO_STOCK_NAMESPACE, policy_for
 from backend.app.services.bambu_ftp import (
     clear_sdcard_async,
@@ -4589,6 +4589,18 @@ async def refill_plates(
     return printer
 
 
+def _left_to_the_person(defects: DefectsResult | None) -> dict[str, int]:
+    """What the defects sent with a plate's answer leave to be corrected on a shelf by hand. They are kept either
+    way: the archive is the print history.
+
+    ``ledger_refused_parts`` — products' parts. The print on the plate is usually filed under no order, so its
+    defects correct a free-stock credit, and parts already spent cannot be taken back off the shelf.
+    ``defects_already_used`` — pieces. The print's order had received them or given them to free stock."""
+    if defects is None:
+        return {"ledger_refused_parts": 0, "defects_already_used": 0}
+    return {"ledger_refused_parts": len(defects.ledger_refused), "defects_already_used": defects.already_used}
+
+
 @router.post("/{printer_id}/clear-plate")
 async def clear_plate(
     printer_id: int,
@@ -4664,17 +4676,10 @@ async def clear_plate(
     except StalePlateAnswer as e:
         raise HTTPException(409, str(e)) from e
 
-    refused = len(answered.defects.ledger_refused) if answered.defects is not None else 0
-
-    # ``ledger_refused_parts`` is reported HERE because here it can happen: the
-    # print on the plate is usually filed under no order, so its defects correct
-    # a free-stock credit — and parts already spent cannot be taken back off the
-    # shelf. The defects are kept either way (the archive is the print history);
-    # the card tells the operator there is a hand correction to make.
     return {
         "success": True,
         "message": "Plate cleared, next print will start shortly",
-        "ledger_refused_parts": refused,
+        **_left_to_the_person(answered.defects),
     }
 
 
@@ -4738,9 +4743,7 @@ async def repeat_print(
     except StalePlateAnswer as e:
         raise HTTPException(409, str(e)) from e
 
-    refused = len(answered.defects.ledger_refused) if answered.defects is not None else 0
-    # See ``clear_plate`` on why the refusal is reported here.
-    return {"success": True, "item_id": answered.item_id, "ledger_refused_parts": refused}
+    return {"success": True, "item_id": answered.item_id, **_left_to_the_person(answered.defects)}
 
 
 @router.post("/{printer_id}/print/pause")

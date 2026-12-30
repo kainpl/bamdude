@@ -2220,6 +2220,8 @@ export interface OrderPrintDefects {
   quantity: number;
   defective_count: number;
   parts: ArchivePart[];
+  /** Of the parts just called defective, those the order had received or given to free stock already. */
+  already_used?: number;
 }
 
 export interface WaitingPrint {
@@ -2428,6 +2430,9 @@ export interface Archive {
   /** Only in the answer to an edit: the status changed, but free stock could not follow on
    *  some part (already used) — the shelf needs a correction by hand. */
   stock_not_followed?: boolean;
+  /** Only in the answer to an edit: of the parts just called defective, those the print's order had
+   *  received or given to free stock already — they are written off there by hand. */
+  defects_already_used?: number;
   photos: string[] | null;
   failure_reason: string | null;
   quantity: number;
@@ -11706,6 +11711,15 @@ export interface ForecastListPage {
   reserved_incomplete: boolean;
 }
 
+/** What the defects sent with a plate's answer leave to be corrected on a shelf by hand – they were saved either
+ *  way. 0 when no defects travelled with the answer. */
+export interface ShelfByHand {
+  /** The product parts whose free-stock correction the ledger refused: already spent. */
+  ledger_refused_parts?: number;
+  /** Of the pieces just called defective, those the print's order had received or given to free stock. */
+  defects_already_used?: number;
+}
+
 export interface PlateAnswerBody {
   /** The run shown beside the controls; server refuses if another run now waits. */
   expected_archive_id?: number;
@@ -14310,17 +14324,13 @@ export const api = {
     request<{ success: boolean; message: string }>(`/printers/${printerId}/print/resume`, {
       method: 'POST',
     }),
-  // Both answers to a full plate may carry the print's defects (spec 2026-09-11 §5);
-  // without a body they behave exactly as before.
-  // `ledger_refused_parts` counts the product parts whose free-stock correction
-  // the ledger refused (already spent) — the answer's defects were saved either
-  // way, and the operator is told there is a hand correction to make. 0 when no
-  // defects travelled with the answer, and absent on an older backend.
   // The plate changer was refilled and its bin emptied: its count starts full again (upstream #3575).
   refillPlates: (printerId: number) =>
     request<Printer>(`/printers/${printerId}/refill-plates`, { method: 'POST' }),
+  // Both answers to a full plate may carry the print's defects (spec 2026-09-11 §5);
+  // without a body they behave exactly as before.
   clearPlate: (printerId: number, body?: PlateAnswerBody) =>
-    request<{ success: boolean; message: string; ledger_refused_parts?: number }>(
+    request<{ success: boolean; message: string } & ShelfByHand>(
       `/printers/${printerId}/clear-plate`,
       {
         method: 'POST',
@@ -14330,7 +14340,7 @@ export const api = {
   // The other answer to a full plate: re-arm the job that just finished and
   // print it again. Same permission as clearPlate — two answers, one question.
   repeatPrint: (printerId: number, body?: PlateAnswerBody) =>
-    request<{ success: boolean; item_id: number; ledger_refused_parts?: number }>(
+    request<{ success: boolean; item_id: number } & ShelfByHand>(
       `/printers/${printerId}/repeat-print`,
       {
         method: 'POST',

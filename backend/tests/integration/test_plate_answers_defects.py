@@ -353,6 +353,31 @@ async def test_a_body_less_answer_reports_zero_refusals(async_client, printer_fa
         resp = await async_client.post(f"/api/v1/printers/{printer.id}/clear-plate")
     assert resp.status_code == 200, resp.text
     assert resp.json()["ledger_refused_parts"] == 0
+    assert resp.json()["defects_already_used"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "defective", "used"), [("clear-plate", 5, 2), ("repeat-print", 5, 2), ("clear-plate", 3, 0)]
+)
+async def test_an_answer_says_what_had_already_been_used(
+    async_client, printer_factory, db_session, answer: str, defective: int, used: int
+):
+    """Five of the eight are on a shelf already: what is bad beyond the other three is written off there, by hand."""
+    printer = await printer_factory()
+    archive, _row = await _finished_on(db_session, printer, {"lid": 8})
+    lid = await db_session.scalar(select(PrintArchivePart).where(PrintArchivePart.archive_id == archive.id))
+    lid.taken = 5
+    await db_session.commit()
+
+    with _finished_printer():
+        resp = await async_client.post(
+            f"/api/v1/printers/{printer.id}/{answer}",
+            json={"defects": {"parts": [{"id": lid.id, "defective": defective}]}},
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["defects_already_used"] == used
 
 
 @pytest.mark.asyncio

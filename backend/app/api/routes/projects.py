@@ -199,6 +199,7 @@ from backend.app.services import (
     part_images,
     part_stock,
     plate_fit,
+    print_pieces,
     printer_model_gate,
     product_delete,
     product_gate as product_gate_module,
@@ -1572,7 +1573,9 @@ async def update_project(
         # re-enters the number in the line dialog, which asks the shelf afresh.
         # Positions, lines, parts of every line before the first is released (WS-13 E1 BL0).
         try:
-            await finished_stock.lock_lines_with_parts(db, lines)
+            await finished_stock.lock_lines_with_parts(
+                db, lines, prints_of=project.id if data.prints_to_stock else None
+            )
         except finished_stock.FinishedStockError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
         actor = await acting_user(request, db, current_user)
@@ -1982,7 +1985,7 @@ async def _delete_project_in_lanes(
     # already, so un-filing must not credit those parts a second time — Ruling 32's reason,
     # reached without completing (spec workshop-order-issue, final review C1; spec
     # drukarmy-shipping, §6). Before the lines go, and what they gave with them.
-    await order_surplus.keep_used(db, project_id)
+    await print_pieces.keep_used(db, project_id)
     actor = await acting_user(request, db, current_user)
     if only_if_unsubmitted:
         # The library wizard may discard an unsubmitted draft, not un-file
@@ -2534,7 +2537,7 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     # Its prints stay in the order, and what the line received of them or gave to free stock stays
     # used: another line, or the next one of this product, has only the rest.
     beyond = await order_fulfilment.beyond_made(db, project_id)
-    await order_surplus.keep_used(db, project_id, line_id)
+    await print_pieces.keep_used(db, project_id, line_id)
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
     #
@@ -2884,7 +2887,7 @@ async def add_archives_to_project(
     await ensure_history_can_change(db, project_id, moving)
     if moving:
         try:
-            await order_fulfilment.ensure_prints_can_move(db, project_id, [a.id for a in moving], data.project_line_id)
+            await order_fulfilment.let_prints_move(db, project_id, [a.id for a in moving], data.project_line_id)
         except order_fulfilment.FulfilmentError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
     for archive in archives:
@@ -2892,7 +2895,7 @@ async def add_archives_to_project(
             leaving.setdefault(archive.project_id, []).append(archive.id)
     for old_project, ids in leaving.items():
         try:
-            await order_fulfilment.ensure_prints_can_leave(db, old_project, ids)
+            await order_fulfilment.let_prints_leave(db, old_project, ids)
         except order_fulfilment.FulfilmentError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from e
     updated = 0
@@ -2981,7 +2984,7 @@ async def remove_archives_from_project(
     if any([await archive_parts.used_up(db, archive_id) for archive_id in in_order]):
         raise HTTPException(status_code=409, detail=order_filing.PRINT_USED)
     try:
-        await order_fulfilment.ensure_prints_can_leave(db, project_id, data.archive_ids)
+        await order_fulfilment.let_prints_leave(db, project_id, data.archive_ids)
     except order_fulfilment.FulfilmentError as e:
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     updated = 0
@@ -3024,12 +3027,15 @@ async def _order_print(db: AsyncSession, project_id: int, archive_id: int) -> Pr
     return archive
 
 
-def _print_defects_out(archive: PrintArchive, rows: list[PrintArchivePart]) -> OrderPrintDefectsOut:
+def _print_defects_out(
+    archive: PrintArchive, rows: list[PrintArchivePart], already_used: int = 0
+) -> OrderPrintDefectsOut:
     return OrderPrintDefectsOut(
         archive_id=archive.id,
         quantity=int(archive.quantity or 0),
         defective_count=int(archive.defective_count or 0),
         parts=[ArchivePartRow.from_row(r) for r in rows],
+        already_used=already_used,
     )
 
 
@@ -3070,6 +3076,8 @@ async def record_order_print_defects(
     # public writer of archive defect facts, alongside the archive editor and
     # the completion actions.
     async with archive_write_scope(db, archive_id):
+        # Held, so that a receipt of this moment is before the defects or after them, and the answer knows which.
+        await lock_prints(db, [archive_id])
         archive = await _order_print(db, project_id, archive_id)
         result = await record_defects(
             db,
@@ -3082,7 +3090,7 @@ async def record_order_print_defects(
     # ``project_id == project_id``), and ``adjust_unfiled_print`` returns an
     # empty result on exactly that condition. The refusal is reported where it
     # can happen — the two plate answers and the Telegram prompt.
-    return _print_defects_out(archive, result.parts)
+    return _print_defects_out(archive, result.parts, result.already_used)
 
 
 @router.post("/{project_id}/add-queue")

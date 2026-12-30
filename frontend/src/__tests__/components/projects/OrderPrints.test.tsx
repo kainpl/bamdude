@@ -665,6 +665,29 @@ describe('OrderPrints', () => {
     await waitFor(() => expect(record).toHaveBeenCalledWith(1, 2, { defective_count: 1 }));
   });
 
+  it.each([
+    [1, '1 of these parts was already received or given to stock. It stays counted there – write it off if it is still on the shelf.'],
+    [0, null],
+  ])('says how many of the defects had left the order already (%i)', async (used, text) => {
+    vi.spyOn(api, 'getProjectArchives').mockResolvedValue([
+      { id: 1, filename: 'a.3mf', status: 'completed', project_line_id: 10, quantity: 2, defective_count: 0 },
+    ] as never);
+    const parts = [{ id: 11, name: 'lid', name_key: 'lid', quantity: 2, defective: 0 }];
+    vi.spyOn(api, 'getOrderPrintParts').mockResolvedValue({ archive_id: 1, quantity: 2, defective_count: 0, parts });
+    vi.spyOn(api, 'recordOrderPrintDefects').mockResolvedValue({
+      archive_id: 1, quantity: 2, defective_count: 2, parts, already_used: used,
+    });
+
+    render(<OrderPrints order={lineOrder([1])} canEdit />);
+    fireEvent.click(within(await openMenu(1)).getByText('Defects…'));
+    fireEvent.change(await screen.findByTestId('part-defective-11'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('print-defects-save'));
+
+    expect(await screen.findByText('2 defective parts recorded')).toBeInTheDocument();
+    if (text) expect(screen.getByText(text)).toBeInTheDocument();
+    else expect(screen.queryByText(/already received or given to stock/)).not.toBeInTheDocument();
+  });
+
   it('a failed parts fetch says so and offers a retry instead of hanging on Loading', async () => {
     vi.spyOn(api, 'getProjectArchives').mockResolvedValue([
       { id: 3, filename: 'c.3mf', status: 'completed', project_line_id: 10, quantity: 2, defective_count: 0 },

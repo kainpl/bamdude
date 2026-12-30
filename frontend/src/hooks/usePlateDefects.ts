@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
-import type { PlateAnswerBody, WaitingPrint } from '../api/client';
+import type { PlateAnswerBody, ShelfByHand, WaitingPrint } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { keepsOrderOnCopy } from '../utils/workshopRights';
@@ -47,7 +47,7 @@ export interface PlateDefects {
    *  (WS-13 E13 V06). `afterAnswer` / `afterFailedAnswer` free it. */
   answer: (send: () => void) => void;
   /** After a successful answer: refresh everything the defects may have moved, close the row. */
-  afterAnswer: (ledgerRefused?: number) => void;
+  afterAnswer: (left: ShelfByHand) => void;
   /** After a refused answer: the server rolled the defects back, so stop showing what was typed. */
   afterFailedAnswer: () => void;
   /** The viewer may record this print's result (the archive's update right, own or all). */
@@ -141,7 +141,11 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     send();
   };
 
-  const afterAnswer = (ledgerRefused?: number) => {
+  const sayAlreadyUsed = (count?: number) => {
+    if (count) showToast(t('orders.prints.defects.alreadyUsed', { count }), 'warning');
+  };
+
+  const afterAnswer = ({ ledger_refused_parts: refused, defects_already_used: used }: ShelfByHand) => {
     answering.current = false;
     invalidateQueueViews(queryClient);
     queryClient.invalidateQueries({ queryKey: ['printerStatus', printerId] });
@@ -159,9 +163,8 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
     // usually filed under no order, so its defects correct a free-stock credit,
     // and parts already spent cannot come back off the shelf. After the success
     // toast, so the operator reads "saved" first and then "fix the shelf".
-    if (ledgerRefused && ledgerRefused > 0) {
-      showToast(t('queue.defects.ledgerRefused', { count: ledgerRefused }), 'error');
-    }
+    if (refused) showToast(t('queue.defects.ledgerRefused', { count: refused }), 'error');
+    sayAlreadyUsed(used);
   };
   const afterFailedAnswer = () => {
     answering.current = false;
@@ -173,23 +176,25 @@ export function usePlateDefects(printerId: number, enabled: boolean): PlateDefec
 
   const record = useMutation({
     mutationFn: async (id: number) => {
-      if (!waiting) return;
+      if (!waiting) return 0;
       if (!touched) {
         await api.markArchiveOutcomeChecked(id);
-        return;
+        return 0;
       }
       // The archive editor's write: per part with their sum, else the one count.
       if (waiting.parts.length > 0) {
         const parts = waiting.parts.map((p) => ({ id: p.id, defective: values[p.id] ?? 0 }));
-        await api.updateArchive(id, {
+        const saved = await api.updateArchive(id, {
           parts_defective: parts,
           defective_count: parts.reduce((sum, p) => sum + p.defective, 0),
         });
-      } else {
-        await api.updateArchive(id, { defective_count: flat });
+        return saved.defects_already_used ?? 0;
       }
+      await api.updateArchive(id, { defective_count: flat });
+      return 0;
     },
-    onSuccess: (_result, id) => {
+    onSuccess: (alreadyUsed, id) => {
+      sayAlreadyUsed(alreadyUsed);
       setRecordedFor(id);
       setTouched(false);
       setOpen(false);

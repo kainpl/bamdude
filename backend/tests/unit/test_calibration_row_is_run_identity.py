@@ -117,7 +117,9 @@ ALLOWED: dict[str, str] = {
     "services/archive_parts.py::refresh_archive_parts": FILES,
     "services/archive_purge.py::ArchivePurgeService.empty_trash": TRASH,
     "services/archive_purge.py::ArchivePurgeService._sweep": TRASH,
+    "services/archive_write_scope.py::fresh_parts": RUN,
     "services/archive_write_scope.py::load_active_archive_for_write": RUN,
+    "services/archive_write_scope.py::lock_order_prints": RUN,
     "services/archive_write_scope.py::lock_prints": RUN,
     "services/calibration_archive_prune.py::session_ended": PRUNE,
     "services/calibration_archive_prune.py::_remove_if_unreferenced": PRUNE,
@@ -204,7 +206,7 @@ ALLOWED: dict[str, str] = {
     "services/order_auto_eject.py::automatic_predecessor": NO_ORDER,
     "services/order_auto_eject.py::dispatch_check": NO_ORDER,
     "services/order_resources.py::pending": NO_ORDER,
-    "services/order_surplus.py::keep_used": NO_ORDER,
+    "services/print_pieces.py::keep_used": NO_ORDER,
     "services/telegram_handlers/defects.py::_load": GATED,
     "services/telegram_handlers/defects.py::_finish": GATED,
     # accounting

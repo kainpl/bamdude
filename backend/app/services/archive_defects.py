@@ -17,6 +17,13 @@ Telegram prompt), so the rules live here once:
   bin — see :func:`part_stock.adjust_unfiled_print`. A refusal there (the parts
   were already spent) never refuses the defects: the archive is the print
   history and must say what came out bad; the shelf is corrected by hand;
+* **a piece is bad once**: one that an order had received or given to free stock
+  before it was found bad is written off there, by a person; taken off the
+  order's prints too, as many good pieces of the others would be nobody's. The
+  row knows what was used of it (``print_pieces``), so nothing is written here for
+  it: ``PrintArchivePart.handed_over`` counts such a piece as handed over, and the
+  answer says how many of the pieces just called bad there are. Which piece it is
+  nobody says: what is left of the print comes first;
 * **the result counts as checked**: whoever records defects — an explicit zero
   too — has looked at the plate, so every door marks the print through
   ``archive_outcome.mark_checked`` (first mark wins).
@@ -56,6 +63,8 @@ class DefectsResult:
     ledger_adjusted: list[tuple[int, int]] = field(default_factory=list)
     #: Product part ids whose correction the ledger refused (stock already spent).
     ledger_refused: list[int] = field(default_factory=list)
+    #: Of the pieces just called defective, those an order had received or given to free stock.
+    already_used: int = 0
 
 
 async def record_defects(
@@ -73,12 +82,15 @@ async def record_defects(
         return DefectsResult(defective_count=0, parts=[])
     defective_before = int(archive.defective_count or 0)
     rows = await load_rows(db, archive.id)
+    already_used = 0
     if rows:
         by_id = {row.id: row for row in rows}
         for row_id, defective in write.parts:
             row = by_id.get(row_id)
             if row is not None:
+                used_before = row.defective_used
                 row.defective = max(0, min(int(defective), int(row.quantity or 0)))
+                already_used += max(0, row.defective_used - used_before)
         archive.defective_count = sum(row.defective or 0 for row in rows)
     elif write.flat is not None:
         archive.defective_count = max(0, min(int(write.flat), int(archive.quantity or 0)))
@@ -98,7 +110,7 @@ async def record_defects(
             actor_id=actor_id,
         )
 
-    result = DefectsResult(defective_count=int(archive.defective_count or 0), parts=rows)
+    result = DefectsResult(defective_count=int(archive.defective_count or 0), parts=rows, already_used=already_used)
     adjusted = await part_stock.adjust_unfiled_print(
         db, archive, note=part_stock.NOTE_DEFECTS_RECORDED, created_by=actor_id
     )

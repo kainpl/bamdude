@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.models.archive import PrintArchive
@@ -181,6 +181,29 @@ async def test_flat_print_uses_the_same_draft_then_commits_its_final_count(patch
     )
     assert saved.defective_count == 0
     assert receipt is not None and receipt.assessment["defective_count"] == 0
+
+
+@pytest.mark.parametrize(("bad", "told"), [("2", True), ("1", False)])
+async def test_the_bot_says_what_had_already_been_used(patched_session, db_session, bad: str, told: bool):
+    """Two of the three are on a shelf already: the second bad one is one of them."""
+    from backend.app.services.telegram_handlers.defects import cb_defects_start, cb_defects_value
+
+    archive = await _print(db_session, {"lid": 3})
+    await db_session.execute(update(PrintArchivePart).values(taken=2))
+    await db_session.commit()
+    start = _callback(f"action:defects:{archive.id}")
+    p1, p2, p3 = _allowed()
+    with p1, p2, p3:
+        await cb_defects_start(start, _State())
+        [value] = [
+            button.callback_data for row in _markup(start).inline_keyboard for button in row if button.text == bad
+        ]
+        final = _callback(value)
+        await cb_defects_value(final, _State())
+
+    said = final.message.edit_text.await_args.args[0]
+    assert f"Defects recorded: {bad} of 3" in said
+    assert ("already received or given to stock: 1" in said) is told
 
 
 async def test_a_draft_belongs_to_the_operator_who_opened_it(patched_session, db_session):

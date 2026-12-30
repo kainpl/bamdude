@@ -3,7 +3,11 @@
 Two orders of two products, random steps through the doors a person has – a line is removed and another
 added, defects are found and turn out a mistake. How the two are kin is one of ``KIN``. After each step the
 free stock, the finished goods and what was issued hold no more than the prints made; when no defect is left,
-both orders are gone and every print is counted into the stock, they hold exactly that.
+both orders are gone and every print is counted into the stock, they hold exactly that. With the defects left
+standing no good piece is missing: a piece found bad after it was used is a person's to write off, and it is
+not taken off the prints as well. And no bad one is there: what was found bad on a print before anything was
+taken of its order is never on the books, whichever printer started first. What is written on an order's prints
+as taken of them is, object by object, what its books say it received and gave.
 
 One step is left out, a rule of its own: a print from the free stock whose parts have been spent may still
 be filed under an order, and the shelf is corrected by hand (``part_stock.reverse_unfiled_print``)."""
@@ -11,18 +15,22 @@ be filed under an order, and the shelf is corrected by hand (``part_stock.revers
 from __future__ import annotations
 
 import random
+import re
+from collections import Counter
 
 import pytest
 from sqlalchemy import func, select
 
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.project_line import ProjectLine
-from backend.app.services import part_stock
+from backend.app.services import order_metrics, part_stock
 from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 ORDERS = "/api/v1/projects"
+#: The steps that receive or give pieces of the prints, or move a print: ``method, path, body``.
+TAKES = re.compile(r"^post .*/(fulfilment|bank-surplus|add-archives) |^patch /archives/|^delete .*/lines/|prints_to")
 KIN = {
     "one plate": "they share a plate and its object",
     "one plate and one more": "the first prints that object from a plate of its own as well",
@@ -39,6 +47,12 @@ class Walk:
         self.orders: list[int] = []
         self.prints: list[int] = []
         self.shops, self.kin = [shop], kin
+        #: Still on the printer, or called a failure: ``print → pieces``, none of them made yet.
+        self.running: dict[int, int] = {}
+        #: Prints an order may have taken pieces of, and the bad pieces of each that it surely did not take.
+        self.touched: set[int] = set()
+        self.dead: dict[int, int] = {}
+        self.seen = 0
 
     async def begin(self) -> None:
         if self.kin == "relatives":
@@ -82,22 +96,28 @@ class Walk:
         line = await self.line(order)
         does = self.pick.choice(
             ["print", "print", "receive", "receive", "bank", "reline", "unfile", "file", "quantity", "stock", "status"]
-            + ["add line", "remove line", "defects", "receive all"]
+            + ["add line", "remove line", "defects", "defects", "receive all", "start", "finish", "finish"]
         )
         url = f"{ORDERS}/{order}"
         if does == "add line" or line is None:
             await self.add_line(order, self.pick.choice(["product", "parts"]))
         elif does == "remove line":
             await self.do("delete", f"{url}/lines/{line.id}")
-        elif does == "print":
+        elif does == "finish":
+            await self.finish()
+        elif does in ("print", "start"):
             maker, count = self.pick.choice(self.shops), self.pick.randint(1, 5)
             maker.order_id = order
             under = self.pick.choice([None, line.id])
             material = self.material()
-            self.prints.append(await maker.printed(count, under, material=material))
-            made = f"print {self.prints[-1]} of {count}, product {maker.product_id}, {material}"
-            self.log.append((made, order, under))
-            self.made += count
+            status = "completed" if does == "print" else self.pick.choice(["printing", "failed"])
+            archive = await maker.printed(count, under, material=material, status=status)
+            self.log.append((f"{status} {archive} of {count}, product {maker.product_id}, {material}", order, under))
+            if does == "print":
+                self.prints.append(archive)
+                self.made += count
+            else:
+                self.running[archive] = count
         elif does == "receive":
             take, give = self.pick.randint(0, 4), self.pick.randint(0, 3)
             numbers = {"receive": take, "issue": give}
@@ -128,6 +148,42 @@ class Walk:
             elif does in ("file", "reline") and not await self.spent(archive):
                 body = {"archive_ids": [archive], "project_line_id": self.pick.choice([None, line.id])}
                 await self.do("post", f"{url}/add-archives", body)
+
+    async def finish(self) -> None:
+        """One that started long ago ends now, by itself or by a person's word."""
+        if self.running:
+            archive = self.pick.choice(sorted(self.running))
+            await self.shop.ended(archive)
+            self.made += self.running.pop(archive)
+            self.prints.append(archive)
+            self.log.append((f"print {archive} ended",))
+
+    async def settle(self) -> None:
+        """After a step: one through these doors may have taken pieces of any finished print."""
+        steps, self.seen = self.log[self.seen :], len(self.log)
+        if any(TAKES.search(f"{step[0]} {step[1]} {step[2]}") for step in steps if step[-1] == 200):
+            self.touched.update(self.prints)
+        rows = await self.db.execute(select(PrintArchivePart.archive_id, PrintArchivePart.defective))
+        for archive, bad in rows.all():
+            self.dead[archive] = min(self.dead.get(archive, 0), bad) if archive in self.touched else bad
+
+    async def prints_agree(self) -> None:
+        """The prints say what the books of their order say."""
+        for order in self.orders:
+            if (ctx := await order_metrics.load_order_context(self.db, order)) is None:
+                continue
+            booked, written = Counter(), Counter()
+            for (_line, part), pieces in order_metrics.gone_by_line_part(ctx).items():
+                booked[ctx.object_of(part)] += pieces
+            objects = ctx.objects_of_rows()
+            for row in (row for rows in ctx.archive_parts_by_archive.values() for row in rows):
+                written[objects[row.id]] += row.taken
+                assert min(row.taken, row.used) >= 0 and row.taken + row.used <= row.quantity, self.story()
+            assert +booked == +written, self.story()
+
+    def good(self) -> int:
+        """No more than this may be on the books."""
+        return self.made - sum(self.dead[archive] for archive in self.prints)
 
     async def receive_all(self, order: int) -> None:
         """Whatever the order offers, line by line: what is offered twice is on the books twice now."""
@@ -195,19 +251,50 @@ class Walk:
         return sum(part_stock.part_held(row) for parts in rows.values() for row in parts.values())
 
 
-@pytest.mark.parametrize("kin", KIN)
-@pytest.mark.parametrize("seed", range(10))
-async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int, kin: str):
+async def _walked(shop: Shop, seed: int, kin: str) -> Walk:
     walk = Walk(shop, seed, kin)
     await walk.begin()
     for _ in range(30):
         await walk.step()
         walk.db.expire_all()
-        assert await walk.on_the_books() <= walk.made, walk.story()
+        await walk.settle()
+        await walk.prints_agree()
+        assert await walk.on_the_books() <= walk.good(), walk.story()
+    return walk
+
+
+@pytest.mark.parametrize("kin", KIN)
+@pytest.mark.parametrize("seed", range(10))
+async def test_no_good_part_is_lost_to_a_defect(shop: Shop, seed: int, kin: str):
+    """The printers still running finish last, some of it bad, and the orders take whatever they offer."""
+    walk = await _walked(shop, 1000 + seed, kin)
+    while walk.running:
+        await walk.finish()
+        await walk.finds(walk.prints[-1], walk.pick.choice([1, 2, 5]))
+        await walk.settle()
+    for order in walk.orders:
+        await walk.receive_all(order)
+        await walk.do("post", f"{ORDERS}/{order}/bank-surplus")
+    walk.db.expire_all()
+    assert await walk.on_the_books() <= walk.good(), walk.story()
+    for order in walk.orders:
+        await walk.do("delete", f"{ORDERS}/{order}", must=True)
+    for archive in walk.prints:
+        await shop.count_into_stock(archive)
+    walk.db.expire_all()
+    rows = await walk.db.scalars(select(PrintArchivePart).where(PrintArchivePart.archive_id.in_(walk.prints)))
+    found_before = sum(row.defective - row.defective_used for row in rows)
+    assert walk.made - found_before <= await walk.on_the_books() <= walk.good(), walk.story()
+
+
+@pytest.mark.parametrize("kin", KIN)
+@pytest.mark.parametrize("seed", range(10))
+async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int, kin: str):
+    walk = await _walked(shop, seed, kin)
     for order in walk.orders:
         await walk.receive_all(order)
     walk.db.expire_all()
-    assert await walk.on_the_books() <= walk.made, walk.story()
+    assert await walk.on_the_books() <= walk.good(), walk.story()
     for archive in walk.prints:
         await walk.finds(archive, 0)
     for order in walk.orders:

@@ -10,39 +10,22 @@ from __future__ import annotations
 
 from collections import Counter
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.archive import PrintArchive
-from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.schemas.project import CancelPart, StockMovedOut
-from backend.app.services import order_fulfilment, order_journal, part_stock
+from backend.app.services import order_fulfilment, order_journal, part_stock, print_pieces
+from backend.app.services.archive_write_scope import lock_order_prints
 from backend.app.services.order_metrics import (
     PartAttribution,
     attribute,
+    gone_by_line_part,
     left_over,
     load_order_context,
     row_quantity,
-    used_of_prints,
 )
-
-
-async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = None) -> None:
-    """Before an order, or one line of it, is deleted: what it received of its prints or gave to free
-    stock is written on them. The books know it by the line, and go with it – the prints would look
-    like ones nobody has counted. The caller holds the order's row and commits.
-
-    The prints are held before they are read: a 3MF that lands meanwhile makes their rows anew.
-    Whoever holds one of them waits for nothing of ours – it is in an order whose row we hold."""
-    prints = select(PrintArchive.id).where(PrintArchive.project_id == project_id).order_by(PrintArchive.id)
-    await db.execute(prints.with_for_update())
-    ctx = await load_order_context(db, project_id)
-    for row_id, pieces in (used_of_prints(ctx, line_id) if ctx is not None else {}).items():
-        await db.execute(
-            update(PrintArchivePart).where(PrintArchivePart.id == row_id).values(used=PrintArchivePart.used + pieces)
-        )
 
 
 async def given_by_a_cancel(db: AsyncSession, project_id: int) -> tuple[list[CancelPart], int]:
@@ -71,7 +54,8 @@ async def given_by_a_cancel(db: AsyncSession, project_id: int) -> tuple[list[Can
 
 
 async def bank(db: AsyncSession, project_id: int, *, actor: User | None) -> list[StockMovedOut]:
-    """Move every part's ``bankable`` and journal it; empty when there is nothing to move.
+    """Move every part's ``bankable``, write on the prints what each gave and journal it; empty when there is
+    nothing to move.
     Raises ``part_stock.PartStockError``. The caller commits.
 
     ⚠️ **What moves is ``PartFigures.bankable``** – computed in ``order_metrics`` off the same
@@ -79,18 +63,21 @@ async def bank(db: AsyncSession, project_id: int, *, actor: User | None) -> list
 
     ⚠️ Locked before the figures are LOADED, not after (finding M5): what was given already is
     read with them, so two people at once would both see the same surplus. The order's row first:
-    a print cannot leave between the reading and the move. The products are named by a plain
-    column read, so no line is in the session before the lock.
+    a print cannot leave between the reading and the move. Then the prints: no defect is recorded
+    between them either. The products are named by a plain column read, so no line is in the session
+    before the lock.
     """
     await order_fulfilment.lock_order(db, project_id)
     product_ids = await db.scalars(
         select(ProjectLine.product_id).where(ProjectLine.project_id == project_id).distinct()
     )
+    await lock_order_prints(db, project_id)
     await part_stock.lock_parts(db, await part_stock.counted_parts_of(db, list(product_ids)))
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return []
     figures, _other = attribute(ctx)
+    before = gone_by_line_part(ctx, figures)
 
     # Per part, not per line: two lines of the same product feed one shelf, and
     # the toast says what landed on it.
@@ -117,6 +104,7 @@ async def bank(db: AsyncSession, project_id: int, *, actor: User | None) -> list
             else:
                 entry.delta += movement.delta
     if moved:
+        await print_pieces.write_taken(db, project_id, before)
         await order_journal.record(
             db, project_id, "surplus_banked", {"parts": sum(entry.delta for entry in moved.values())}, actor=actor
         )

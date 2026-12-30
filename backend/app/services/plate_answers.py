@@ -321,7 +321,9 @@ async def answer_plate_run(
         if archive is not None and archive.id not in guarded:
             # Another print than the footprint read: never its guard taken late, under the printer row.
             raise StalePlateAnswer("This completion card is no longer current for this printer")
-        if archive is not None and expected_archive_id is None and archive.deleted_at is None:
+        if archive is not None and archive.deleted_at is None:
+            # Held whoever asks: a receipt of the order writes on the print what it takes, and the defects are
+            # recorded before that or after it (``print_pieces``).
             archive = await load_active_archive_for_write(db, archive.id)
         if (
             archive is None

@@ -237,6 +237,9 @@ class ArchiveResponse(BaseModel):
     # Only in the answer to an edit: the status was changed by hand, but the free-stock shelf
     # could not follow on some part (those parts were already used) and needs a manual correction.
     stock_not_followed: bool = False
+    # Only in the answer to an edit: of the parts just called defective, those the print's order had received
+    # or given to free stock already. They are written off there, by hand.
+    defects_already_used: int = 0
     photos: list | None
     failure_reason: str | None
     quantity: int = 1  # Number of items printed

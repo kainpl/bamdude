@@ -3484,7 +3484,7 @@ const PrinterCard = memo(function PrinterCard({
       );
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
       invalidateQueueViews(queryClient);
-      plateDefects.afterAnswer(result.ledger_refused_parts);
+      plateDefects.afterAnswer(result);
     },
     onError: (error: Error) => {
       showToast(error.message || t('printers.toast.failedToSendCommand'), 'error');
@@ -3566,7 +3566,7 @@ const PrinterCard = memo(function PrinterCard({
       );
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
       invalidateQueueViews(queryClient);
-      plateDefects.afterAnswer(result.ledger_refused_parts);
+      plateDefects.afterAnswer(result);
     },
     onError: (error: Error) => {
       showToast(error.message || t('printers.toast.failedToSendCommand'), 'error');

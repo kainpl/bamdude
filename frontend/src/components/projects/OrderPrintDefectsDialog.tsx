@@ -60,6 +60,7 @@ export function OrderPrintDefectsDialog({ orderId, archive, onClose }: OrderPrin
       // by construction. The refusal is reported on the printer card and in
       // Telegram, where an order-less print is graded.
       showToast(t('orders.prints.defects.saved', { count: result.defective_count }), 'success');
+      if (result.already_used) showToast(t('orders.prints.defects.alreadyUsed', { count: result.already_used }), 'warning');
       invalidateOrderViews(queryClient, { orderId });
       queryClient.invalidateQueries({ queryKey: ['archive-detail', archive.id] });
       queryClient.invalidateQueries({ queryKey: ['order-print-parts', orderId, archive.id] });

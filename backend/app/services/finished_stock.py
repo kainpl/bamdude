@@ -33,6 +33,7 @@ from backend.app.models.project_line import ProjectLine
 from backend.app.models.stock_issue import StockIssue
 from backend.app.models.user import User
 from backend.app.services import line_config, part_stock
+from backend.app.services.archive_write_scope import lock_order_prints
 from backend.app.services.line_composition import (
     Composition,
     LineConfig,
@@ -558,10 +559,13 @@ async def lock_lines_for_reconfiguration(db: AsyncSession, moves: Iterable[tuple
         await lock_line(db, line, also_keys=[key])
 
 
-async def lock_lines_with_parts(db: AsyncSession, lines: Iterable[ProjectLine]) -> None:
+async def lock_lines_with_parts(
+    db: AsyncSession, lines: Iterable[ProjectLine], *, prints_of: int | None = None
+) -> None:
     """Every lock a door over SEVERAL lines of an order will wait on, in class order
     (WS-13 E1 BL0): the positions of all the lines, ascending; then the lines,
-    ascending; then every part of their products, ascending. The per-line work that
+    ascending; then, for a door that takes pieces of them, the prints of the order
+    ``prints_of``; then every part of their products, ascending. The per-line work that
     follows re-takes them without waiting. Handled line by line instead, the second
     line was locked after the first line's parts — a lower class after a higher one,
     which the lock-order monitor catches."""
@@ -569,6 +573,8 @@ async def lock_lines_with_parts(db: AsyncSession, lines: Iterable[ProjectLine]) 
     await lock_positions_for_lines(db, [line.id for line in ordered])
     for line in ordered:
         await lock_line(db, line)
+    if prints_of is not None:
+        await lock_order_prints(db, prints_of)
     product_ids = {line.product_id for line in ordered}
     if product_ids:
         parts = (await db.execute(select(ProductPart).where(ProductPart.product_id.in_(product_ids)))).scalars().all()
