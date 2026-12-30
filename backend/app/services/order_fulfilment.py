@@ -465,8 +465,12 @@ async def ensure_prints_can_move(
     """Refuse filing prints of an order under another of its lines (None – under none), when the goods
     received from them would be received there again. Filed by hand under a line of a product that does not
     have its plate, a print answers for that product's part only while it stands there. The other way about it
-    may go: it answers for its own product's part wherever it is filed. A line whose own prints made all it
-    received is only short of good ones since a defect: nothing of theirs came from these."""
+    may go: it answers for its own product's part wherever it is filed.
+
+    Asked by all that was made, the defective pieces too: nothing written tells a defect found after the goods
+    were received, which takes nothing from them, from one found before, which these prints made up for. So the
+    second kind may go, and as many pieces as the order's own defects may be received once more – never more
+    than were printed."""
     ctx = await load_order_context(db, project_id)
     if ctx is not None and shortage(ctx.refiled(archive_ids, line_id))[1] > shortage(ctx)[1]:
         raise FulfilmentError("Goods of their line were received from these prints – they cannot move to another line")

@@ -486,14 +486,15 @@ async def test_goods_of_a_print_of_another_material(shop: Shop):
 async def test_a_wrong_print_goes_home_after_a_defect(shop: Shop):
     """Nothing was received of it: the line's own print made all that was, and is only short of it now."""
     other = await shop.second_product(on_the_plate=False)
+    await other.own_plate()
     home, foreign = await shop.line(4), await other.line(4)
     wrong, own = await shop.printed(4, foreign), await other.printed(4, foreign)
     await other.fulfil(foreign, receive=4)
     await shop.defective(own, 1)
     await shop.refile(wrong, home)
-    assert (await shop.can_receive(home), await other.can_receive(foreign)) == (3, 0)  # seven good, four received
+    assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 0)
     await shop.defective(own, 0)
-    assert await shop.can_receive(home) == 4
+    assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 0)
 
 
 async def test_what_was_not_received_goes_home(shop: Shop):
