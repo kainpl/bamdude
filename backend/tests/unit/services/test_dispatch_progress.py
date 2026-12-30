@@ -6,6 +6,7 @@ from backend.app.services.order_fulfilment import DispatchProgress, LineState, O
 def test_unreceived_purchases_are_not_on_hand_but_printed_units_count():
     bought = LineState(
         line_id=1,
+        product_id=1,
         product_name="Purchased",
         mode="product",
         ordered=10,

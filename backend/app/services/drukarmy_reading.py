@@ -3,7 +3,8 @@
 Every field is read leniently (a missing one, or one of another kind, is None or empty); an answer
 that is no take at all is a :class:`~backend.app.services.drukarmy.DrukArmyError`.
 
-- A take carries the recipient's address and phone: they are not read, and no answer is logged.
+- A take carries the recipient's address and phone. Only :func:`recipient` reads them, for the window that
+  asks; they are in no facts, and no answer is logged.
 - A file has no number of its own. It is known by the moment it was made, and by its name when two
   share that moment: a name can be changed there.
 - Print parameters are kept as they were said (``source.raw``) next to what was understood of them;
@@ -25,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any
 
-from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
+from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyRecipient, DrukArmyText
 from backend.app.services import drukarmy
 from backend.app.utils.filename import is_sliced_file
 
@@ -35,11 +36,40 @@ _MODELS = (".stl", ".obj", ".step", ".stp", ".3mf")
 _VARIANT_NAME_LENGTH = 128
 _FILE_NAME_LENGTH = 255
 _MAX_PICTURES = 10
+_RECIPIENT_LENGTH = 255  # a field of a dispatch note
+#: What an address is until the test print is accepted.
+_HIDDEN = "<hidden>"
+_RECIPIENT = (
+    "recipient_last_name",
+    "recipient_first_name",
+    "phone_number",
+    "locality",
+    "settlement",
+    "region",
+    "postal_code",
+    "np_branch",
+    "pickup_point",
+    "comment",
+)
 #: Their daily check: a take is asked about after so many days without a change, by the weight of its rest.
 _GRAMS_A_DAY = 333
 _DAYS_WITHOUT_WEIGHT = 6
 #: A report as it was read: how many were accepted (None – not rated yet), and a digest of its words.
 type Report = tuple[int | None, str]
+
+
+@dataclass(frozen=True)
+class Parcel:
+    """A report of a take, as the take's list has it. What people wrote about it is not read."""
+
+    number: int
+    code: str | None
+    waybill: str | None
+    method: str
+    quantity: int  # what was accepted of it, once it is rated
+    quality: str | None  # None – not rated yet
+    status: str | None  # where the parcel is, in DrukArmy's words
+    created_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -68,6 +98,7 @@ class TakeFacts:
     verdict: DrukArmyText  # why the curator refused them, without markup
     request_state: str | None
     reports: Mapping[int, Report]
+    parcels: tuple[Parcel, ...] | None  # None – these are the stored numbers, and nothing is said of its reports
 
 
 @dataclass(frozen=True)
@@ -133,6 +164,28 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
             for entry in map(_dict, _list(raw.get("fulfillment_reports")))
             if (number := _int(entry.get("id"))) is not None
         },
+        parcels=tuple(
+            _parcel(number, entry)
+            for entry in map(_dict, _list(raw.get("fulfillment_reports")))
+            if (number := _int(entry.get("id"))) is not None
+        ),
+    )
+
+
+def _parcel(number: int, raw: dict[str, Any]) -> Parcel:
+    def said(name: str, limit: int) -> str | None:
+        return (_str(raw.get(name)) or "")[:limit] or None
+
+    quality = said("quality", 32)
+    return Parcel(
+        number=number,
+        code=said("code", 64),
+        waybill=said("ttn", 255),
+        method=said("shipping_method", 32) or "np",
+        quantity=_int(raw.get("quantity_sent")) or 0,
+        quality=quality if quality != "unknown" else None,
+        status=said("ttn_status", 255),
+        created_at=_second(raw.get("created_at")),
     )
 
 
@@ -146,6 +199,32 @@ def read_report(raw: dict[str, Any]) -> Report:
 def report_sent(raw: dict[str, Any]) -> int:
     """How many its maker sent, once a rating has changed the number; else 0."""
     return _int(raw.get("pressman_quantity_sent")) or 0
+
+
+def recipient(raw: dict[str, Any]) -> DrukArmyRecipient | None:
+    """Who the parcel of a take goes to; None – DrukArmy does not say. ``delivery_method`` is their word for it.
+    An address may be one line of text: then it is the details. Never kept, never logged."""
+    request = _dict(raw.get("request"))
+    said = _dict(request.get("customer_address"))
+    line = _one_line(request.get("address")) or _one_line(said.get("address"))
+    words = {name: _one_line(said.get(name)) for name in _RECIPIENT}
+    place = words["locality"] or words["settlement"]
+    point = words["np_branch"] or words["pickup_point"]
+    name = " ".join(filter(None, (words["recipient_last_name"], words["recipient_first_name"])))
+    details = ", ".join(filter(None, (place, words["region"], words["postal_code"], point)))
+    if not (name or details or words["phone_number"]):
+        details = line if line != _HIDDEN else None
+    fields = {"name": name, "phone": words["phone_number"], "delivery_details": details}
+    if not any(fields.values()):
+        return None
+    beside = [value for value in fields.values() if value and len(value) > _RECIPIENT_LENGTH]
+    rest = "\n".join([*beside, *filter(None, (words["comment"],))])
+    way = said.get("delivery_method")
+    return DrukArmyRecipient(
+        **{key: value for key, value in fields.items() if value and value not in beside},
+        delivery_method=way if way in ("np", "up") else None,
+        rest=rest or None,
+    )
 
 
 def _days(weight: object) -> int:
@@ -390,6 +469,10 @@ def _day(value: object) -> date | None:
 
 def _text(source: dict[str, Any], name: str) -> DrukArmyText:
     return DrukArmyText(uk=_spaced(source.get(f"{name}_uk")), en=_spaced(source.get(f"{name}_en")))
+
+
+def _one_line(value: object) -> str | None:
+    return " ".join((_str(value) or "").split()) or None
 
 
 def _spaced(value: object) -> str | None:

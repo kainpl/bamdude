@@ -20,6 +20,8 @@ import { useOrderActions } from '../../../../components/projects/orderActions/us
 import { OrderActionMenu } from '../../../../components/projects/orderActions/OrderActionMenu';
 import { ORDER_ROW_DEFAULTS } from '../../../wireDefaults';
 import { makeFigures, makeOrder } from '../../../fixtures/orderDetail';
+import { ORDER } from '../../../fixtures/drukarmy';
+import { NOTHING_SEEN } from '../../../fixtures/fulfilment';
 
 const auth = vi.hoisted(() => ({ granted: null as Set<string> | null }));
 
@@ -198,18 +200,20 @@ describe('the order action host', () => {
     expect(update).toHaveBeenCalledWith(1, { status: 'cancelled', prints_to_stock: false });
   });
 
-  it('says of an order made of a PrintArmy request that the request is given back apart', async () => {
+  it('asks of an order made of a PrintArmy request whether to give the request back, and of no other', async () => {
+    const read = vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(ORDER);
     const { unmount } = render(<Page initial={[row({ drukarmy_request_id: 48213 })]} />);
     openMenu();
     pick('Cancel');
-    expect(await screen.findByRole('dialog', { name: 'Cancel order?' })).toHaveTextContent(
-      'If the PrintArmy request is still yours, give it back in the PrintArmy block of the order.',
-    );
+    expect(await screen.findByRole('checkbox', { name: 'Give the request back to PrintArmy' })).toBeChecked();
+    expect(read).toHaveBeenCalledWith(1);
     unmount();
+    read.mockClear();
     render(<Page initial={[row()]} />);
     openMenu();
     pick('Cancel');
     expect(await screen.findByRole('dialog', { name: 'Cancel order?' })).not.toHaveTextContent('PrintArmy');
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('sends one request however often a pending confirmation is clicked', async () => {
@@ -316,6 +320,7 @@ describe('the order action host', () => {
       closes_to_stock: false,
       can_complete: false,
       recipient: { name: '', phone: '', delivery_method: '', delivery_details: '' },
+      seen: NOTHING_SEEN,
     } as unknown as FulfilmentState;
     const trigger = () => screen.getByRole('button', { name: 'Order actions OR-0001' });
 

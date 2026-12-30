@@ -1126,5 +1126,29 @@
     "target": "library_folders.id",
     "ondelete": "CASCADE",
     "policy": "The place is a derived row: a deleted folder takes it, the next file makes it anew (drukarmy_folders.detach_folders) - SQLite keeps FK actions off"
+  },
+  "drukarmy_reports.created_by_id": {
+    "table": "drukarmy_reports",
+    "column": "created_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_photos.uploaded_by_id": {
+    "table": "drukarmy_photos",
+    "column": "uploaded_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_photos.project_id": {
+    "table": "drukarmy_photos",
+    "column": "project_id",
+    "nullable": true,
+    "target": "projects.id",
+    "ondelete": "SET NULL",
+    "policy": "The order delete takes the photos no parcel has, files and rows, and leaves the others with their parcel, the link nulled (drukarmy_photos.forget_project) - SQLite keeps FK actions off"
   }
 }

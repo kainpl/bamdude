@@ -35,6 +35,8 @@ WRITERS = {
     "DrukArmyProductFile": SERVICES / "drukarmy_catalog.py",
     "DrukArmyFileCopy": SERVICES / "drukarmy_files.py",
     "DrukArmyTake": SERVICES / "drukarmy_takes.py",
+    "DrukArmyReport": SERVICES / "drukarmy_reports.py",
+    "DrukArmyPhoto": SERVICES / "drukarmy_photos.py",
 }
 TABLES = {
     "drukarmy_settings": "DrukArmySettings",
@@ -44,6 +46,8 @@ TABLES = {
     "drukarmy_files": "DrukArmyProductFile",
     "drukarmy_file_copies": "DrukArmyFileCopy",
     "drukarmy_takes": "DrukArmyTake",
+    "drukarmy_reports": "DrukArmyReport",
+    "drukarmy_photos": "DrukArmyPhoto",
 }
 _STATEMENTS = {"insert", "update", "delete"}
 _RAW_WRITE = re.compile(r"\b(?:insert\s+into|delete\s+from|update)\s+(drukarmy_[a-z_]+)\b", re.IGNORECASE)

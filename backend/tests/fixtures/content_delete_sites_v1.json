@@ -114,6 +114,14 @@
     },
     {
       "site": [
+        "api/routes/drukarmy.py::delete_photo",
+        "backend.app.services.drukarmy_photos.delete",
+        "db"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): DELETE /drukarmy/photos/{id} hands one photo of an order to its writer; not a parent purge"
+    },
+    {
+      "site": [
         "api/routes/external_links.py::delete_external_link",
         "db.delete",
         "link"
@@ -1591,6 +1599,38 @@
         "backend.app.models.drukarmy.DrukArmyFolder"
       ],
       "owner_policy": "DrukArmy orders (m331): services/drukarmy_folders.py::detach_folders drops the place rows of library folders about to go, called by content_delete_rows.folder_rows in the folder delete's own transaction; a place is derived and made anew with the next file"
+    },
+    {
+      "site": [
+        "services/drukarmy_photos.py::_remove",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyPhoto"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): services/drukarmy_photos.py::_remove drops photo rows, their files after the commit: one a person deletes, those of an order that goes and of a report that is over when their order is gone"
+    },
+    {
+      "site": [
+        "services/drukarmy_reports.py::_arrived",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyReport"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): services/drukarmy_reports.py::_arrived drops the row that stood for a report made on DrukArmy's site once that report is known to be a dispatch note's own; the note's row stays; no parent purge reaches it"
+    },
+    {
+      "site": [
+        "services/drukarmy_reports.py::_gone",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyReport"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): services/drukarmy_reports.py::_gone drops the row of a report made on DrukArmy's site once it was deleted there; the row of a dispatch note is kept and only its report given up; no parent purge reaches it"
+    },
+    {
+      "site": [
+        "services/drukarmy_reports.py::bind",
+        "db.delete",
+        "given_up"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): services/drukarmy_reports.py::bind drops a dispatch note's given-up report when a person says the note is a report made on DrukArmy's site; no parent purge reaches it"
     },
     {
       "site": [
@@ -3231,6 +3271,13 @@
   "caller_edges": [
     {
       "site": [
+        "api/routes/drukarmy.py::close_take",
+        "backend.app.services.drukarmy_sync.close"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): closing a take changes nothing of the order; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/drukarmy.py::decide_quantity",
         "backend.app.services.drukarmy_sync.choose"
       ],
@@ -3249,6 +3296,13 @@
         "backend.app.services.drukarmy_sync.settle"
       ],
       "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "api/routes/drukarmy.py::restore_take",
+        "backend.app.services.drukarmy_sync.restore"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): bringing a take back sends the order's own quantity; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },
     {
       "site": [
@@ -3791,6 +3845,13 @@
     },
     {
       "site": [
+        "services/drukarmy_sync.py::SyncRuntime.hurry",
+        "backend.app.services.drukarmy_sync.SyncRuntime._settled"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): the reading a person's press hurries is the pass's own; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/drukarmy_sync.py::SyncRuntime.start",
         "backend.app.services.drukarmy_sync.SyncRuntime._run"
       ],
@@ -3847,10 +3908,24 @@
     },
     {
       "site": [
+        "services/drukarmy_sync.py::close",
+        "backend.app.services.drukarmy_sync._pressed"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): closing a take changes nothing of the order; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/drukarmy_sync.py::prolong",
         "backend.app.services.drukarmy_sync._pressed"
       ],
       "owner_policy": "DrukArmy progress (m333): BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::restore",
+        "backend.app.services.drukarmy_sync._pressed"
+      ],
+      "owner_policy": "DrukArmy shipping (m336): bringing a take back sends the order's own quantity; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },
     {
       "site": [

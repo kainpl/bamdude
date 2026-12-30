@@ -3,11 +3,19 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '../../api/client';
+import { invalidateDrukarmyTakes } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
 import { ConfirmModal } from '../ConfirmModal';
 
 /** Gives back what is not shipped of a take, after a confirmation. An order made of it stays. */
-export function RefuseTake({ takeId, left, ordered = false }: { takeId: number; left: number; ordered?: boolean }) {
+export function RefuseTake({ takeId, left, onTheWay = 0, ordered = false }: {
+  takeId: number;
+  /** What goes back to the request. */
+  left: number;
+  /** What PrintArmy is yet to be told was shipped. */
+  onTheWay?: number;
+  ordered?: boolean;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [asked, setAsked] = useState(false);
@@ -15,11 +23,7 @@ export function RefuseTake({ takeId, left, ordered = false }: { takeId: number; 
     mutationFn: () => api.drukarmyRefuse(takeId),
     onSuccess: () => setAsked(false),
     // Refused too: the take may be over already.
-    onSettled: () => {
-      for (const key of ['drukarmyOrder', 'drukarmyTakes', 'drukarmyRequests', 'drukarmyRequest']) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
-    },
+    onSettled: () => invalidateDrukarmyTakes(queryClient),
   });
   return (
     <>
@@ -30,7 +34,11 @@ export function RefuseTake({ takeId, left, ordered = false }: { takeId: number; 
         <ConfirmModal
           variant="danger"
           title={t('drukarmyTake.refuseTitle')}
-          message={[t('drukarmyTake.refuseBody', { left }), ordered && t('drukarmyTake.refuseOrderStays')].filter(Boolean).join(' ')}
+          message={[
+            t('drukarmyTake.refuseBody', { left }),
+            onTheWay > 0 && t('drukarmyTake.refuseOnTheWay', { count: onTheWay }),
+            ordered && t('drukarmyTake.refuseOrderStays'),
+          ].filter(Boolean).join(' ')}
           confirmText={t('drukarmyTake.refuse')}
           cancelText={t('drukarmyTake.refuseNo')}
           isLoading={refuse.isPending}

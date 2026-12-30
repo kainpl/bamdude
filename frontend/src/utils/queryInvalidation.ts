@@ -114,6 +114,14 @@ export const ORDER_VIEW_KEYS = [
   'stock-write-off',
 ] as const;
 
+/** A PrintArmy request was given back: its order's block, the takes without an order and the requests show it.
+ *  Not among ``ORDER_VIEW_KEYS``: PrintArmy itself answers most of these, and a finished print asks it nothing. */
+export function invalidateDrukarmyTakes(queryClient: QueryClient): void {
+  for (const key of ['drukarmyOrder', 'drukarmyTakes', 'drukarmyRequests', 'drukarmyRequest']) {
+    void queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 /**
  * Mark the QUEUE views stale after a mutation that moved queued work.
  *

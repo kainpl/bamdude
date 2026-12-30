@@ -23,6 +23,7 @@ import { useOrderDetail } from '../../../hooks/useOrderDetail';
 import { invalidatePartImageViews } from '../../../utils/queryInvalidation';
 import { makeFigures, makeLine, makeOrder } from '../../fixtures/orderDetail';
 import { pageOf, part, partsPage } from './add-to-order/fixtures';
+import { NOTHING_SEEN } from '../../fixtures/fulfilment';
 
 const auth = vi.hoisted(() => ({ granted: null as Set<string> | null }));
 // The test's handle on the page's client — set in an effect, as `partImagesEvent.test.tsx` does (E5).
@@ -58,7 +59,9 @@ const state: FulfilmentState = {
   lines: [
     {
       line_id: 7,
+      product_id: 1,
       product_name: 'Pipe',
+      over: 0,
       mode: 'product',
       ordered: 10,
       from_finished: 2,
@@ -74,7 +77,9 @@ const state: FulfilmentState = {
     },
     {
       line_id: 8,
+      product_id: 2,
       product_name: 'Lamp',
+      over: 0,
       mode: 'parts',
       ordered: 5,
       from_finished: 0,
@@ -102,6 +107,7 @@ const state: FulfilmentState = {
   closes_to_stock: false,
   can_complete: false,
   recipient: { name: 'Ivan', phone: '+380501112233', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
+  seen: NOTHING_SEEN,
 };
 
 /** Tab through the dialog (its trap brings Tab round) until `label` has the focus. */

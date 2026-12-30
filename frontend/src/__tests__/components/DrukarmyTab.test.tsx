@@ -96,7 +96,7 @@ const person = (permissions: string[]) =>
   );
 const TAKEN = {
   take_id: 900, request_id: 61719, code: 'W02453', name: text('Корпус', 'Case'), options: [], reserved: 20, shipped: 0,
-  minimum: null, deadline: null, materials: [],
+  minimum: null, deadline: null, materials: [], can_order: true, can_refuse: true, shipments: [],
 };
 
 let asked: URLSearchParams[] = [];

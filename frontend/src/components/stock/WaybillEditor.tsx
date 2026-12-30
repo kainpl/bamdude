@@ -38,11 +38,14 @@ function WaybillSession({
   noteId,
   waybill,
   canEdit,
+  addLabel,
   onSaved,
 }: {
   noteId: number;
   waybill: string | null;
   canEdit: boolean;
+  /** Said on the button that opens the field, in place of the pencil, while there is no waybill. */
+  addLabel?: string;
   /** After a save, with the pencil the focus went to — the list watches its row. */
   onSaved?: (pencil: HTMLButtonElement | null) => void;
 }) {
@@ -121,6 +124,7 @@ function WaybillSession({
   };
 
   if (!editing) {
+    const adds = addLabel !== undefined && !shown;
     return (
       <span className="flex items-center gap-1 text-xs text-bambu-gray">
         <span className="tabular-nums">
@@ -134,11 +138,11 @@ function WaybillSession({
               setError(null);
               setDraft(shown ?? '');
             }}
-            aria-label={t('stock.notes.editWaybill')}
-            data-hint={t('stock.notes.editWaybill')}
-            className={ICON_BTN}
+            {...(adds ? { className: 'text-bambu-green hover:underline' } : {
+              'aria-label': t('stock.notes.editWaybill'), 'data-hint': t('stock.notes.editWaybill'), className: ICON_BTN,
+            })}
           >
-            <Pencil className="w-3.5 h-3.5" />
+            {adds ? addLabel : <Pencil className="w-3.5 h-3.5" />}
           </button>
         )}
       </span>

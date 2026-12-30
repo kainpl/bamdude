@@ -20,6 +20,7 @@ import { StockMoveDialog } from '../../components/stock/StockMoveDialog';
 import { BatchAssignOrderModal } from '../../components/projects/BatchAssignOrderModal';
 import { LinkToProductsModal } from '../../components/products/LinkToProductsModal';
 import { pipeDetail, pipeItem, pipeProduct } from './stock/stockFixtures';
+import { NOTHING_SEEN } from '../fixtures/fulfilment';
 
 /** The alert inside the (one) open dialog — never a toast beside it. */
 async function slot(): Promise<HTMLElement> {
@@ -79,6 +80,7 @@ describe('orders – OrderModal (409)', () => {
       can_receive: 0,
       can_issue: 0,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     });
   });
 

@@ -144,6 +144,7 @@ PUBLIC_ROUTES: dict[str, tuple[str, str]] = {
         "media-token",
         "a DrukArmy request's picture for <img>, fetched by a key an answer gave, never by an address",
     ),
+    "/api/v1/drukarmy/photos/{photo_id}": ("media-token", "a photo of what was printed for an order"),
     "/api/v1/archives/{archive_id}/photos/{filename}": (
         "media-token",
         "an archive's photos for <img>, like its other pictures (owner, 2026-11-17)",

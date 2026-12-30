@@ -16,6 +16,12 @@ nothing by itself until an administrator says so (:func:`held`, ``drukarmy_resto
 
 What a person decides on the order's page (:func:`choose`, :func:`prolong`) goes with the same connection,
 whoever presses, and only by the numbers the page showed.
+
+A take is also what its parcels are reported to (``drukarmy_reports``, spec drukarmy-shipping). They go in the
+same turn, after the numbers: a quantity raised here first, or the report would close a take there is work in.
+Their photos go for minutes, so only the runtime sends them, at once when somebody has just asked for it
+(:meth:`SyncRuntime.hurry`); a page never waits for that. A report outlives its order, and then it is all that
+is looked after.
 """
 
 from __future__ import annotations
@@ -38,18 +44,36 @@ from backend.app.core.auth import RequestCredentials
 from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.archive import PrintArchive
-from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.drukarmy import (
+    DrukArmyProduct,
+    DrukArmyReport,
+    DrukArmyTake,
+)
 from backend.app.models.library import LibraryFile
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
+from backend.app.models.stock_issue import StockIssue
 from backend.app.models.user import User
-from backend.app.schemas.drukarmy import DrukArmyAsk, DrukArmyOrder, DrukArmyOrderTake
+from backend.app.schemas.drukarmy import DrukArmyAsk, DrukArmyOrder, DrukArmyOrderTake, DrukArmyRestore
+from backend.app.schemas.drukarmy_report import DrukArmyReportIn
 from backend.app.schemas.project import ProjectLineUpdate
-from backend.app.services import cloud_credentials, drukarmy, drukarmy_connection, drukarmy_news, drukarmy_takes
+from backend.app.services import (
+    cloud_credentials,
+    drukarmy,
+    drukarmy_connection,
+    drukarmy_news,
+    drukarmy_parcels,
+    drukarmy_reports,
+    drukarmy_shipping,
+    drukarmy_takes,
+)
+from backend.app.services.drukarmy_connection import _refusal, code_of, words_of
 from backend.app.services.drukarmy_quantity import Move, Sides, decide, ends, printed
 from backend.app.services.drukarmy_reading import TakeFacts
 from backend.app.services.drukarmy_restore import HELD, MARKER
+from backend.app.services.entity_codes import code_for
+from backend.app.services.order_fulfilment import lock_order
 from backend.app.services.order_line_edit import LineChanged, edit_line
 from backend.app.services.order_metrics import grouped_figures
 from backend.app.services.order_queue import live_archive_conditions
@@ -63,9 +87,11 @@ _PASS = 60.0
 _ROUND = 30 * 60.0
 _RETRY = 5 * 60.0
 #: A take is read at most so many times in one go, with a write between two readings.
-_READINGS = 3
+_READINGS = 6
 #: How often the files of a take are compared with DrukArmy's.
 _FILES = timedelta(days=1)
+#: How often a take is read that only the rating of a parcel is awaited of.
+_RATINGS = timedelta(days=1)
 #: DrukArmy takes back a small take that stood still for two days, and warns after one.
 _SAID_IN_WORK_AFTER = timedelta(hours=20)
 #: A queue nobody prints is no work: it would hold somebody else's request for ever.
@@ -78,7 +104,7 @@ type News = tuple[str, dict[str, Any]]
 # The next reading may well go through: nothing for the person to do.
 _PASSING = ("drukarmy_unreachable", "cloud_credentials_changed")
 # The block says it from the connection itself.
-_UNCONNECTED = ("drukarmy_not_connected", "drukarmy_ended")
+UNCONNECTED = ("drukarmy_not_connected", "drukarmy_ended")
 
 
 def _monotonic() -> float:
@@ -92,6 +118,7 @@ class _Seen:
     ours: int
     since: float
     settled: bool = False  # a pass has acted on it; what failed waits for the round
+    closed: tuple[str | None, bool] | None = None  # the same for the archive: what was owed when one did
 
     @property
     def quiet(self) -> bool:
@@ -128,19 +155,46 @@ async def resume(db: AsyncSession) -> None:
 
 async def followed(db: AsyncSession, user_id: int | None = None) -> list[DrukArmyTake]:
     """The takes to keep in step: every one of an active order, for a cancelled one may be restored and a
-    fulfilled one added to; and of a completed order while something is still to be shipped."""
+    fulfilled one added to; of a completed order while something is still to be shipped; and whatever became
+    of its order, one with a report or a waybill that DrukArmy does not have, or on its way into the archive."""
     left = and_(
         DrukArmyTake.da_state.is_distinct_from("cancelled"),
         func.coalesce(DrukArmyTake.archived, False).is_(False),
         DrukArmyTake.shipped < DrukArmyTake.reserved,
     )
+    reports = select(DrukArmyReport.take_id).where(
+        or_(
+            DrukArmyReport.state.in_(("waiting", "asking")),
+            DrukArmyReport.id.in_(drukarmy_reports.waybill_to_tell()),
+        )
+    )
     query = (
         select(DrukArmyTake)
-        .join(Project, Project.id == DrukArmyTake.project_id)
+        .outerjoin(Project, Project.id == DrukArmyTake.project_id)
         .where(
             DrukArmyTake.da_id.is_not(None),
-            or_(Project.status == "active", and_(Project.status == "completed", left)),
+            or_(
+                Project.status == "active",
+                and_(Project.status == "completed", left),
+                and_(Project.status.in_(("completed", "cancelled")), DrukArmyTake.closing.is_(None)),
+                DrukArmyTake.closing == "due",
+                DrukArmyTake.id.in_(reports),
+            ),
         )
+    )
+    if user_id is not None:
+        query = query.where(DrukArmyTake.user_id == user_id)
+    return list(await db.scalars(query.order_by(DrukArmyTake.da_id).execution_options(populate_existing=True)))
+
+
+async def awaited(db: AsyncSession, user_id: int | None = None) -> list[DrukArmyTake]:
+    """The takes with a parcel nobody has rated yet that were not read for a day, whatever became of their
+    orders: where the parcel is, and what the recipient made of it, is all that is still to be known."""
+    now, read_at = drukarmy_takes._now(), DrukArmyTake.read_at
+    query = select(DrukArmyTake).where(
+        DrukArmyTake.da_id.is_not(None),
+        DrukArmyTake.id.in_(drukarmy_reports.unrated()),
+        or_(read_at.is_(None), read_at <= now - _RATINGS, read_at > now),  # the clock was set back
     )
     if user_id is not None:
         query = query.where(DrukArmyTake.user_id == user_id)
@@ -177,16 +231,12 @@ async def _products_of(db: AsyncSession, row: DrukArmyTake, as_one: Collection[i
         )
         if (product_id := await db.scalar(line)) is not None:
             return one([product_id])
-    if row.files:
-        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
-    elif row.da_variant_id is not None:
-        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
-    else:  # its files were not shown: any of the order's that came from there
+    made = drukarmy_takes.product_there(row)
+    if made is None:  # its files were not shown: any of the order's that came from there
         ordered = set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)))
         theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_({*ordered, *as_one}))
         return one(ordered) & one(await db.scalars(theirs))
-    product = select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery())
-    return one(await db.scalars(product))
+    return one(await db.scalars(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made)))
 
 
 @dataclass(frozen=True)
@@ -285,7 +335,10 @@ async def block(
         return None
     paused = await held(db)
     take = await _shown(db, row, reader, paused=paused)
-    return await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
+    order = await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
+    product_id = await product_of(db, row)
+    parcels = await drukarmy_parcels.of_order(db, row, reader, product_id=product_id, connected=take.connected)
+    return order.model_copy(update=parcels)
 
 
 async def _shown(db: AsyncSession, row: DrukArmyTake, reader: User, *, paused: bool) -> DrukArmyOrderTake:
@@ -308,7 +361,19 @@ async def _shown(db: AsyncSession, row: DrukArmyTake, reader: User, *, paused: b
         cancels_on=date.fromisoformat(cancels_on) if cancels_on else None,
         connected=connected,
         can_refuse=row.user_id == reader.id and row.da_state not in drukarmy_takes.OVER,
+        restore=_restorable(row, stand) if row.user_id == reader.id and connected else None,
     )
+
+
+def _restorable(row: DrukArmyTake, stand: Standing) -> DrukArmyRestore | None:
+    """What a cancelled take of an active order may be brought back with; None – there is nothing to print."""
+    sides = stand.sides
+    quantity = sides.ours - sides.correction
+    if sides.state != "cancelled" or not sides.active or not sides.lines or quantity <= sides.shipped:
+        return None
+    # DrukArmy brings it back as a fulfilled one then, and only a request that still wants makers opens it.
+    closed = sides.shipped > 0 and row.request_state != "confirmed"
+    return DrukArmyRestore(quantity=quantity, then="closed" if closed else "work")
 
 
 async def _asked(db: AsyncSession, row: DrukArmyTake, stand: Standing) -> DrukArmyAsk | None:
@@ -323,9 +388,16 @@ async def _asked(db: AsyncSession, row: DrukArmyTake, stand: Standing) -> DrukAr
         adopt = left if left and sides.lines == 1 else None
         return DrukArmyAsk(why="cancelled" if left else "nothing_left", theirs=left, keep=False, adopt=adopt)
     if stand.status == "completed":
-        # It made what it made: only more than that, and still to ship, is news.
-        more = sides.lines and theirs > sides.ours and sides.reserved > sides.shipped
-        return DrukArmyAsk(why="reopen", theirs=theirs, keep=False, adopt=None) if more else None
+        waits = sum(parcel.quantity for parcel in await drukarmy_reports.on_the_way(db, row.da_id))
+        if sides.archived or sides.shipped + waits >= sides.reserved:
+            return None
+        # It made what it made: more than that is news, and otherwise less went there than was taken.
+        raised = sides.agreed is None or sides.reserved > sides.agreed
+        why = "reopen" if sides.lines and theirs > sides.ours and raised else "left"
+        closes = None  # DrukArmy closes only what has something shipped and is not to be made better
+        if sides.shipped and sides.state != "rejected":
+            closes = "waits" if waits else "now"
+        return DrukArmyAsk(why=why, theirs=theirs, keep=False, adopt=None, close=closes)
     decision = decide(sides)
     if decision.move is not Move.ASK and not (decision.move is Move.APPLY and row.trouble):
         return None
@@ -382,6 +454,52 @@ async def choose(
             raise _numbers_changed()
 
 
+async def close(db: AsyncSession, actor: User, project_id: int, *, reserved: int, shipped: int) -> None:
+    """Close the take of a completed order with less shipped than taken, if the numbers still are what the
+    person was shown: the rest goes back to the request, and the take stays a fulfilled one, not a cancelled."""
+    async with _pressed(db, actor, project_id) as (take_id, user, news):
+        news += _became(await drukarmy_takes.look(db, user, take_id))
+        row = await drukarmy_takes.of_take(db, take_id)
+        stand = await standing(db, row)
+        ask = await _asked(db, row, stand)
+        await db.commit()
+        if ask is None or ask.close is None or (stand.sides.reserved, stand.sides.shipped) != (reserved, shipped):
+            raise _numbers_changed()
+        if ask.close == "waits":
+            raise _refusal(
+                409,
+                "drukarmy_report_waits",
+                "A parcel of this take is still on its way to PrintArmy. Close the take once its report is there.",
+            )
+        await _send(db, user, row, {"reserved": shipped, "archived": True})
+
+
+async def restore(db: AsyncSession, actor: User, project_id: int, *, ours: int) -> None:
+    """Bring a cancelled take back with the order's quantity, if it still is what the person was shown. Only for
+    who took it: it is their promise again. DrukArmy brings back no more than was shipped, so the number goes
+    right after it; cut off between the two, a person is asked about it as about any other."""
+    await drukarmy_takes.own_take(db, actor, project_id)
+    async with _pressed(db, actor, project_id) as (take_id, user, news):
+        news += _became(await drukarmy_takes.look(db, user, take_id))
+        row = await drukarmy_takes.of_take(db, take_id)
+        stand = await standing(db, row)
+        await db.commit()
+        if (back := _restorable(row, stand)) is None or stand.sides.ours != ours:
+            raise _numbers_changed()
+
+        async def bring_back(token: str) -> None:
+            try:
+                await drukarmy.restore(token, take_id)
+            except drukarmy.AnswerLost as e:
+                logger.warning("DrukArmy: take %s: %s", take_id, e)
+
+        await drukarmy_connection.ask(db, user, bring_back)
+        if (await drukarmy_takes.look(db, user, take_id)).facts.state == "cancelled":
+            raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.")
+        logger.info("DrukArmy: user %s brought back take %s", user.id, take_id)
+        await _send(db, user, await drukarmy_takes.of_take(db, take_id), {"reserved": back.quantity, "archived": False})
+
+
 async def prolong(db: AsyncSession, actor: User, project_id: int) -> None:
     """Tell DrukArmy that a take is in work, though nothing of it is to be seen."""
     async with _pressed(db, actor, project_id) as (take_id, user, _):
@@ -396,18 +514,18 @@ async def _pressed(db: AsyncSession, actor: User, project_id: int) -> AsyncItera
     take_id, user = row.da_id, await taker(db, row)
     await db.commit()
     if user is None:
-        raise _disconnected()
+        raise disconnected()
     news: list[News] = []
     try:
-        async with drukarmy_takes.lock(take_id):
+        async with drukarmy_takes.lock_soon(take_id):
             yield take_id, user, news
-        await settle(db, take_id)
+        await settle(db, take_id, by_person=True)
     except HTTPException as e:
-        if _code(e) not in _UNCONNECTED:
+        if code_of(e) not in UNCONNECTED:
             raise
         if actor.id != user.id:
             await _ended(take_id, e)
-        raise _disconnected() from e
+        raise disconnected() from e
     finally:
         for what, facts in news:
             await drukarmy_news.tell(take_id, what, **facts)
@@ -423,7 +541,7 @@ def _numbers_changed() -> HTTPException:
     )
 
 
-def _disconnected() -> HTTPException:
+def disconnected() -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={
@@ -436,31 +554,134 @@ def _disconnected() -> HTTPException:
 # --- One take -------------------------------------------------------------------------------------
 
 
-async def settle(db: AsyncSession, take_id: int, *, facts: tuple[TakeFacts, datetime] | None = None) -> None:
-    """Read a take and carry out what its numbers ask for. ``facts`` – what a list has just said of it, and
-    when it was asked. Raises when DrukArmy does not answer or does not show it; what it or the line
-    refuses is written beside the take. Its person is told when the take is let go: a slow channel
-    holds nobody up."""
+async def settle(
+    db: AsyncSession,
+    take_id: int,
+    *,
+    facts: tuple[TakeFacts, datetime] | None = None,
+    by_person: bool = False,
+    only: int | None = None,
+) -> None:
+    """Read a take and carry out what its numbers and its parcels ask for. ``facts`` – what a list has just
+    said of it, and when it was asked. ``by_person`` – somebody waits for it: no report is sent. ``only`` – this
+    report goes and nothing else is written there. Raises when DrukArmy does not answer or does not show it;
+    what it or the line refuses is written beside the take or the report. Its person is told when the take is
+    let go: a slow channel holds nobody up."""
     news: list[News] = []
+    by_itself = only is None and not await held(db)  # what nobody pressed waits after a restore
+    await db.commit()
     try:
-        async with drukarmy_takes.lock(take_id):
-            for left in reversed(range(_READINGS)):
-                row = await drukarmy_takes.of_take(db, take_id)
-                if row is None or row.project_id is None or (user := await taker(db, row)) is None:
+        async with drukarmy_takes.lock_soon(take_id) if by_person else drukarmy_takes.lock(take_id):
+            for left in reversed(range(_READINGS + len(await drukarmy_reports.on_the_way(db, take_id)))):
+                row, parcels = await drukarmy_takes.of_take(db, take_id), await drukarmy_reports.on_the_way(db, take_id)
+                if row is None or (user := await taker(db, row)) is None:
                     await db.commit()
                     return
                 try:
-                    reading = await drukarmy_takes.look(db, user, take_id, facts)
+                    # A list asked for a moment ago says nothing of what was sent since.
+                    reading = await drukarmy_takes.look(db, user, take_id, None if parcels else facts)
                 except HTTPException as e:
                     await _read_failed(db, take_id, e)
                     raise
-                facts = None
+                fresh, facts, may_send = facts is None or bool(parcels), None, left > 0
                 news += _became(reading)
-                if not await _move(db, user, take_id, reading.facts, news, may_send=left > 0):
-                    return
+                if only is None and row.project_id is not None:
+                    ships = drukarmy_reports.ready(parcels)
+                    if await _move(db, user, take_id, reading.facts, news, may_send=may_send, ships=ships):
+                        continue
+                if by_itself and await drukarmy_reports.waybills(db, user, reading.facts, may_send=may_send):
+                    continue
+                uploads = may_send and not by_person
+                if await drukarmy_reports.advance(db, user, reading.facts, may_send=uploads, only=only):
+                    continue
+                if by_itself and await _close(db, user, take_id, reading.facts, may_send=may_send, fresh=fresh):
+                    continue
+                return
     finally:
         for what, said in news:
             await drukarmy_news.tell(take_id, what, **said)
+
+
+async def _close(db: AsyncSession, user: User, take_id: int, facts: TakeFacts, *, may_send: bool, fresh: bool) -> bool:
+    """A take that is over goes into DrukArmy's archive with its order, once, when all its parcels are there: one
+    still in work would be cancelled by that. The taken number goes with it, so only one read just now
+    (``fresh``) will do. True – the take is to be read again."""
+    row = await drukarmy_takes.of_take(db, take_id)
+    status = await db.scalar(select(Project.status).where(Project.id == row.project_id))
+    waits = bool(await drukarmy_reports.on_the_way(db, take_id))
+    over = drukarmy_shipping.over(facts.state, facts.reserved, facts.shipped)
+    closing = drukarmy_shipping.closing(status, row.closing, over=over, waits=waits)
+    if closing == "due" and facts.archived:
+        closing = "done"
+    if closing != row.closing:
+        await drukarmy_takes.note(db, take_id, closing=closing)
+    await db.commit()
+    if closing != "due" or not over or waits or not may_send:
+        return False
+    if fresh:
+        try:
+            await _send(db, user, row, {"reserved": facts.reserved, "archived": True})
+        except HTTPException as e:
+            if code_of(e) in (*_PASSING, *UNCONNECTED):
+                raise
+            logger.info("DrukArmy: take %s was not archived: %s", take_id, words_of(e))
+            return False
+    return True
+
+
+async def report(
+    db: AsyncSession, project_id: int, issue: StockIssue | None, data: DrukArmyReportIn, *, actor: User
+) -> DrukArmyReport:
+    """Write down that a dispatch note of an order is to be told to DrukArmy, in the caller's transaction."""
+    take = await drukarmy_takes.made_of(db, project_id)
+    return await drukarmy_reports.intend(db, take, issue, await product_of(db, take), data, actor=actor)
+
+
+async def report_note(db: AsyncSession, project_id: int, issue_id: int, data: DrukArmyReportIn, *, actor: User) -> int:
+    """The same for a note that is there already and has no report, whatever became of its order since."""
+    take_id = (await drukarmy_takes.made_of(db, project_id)).da_id
+    await db.commit()
+    async with drukarmy_takes.lock_soon(take_id):
+        await lock_order(db, project_id)
+        issue = await _note_of(db, project_id, issue_id)
+        take = await drukarmy_takes.made_of(db, project_id)
+        made = (await drukarmy_reports.intend(db, take, issue, await product_of(db, take), data, actor=actor)).id
+        await db.commit()
+    return made
+
+
+async def _note_of(db: AsyncSession, project_id: int | None, issue_id: int) -> StockIssue:
+    issue = await db.scalar(select(StockIssue).where(StockIssue.id == issue_id, StockIssue.project_id == project_id))
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Dispatch note not found")
+    return issue
+
+
+async def report_there(
+    db: AsyncSession, project_id: int, issue: StockIssue | None, report_id: int, *, actor: User
+) -> DrukArmyReport:
+    """A dispatch note just made is of a report that is on DrukArmy's site already, in the caller's transaction."""
+    take = await drukarmy_takes.made_of(db, project_id)
+    return await drukarmy_reports.bind(db, take, report_id, issue, await product_of(db, take), actor=actor)
+
+
+async def is_note(db: AsyncSession, report_id: int, issue_id: int, *, actor: User) -> None:
+    """The same for a note that is there already: somebody says that the parcel is one."""
+    async with drukarmy_reports.pressed(db, report_id, "there") as row:
+        take = await db.get(DrukArmyTake, row.take_id, populate_existing=True)
+        issue = await _note_of(db, take.project_id, issue_id)
+        await drukarmy_reports.bind(db, take, report_id, issue, await product_of(db, take), actor=actor)
+
+
+async def hurry(db: AsyncSession, report_id: int) -> None:
+    """Commit what a person has just decided about a report, and see to it now, beside their request."""
+    take_id = await db.scalar(
+        select(DrukArmyTake.da_id)
+        .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
+        .where(DrukArmyReport.id == report_id)
+    )
+    await db.commit()
+    sync_runtime.hurry(take_id, report_id)
 
 
 async def _files(db: AsyncSession, take_id: int) -> None:
@@ -492,15 +713,17 @@ def _became(reading: drukarmy_takes.Reading) -> list[News]:
 
 
 async def _move(
-    db: AsyncSession, user: User, take_id: int, facts: TakeFacts, news: list[News], *, may_send: bool
+    db: AsyncSession, user: User, take_id: int, facts: TakeFacts, news: list[News], *, may_send: bool, ships: bool
 ) -> bool:
     """One move by the numbers just read, and what it has to tell added to ``news``. True – DrukArmy was
-    written to, and the take is to be read again."""
+    written to, and the take is to be read again. ``ships`` – a report goes next: a larger number of ours is no
+    longer being typed then, and it goes first, for the report alone would close the take."""
     row = await drukarmy_takes.of_take(db, take_id)
     stand = await standing(db, row)
     await db.commit()
     sides, trouble, said = stand.sides, None, {}
     decision, stands = decide(sides), _seen(take_id, sides.ours).quiet
+    stands = stands or (ships and decision.move is Move.SEND and decision.there > sides.reserved)
     waits = decision.move is Move.SEND and not stands
     if decision.move is Move.SEND and stands:
         said["reserved"] = decision.there
@@ -517,9 +740,9 @@ async def _move(
             await _send(db, user, row, said)
             return True
         except HTTPException as e:
-            if _code(e) in (*_PASSING, *_UNCONNECTED):
+            if code_of(e) in (*_PASSING, *UNCONNECTED):
                 raise
-            trouble = _words(e)
+            trouble = words_of(e)
     if trouble != row.trouble:
         await drukarmy_takes.note(db, take_id, trouble=trouble)
     asks = decision.move is Move.ASK or (decision.move is Move.APPLY and trouble is not None)
@@ -624,8 +847,8 @@ async def _apply(user: User, row: DrukArmyTake, line_id: int, ours: int, quantit
             await db.rollback()
         except HTTPException as e:
             await db.rollback()
-            logger.info("DrukArmy: take %s: the line stays %s, not %s: %s", take_id, ours, quantity, _words(e))
-            return _words(e)
+            logger.info("DrukArmy: take %s: the line stays %s, not %s: %s", take_id, ours, quantity, words_of(e))
+            return words_of(e)
         else:
             logger.info("DrukArmy: take %s: order %s follows, %s now", take_id, row.project_id, quantity)
             news.append(("changed", {"was": ours, "now": quantity}))
@@ -633,25 +856,17 @@ async def _apply(user: User, row: DrukArmyTake, line_id: int, ours: int, quantit
 
 
 async def _read_failed(db: AsyncSession, take_id: int, error: HTTPException) -> None:
-    """Keep the words of a refusal its person can do something about."""
+    """Keep the words of a refusal its person can do something about, and let its reports wait."""
     await db.rollback()
-    if _code(error) not in (*_PASSING, *_UNCONNECTED):
-        await drukarmy_takes.note(db, take_id, trouble=_words(error))
+    if code_of(error) not in (*_PASSING, *UNCONNECTED):
+        await drukarmy_takes.note(db, take_id, trouble=words_of(error))
+    await drukarmy_reports.not_read(db, take_id, error)
 
 
 async def _ended(take_id: int, error: HTTPException) -> None:
     """A connection found ended is told of once: nobody is asked for with it again."""
-    if _code(error) == "drukarmy_ended":
+    if code_of(error) == "drukarmy_ended":
         await drukarmy_news.tell(take_id, "disconnected")
-
-
-def _code(error: HTTPException) -> str | None:
-    return error.detail.get("error") if isinstance(error.detail, dict) else None
-
-
-def _words(error: HTTPException) -> str:
-    detail = error.detail
-    return str(detail["message"] if isinstance(detail, dict) else detail)
 
 
 # --- By itself ---------------------------------------------------------------------------------------
@@ -667,6 +882,7 @@ class SyncRuntime:
         self._retried: set[int] = set()
         self._turn = asyncio.Lock()  # held while a pass runs
         self._task: asyncio.Task | None = None
+        self.hurried: set[asyncio.Task] = set()  # beside the passes: what somebody has just asked for
 
     def start(self) -> None:
         self.admitting, self._first = True, _monotonic() + _RETRY
@@ -677,10 +893,12 @@ class SyncRuntime:
         self.admitting = False
 
     async def quiesce_for_restore(self, timeout: float = 60.0) -> bool:
-        """Wait for the take being settled; the rest are left. False – it is still going, and so is the sync."""
+        """Wait for what is being settled; the rest is left. False – it is still going, and so is the sync."""
         was, self.admitting = self.admitting, False
         try:
             async with asyncio.timeout(timeout), self._turn:
+                if self.hurried:
+                    await asyncio.wait(self.hurried)
                 return True
         except TimeoutError:
             self.admitting = was
@@ -692,9 +910,19 @@ class SyncRuntime:
         call finds nothing to stop."""
         await self.quiesce_for_restore(_STOPS_WITHIN)
         self.close_admission()
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.wait({self._task}, timeout=5)
+        tasks = {self._task, *self.hurried} - {None}
+        for task in tasks:  # a report cut off here is looked for before it is sent again
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)
+
+    def hurry(self, take_id: int, report_id: int) -> None:
+        """Settle a take now for a report somebody has just asked for, who does not wait for it. Held after a
+        restore, that report goes and nothing else. With the runtime closed the next pass will do."""
+        if self._open():
+            task = asyncio.create_task(self._settled(take_id, pressed=report_id), name="drukarmy-report")
+            self.hurried.add(task)
+            task.add_done_callback(self.hurried.discard)
 
     async def _run(self) -> None:
         while True:
@@ -720,29 +948,53 @@ class SyncRuntime:
             for user_id in sorted(people):
                 if self._open() and _monotonic() >= self._due.setdefault(user_id, self._first):
                     self._after(user_id, await self._round(user_id))
+            await self._tell_unsent()
 
     async def _lines(self) -> set[int]:
-        """Settle the takes whose number here has just stood still for long enough. Whose takes are followed."""
+        """Settle the takes whose number here has just stood still for long enough, those with a report to send,
+        and those whose order was just closed. Whose takes are followed."""
         async with database.async_session() as db:
-            stands = [(row, (await standing(db, row)).sides) for row in await followed(db)]
+            stands = [(row, await standing(db, row)) for row in await followed(db)]
+            ship = await drukarmy_reports.due(db)
+            people = {row.user_id for row in await awaited(db)}
         for take_id in _SEEN.keys() - {row.da_id for row, _ in stands}:
             del _SEEN[take_id]
-        for row, sides in stands:
-            seen = _seen(row.da_id, sides.ours)
-            if seen.settled or not seen.quiet:
+        silent: set[int | None] = set()  # whose DrukArmy did not answer: their other parcels wait a minute more
+        for row, stand in stands:
+            seen, owed = _seen(row.da_id, stand.sides.ours), _owes_the_archive(row, stand)
+            changed = not seen.settled and seen.quiet and _asks_for_a_reading(row, stand.sides)
+            changed = changed or (owed is not None and owed != seen.closed)
+            seen.settled, seen.closed = seen.settled or seen.quiet, owed
+            ships = row.da_id in ship and row.user_id not in silent
+            if not (changed or ships) or not self._open() or await self._settled(row.da_id):
                 continue
-            seen.settled = True
-            if self._open() and _asks_for_a_reading(row, sides) and not await self._settled(row.da_id):
+            silent.add(row.user_id)
+            if changed:
                 self._due[row.user_id] = min(self._due.get(row.user_id, self._first), _monotonic() + _RETRY)
-        return {row.user_id for row, _ in stands if row.user_id is not None}
+        return (people | {row.user_id for row, _ in stands}) - {None}
+
+    async def _tell_unsent(self) -> None:
+        """Tell of the reports that do not go, each once, when everything was tried."""
+        news = []
+        async with database.async_session() as db:
+            for take_id, row in await drukarmy_reports.unsent(db):
+                reason, take = row.reason, await drukarmy_takes.of_take(db, take_id)
+                if await taker(db, take) is None:
+                    reason = words_of(disconnected())
+                note = code_for("dispatch_note", row.issue_id)
+                facts = {"note": note, "quantity": row.quantity, "reason": reason, "asks": row.state == "asking"}
+                news.append((take_id, facts))
+            await db.commit()
+        for take_id, facts in news:
+            await drukarmy_news.tell(take_id, "unsent", **facts)
 
     async def _round(self, user_id: int) -> bool:
-        """Every followed take of a person: one request for the fifty newest, one for each that is not
-        among them. False – DrukArmy did not answer."""
+        """Every followed take of a person, and those read once a day: one request for the fifty newest, one for
+        each that is not among them. False – DrukArmy did not answer."""
         async with database.async_session() as db:
             user, numbers = None, []
-            for row in await followed(db, user_id):
-                if (found := await taker(db, row)) is not None:
+            for row in [*await followed(db, user_id), *await awaited(db, user_id)]:
+                if row.da_id not in numbers and (found := await taker(db, row)) is not None:
                     user = found
                     numbers.append(row.da_id)
             if user is None:
@@ -754,7 +1006,7 @@ class SyncRuntime:
                 for number in numbers:
                     await _read_failed(db, number, e)
                 await _ended(numbers[0], e)
-                return _code(e) not in _PASSING
+                return code_of(e) not in _PASSING
         answered = True
         for number in numbers:
             if not self._open():
@@ -764,19 +1016,25 @@ class SyncRuntime:
         return answered
 
     async def _settled(
-        self, take_id: int, facts: tuple[TakeFacts, datetime] | None = None, *, files: bool = False
+        self,
+        take_id: int,
+        facts: tuple[TakeFacts, datetime] | None = None,
+        *,
+        files: bool = False,
+        pressed: int | None = None,
     ) -> bool:
-        """Settle one take, and look after its ``files``. One that fails does not hold the others; False –
-        it is worth another try soon."""
+        """Settle one take, and look after its ``files``. ``pressed`` – somebody has just asked for this report.
+        One that fails does not hold the others; False – it is worth another try soon."""
         try:
             async with database.async_session() as db:
-                await settle(db, take_id, facts=facts)
+                only = pressed if pressed is not None and await held(db) else None
+                await settle(db, take_id, facts=facts, only=only)
                 if files:
                     await _files(db, take_id)
         except HTTPException as e:
-            logger.info("DrukArmy: take %s was not settled: %s", take_id, _words(e))
+            logger.info("DrukArmy: take %s was not settled: %s", take_id, words_of(e))
             await _ended(take_id, e)
-            return _code(e) not in _PASSING
+            return code_of(e) not in _PASSING
         except Exception:
             logger.exception("DrukArmy: take %s was not settled", take_id)
         return True
@@ -796,6 +1054,14 @@ def _asks_for_a_reading(row: DrukArmyTake, sides: Sides) -> bool:
     move = decide(sides).move
     told = (row.told or {}).get("asks")
     return move in (Move.SEND, Move.REMEMBER) or (move is Move.ASK and told != [sides.ours, sides.reserved])
+
+
+def _owes_the_archive(row: DrukArmyTake, stand: Standing) -> tuple[str | None, bool] | None:
+    """What of a take's way into the archive is to be seen to now: its order was closed since, or it is over."""
+    sides = stand.sides
+    over = drukarmy_shipping.over(sides.state, sides.reserved, sides.shipped)
+    since = row.closing is None and stand.status in ("completed", "cancelled")
+    return (row.closing, over) if since or (row.closing == "due" and over) else None
 
 
 sync_runtime = SyncRuntime()

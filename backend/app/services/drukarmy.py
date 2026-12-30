@@ -1,4 +1,5 @@
-"""DrukArmy client: connecting an account, asking whose it is, reading print requests, taking them.
+"""DrukArmy client: connecting an account, asking whose it is, reading print requests, taking them,
+reporting what was shipped.
 
 DrukArmy (https://drukarmy.org.ua) is a Ukrainian volunteer 3D-printing community. BamDude is a
 public client of its OAuth 2.0 device authorization grant (RFC 8628): no secret, no redirect URL.
@@ -19,6 +20,9 @@ What this module knows of DrukArmy's rules; what to do about them is
 - A "manage" scope lets in to what the "read" one of the same resource does.
 - Taking a request twice makes two takes. ``AnswerLost`` is the only failure after which a take may
   exist; whoever gets it reads the person's takes before sending another.
+- A report of a parcel is as little repeatable as a take. Its waybill lives in two places there: the
+  report's own number and a list of numbers. A number in either is taken for every report of the
+  request, and a saved number of the report comes back into its list.
 - Pictures and files are presigned storage links, signed anew in every answer, or an address of
   DrukArmy's own file door, which wants a person signed in to its site: no token of ours opens it.
 - Revoking by the refresh token closes the connection for every BamDude that shares it (DrukArmy
@@ -32,13 +36,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -58,6 +62,8 @@ DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # DrukArmy's Cloudflare lets a client past its browser check by this name: it must start with "BamDude/".
 USER_AGENT = f"BamDude/{APP_VERSION}"
 TIMEOUT = 15.0
+# A report carries up to ten photos, over a farm's line.
+_REPORT_TIMEOUT = httpx.Timeout(300.0, connect=TIMEOUT, pool=TIMEOUT)
 
 # DrukArmy's ``OAUTH_REFRESH_TOKEN_TTL``, counted from the pairing. A hint for the person only:
 # whether the connection still works is decided by DrukArmy's answer to a refresh.
@@ -77,6 +83,7 @@ _FILE_CHUNK = 1024 * 1024
 _PER_PAGE = 50
 _MAX_PAGES = 100
 _STORAGE_HOST = ".digitaloceanspaces.com"
+_MAX_SAID = 300
 
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
 
@@ -137,14 +144,18 @@ class RefusedFor(StrEnum):
     LIMIT = "limit"  # too many requests taken at once
     NOT_ALLOWED = "not_allowed"  # shown to the account, which may not take it
     CHANGE = "change"  # a number of a take it does not accept
+    WAYBILL_TAKEN = "waybill_taken"  # another parcel of the same request has this number
+    REPORT = "report"  # anything else in a report it does not accept
 
 
 class RequestsRefused(DrukArmyError):
-    """DrukArmy does not show or give its requests, with a reason the person can act on."""
+    """DrukArmy does not show or give its requests, with a reason the person can act on. ``said`` –
+    its own words about a report, for the person only: they are no part of the message, which is logged."""
 
-    def __init__(self, call: str, reason: RefusedFor):
+    def __init__(self, call: str, reason: RefusedFor, said: str | None = None):
         super().__init__(f"{call}: refused ({reason})")
         self.reason = reason
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,12 @@ class Tokens:
     access: str = field(repr=False)
     refresh: str = field(repr=False)
     expires_in: int
+
+
+@dataclass(frozen=True)
+class Waybill:
+    entry: str  # its id in the report's list of numbers
+    number: str
 
 
 @dataclass(frozen=True)
@@ -187,6 +204,8 @@ async def _send(
     form: dict[str, str] | None = None,
     params: dict[str, str] | None = None,
     token: str | None = None,
+    files: Sequence[tuple[str, tuple[str, IO[bytes], str]]] | None = None,
+    timeout: float | httpx.Timeout = TIMEOUT,
 ) -> httpx.Response:
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if token:
@@ -197,9 +216,10 @@ async def _send(
             method,
             f"{API_BASE}{path}",
             data=form,
+            files=files,
             params=params,
             headers=headers,
-            timeout=TIMEOUT,
+            timeout=timeout,
             follow_redirects=False,
         )
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
@@ -384,10 +404,23 @@ async def _holds(access_token: str, scope: str) -> bool:
     return bool({scope, scope.replace("read:", "manage:")} & set(held.split()))
 
 
-def _field_codes(resp: httpx.Response) -> set[str]:
+def _field_errors(resp: httpx.Response) -> list[dict[str, Any]]:
     fields = _error(resp).get("fields")
     entries = [e for value in fields.values() if isinstance(value, list) for e in value] if _is_dict(fields) else []
-    return {e["code"] for e in entries if _is_dict(e) and isinstance(e.get("code"), str)}
+    return [e for e in entries if _is_dict(e)]
+
+
+def _field_codes(resp: httpx.Response) -> set[str]:
+    return {e["code"] for e in _field_errors(resp) if isinstance(e.get("code"), str)}
+
+
+def _said(resp: httpx.Response) -> str | None:
+    """Their own words about what is wrong."""
+    for error in (*_field_errors(resp), _error(resp)):
+        message = error.get("message")
+        if isinstance(message, str) and message.strip():
+            return message[:_MAX_SAID]
+    return None
 
 
 def _is_dict(value: object) -> bool:
@@ -446,11 +479,13 @@ async def _why_not_taken(access_token: str, request_id: int) -> RefusedFor:
     return RefusedFor.FULL if full else RefusedFor.NOT_ALLOWED
 
 
-async def refuse(access_token: str, take_id: int) -> None:
-    """Give back what is not shipped of a take. One that is over already is ``GONE``, like one that is
-    not this person's: the take itself tells them apart, and an ``AnswerLost`` from what was done."""
+async def refuse(access_token: str, take_id: int, *, archive: bool = False) -> None:
+    """Give back what is not shipped of a take, and put it into their archive if it is ``archive``. One that
+    is over already is ``GONE``, like one that is not this person's: the take itself tells them apart, and an
+    ``AnswerLost`` from what was done."""
     call = "refusal"
-    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", token=access_token)
+    form = {"archived": "true"} if archive else None
+    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/cancel", form=form, token=access_token)
     await _written(call, resp, access_token)
 
 
@@ -505,6 +540,115 @@ async def take_by_id(access_token: str, take_id: int) -> dict[str, Any]:
     return await _read_requests(
         "one take", f"/api/fulfillment_requests/{take_id}", access_token, not_found=RefusedFor.GONE
     )
+
+
+async def restore(access_token: str, take_id: int) -> None:
+    """Bring a cancelled take back, with as many taken as were shipped. One that is not cancelled is
+    ``GONE``, like one that is not this person's."""
+    call = "restoring"
+    resp = await _send(call, "POST", f"/api/fulfillment_requests/{take_id}/restore", token=access_token)
+    await _written(call, resp, access_token)
+
+
+# --- Parcels -------------------------------------------------------------------
+
+
+async def send_report(
+    access_token: str,
+    take_id: int,
+    *,
+    quantity: int,
+    method: str,
+    waybill: str | None,
+    comment: str | None,
+    photos: Sequence[Path],
+) -> int:
+    """Report a parcel with its photos; the report's number.
+
+    Sent once. ``AnswerLost`` means that it may be there: the caller reads the take before it sends
+    another. ``OSError`` – a photo that could not be opened, and nothing was sent."""
+    call = "sending a report"
+    said = {"ttn": waybill, "fulfillment_request_comment": comment}
+    form = {
+        "fulfillment_request_id": str(take_id),
+        "quantity_sent": str(quantity),
+        "shipping_method": method,
+        **{name: value for name, value in said.items() if value},
+    }
+    files = await asyncio.to_thread(_opened, photos)
+    try:
+        resp = await _send(
+            call,
+            "POST",
+            "/api/fulfillment_reports",
+            form=form,
+            files=[
+                ("images[][file]", (path.name, file, "image/jpeg")) for path, file in zip(photos, files, strict=True)
+            ],
+            token=access_token,
+            timeout=_REPORT_TIMEOUT,
+        )
+    finally:
+        for file in files:
+            file.close()
+    await _reported(call, resp, access_token)
+    number = _body(resp).get("id")
+    if isinstance(number, bool) or not isinstance(number, int):
+        raise AnswerLost(f"{call}: answered {resp.status_code} without a number")
+    return number
+
+
+def _opened(paths: Iterable[Path]) -> list[IO[bytes]]:
+    files: list[IO[bytes]] = []
+    try:
+        for path in paths:
+            files.append(path.open("rb"))
+    except OSError:
+        for file in files:
+            file.close()
+        raise
+    return files
+
+
+async def _reported(call: str, resp: httpx.Response, access_token: str) -> None:
+    """What the answer to a write on a report says; nothing – it was carried out."""
+    if resp.status_code == 408:
+        raise AnswerLost(f"{call}: answered 408")
+    if resp.status_code == 403 and _code(resp) == "forbidden":
+        raise RequestsRefused(call, RefusedFor.NO_ACCESS)
+    if resp.is_client_error and resp.status_code not in (401, 403, 404, 429) and _code(resp) != "insufficient_scope":
+        taken = "taken_for_shipment" in _field_codes(resp)
+        raise RequestsRefused(call, RefusedFor.WAYBILL_TAKEN if taken else RefusedFor.REPORT, _said(resp))
+    await _written(call, resp, access_token)
+
+
+async def change_report(access_token: str, number: int, *, waybill: str) -> None:
+    """Set the number of a report's waybill; "" clears it. The one it had stays in its list."""
+    call = "changing a report"
+    resp = await _send(call, "PUT", f"/api/fulfillment_reports/{number}", form={"ttn": waybill}, token=access_token)
+    await _reported(call, resp, access_token)
+
+
+async def waybills(access_token: str, number: int) -> list[Waybill]:
+    """The list of numbers of a report; its own number may be missing from it."""
+    rows = await _every_page(
+        "waybills", f"/api/fulfillment_reports/{number}/trackings", access_token, {}, not_found=RefusedFor.GONE
+    )
+    return [
+        Waybill(str(row["id"]), row["number"]) for row in rows if row.get("id") and isinstance(row.get("number"), str)
+    ]
+
+
+async def drop_waybill(access_token: str, number: int, entry: str) -> None:
+    """Take a number out of a report's list; one that is not there is dropped already."""
+    call = "dropping a waybill"
+    path = f"/api/fulfillment_reports/{number}/trackings/{quote(entry, safe='')}"
+    resp = await _send(call, "DELETE", path, token=access_token)
+    try:
+        await _written(call, resp, access_token)
+    except RequestsRefused as e:
+        if e.reason is not RefusedFor.GONE:
+            raise
 
 
 async def report(access_token: str, number: int) -> dict[str, Any]:

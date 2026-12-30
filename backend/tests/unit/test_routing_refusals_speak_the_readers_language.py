@@ -165,6 +165,7 @@ _STORED = {
     ("backend/app/services/label_sender.py", "interrupted_text"): "a network label job's stored failure",
     ("backend/app/services/background_dispatch.py", "_in_system_language"): "one broadcast for every viewer",
     ("backend/app/services/notification_service.py", "NotificationService.on_queue_job_failed"): "a notification",
+    ("backend/app/services/drukarmy_news.py", "_words"): "a notification",
 }
 
 

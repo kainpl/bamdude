@@ -19,19 +19,34 @@
     GET  /drukarmy/orders/{id}        what an order knows of its request; null for an ordinary one
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
+    POST /drukarmy/orders/{id}/close     close the take of a completed order with less shipped than taken
+    POST /drukarmy/orders/{id}/restore   bring its cancelled take back
     POST /drukarmy/orders/{id}/files  load what is missing of its files
+    GET  /drukarmy/orders/{id}/recipient  who its parcel goes to, asked of DrukArmy and kept nowhere
+    POST /drukarmy/orders/{id}/reports  report a dispatch note of it that has no report
+    POST /drukarmy/reports/{id}/retry   send a report that did not go once more
+    POST /drukarmy/reports/{id}/change  send it with what is said now
+    POST /drukarmy/reports/{id}/drop    leave its dispatch note without a report
+    POST /drukarmy/reports/{id}/answer  is the report made on the site this one
+    POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
+    GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
+    POST /drukarmy/orders/{id}/photos  add one
+    GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
+    DELETE /drukarmy/photos/{id}      one no report is waiting for
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
-``services/drukarmy_folders``'s and ``services/drukarmy_takes``'s.
+``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_reports``'s and
+``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.routes._workshop_rights import GATES
@@ -49,6 +64,8 @@ from backend.app.core.permissions import Permission
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
+    DrukArmyBringBack,
+    DrukArmyClose,
     DrukArmyDecision,
     DrukArmyDisconnectResponse,
     DrukArmyFolderChoice,
@@ -57,7 +74,9 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
+    DrukArmyPhotoOut,
     DrukArmyPollResponse,
+    DrukArmyRecipient,
     DrukArmyRequestDetail,
     DrukArmyRequestFilters,
     DrukArmyRequestPage,
@@ -68,10 +87,21 @@ from backend.app.schemas.drukarmy import (
     DrukArmyTakeOut,
     DrukArmyUnorderedTake,
 )
+from backend.app.schemas.drukarmy_report import (
+    DrukArmyNoteOfSite,
+    DrukArmyNoteReport,
+    DrukArmyReportAnswer,
+    DrukArmyReportChange,
+    DrukArmyReportRef,
+)
 from backend.app.services import (
     drukarmy_catalog,
     drukarmy_connection,
     drukarmy_folders,
+    drukarmy_parcels,
+    drukarmy_photos,
+    drukarmy_recipient,
+    drukarmy_reports,
     drukarmy_requests,
     drukarmy_sync,
     drukarmy_takes,
@@ -274,8 +304,9 @@ async def take_request(
 
 @router.get("/takes", response_model=list[DrukArmyUnorderedTake])
 async def list_unordered(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
-    """What this person took – here or on DrukArmy's site – and has no order for."""
-    return await drukarmy_takes.unordered(db, user)
+    """What this person took – here or on DrukArmy's site – and has no order for, with the parcels of such takes
+    that are not reported yet."""
+    return await drukarmy_parcels.strip(db, user)
 
 
 @router.post("/takes/{take_id}/order", response_model=DrukArmyTakeOut)
@@ -330,7 +361,12 @@ async def read_order(
     if await drukarmy_sync.held(db):  # whose account it is may be a question to DrukArmy as well
         await drukarmy_takes.taken_by(db, user.id, project_id)
     else:
-        await drukarmy_sync.settle(db, await drukarmy_takes.own_take(db, user, project_id))
+        take_id = await drukarmy_takes.own_take(db, user, project_id)
+        try:
+            await drukarmy_sync.settle(db, take_id, by_person=True)
+        except HTTPException as e:
+            if drukarmy_connection.code_of(e) != "drukarmy_busy":  # its photos are going there now
+                raise
     return await _block(request, db, project_id, user)
 
 
@@ -365,6 +401,33 @@ async def prolong_take(
     return await _block(request, db, project_id, user)
 
 
+@router.post("/orders/{project_id}/close", response_model=DrukArmyOrder | None)
+async def close_take(
+    project_id: Number,
+    shown: DrukArmyClose,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_changer),
+):
+    """Close the take of a completed order with what was shipped: the rest goes back to the request."""
+    await drukarmy_sync.close(db, user, project_id, reserved=shown.reserved, shipped=shown.shipped)
+    return await _block(request, db, project_id, user)
+
+
+@router.post("/orders/{project_id}/restore", response_model=DrukArmyOrder | None)
+async def restore_take(
+    project_id: Number,
+    shown: DrukArmyBringBack,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
+):
+    """Bring the order's cancelled take back with the order's quantity. Only for who took the request."""
+    user = _a_person(current_user)
+    await drukarmy_sync.restore(db, user, project_id, ours=shown.ours)
+    return await _block(request, db, project_id, user)
+
+
 async def _loader(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -386,6 +449,137 @@ async def load_order_files(
     authority = await request_authority(request, actor.user)
     await drukarmy_takes.load_files(db, actor, project_id, authority=authority, newer=newer)
     return await _block(request, db, project_id, actor.user)
+
+
+# --- Its parcels ----------------------------------------------------------------------
+
+
+async def _shipper(
+    current_user: User | None = RequirePermission(
+        Permission.ORDERS_READ, Permission.ORDERS_UPDATE, Permission.STOCK_MOVE
+    ),
+) -> User:
+    """Whoever may issue the order's goods, not only who took the request."""
+    return _a_person(current_user)
+
+
+@router.get("/orders/{project_id}/recipient", response_model=DrukArmyRecipient | None)
+async def get_recipient(
+    project_id: Number,
+    response: Response,
+    pressed: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(_shipper),
+):
+    """Who the parcel goes to, for the window that issues the goods; null – DrukArmy does not say. ``pressed`` –
+    somebody asked for it by a button: held after a restore, it is not read otherwise."""
+    response.headers["Cache-Control"] = "no-store"
+    return await drukarmy_recipient.of_order(db, project_id, pressed=pressed)
+
+
+@router.post("/orders/{project_id}/reports", response_model=DrukArmyReportRef)
+async def report_note(
+    project_id: Number, wanted: DrukArmyNoteReport, db: AsyncSession = Depends(get_db), user: User = Depends(_shipper)
+):
+    """Report a dispatch note that has no report, or one that was not to have it."""
+    report_id = await drukarmy_sync.report_note(db, project_id, wanted.issue_id, wanted, actor=user)
+    await drukarmy_sync.hurry(db, report_id)
+    return DrukArmyReportRef(report_id=report_id)
+
+
+@router.post("/reports/{report_id}/retry", status_code=204)
+async def retry_report(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Send a report that did not go once more, as it is."""
+    await drukarmy_reports.retry(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/change", status_code=204)
+async def change_report(
+    report_id: Number, wanted: DrukArmyReportChange, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """Send it with what is said now; ``waybill`` corrects the dispatch note as well."""
+    await drukarmy_reports.change(db, report_id, wanted)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/without-waybill", status_code=204)
+async def send_without_waybill(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Send it with the waybill in the comment only: PrintArmy has the number in another report."""
+    await drukarmy_reports.without_waybill(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/drop", status_code=204)
+async def drop_report(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Leave its dispatch note without a report; the ones after it go on."""
+    await drukarmy_reports.drop(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/answer", status_code=204)
+async def answer_report(
+    report_id: Number, said: DrukArmyReportAnswer, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """Whether the report made on PrintArmy's site is this one: if not, this one is sent."""
+    await drukarmy_reports.answer(db, report_id, said)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+@router.post("/reports/{report_id}/note", status_code=204)
+async def note_of_report(
+    report_id: Number, said: DrukArmyNoteOfSite, db: AsyncSession = Depends(get_db), user: User = Depends(_shipper)
+):
+    """The parcel reported on PrintArmy's site is this dispatch note: nothing is sent, and their waybills are
+    kept as one from now on."""
+    await drukarmy_sync.is_note(db, report_id, said.issue_id, actor=user)
+    await drukarmy_sync.hurry(db, report_id)
+
+
+# --- The photos of the batch --------------------------------------------------------
+
+
+@router.get("/orders/{project_id}/photos", response_model=list[DrukArmyPhotoOut])
+async def list_photos(
+    project_id: Number,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    _a_person(current_user)
+    return await drukarmy_photos.of_order(db, project_id)
+
+
+@router.post("/orders/{project_id}/photos", response_model=DrukArmyPhotoOut, status_code=201)
+async def add_photo(
+    project_id: Number,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_shipper),
+):
+    """Add a photo (PNG, JPEG or WebP); what is kept says nothing of where it was taken."""
+    return await drukarmy_photos.add(db, project_id, file, user)
+
+
+@router.delete("/photos/{photo_id}", status_code=204)
+async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    await drukarmy_photos.delete(db, photo_id)
+
+
+@router.get("/photos/{photo_id}")
+async def get_photo(
+    photo_id: Number,
+    small: bool = False,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(require_media_permission(Permission.ORDERS_READ)),
+):
+    """A photo by a media token (``<img>``) or the headers. It never changes and its number is not given
+    again, so the browser may keep it."""
+    _a_person(current_user)
+    path = drukarmy_photos.file_of(await drukarmy_photos.shown(db, photo_id), small=small)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found")
+    headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
+    return FileResponse(str(path), media_type="image/jpeg", headers=headers)
 
 
 @router.get("/pictures/{key}")

@@ -130,6 +130,7 @@ async def test_actual_stack_and_route_inventory(newline):
         ("PUT", "/products/{product_id}/cover-image"),
         ("DELETE", "/products/{product_id}/cover-image"),
         ("PUT", "/product-parts/{part_id}/image"),
+        ("DELETE", "/drukarmy/photos/{photo_id}"),
     }
     assert not installed.intersection(writes)
     classes = [middleware.cls for middleware in app.user_middleware]
@@ -147,6 +148,7 @@ async def test_actual_stack_and_route_inventory(newline):
         ("PUT", "/products/1/cover-image"),
         ("DELETE", "/products/1/cover-image"),
         ("PUT", "/product-parts/1/image"),
+        ("DELETE", "/drukarmy/photos/1"),
     ],
 )
 async def test_non_media_write_paths_keep_strict_explicit_key_selection(async_client, method, path):

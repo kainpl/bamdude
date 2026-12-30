@@ -5,13 +5,20 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../../../utils';
 import { api, ApiError } from '../../../../api/client';
-import type { CancelPreview } from '../../../../api/client';
+import type { CancelPreview, DrukArmyOrder } from '../../../../api/client';
 import { CancelOrderDialog } from '../../../../components/projects/orderActions/CancelOrderDialog';
 import type { OrderRef } from '../../../../components/projects/orderActions/orderRef';
+import { ORDER as BLOCK, SHIPMENT } from '../../../fixtures/drukarmy';
 import { makeOrder } from '../../../fixtures/orderDetail';
+
+const auth = vi.hoisted(() => ({ denied: new Set<string>() }));
+vi.mock('../../../../contexts/AuthContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../contexts/AuthContext')>();
+  return { ...actual, useAuth: () => ({ ...actual.useAuth(), hasPermission: (right: string) => !auth.denied.has(right) }) };
+});
 
 const ORDER = { id: 1, code: 'OR-0001', name: 'Ten flasks', status: 'active', bankable_surplus: 0 } as OrderRef;
 const PRINTED: CancelPreview = {
@@ -37,6 +44,7 @@ const ready = () => waitFor(() => expect(primary()).toBeEnabled());
 describe('CancelOrderDialog', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    auth.denied = new Set();
     onClose.mockReset();
   });
 
@@ -197,9 +205,143 @@ describe('CancelOrderDialog', () => {
     await waitFor(() => expect(sent).toHaveBeenLastCalledWith(1, { status: 'cancelled', prints_to_stock: false }));
   });
 
-  it('reminds of the PrintArmy request the order was made for', async () => {
-    shows();
-    open({ drukarmy_request_id: 57474 });
-    expect(await screen.findByText(/If the PrintArmy request is still yours/)).toBeInTheDocument();
+  describe('of a PrintArmy request', () => {
+    const REFUSE = 'Give the request back to PrintArmy';
+    const stands = (take: Partial<DrukArmyOrder['take']> = {}, over: Partial<DrukArmyOrder> = {}): DrukArmyOrder => ({
+      ...BLOCK,
+      ...over,
+      take: { ...BLOCK.take, ...take },
+    });
+    const reads = (...answers: (DrukArmyOrder | null)[]) =>
+      vi.spyOn(api, 'drukarmyOrder').mockImplementation(async () => (answers.length > 1 ? answers.shift()! : answers[0]));
+    const refuses = () => vi.spyOn(api, 'drukarmyRefuse').mockResolvedValue(undefined);
+    const box = () => screen.findByRole('checkbox', { name: REFUSE });
+    const start = () => open({ drukarmy_request_id: 57474 });
+
+    it('gives it back first, then cancels: both boxes are ticked at first', async () => {
+      const calls: string[] = [];
+      refuses().mockImplementation(async () => void calls.push('refuse'));
+      update().mockImplementation(async () => {
+        calls.push('cancel');
+        return makeOrder({ id: 1, status: 'cancelled' });
+      });
+      shows();
+      reads(stands());
+      start();
+      expect(await box()).toBeChecked();
+      expect(await give()).toBeChecked();
+      expect(await box()).toHaveAccessibleDescription('15 not shipped yet go back to the request, and the take goes to the archive there.');
+      fireEvent.click(primary());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(calls).toEqual(['refuse', 'cancel']);
+      expect(api.drukarmyRefuse).toHaveBeenCalledWith(900);
+    });
+
+    it('leaves it to its person without the tick, and says where it will be', async () => {
+      const refused = refuses();
+      const sent = update();
+      shows();
+      reads(stands());
+      start();
+      fireEvent.click(await box());
+      expect(await box()).toHaveAccessibleDescription('The take stays yours, and stands among those without an order.');
+      fireEvent.click(primary());
+      await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      expect(refused).not.toHaveBeenCalled();
+    });
+
+    it('leaves the order as it was when it was not given back, and the tick can be taken off', async () => {
+      refuses().mockRejectedValue(new ApiError('PrintArmy did not answer. Try again later.', 502, 'drukarmy_unreachable'));
+      const sent = update();
+      shows();
+      reads(stands());
+      start();
+      await box();
+      fireEvent.click(primary());
+      expect(await screen.findByText('PrintArmy did not answer. Try again later.')).toBeInTheDocument();
+      expect(sent).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.click(await box());
+      fireEvent.click(primary());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(sent).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not given back twice when only the cancel was refused', async () => {
+      const refused = refuses();
+      const sent = update().mockRejectedValueOnce(new ApiError('Busy', 409));
+      shows();
+      reads(stands(), stands({ state: 'cancelled', can_refuse: false }));
+      start();
+      await box();
+      fireEvent.click(primary());
+      await screen.findByText('Busy');
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: REFUSE })).toBeNull());
+      fireEvent.click(primary());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect([refused.mock.calls.length, sent.mock.calls.length]).toEqual([1, 2]);
+    });
+
+    it('says how much of it is still on its way', async () => {
+      shows();
+      reads(stands({}, { shipments: [{ ...SHIPMENT, state: 'waiting', quantity: 4 }, SHIPMENT] }));
+      start();
+      expect(await box()).toHaveAccessibleDescription(
+        '11 not shipped yet go back to the request, and the take goes to the archive there. A report of 4 pcs is still on its way: PrintArmy counts it all the same.',
+      );
+    });
+
+    it.each(['refused', 'asking'] as const)('counts no parcel that is %s: it does not go by itself', async (state) => {
+      shows();
+      reads(stands({}, { shipments: [{ ...SHIPMENT, state, quantity: 4 }] }));
+      start();
+      expect(await box()).toHaveAccessibleDescription('15 not shipped yet go back to the request, and the take goes to the archive there.');
+    });
+
+    it.each<[string, Partial<DrukArmyOrder['take']>, Partial<DrukArmyOrder>, string | null, string]>([
+      ['of a colleague', { can_refuse: false }, { mine: false }, null, 'Only ira can give it back: they took it.'],
+      ['of somebody who is gone', { can_refuse: false }, { mine: false, taken_by: null }, null, 'Whoever took it is gone from BamDude, so it can only be given back on the PrintArmy site.'],
+      ['with the connection ended', { connected: false }, {}, null, 'Connect PrintArmy again in Settings to give it back.'],
+      ['without the right', {}, {}, 'drukarmy:auth', 'You may not use PrintArmy here, so you cannot give it back.'],
+    ])('is a box nobody can tick %s, with the reason', async (_when, take, over, denied, words) => {
+      if (denied) auth.denied = new Set([denied]);
+      const refused = refuses();
+      const sent = update();
+      shows();
+      reads(stands(take, over));
+      start();
+      expect(await box()).toBeDisabled();
+      expect(await box()).not.toBeChecked();
+      expect(await box()).toHaveAccessibleDescription(words);
+      fireEvent.click(primary());
+      await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      expect(refused).not.toHaveBeenCalled();
+    });
+
+    it.each(['fulfilled', 'cancelled'])('has no box when its take is over: %s', async (state) => {
+      shows();
+      reads(stands({ state, can_refuse: false }));
+      start();
+      await give();
+      await ready();
+      expect(screen.queryByRole('checkbox', { name: REFUSE })).toBeNull();
+    });
+
+    it('waits for its state, and is cancelled all the same when that cannot be read', async () => {
+      let fail!: (reason: Error) => void;
+      const read = vi.spyOn(api, 'drukarmyOrder').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+      const sent = update();
+      shows();
+      start();
+      await give();
+      expect(primary()).toBeDisabled();
+      await act(async () => fail(new ApiError('Something broke', 500)));
+      await ready();
+      const note = screen.getByText(/^It could not be read how the PrintArmy request stands\./).parentElement!;
+      read.mockResolvedValue(stands());
+      fireEvent.click(within(note).getByRole('button', { name: 'Retry' }));
+      expect(await box()).toBeChecked();
+      expect(sent).not.toHaveBeenCalled();
+    });
   });
 });

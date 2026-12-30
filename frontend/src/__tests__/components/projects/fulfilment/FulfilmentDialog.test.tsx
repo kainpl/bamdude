@@ -15,6 +15,7 @@ import {
   withoutWriteOffs,
   writingOff,
 } from '../../../../components/projects/fulfilment/fulfilmentState';
+import { NOTHING_SEEN } from '../../../fixtures/fulfilment';
 
 const REF: OrderRef = { id: 5, code: 'OR-0005', name: 'Pipes', status: 'active', customer_name: 'ACME', bankable_surplus: 0, due_date: null };
 
@@ -23,7 +24,9 @@ const state: FulfilmentState = {
   lines: [
     {
       line_id: 7,
+      product_id: 1,
       product_name: 'Pipe',
+      over: 0,
       mode: 'product',
       ordered: 10,
       from_finished: 2,
@@ -39,7 +42,9 @@ const state: FulfilmentState = {
     },
     {
       line_id: 8,
+      product_id: 2,
       product_name: 'Lamp',
+      over: 0,
       mode: 'parts',
       ordered: 5,
       from_finished: 0,
@@ -67,6 +72,7 @@ const state: FulfilmentState = {
   closes_to_stock: false,
   can_complete: false,
   recipient: { name: 'Ivan', phone: '+380501112233', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
+  seen: NOTHING_SEEN,
 };
 
 describe('fulfilmentState', () => {
@@ -177,6 +183,7 @@ describe('FulfilmentDialog', () => {
         note: null,
         complete: false,
         write_off_note: null,
+        seen: { issue_id: 0, write_off_id: 0 },
       }),
     );
     // spec workshop-dispatch-notes, rule 24: the issue made DN-0012 — say so before closing.

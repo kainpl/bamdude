@@ -33,7 +33,8 @@ import asyncio
 import logging
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, NoReturn
@@ -45,8 +46,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.i18n import current_language
 from backend.app.models.customer import Customer
-from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyTake, DrukArmyVariant
+from backend.app.models.drukarmy import (
+    FINISHED_REPORTS,
+    DrukArmyProduct,
+    DrukArmyProductFile,
+    DrukArmyReport,
+    DrukArmyTake,
+    DrukArmyVariant,
+)
 from backend.app.models.library import LibraryFile, LibraryFolder
+from backend.app.models.product import Product
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
@@ -59,6 +68,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrderTake,
     DrukArmyOwnTake,
     DrukArmyTakeOut,
+    DrukArmyText,
     DrukArmyUnorderedTake,
 )
 from backend.app.schemas.product import PartPrintParams
@@ -70,6 +80,7 @@ from backend.app.services import (
     drukarmy_connection,
     drukarmy_files,
     drukarmy_folders,
+    drukarmy_shipping,
     finished_stock,
     line_intake,
     order_journal,
@@ -103,6 +114,8 @@ _PRIORITIES = {"low": "low", "high": "high", "urgent": "urgent"}  # their medium
 OVER = ("cancelled", "fulfilled")
 # A write whose answer was lost may still be carried out for so long.
 _LANDS_WITHIN = timedelta(hours=1)
+# The photos of a parcel go for minutes; whoever presses something meanwhile waits so many seconds.
+_PATIENCE = 20.0
 
 # Who is taking what right now, in this process: (person, request).
 _RUNNING: set[tuple[int, int]] = set()
@@ -126,6 +139,22 @@ def lock(take_id: int) -> asyncio.Lock:
     return _LOCKS.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary()).setdefault(
         take_id, asyncio.Lock()
     )
+
+
+@asynccontextmanager
+async def lock_soon(take_id: int) -> AsyncIterator[None]:
+    """The same for a person, who is told when it takes long. With no transaction open."""
+    mine = lock(take_id)
+    try:
+        await asyncio.wait_for(mine.acquire(), _PATIENCE)
+    except TimeoutError:
+        raise _refusal(
+            409, "drukarmy_busy", "BamDude is sending PrintArmy a parcel of this take. Try again in a minute."
+        ) from None
+    try:
+        yield
+    finally:
+        mine.release()
 
 
 # --- Taking ------------------------------------------------------------------------------
@@ -313,11 +342,16 @@ async def _forget(db: AsyncSession, intent_id: int) -> None:
 # --- What is taken and has no order -----------------------------------------------------------
 
 
-async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
+async def unordered(
+    db: AsyncSession, user: User, *, also: Mapping[int, DrukArmyTake] | None = None
+) -> list[DrukArmyUnorderedTake]:
     """The person's takes with something left to ship and no live order here, wherever they were taken.
-    It only reads: an open intent is the next press's to close."""
-    left = [t for t in await _shown(db, user, archived=False) if _is_open(t)]
+    It only reads: an open intent is the next press's to close. ``also`` – these too, by their numbers, whatever
+    became of them; one DrukArmy does not list any more is told of by what is kept."""
+    also = also or {}
+    left = [t for t in await _shown(db, user, archived=False) if _is_open(t) or t.take_id in also]
     ordered = await _orders_of(db, left)
+    listed = {t.take_id for t in left}
     return [
         DrukArmyUnorderedTake(
             take_id=t.take_id,
@@ -330,10 +364,52 @@ async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]
             minimum=t.minimum,
             deadline=t.deadline,
             materials=list(t.materials.values()),
+            can_order=_is_open(t),
+            can_refuse=_is_left(t),
         )
         for t in left
         if t.take_id not in ordered
-    ]
+    ] + [await _as_kept(db, row) for number, row in also.items() if number not in listed]
+
+
+async def _as_kept(db: AsyncSession, row: DrukArmyTake) -> DrukArmyUnorderedTake:
+    made = await db.execute(
+        select(DrukArmyProduct.code, Product.name)
+        .outerjoin(Product, Product.id == DrukArmyProduct.product_id)
+        .where(DrukArmyProduct.id == product_there(row))
+    )
+    code, name = made.tuples().first() or ("", None)
+    variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+    return DrukArmyUnorderedTake(
+        take_id=row.da_id,
+        request_id=row.request_id,
+        code=code,
+        name=DrukArmyText(uk=name),
+        options=_options_of(variant),
+        reserved=row.reserved or 0,
+        shipped=row.shipped or 0,
+        minimum=None,
+        deadline=None,
+        materials=[],
+        can_order=False,
+        can_refuse=False,
+    )
+
+
+def _options_of(variant: DrukArmyVariant | None) -> list[DrukArmyOption]:
+    return [DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()]
+
+
+def product_there(row: DrukArmyTake):
+    """Which of DrukArmy's products (its row here) a take is of, by its files or its variant, as a part of a query;
+    None – neither was shown."""
+    if row.files:
+        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
+    elif row.da_variant_id is not None:
+        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
+    else:
+        return None
+    return made.scalar_subquery()
 
 
 def _is_left(facts: TakeFacts) -> bool:
@@ -359,10 +435,17 @@ async def _orders_of(db: AsyncSession, shown: Iterable[TakeFacts]) -> dict[int, 
 
 async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     """Give back what is not shipped of a take. Safe to repeat: whatever DrukArmy answered, the take
-    itself tells what became of it."""
-    async with lock(take_id):
+    itself tells what became of it. With no live order it has nothing to wait for, and goes to their archive
+    as well; an order closes its take itself (``drukarmy_sync``)."""
+    await db.commit()
+    async with lock_soon(take_id):
         await _same_account(db, user, await of_take(db, take_id))
-        facts = await _refuse(db, user, take_id)
+        live = await db.scalar(
+            select(Project.id)
+            .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
+            .where(DrukArmyTake.da_id == take_id, Project.status != "cancelled")
+        )
+        facts = await _refuse(db, user, take_id, archive=live is None)
     if facts.state == "fulfilled":
         _refuse_nothing_left()
     if facts.state != "cancelled":
@@ -370,10 +453,10 @@ async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
     logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
 
 
-async def _refuse(db: AsyncSession, user: User, take_id: int) -> TakeFacts:
+async def _refuse(db: AsyncSession, user: User, take_id: int, *, archive: bool) -> TakeFacts:
     async def send(token: str) -> None:
         try:
-            await drukarmy.refuse(token, take_id)
+            await drukarmy.refuse(token, take_id, archive=archive)
         except drukarmy.AnswerLost as e:
             logger.warning("DrukArmy: take %s: %s", take_id, e)
         except drukarmy.RequestsRefused as e:  # over already, or not there
@@ -470,6 +553,7 @@ async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datet
             shipped=row.shipped,
             request_state=row.request_state,
             reports=_known_reports(row) or {},
+            parcels=None,
         )
         await db.commit()
         return Reading(before, newer)
@@ -562,7 +646,7 @@ def _agreement(old: DrukArmyTake, facts: TakeFacts, seen: Defects, now: datetime
 
 # What an order made of a take begins without, whatever an older order of it left.
 _ANEW = dict.fromkeys(
-    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at")
+    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at", "closing")
 )
 
 
@@ -619,7 +703,8 @@ async def order(
 ) -> int:
     """Make the order of a take, whole or not at all; its number. A take that has a live order is
     answered by that one. Its files come after it, with ``authority`` – the person's."""
-    async with lock(take_id):
+    await db.commit()
+    async with lock_soon(take_id):
         return await _order(db, actor, take_id, wish, authority, from_stock)
 
 
@@ -635,9 +720,21 @@ async def _order(
             .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
             .where(DrukArmyTake.da_id == take_id, Project.status != "cancelled")
         )
+        on_its_way = await db.scalar(
+            select(DrukArmyReport.id)
+            .join(DrukArmyTake, DrukArmyTake.id == DrukArmyReport.take_id)
+            .where(DrukArmyTake.da_id == take_id, DrukArmyReport.state.not_in(FINISHED_REPORTS))
+            .limit(1)
+        )
         await db.commit()
         if made is not None:
             return made
+        if on_its_way is not None:  # what is left to print would be counted without that parcel
+            raise _refusal(
+                409,
+                "drukarmy_report_waits",
+                "A parcel of this take is still on its way to PrintArmy. Make the order once its report is there.",
+            )
         if not _is_left(facts):
             _refuse_nothing_left()
         try:
@@ -745,7 +842,7 @@ async def _make(
     row.project_id, row.line_id = project.id, intake.line.id
     for name, value in {**_ANEW, **_standing(facts, asked_at)}.items():
         setattr(row, name, value)
-    row.agreed, row.correction = facts.reserved, -facts.shipped
+    row.agreed, row.correction, row.counted = facts.reserved, -facts.shipped, sorted(facts.reports)
     row.da_variant_id = built.da_variant.id if built.da_variant else None
     row.notes = notes
     if files is not None:
@@ -843,7 +940,7 @@ async def block(
     return DrukArmyOrder(
         request_id=row.request_id,
         url=_REQUEST_PAGE.format(row.request_id),
-        options=[DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()],
+        options=_options_of(variant),
         taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
         mine=mine,
         take=take,
@@ -943,9 +1040,20 @@ def _said_now(
 
 
 async def detach_project(db: AsyncSession, project_id: int) -> None:
-    """An order about to go leaves its take: at DrukArmy it is still taken."""
+    """An order about to go leaves its take: at DrukArmy it is still taken, unless the order was closed and
+    only the archive is left."""
+    if (row := await of_order(db, project_id)) is None:
+        return
+    status = await db.scalar(select(Project.status).where(Project.id == project_id))
+    waits = await db.scalar(
+        select(func.count(DrukArmyReport.id)).where(
+            DrukArmyReport.take_id == row.id, DrukArmyReport.state.not_in(FINISHED_REPORTS)
+        )
+    )
+    over = drukarmy_shipping.over(row.da_state, row.reserved or 0, row.shipped or 0)
+    closing = drukarmy_shipping.closing(status, row.closing, over=over, waits=waits > 0)
     await db.execute(
-        update(DrukArmyTake).where(DrukArmyTake.project_id == project_id).values(project_id=None, line_id=None)
+        update(DrukArmyTake).where(DrukArmyTake.id == row.id).values(project_id=None, line_id=None, closing=closing)
     )
 
 

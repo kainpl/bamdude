@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NumberInput } from '../../NumberInput';
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -10,6 +10,12 @@ import { fulfilmentQuery, useFulfilment } from '../../../hooks/useFulfilment';
 import { invalidateOrderViews } from '../../../utils/queryInvalidation';
 import { canTakeStock, canWriteOff } from '../../../utils/workshopRights';
 import { Button } from '../../Button';
+import { PrintedOver } from '../../drukarmy/PrintedOver';
+import { ReportProgress } from '../../drukarmy/ReportProgress';
+import { ShipSection } from '../../drukarmy/ShipSection';
+import { TheirRecipientNote } from '../../drukarmy/TheirRecipientNote';
+import { useShipReport, type SiteParcel } from '../../drukarmy/useShipReport';
+import { useTheirRecipient, withTheirs } from '../../drukarmy/useTheirRecipient';
 import { LivePartThumb } from '../../PartThumb';
 import { DispatchNoteCreated } from '../../stock/DispatchNoteCreated';
 import { WorkshopDialog } from '../../workshop/WorkshopDialog';
@@ -28,6 +34,7 @@ import {
   draftFrom,
   emptyDraft,
   issueCeiling,
+  onlyParcel,
   partsColumnState,
   partsColumnTotal,
   requestFrom,
@@ -54,16 +61,26 @@ const TD = 'px-3 py-2.5 align-top';
  * its locks); the draft only keeps the form inside them. ⚠️ After a refusal nothing is
  * sent again until a state read AFTER it has answered (R04), and a new state trims the
  * STORED draft — a bound that grows back does not return what it took.
+ *
+ * Every press names the newest documents the window was opened over (spec drukarmy-shipping,
+ * §4). Once the order has a newer one — a press whose answer was lost made it, or somebody
+ * else did — the window says which and sends nothing more.
+ *
+ * Of an order made of a PrintArmy request the same press reports the goods there (§1), and
+ * the recipient is read at PrintArmy. Any other order knows nothing of it.
  */
 export function FulfilmentDialog({
   order,
   mode = 'all',
   complete = false,
+  there,
   onClose,
   onDone,
 }: {
   order: OrderRef;
   mode?: FulfilmentMode;
+  /** The dispatch note is of a parcel reported on PrintArmy's site already. */
+  there?: SiteParcel;
   /** Opened by a «done» door: an explicit wish to close (E6 B04, R09). */
   complete?: boolean;
   onClose: () => void;
@@ -72,8 +89,14 @@ export function FulfilmentDialog({
   const { t } = useTranslation();
   const query = useFulfilment(order.id);
   // The batch made a dispatch note: the dialog becomes its window (E15).
-  const [created, setCreated] = useState<{ id: number; code: string; units: number | null } | null>(null);
-  if (created) return <DispatchNoteCreated id={created.id} code={created.code} units={created.units} onClose={onClose} />;
+  const [created, setCreated] = useState<IssuedNote | null>(null);
+  if (created) {
+    return (
+      <DispatchNoteCreated id={created.id} code={created.code} units={created.units} onClose={onClose}>
+        {created.reportId != null && <ReportProgress orderId={order.id} reportId={created.reportId} />}
+      </DispatchNoteCreated>
+    );
+  }
 
   const subtitle = `${order.code} · ${order.name} · ${order.customer_name ?? t('orders.fulfil.subtitleNoCustomer')}`;
   if (!query.data) {
@@ -122,11 +145,20 @@ export function FulfilmentDialog({
       query={query}
       mode={mode}
       complete={complete}
+      there={there}
       onClose={onClose}
       onDone={onDone}
       onIssued={setCreated}
     />
   );
+}
+
+interface IssuedNote {
+  id: number;
+  code: string;
+  units: number | null;
+  /** Its report to PrintArmy, on its way now. */
+  reportId?: number | null;
 }
 
 function FulfilmentForm({
@@ -136,6 +168,7 @@ function FulfilmentForm({
   query,
   mode,
   complete: completeAsked,
+  there,
   onClose,
   onDone,
   onIssued,
@@ -146,10 +179,11 @@ function FulfilmentForm({
   query: UseQueryResult<FulfilmentState>;
   mode: FulfilmentMode;
   complete: boolean;
+  there?: SiteParcel;
   onClose: () => void;
   onDone?: (result: FulfilmentResult) => void;
   /** The batch opened an issue — its dispatch note replaces the dialog. */
-  onIssued: (note: { id: number; code: string; units: number | null }) => void;
+  onIssued: (note: IssuedNote) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -175,8 +209,16 @@ function FulfilmentForm({
   }
   const draft = clampDraft(typed, state);
 
+  // What the window was opened over. A reading still on its way then — the page behind had an
+  // older one — is the opening's own, unless a press went out before it came.
+  const [over, setOver] = useState(() => ({ seen: state.seen, until: query.isFetching ? query.dataUpdatedAt : null }));
+  if (over.until !== null && query.dataUpdatedAt !== over.until) setOver({ seen: state.seen, until: null });
+
+  const [openedWith] = useState<FulfilmentRecipient>(state.recipient);
   const [recipient, setRecipient] = useState<FulfilmentRecipient>(state.recipient);
-  const [waybill, setWaybill] = useState('');
+  // A number longer than the note's own is seen in the order's block only.
+  const theirWaybill = there?.waybill_there ?? '';
+  const [waybill, setWaybill] = useState(theirWaybill.length > WAYBILL_MAX ? '' : theirWaybill);
   const [note, setNote] = useState('');
   const [writeOffOpen, setWriteOffOpen] = useState(false);
   const [writeOffNote, setWriteOffNote] = useState('');
@@ -206,9 +248,36 @@ function FulfilmentForm({
   );
   const noteMissing = totals.writeOff > 0 && writeOffNote.trim() === '';
 
+  // The order was made of a PrintArmy request, and this person may issue its goods.
+  const ofRequest = order.drukarmy_request_id != null;
+  const ship = useShipReport({
+    orderId: order.id,
+    asked: ofRequest && canMove && hasPermission('orders:update'),
+    state,
+    draft,
+    there,
+  });
+  const { shipping } = ship;
+  // The note of a parcel on their site is of its units alone, once their product is known.
+  const [allotted, setAllotted] = useState(there === undefined);
+  if (!allotted && there && shipping) {
+    setAllotted(true);
+    setTyped(onlyParcel(state, draft, shipping.product_id, there.quantity));
+  }
+  const theirs = useTheirRecipient(order.id, {
+    asked: shipping !== null && shipping.why_not !== 'not_connected' && issuing && totals.issue > 0,
+    held: ship.block?.sync_held ?? false,
+  });
+  const [filled, setFilled] = useState<typeof theirs.found>(null);
+  if (theirs.found && theirs.found !== filled) {
+    setFilled(theirs.found);
+    setRecipient(withTheirs(recipient, openedWith, theirs.found));
+  }
+
   const cancelId = useId();
   const submitId = useId();
   const rereadId = useId();
+  const noteId = useId();
   // The first focus is the first number of the table (the mockup's `openDialog`), else
   // «Cancel» (E16) — after the Modal's own focus of its panel.
   useEffect(() => {
@@ -245,12 +314,19 @@ function FulfilmentForm({
         note: note.trim() || null,
         complete: closing,
         write_off_note: totals.writeOff > 0 ? writeOffNote.trim() : null,
+        seen: { issue_id: over.seen.issue_id, write_off_id: over.seen.write_off_id },
+        ...ship.body,
       }),
     onSuccess: (result) => {
       invalidateOrderViews(qc, { orderId: order.id });
       onDone?.(result);
       if (result.issue_id != null && result.issue_code) {
-        onIssued({ id: result.issue_id, code: result.issue_code, units: result.issue_units ?? null });
+        onIssued({
+          id: result.issue_id,
+          code: result.issue_code,
+          units: result.issue_units ?? null,
+          reportId: result.report_id,
+        });
         return;
       }
       showToast(t(closing ? 'orders.fulfil.doneCompleted' : 'orders.fulfil.done'));
@@ -261,22 +337,38 @@ function FulfilmentForm({
       sent.current = false;
       setError(err.message);
       void readAgain();
+      ship.readAgain();
     },
   });
 
   const pending = fulfil.isPending;
-  const canSubmit = (lines.length > 0 || closing) && !noteMissing && !pending && reread === 'idle';
-  // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
-  // on «Execute» once the state is read afresh (C08 for this dialog).
+  // While a press is on its way a newer document may be its own.
+  const issuedSince = !pending && state.seen.issue_id > over.seen.issue_id;
+  const writtenOffSince = !pending && state.seen.write_off_id > over.seen.write_off_id;
+  const since = issuedSince || writtenOffSince;
+  // The pages behind learn what the lost answer would have told them.
   useEffect(() => {
-    if (!error) return;
-    if (reread === 'failed') document.getElementById(rereadId)?.focus();
+    if (since) invalidateOrderViews(qc, { orderId: order.id });
+  }, [since, qc, order.id]);
+  const canSubmit =
+    (lines.length > 0 || closing) && !noteMissing && !pending && !since && reread === 'idle' && ship.ready;
+  // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
+  // on «Execute» once the state is read afresh (C08 for this dialog) — or, when it can not be
+  // pressed any more, on the note that says why, else on the way out.
+  useEffect(() => {
+    if (since) {
+      const at = document.activeElement;
+      if (!error && at !== null && at !== document.body && at.id !== submitId) return;
+      document.getElementById(issuedSince ? noteId : cancelId)?.focus();
+    } else if (!error) return;
+    else if (reread === 'failed') document.getElementById(rereadId)?.focus();
     else if (reread === 'idle') document.getElementById(submitId)?.focus();
-  }, [error, reread, rereadId, submitId]);
+  }, [error, reread, since, issuedSince, noteId, cancelId, rereadId, submitId]);
   const submit = () => {
     if (!canSubmit || sent.current) return;
     sent.current = true;
     setTrimmed(false);
+    setOver((opened) => ({ ...opened, until: null }));
     fulfil.mutate();
   };
 
@@ -305,7 +397,28 @@ function FulfilmentForm({
   });
 
   const trimmedNote = trimmed ? <p className="text-sm text-bambu-gray">{t('orders.fulfil.trimmed')}</p> : null;
-  const errorNode = error ? (
+  const errorNode = since ? (
+    <div className="space-y-1">
+      {issuedSince && (
+        <p className="flex flex-wrap items-center gap-2">
+          <span>
+            {t('orders.fulfil.issuedSince', { code: state.seen.issue_code, count: state.seen.issue_units ?? 0 })}
+          </span>
+          <Button
+            id={noteId}
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onIssued({ id: state.seen.issue_id, code: state.seen.issue_code ?? '', units: state.seen.issue_units })
+            }
+          >
+            {t('orders.fulfil.showNote')}
+          </Button>
+        </p>
+      )}
+      {writtenOffSince && <p>{t('orders.fulfil.writtenOffSince', { code: state.seen.write_off_code })}</p>}
+    </div>
+  ) : error ? (
     <div className="space-y-1">
       <p>{error}</p>
       {reread === 'reading' && <p className="text-sm text-bambu-gray">{t('orders.fulfil.rereading')}</p>}
@@ -402,7 +515,21 @@ function FulfilmentForm({
                         writeOffOpen={writeOffOpen}
                         issuing={issuing}
                         locked={!canMove}
-                      />
+                      >
+                        {line.over > 0 && line.product_id === shipping?.product_id && (
+                          <PrintedOver
+                            orderId={order.id}
+                            line={line}
+                            onAdded={(count) =>
+                              // The state read next has room for them.
+                              setTyped((prev) => {
+                                const d = prev[line.line_id];
+                                return { ...prev, [line.line_id]: { ...d, receive: d.receive + count, issue: d.issue + count } };
+                              })
+                            }
+                          />
+                        )}
+                      </ProductLineRow>
                       {line.parts.length > 0 && <PartsLineRows extra
                         line={{ ...line, ordered: line.parts.reduce((s, p) => s + p.wanted, 0),
                           held: line.parts.reduce((s, p) => s + p.held, 0), issued: line.parts.reduce((s, p) => s + p.issued, 0) }}
@@ -435,7 +562,12 @@ function FulfilmentForm({
             <section aria-label={t('orders.fulfil.recipient')} className="space-y-1">
               <h3 className="text-sm font-semibold text-white">{t('orders.fulfil.recipient')}</h3>
               <WorkshopFormGrid>
-                <RecipientFields value={recipient} onChange={setRecipient} customerId={state.customer_id ?? null} />
+                <RecipientFields
+                  value={recipient}
+                  onChange={setRecipient}
+                  customerId={state.customer_id ?? null}
+                  keepable={!ofRequest}
+                />
                 <label className="text-sm space-y-1">
                   <span className="text-bambu-gray">{t('orders.fulfil.waybill')}</span>
                   <input
@@ -457,9 +589,20 @@ function FulfilmentForm({
                   />
                 </label>
               </WorkshopFormGrid>
-              <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
+              {ofRequest ? (
+                <TheirRecipientNote theirs={theirs} />
+              ) : (
+                <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
+              )}
             </section>
           )}
+
+          <ShipSection
+            orderId={order.id}
+            ship={ship}
+            waybill={waybill}
+            offline={theirs.error?.code === 'drukarmy_unreachable'}
+          />
 
           <WorkshopFormGrid>
             <div data-testid="fulfil-performer" className="flex min-w-0 flex-col gap-1 text-sm">
@@ -537,6 +680,7 @@ function ProductLineRow({
   writeOffOpen,
   issuing,
   locked,
+  children,
 }: {
   line: FulfilmentLineState;
   /** Another line of the dialog is of the same product — the field names add the configuration. */
@@ -547,6 +691,8 @@ function ProductLineRow({
   issuing: boolean;
   /** Without the stock's move every field of the row is read, never typed (WS-13 E13 O06, plan E6 D6). */
   locked: boolean;
+  /** What else is to be said of the line, under its name. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const name = line.product_name;
@@ -570,6 +716,7 @@ function ProductLineRow({
             {t('orders.fulfil.cell', { location: line.stock_position.location || t('orders.fulfil.cellUnassigned') })}
           </small>
         )}
+        {children}
       </td>
       <td className={TD}>{line.ordered}</td>
       <td className={TD}>

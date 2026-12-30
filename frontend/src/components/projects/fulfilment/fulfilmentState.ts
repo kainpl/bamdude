@@ -113,6 +113,22 @@ export function draftFrom(state: FulfilmentState, mode: FulfilmentMode): Draft {
   return out;
 }
 
+/** The draft of a dispatch note for one parcel of a product: `quantity` units of it, line by line, and
+ *  nothing else is issued. What is received stays as it was. */
+export function onlyParcel(state: FulfilmentState, draft: Draft, productId: number | null, quantity: number): Draft {
+  let left = quantity;
+  const out: Draft = {};
+  for (const line of state.lines) {
+    const d = draft[line.line_id];
+    const ofParcel = line.mode === 'product' && line.product_id === productId;
+    const issue = ofParcel ? Math.min(left, issueCeiling(line, d)) : 0;
+    left -= issue;
+    const parts = issue > 0 ? d.parts : Object.fromEntries(Object.entries(d.parts).map(([id, p]) => [id, { ...p, issue: 0 }]));
+    out[line.line_id] = { ...d, issue, parts };
+  }
+  return out;
+}
+
 function clamp(n: number, max: number): number {
   return Math.max(0, Math.min(Number.isFinite(n) ? Math.floor(n) : 0, max));
 }

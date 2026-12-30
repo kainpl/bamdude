@@ -56,6 +56,7 @@ MEDIA_ROUTES = [
     "/api/v1/product-parts/1/image",
     "/api/v1/products/1/files/1/plates/1/objects/1/image",
     "/api/v1/projects/1/cover-image",
+    "/api/v1/drukarmy/photos/1",
     "/api/v1/printers/1/camera-cover",
     "/api/v1/makerworld/imports/1/cover",
     "/api/v1/makerworld/imports/1/cover-variant",

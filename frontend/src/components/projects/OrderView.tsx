@@ -364,7 +364,7 @@ export function OrderView({
           <OrderDrukarmy
             order={order}
             canEdit={canEdit}
-            onOrderAction={(action) => actions.run(action, ref, extra)}
+            onOrderAction={(action, there) => actions.run(action, ref, { ...extra, there })}
             headingLevel={embedded ? 3 : 2}
           />
         )}

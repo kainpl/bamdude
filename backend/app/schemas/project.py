@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_
 
 from backend.app.models.stock_issue import WAYBILL_MAX
 from backend.app.schemas.archive import ArchivePartDefective, ArchivePartRow
+from backend.app.schemas.drukarmy_report import DrukArmyReportIn
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.plate_fit import PlateFitConfirmation
@@ -1148,6 +1149,19 @@ class FulfilmentLineIn(BaseModel):
     parts: list[FulfilmentPartIn] = Field(default_factory=list, max_length=500)
 
 
+class DocumentsSeen(BaseModel):
+    """The newest dispatch note and write-off act of the order a window saw; 0 for none."""
+
+    issue_id: int = Field(ge=0)
+    write_off_id: int = Field(ge=0)
+
+
+class DocumentsSeenOut(DocumentsSeen):
+    issue_code: str | None = None
+    issue_units: int | None = None
+    write_off_code: str | None = None
+
+
 class FulfilmentIn(BaseModel):
     lines: list[FulfilmentLineIn] = Field(default_factory=list, max_length=500)
     recipient: RecipientIn = Field(default_factory=RecipientIn)
@@ -1158,6 +1172,20 @@ class FulfilmentIn(BaseModel):
     #: The write-off act's reason — one note per act, as the stock page's (spec
     #: workshop-write-offs-and-manual-issue, item 14).
     write_off_note: str | None = Field(default=None, max_length=500)
+    #: What the window saw when it was opened: a newer document refuses the batch (409
+    #: ``order_document_since``), so pressing again after a lost answer issues nothing twice.
+    #: Absent – not asked.
+    seen: DocumentsSeen | None = None
+    #: The order was made of a PrintArmy request: tell it of this dispatch note. Persons only.
+    report: DrukArmyReportIn | None = None
+    #: Or: the parcel is reported on PrintArmy's site already – that report (BamDude's number of it).
+    report_there: int | None = Field(default=None, ge=1, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def _one_report(self) -> "FulfilmentIn":
+        if self.report is not None and self.report_there is not None:
+            raise ValueError("A dispatch note has one report")
+        return self
 
 
 class PartStateOut(BaseModel):
@@ -1184,6 +1212,7 @@ class StockPositionRefOut(BaseModel):
 
 class LineStateOut(BaseModel):
     line_id: int
+    product_id: int
     product_name: str
     mode: Literal["product", "parts"]
     ordered: int
@@ -1194,6 +1223,8 @@ class LineStateOut(BaseModel):
     held: int
     issued: int
     written_off: int = 0
+    #: Printed beyond the line's quantity: so many more units could be received were it raised by them.
+    over: int = 0
     parts: list[PartStateOut] = []
     #: WS-13 E6 H04: the line's configuration with names — two lines of one product
     #: are told apart by it. Built off the same context ``state`` read.
@@ -1222,6 +1253,8 @@ class FulfilmentStateOut(BaseModel):
     #: The order's contact person, else the customer's main contact (rule 18).
     # Null for a caller who neither keeps the contacts nor ships the goods (WS-13 E13 O25).
     recipient: RecipientOut | None = None
+    #: The order's newest documents: the window sends them back with its batch.
+    seen: DocumentsSeenOut
 
 
 class FulfilmentOut(BaseModel):
@@ -1232,6 +1265,8 @@ class FulfilmentOut(BaseModel):
     issue_code: str | None = None
     #: WS-13 E6 H03: the units the sealed note carries (``issue.units``); None without an issue.
     issue_units: int | None = None
+    #: The note's report to PrintArmy, on its way now; None – it is not told of this note.
+    report_id: int | None = None
     #: The write-off act this batch opened, «WO-0007»; None when it wrote nothing off.
     write_off_id: int | None = None
     write_off_code: str | None = None

@@ -13,6 +13,7 @@ structural (each DELETE statement is issued), not behavioural.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from itertools import chain, repeat
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -80,8 +81,9 @@ async def test_delete_user_clears_oidc_mfa_otp_token_rows(monkeypatch):
     # The PrintQueueItem ID SELECT yields no rows for this test
     select_pq_result = MagicMock()
     select_pq_result.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
-    # Subsequent updates / deletes don't need a meaningful return
-    db.execute = AsyncMock(side_effect=[select_result] + [select_pq_result] + [MagicMock()] * 50)
+    # Subsequent updates / deletes don't need a meaningful return; there is one for every column that
+    # names a person, so their number grows with the schema.
+    db.execute = AsyncMock(side_effect=chain([select_result, select_pq_result], repeat(MagicMock())))
     db.delete = AsyncMock()
     db.commit = AsyncMock()
     db.scalars = AsyncMock(return_value=[])

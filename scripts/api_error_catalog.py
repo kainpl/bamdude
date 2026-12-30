@@ -145,6 +145,7 @@ FORWARDED_EXCEPTIONS = frozenset(
         "StockWriteOffError",
         "StockBatchError",
         "FulfilmentError",
+        "DocumentSince",
         "StockOfferError",
         "InvalidFilenameError",
         "DispatchEnqueueRejected",

@@ -246,5 +246,9 @@
   "drukarmy_takes.request_id": {
     "policy": "DrukArmy's own number of the request; never a local id",
     "nullable": false
+  },
+  "drukarmy_reports.da_id": {
+    "policy": "DrukArmy's own number of the report; never a local id",
+    "nullable": true
   }
 }

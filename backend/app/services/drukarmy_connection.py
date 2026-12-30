@@ -154,8 +154,21 @@ def _refuse_unconnected(*, ended: bool) -> NoReturn:
     raise _refusal(409, "drukarmy_not_connected", "PrintArmy is not connected. Connect it in Settings.")
 
 
-def _refuse_requests(reason: RefusedFor) -> NoReturn:
-    """DrukArmy answers, and shows or gives no request: what the person can do about it."""
+def code_of(error: HTTPException) -> str | None:
+    return error.detail.get("error") if isinstance(error.detail, dict) else None
+
+
+def words_of(error: HTTPException) -> str:
+    detail = error.detail
+    return str(detail["message"] if isinstance(detail, dict) else detail)
+
+
+#: The one refusal of a report with an answer of its own: the parcel may be reported without its number.
+WAYBILL_TAKEN = "PrintArmy already has this waybill in another report of the same print request."
+
+
+def _refuse_requests(reason: RefusedFor, said: str | None = None) -> NoReturn:
+    """DrukArmy answers, and shows or gives no request, or takes no report: what the person can do about it."""
     if reason is RefusedFor.SCOPE:
         raise _refusal(
             409,
@@ -186,6 +199,12 @@ def _refuse_requests(reason: RefusedFor) -> NoReturn:
         )
     if reason is RefusedFor.CHANGE:
         raise _refusal(409, "drukarmy_change_refused", "PrintArmy did not accept this change.")
+    if reason is RefusedFor.WAYBILL_TAKEN:
+        raise _refusal(409, "drukarmy_waybill_taken", WAYBILL_TAKEN)
+    if reason is RefusedFor.REPORT:
+        if said:
+            raise _refusal(409, "drukarmy_report_refused", f"PrintArmy did not accept this report: {said}")
+        raise _refusal(409, "drukarmy_report_refused", "PrintArmy did not accept this report.")
     if reason is RefusedFor.PRINTER:
         raise _refusal(
             409, "drukarmy_printer_missing", "PrintArmy shows no print requests until your profile there has a printer."
@@ -201,7 +220,7 @@ def _refuse_requests(reason: RefusedFor) -> NoReturn:
 
 def _fail(e: drukarmy.DrukArmyError, *, repeated: bool = False) -> NoReturn:
     if isinstance(e, drukarmy.RequestsRefused):
-        _refuse_requests(e.reason)
+        _refuse_requests(e.reason, e.said)
     if not repeated:
         logger.warning("DrukArmy: %s", e)
     if isinstance(e, drukarmy.ClientRejected):

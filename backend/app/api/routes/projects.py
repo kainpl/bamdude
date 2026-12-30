@@ -125,6 +125,7 @@ from backend.app.schemas.project import (
     BatchStockIn,
     CancelPreview,
     DispatchProgressOut,
+    DocumentsSeenOut,
     DroppedPartOut,
     FulfilmentIn,
     FulfilmentOut,
@@ -180,6 +181,8 @@ from backend.app.services import (
     archive_listing,
     archive_parts,
     combination_gate,
+    drukarmy_photos,
+    drukarmy_sync,
     drukarmy_takes,
     farm_forecast,
     filament_needs,
@@ -1680,6 +1683,9 @@ async def get_fulfilment(
     shows and the ones ``POST`` checks against (one arithmetic, ``order_fulfilment.state``)
     — and the recipient it starts from."""
     project = await _get_project(db, project_id)
+    # Before the numbers: a document made between the two is newer than what this window names.
+    newest = await order_fulfilment.documents(db, project_id)
+    note = await db.get(StockIssue, newest.issue_id) if newest.issue_id else None
     # WS-13 E6 H04: one context for the numbers AND the captions, read once.
     ctx = await order_fulfilment.load_context(db, project)
     state = await order_fulfilment.state(db, project, ctx=ctx)
@@ -1717,6 +1723,12 @@ async def get_fulfilment(
         can_complete=state.can_complete,
         customer_id=project.customer_id,
         recipient=recipient,
+        seen=DocumentsSeenOut(
+            **asdict(newest),
+            issue_code=code_for("dispatch_note", note.id) if note is not None else None,
+            issue_units=note.units if note is not None else None,
+            write_off_code=code_for("write_off", newest.write_off_id) if newest.write_off_id else None,
+        ),
     )
 
 
@@ -1750,6 +1762,8 @@ async def fulfil_order(
     if data.recipient.save_as_contact:
         # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
         await ensure(creds, Permission.CUSTOMERS_UPDATE)
+    if (data.report is not None or data.report_there is not None) and current_user is None:
+        raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
     requests = []
     for line in data.lines:
@@ -1783,20 +1797,42 @@ async def fulfil_order(
             complete=data.complete,
             actor=await acting_user(request, db, current_user),
             write_off_note=data.write_off_note,
+            seen=order_fulfilment.Documents(**data.seen.model_dump()) if data.seen is not None else None,
         )
+    except order_fulfilment.DocumentSince as e:
+        raise HTTPException(
+            status_code=e.status,
+            detail={
+                "error": "order_document_since",
+                "message": str(e),
+                "issue_id": e.issue.id if e.issue is not None else None,
+                "issue_code": code_for("dispatch_note", e.issue.id) if e.issue is not None else None,
+                "issue_units": e.issue.units if e.issue is not None else None,
+                "write_off_code": code_for("write_off", e.write_off_id) if e.write_off_id is not None else None,
+            },
+        ) from e
     except (order_fulfilment.FulfilmentError, stock_issues.StockIssueError, finished_stock.FinishedStockError) as e:
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     issue, act = done.issue, done.write_off
-    return FulfilmentOut(
-        order=await _response(db, project.id),
+    report = None
+    if data.report is not None:  # written with the note, or neither
+        report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)
+    elif data.report_there is not None:
+        report = await drukarmy_sync.report_there(db, project_id, issue, data.report_there, actor=current_user)
+    out = FulfilmentOut(
+        order=await _response(db, project_id),
         write_off_id=act.id if act is not None else None,
         write_off_code=code_for("write_off", act.id) if act is not None else None,
         issue_id=issue.id if issue is not None else None,
         issue_code=code_for("dispatch_note", issue.id) if issue is not None else None,
         issue_units=issue.units if issue is not None else None,
+        report_id=report.id if report is not None else None,
     )
+    if report is not None:
+        await drukarmy_sync.hurry(db, report.id)
+    return out
 
 
 @router.get("/{project_id}/stock-offers", response_model=list[StockOfferOut])
@@ -1972,6 +2008,8 @@ async def _delete_project_in_lanes(
     await stock_issues.detach_project(db, project_id)
     # Its write-off acts stay as documents with the order's code and name.
     await stock_write_offs.detach_project(db, project_id)
+    # Its photos go with it, but for those a report on its way still takes along.
+    await drukarmy_photos.forget_project(db, project_id)
     # Taken at DrukArmy it still is: the take stays and says the order is gone.
     await drukarmy_takes.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this

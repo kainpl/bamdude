@@ -16,6 +16,7 @@ import type { FulfilmentLineState, FulfilmentState } from '../../../../api/clien
 import { FulfilmentDialog } from '../../../../components/projects/fulfilment/FulfilmentDialog';
 import type { OrderRef } from '../../../../components/projects/orderActions/orderRef';
 import { DispatchNoteCreated } from '../../../../components/stock/DispatchNoteCreated';
+import { NOTHING_SEEN } from '../../../fixtures/fulfilment';
 
 const REF: OrderRef = {
   id: 5,
@@ -29,7 +30,9 @@ const REF: OrderRef = {
 
 const product = (over: Partial<FulfilmentLineState>): FulfilmentLineState => ({
   line_id: 7,
+  product_id: 1,
   product_name: 'Diffuser',
+  over: 0,
   mode: 'product',
   ordered: 10,
   from_finished: 0,
@@ -86,6 +89,7 @@ const STATE: FulfilmentState = {
   closes_to_stock: false,
   can_complete: false,
   recipient: { name: 'Ivan', phone: '+380501112233', delivery_method: 'Nova Poshta', delivery_details: 'Branch 5' },
+  seen: NOTHING_SEEN,
 };
 
 const grabbed = vi.hoisted(() => ({ client: null as QueryClient | null }));

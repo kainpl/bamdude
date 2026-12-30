@@ -9,6 +9,7 @@ import { mockWorkingPlanApi } from './workingPlan';
 import { vi } from 'vitest';
 import { api } from '../../api/client';
 import type { Order, OrderForecastDetail, OrderNeeds, ProjectFigures, ProjectLine, DraftPreview } from '../../api/client';
+import { NOTHING_SEEN } from './fulfilment';
 
 export function makeFigures(over: Partial<ProjectFigures> = {}): ProjectFigures {
   return {
@@ -169,6 +170,7 @@ export function mockOrderDetailApi(order: Order, { forecast = makeForecast(), ne
       can_receive: 0,
       can_issue: 0,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     } as never),
     getStockOffers: vi.spyOn(api, 'getStockOffers').mockResolvedValue([]),
     getDeliveryMethods: vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]),

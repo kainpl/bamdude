@@ -6,6 +6,7 @@ import type { OrderBoard, OrderListItem } from '../../../../api/client';
 import { OrdersBoard } from '../../../../components/projects/board/OrdersBoard';
 import { NO_ACTIONS, WithOrderActions } from '../../../fixtures/orderActionsHost';
 import { ORDER_ROW_DEFAULTS } from '../../../wireDefaults';
+import { NOTHING_SEEN } from '../../../fixtures/fulfilment';
 
 // Dragging is gated on `orders:update`, and the real provider resolves the
 // admin only after its own request — the hook alone is replaced.
@@ -165,6 +166,7 @@ describe('OrdersBoard', () => {
       can_receive: 0,
       can_issue: 0,
       recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+      seen: NOTHING_SEEN,
     });
     vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]);
     stubColumnGeometry();
@@ -266,6 +268,7 @@ describe('OrdersBoard', () => {
         lines: [], ordered: 0, issued: 0, held: 0, fully_issued: true, closes_to_stock: false, can_complete: true,
         can_assemble: 0, can_receive: 0, can_issue: 0,
         recipient: { name: null, phone: null, delivery_method: null, delivery_details: null },
+        seen: NOTHING_SEEN,
       });
       vi.spyOn(api, 'getDeliveryMethods').mockResolvedValue([]);
       render(<WithOrderActions>{(actions) => <OrdersBoard filters={{}} onOpenList={() => {}} actions={actions} />}</WithOrderActions>);

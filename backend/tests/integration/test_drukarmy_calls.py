@@ -1,15 +1,18 @@
-"""The calls that take a DrukArmy request and read a take.
+"""The calls that take a DrukArmy request, read a take and report what was shipped.
 
 ``Takes`` is DrukArmy with its takes, read from its two apps (2026-12-27): the Rails one answers the
 takes (401 for a token it does not know, 404 ``insufficient_scope`` for a missing right, 404 for a
 request that is full or not shown), the other one the requests and their files. What becomes of a take
 there -- shipped, rated, cancelled, restored, a number typed on its page -- moves its numbers as their
-``FulfillmentRequest`` and ``FulfillmentReport`` do.
+``FulfillmentRequest`` and ``FulfillmentReport`` do. A waybill lives in two places of a report there: its
+own ``ttn`` and a list of numbers, and a number in either is taken for every report of the request.
 """
 
 from __future__ import annotations
 
+import logging
 import math
+import re
 from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 
@@ -32,6 +35,30 @@ TOKEN = "ACCESS-SECRET-TEST"  # noqa: S105
 
 def _typed(value: str) -> int | bool:
     return value == "true" if value in ("true", "false") else int(value)
+
+
+def parcel_form(request: httpx.Request) -> tuple[dict[str, str], list[tuple[str, str, bytes]]]:
+    """The fields and the files of a multipart form."""
+    kind, _, boundary = request.headers["Content-Type"].partition("; boundary=")
+    assert kind == "multipart/form-data"
+    fields: dict[str, str] = {}
+    files: list[tuple[str, str, bytes]] = []
+    for part in request.content.split(b"--" + boundary.encode())[1:-1]:
+        head, _, value = part.removeprefix(b"\r\n").removesuffix(b"\r\n").partition(b"\r\n\r\n")
+        name = re.search(rb'name="([^"]*)"', head)[1].decode()
+        if named := re.search(rb'filename="([^"]*)"', head):
+            files.append((name, named[1].decode(), value))
+        else:
+            fields[name] = value.decode()
+    return fields, files
+
+
+def normal(number: str, method: str) -> str:
+    """What their ``TTNCleaner`` keeps of a number."""
+    if method == "np":
+        number = re.sub("[ .-]", "", number)
+    number = number.strip()
+    return number.upper() if re.fullmatch("[A-Za-z0-9]+", number) else number
 
 
 def fulfillment(number: int, request: dict, quantity: int, **changes) -> dict:
@@ -66,6 +93,15 @@ class Takes(Requests):
         #: What the maker sent, by report: kept once a rating changed it, else 0. Only the report itself says it.
         self.sent_by: dict[int, int] = {}
         self.hidden: set[int] = set()  # reports it does not show
+        self.unlisted: set[int] = set()  # hidden on the site: out of their take, and read by their number
+        #: The list of numbers of each report: entry → number. The report's own ``ttn`` is beside it.
+        self.lists: dict[int, dict[str, str]] = {}
+        #: Every report that was sent: its fields and its files.
+        self.report_posts: list[tuple[dict[str, str], list[tuple[str, str, bytes]]]] = []
+        #: What the answers to the next reports are instead, each with whether the report was recorded.
+        self.report_answers: list[tuple[httpx.Response | Exception, bool]] = []
+        self.report_puts: list[tuple[int, str]] = []
+        self.restored: list[int] = []
         self.warned: list[int] = []
         # What the answer to the next take, refusal or change is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
@@ -122,7 +158,12 @@ class Takes(Requests):
         if needed not in self.scope and "manage:requests" not in self.scope:
             return self.error(404, "insufficient_scope", required_scope=needed)
         if request.method == "POST" and path.endswith("/cancel"):
-            return self.refused(int(path.split("/")[-2]))
+            form = parse_qs(request.content.decode())
+            return self.refused(int(path.split("/")[-2]), archived=form.get("archived") == ["true"])
+        if request.method == "POST" and path.endswith("/restore"):
+            return self.brought_back(int(path.split("/")[-2]))
+        if path.startswith(REPORTS) and (request.method != "GET" or path.endswith("/trackings")):
+            return self.parcel(request, path.removeprefix(REPORTS).strip("/").split("/"))
         if request.method == "PUT":
             form = {k: _typed(v[0]) for k, v in parse_qs(request.content.decode()).items()}
             return self.changed(int(path.split("/")[-1]), form)
@@ -136,9 +177,13 @@ class Takes(Requests):
                 return httpx.Response(502, text="<html>")
             wanted = request.url.params.get("request_id")
             rows = [t for t in reversed(self.takes) if wanted is None or str(t["request"]["id"]) == wanted]
-            return self.page(request, rows)
-        found = [take for take in self.takes if path == f"{TAKES}/{take['id']}"]
+            return self.page(request, [self.listing(take) for take in rows])
+        found = [self.listing(take) for take in self.takes if path == f"{TAKES}/{take['id']}"]
         return httpx.Response(200, json=found[0]) if found else self.error(404, "not_found")
+
+    def listing(self, take: dict) -> dict:
+        shown = [row for row in take["fulfillment_reports"] if row["id"] not in self.unlisted]
+        return {**take, "fulfillment_reports": shown}
 
     def taken(self, form: dict[str, int]) -> httpx.Response:
         self.posts.append(form)
@@ -154,7 +199,7 @@ class Takes(Requests):
         self.takes.append(made)
         return self.give(lost) if lost is not None else httpx.Response(201, json=self.takes[-1])
 
-    def refused(self, number: int) -> httpx.Response:
+    def refused(self, number: int, *, archived: bool = False) -> httpx.Response:
         """What is not shipped goes back; one that is over already is a 404 like one that is not there."""
         self.refusals.append(number)
         lost, self.lost = self.lost, None
@@ -163,7 +208,8 @@ class Takes(Requests):
         found = [t for t in self.takes if t["id"] == number and t["state"] in ("application", "accepted", "rejected")]
         if not found:
             return self.error(404, "not_found")
-        found[0].update(state="cancelled", reserved=found[0]["shipped"], printed=found[0]["shipped"])
+        shipped = found[0]["shipped"]
+        found[0].update(state="cancelled", reserved=shipped, printed=shipped, archived=archived)
         return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
 
     def changed(self, number: int, form: dict) -> httpx.Response:
@@ -184,7 +230,101 @@ class Takes(Requests):
         found = [r for take in self.takes for r in take["fulfillment_reports"] if r["id"] == number]
         if not found or number in self.hidden:
             return self.error(404, "not_found")
-        return httpx.Response(200, json={**found[0], "pressman_quantity_sent": self.sent_by.get(number, 0)})
+        entries = [{"id": entry, "number": number} for entry, number in self.lists[number].items()]
+        sent = {"pressman_quantity_sent": self.sent_by.get(number, 0), "tracking_entries": entries}
+        return httpx.Response(200, json={**found[0], **sent})
+
+    # --- parcels ---
+    def reports(self) -> list[dict]:
+        return [row for take in self.takes for row in take["fulfillment_reports"]]
+
+    def refused_field(self, field: str, code: str, message: str) -> httpx.Response:
+        entry = {"code": code, "message": message}
+        return httpx.Response(422, json={"success": False, "error": {"fields": {field: [entry]}, field: [message]}})
+
+    def taken_number(self, take: dict, number: str, but: int | None = None) -> bool:
+        """A number belongs to one report of a request, whoever's take it is of."""
+        return any(
+            number == row["ttn"] or number in self.lists[row["id"]].values()
+            for other in self.takes
+            if other["request"]["id"] == take["request"]["id"]
+            for row in other["fulfillment_reports"]
+            if row["id"] != but
+        )
+
+    def parcel(self, request: httpx.Request, parts: list[str]) -> httpx.Response:
+        if request.method == "POST" and parts == [""]:
+            return self.posted(*parcel_form(request))
+        found = [r for r in self.reports() if str(r["id"]) == parts[0]]
+        if not found:
+            return self.error(404, "not_found")
+        numbers = self.lists[found[0]["id"]]
+        if request.method == "GET":
+            return self.page(request, [{"id": entry, "number": number} for entry, number in numbers.items()])
+        if request.method == "DELETE":
+            gone = numbers.pop(parts[2], None)
+            return self.error(404, "not_found") if gone is None else httpx.Response(200, json={"success": True})
+        form = parse_qs(request.content.decode(), keep_blank_values=True)
+        assert set(form) == {"ttn"}
+        self.report_puts.append((found[0]["id"], form["ttn"][0]))
+        return (
+            self.give(self.report_answers.pop(0)[0]) if self.report_answers else self.waybill(found[0], form["ttn"][0])
+        )
+
+    def waybill(self, row: dict, number: str) -> httpx.Response:
+        take = next(t for t in self.takes if row in t["fulfillment_reports"])
+        number = normal(number, row["shipping_method"])
+        if number and row["shipping_method"] in ("np", "datn") and self.taken_number(take, number, row["id"]):
+            return self.refused_field("ttn", "taken_for_shipment", "Ви вже додали цю ТТН до цього запиту")
+        row["ttn"] = number
+        self.listed(row)
+        return httpx.Response(200, json=row)
+
+    def listed(self, row: dict) -> None:
+        """A saved number of a report comes (back) into its list."""
+        numbers = self.lists[row["id"]]
+        if row["ttn"] and row["ttn"] not in numbers.values():
+            self.entries += 1
+            numbers[f"entry-{self.entries}"] = row["ttn"]
+
+    entries = 0
+
+    def posted(self, fields: dict[str, str], files: list[tuple[str, str, bytes]]) -> httpx.Response:
+        self.report_posts.append((fields, files))
+        answer, recorded = self.report_answers.pop(0) if self.report_answers else (None, True)
+        if answer is not None and not recorded:
+            return self.give(answer)
+        found = [t for t in self.takes if str(t["id"]) == fields["fulfillment_request_id"]]
+        if not found:
+            return self.error(404, "not_found")
+        method = fields.get("shipping_method", "np")
+        number = normal(fields.get("ttn", ""), method)
+        if number and method in ("np", "datn") and self.taken_number(found[0], number):
+            return self.refused_field("ttn", "taken_for_shipment", "Ви вже додали цю ТТН до цього запиту")
+        if int(fields["quantity_sent"]) <= 0:
+            return self.refused_field("quantity_sent", "greater_than", "має бути більше 0")
+        report = self.ship(
+            found[0]["id"],
+            int(fields["quantity_sent"]),
+            ttn=number,
+            method=method,
+            comment=fields.get("fulfillment_request_comment"),
+            images=len(files),
+        )
+        return self.give(answer) if answer is not None else httpx.Response(201, json=self.report_of(report))
+
+    def brought_back(self, number: int) -> httpx.Response:
+        self.restored.append(number)
+        lost, self.lost = self.lost, None
+        if lost is not None and not self.recorded:
+            return self.give(lost)
+        found = [t for t in self.takes if t["id"] == number and t["state"] == "cancelled"]
+        if not found:
+            return self.error(404, "not_found")
+        shipped = found[0]["shipped"]
+        found[0].update(state="accepted", reserved=shipped, printed=shipped, archived=False)
+        self.settled(found[0])
+        return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
 
     # --- what becomes of a take there ---
     def one(self, number: int) -> dict:
@@ -212,13 +352,44 @@ class Takes(Requests):
         elif take["state"] in _ACTIVE and take["archived"]:
             take.update(state="cancelled", reserved=shipped, printed=shipped)
 
-    def ship(self, number: int, quantity: int) -> int:
+    def ship(
+        self,
+        number: int,
+        quantity: int,
+        *,
+        ttn: str = "",
+        method: str = "np",
+        comment: str | None = None,
+        images: int = 1,
+    ) -> int:
         report = len(self.sent_by) + 7001
         self.sent_by[report] = 0
-        sent = {"id": report, "quality": "unknown", "quality_notes": None, "quantity_sent": quantity}
-        self.one(number)["fulfillment_reports"].append(sent)
+        self.lists[report] = {}
+        code = f"DA2612{report}"
+        row = {
+            "id": report,
+            "quality": "unknown",
+            "quality_notes": None,
+            "quantity_sent": quantity,
+            "code": code,
+            "ttn": ttn or (code if method == "datn" else None),
+            "ttn_status": "untracked",
+            "shipping_method": method,
+            "fulfillment_request_comment": comment,
+            "created_at": self.clock.now.isoformat(),
+            "images_count": images,
+        }
+        self.one(number)["fulfillment_reports"].append(row)
+        self.listed(row)
         self.recalculated(report)
         return report
+
+    def erased(self, report: int) -> None:
+        """Deleted by its maker."""
+        take = self.take_of(report)
+        take["fulfillment_reports"] = [row for row in take["fulfillment_reports"] if row["id"] != report]
+        del self.lists[report]
+        self.recounted(take)
 
     def corrected(self, report: int, quantity: int) -> None:
         """The maker's own typo in a report."""
@@ -241,8 +412,13 @@ class Takes(Requests):
     def report_of(self, report: int) -> dict:
         return next(r for take in self.takes for r in take["fulfillment_reports"] if r["id"] == report)
 
+    def take_of(self, report: int) -> dict:
+        return next(t for t in self.takes if any(r["id"] == report for r in t["fulfillment_reports"]))
+
     def recalculated(self, report: int, defective: int = 0) -> None:
-        take = next(t for t in self.takes if any(r["id"] == report for r in t["fulfillment_reports"]))
+        self.recounted(self.take_of(report), defective)
+
+    def recounted(self, take: dict, defective: int = 0) -> None:
         shipped = sum(row["quantity_sent"] for row in take["fulfillment_reports"])
         if take["state"] == "cancelled":
             take.update(reserved=shipped, printed=shipped, shipped=shipped)
@@ -460,6 +636,200 @@ class TestChanging:
         with pytest.raises(AnswerLost) as e:
             await drukarmy.change(TOKEN, number, reserved=25)
         assert "SECRET" not in str(e.value) and signed_in.takes[0]["reserved"] == 25
+
+
+# --- a parcel ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def parcel(signed_in, tmp_path):
+    """A take of twelve and two pictures of what was made of it."""
+    photos = [tmp_path / "one.jpg", tmp_path / "two.jpg"]
+    photos[0].write_bytes(b"\xff\xd8--\r\n" + bytes(range(256)) * 700)
+    photos[1].write_bytes(b"\xff\xd8two")
+
+    async def send(**changes) -> int:
+        said = {"quantity": 12, "method": "np", "waybill": None, "comment": None, "photos": photos, **changes}
+        return await drukarmy.send_report(TOKEN, 901, **said)
+
+    signed_in.taken({"request_id": 7, "reserved_quantity": 12})
+    signed_in.photos, signed_in.send = photos, send
+    return signed_in
+
+
+class TestReporting:
+    async def test_a_report_goes_whole_with_its_photos(self, parcel):
+        number = await parcel.send(waybill="20 4500 1234", comment="Дякую")
+        ((fields, files),) = parcel.report_posts
+        assert fields == {
+            "fulfillment_request_id": "901",
+            "quantity_sent": "12",
+            "shipping_method": "np",
+            "ttn": "20 4500 1234",
+            "fulfillment_request_comment": "Дякую",
+        }
+        assert files == [("images[][file]", path.name, path.read_bytes()) for path in parcel.photos]
+        assert (number, parcel.report_of(number)["ttn"]) == (7001, "2045001234")
+
+    async def test_what_is_not_known_is_not_said(self, parcel):
+        number = await parcel.send(method="datn")
+        ((fields, _),) = parcel.report_posts
+        assert set(fields) == {"fulfillment_request_id", "quantity_sent", "shipping_method"}
+        assert parcel.report_of(number)["ttn"] == parcel.report_of(number)["code"]
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            httpx.ReadTimeout("SECRET"),
+            httpx.WriteTimeout("SECRET"),
+            httpx.Response(502, text="<html>"),
+            httpx.Response(408),
+            httpx.Response(201, json={}),
+            httpx.Response(201, json={"id": "7001"}),
+        ],
+    )
+    async def test_a_lost_report_says_so(self, parcel, answer):
+        parcel.report_answers = [(answer, True)]
+        with pytest.raises(AnswerLost) as e:
+            await parcel.send()
+        assert "SECRET" not in str(e.value) and len(parcel.reports()) == 1
+
+    async def test_a_number_already_there(self, parcel):
+        await parcel.send(waybill="2045001234")
+        with pytest.raises(RequestsRefused) as e:
+            await parcel.send(waybill="20-4500-1234")
+        assert e.value.reason is RefusedFor.WAYBILL_TAKEN
+        assert e.value.said == "Ви вже додали цю ТТН до цього запиту"
+
+    @pytest.mark.parametrize(
+        ("answer", "said"),
+        [
+            (
+                httpx.Response(422, json={"error": {"fields": {"images": [{"code": "x", "message": "Не те фото"}]}}}),
+                "Не те фото",
+            ),
+            (httpx.Response(422, json={"error": {"code": "x", "message": "слово " * 100}}), ("слово " * 100)[:300]),
+            (httpx.Response(413, text="<html>"), None),
+            (httpx.Response(400, json={"error": "no"}), None),
+        ],
+    )
+    async def test_any_other_refusal_keeps_their_words(self, parcel, answer, said):
+        parcel.report_answers = [(answer, False)]
+        with pytest.raises(RequestsRefused) as e:
+            await parcel.send()
+        assert (e.value.reason, e.value.said) == (RefusedFor.REPORT, said)
+        assert said is None or said[:5] not in str(e.value)  # the message is what goes to the log
+
+    @pytest.mark.parametrize(
+        "answer",
+        [httpx.Response(429), httpx.Response(403, text="<html>"), httpx.Response(302), httpx.ConnectError("no")],
+    )
+    async def test_what_only_waits(self, parcel, answer):
+        parcel.report_answers = [(answer, False)]
+        with pytest.raises(DrukArmyError) as e:
+            await parcel.send()
+        assert not isinstance(e.value, AnswerLost | RequestsRefused)
+
+    @pytest.mark.parametrize(
+        ("answer", "scope", "reason"),
+        [
+            ((404, "not_found"), None, RefusedFor.GONE),
+            ((404, "insufficient_scope"), "user read:requests", RefusedFor.TAKE_SCOPE),
+            ((403, "forbidden"), None, RefusedFor.NO_ACCESS),
+        ],
+    )
+    async def test_a_missing_right_is_no_fault_of_the_report(self, parcel, answer, scope, reason):
+        parcel.scope = scope or parcel.scope
+        parcel.report_answers = [(parcel.error(*answer), False)]
+        with pytest.raises(RequestsRefused) as e:
+            await parcel.send()
+        assert e.value.reason is reason
+
+    async def test_an_unknown_token_reports_nothing(self, parcel):
+        parcel.access.clear()
+        with pytest.raises(TokenRejected):
+            await parcel.send()
+        assert parcel.report_posts == []
+
+    async def test_a_photo_that_is_not_there(self, parcel):
+        parcel.photos[1].unlink()
+        with pytest.raises(FileNotFoundError):
+            await parcel.send()
+        assert parcel.report_posts == []
+
+    async def test_nothing_of_a_report_is_logged(self, parcel, caplog):
+        with caplog.at_level(logging.DEBUG):
+            await parcel.send(waybill="2045001234", comment="SECRET words")
+            parcel.report_answers = [(httpx.Response(422, json={"error": {"message": "SECRET 2045001234"}}), False)]
+            with pytest.raises(RequestsRefused) as e:
+                await parcel.send(waybill="2045009999", comment="SECRET words")
+            assert "SECRET" not in str(e.value)
+        assert not re.search("SECRET|20450", caplog.text)
+
+
+class TestWaybills:
+    async def test_a_new_number_leaves_the_old_one_in_the_list(self, parcel):
+        number = await parcel.send(waybill="2045001234")
+        await drukarmy.change_report(TOKEN, number, waybill="2045005678")
+        assert parcel.report_puts == [(number, "2045005678")]
+        rows = await drukarmy.waybills(TOKEN, number)
+        assert [row.number for row in rows] == ["2045001234", "2045005678"]
+
+    async def test_the_list_of_numbers(self, parcel):
+        number = await parcel.send(waybill="2045001234")
+        (row,) = await drukarmy.waybills(TOKEN, number)
+        assert (row.number, parcel.asked[-1][1]) == ("2045001234", {"page": "1", "per_page": "50"})
+        for _ in range(2):  # one that is gone already is dropped
+            await drukarmy.drop_waybill(TOKEN, number, row.entry)
+        assert await drukarmy.waybills(TOKEN, number) == []
+
+    async def test_a_number_is_cleared(self, parcel):
+        number = await parcel.send(waybill="2045001234")
+        await drukarmy.change_report(TOKEN, number, waybill="")
+        assert parcel.report_puts == [(number, "")] and not parcel.report_of(number)["ttn"]
+
+    async def test_a_number_of_another_parcel(self, parcel):
+        await parcel.send(waybill="2045001234", quantity=5)
+        other = await parcel.send(quantity=5)
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.change_report(TOKEN, other, waybill="2045001234")
+        assert e.value.reason is RefusedFor.WAYBILL_TAKEN
+
+    async def test_a_report_that_is_gone(self, parcel):
+        for call in (
+            drukarmy.change_report(TOKEN, 5, waybill="1"),
+            drukarmy.waybills(TOKEN, 5),
+        ):
+            with pytest.raises(RequestsRefused) as e:
+                await call
+            assert e.value.reason is RefusedFor.GONE
+        await drukarmy.drop_waybill(TOKEN, 5, "entry")
+
+    async def test_a_lost_change_is_told(self, parcel):
+        number = await parcel.send()
+        parcel.report_answers = [(httpx.ReadTimeout("SECRET"), True)]
+        with pytest.raises(AnswerLost) as e:
+            await drukarmy.change_report(TOKEN, number, waybill="2045001234")
+        assert "SECRET" not in str(e.value)
+
+
+class TestRestoring:
+    async def test_restore(self, signed_in):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.restore(TOKEN, number)
+        assert e.value.reason is RefusedFor.GONE
+        await drukarmy.refuse(TOKEN, number)
+        await drukarmy.restore(TOKEN, number)
+        assert (signed_in.takes[0]["state"], signed_in.takes[0]["reserved"]) == ("accepted", 0)
+
+    async def test_a_lost_answer_is_told(self, signed_in):
+        number = await drukarmy.take(TOKEN, 7, 12)
+        await drukarmy.refuse(TOKEN, number)
+        signed_in.lost = httpx.Response(502, text="<html>")
+        with pytest.raises(AnswerLost):
+            await drukarmy.restore(TOKEN, number)
+        assert signed_in.takes[0]["state"] == "accepted"
 
 
 # --- reading a take ----------------------------------------------------------------

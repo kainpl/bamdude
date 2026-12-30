@@ -19,6 +19,7 @@ from backend.app.services.drukarmy_reading import (
     TakeFacts,
     card_infill,
     card_pictures,
+    recipient,
     set_key,
     shared_material,
     spec_files,
@@ -482,3 +483,74 @@ def test_the_infill_of_a_card(name, word):
 
 def test_facts_hold_no_link_and_no_picture():
     assert not {field.name for field in dataclasses.fields(TakeFacts)} & {"pictures", "address"}
+
+
+# --- who the parcel goes to ----------------------------------------------------------------------------
+
+
+def goes_to(line: object = None, /, **details) -> dict | None:
+    request = {"address": line, "customer_address": details or None}
+    found = recipient({"id": 901, "request": request})
+    return found and found.model_dump(exclude_none=True)
+
+
+NOVA_POST = {
+    "recipient_first_name": " Іван ",
+    "recipient_last_name": "Петренко",
+    "phone_number": "+380501234567",
+    "delivery_method": "np",
+    "address": "Петренко Іван +380501234567 Львівська Стрий Відділення №1",
+    "locality": "Стрий",
+    "settlement": "Стрий",
+    "settlement_type": "місто",
+    "region": "Львівська",
+    "np_branch": "Відділення №1: вул. Шевченка, 5",
+    "pickup_point": None,
+    "postal_code": None,
+    "comment": None,
+}
+
+
+def test_a_branch_of_nova_post():
+    assert goes_to("Петренко Іван …", **NOVA_POST) == {
+        "name": "Петренко Іван",
+        "phone": "+380501234567",
+        "delivery_method": "np",
+        "delivery_details": "Стрий, Львівська, Відділення №1: вул. Шевченка, 5",
+    }
+
+
+def test_the_post_and_another_way():
+    said = {**NOVA_POST, "np_branch": None}
+    post = goes_to(**{**said, "delivery_method": "up", "postal_code": "82400"})
+    assert (post["delivery_method"], post["delivery_details"]) == ("up", "Стрий, Львівська, 82400")
+    other = goes_to(**{**said, "delivery_method": "other", "pickup_point": "Автовокзал"})
+    assert (other.get("delivery_method"), other["delivery_details"]) == (None, "Стрий, Львівська, Автовокзал")
+
+
+def test_an_address_of_one_line():
+    line = "Київ, відділення 5,  Іван 050 123 45 67"
+    assert goes_to(line) == {"delivery_details": "Київ, відділення 5, Іван 050 123 45 67"}
+    assert goes_to(None, address=line, delivery_method=None) == {
+        "delivery_details": "Київ, відділення 5, Іван 050 123 45 67"
+    }
+
+
+@pytest.mark.parametrize("nothing", [None, "", "  ", "<hidden>", 5, []])
+def test_no_address(nothing):
+    """Hidden until the test print is accepted."""
+    assert goes_to(nothing) is None
+    assert goes_to(nothing, delivery_method="np", phone_number="") is None
+
+
+def test_what_a_field_cannot_hold_is_whole_beside_it():
+    line = "Дуже довга адреса " * 20
+    assert goes_to(line) == {"rest": line.strip()}
+    said = goes_to(**{**NOVA_POST, "np_branch": "В" * 300, "comment": "Дзвонити\nпісля 18"})
+    assert said["name"] == "Петренко Іван" and "delivery_details" not in said
+    assert said["rest"] == f"Стрий, Львівська, {'В' * 300}\nДзвонити після 18"
+
+
+@pytest.mark.parametrize("raw", [{}, {"request": None}, {"request": {"customer_address": 7, "address": 7}}])
+def test_an_answer_without_an_address_is_no_failure(raw):
+    assert recipient(raw) is None

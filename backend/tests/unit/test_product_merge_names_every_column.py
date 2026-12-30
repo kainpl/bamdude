@@ -136,6 +136,9 @@ NOT_OURS = {
     "drukarmy_takes.known_ids": _THEIRS,
     "drukarmy_takes.reports": _THEIRS,
     "drukarmy_takes.told": _THEIRS,
+    "drukarmy_takes.counted": _THEIRS,
+    "drukarmy_reports.known": _THEIRS,
+    "drukarmy_reports.told": _THEIRS,
     "drukarmy_takes.files": "rows of files, which stay",
     "drukarmy_takes.notes": "names of files",
 }

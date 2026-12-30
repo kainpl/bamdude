@@ -91,8 +91,28 @@ async def runtime():
     set_language_cache("en")
 
 
+def loads_after_the_answer(monkeypatch, client: httpx.AsyncClient) -> None:
+    """The tests' database is one connection: a request cannot commit on it while the loader it started reads."""
+    answered, send, load = asyncio.Event(), client.send, file_runtime._load
+
+    async def answer(request, **how):
+        answered.clear()
+        try:
+            return await send(request, **how)
+        finally:
+            answered.set()
+
+    async def after(job):
+        await answered.wait()
+        await load(job)
+
+    monkeypatch.setattr(client, "send", answer)
+    monkeypatch.setattr(file_runtime, "_load", after)
+
+
 @pytest.fixture
-async def depot(committing_client, db_session, takes, clock):  # noqa: F811
+async def depot(committing_client, db_session, takes, clock, monkeypatch):  # noqa: F811
+    loads_after_the_answer(monkeypatch, committing_client)
     await _connect(committing_client, takes, clock)
     assert (await committing_client.get(f"{API}/account")).status_code == 200
     depot = Depot(committing_client, db_session, takes)
@@ -512,9 +532,15 @@ async def test_a_file_stands_in_its_order_from_the_moment_it_is_in_the_library(d
 
 
 async def test_a_restore_waits_for_the_download_and_admits_no_other(depot):
-    go = asyncio.Event()
-    depot.fake.before[place("корпус.stl")] = go.wait
+    under_way, go = asyncio.Event(), asyncio.Event()
+
+    async def slowly():
+        under_way.set()
+        await go.wait()
+
+    depot.fake.before[place("корпус.stl")] = slowly
     out = await depot.take()
+    await asyncio.wait_for(under_way.wait(), 20)
     file_runtime.close_admission()
     assert not await file_runtime.quiesce_for_restore(0.05)
     go.set()

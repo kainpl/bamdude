@@ -189,7 +189,7 @@ export function RecordPhotos({ recordId, photos, canEdit, onChanged, onOpen }: P
                       onClick={() => setConfirming(photo.id)}
                       aria-label={t('downtime.photos.delete')}
                       data-hint={t('downtime.photos.delete')}
-                      className="absolute right-1 top-1 rounded-md bg-black/60 p-1.5 text-white transition-colors hover:bg-red-600"
+                      className="absolute right-1 top-1 rounded-md bg-black/60 p-1.5 text-white/90 transition-colors hover:bg-red-600"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

@@ -4,7 +4,9 @@
 :func:`state` is what the issue window shows and what :func:`apply` checks against: the same
 arithmetic for the display and for the act. ``apply`` reads it again under the locks, refuses any
 number above it with a sentence (409 — never clamped: an issue is physical units handed over) and
-writes nothing then; otherwise, per line, assemble → receive → write off → issue, one :class:`StockIssue` for
+writes nothing then. A request that names the newest document its window saw is refused when
+there is a newer one (:class:`DocumentSince`): a lost answer pressed again hands nothing over
+twice. Otherwise, per line, assemble → receive → write off → issue, one :class:`StockIssue` for
 the whole request, the journal, and — asked and allowed — the order closed. It writes through the
 ledgers' own writers only (``finished_stock``, ``part_stock``, ``stock_issues``) and never commits.
 """
@@ -15,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
@@ -32,6 +34,7 @@ from backend.app.services.order_metrics import (
     LineFigures,
     OrderContext,
     PartAttribution,
+    PartFigures,
     attribute,
     load_order_context,
     not_awarded,
@@ -80,6 +83,31 @@ class FulfilmentError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class Documents:
+    """The newest documents of an order, 0 for none: the numbers are never given out again."""
+
+    issue_id: int
+    write_off_id: int
+
+
+async def documents(db: AsyncSession, project_id: int) -> Documents:
+    newest = [
+        await db.scalar(select(func.max(table.id)).where(table.project_id == project_id))
+        for table in (StockIssue, StockWriteOff)
+    ]
+    return Documents(newest[0] or 0, newest[1] or 0)
+
+
+class DocumentSince(FulfilmentError):
+    """A document was made for the order after the window that sends this was opened."""
+
+    def __init__(self, message: str, issue: StockIssue | None, write_off_id: int | None) -> None:
+        super().__init__(message)
+        self.issue = issue
+        self.write_off_id = write_off_id
+
+
+@dataclass(frozen=True, slots=True)
 class PartState:
     part_id: int
     name: str
@@ -95,6 +123,7 @@ class PartState:
 @dataclass(frozen=True, slots=True)
 class LineState:
     line_id: int
+    product_id: int
     product_name: str
     mode: str
     ordered: int
@@ -112,6 +141,8 @@ class LineState:
     parts: list[PartState] = field(default_factory=list)
     #: A product without printed components can be received on trust.
     bought_only: bool = False
+    #: Printed beyond the line's quantity: so many more units could be received were it raised by them.
+    over: int = 0
 
     @property
     def fully_issued(self) -> bool:
@@ -199,6 +230,37 @@ class LineRequest:
         ]
 
 
+def _unreceived(ctx: OrderContext, line, pf: PartFigures, received: int) -> int:
+    """The good parts the line's own prints made that no receipt or assembly took yet."""
+    taken = max(0, received * pf.per - pf.stock_used_qty) + ctx.made_by_line_part.get((line.id, pf.part_id), 0)
+    return max(0, pf.kept - taken)
+
+
+def _over(ctx: OrderContext, line, figs: LineFigures, row: LineState, room: dict[int, int]) -> int:
+    """``LineState.over``, out of the ``room`` every line of the order has left. What it names it takes from
+    there, so that two lines do not name the same parts."""
+    kit = [pf for pf in figs.parts if pf.per > 0]
+    if row.can_receive < line.quantity - _covered(line, row.kits_reserved) - (line.received or 0) or not kit:
+        return 0  # short of prints itself, or received on trust
+    spares = {part.part_id: part.can_receive - part.stock_qty for part in row.parts}
+    units, loose = [], {}
+    for pf in kit:
+        stock = max(0, pf.allocated_qty - row.kits_reserved * pf.per)
+        used = max(0, row.can_receive * pf.per - stock)
+        printed = _unreceived(ctx, line, pf, line.received or 0) - used - spares.get(pf.part_id, 0)
+        loose[pf.part_id] = max(0, stock - row.can_receive * pf.per)
+        units.append((min(max(0, printed), max(0, room[ctx.object_of(pf.part_id)])) + loose[pf.part_id]) // pf.per)
+    for pf in kit:
+        room[ctx.object_of(pf.part_id)] -= max(0, min(units) * pf.per - loose[pf.part_id])
+    return min(units)
+
+
+def _covered(line, kits: int) -> int:
+    """The units the shelf and the kits already cover: no printed work to receive. A written-off one is to be
+    made again (followups, rule 47)."""
+    return (line.from_finished or 0) + kits + (line.assembled or 0) - (line.written_off or 0)
+
+
 def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: dict[int, int], counters) -> LineState:
     kits = min(
         ctx.reserved_by_line.get(line.id, 0),
@@ -213,11 +275,9 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
     )
     from_finished, assembled, received = line.from_finished or 0, line.assembled or 0, line.received or 0
     written_off = line.written_off or 0
-    # What the shelf and the kits already cover is not printed work to receive; what is
-    # received covers the printed units from before (defects recorded later can make
+    # What is received covers the printed units from before (defects recorded later can make
     # ``units_printed`` smaller than ``received`` — then there is simply nothing more).
-    # A written-off unit is to be made again (followups, rule 47).
-    uncovered = line.quantity - from_finished - (kits + assembled) + written_off
+    uncovered = line.quantity - _covered(line, kits)
     kit = [pf for pf in figs.parts if pf.per > 0]
     if kit:
         partial = {pf.part_id: max(0, pf.allocated_qty - kits * pf.per) for pf in kit}
@@ -229,15 +289,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
             can_receive,
             *(
                 (
-                    min(
-                        max(0, room[ctx.object_of(pf.part_id)]),
-                        max(
-                            0,
-                            pf.kept
-                            - max(0, received * pf.per - pf.stock_used_qty)
-                            - ctx.made_by_line_part.get((line.id, pf.part_id), 0),
-                        ),
-                    )
+                    min(max(0, room[ctx.object_of(pf.part_id)]), _unreceived(ctx, line, pf, received))
                     + partial[pf.part_id]
                 )
                 // pf.per
@@ -265,13 +317,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
         stock = max(0, pf.allocated_qty - kits * pf.per - can_receive * pf.per)
         # Extras obey the same line eligibility and shared-output budget as the
         # main kit. Its maximum receipt has already claimed printed components.
-        eligible = max(
-            0,
-            pf.kept
-            - max(0, received * pf.per - pf.stock_used_qty)
-            - ctx.made_by_line_part.get((line.id, pf.part_id), 0)
-            - max(0, can_receive * pf.per - partial[pf.part_id]),
-        )
+        eligible = max(0, _unreceived(ctx, line, pf, received) - max(0, can_receive * pf.per - partial[pf.part_id]))
         extra_can_receive = min(
             max(0, pf.extra_qty + extra_written_off - extra_received),
             min(max(0, room[ctx.object_of(pf.part_id)]), eligible) + stock,
@@ -292,6 +338,7 @@ def _product_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: d
         )
     return LineState(
         line_id=line.id,
+        product_id=line.product_id,
         product_name=name,
         mode=line.mode,
         ordered=line.quantity,
@@ -333,6 +380,7 @@ def _parts_line(ctx: OrderContext, line, figs: LineFigures, name: str, room: dic
         )
     return LineState(
         line_id=line.id,
+        product_id=line.product_id,
         product_name=name,
         mode=line.mode,
         ordered=sum(part.wanted for part in parts),
@@ -415,6 +463,11 @@ def state_from_context(
             lines.append(_parts_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
         else:
             lines.append(_product_line(ctx, line, figures[line.id], name, room, counters.get(line.id, {})))
+    # Only what no line has a use for: after all of them.
+    lines = [
+        replace(row, over=_over(ctx, line, figures[line.id], row, room)) if row.mode == "product" else row
+        for line, row in zip(ctx.lines, lines, strict=True)
+    ]
     closes = to_stock
     fully_issued = all(row.fully_issued for row in lines)
     return OrderState(
@@ -646,9 +699,11 @@ async def apply(
     complete: bool,
     actor: User | None,
     write_off_note: str | None = None,
+    seen: Documents | None = None,
 ) -> Fulfilled:
-    """Perform one batch in the caller's transaction; the issue and the act it opened."""
-    if project.status != "active":
+    """Perform one batch in the caller's transaction; the issue and the act it opened. ``seen`` – the
+    newest documents the caller knew of; None asks nothing."""
+    if project.status != "active" and seen is None:
         raise FulfilmentError("Only an active order can be fulfilled")
     # Read, not the relationship: a caller may hold the order without its lines loaded.
     lines = {
@@ -677,6 +732,18 @@ async def apply(
     # under the locks. The row before positions because completing ends in its UPDATE.
     await product_gate(db, {line.product_id for line in lines.values()})
     await lock_order(db, project.id)
+    if seen is not None:
+        # Before the status: the press that also completed the order reads about its note.
+        newest = await documents(db, project.id)
+        issued, written_off = newest.issue_id > seen.issue_id, newest.write_off_id > seen.write_off_id
+        if issued or written_off:
+            codes = [code_for("dispatch_note", newest.issue_id)] if issued else []
+            codes += [code_for("write_off", newest.write_off_id)] if written_off else []
+            raise DocumentSince(
+                f"Made for this order after this window was opened: {', '.join(codes)}. Open it again to do more.",
+                await db.get(StockIssue, newest.issue_id) if issued else None,
+                newest.write_off_id if written_off else None,
+            )
     behind = await db.execute(
         select(ProjectLine.id, ProjectLine.product_id).where(ProjectLine.project_id == project.id)
     )
