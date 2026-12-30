@@ -132,6 +132,7 @@ class Shop:
         return file
 
     async def recipes(self):
+        await self.db.execute(select(LibraryFile).execution_options(populate_existing=True))
         product = await self.db.scalar(
             select(Product)
             .where(Product.id == self.product.id)

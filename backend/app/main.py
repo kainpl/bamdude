@@ -13653,6 +13653,33 @@ def stop_label_reclaim() -> None:
 _library_objects_backfill_task = None
 
 
+async def _library_backfills_once() -> None:
+    """The two passes over the Library's 3MFs, one after the other: they read the same disk."""
+    await _library_objects_backfill_once()
+    await _assembly_objects_backfill_once()
+
+
+async def _assembly_objects_backfill_once() -> None:
+    """What stands on the plates of projects assembled by an earlier version. Nothing escapes, as above."""
+    log = logging.getLogger(__name__)
+    try:
+        from backend.app.services.assembly_objects_backfill import backfill_assembly_objects
+
+        summary = await backfill_assembly_objects(async_session)
+        if summary.scanned:
+            log.info(
+                "Assembled projects: read %d of %d (%d unreachable, %d unreadable)",
+                summary.filled,
+                summary.scanned,
+                summary.unreachable,
+                summary.unreadable,
+            )
+    except asyncio.CancelledError:
+        log.debug("Assembled projects backfill cancelled")
+    except Exception:
+        log.warning("Assembled projects backfill failed", exc_info=True)
+
+
 async def _library_objects_backfill_once() -> None:
     """One pass of the library object-metadata sweep (spec §G).
 
@@ -13697,7 +13724,7 @@ def start_library_objects_backfill() -> None:
     """
     global _library_objects_backfill_task
     if _library_objects_backfill_task is None:
-        _library_objects_backfill_task = asyncio.create_task(_library_objects_backfill_once())
+        _library_objects_backfill_task = asyncio.create_task(_library_backfills_once())
 
 
 async def stop_library_objects_backfill() -> None:

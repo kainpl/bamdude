@@ -69,14 +69,14 @@ def test_a_project_saved_in_a_slicer_stays_as_it_was(read):
 )
 def test_a_damaged_list_is_no_list(read, damage):
     meta = read(with_member(assembled_bytes([{"body.stl": 2}]), SETTINGS, damage))
-    assert meta["assembled"] is True and "assembly_objects" not in meta and plate_instance_names(meta, 0) == []
+    assert meta["assembled"] is True and meta["assembly_objects"] == {} and plate_instance_names(meta, 0) == []
 
 
 def test_an_instance_of_an_unknown_object_is_no_list(read):
     data = with_member(
         assembled_bytes([{"body.stl": 2}]), SETTINGS, lambda c: c.replace(b'<object id="4">', b'<object id="44">')
     )
-    assert "assembly_objects" not in read(data)
+    assert read(data)["assembly_objects"] == {}
 
 
 def test_its_material_and_layer_are_known(read):

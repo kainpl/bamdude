@@ -203,7 +203,7 @@ def prepare_file(path: Path, *, root: Path, display_filename: str | None = None)
             plates = parse_plates_from_3mf(archive)
             sliced = names_carry_sliced_gcode(names)
             assembly_set = _assembly_set(archive, names)
-            objects = assembled_objects(archive) if assembly_set and not sliced else {}
+            objects = assembled_objects(archive) if assembly_set and not sliced else None
         raw = ThreeMFParser(resolved_path).parse()
         thumbnail = raw.get("_thumbnail_data")
         thumbnail_ext = raw.get("_thumbnail_ext", ".png") if thumbnail else None
@@ -212,8 +212,8 @@ def prepare_file(path: Path, *, root: Path, display_filename: str | None = None)
         metadata.update({"plates": plates, "is_multi_plate": len(plates) > 1, SLICED_GCODE_META_KEY: sliced})
         if assembly_set:
             metadata.update({"assembled": True, "assembly_set": assembly_set})
-        if objects:
-            metadata[ASSEMBLY_OBJECTS_KEY] = objects
+        if objects is not None:
+            metadata[ASSEMBLY_OBJECTS_KEY] = objects  # {} – it was asked, and there is no telling
     elif name.lower().endswith(".gcode"):
         thumbnail = _gcode_thumbnail(resolved_path)
         thumbnail_ext = ".png" if thumbnail else None
