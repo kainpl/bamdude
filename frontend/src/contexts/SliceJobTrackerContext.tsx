@@ -234,7 +234,7 @@ export function SliceJobTrackerProvider({ children }: { children: ReactNode }) {
             (row) =>
               `${row.model ? `${row.model} – ${row.label}` : row.label}: ${t(
                 `fileManager.assemble.reason.${row.reason}`,
-                { defaultValue: t('fileManager.assemble.reason.unknown', { reason: row.reason }) },
+                { defaultValue: t('fileManager.assemble.reason.unknown', { reason: row.reason }), ...row.reason_args },
               )}`,
           );
           if (result.kept.length > 0) lines.push(t('fileManager.assemble.kept', { count: result.kept.length }));

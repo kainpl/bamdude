@@ -15,6 +15,9 @@ from dataclasses import asdict, dataclass, field
 RECORD_MEMBER = "Metadata/bamdude_assembly.json"
 RECORD_VERSION = 1
 MAX_RECORD_BYTES = 256 * 1024
+#: MAX_PLATE_COUNT of Bambu Studio and OrcaSlicer (PartPlate.hpp). Neither checks it on opening: a 37th plate crashes them.
+MAX_PROJECT_PLATES = 36
+MAX_SET_FILES = 512  # a file per plate: more plates than this is not a layout anybody asked for
 ORIENTATIONS = ("as_is", "x+90", "x-90", "y+90", "y-90", "x180")
 ROTATION_STEPS = (-1, 0, 5, 15, 45, 90, 180)
 

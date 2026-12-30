@@ -143,6 +143,26 @@ def test_split_plates_writes_one_file_per_plate_with_one_set_id(tmp_path):
     assert records[0].set_id == records[1].set_id and len(records[0].plates) == 2 and records[0].layout.split_plates
 
 
+def test_a_project_holds_no_more_plates_than_the_slicers_open(tmp_path):
+    """Bambu Studio and OrcaSlicer crash on a file with a 37th plate."""
+    full = run(stage(tmp_path / "a", [("lid", 36)], [_printer("p0", 30)]))["printers"][0]
+    assert full["status"] == "ok" and len(full["plates"]) == 36
+    more = run(stage(tmp_path / "b", [("lid", 37)], [_printer("p0", 30), _printer("p1", 60)]))["printers"]
+    assert more[0] == {
+        "key": "p0", "status": "failed", "reason": "too_many_plates", "plate_count": 37, "parts": []
+    }  # fmt: skip
+    assert more[1]["status"] == "ok" and not list((tmp_path / "b" / "out").glob("p0*"))
+
+
+def test_a_file_per_plate_has_a_limit_of_its_own(tmp_path, monkeypatch):
+    split = {"split_plates": True}
+    many = run(stage(tmp_path / "a", [("lid", 37)], [_printer("p0", 30)], layout=split))["printers"][0]
+    assert many["status"] == "ok" and len(many["files"]) == 37
+    monkeypatch.setattr(record, "MAX_SET_FILES", 36)
+    more = run(stage(tmp_path / "b", [("lid", 37)], [_printer("p0", 30)], layout=split))["printers"][0]
+    assert (more["status"], more["reason"], more["plate_count"]) == ("failed", "too_many_files", 37)
+
+
 def test_fill_part_gets_its_own_plate_and_reports_the_count(tmp_path):
     result = run(stage(tmp_path, [("frame", 1), ("lid", "fill")], [_printer("p0", 100)]))
     printer = result["printers"][0]

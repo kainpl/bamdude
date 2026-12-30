@@ -41,7 +41,12 @@ class NozzleInfo:
 class PrinterGeometry:
     bed_size: tuple[float, float]  # the far corner of printable_area
     nozzles: tuple[NozzleInfo, ...]  # one entry for a single-nozzle printer
-    excluded: tuple[tuple[Point, ...], ...]
+    blocked: tuple[tuple[Point, ...], ...]  # bed_exclude_area
+    clumping: tuple[tuple[Point, ...], ...]  # wrapping_exclude_area
+
+    @property
+    def excluded(self) -> tuple[tuple[Point, ...], ...]:
+        return self.blocked + self.clumping
 
 
 def _point(text: object) -> Point:
@@ -50,12 +55,12 @@ def _point(text: object) -> Point:
 
 
 def _points(value: object) -> list[Point]:
-    """A point list written either as a list of "XxY" or as one "XxY,XxY,…" string."""
+    """A point list written as a list of "XxY", as one "XxY,XxY,…" string or as a list with such a string in it."""
     if isinstance(value, str):
-        value = [part for part in value.split(",") if part.strip()]
+        value = [value]
     if not isinstance(value, (list, tuple)):
         raise ValueError("not a point list")
-    return [_point(item) for item in value]
+    return [_point(point) for item in value for point in str(item).split(",") if point.strip()]
 
 
 def _bounds(points: list[Point]) -> tuple[float, float, float, float]:
@@ -119,8 +124,18 @@ def printer_geometry(flat: dict) -> PrinterGeometry:
             nozzle_height = height
         nozzles.append(NozzleInfo(number, area, nozzle_height if nozzle_height > 0 else height))
 
-    excluded = _polygons(flat.get("bed_exclude_area")) + _polygons(flat.get("wrapping_exclude_area"))
-    return PrinterGeometry((x1, y1), tuple(nozzles), tuple(excluded))
+    blocked, clumping = (tuple(_polygons(flat.get(key))) for key in ("bed_exclude_area", "wrapping_exclude_area"))
+    return PrinterGeometry((x1, y1), tuple(nozzles), blocked, clumping)
+
+
+def blocked_corners(geometry: PrinterGeometry, settings: dict) -> tuple[tuple[Point, ...], ...]:
+    """The areas a part may not even stand around: Bambu Studio refuses a plate where the convex hull of a copy meets
+    one (``layered_print_cleareance_valid``). For the clumping detection's area it asks only while that is on."""
+    detection = settings.get("enable_wrapping_detection")
+    if isinstance(detection, (list, tuple)):
+        detection = detection[0] if detection else None
+    is_on = str(detection).strip().lower() in ("1", "true")
+    return geometry.excluded if is_on else geometry.blocked
 
 
 def work_zone(geometry: PrinterGeometry, nozzle: int) -> Zone:

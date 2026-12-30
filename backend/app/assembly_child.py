@@ -13,7 +13,7 @@ bootstrap line ``{"root", "deadline"}`` and then works only inside ``root``:
     result.json         written last
 
 User files are parsed here and nowhere else. The module imports no application code beyond the pure
-record helpers, opens no network connection and no database.
+``record`` and ``corners`` helpers, opens no network connection and no database.
 """
 
 from __future__ import annotations
@@ -140,6 +140,7 @@ def _pack_printer(
     from platenest.bambu3mf import Instance, MeshObject, write_project
 
     from backend.app.services.assembly import record as rec
+    from backend.app.services.assembly.corners import Corners
 
     layout, specs = job["layout"], job["parts"]
     zone_spec = printer["zone"]
@@ -162,6 +163,8 @@ def _pack_printer(
         Part(v, t, quantity=int(spec["quantity"]), fill=bool(spec["fill"]), name=spec["name"])
         for (v, t), spec in zip(meshes, specs, strict=True)
     ]
+    areas = [tuple(map(tuple, polygon)) for polygon in zone_spec.get("corners", [])]
+    corners = Corners(parts, areas) if areas else None
 
     last = [0.0]
 
@@ -199,22 +202,55 @@ def _pack_printer(
             raise _Stop("timeout", "deadline")
         return (root / "cancel").exists()
 
-    try:
-        if layout.get("long_search", False):
-            from platenest import optimize
+    long_search = layout.get("long_search", False)
+    search_started = time.monotonic()
 
-            result = optimize(
-                parts,
-                zone,
-                options,
-                seconds=search_seconds,
-                free_rotation=layout["rotation_step"] == -1,
-                progress=progress,
-                cancel=cancel,
-                finish=lambda: (root / "finish").exists(),
+    def lay(bed, stop, finish=lambda: False, watch=progress):
+        if not long_search:
+            return pack(parts, bed, options, progress=progress, cancel=stop)
+        from platenest import optimize
+
+        return optimize(
+            parts,
+            bed,
+            options,
+            seconds=max(0.0, search_started + search_seconds - time.monotonic()),
+            free_rotation=layout["rotation_step"] == -1,
+            progress=watch,
+            cancel=stop,
+            finish=lambda: (root / "finish").exists() or finish(),
+        )
+
+    best, around = None, False
+
+    def watch(p) -> None:
+        nonlocal best, around
+        if corners is not None and p.best is not best:
+            best, around = p.best, corners.any_around(p.best)
+        progress(p)
+
+    def lay_again(bed):
+        """The whole job on another bed, or None when that takes over half of the time the job has left."""
+        left = float("inf") if deadline_ns is None else (deadline_ns - time.monotonic_ns()) / 1e9
+        until = time.monotonic() + left / 2 / (len(job["printers"]) - index)
+        try:
+            return lay(bed, lambda: cancel() or time.monotonic() > until)
+        except Cancelled:
+            if cancel():
+                raise
+            return None
+        except ValueError:  # the first layout is good without this one
+            return None
+
+    try:
+        # A copy that stands around a blocked corner has to go. When the best layout of the long search still has one
+        # after half of its time, the other half is for the search on another bed.
+        half = search_started + search_seconds / 2
+        result = lay(zone, cancel, lambda: around and time.monotonic() > half, watch)
+        if corners is not None:
+            result = corners.clear(
+                result, zone, options.fill_limit, lambda some: pack(some, zone, options, cancel=cancel), lay_again
             )
-        else:
-            result = pack(parts, zone, options, progress=progress, cancel=cancel)
     except Cancelled:
         raise _Stop("canceled", "cancel") from None
     except ValueError:
@@ -223,6 +259,15 @@ def _pack_printer(
     if result.rejected:
         rejected = [{"index": r.part, "name": specs[r.part]["name"], "reason": r.reason} for r in result.rejected]
         return {"key": printer["key"], "status": "failed", "reason": "part_rejected", "parts": rejected}
+    split = bool(layout["split_plates"])
+    if result.plate_count > (rec.MAX_SET_FILES if split else rec.MAX_PROJECT_PLATES):
+        return {
+            "key": printer["key"],
+            "status": "failed",
+            "reason": "too_many_files" if split else "too_many_plates",
+            "plate_count": result.plate_count,
+            "parts": [],
+        }
 
     plates = []
     for plate in range(result.plate_count):
@@ -243,7 +288,7 @@ def _pack_printer(
             float(layout["spacing"]),
             layout["rotation_step"],
             bool(layout["centre"]),
-            bool(layout["split_plates"]),
+            split,
             bool(layout.get("long_search", False)),
             bool(layout["straighten"]),
         ),
@@ -263,7 +308,7 @@ def _pack_printer(
         (out / member).write_bytes(data)
 
     files = []
-    if layout["split_plates"]:
+    if split:
         for plate in range(result.plate_count):
             member = f"{printer['key']}_{plate + 1}.3mf"
             # The plate's number is in the title so that no two files of a set are the same bytes: the library

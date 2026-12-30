@@ -354,6 +354,24 @@ describe('AssembleProjectModal', () => {
     expect(screen.queryByText('The project is assembled.')).not.toBeInTheDocument();
   });
 
+  it('says how many plates are too many for one project, and which part fits only around the blocked corner', async () => {
+    const result = okResult({ outcome: 'failed', reason: 'nothing_published' });
+    const failed = { ...result.printers[0], status: 'failed' as const, files: [], plates: [] };
+    result.printers = [
+      { ...failed, reason: 'too_many_plates', reason_args: { plates: 40, limit: 36 } },
+      { ...failed, reason: 'part_rejected', parts: [{ index: 0, name: 'jar.stl', reason: 'blocked_corner' }] },
+    ];
+    jobState = { ...jobState, result };
+    open();
+    const dialog = await screen.findByRole('dialog', { name: 'Assemble project' });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Assemble' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Assemble' }));
+    const rows = await screen.findAllByTestId('assemble-summary-row');
+    expect(rows[0]).toHaveTextContent('This needs 40 plates');
+    expect(rows[0]).toHaveTextContent('holds at most 36. Turn on “A separate file for each plate” or place fewer copies');
+    expect(rows[1]).toHaveTextContent('jar.stl – fits only around the blocked corner of the plate');
+  });
+
   it('says why a job that saved nothing failed', async () => {
     jobState = { ...jobState, result: okResult({ outcome: 'failed', reason: 'source_changed', printers: [] }) };
     open();

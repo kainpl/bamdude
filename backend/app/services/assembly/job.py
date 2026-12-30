@@ -45,6 +45,7 @@ from backend.app.services.assembly.zone import (
     BrimLeavesNoArea,
     GeometryUnknown,
     OriginUnsupported,
+    blocked_corners,
     printer_geometry,
     reserve_overridden_brim,
     work_zone,
@@ -58,7 +59,7 @@ logger = logging.getLogger(__name__)
 PICTURE_BYTES = 4 * 1024 * 1024  # all plate pictures of one job, inlined into its result
 OUTPUT_BYTES = 512 * 1024 * 1024  # one written 3MF
 JOB_BYTES = 256 * 1024
-MAX_ROW_FILES = 512  # a file per plate: more plates than this is not a layout anybody asked for
+MAX_ROW_FILES = rec.MAX_SET_FILES
 CAD_FORMATS = ("step", "stp")
 #: A free name is chosen and its row written under this lock: the ingest's own choice is check-then-write, and
 #: two assemblies saving "jar.3mf" into one folder at the same moment would both find the name free.
@@ -112,6 +113,7 @@ class Row:
     detail: str = ""
     reason_args: dict[str, str | float] = field(default_factory=dict)
     zone: object = None
+    corners: tuple = ()  # the areas no part may stand around
     bed_size: tuple = ()
     settings: bytes = b""
     parts: list = field(default_factory=list)
@@ -219,8 +221,10 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
                     overrides=overrides,
                     slicer=plan.slicer,
                 )
+                composed = json.loads(row.settings)
+                row.corners = blocked_corners(geometry, composed)
                 if "brim_type" in overrides or "brim_width" in overrides:
-                    row.zone = reserve_overridden_brim(row.zone, json.loads(row.settings), overrides)
+                    row.zone = reserve_overridden_brim(row.zone, composed, overrides)
                 await db.commit()  # the walker cached the parents it fetched
             except PresetUnresolved as error:
                 await db.rollback()
@@ -290,6 +294,7 @@ def _stage(root: Path, plan: Plan, rows: list[Row]) -> None:
                     "depth": zone.depth,
                     "allowed": [[list(point) for point in polygon] for polygon in zone.allowed],
                     "excluded": [[list(point) for point in polygon] for polygon in zone.excluded],
+                    "corners": [[list(point) for point in polygon] for polygon in row.corners],
                     "max_height": zone.max_height,
                 },
                 "settings": f"{row.key}.settings.json",
@@ -373,6 +378,14 @@ def _take_packed(plan: Plan, row: Row, packed: object, root: Path, pictures: lis
         return []
     if packed["status"] == "failed":
         reason = packed.get("reason")
+        limit = {"too_many_plates": rec.MAX_PROJECT_PLATES, "too_many_files": MAX_ROW_FILES}.get(str(reason))
+        if limit is not None:
+            plates = packed.get("plate_count")
+            if type(plates) is int and plates > limit:
+                row.fail(reason, plates=plates, limit=limit)
+            else:
+                row.fail("bad_result")
+            return []
         row.fail(reason if isinstance(reason, str) and _WORD.fullmatch(reason) else "bad_result")
         for part in packed.get("parts") if isinstance(packed.get("parts"), list) else []:
             if isinstance(part, dict) and type(part.get("index")) is int and 0 <= part["index"] < count:
